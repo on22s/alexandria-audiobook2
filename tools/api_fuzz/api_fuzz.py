@@ -829,11 +829,24 @@ def _clip(v):
     return v[:FIELD_MAX] if isinstance(v, str) else v
 
 
+class GuardRecords:
+    """The runtime guard's records in PATH, one at a time (LogLines: NULs dropped); after a pass, .skipped counts
+    the guard lines over LINE_MAX that were not read (one could be a refusal, so the run is then incomplete)."""
+
+    def __init__(self, path: pathlib.Path):
+        self.lines = LogLines(path)
+
+    def __iter__(self):
+        return (rec for rec in map(_json_or_none, self.lines) if isinstance(rec, dict))
+
+    @property
+    def skipped(self) -> int:
+        return self.lines.skipped
+
+
 def guard_records(path: pathlib.Path):
-    """The runtime guard's records, one at a time (LogLines: NULs dropped), or None when the file is missing."""
-    if not path.exists():
-        return None
-    return (rec for rec in map(_json_or_none, LogLines(path)) if isinstance(rec, dict))
+    """GuardRecords for PATH, or None when the file is missing."""
+    return GuardRecords(path) if path.exists() else None
 
 
 def _json_or_none(line: str):
@@ -1192,9 +1205,12 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
         print(f"api_fuzz: note: {log_lines.skipped} server.log lines over {LINE_MAX} bytes were not read",
               file=sys.stderr)
     if guard_log is not None:
-        res["guard"] = triage_guard(guard_records(guard_log), routes)
+        records = guard_records(guard_log)
+        res["guard"] = triage_guard(records, routes)
         if res["guard"]["overflow"]:
             res["incomplete"].append(res["guard"]["overflow"])
+        if records is not None and records.skipped:
+            res["incomplete"].append(f"{records.skipped} guard log lines over {LINE_MAX} bytes were not read")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(res, indent=1, default=list), encoding="utf-8")
     (out_dir / "report.md").write_text(render_report(res, meta), encoding="utf-8")
@@ -1804,11 +1820,11 @@ def _io_uring_enabled() -> bool:
 
 
 def _quota_call_keys() -> list[str]:
-    """The refused per-user-quota calls, listed here rather than read from sandbox.py, so dropping one there fails."""
-    names = ("inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl")
+    """The refused shared-quota calls, listed here rather than read from sandbox.py, so dropping one there fails."""
+    names = ("inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl", "io_setup")
     if os.uname().machine == "x86_64":
         names = ("inotify_init", *names)  # aarch64 has no inotify_init
-    return [f"seccomp: no {n} (per-user quota)" for n in names]
+    return [f"seccomp: no {n} (shared quota)" for n in names]
 
 
 def _other_process_keys() -> list[str]:
@@ -1855,6 +1871,36 @@ def _triage_rc(p: pathlib.Path, name: str, ndjson: pathlib.Path, server_log: str
     return rc, rep.read_text(encoding="utf-8") if rep.exists() else ""
 
 
+def _run_sh_triage_rc_selftest(check, run_sh: str) -> None:
+    """score7 L4 (N9): run.sh's own lines from the triage to its exit, run with a stand-in triage. A triage killed
+    (as at the reader scope's ceiling, SIGKILL) must end the run with exit 2; a triage's 0, 1 or 2 is kept."""
+    start = run_sh.find('set +e\n"${READER[@]}" "$PY" "$HELPER" triage ')
+    tail = run_sh[start:] if start >= 0 else "exit 99\n"
+    with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-rc.") as d:
+        got = {}
+        for name, body in (("killed", "kill -KILL $$"), ("findings", "exit 1"), ("clean", "exit 0")):
+            fake = pathlib.Path(d) / f"{name}.sh"
+            fake.write_text(body + "\n", encoding="utf-8")
+            prelude = (f"set -euo pipefail\nREADER=()\nPY=bash\nHELPER={shlex.quote(str(fake))}\n"
+                       f"out={shlex.quote(d)}\nst_rc=0\nkept=1\nmeta=()\nt0=$SECONDS\n")
+            proc = subprocess.run(["bash", "-c", prelude + tail], capture_output=True, text=True,  # nosec B603 B607
+                                  timeout=30, check=False)
+            got[name] = (proc.returncode, "tool error" in proc.stderr)
+    check(start >= 0 and got == {"killed": (2, True), "findings": (1, False), "clean": (0, False)},
+          f"triage: run.sh ends a killed triage with exit 2, and keeps a triage's own 0 or 1 (score7 N9; {got})")
+
+
+def _longest_str(obj) -> int:
+    """The length of the longest string anywhere in OBJ (dicts, lists, sets and tuples walked; keys included)."""
+    if isinstance(obj, str):
+        return len(obj)
+    if isinstance(obj, dict):
+        return max((max(_longest_str(k), _longest_str(v)) for k, v in obj.items()), default=0)
+    if isinstance(obj, (list, tuple, set)):
+        return max((_longest_str(v) for v in obj), default=0)
+    return 0
+
+
 def _streaming_triage_selftest(check, clean: pathlib.Path, p: pathlib.Path) -> None:
     """score6 M1: the triage streams what the sandbox wrote and stops at its record and group caps, so a file of
     tiny records cannot multiply into memory. CLEAN is a complete ndjson the triage passes (exit 0)."""
@@ -1871,6 +1917,32 @@ def _streaming_triage_selftest(check, clean: pathlib.Path, p: pathlib.Path) -> N
     rc, rep = _triage_rc(p, "o_ggroups", clean, guard="g_groups.jsonl")
     check(rc == 2 and f"{GROUPS_MAX} distinct groups" in rep,
           f"triage: a guard log of more than GROUPS_MAX distinct groups is a tool error (rc {rc})")
+    # score7 L4 (N3): a grouped field is kept to FIELD_MAX characters, which is what bounds a group's memory
+    # (GROUPS_MAX groups of fields up to LINE_MAX each would otherwise hold gigabytes).
+    wide = "w" * (FIELD_MAX * 20)
+    (p / "g_wide.jsonl").write_text(
+        inst + json.dumps({"kind": wide, "detail": wide, "phase": wide}) + "\n"
+        + json.dumps({"refused": True, "kind": wide, "detail": wide, "route": "/" + wide, "stack": [wide] * 3}) + "\n",
+        encoding="utf-8")
+    g_wide = triage_guard(guard_records(p / "g_wide.jsonl"), [])
+    check(len(g_wide["allowed"]) == 1 and len(g_wide["unsafe"]) == 1 and _longest_str(g_wide) == FIELD_MAX,
+          f"triage: guard fields far over FIELD_MAX are kept to exactly FIELD_MAX characters ({_longest_str(g_wide)})")
+    (p / "d_wide.log").write_text(
+        'ERROR:AlexandriaDiagnostics:' + json.dumps({"operation": wide, "error_type": wide, "status_code": 500,
+                                                       "traceback": [{"file": wide, "line": 1, "function": wide}]})
+        + "\n", encoding="utf-8")
+    lines_w = LogLines(p / "d_wide.log", keep=lambda ln: "AlexandriaDiagnostics:" in ln)
+    groups_w = triage(Events(clean), lines_w, [], None, None)["server_error_groups"]
+    check(len(groups_w) == 1 and _longest_str(groups_w) == FIELD_MAX,
+          f"triage: diagnostics fields far over FIELD_MAX are kept to exactly FIELD_MAX characters "
+          f"({_longest_str(groups_w)})")
+    # score7 N1 (N6): a guard line over LINE_MAX is not read, and the run is incomplete (it could be a refusal).
+    (p / "g_long.jsonl").write_text(inst + json.dumps({"kind": "k", "detail": "x" * LINE_MAX}) + "\n" + inst,
+                                    encoding="utf-8")
+    rc, rep = _triage_rc(p, "o_glong", clean, guard="g_long.jsonl")
+    check(rc == 2 and f"1 guard log lines over {LINE_MAX} bytes were not read" in rep,
+          f"triage: a guard line over LINE_MAX is not read and the run is incomplete (score7 N1; rc {rc})")
+    (p / "g_long.jsonl").unlink()
     with open(p / "g_big.jsonl", "wb") as fh:  # score6 L3 (K1): the guard log is size-checked like the rest
         fh.write(inst.encode())
         fh.truncate(SANDBOX.FILE_MAX + 1)
@@ -1963,6 +2035,7 @@ def run_sandbox_selftest(check) -> None:
           and re.search(r'\n"\$\{READER\[@\]\}" "\$PY" "\$HELPER" triage ', run_sh) is not None
           and run_sh.count('"$HELPER" triage') == 1,
           "sandbox: run.sh runs collect and the triage only under sandbox.py's reader scope (score6 M1)")
+    _run_sh_triage_rc_selftest(check, run_sh)
     check(re.search(r'exec "\$APIFUZZ_PY" -I -B "\$APIFUZZ_SANDBOX" confine "\$srv" --', serve_sh) is not None
           and 'AA2_APIFUZZ_LOCAL_DIR="$srv"' in serve_sh and 'cd "$work/st"' in serve_sh,
           "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
@@ -2170,7 +2243,7 @@ def run_sandbox_selftest(check) -> None:
                      "seccomp: no seqpacket socketpair", "seccomp: no x32 syscall", "limits: no file grows past",
                      f"disk: {srv.resolve()} is a tmpfs", *_other_process_keys(), *_quota_call_keys(),
                      "limits: per-user quotas capped", "limits: queued signals stop at RLIMIT_SIGPENDING",
-                     "limits: no POSIX message queue",
+                     "limits: no POSIX message queue", "seccomp: no file lease",
                      *(["seccomp: a foreign architecture (i386) is killed"] if os.uname().machine == "x86_64" else []),
                      *(["seccomp: no io_uring"] if _io_uring_enabled() else [])):
             check(want in wfail, f"sandbox probe: a weakened sandbox fails '{want}'")
@@ -2179,7 +2252,7 @@ def run_sandbox_selftest(check) -> None:
         for key in _other_process_keys() + _quota_call_keys() + [
                 "seccomp: no x32 syscall", "seccomp: no io_uring", "limits: no file grows", "seccomp: a foreign architecture",
                 "seccomp: no dgram socketpair", "limits: per-user quotas capped", "limits: queued signals stop",
-                "limits: no POSIX message queue"]:
+                "limits: no POSIX message queue", "seccomp: no file lease"]:
             got = [k for k, v in res.items() if k.startswith(key) and v[0]]
             check(len(got) == 1, f"sandbox: the real sandbox holds '{key}'")
         check(sum(f"socket {x} unreachable" in wfail for x in socks[:2]) == min(2, len(socks)),
@@ -2396,8 +2469,11 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
                 "limits: no file grows past FILE_MAX", sb.LIMITS_KEY,
                 "limits: per-user quotas capped (QUOTA_RLIMITS)", "limits: queued signals stop at RLIMIT_SIGPENDING",
                 "limits: no POSIX message queue (RLIMIT_MSGQUEUE 0)", *_quota_call_keys(),
+                "seccomp: no file lease (F_SETLEASE)",
                 f"disk: {(sc / 'work' / 'srv').resolve()} is a tmpfs of at most SRV_MAX bytes"):
         check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
+    # score7 L2: full runs peak at 28 tasks; TasksMax stays near that (see sandbox.py), far under the old 4096.
+    check(28 < sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
     want_lim = f"memory {sb.MEMORY_MAX >> 20} MiB, swap 0 MiB, {sb.TASKS_MAX} tasks, cpu.idle 1"
     check(rep_.get(sb.LIMITS_KEY, [False, ""])[1] == want_lim,
           f"sandbox run: the scope applies MemoryMax, MemorySwapMax=0, TasksMax and CPUWeight=idle "

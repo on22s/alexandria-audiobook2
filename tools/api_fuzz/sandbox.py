@@ -29,9 +29,11 @@ Inside bwrap, `confine` adds two kernel layers before the command starts:
 - seccomp: no socket(AF_UNIX) and no socketpair but SOCK_STREAM (a stream pair
   is already connected, so it cannot address a socket by path; a datagram pair
   could send to one), so no Unix socket on the host is reachable, even one made
-  after the start-time scan. No io_uring, no x32 syscall, and a foreign
-  architecture (i386 through int 0x80) is killed. No prlimit, priority,
-  I/O-priority or scheduler change aimed at another process.
+  after the start-time scan. No io_uring, no Linux AIO, no x32 syscall, and a
+  foreign architecture (i386 through int 0x80) is killed. No prlimit, priority,
+  I/O-priority or scheduler change aimed at another process. No file lease
+  (fcntl F_SETLEASE), which would make a host process that opens a file the
+  sandbox can see for writing wait for the lease to break.
 - RLIMIT_FSIZE: no file grows past FILE_MAX.
 
 `run` also puts everything under one systemd scope with MemoryMax and TasksMax
@@ -72,6 +74,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import json
 import os
 import resource
@@ -102,12 +105,13 @@ RECORD = "record.json"
 FILE_MAX = 256 << 20
 SRV_MAX = 2 << 30
 # systemd scopes, each with no swap and an idle CPU weight (it yields to every non-idle cgroup, as nice 19
-# did when everything shared one cgroup). "sandbox": around the whole sandbox; a full run peaks at 649 MiB
-# (score6, page cache included), so 2 GiB is about three times the need and leaves the 14 GB this machine
-# keeps free. "reader": around collect and the triage on this side, which read what the sandbox wrote; the
+# did when everything shared one cgroup). "sandbox": around the whole sandbox; full runs peaked at 649 to
+# 913 MiB (page cache included; see the README), so 2 GiB is over twice the need and leaves the 14 GB this
+# machine keeps free. TasksMax: full runs peaked at 28 tasks (threads included); 128 leaves room for anyio's
+# 40-thread pool and asyncio's default executor (at most 32) on top of that. "reader": around collect and the triage on this side, which read what the sandbox wrote; the
 # streaming triage peaks well under it on the worst inputs the caps allow (see the README).
 MEMORY_MAX = 2 << 30
-TASKS_MAX = 4096
+TASKS_MAX = 128
 READER_MEMORY_MAX = 1 << 30
 READER_TASKS_MAX = 16
 SCOPES = {"sandbox": (MEMORY_MAX, TASKS_MAX), "reader": (READER_MEMORY_MAX, READER_TASKS_MAX)}
@@ -132,16 +136,18 @@ _SECCOMP_ARCH = {
                             "sched_setscheduler": 144, "sched_setaffinity": 203, "ioprio_set": 251,
                             "ioprio_get": 252, "prlimit64": 302, "sched_setattr": 314, "sched_getattr": 315,
                             "inotify_init": 253, "inotify_init1": 294, "fanotify_init": 300, "add_key": 248,
-                            "request_key": 249, "keyctl": 250}),
+                            "request_key": 249, "keyctl": 250, "io_setup": 206, "fcntl": 72}),
     "aarch64": (0xC00000B7, {"socket": 198, "socketpair": 199, "setpriority": 140, "sched_setparam": 118,
                              "sched_setscheduler": 119, "sched_setaffinity": 122, "ioprio_set": 30,
                              "ioprio_get": 31, "prlimit64": 261, "sched_setattr": 274, "sched_getattr": 275,
                              "inotify_init1": 26, "fanotify_init": 262, "add_key": 217, "request_key": 218,
-                             "keyctl": 219}),
+                             "keyctl": 219, "io_setup": 0, "fcntl": 25}),
 }
-# Calls refused outright: each takes from a per-user quota the user's other programs share (inotify
-# instances, fanotify groups, kernel keys). No kept route watches files or uses kernel keys.
-_QUOTA_CALLS = ("inotify_init", "inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl")
+# Calls refused outright: each takes from a quota the user's other programs share (inotify instances,
+# fanotify groups and kernel keys per user; Linux AIO contexts, fs.aio-max-nr, for the whole machine). No kept
+# route watches files, uses kernel keys or uses Linux AIO (asyncio and aiofiles use threads).
+_QUOTA_CALLS = ("inotify_init", "inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl", "io_setup")
+_F_SETLEASE = 1024  # fcntl command (linux/fcntl.h); no kept route takes a lease
 _NR_IO_URING_SETUP = 425
 _X32_BIT = 0x40000000
 # Calls that act on the process their first argument names (0: the caller).
@@ -325,7 +331,8 @@ def require_landlock() -> None:
 def _seccomp_program() -> bytes:
     """Classic BPF over seccomp_data (nr at 0, arch at 4, args[i] at 16 + 8 i, low word first).
 
-    Kill a foreign architecture. EPERM: any x32 number, io_uring_setup, the _QUOTA_CALLS, prlimit64 that sets another
+    Kill a foreign architecture. EPERM: any x32 number, io_uring_setup, the _QUOTA_CALLS, fcntl F_SETLEASE,
+    prlimit64 that sets another
     process's limit, setpriority and ioprio_set unless aimed at the caller itself, and the sched_set*
     calls with a nonzero pid. EACCES: socket(AF_UNIX) and socketpair of any type but SOCK_STREAM."""
     machine = os.uname().machine
@@ -352,6 +359,7 @@ def _seccomp_program() -> bytes:
     for name in _QUOTA_CALLS:
         if name in nr:  # aarch64 has no inotify_init
             j(nr[name], "eperm")
+    j(nr["fcntl"], "fcntl")
     j(nr["socket"], "socket")
     j(nr["socketpair"], "socketpair")
     j(nr["prlimit64"], "prlimit")
@@ -360,6 +368,9 @@ def _seccomp_program() -> bytes:
     for name in _PID_FIRST:
         j(nr[name], "pid0")
     ins += [(ret, 0, 0, allow)]
+    at("fcntl")  # cmd is an unsigned int: the low word is all of it
+    ins += [(ld, 0, 0, arg_lo[1])]
+    j(_F_SETLEASE, "eperm", "allow")
     at("socket")
     ins += [(ld, 0, 0, arg_lo[0])]
     j(socket.AF_UNIX, "eacces", "allow")
@@ -706,7 +717,8 @@ def _file_size_capped(work: str) -> tuple[bool, str]:
 # Harmless arguments for each _QUOTA_CALLS entry: unconfined, each returns a descriptor or fails with something
 # other than EPERM (EFAULT for the NULL key type, ENOKEY when there is no process keyring), never touching a quota.
 _QUOTA_PROBE_ARGS = {"inotify_init": (), "inotify_init1": (os.O_CLOEXEC,), "fanotify_init": (0x200, os.O_RDONLY),
-                     "add_key": (None, None, None, 0, -2), "request_key": (None, None, None, 0), "keyctl": (0, -2, 0)}
+                     "add_key": (None, None, None, 0, -2), "request_key": (None, None, None, 0), "keyctl": (0, -2, 0),
+                     "io_setup": (1, None)}  # NULL context pointer: EFAULT before any context is made
 
 
 def _rt_signals_queued(limit: int) -> int:
@@ -743,13 +755,33 @@ def _mq_refused() -> tuple[bool, str]:
     return True, errno.errorcode.get(ctypes.get_errno(), "?")
 
 
+def _lease_refused(work: str) -> tuple[bool, str]:
+    """fcntl(F_SETLEASE, F_RDLCK) must fail with EPERM. A read lease needs only a read-only descriptor and owning
+    the file, so without the refusal the sandbox could make host writers of any file it sees (git appending to a
+    reflog in the bound .git) wait out fs.lease-break-time. Tried on a file of the probe's own."""
+    path = os.path.join(work, "apifuzz-probe-lease")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("x")
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.fcntl(fd, _F_SETLEASE, 0)  # F_RDLCK
+    except OSError as exc:
+        return exc.errno == errno.EPERM, errno.errorcode.get(exc.errno or 0, str(exc))
+    else:
+        fcntl.fcntl(fd, _F_SETLEASE, 2)  # F_UNLCK
+        return False, "a read lease was taken"
+    finally:
+        os.close(fd)
+        os.remove(path)
+
+
 def _quota_checks() -> dict:
     """The per-user quotas the sandbox shares with the user's other programs: refused calls and capped limits."""
     r: dict[str, tuple[bool, str]] = {}
     nr = _SECCOMP_ARCH.get(os.uname().machine, (0, {}))[1]
     for name in _QUOTA_CALLS:
         if name in nr:
-            r[f"seccomp: no {name} (per-user quota)"] = _syscall_fails(nr[name], *_QUOTA_PROBE_ARGS[name])
+            r[f"seccomp: no {name} (shared quota)"] = _syscall_fails(nr[name], *_QUOTA_PROBE_ARGS[name])
     got = {n: resource.getrlimit(getattr(resource, n)) for n in QUOTA_RLIMITS}
     r["limits: per-user quotas capped (QUOTA_RLIMITS)"] = (
         all(got[n] == (c, c) for n, c in QUOTA_RLIMITS.items()), ", ".join(f"{n} {v}" for n, v in got.items()))
@@ -884,6 +916,7 @@ def probe(scratch: str, outside: dict, targets, sockets=(), abstract=(), scan: b
         resource.RLIMIT_NOFILE, resource.getrlimit(resource.RLIMIT_NOFILE)))[0], "")
     r["limits: no file grows past FILE_MAX"] = _file_size_capped(work)
     r.update(_quota_checks())
+    r["seccomp: no file lease (F_SETLEASE)"] = _lease_refused(work)
     for b in bounded:
         r[f"disk: {_real(b)} is a tmpfs of at most SRV_MAX bytes"] = _bounded_tmpfs(_real(b))
     for t in targets:
