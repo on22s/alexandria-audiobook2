@@ -150,6 +150,78 @@ assert(html.includes('Clone voices ignore per-line delivery instructions.'));
 assert(!/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/.test(html));
 ''')
 
+    def test_delivery_box_refreshes_after_batch_and_single_chunk_render_finish(self):
+        """#3392: editor reloads external clone delivery state when rendering finishes."""
+        self.run_js(r'''
+const capabilities=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-tts-capabilities.js'),'utf8');
+run(capabilities);
+element('tts-mode').value='external';
+let delivery={mode:'supported'}, rows=[{...chunk(0,'pending'),instruct:'Softly.',clone_ignores_delivery:true}];
+const gets=[];
+ctx.API.get=async path=>{gets.push(path);return path==='/api/tts/external-clone-delivery'?delivery:rows;};
+ctx.API.post=async()=>({total_chunks:1,workers:1});
+run("setTtsSavedMode('external');");
+await turn();
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+await ctx.loadChunks(true);
+// Batch render completion reloads saved server delivery state.
+let pollOpts=null;
+run("chunkSnapshotBook=currentBookFilename;chunkSnapshotBookToken='fixture-token';");
+Object.assign(ctx,{
+ showToast(){},showActionError(a,e){throw e;},cancelRender(){run('isRenderingAll=false;');},
+ getBatchOutcome:()=>({complete:true,completed:1,failed:0,cancelled:0,unfinished:0}),
+ runDriftCheck(){},refreshEditorChapterMap(){},
+ ensureEditorRenderSnapshot:async()=>rows,
+ isChunkPendingRender:c=>c.status!=='done'&&!!c.text?.trim(),
+ chunkStatusLabel:s=>s,
+ _startPolling:(_k,_f,opts)=>{pollOpts=opts;},
+});
+const batchStart=source.indexOf('async function _runBatchRender(');
+run(source.slice(batchStart,source.indexOf('window.renderAll =',batchStart)));
+gets.length=0;
+delivery={mode:'unsupported'};
+assert.equal(await ctx._runBatchRender('/api/generate_batch',false,{label:'batch',describeStart:()=>''}),true);
+assert(pollOpts && typeof pollOpts.onDone==='function');
+await pollOpts.onDone({audio:{running:false},chunks:[{...rows[0],status:'done'}]});
+await turn();
+assert.deepEqual(gets,['/api/tts/external-clone-delivery']);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+// Single-chunk render completion (generating -> done transition).
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+gets.length=0;
+delivery={mode:'supported'};
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert(gets.includes('/api/tts/external-clone-delivery'));
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+// Fast single-chunk render finishing before first poll sees generating.
+const genStart=source.indexOf('window.generateChunk =');
+run(source.slice(genStart,source.indexOf('window.cancelRender =',genStart)));
+Object.assign(ctx,{captureChunkMutation:()=>({query:'expected_book_token=fixture-token',isCurrent:()=>true}),saveRowEdits:async()=>{}});
+gets.length=0;
+delivery={mode:'unsupported'};
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.generateChunk(0);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,true);
+await ctx.loadChunks(true);
+await turn();
+assert(gets.includes('/api/tts/external-clone-delivery'));
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,false);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+// Local mode does not fetch delivery state after a render finishes.
+gets.length=0;
+run("setTtsSavedMode('local');");
+ctx._pendingSingleChunkDeliveryRefresh=true;
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert(!gets.includes('/api/tts/external-clone-delivery'));
+''')
+
     def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
         self.run_js(r'''
 const start = source.indexOf('function updateChunkRow(');

@@ -238,6 +238,7 @@ RECOVERY_HELPERS = ('showActionError', 'getActionErrorMessage')
 # '<subject> copied to the clipboard.' (#2018).
 EXTRA_SHOWN_ARGS = {name: (2, 'recovery') for name in RECOVERY_HELPERS}
 EXTRA_SHOWN_ARGS['copyToClipboard'] = (1, 'subject')
+EXTRA_SHOWN_ARGS['append'] = (1, 'option label')
 
 
 def argument_starts(text, index):
@@ -428,6 +429,20 @@ class ScannerFixtureTests(unittest.TestCase):
         found = [(site, raw) for _line, site, raw in scan(source)]
         self.assertEqual([('copyToClipboard subject', 'Persona prompt')], found)
 
+    def test_a_bare_option_append_label_is_reported(self):
+        source = ("append('', '-- None --');\n"
+                  "append('', '-- No speaker selected --');\n"
+                  "append(current, current === self ? `${current} (invalid self-alias)` : `${current} (custom)`);\n"
+                  "append(name, t('voice.card.alias-none', '-- None --'));\n"
+                  "formData.append('file', file);\n"
+                  "params.append('chapters', 'value');\n")
+        found = [(site, raw) for _line, site, raw in scan(source)]
+        self.assertIn(('append option label', '-- None --'), found)
+        self.assertIn(('append option label', '-- No speaker selected --'), found)
+        self.assertIn(('append option label arm', '${current} (invalid self-alias)'), found)
+        self.assertIn(('append option label arm', '${current} (custom)'), found)
+        self.assertEqual(4, len(found))
+
     def test_a_bare_recovery_argument_is_reported_even_when_the_action_is_translated(self):
         source = ("showActionError(t('core.save.failed', 'Could not save'), err, 'Try again later.');\n"
                   "getActionErrorMessage(t('core.load.failed', 'Could not load'), err, `Reload ${name} first.`);\n"
@@ -517,6 +532,30 @@ class SourceLiteralTests(unittest.TestCase):
                 self.assertTrue(reason.strip(), 'an allowlist entry must state its reason')
                 self.assertIn(literal, findings,
                               'this allowlist entry is no longer needed; delete it')
+
+    def test_dropdown_option_templates_and_setup_prompt_help_have_no_bare_english(self):
+        """#3424: Setup prompt help and dropdown option templates must stay localized."""
+        html = (JS.parent / 'index.html').read_text(encoding='utf-8')
+        match = re.search(r'<div class="form-text"><span data-i18n="setup\.prompts\.user-prompt\.help">.*?</div>', html)
+        self.assertIsNotNone(match, 'setup.prompts.user-prompt.help block not found')
+        bare = re.sub(r'<span\b[^>]*\bdata-i18n="[^"]+"[^>]*>.*?</span>', '', match.group(0))
+        bare = re.sub(r'<code>.*?</code>', '', bare)
+        bare = re.sub(r'<[^>]+>', '', bare).strip()
+        self.assertEqual('', bare, 'untranslated text remains in setup.prompts.user-prompt.help: ' + repr(bare))
+        core = source_of(CORE)
+        for label in ('(invalid self-alias)', '-- No speaker selected --', '(custom)'):
+            start = core.index('function renderInitialAliasOptions(')
+            end = core.index('function onVoiceRosterInteraction(', start)
+            block = core[start:end]
+            for line in block.splitlines():
+                if label in line and 't(' not in line:
+                    self.fail('untranslated dropdown label in voice roster helper: ' + line.strip())
+        speaker_start = core.index('function buildSpeakerSelect(')
+        speaker_end = core.index('function buildHtmlChoice(', speaker_start)
+        for line in core[speaker_start:speaker_end].splitlines():
+            if ('(custom)' in line or '-- No speaker selected --' in line) and 't(' not in line:
+                self.fail('untranslated dropdown label in buildSpeakerSelect: ' + line.strip())
+        self.assertNotIn("saved.value + ' (custom)'", core)
 
 
 if __name__ == '__main__':
