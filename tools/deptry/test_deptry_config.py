@@ -30,6 +30,8 @@ MODULES = {
     'transitive_user.py': 'import idna\n',
     'ignored_user.py': 'import torch\nimport argostranslate\n',
     'first_party_user.py': 'import gpu_stats\n',
+    # Declared only in requirements-qwen.txt, a production file.
+    'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
     'experiment_package_user.py': 'import scipy\n',
     # Declared only in a requirements_files_dev file.
     'dev_package_user.py': 'import aa2_synthetic_dev_package\n',
@@ -41,11 +43,13 @@ MODULES = {
 }
 REQUIREMENTS = {
     'requirements.txt': 'requests==2.34.2\n',
+    'requirements-qwen.txt': 'aa2_synthetic_qwen_package==1.0\n',
     'requirements-experiments.txt': 'scipy==1.15.3\n',
     'requirements-test.txt': 'aa2_synthetic_dev_package==1.0\n',
 }
 CLEAN_MODULES = {
     'declared_user.py': 'import requests\n',
+    'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
     'experiments/probe.py': 'import scipy\n',
 }
 
@@ -110,6 +114,7 @@ class DeptryConfigTests(unittest.TestCase):
             with self.subTest(scan=scan):
                 reported = {(module, path) for _, module, path in self._findings(scan)}
                 self.assertNotIn(('requests', 'declared_user.py'), reported)
+                self.assertNotIn(('aa2_synthetic_qwen_package', 'qwen_user.py'), reported)
                 self.assertNotIn(('torch', 'ignored_user.py'), reported)
                 self.assertNotIn(('argostranslate', 'ignored_user.py'), reported)
                 self.assertNotIn(('gpu_stats', 'first_party_user.py'), reported)
@@ -169,6 +174,13 @@ class DeptryConfigTests(unittest.TestCase):
         self.assertEqual(1, completed.returncode, completed.stdout + completed.stderr)
         self.assertIn('full (exit 1)', completed.stderr)
         self.assertIn('production (exit 1)', completed.stderr)
+
+    def test_check_fails_when_only_the_production_scan_finds(self):
+        modules = {**CLEAN_MODULES, 'experiment_package_user.py': 'import scipy\n'}
+        completed = _run_check(_build_tree(Path(self._temp.name) / 'production_only', modules))
+        self.assertEqual(1, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn('deptry found problems in: production (exit 1)', completed.stderr)
+        self.assertNotIn('full (exit', completed.stderr)
 
     def test_check_passes_a_clean_tree(self):
         script = _build_tree(Path(self._temp.name) / 'clean', CLEAN_MODULES)
