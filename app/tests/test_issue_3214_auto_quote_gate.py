@@ -2612,6 +2612,24 @@ class AutoQuoteGateTests(unittest.TestCase):
                 verdicts.append(True)
         return "".join("1" if verdict else "0" for verdict in verdicts)
 
+    def test_cut_pause_keeps_its_retained_delimiters(self):
+        # #3320: a pause cut across chunks keeps the delimiter spelled in the source, a run of dots or a
+        # dash with its spaces (the longest folded edge), on every recovery path.
+        for chunks, batches in (
+                (["Oh… “— ..", ".” . He went."],
+                 [[{"type": "NARRATOR", "text": "Oh…"}, {"type": "SPOKEN", "text": "— .."}],
+                  [{"type": "SPOKEN", "text": ".."}, {"type": "NARRATOR", "text": "He went."}]]),
+                (["Oh… “....", ".” . He went."],
+                 [[{"type": "NARRATOR", "text": "Oh…"}, {"type": "SPOKEN", "text": "...."}],
+                  [{"type": "SPOKEN", "text": ".."}, {"type": "NARRATOR", "text": "He went."}]]),
+                (["‘…", "—’‘…！’‘?Wick wick…?’‘…", "!’ The port light faded."],
+                 [[{"type": "SPOKEN", "text": "‘…"}], [{"type": "SPOKEN", "text": "—…！?Wick wick…?…"}],
+                  [{"type": "SPOKEN", "text": "!’"}, {"type": "NARRATOR", "text": "The port light faded."}]])):
+            for target in range(len(chunks) - 1):
+                for system in (False, True):
+                    with self.subTest(chunks=chunks, target=target, system=system):
+                        self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), "10101")
+
     def test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading(self):
         # #3322 (score6 L1, L2): `‘em` or `‘n` that opens real speech (a stammer, a hesitation, Portuguese,
         # Dutch) and an elided word inside speech opened outside the pause's window (carried from the
@@ -2834,6 +2852,38 @@ class AutoQuoteGateTests(unittest.TestCase):
             start = text.rfind(pause)
             with self.subTest(chunk=text):
                 self.assertIn((start, start + len(pause) - 1), pq._get_pause_elisions(text))
+
+    def test_elision_decision_is_exact_for_each_pause_and_flag(self):
+        # #3322: the exact decision set, so each step of the window, the mark rule and the pairing loop is
+        # pinned (round 8 mutants that left every row above unchanged).
+        def at(text, pause):
+            start = text.rfind(pause)
+            return start, start + len(pause) - 1
+        for text, opened, open_end, pauses in (
+                # every pause is masked, and a refused earlier pause does not stop the later one
+                ("give ‘em all ‘ …? ’ ‘ …? ’", False, False, ["‘ …? ’"]),
+                ("give ‘em all ‘ …? ’ ‘…?’", False, False, ["‘…?’"]),
+                # a pause the window refuses does not stop a later one in the chunk
+                ("give ‘em all ‘…?’ x.\n\ngive ‘em all ‘…?’", True, False, ["‘…?’"]),
+                ("give ‘em all " + "a" * 490 + " ‘…?’ x.\n\ngive ‘em all ‘…?’", False, False, ["‘…?’"]),
+                # the window is the pause's own paragraph, also when the chunk ends with a blank line
+                ("Rain.\n\ngive ‘em all \n\n‘…?’", False, False, []),
+                ("Rain.\n\ngive ‘em all ‘…?’\n\n", False, False, ["‘…?’"]),
+                # speech carried in reaches only the chunk's first paragraph
+                ("Rain.\n\ngive ‘em all ‘…?’", True, False, ["‘…?’"]),
+                ("give ‘em all ‘…?’", True, False, []),
+                # a mark glued straight after the pause's closer counts
+                ("give ‘em all ‘…?’’s hat", False, False, []),
+                ("give ‘em all ‘…?’ hat", False, False, ["‘…?’"]),
+                # a trailing blank line with nothing after it: the next chunk decides
+                ("give ‘em all ‘…?’\n\n", False, True, []),
+                ("give ‘em all ‘…?’\n\n", False, False, ["‘…?’"]),
+                # another unpaired opener beside the word, and a word that pairs with a closer
+                ("‘Go,’ he said. give ‘em she ‘em ‘…?’", False, False, []),
+                ("Give ‘em room,’ she said. She turned. ‘…?’ He left.", False, False, [])):
+            with self.subTest(text=text, opened=opened, open_end=open_end):
+                self.assertEqual(pq._get_pause_elisions(text, opened, open_end),
+                                 frozenset(at(text, pause) for pause in pauses))
 
     def test_elided_word_beside_a_word_final_mark_falls_to_main(self):
         # Score4 N1: in `give ‘em … ‘…?’ … Smiths’.` the scanner pairs the elided word with the word-final
