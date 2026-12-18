@@ -71,7 +71,9 @@ class SegmentOutputBudgetTests(unittest.TestCase):
             280, self.params, 1024, source_text=source))
 
     def test_unicode_escaping_crlf_and_blank_line_arithmetic(self):
-        cases = [("他は言った。", 2521), ('A "quote" \\ path.', 3174)]
+        # Japanese counts one token per character (#3433): 6 x 140 characters
+        # at 1 instead of 1/3 add 560 to the old 2521.
+        cases = [("他は言った。", 3081), ('A "quote" \\ path.', 3174)]
         for line, expected in cases:
             with self.subTest(line=line):
                 source = "\r\n \t\r\n".join([line] * 140)
@@ -456,3 +458,171 @@ class SegmentOutputBudgetTests(unittest.TestCase):
                                        self.source, self.params)
         self.assertTrue(result)
         self.assertEqual([840], seen)
+
+
+# Synthetic sentences written for #3433; no book text.
+_ZH_NARRATION = ("小明走进院子，看了看天色，又低头整理桌上的书。", "风从山谷里吹来，树叶沙沙作响。",
+                 "她把茶杯放回桌上，沉默了很久，才慢慢站起身来。")
+_ZH_SPEECH = ("“今天的雨下得真大，我们明天再出发吧。”", "“你说的这些话，我一句也不相信。”")
+_JA_NARRATION = ("少年は窓の外を眺めながら、静かにため息をついた。", "古い時計が三回鳴り、部屋はまた静かになった。",
+                 "彼女は手紙を机の上に置いて、ゆっくりと立ち上がった。")
+_JA_SPEECH = ("「明日は早く起きなければならない。」", "「そんなことは、誰にも分からないよ。」")
+# Measured on a local Chinese set that is not in the repo (#3433): 691 Qwen4
+# replies fit 0.60 tokens per Chinese character and 0.46 per other character of
+# the visible reply. A budget must cover a reply priced at these rates.
+_REPLY_TOKENS_PER_UNSPACED = 0.60
+_REPLY_TOKENS_PER_OTHER = 0.46
+
+
+def _unspaced_paragraph(narration, speech, sentences):
+    # One quoted line after every three narration sentences: about the row
+    # density of the measured replies (a median of 11 rows for 452 characters).
+    return "".join(speech[index // 4 % 2] if index % 4 == 3 else narration[index % 4 % 3]
+                   for index in range(sentences))
+
+
+def _reply_rows(paragraph, opener, closer):
+    rows, cursor = [], 0
+    while (start := paragraph.find(opener, cursor)) >= 0:
+        end = paragraph.index(closer, start) + 1
+        if start > cursor:
+            rows.append({"type": "NARRATOR", "text": paragraph[cursor:start]})
+        rows.append({"type": "SPOKEN", "text": paragraph[start:end]})
+        cursor = end
+    if cursor < len(paragraph):
+        rows.append({"type": "NARRATOR", "text": paragraph[cursor:]})
+    return rows
+
+
+def _expected_reply_tokens(rows):
+    reply = json.dumps(rows, ensure_ascii=False)
+    unspaced = sum(1 for character in reply if "\u3000" <= character <= "\u9fff" or "\uff00" <= character <= "\uffef")
+    return unspaced * _REPLY_TOKENS_PER_UNSPACED + (len(reply) - unspaced) * _REPLY_TOKENS_PER_OTHER
+
+
+class UnspacedScriptBudgetTests(unittest.TestCase):
+    """#3433: Chinese and Japanese Step 1 budgets count characters, not split() words."""
+
+    def setUp(self):
+        self.params = LLMGenParams(
+            max_tokens=4096, hard_max_tokens=16384, temperature=0,
+            structured_output="off", segmentation="llm",
+            segment_system_prompt="Segment the source.",
+            segment_user_prompt_template="{chunk}")
+        self.zh = _unspaced_paragraph(_ZH_NARRATION, _ZH_SPEECH, 40)
+        self.ja = _unspaced_paragraph(_JA_NARRATION, _JA_SPEECH, 40)
+
+    def get_budget(self, text, **kwargs):
+        return tp.resolve_completion_ceiling(len(text.split()), self.params, source_text=text, **kwargs)
+
+    def test_first_budget_covers_a_chinese_or_japanese_reply(self):
+        for name, text, opener, closer in (("zh", self.zh, "“", "”"), ("ja", self.ja, "「", "」")):
+            with self.subTest(language=name):
+                self.assertEqual(1, len(text.split()))
+                expected = _expected_reply_tokens(_reply_rows(text, opener, closer))
+                self.assertGreater(expected, 512)
+                # The old estimate (characters / 3) falls short of the reply;
+                # the per-character estimate covers it.
+                self.assertLess(self.get_budget(text, count_unspaced_scripts=False), expected)
+                self.assertGreaterEqual(self.get_budget(text), expected)
+
+    def test_english_budgets_are_unchanged(self):
+        texts = ("\n".join(["a b"] * 140), " ".join(["a b"] * 140),
+                 '"Run!" she said. "They are almost here."\n\nHe did not move.',
+                 "Café naïve — “curly” quotes… and an em dash.", "")
+        for text in texts:
+            with self.subTest(text=text[:20]):
+                self.assertEqual(self.get_budget(text, count_unspaced_scripts=False), self.get_budget(text))
+                self.assertEqual((len(text) + 2) // 3, tp.get_unspaced_output_token_estimate(text))
+
+    def test_mixed_paragraph_adds_only_for_its_unspaced_characters(self):
+        english = '"The rain is heavy today," she said, and set the cup on the table. '
+        chinese = "小明走进院子看了看天色又低头整理桌上的书"
+        for repeat in (5, 20):
+            mixed = "\n".join([chinese + english] * repeat)
+            with self.subTest(repeat=repeat):
+                # Each Chinese character moves from 1/3 to 1 token; the rest keep 1/3.
+                gained = (tp.get_unspaced_output_token_estimate(mixed)
+                          - tp.get_prompt_token_estimate([{"content": mixed}]))
+                self.assertLessEqual(abs(gained - 2 * len(chinese) * repeat / 3), 1)
+                # The English words' floor still applies, so the budget never shrinks.
+                old = self.get_budget(mixed, count_unspaced_scripts=False)
+                self.assertEqual(max(old, tp.get_unspaced_output_token_estimate(
+                    json.dumps([{"type": "NARRATOR", "text": line} for line in mixed.splitlines()],
+                               ensure_ascii=False, indent=2))), self.get_budget(mixed))
+
+    def test_request_carries_the_larger_budget_within_context_and_refuses_oversized_input(self):
+        sent = []
+        def create(**kwargs):
+            sent.append(kwargs["max_tokens"])
+            return NS(choices=[NS(message=NS(content="[]"), finish_reason="length")], usage=None)
+        client = NS(chat=NS(completions=NS(create=create)))
+        budget = self.get_budget(self.zh)
+        for changes, expected in (({}, budget), ({"context_length": 1200}, None)):
+            with self.subTest(changes=changes):
+                sent.clear()
+                tp._call_segment(client, "fixture", self.zh, "Segment the source.", self.zh,
+                                 replace(self.params, **changes), "SEGMENT", 0, None)
+                self.assertEqual(1, len(sent))
+                if expected is None:
+                    # The context still bounds the request: never the full budget.
+                    self.assertLess(sent[0], budget)
+                else:
+                    self.assertEqual(expected, sent[0])
+        create_mock = Mock()
+        attempts = []
+        self.assertEqual([], tp._call_segment(
+            NS(chat=NS(completions=NS(create=create_mock))), "fixture", self.zh,
+            "Segment the source.", self.zh, replace(self.params, max_input_tokens=10),
+            "SEGMENT", 0, None, attempt_observer=attempts.append))
+        create_mock.assert_not_called()
+        self.assertEqual("context_budget", attempts[0]["error_category"])
+
+    def test_reply_that_cannot_fit_still_reaches_the_adaptive_split(self):
+        source = "\n\n".join([self.zh] * 3)
+        sent = []
+        def create(**kwargs):
+            chunk = kwargs["messages"][-1]["content"].split("\n\nYour previous response was rejected", 1)[0]
+            sent.append((len(chunk), kwargs["max_tokens"]))
+            if len(chunk) > len(self.zh) + 2:
+                return NS(choices=[NS(message=NS(content="[]"), finish_reason="length")], usage=None)
+            rows = [{"type": "NARRATOR", "text": line} for line in chunk.splitlines() if line.strip()]
+            return NS(choices=[NS(message=NS(content=json.dumps(rows, ensure_ascii=False)),
+                                  finish_reason="stop")], usage=None)
+        resolution = []
+        result = tp.segment_chunk_adaptively(
+            NS(chat=NS(completions=NS(create=create))), "fixture", source, self.params,
+            resolution_sink=resolution)
+        self.assertEqual(["adaptive_split"], resolution)
+        # Step 1 keeps speech as SPOKEN rows without its quote marks.
+        letters = lambda text: "".join(ch for ch in text if ch not in "“” \n")
+        self.assertEqual(letters(source), letters("".join(r["text"] for r in result)))
+        self.assertTrue(all(budget <= self.get_budget(source) for _, budget in sent))
+
+    def test_chunk_layout_keeps_the_estimate_saved_receipts_were_planned_with(self):
+        source = "\n\n".join([self.zh] * 12)
+        params = replace(self.params, context_length=6000, hard_max_tokens=16384)
+        expected = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
+        self.assertGreater(len(expected), 1)
+        # This layout is one the per-character estimate would have cut differently.
+        ceiling = tp.resolve_completion_ceiling
+        with patch.object(tp, "resolve_completion_ceiling", lambda *a, count_unspaced_scripts=True, **k:
+                          ceiling(*a, **k)):
+            moved = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
+        self.assertNotEqual(tp.get_segment_chunk_digests(expected), tp.get_segment_chunk_digests(moved))
+        # The planner never calls the per-character estimate, so a recovery
+        # replay of a receipt planned before #3433 gets the same chunk digests.
+        with patch.object(tp, "get_unspaced_output_token_estimate",
+                          side_effect=AssertionError("planner used the request estimate")):
+            replay = tp.get_segment_chunk_records(source, 40000, params, relocate_source_cuts=True)
+        self.assertEqual(tp.get_segment_chunk_digests(expected), tp.get_segment_chunk_digests(replay))
+
+    def test_preflight_predicts_the_per_character_budget(self):
+        settings = {"chunk_size": 100000, "max_tokens": 4096,
+                    "segment_output_ratio": 3.0, "segmentation": "llm"}
+        report = tp.build_three_pass_request_preflight(self.zh, settings, 0, 1, params=self.params)
+        self.assertEqual(self.get_budget(self.zh), report["largest_predicted_completion"])
+        limit = self.get_budget(self.zh, count_unspaced_scripts=False)
+        report = tp.build_three_pass_request_preflight(
+            self.zh, settings, 0, 1, params=replace(self.params, hard_max_tokens=limit))
+        self.assertTrue(report["exceeds_output_ceiling"])

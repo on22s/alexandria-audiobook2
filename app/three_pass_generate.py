@@ -2935,7 +2935,10 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         else:
             system_prompt, user_template = get_segment_request_prompts(
                 params, chunk=text, quote_analysis=analysis if grounded else None)
-        output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text)
+        # Chunk layouts are saved in run receipts (chunk_digests) and replayed
+        # on recovery, so they keep the estimate they were planned with (#3433).
+        output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text,
+                                                   count_unspaced_scripts=False)
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
@@ -5476,21 +5479,47 @@ def bound_index_request_params(call_params, entry_count, per_entry_tokens):
 
 
 def resolve_completion_ceiling(source_words, params, reasoning_allowance=0, *,
-                               source_text=None):
+                               source_text=None, count_unspaced_scripts=True):
     """Bound segmentation output, leaving room for invisible reasoning.
 
     Keep the word-ratio floor and estimate JSON overhead for line-heavy text.
     One object per nonblank line is a budgeting surrogate, not a segmentation
     rule or a tokenizer guarantee. Words-only callers retain their old bound.
     Reasoning is added once, separately from the visible output allowance.
+    Chinese and Japanese characters count one token each (#3433) unless
+    count_unspaced_scripts is False, which keeps the 3-characters-per-token
+    estimate that saved chunk layouts were planned with.
     """
     visible = max(512, math.ceil(max(1, source_words) * params.segment_output_ratio))
     if source_text is not None:
         entries = [{"type": "NARRATOR", "text": line}
                    for line in source_text.splitlines() if line.strip()]
         serialized = json.dumps(entries, ensure_ascii=False, indent=2)
-        visible = max(visible, get_prompt_token_estimate([{"content": serialized}]))
+        estimate = (get_unspaced_output_token_estimate(serialized) if count_unspaced_scripts
+                    else get_prompt_token_estimate([{"content": serialized}]))
+        visible = max(visible, estimate)
     return visible + max(0, int(reasoning_allowance))
+
+
+# Chinese and Japanese characters (ideographs, kana, CJK punctuation and
+# full-width forms). These scripts have no spaces, so split() sees about one
+# "word" per paragraph, and they tokenize near one token per character, not
+# three characters per token (#3433).
+_UNSPACED_SCRIPT_CHARACTER = re.compile(
+    "[\u3000-\u303f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
+    "\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]")
+
+
+def get_unspaced_output_token_estimate(text):
+    """Estimate reply tokens with Chinese and Japanese characters at one token each.
+
+    Every other character keeps the 3-characters-per-token rate of
+    get_prompt_token_estimate, so text without these characters gets exactly
+    that estimate. Only the Step 1 output budget uses this; prompt admission
+    keeps get_prompt_token_estimate.
+    """
+    rest, unspaced = _UNSPACED_SCRIPT_CHARACTER.subn("", text)
+    return unspaced + get_prompt_token_estimate([{"content": rest}])
 
 
 MAX_REPLACEMENT_DENSITY = 0.02

@@ -18896,6 +18896,13 @@
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_split_preserves_witness_at_an_external_seam"
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_split_uses_sentence_ends_and_paired_speech_in_dash_books"
     , "tests.test_segment_output_budget.SegmentOutputBudgetTests.test_unicode_escaping_crlf_and_blank_line_arithmetic"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_chunk_layout_keeps_the_estimate_saved_receipts_were_planned_with"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_english_budgets_are_unchanged"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_first_budget_covers_a_chinese_or_japanese_reply"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_mixed_paragraph_adds_only_for_its_unspaced_characters"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_preflight_predicts_the_per_character_budget"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_reply_that_cannot_fit_still_reaches_the_adaptive_split"
+    , "tests.test_segment_output_budget.UnspacedScriptBudgetTests.test_request_carries_the_larger_budget_within_context_and_refuses_oversized_input"
   ]
   , "test_segment_split_join": [
     "tests.test_segment_split_join.SegmentSplitJoinTests.test_divider_repair_requires_whole_lines_and_rejects_the_entire_bad_gap"
