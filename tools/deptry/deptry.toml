@@ -63,8 +63,9 @@ known_first_party = [
 [tool.deptry.package_module_name_map]
 # The distribution name differs from the import name.
 praat-parselmouth = "parselmouth"
-# Named here too so the mapping holds where the package is not installed.
-scikit-learn = "sklearn"
+# requirements-experiments.txt is not installed for the scan, so deptry cannot
+# read this mapping from package metadata. (scikit-learn needs no entry:
+# librosa from requirements.txt installs it.)
 beautifulsoup4 = "bs4"
 
 [tool.deptry.per_rule_ignores]
