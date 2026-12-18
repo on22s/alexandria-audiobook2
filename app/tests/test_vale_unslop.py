@@ -929,9 +929,12 @@ class ValeCanaryTests(unittest.TestCase):
 
     def test_numeric_ranges_and_minus_signs_are_not_dashes(self):
         for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is 5 - 3.\n",
-                     "Pages A–J were read.\n", "Lines 1–~595.\n", "| seed | — |\n|---|---|\n| a | – |\n"):
+                     "Pages A–J were read.\n", "Lines 1–~595.\n", "| seed | — |\n|---|---|\n| a | – |\n",
+                     "Gains of 35--37% held.\n", "Scores 0--5/20.\n", "Lines 1--~595.\n"):
             self.assertEqual(self._lint(text), [], text)
         self.assertEqual(len(self._lint("Pages A – J were read.\n")), 1)
+        for text in ("Phase 2--the plan held.\n", "The plan--3 days.\n", "Gains 35 -- 37% held.\n"):
+            self.assertEqual(len(self._lint(text)), 1, text)
 
     def test_each_rule_in_a_footnote(self):
         for sentence, rule in FOOTNOTE_CASES:

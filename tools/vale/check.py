@@ -619,10 +619,13 @@ def _is_double_hyphen_dash(text, start, next_chars):
     """True when the "--" at start is a dash: after a word, or spaced with text after it.
 
     "--flag" at the start of a token is a command flag, and a "--" with
-    nothing after it in the paragraph is left alone.
+    nothing after it in the paragraph is left alone. An unspaced "--" with
+    a digit on each side ("35--37%", "1--~595") is a numeric range.
     """
     following = text[start + 2:] + (" " + "".join(char for char, _ in next_chars) if next_chars else "")
     if not following.strip():
+        return False
+    if start > 0 and text[start - 1].isdigit() and re.match(r"~?\d", following):
         return False
     if _starts_token(text, start):
         return following[0].isspace()

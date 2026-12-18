@@ -2,7 +2,8 @@
 # Exceptions: a dash between two digits is a numeric range ("30–60 s",
 # "1–~595"), an unspaced en dash between two letters or digits is a range or
 # a name ("A–J", "P42a–f", "Mann–Whitney"), and a dash alone in a table cell
-# is a placeholder, so none is punctuation. Em dashes have no range
+# is a placeholder, so none is punctuation. An unspaced "--" between two
+# digits is a numeric range too ("35--37%", "0--5/20", "1--~595"). Em dashes have no range
 # exception besides digits ("deployment—not" is flagged).
 # A spaced hyphen (one or more spaces or tabs on each side) is a dash by
 # default, and so is "--" after a word or between spaces. The allowlist, the
@@ -30,6 +31,7 @@ tokens:
   - '–(?=\s*(?:[^\w\s~]|~(?!\d)|_)|\s+[^\W\d_])'
   - '(?<![^\W_])–(?=[^\W\d_])'
   - '(?<=\s)--(?=\s)'
-  - '(?<![-<>!])(?<!(?:^|\s)[(\[{"''“‘]*)--(?=[^\->])'
+  - '(?<![-<>!\d])(?<!(?:^|\s)[(\[{"''“‘]*)--(?=[^\->])'
+  - '(?<=\d)--(?!~?\d)(?=[^\->])'
   - '(?<=[^\s|]\s+)(?<!(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)'
   - '(?<=(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)(?!\s+(?:\d|(?![aAI](?!\w)\s*[^\W\d_])[^\W\d_](?!\w)))'
