@@ -43,6 +43,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The SIGINT and Ctrl-C checks need SIGINT at its default. A shell started with
+# `&` from a script (or under nohup) inherits it ignored, and bash can neither
+# trap nor reset a signal ignored on entry, so those checks would fail for a
+# reason that has nothing to do with run.sh.
+if [ -n "$(trap -p INT)" ]; then
+  echo "selftest: SIGINT is ignored in this shell (started with & or nohup from a script?);" \
+    "start it with SIGINT at its default (from a terminal, or reset it before exec)" >&2
+  exit 2
+fi
+
 FAILED=0
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; FAILED=1; }
@@ -303,6 +313,10 @@ signal_case() {
   while kill -0 "$BG_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
   if kill -0 "$BG_PID" 2>/dev/null; then
     fail "$label: run.sh still running 120s after SIG$sig"
+    # Stop it so the later checks are not judged against its leftovers.
+    kill -TERM "$BG_PID" 2>/dev/null
+    wait "$BG_PID" 2>/dev/null
+    BG_PID=''
     return
   fi
   wait "$BG_PID"
@@ -441,9 +455,9 @@ ctrl_c_case() {
   rc=$?
   BG_PID=''
   if [ "$in_window" -eq 1 ]; then
-    pass "$label: the signal landed while $what was being deleted"
+    pass "$label: the signal landed inside its window ($what)"
   else
-    fail "$label: the signal missed the delete of $what; nothing was tested"
+    fail "$label: the signal missed its window ($what); nothing was tested"
   fi
   local padded
   padded=$(tar -tzf "$out/db.tar.gz" 2>/dev/null | grep -c 'zzpadding/[0-9]*/[0-9]')
