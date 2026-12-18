@@ -53,7 +53,9 @@ archive is written under a temporary name and renamed into place, so neither a
 signal nor a tar error leaves a partial `db.tar.gz`. A signal that arrives after
 it is in place leaves it and the run's own stop reason untouched. If tar fails
 (a full disk, an unreadable file), the run exits 2, keeps `db/` unpacked,
-removes the partial archive and records `pack: failed` in `meta.json`.
+removes the partial archive and records `pack: failed` in `meta.json` when
+space permits (`meta.json` is updated through a temp file and rename, so a
+failed write never truncates it).
 `--out` must not already hold a database (`db.tar.gz` or `db/`). Results
 stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
 `fuzz.log`, `db.tar.gz` (the example database, packed: unpacked, a 30-minute
@@ -68,11 +70,13 @@ group within about a second when it drops
 below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU variables are emptied for
 everything it starts.
 
-The self-test exits 0 when every check passes, 1 when one fails, and 4 when
+The self-test exits 0 when every check passes, 1 when one fails, 2 when
+refused because SIGINT was ignored, and 4 when
 nothing failed but a case was INVALID: this machine refused or stopped its run
 (for example, less than 14 GB available). An INVALID case tested nothing; it
-prints run.sh's reason, and the self-test needs a rerun. A failing case prints
-run.sh's output.
+prints run.sh's reason, and the self-test needs a rerun. Exit 4 again while
+`free -g` shows 14 GB or more available is a failure; report it. A failing case
+prints run.sh's output.
 
 To stop a run, send SIGTERM (or press Ctrl-C in a terminal). A run started with
 `&` from a non-interactive script inherits SIGINT as ignored, so SIGINT does

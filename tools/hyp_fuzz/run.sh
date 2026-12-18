@@ -219,9 +219,11 @@ property_modules() {
 
 write_json() {
   # write_json FILE key=value ... (values are strings; *_json keys are raw JSON).
+  # Written to a temp file in the same directory and renamed into place so a
+  # failed write (such as a full disk) never truncates an existing meta.json.
   local file=$1; shift
   "$VENV/bin/python" - "$file" "$@" <<'PY'
-import json, sys
+import json, os, sys, tempfile
 path, *pairs = sys.argv[1:]
 data = {}
 try:
@@ -235,8 +237,19 @@ for pair in pairs:
         data[key[:-5]] = json.loads(value)
     else:
         data[key] = value
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(data, handle, indent=2, ensure_ascii=False)
+directory = os.path.dirname(os.path.abspath(path))
+fd, tmp = tempfile.mkstemp(prefix=".meta.", suffix=".tmp", dir=directory)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False)
+        handle.flush()
+    os.replace(tmp, path)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PY
 }
 
@@ -396,7 +409,7 @@ cmd_fuzz() {
   if ! pack_db "$run_dir"; then
     # The run itself finished: keep its stop reason, record the pack failure,
     # and leave db/ for cleanup to keep as it is (no second attempt).
-    write_json "$run_dir/meta.json" "pack=failed; db/ kept unpacked"
+    write_json "$run_dir/meta.json" "pack=failed; db/ kept unpacked" || true
     RUN_DIR=''
     die "could not pack $run_dir/db (see the tar error above); the database is kept unpacked there"
   fi
