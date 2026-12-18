@@ -262,6 +262,54 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                  patch.object(script_router, "SCRIPT_PATH", str(script_path)):
                 self.assertFalse(script_router._is_completed_other_selection_checkpoint(state, str(book_b)))
 
+    def test_unreadable_checkpoint_with_other_selection_refuses_with_409_and_keeps_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            cp_path = Path(three_pass_checkpoint_path(str(script_path)))
+            corrupt_bytes = b"{corrupt checkpoint json"
+            cp_path.write_bytes(corrupt_bytes)
+            self._assert_start_refuses_409(root, uploads, script_path, book_b)
+            self.assertEqual(cp_path.read_bytes(), corrupt_bytes)
+
+    def test_retry_with_completed_other_selection_checkpoint_does_not_discard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            cp_path = Path(three_pass_checkpoint_path(str(script_path)))
+            before_bytes = cp_path.read_bytes()
+            with patch.object(script_router, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
+                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+                 patch.object(core, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
+                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+                 patch.object(script_router, "three_pass_refusal", return_value=None), \
+                 patch.object(script_router, "run_process") as run_proc, \
+                 patch.object(
+                     script_router,
+                     "_is_completed_other_selection_checkpoint",
+                     wraps=script_router._is_completed_other_selection_checkpoint,
+                 ) as auto_discard_check:
+                with self.assertRaises(HTTPException) as ctx:
+                    script_router.start_script_generation(
+                        background_tasks=Mock(),
+                        input_file=str(book_b),
+                        request=script_router.GenerateScriptRequest(start_over=False),
+                        require_recovery=True,
+                    )
+            self.assertEqual(ctx.exception.status_code, 409)
+            run_proc.assert_not_called()
+            auto_discard_check.assert_not_called()
+            self.assertEqual(cp_path.read_bytes(), before_bytes)
+
     def test_auto_discard_clears_recovery_cast_invalidated_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, uploads, script_path, book_b = self._make_fixture(
@@ -452,6 +500,10 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
   assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length, beforeCount,
     'Mid-click seed_changes change must refuse that click');
   assert(bannerHtml.includes('BOB'), 'Banner must still update to show new seed suggestions');
+  assert(!/applyStableVoiceSeeds\(\)"\s+disabled/.test(bannerHtml),
+    'Refused click during auto-save flush must not leave Apply button disabled');
+  assert(/applyStableVoiceSeeds\(\)"\s*>/.test(bannerHtml),
+    'Apply button must be enabled in refreshed banner without a Voices reload');
   await ctx.applyStableVoiceSeeds();
   const secondSeedPost = posts.filter(p => p.url === '/api/voice_config/seed_unseeded').at(-1);
   assert.strictEqual(secondSeedPost.data.revision, r3, 'Second click after reviewing updated banner must succeed');
@@ -618,9 +670,105 @@ vm.runInContext(cut('const voiceSaveQueue = createSerializedSaveQueue(', 'functi
   assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length, beforeClicks,
     'In-flight narrator save that changes seed_changes must refuse that click');
   assert(bannerHtml.includes('OTHER_TAB_NEW'), 'Banner must update to list the new unseeded entry');
+  assert(!/applyStableVoiceSeeds\(\)"\s+disabled/.test(bannerHtml),
+    'Refused click during narrator save must not leave Apply button disabled');
+  assert(/applyStableVoiceSeeds\(\)"\s*>/.test(bannerHtml),
+    'Apply button must be enabled in refreshed banner without a Voices reload');
   await ctx.applyStableVoiceSeeds();
   assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').at(-1).data.revision, r4,
     'Next click after reviewing updated banner must succeed at r4');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_seed_repair_banner_book_token_guards_js(self):
+        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        harness = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const r1 = 'a'.repeat(64), r2 = 'b'.repeat(64), r3 = 'd'.repeat(64);
+const tokA = '1'.repeat(64), tokB = '2'.repeat(64);
+const seedsA = [{name: 'BOOK_A_CHAR', seed: 111}];
+const seedsB = [{name: 'BOOK_B_CHAR', seed: 222}];
+const posts = [], toasts = [];
+let bannerHtml = '';
+const existingBanner = {
+  get outerHTML() { return bannerHtml; },
+  set outerHTML(v) { bannerHtml = v; },
+  remove() { bannerHtml = ''; }
+};
+const container = {
+  _html: '',
+  get innerHTML() { return this._html; },
+  set innerHTML(v) { this._html = v; bannerHtml = v; },
+  querySelector(sel) { return sel === '[data-voice-seed-repair="1"]' && bannerHtml ? existingBanner : null; },
+  insertAdjacentHTML(_pos, html) { bannerHtml = html; }
+};
+const ctx = {
+  window: null, console, performance: {now: () => 0},
+  document: {getElementById: id => id === 'voices-list' ? container : null},
+  _voiceSaveSnapshot: null,
+  voiceSaveQueue: {isDirty: () => false, getRevision: () => 0},
+  escapeHtml: s => String(s),
+  t: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  formatUiSafetyText: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  tSafety: (k, e) => ({primary: e, secondary: null}),
+  uiMessageMarkup: (k, e) => e,
+  showToast: (m, kind) => toasts.push({m, kind}),
+  flushVoiceSaves: async () => {},
+  loadVoices: async () => {},
+  API: {
+    post: async (url, data) => {
+      posts.push({url, data});
+      return {status: 'saved', changes: seedsB, backup: 'b'};
+    }
+  }
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+vm.runInContext(cut('function showActionError(', 'function showConfirm('), ctx);
+vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelSnapshot('), ctx);
+(async () => {
+  // 1. Stale ACK from book A must not advance banner when rendered cards belong to book B (O3).
+  vm.runInContext(`
+    _voiceCardsBookToken = '${tokB}';
+    _voiceCardsRevision = '${r1}';
+    _voiceSeedRepairBannerBookToken = null;
+    _voiceSeedRepairBannerRevision = null;
+    _voiceSaveSnapshot = {book_token: '${tokB}', revision: '${r1}', seed_changes: ${JSON.stringify(seedsB)}};
+  `, ctx);
+  ctx.syncVoiceSaveSeedRepair(r1, tokA, {revision: r2, seed_changes: seedsA});
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), null,
+    'ACK for another book token must not advance banner revision');
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerBookToken', ctx), null);
+
+  // 2. Banner revision from book A must not chain an ACK for book B whose cards are at r3 (O2).
+  vm.runInContext(`
+    _voiceCardsBookToken = '${tokB}';
+    _voiceCardsRevision = '${r3}';
+    _voiceSeedRepairBannerBookToken = '${tokA}';
+    _voiceSeedRepairBannerRevision = '${r1}';
+    _voiceSaveSnapshot = {book_token: '${tokB}', revision: '${r1}', seed_changes: ${JSON.stringify(seedsB)}};
+  `, ctx);
+  ctx.syncVoiceSaveSeedRepair(r1, tokB, {revision: r2, seed_changes: seedsB});
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), r1,
+    'Stale banner revision from book A must not allow chaining book B ACK');
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerBookToken', ctx), tokA);
+
+  // 3. applyStableVoiceSeeds must ignore a banner revision belonging to book A (O5).
+  vm.runInContext(`
+    _voiceCardsBookToken = '${tokB}';
+    _voiceCardsRevision = '${r3}';
+    _voiceSeedRepairBannerBookToken = '${tokA}';
+    _voiceSeedRepairBannerRevision = '${r2}';
+    _voiceSaveSnapshot = {book_token: '${tokB}', revision: '${r2}', seed_changes: ${JSON.stringify(seedsB)}};
+  `, ctx);
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.length, 0,
+    'applyStableVoiceSeeds must not accept a banner revision from another book token');
+  assert.strictEqual(toasts.at(-1).kind, 'error');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
@@ -698,13 +846,19 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
     def test_external_persona_preview_uses_external_design_and_saves_clone(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            previews_dir = root / "designed_voices" / "previews"
-            temp_wav = previews_dir / ("preview_" + "a" * 32 + ".wav")
-            _write_silence_wav(temp_wav)
-            engine = TTSEngine({"tts": {"mode": "external", "external_url": "http://127.0.0.1:7860", "language": "English"}})
+            expected_previews_dir = os.path.join(str(root), "designed_voices", "previews")
+            created_wavs = []
+
+            def fake_ext_design(_engine, **kwargs):
+                wav_path = Path(kwargs["previews_dir"]) / ("preview_" + "a" * 32 + ".wav")
+                _write_silence_wav(wav_path)
+                created_wavs.append(wav_path)
+                return str(wav_path), kwargs.get("language_hint")
+
+            engine = TTSEngine({"tts": {"mode": "external", "external_url": "http://127.0.0.1:7860", "language": "Japanese"}})
             voice_config = {"ALICE": {"type": "custom", "voice": "Aiden"}}
             with patch("external_tts_design.generate_external_design",
-                       return_value=(str(temp_wav), "English")) as ext_design:
+                       side_effect=fake_ext_design) as ext_design:
                 ok = personas._save_generated_preview(
                     str(root), engine, voice_config, "ALICE",
                     "Warm, steady narrator voice.", "Good morning, everyone.",
@@ -712,10 +866,20 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
                 )
             self.assertTrue(ok)
             ext_design.assert_called_once()
+            call_args, call_kwargs = ext_design.call_args
+            self.assertIs(call_args[0], engine)
+            self.assertEqual(call_kwargs["description"], "Warm, steady narrator voice.")
+            self.assertEqual(call_kwargs["sample_text"], "Good morning, everyone.")
+            self.assertIsNone(call_kwargs["language"])
+            self.assertEqual(call_kwargs["language_hint"], "Japanese")
+            self.assertEqual(call_kwargs["seed"], -1)
+            self.assertEqual(call_kwargs["previews_dir"], expected_previews_dir)
             self.assertEqual(voice_config["ALICE"]["type"], "clone")
             self.assertTrue(voice_config["ALICE"]["ref_audio"].startswith("designed_voices/persona/"))
             self.assertTrue((root / voice_config["ALICE"]["ref_audio"]).is_file())
-            self.assertFalse(temp_wav.exists(), "Temporary Designer preview must be cleaned up")
+            self.assertEqual(len(created_wavs), 1)
+            self.assertFalse(created_wavs[0].exists(), "Temporary Designer preview must be cleaned up")
+            self.assertEqual(list(Path(expected_previews_dir).glob("preview_*.wav")), [])
 
     def test_external_design_from_chosen_line_uses_external_design(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -759,6 +923,7 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(voice_config["ALICE"].get("type"), "custom")
             self.assertEqual(voice_config["ALICE"]["description"], "Warm, steady narrator voice.")
+            self.assertEqual(voice_config["ALICE"]["ref_text"], "Good morning, everyone.")
             self.assertEqual(voice_config["ALICE"]["persona_status"], "generated")
 
     def test_external_server_without_design_falls_back_to_unsupported_backend_error(self):

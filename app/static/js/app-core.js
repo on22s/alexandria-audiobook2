@@ -7198,8 +7198,7 @@
                 revision: result.revision,
                 ...(hasSeedChanges ? { seed_changes: result.seed_changes } : {}),
             };
-            if (typeof _voiceCardsRevision !== 'undefined' && typeof _voiceCardsBookToken !== 'undefined'
-                    && _voiceCardsBookToken === bookToken
+            if (_voiceCardsBookToken === bookToken
                     && (_voiceCardsRevision === prevRevision
                         || (_voiceSeedRepairBannerBookToken === bookToken && _voiceSeedRepairBannerRevision === prevRevision))
                     && (hasSeedChanges || result.revision === prevRevision)) {
@@ -7252,6 +7251,13 @@
                 showActionError(t('voice.seed_failed', 'Stable seed repair failed'), e, t('safety.voice.seed_failed_recovery', 'Reload Voices and review the current seed suggestions before applying again; the book or voice settings may have changed.'));
             } finally {
                 _voiceSeedRepairPending = false;
+                if (typeof document !== 'undefined' && _voiceSaveSnapshot) {
+                    const container = document.getElementById('voices-list');
+                    if (container && typeof container.querySelector === 'function'
+                            && container.querySelector('[data-voice-seed-repair="1"]')) {
+                        renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
+                    }
+                }
             }
         };
 
@@ -7698,15 +7704,7 @@
                 // point at this NEW revision, defeating the
                 // loader's stale-row detection.
                 const prevRevision = _voiceSaveSnapshot.revision;
-                if (typeof syncVoiceSaveSeedRepair === 'function') {
-                    syncVoiceSaveSeedRepair(prevRevision, token, result);
-                } else {
-                    _voiceSaveSnapshot = {
-                        ..._voiceSaveSnapshot,
-                        revision: result.revision,
-                        ...(Array.isArray(result.seed_changes) ? { seed_changes: result.seed_changes } : {}),
-                    };
-                }
+                syncVoiceSaveSeedRepair(prevRevision, token, result);
                 window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
             })();
@@ -9466,15 +9464,7 @@
                     throw new Error(t('safety.voice.save_unconfirmed', 'The voice save could not be confirmed. Your edits were retained.'));
                 }
                 const prevRevision = _voiceSaveSnapshot.revision;
-                if (typeof syncVoiceSaveSeedRepair === 'function') {
-                    syncVoiceSaveSeedRepair(prevRevision, draft.book_token, result);
-                } else {
-                    _voiceSaveSnapshot = {
-                        ..._voiceSaveSnapshot,
-                        revision: result.revision,
-                        ...(Array.isArray(result.seed_changes) ? { seed_changes: result.seed_changes } : {}),
-                    };
-                }
+                syncVoiceSaveSeedRepair(prevRevision, draft.book_token, result);
                 window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }
                 if (_voiceDraftRecord?.generation === draft.draft_generation) {
