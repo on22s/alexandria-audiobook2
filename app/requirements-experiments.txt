@@ -5,7 +5,7 @@
 # Pinned at the versions app/env has. datasets 5.0.1 caps fsspec at 2026.6.0,
 # the floor requirements.txt sets, so installing both files resolves fsspec to
 # exactly 2026.6.0 (app/env holds 2026.9.0, which datasets does not accept).
-# deptry_check.py reads this file in its experiments scan; production code
+# tools/deptry/deptry_check.py reads this file in its full scan; production code
 # that imports one of these is still reported by the production scan.
 scipy==1.15.3
 scikit-learn==1.7.2

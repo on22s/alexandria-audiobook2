@@ -1,7 +1,7 @@
-# deptry 0.25.1 configuration (#3425). Run from app/ with app's interpreter:
-#     python -m deptry . --config deptry.toml
-# deptry reads [tool.deptry] from the file --config names. A separate file keeps
-# app/ free of a pyproject.toml that other tools would pick up.
+# deptry 0.25.1 configuration (#3425). deptry_check.py beside this file runs
+# it from app/ with app's interpreter; requirements paths below are relative to
+# app/. deptry reads [tool.deptry] from the file --config names. A separate
+# file keeps app/ free of a pyproject.toml that other tools would pick up.
 #
 # This file describes the FULL scan: app code and app/experiments against
 # requirements.txt, requirements-qwen.txt and requirements-experiments.txt.
@@ -10,6 +10,10 @@
 # owns DEP002). So production code that imports an experiments-only package
 # is still reported. Every ignore below has a reason. DEP001 (missing) and
 # DEP003 (transitive) stay live for every package not named here.
+#
+# requirements-qwen.txt counts as production in both scans. Only
+# qwen_align_worker.py imports qwen_asr, and it runs in the separate Qwen env,
+# so an app module that imported qwen_asr would pass both scans unreported.
 [tool.deptry]
 requirements_files = [
     "requirements.txt",
@@ -18,6 +22,7 @@ requirements_files = [
 ]
 requirements_files_dev = [
     "requirements-test.txt",
+    "requirements-deptry.txt",
     "requirements-lint.txt",
     "requirements-fuzz.txt",
     "requirements-apifuzz.txt",
@@ -26,16 +31,12 @@ requirements_files_dev = [
     "requirements-fixtures.txt",
     "requirements-security.txt",
 ]
+# deptry already excludes tests/ (and so tests/fixtures) by default.
 extend_exclude = [
-    # Fixture trees are test data, not code that runs.
-    "tests/fixtures",
     # Gate scripts run in CI with their own requirements-security.txt and
     # requirements-lint.txt installs; they are not part of the app.
     "bandit_gate\\.py",
     "pyflakes_baseline\\.py",
-    # This check's own runner; it reads TOML with tomli, which comes with
-    # deptry from requirements-test.txt.
-    "deptry_check\\.py",
 ]
 
 # Modules that live in this repository and reach sys.path at run time (repo
@@ -62,9 +63,6 @@ known_first_party = [
 [tool.deptry.package_module_name_map]
 # The distribution name differs from the import name.
 praat-parselmouth = "parselmouth"
-# Imported inside the probe source qwen_runtime.py runs in the Qwen interpreter.
-nvidia-ml-py = "pynvml"
-cuda-bindings = "cuda"
 # Named here too so the mapping holds where the package is not installed.
 scikit-learn = "sklearn"
 beautifulsoup4 = "bs4"
@@ -73,9 +71,8 @@ beautifulsoup4 = "bs4"
 DEP001 = [
     # The DEP003 platform packages below, reported as DEP001 instead when the
     # scanning environment lacks them (the CI scan installs no qwen-tts,
-    # triton or llama_cpp).
-    "torch",
-    "torchaudio",
+    # triton or llama_cpp). torch and torchaudio are not listed: every scan
+    # environment installs them, so DEP003 covers them.
     "triton",
     "qwen_tts",
     "llama_cpp",
