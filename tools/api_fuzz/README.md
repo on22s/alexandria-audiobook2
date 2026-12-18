@@ -169,9 +169,11 @@ CPU. The triage streams each file and keeps only counts and a bounded number of 
 It stops, as a tool error (exit 2), at more than 100,000 guard records or
 `AlexandriaDiagnostics` 5xx records (a full run has 1 and about 3,800), more than 1,000
 distinct groups of either, a Schemathesis event over 64 MiB (a full run's largest is
-about 20 MB) or an ndjson line that is not a JSON object. On a 255 MiB guard log of tiny
-records plus a 255 MiB `server.log` of them, it peaks far under the ceiling (see the
-self-test's peak check). A triage killed at the ceiling also exits 2. `run.sh` mounts the
+about 20 MB) or an ndjson line that is not a JSON object. Measured peaks: 136 MiB on a
+normal full run's outputs, 137 MiB on a 255 MiB guard log plus a 255 MiB `server.log` of
+tiny records (the old triage took 3,258 MiB on a 64 MiB guard log), and 520 MiB on three
+63 MiB events, the most the event cap lets through. A triage killed at the ceiling also
+exits 2. `run.sh` mounts the
 server's folder, `work/srv`, as a 2 GiB tmpfs (`--bounded`), so the server's disk use is
 bounded too, and charged to the memory ceiling. `serve.sh` copies the guard log out of it
 with `sandbox.py collect` when it stops. `collect` copies nothing over `FILE_MAX` and the
