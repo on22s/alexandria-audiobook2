@@ -36,23 +36,24 @@ class CastAttestationTests(unittest.TestCase):
     def test_unattested_alias_is_dropped_and_recorded_in_private_log_only(self):
         source_text = '"Hello," said Mrs. Brown. Mrs. Brown smiled. Mrs. Brown waved.'
         reply = [{"name": "MRS. BROWN", "aliases": ["LADY BROWNE"]}]
-        with tempfile.TemporaryDirectory() as directory:
-            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
-            log_path = Path(directory) / "responses.log"
-            source.write_text(source_text, encoding="utf-8")
-            stdout = io.StringIO()
-            with patch("generate_script.get_response_log_path", return_value=str(log_path)):
-                code = inc_fixtures.IncrementalCastTests.run_main(
-                    self, source, out, Client([reply]), "--no-incremental", output=stdout)
-            self.assertEqual(0, code)
-            saved = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual([{"name": "MRS. BROWN", "aliases": []}], saved["cast"])
-            self.assertEqual(
-                [{"alias": "LADY BROWNE", "name": "MRS. BROWN", "reason": "not attested in source text"}],
-                saved["provenance"]["dropped_aliases"])
-            self.assertNotIn("LADY BROWNE", stdout.getvalue())
-            self.assertIn("Dropped 1 unattested cast alias(es).", stdout.getvalue())
-            self.assertIn("LADY BROWNE", log_path.read_text(encoding="utf-8"))
+        for mode in ("--no-incremental", "--incremental"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                log_path = Path(directory) / "responses.log"
+                source.write_text(source_text, encoding="utf-8")
+                stdout = io.StringIO()
+                with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([reply]), mode, output=stdout)
+                self.assertEqual(0, code)
+                saved = json.loads(out.read_text(encoding="utf-8"))
+                self.assertEqual([{"name": "MRS. BROWN", "aliases": []}], saved["cast"])
+                self.assertEqual(
+                    [{"alias": "LADY BROWNE", "name": "MRS. BROWN", "reason": "not attested in source text"}],
+                    saved["provenance"]["dropped_aliases"])
+                self.assertNotIn("LADY BROWNE", stdout.getvalue())
+                self.assertIn("Dropped 1 unattested cast alias(es).", stdout.getvalue())
+                self.assertIn("LADY BROWNE", log_path.read_text(encoding="utf-8"))
 
     def test_attestation_reuses_pass2_and_refuses_near_misses_and_common_words(self):
         source_text = (
@@ -195,16 +196,26 @@ class CastReplyShapeAndRetryTests(unittest.TestCase):
              {"name": "BOB", "aliases": ["THE COOK"]},
              {"name": "CAROL", "aliases": []}],
             cast_list.parse_cast_list(raw))
+        self.assertEqual(
+            [{"name": "ALICE", "aliases": ["THE PILOT"]}],
+            cast_list.parse_cast_list(json.dumps(["ALICE", ["THE PILOT"]])))
         for bad in ([["ALICE"]], ["ALICE", ["A"], ["B"]], ["ALICE", [1]]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cast_list.parse_cast_list(json.dumps(bad))
 
     def test_name_to_aliases_mapping_parses_and_category_wrappers_are_refused(self):
-        raw = json.dumps({"ANNE ELLIOT": ["ANNE", "MISS ELLIOT"], "CAPTAIN WENTWORTH": ["WENTWORTH"]})
+        raw = json.dumps({
+            "ANNE ELLIOT": ["ANNE", "MISS ELLIOT"],
+            "CAPTAIN WENTWORTH": ["WENTWORTH"],
+            "LADY RUSSELL": ["RUSSELL"],
+        })
         self.assertEqual(
             [{"name": "ANNE ELLIOT", "aliases": ["ANNE", "MISS ELLIOT"]},
-             {"name": "CAPTAIN WENTWORTH", "aliases": ["WENTWORTH"]}],
+             {"name": "CAPTAIN WENTWORTH", "aliases": ["WENTWORTH"]},
+             {"name": "LADY RUSSELL", "aliases": ["RUSSELL"]}],
             cast_list.parse_cast_list(raw))
+        with self.assertRaisesRegex(ValueError, "ambiguous cast wrapper"):
+            cast_list.parse_cast_list('{"ALICE": ["A"], "alice": ["B"]}')
         # Category-keyed objects are refused as ambiguous wrappers, not read as name->aliases.
         for category_obj in (
             {"SPEAKERS": ["ALICE", "BOB"], "OTHERS": ["CAROL"]},
@@ -339,6 +350,11 @@ class CastConflictAndOversizedParagraphTests(unittest.TestCase):
         sent_windows = list(cast_list.iter_source_windows(sent_pref_text, 45))
         self.assertEqual("First sentence ends here. ", sent_windows[0][2])
         self.assertEqual(sent_pref_text, "".join(part for _, _, part in sent_windows))
+        # Whitespace fallback when no newline or sentence boundary fits
+        ws_text = "alpha beta gamma delta epsilon"
+        ws_windows = list(cast_list.iter_source_windows(ws_text, 15))
+        self.assertEqual("alpha beta ", ws_windows[0][2])
+        self.assertEqual(ws_text, "".join(part for _, _, part in ws_windows))
         # Hard split fallback preserves CRLF atomically
         crlf_text = "x" * 9 + "\r\n" + "y" * 9
         crlf_windows = list(cast_list.iter_source_windows(crlf_text, 10))
