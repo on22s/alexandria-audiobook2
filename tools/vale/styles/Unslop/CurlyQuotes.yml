@@ -1,0 +1,7 @@
+# unslop 19: straight quotes. Code spans and fenced code are skipped by Vale.
+extends: existence
+message: "unslop 19: curly quote '%s'; use a straight quote."
+level: error
+nonword: true
+tokens:
+  - '[“”‘’]'
