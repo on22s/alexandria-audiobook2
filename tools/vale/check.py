@@ -45,11 +45,14 @@ U+FE63 and U+FF0D follow the same rule: spaced, they are dashes; unspaced,
 they are hyphens. A no-break space (U+00A0, "&nbsp;", "&#160;") counts as a
 space ("&NBSP;" is not: entity names are case-sensitive).
 
-One block reader (read_markdown) decides what is code, prose and paragraph
-for the mask, the scanner and the blocks. It reads CommonMark containers (a
-quote, a list item, a footnote) and fails loud: a line is code only when it is
-sure; any line it cannot place is prose. A list item is read as CommonMark
-reads it: "1." or "2. then" under a paragraph line continues that paragraph.
+One Markdown reader (parse_document, backed by the pinned markdown-it-py
+wheel) decides what is prose, code, HTML, paragraph and link title for the
+mask, the scanner, block splitting and Vale groups (Rule 15). Prose is
+paragraphs, headings, list items, block quotes, table cells, link text and
+link titles. Code spans, code blocks, HTML blocks and URLs are not prose.
+Footnote definitions are normalized to paragraphs before parsing
+(get_footnotes_as_paragraphs) so both Vale and markdown-it-py read them with
+exact column shifts.
 
 Vale 3.32 lints nothing after a run of three or more backticks on its line,
 so build_group_text masks every such run outside code. It also starts each
@@ -66,8 +69,8 @@ Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 import argparse
 import hashlib
 import json
-import platform
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -82,6 +85,15 @@ VALE_BINARY_SHA256 = {
     "aarch64": "9e5873e7cd8adf96a2f1454a7a99691fe2dc787dba7f7dd622a6e0bab4bf43a2",
     "arm64": "9e5873e7cd8adf96a2f1454a7a99691fe2dc787dba7f7dd622a6e0bab4bf43a2",
 }
+# Pure-Python wheels installed by install.sh into $AA2_VALE_HOME/python/ and
+# loaded via zipimport after their sha256 is checked (never installed into app/env).
+MARKDOWN_IT_WHEELS = (
+    ("markdown_it_py-4.4.0-py3-none-any.whl",
+     "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad"),
+    ("mdurl-0.1.2-py3-none-any.whl",
+     "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8"),
+)
+_MARKDOWN_PARSER = None
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "vale.ini"
 
@@ -94,18 +106,6 @@ VENDORED_PREFIXES = ("app/static/vendor/", "tools/vale/canary/")
 TRANSLATED_SUFFIX = re.compile(r"[-_.](?:cn|es|ja)\.md$", re.IGNORECASE)
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 UNSLOP_NUMBER = re.compile(r"unslop (\d+)\b")
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-
-
-def get_fence_mark(match):
-    """Return the fence's opening run for a FENCE_OPEN match, or None.
-
-    CommonMark: a backtick fence's info string may not hold a backtick, so
-    "```x``` is crucial" opens no fence. It is an inline code span and prose.
-    """
-    if match is None or (match.group(1)[0] == "`" and "`" in match.group(2)):
-        return None
-    return match.group(1)
 
 
 class CheckError(Exception):
@@ -271,18 +271,22 @@ def get_file_sha256(path):
     return digest.hexdigest()
 
 
+def get_vale_home():
+    """Return the tool's cache directory: $AA2_VALE_HOME, else $XDG_CACHE_HOME/aa2-vale."""
+    explicit = os.environ.get("AA2_VALE_HOME")
+    if explicit:
+        return Path(explicit)
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "aa2-vale"
+
+
 def get_vale_binary():
     """Return the pinned Vale binary: $AA2_VALE_BIN, else the install.sh location.
 
     The binary must match the pinned sha256; it is never run before that check.
     """
     explicit = os.environ.get("AA2_VALE_BIN")
-    if explicit:
-        binary = Path(explicit)
-    else:
-        cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-        home = Path(os.environ.get("AA2_VALE_HOME") or Path(cache) / "aa2-vale")
-        binary = home / VALE_VERSION / "vale"
+    binary = Path(explicit) if explicit else get_vale_home() / VALE_VERSION / "vale"
     if not binary.is_file():
         raise CheckError(f"Vale {VALE_VERSION} is not installed at {binary}; run tools/vale/install.sh")
     expected = VALE_BINARY_SHA256.get(platform.machine().lower())
@@ -293,6 +297,34 @@ def get_vale_binary():
         raise CheckError(f"{binary} has sha256 {actual}, not the pinned Vale {VALE_VERSION} build; "
                          "run tools/vale/install.sh")
     return binary
+
+
+def get_markdown_wheels():
+    """Return verified paths to the pinned markdown-it-py wheels installed by install.sh."""
+    python_dir = get_vale_home() / "python"
+    verified = []
+    for filename, expected in MARKDOWN_IT_WHEELS:
+        wheel = python_dir / filename
+        if not wheel.is_file():
+            raise CheckError(f"{filename} is not installed at {wheel}; run tools/vale/install.sh")
+        actual = get_file_sha256(wheel)
+        if actual != expected:
+            raise CheckError(f"{wheel} has sha256 {actual}, not the pinned {filename}; run tools/vale/install.sh")
+        verified.append(str(wheel))
+    return tuple(verified)
+
+
+def get_markdown_parser():
+    """Return the pinned markdown-it-py CommonMark+table parser after checking wheel hashes."""
+    global _MARKDOWN_PARSER
+    wheels = get_markdown_wheels()
+    for wheel in reversed(wheels):
+        if wheel not in sys.path:
+            sys.path.insert(0, wheel)
+    if _MARKDOWN_PARSER is None:
+        from markdown_it import MarkdownIt
+        _MARKDOWN_PARSER = MarkdownIt("commonmark").enable("table")
+    return _MARKDOWN_PARSER
 
 
 def split_blocks(lines):
@@ -375,23 +407,23 @@ LONG_BACKTICKS = re.compile(r"`{3,}")
 def _mask_long_backticks(rows):
     """Return rows with each run of 3+ backticks outside code turned into "C" letters.
 
-    Every line but code (read_markdown: a real fence's lines, an indented
-    code block) is masked, so a line the reader cannot place is masked too.
-    A code span that holds such a run, as its delimiters or inside it, is
-    masked whole, on every line of its paragraph it wraps onto
-    (get_code_spans); spans never pair across a paragraph boundary. A run in
-    no code span (unmatched, escaped, or inside a link destination, an HTML
-    tag or a comment) is masked alone. Container markers ("> ", "- ") are kept.
+    Every line but code (parse_document: a real fence's lines, an indented
+    code block) is masked. A code span that holds such a run, as its
+    delimiters or inside it, is masked whole, on every line of its paragraph
+    it wraps onto; spans never pair across a block boundary because
+    markdown-it-py parses them. A run in no code span (unmatched, escaped, or
+    inside a link destination, an HTML tag or a comment) is masked alone.
+    Container markers ("> ", "- ") are kept.
     """
     masked = [list(row) for row in rows]
-    reading = read_markdown(rows)
-    for run in get_runs(rows, [kind == "prose" for kind, _, _, _ in reading]):
-        for text, places in get_code_spans([rows[number - 1] for number in run]):
-            if LONG_BACKTICKS.search(text):
-                for row, column in places:
-                    masked[run[row] - 1][column - 1] = "C"
+    parsed = parse_document(rows)
+    for text, places in parsed["code_spans"]:
+        if LONG_BACKTICKS.search(text):
+            for line_idx, column in places:
+                if 0 <= line_idx < len(masked) and 1 <= column <= len(masked[line_idx]):
+                    masked[line_idx][column - 1] = "C"
     for index, row in enumerate(masked):
-        if reading[index][0] not in ("fence", "code"):
+        if parsed["lines"][index][0] not in ("fence", "code"):
             masked[index] = list(LONG_BACKTICKS.sub(lambda match: "C" * len(match.group()), "".join(row)))
     return ["".join(row) for row in masked]
 
@@ -446,23 +478,20 @@ def get_footnotes_as_paragraphs(lines):
     return result, shifts
 
 
-# The independent scanner. It reads Markdown on its own (no Vale) and finds
-# the punctuation that Dashes, Arrows and CurlyQuotes look for, so an alert
-# Vale moves or drops is still reported.
+# The independent scanner. It reads Markdown through the same markdown-it-py
+# parser (parse_document) and finds the punctuation that Dashes, Arrows and
+# CurlyQuotes look for, so an alert Vale moves or drops is still reported.
 SCANNED_CHECKS = ("Unslop.Dashes", "Unslop.Arrows", "Unslop.CurlyQuotes")
 SCANNER_MESSAGES = {
     "Unslop.Dashes": "unslop 13: dash used as punctuation; use a period or a comma.",
     "Unslop.Arrows": "unslop 33: arrow '{}'; spell it out.",
     "Unslop.CurlyQuotes": "unslop 19: curly quote '{}'; use a straight quote.",
 }
-CONTAINER_PREFIX = re.compile(r"^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)?")
-# Spans the scanner does not read, all removed: inline HTML comments (also
-# across lines), HTML tags, autolinks, link and image destinations, bare URLs.
-# Code spans become one placeholder that counts as a word, as Vale's "*" mask does.
-HIDDEN_SPAN = re.compile(r"<!--[\s\S]*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
-                         r"|(?<=\])\([^()\s]*(?:\s+\"[^\"]*\")?\)|https?://\S+", re.IGNORECASE)
 CODE_MARK = "\x00"
 ALNUM = re.compile(r"[^\W_]")
+BARE_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+HTML_ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+TRAILING_ATX_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 # Hyphens that are dashes when spaced, the same set as Dashes.yml: the
 # hyphen-minus, the hyphen (U+2010), the non-breaking hyphen (U+2011), the
 # small hyphen-minus (U+FE63) and the fullwidth hyphen-minus (U+FF0D).
@@ -475,204 +504,463 @@ DASH_CHARS = "—–‒" + EM_DASH_FAMILY
 ARROW_CHARS = "→←⇒⇐⟶⟵⟷↔⇔➜➔"
 SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
 JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
-
-
-
-# The one Markdown block reader (read_markdown). split_blocks, the
-# long-backtick mask and the scanner all take their lines from it (Rule 15).
-QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
-# A link reference definition exactly as CommonMark writes it: a label (not a
-# footnote), a destination and at most a quoted title. "[a]: x is crucial." is
-# a paragraph, because its title is not quoted.
-REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)(?:[^\[\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)"
-                                  r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
-FOOTNOTE_START = re.compile(r"^ {0,3}\[\^[^\]\s]+\]:")
-LIST_MARKER = re.compile(r"^( {0,3})(?:[-*+]|(\d{1,9})[.)])(?=[ \t]|$)([ \t]*)")
-SETEXT_EQUALS = re.compile(r"^ {0,3}=+[ \t]*$")
-# Table delimiter rows ("|---|:--|", "| - | - |") and thematic breaks hold no words.
-TABLE_RULE = re.compile(r"^\s*(?:>\s?)*\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
-THEMATIC_BREAK = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 # GitHub alert blocks: the author's own text, though written as a block quote.
 ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
 
 
-def _strip_quotes(line, limit=None):
-    """Return (block-quote depth, the line after its ">" markers), reading at most limit markers."""
-    depth, position = 0, 0
-    while limit is None or depth < limit:
-        marker = QUOTE_MARKER.match(line, position)
-        if marker is None:
-            break
-        depth, position = depth + 1, marker.end()
-    return depth, line[position:]
+def _locate_content_line(raw_line, cline, is_heading=False):
+    """Return the 0-based start column of an inline content line inside raw_line."""
+    if not cline:
+        return len(raw_line)
+    if raw_line.endswith(cline):
+        return len(raw_line) - len(cline)
+    rstripped = raw_line.rstrip(" \t")
+    if rstripped.endswith(cline):
+        return len(rstripped) - len(cline)
+    if is_heading:
+        trimmed = TRAILING_ATX_HASHES.sub("", raw_line).rstrip(" \t")
+        if trimmed.endswith(cline):
+            return len(trimmed) - len(cline)
+    found = raw_line.find(cline)
+    return found if found >= 0 else 0
 
 
-def _expand_indent(text):
-    """Return text with the tabs of its indentation expanded to 4-column stops."""
-    width = index = 0
-    while index < len(text) and text[index] in " \t":
-        width = width + 1 if text[index] == " " else width + 4 - width % 4
+def _build_inline_line_col(inline_content, clean_lines, shifts, start_line, is_heading=False,
+                           is_table_cell=False, row_cursor=0):
+    """Map each offset in inline_content to (0-based line_idx, 1-based original column)."""
+    content_lines = inline_content.split("\n")
+    line_col = []
+    next_cursor = row_cursor
+    for offset, cline in enumerate(content_lines):
+        line_idx = start_line + offset
+        raw_line = clean_lines[line_idx] if line_idx < len(clean_lines) else ""
+        shift = shifts[line_idx] if line_idx < len(shifts) else 0
+        if is_table_cell:
+            found = raw_line.find(cline, next_cursor)
+            if found >= 0:
+                col0, next_cursor = found, found + len(cline)
+            elif "|" in cline:
+                escaped = cline.replace("|", "\\|")
+                found = raw_line.find(escaped, next_cursor)
+                col0 = found if found >= 0 else next_cursor
+                next_cursor = col0 + (len(escaped) if found >= 0 else len(cline))
+            else:
+                col0 = next_cursor
+        else:
+            col0 = _locate_content_line(raw_line, cline, is_heading=is_heading)
+        for index in range(len(cline)):
+            line_col.append((line_idx, col0 + index + 1 + shift))
+        if offset + 1 < len(content_lines):
+            line_col.append((line_idx, col0 + len(cline) + 1 + shift))
+    return line_col, next_cursor
+
+
+def _skip_inline_link_dest(text, pos):
+    """Parse '(' destination [title] ')' at pos; return (end_pos, title_start_pos or None)."""
+    length = len(text)
+    if pos >= length or text[pos] != "(":
+        return pos, None
+    index = pos + 1
+    while index < length and text[index].isspace():
         index += 1
-    return " " * width + text[index:]
+    if index < length and text[index] == "<":
+        index += 1
+        while index < length and text[index] != ">":
+            index += 2 if text[index] == "\\" and index + 1 < length else 1
+        if index < length:
+            index += 1
+    else:
+        parens = 0
+        while index < length and not text[index].isspace():
+            ch = text[index]
+            if ch == "\\" and index + 1 < length:
+                index += 2
+                continue
+            if ch == "(":
+                parens += 1
+            elif ch == ")":
+                if parens == 0:
+                    break
+                parens -= 1
+            index += 1
+    while index < length and text[index].isspace():
+        index += 1
+    title_start = None
+    if index < length and text[index] in "\"'(":
+        opener = text[index]
+        closer = ")" if opener == "(" else opener
+        title_start = index + 1
+        index += 1
+        while index < length and text[index] != closer:
+            index += 2 if text[index] == "\\" and index + 1 < length else 1
+        if index < length:
+            index += 1
+        while index < length and text[index].isspace():
+            index += 1
+    if index < length and text[index] == ")":
+        index += 1
+    return index, title_start
 
 
-def _get_indent(text):
-    return len(text) - len(text.lstrip(" "))
+def _find_ref_title_positions(clean_lines, shifts, ref_map, title):
+    """Return [(1-based line, 1-based col, line_text), ...] for a reference definition's title."""
+    start, end = ref_map
+    raw_lines = clean_lines[start:end]
+    joined = "\n".join(raw_lines)
+    line_col = []
+    for offset, raw_line in enumerate(raw_lines):
+        line_idx = start + offset
+        shift = shifts[line_idx] if line_idx < len(shifts) else 0
+        for col in range(len(raw_line)):
+            line_col.append((line_idx, col + 1 + shift))
+        if offset + 1 < len(raw_lines):
+            line_col.append((line_idx, len(raw_line) + 1 + shift))
+    index = joined.find("]:")
+    if index < 0:
+        return []
+    index += 2
+    length = len(joined)
+    while index < length and joined[index].isspace():
+        index += 1
+    if index < length and joined[index] == "<":
+        index += 1
+        while index < length and joined[index] != ">":
+            index += 2 if joined[index] == "\\" and index + 1 < length else 1
+        if index < length:
+            index += 1
+    else:
+        while index < length and not joined[index].isspace():
+            index += 1
+    while index < length and joined[index].isspace():
+        index += 1
+    if index >= length or joined[index] not in "\"'(":
+        return []
+    return _split_title_lines(joined, index + 1, title, line_col)
 
 
-def _closes_fence(content, fence):
-    """True when content (read from the fence's container column) is the fence's closing line."""
-    body = content.lstrip(" ")
-    return (_get_indent(content) <= 3 and body.startswith(fence[0] * fence[1])
-            and not body.rstrip(" \t").strip(fence[0]))
+def _split_title_lines(source, title_start, title, line_col):
+    """Return [(1-based line, 1-based col, line_text), ...] for a single- or multi-line title."""
+    if not title or title_start is None or title_start >= len(line_col):
+        return []
+    parts = title.split("\n")
+    result = []
+    pos = title_start
+    for idx, part in enumerate(parts):
+        if pos < len(line_col):
+            line_idx, col = line_col[pos]
+            result.append((line_idx + 1, col, part))
+        if idx + 1 < len(parts):
+            nl = source.find("\n", pos)
+            if nl < 0:
+                break
+            pos = nl + 1
+            while pos < len(source) and source[pos] in " \t":
+                pos += 1
+    return result
 
 
-def _is_comment_start(content):
-    """True when content opens an HTML comment block with no text after its "-->" on the line.
+def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_table_cell=False, row_cursor=0):
+    """Walk one markdown-it-py inline token; return (visible_by_line, code_spans, link_titles, next_cursor)."""
+    start_line, end_line = inline_token.map
+    source = inline_token.content
+    line_col, next_cursor = _build_inline_line_col(
+        source, clean_lines, shifts, start_line,
+        is_heading=is_heading, is_table_cell=is_table_cell, row_cursor=row_cursor,
+    )
+    visible = {line_idx: [] for line_idx in range(start_line, end_line)}
+    code_spans = []
+    link_titles = []
+    pos = 0
+    autolink_depth = 0
+    link_stack = []
 
-    CommonMark: a line that starts with "<!--" opens an HTML block that ends
-    at the line holding "-->". A "<!--" later on a line is inline HTML in a
-    paragraph, and text after "-->" on the opening line is linted by Vale,
-    so both stay prose.
+    def _walk(children):
+        nonlocal pos, autolink_depth
+        for child in children or ():
+            ctype = child.type
+            if ctype in ("softbreak", "hardbreak"):
+                nl = source.find("\n", pos)
+                if nl >= 0:
+                    pos = nl + 1
+            elif ctype == "code_inline":
+                markup = child.markup
+                pattern = re.compile(r"(?<!`)" + re.escape(markup) + r"(?!`)")
+                opener = pattern.search(source, pos)
+                closer = pattern.search(source, opener.end()) if opener else None
+                if opener and closer:
+                    raw_span = source[opener.start():closer.end()]
+                    places = [line_col[i] for i in range(opener.start(), closer.end())
+                              if i < len(line_col) and source[i] != "\n"]
+                    code_spans.append((raw_span, places))
+                    touched = {}
+                    for line_idx, col in places:
+                        touched.setdefault(line_idx, col)
+                    for line_idx, col in touched.items():
+                        visible.setdefault(line_idx, []).append((CODE_MARK, col))
+                    pos = closer.end()
+            elif ctype == "html_inline":
+                found = source.find(child.content, pos)
+                if found >= 0:
+                    pos = found + len(child.content)
+            elif ctype == "link_open":
+                if child.markup == "autolink":
+                    autolink_depth += 1
+                    link_stack.append(("autolink", ""))
+                    gt = source.find(">", pos)
+                    if gt >= 0:
+                        pos = gt + 1
+                else:
+                    link_stack.append(("link", child.attrGet("title") or ""))
+                    bracket = source.find("[", pos)
+                    if bracket >= 0:
+                        pos = bracket + 1
+            elif ctype == "link_close":
+                kind, title = link_stack.pop() if link_stack else ("link", "")
+                if kind == "autolink":
+                    autolink_depth = max(0, autolink_depth - 1)
+                else:
+                    close_bracket = source.find("]", pos)
+                    if close_bracket >= 0:
+                        pos = close_bracket + 1
+                    if pos < len(source) and source[pos] == "(":
+                        end_pos, title_start = _skip_inline_link_dest(source, pos)
+                        if title and title_start is not None:
+                            link_titles.extend(_split_title_lines(source, title_start, title, line_col))
+                        pos = end_pos
+                    elif pos < len(source) and source[pos] == "[":
+                        end_ref = source.find("]", pos + 1)
+                        if end_ref >= 0:
+                            pos = end_ref + 1
+            elif ctype == "image":
+                bang = source.find("![", pos)
+                if bang >= 0:
+                    pos = bang + 2
+                _walk(child.children)
+                close_bracket = source.find("]", pos)
+                if close_bracket >= 0:
+                    pos = close_bracket + 1
+                title = child.attrGet("title") or ""
+                if pos < len(source) and source[pos] == "(":
+                    end_pos, title_start = _skip_inline_link_dest(source, pos)
+                    if title and title_start is not None:
+                        link_titles.extend(_split_title_lines(source, title_start, title, line_col))
+                    pos = end_pos
+                elif pos < len(source) and source[pos] == "[":
+                    end_ref = source.find("]", pos + 1)
+                    if end_ref >= 0:
+                        pos = end_ref + 1
+            elif ctype in ("em_open", "em_close", "strong_open", "strong_close"):
+                if child.markup:
+                    found = source.find(child.markup, pos)
+                    if found >= 0:
+                        pos = found + len(child.markup)
+            elif ctype == "text":
+                if autolink_depth > 0:
+                    continue
+                content = child.content
+                url_ranges = [(m.start(), m.end()) for m in BARE_URL.finditer(content)]
+                url_idx = 0
+                c_idx = 0
+                while c_idx < len(content):
+                    while url_idx < len(url_ranges) and c_idx >= url_ranges[url_idx][1]:
+                        url_idx += 1
+                    in_url = url_idx < len(url_ranges) and url_ranges[url_idx][0] <= c_idx < url_ranges[url_idx][1]
+                    ch = content[c_idx]
+                    if pos < len(source) and source[pos] == ch:
+                        if not in_url and pos < len(line_col):
+                            line_idx, col = line_col[pos]
+                            visible.setdefault(line_idx, []).append((ch, col))
+                        pos += 1
+                    elif pos + 1 < len(source) and source[pos] == "\\" and source[pos + 1] == ch:
+                        if not in_url and pos + 1 < len(line_col):
+                            line_idx, col = line_col[pos + 1]
+                            visible.setdefault(line_idx, []).append((ch, col))
+                        pos += 2
+                    elif pos < len(source) and source[pos] == "&":
+                        entity = HTML_ENTITY.match(source, pos)
+                        if entity is not None:
+                            if not in_url and pos < len(line_col):
+                                line_idx, col = line_col[pos]
+                                visible.setdefault(line_idx, []).append((ch, col))
+                            pos = entity.end()
+                        else:
+                            if not in_url and pos < len(line_col):
+                                line_idx, col = line_col[pos]
+                                visible.setdefault(line_idx, []).append((ch, col))
+                            pos += 1
+                    else:
+                        found = source.find(ch, pos, pos + 8)
+                        if found >= 0:
+                            pos = found
+                            if not in_url and pos < len(line_col):
+                                line_idx, col = line_col[pos]
+                                visible.setdefault(line_idx, []).append((ch, col))
+                            pos += 1
+                        elif not in_url and line_col:
+                            line_idx, col = line_col[min(pos, len(line_col) - 1)]
+                            visible.setdefault(line_idx, []).append((ch, col))
+                    c_idx += 1
+
+    _walk(inline_token.children)
+    return visible, code_spans, link_titles, next_cursor
+
+
+def parse_document(lines):
+    """Parse lines once with markdown-it-py (CommonMark + GFM tables).
+
+    Returns a dict with:
+      - lines: [(kind, paragraph_id, quoted, alert), ...] per line
+      - units: [visible_by_line_dict, ...] per prose block/table-cell
+      - code_spans: [(raw_text, [(0-based line_idx, 1-based col), ...]), ...]
+      - link_titles: [(1-based line, 1-based col, title_text), ...]
     """
-    stripped = content.lstrip(" ")
-    if not stripped.startswith("<!--"):
-        return False
-    after = stripped[4:]
-    return "-->" not in after or not after.split("-->", 1)[1].strip()
+    n_lines = len(lines)
+    if n_lines == 0:
+        return {"lines": [], "units": [], "code_spans": [], "link_titles": []}
+    norm_lines, shifts = get_footnotes_as_paragraphs(lines)
+    clean_lines = [OTHER_LINE_BREAKS.sub(" ", line) for line in norm_lines]
+    env = {}
+    tokens = get_markdown_parser().parse("\n".join(clean_lines) + "\n", env)
+
+    kinds = [None] * n_lines
+    paragraphs = [None] * n_lines
+    in_quote = [False] * n_lines
+    in_alert = [False] * n_lines
+
+    quote_alerts = []
+    para_count = 0
+    current_para = None
+    in_heading = False
+    in_table_cell = False
+    row_cursor = 0
+    units = []
+    code_spans = []
+    link_titles = []
+
+    for token in tokens:
+        ttype = token.type
+        tmap = token.map
+        if ttype == "blockquote_open":
+            s, e = tmap
+            is_alert = any(quote_alerts) or (s < n_lines and ALERT_MARKER.match(lines[s]) is not None)
+            quote_alerts.append(is_alert)
+            for idx in range(s, min(e, n_lines)):
+                in_quote[idx] = True
+                if is_alert:
+                    in_alert[idx] = True
+        elif ttype == "blockquote_close":
+            if quote_alerts:
+                quote_alerts.pop()
+        elif ttype == "fence":
+            s, e = tmap
+            closed = (s + 1 + token.content.count("\n")) < e
+            for idx in range(s, min(e, n_lines)):
+                if idx == s or (closed and idx == e - 1):
+                    kinds[idx] = "fence"
+                else:
+                    kinds[idx] = "code"
+        elif ttype == "code_block":
+            s, e = tmap
+            for idx in range(s, min(e, n_lines)):
+                kinds[idx] = "blank" if not lines[idx].strip() else "code"
+        elif ttype == "html_block":
+            s, e = tmap
+            for idx in range(s, min(e, n_lines)):
+                kinds[idx] = "html"
+        elif ttype == "hr":
+            s, e = tmap
+            for idx in range(s, min(e, n_lines)):
+                kinds[idx] = "rule"
+        elif ttype == "heading_open":
+            s, e = tmap
+            para_count += 1
+            current_para = para_count
+            in_heading = True
+            if e - s > 1 and e - 1 < n_lines:
+                kinds[e - 1] = "rule"
+        elif ttype == "heading_close":
+            in_heading = False
+            current_para = None
+        elif ttype == "paragraph_open":
+            para_count += 1
+            current_para = para_count
+        elif ttype == "paragraph_close":
+            current_para = None
+        elif ttype == "table_open":
+            s, _ = tmap
+            if s + 1 < n_lines:
+                kinds[s + 1] = "rule"
+        elif ttype == "tr_open":
+            para_count += 1
+            current_para = para_count
+            row_cursor = 0
+        elif ttype == "tr_close":
+            current_para = None
+        elif ttype in ("th_open", "td_open"):
+            in_table_cell = True
+        elif ttype in ("th_close", "td_close"):
+            in_table_cell = False
+        elif ttype == "inline" and tmap is not None:
+            s, e = tmap
+            for idx in range(s, min(e, n_lines)):
+                kinds[idx] = "prose"
+                paragraphs[idx] = current_para
+            visible, spans, titles, row_cursor = _extract_inline(
+                token, clean_lines, shifts,
+                is_heading=in_heading, is_table_cell=in_table_cell, row_cursor=row_cursor,
+            )
+            units.append(visible)
+            code_spans.extend(spans)
+            link_titles.extend(titles)
+
+    seen_ref_maps = set()
+    for ref in env.get("references", {}).values():
+        ref_map = ref.get("map")
+        if ref_map:
+            s, e = ref_map
+            for idx in range(s, min(e, n_lines)):
+                if kinds[idx] is None:
+                    kinds[idx] = "definition"
+            map_key = (s, e)
+            if ref.get("title") and map_key not in seen_ref_maps:
+                seen_ref_maps.add(map_key)
+                link_titles.extend(_find_ref_title_positions(clean_lines, shifts, ref_map, ref["title"]))
+
+    line_info = []
+    for idx in range(n_lines):
+        kind = kinds[idx]
+        if kind is None:
+            if not lines[idx].strip():
+                kind = "blank"
+            elif in_quote[idx] and not lines[idx].replace(">", "").strip():
+                kind = "break"
+            else:
+                kind = "rule"
+        line_info.append((kind, paragraphs[idx] if kind == "prose" else None,
+                          in_quote[idx], in_alert[idx] and in_quote[idx]))
+
+    return {
+        "lines": line_info,
+        "units": units,
+        "code_spans": code_spans,
+        "link_titles": sorted(set(link_titles)),
+    }
 
 
 def read_markdown(lines):
-    """Return one (kind, paragraph, quoted, alert) per line: the block reader every caller shares.
+    """Return one (kind, paragraph, quoted, alert) per line from markdown-it-py.
 
     kind is "fence" (a real fence's opening or closing line), "code" (inside
-    a fence, or an indented code block), "comment" (an HTML comment block),
-    "definition" (a link reference definition exactly as CommonMark writes
-    it), "rule" (a thematic break, setext underline, table delimiter row or
-    empty list item: no words), "break" (">" markers alone: a blank line in
-    a quote), "blank" or "prose". paragraph numbers the paragraph of a prose
-    line; a heading or table row is a paragraph alone. quoted: the line is in
-    a block quote, a lazy continuation included; alert: that quote is a
-    GitHub alert block ("> [!NOTE]").
-
-    It follows CommonMark 0.31 for the containers it tracks, block quotes,
-    list items and footnotes, each by its content column. A fence opens at
-    most 3 columns into its container, its info string holds no backtick,
-    and it ends with its container. An indented line is code only after a
-    blank line or a block that has ended; under a paragraph line it
-    continues the paragraph. A setext underline, a quote marker and a new
-    list item end a paragraph, and a list item interrupts a paragraph only
-    when it does not start empty and, if ordered, starts at 1 (section 5.2).
-
-    Fail loud: a line is "code" only when the reader is sure. Anything it
-    cannot place is prose, so a misread gives an extra alert, not a silent
-    pass.
+    a fence, or an indented code block), "html" (a CommonMark HTML block,
+    including comments), "definition" (a link reference definition), "rule"
+    (a thematic break, setext underline, table delimiter row or empty list
+    item), "break" (">" markers alone: a blank line in a quote), "blank" or
+    "prose". paragraph numbers the paragraph of a prose line; a heading or
+    table row is a paragraph alone. quoted: the line is in a block quote, a
+    lazy continuation included; alert: that quote is a GitHub alert block
+    ("> [!NOTE]").
     """
-    result = []
-    fence = None      # (char, length, quote depth, container column)
-    comment = None    # (quote depth, container column) of an open HTML comment block
-    lists, list_depth = [], 0
-    paragraph, paragraph_depth, count = None, 0, 0
-    can_code = True   # an indented line here would start an indented code block
-    standalone = in_quote = in_alert = False
-    for line in lines:
-        if fence is not None:
-            depth, rest = _strip_quotes(line, fence[2])
-            rest = _expand_indent(rest)
-            if depth == fence[2] and (not rest.strip() or _get_indent(rest) >= fence[3]):
-                if rest.strip() and _closes_fence(rest[fence[3]:], fence):
-                    fence, can_code = None, True
-                    result.append(("fence", None, False, False))
-                else:
-                    result.append(("code", None, False, False))
-                continue
-            fence = None  # its container ended: read the line afresh
-        if comment is not None:
-            depth, rest = _strip_quotes(line, comment[0])
-            rest = _expand_indent(rest)
-            ended = depth < comment[0] or (comment[0] and not line.strip()) \
-                or bool(rest.strip() and _get_indent(rest) < comment[1])
-            if not ended:
-                if "-->" in line:
-                    comment, can_code = None, True
-                result.append(("comment", None, False, False))
-                continue
-            comment = None
-        if not line.strip():
-            paragraph, can_code, standalone, in_quote = None, True, False, False
-            result.append(("blank", None, False, False))
-            continue
-        depth, rest = _strip_quotes(line)
-        rest = _expand_indent(rest)
-        if depth and not rest.strip():
-            if not in_quote:
-                in_alert = False
-            paragraph, can_code, standalone, in_quote = None, True, False, True
-            result.append(("break", None, True, in_alert))
-            continue
-        current = lists if depth == list_depth else []
-        indent = _get_indent(rest)
-        matched = 0
-        while matched < len(current) and current[matched] <= indent:
-            matched += 1
-        base = current[matched - 1] if matched else 0
-        content = rest[base:]
-        stripped = content.lstrip(" ")
-        open_paragraph = paragraph is not None and not standalone
-        same = open_paragraph and depth == paragraph_depth and matched == len(current)
-        lazy = open_paragraph and not same and depth <= paragraph_depth
-        item = LIST_MARKER.match(content)
-        mark = get_fence_mark(FENCE_OPEN.match(content))
-        kind, joins, opened, alone, code_after = "prose", False, None, False, False
-        if indent - base >= 4:
-            if open_paragraph and (same or lazy):
-                joins = True
-            elif can_code:
-                kind, code_after = "code", True
-        elif mark:
-            kind, fence = "fence", (mark[0], len(mark), depth, base)
-        elif _is_comment_start(content):
-            kind, code_after = "comment", True
-            if "-->" not in stripped[4:]:
-                comment = (depth, base)
-        elif THEMATIC_BREAK.match(content) or (same and SETEXT_EQUALS.match(content)):
-            kind, code_after = "rule", True
-        elif TABLE_RULE.match(content):
-            kind = "rule"
-        elif stripped.startswith(("#", "|")):
-            alone = True
-        elif item and not (same and (not content[item.end():].strip()
-                                     or (item.group(2) is not None and int(item.group(2)) != 1))):
-            spaces = len(item.group(3))
-            column = base + (item.end() if 1 <= spaces <= 4 else item.end() - spaces + 1)
-            opened = current[:matched] + [column]
-            inner = get_fence_mark(FENCE_OPEN.match(content[item.end():])) if 1 <= spaces <= 4 else None
-            if inner:
-                kind, fence = "fence", (inner[0], len(inner), depth, column)
-            elif not content[item.end():].strip():
-                kind, code_after = "rule", True
-        elif FOOTNOTE_START.match(content) and not same:
-            opened = current[:matched] + [base + _get_indent(content) + 4]
-        elif not open_paragraph and REFERENCE_DEFINITION.match(content):
-            kind = "definition"
-        elif open_paragraph and (same or lazy):
-            joins = True
-        if joins:
-            if same:
-                lists, list_depth = current, depth
-        else:
-            lists, list_depth = (current[:matched] if opened is None else opened), depth
-            paragraph = None
-            if kind == "prose":
-                count += 1
-                paragraph, paragraph_depth = count, depth
-        can_code, standalone = code_after, alone
-        quoted = depth > 0 or (joins and lazy and paragraph_depth > 0)
-        if quoted and not in_quote:
-            in_alert = ALERT_MARKER.match(line) is not None
-        in_quote = quoted
-        result.append((kind, paragraph if kind == "prose" else None, quoted, in_alert and quoted))
-    return result
+    return parse_document(lines)["lines"]
 
 
 def get_prose_mask(lines, skip_quotes=False):
@@ -704,86 +992,24 @@ def get_runs(lines, prose):
 
 
 def get_visible_chars(run_lines):
-    """Return, per line of a run, its prose characters as [(char, 1-based column)].
-
-    The container prefix (">", a list marker, "#") and hidden spans are
-    dropped, emphasis "*" is dropped, and a code span becomes one CODE_MARK
-    on each line it touches (a code span can wrap onto the next line). An
-    HTML no-break space ("&nbsp;", "&#160;", "&#xA0;") is read as U+00A0,
-    a space, at the column of its "&", as Vale reads it.
-    """
-    return _read_run(run_lines)[0]
+    """Return, per line of a run, its prose characters as [(char, 1-based column)]."""
+    parsed = parse_document(run_lines)
+    merged = [[] for _ in run_lines]
+    for unit in parsed["units"]:
+        for line_idx, chars in unit.items():
+            if 0 <= line_idx < len(merged):
+                merged[line_idx].extend(chars)
+    return merged
 
 
 def get_code_spans(run_lines):
-    """Return [(text, [(row, 1-based column), ...])] for each backtick run of a paragraph.
-
-    One entry per code span (its delimiters and content, across lines) and
-    one per backtick run that opens none. The places skip the container
-    prefix of each line and the line breaks. Read with get_visible_chars's
-    rules (CommonMark: a run closes at the next run of the same length).
-    """
-    return _read_run(run_lines)[1]
+    """Return [(text, [(row, 1-based column), ...])] for each code span in run_lines."""
+    return parse_document(run_lines)["code_spans"]
 
 
-# CommonMark entity names are case-sensitive ("&NBSP;" is literal text); the
-# "x" of a hex reference and its digits are not, and digits may be zero-padded.
-NBSP_ENTITY = re.compile(r"&(?:nbsp|#0*160|#[xX]0*[aA]0);")
-
-
-ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
-
-
-def _read_run(run_lines):
-    """Return (get_visible_chars's result, get_code_spans's result) for one paragraph."""
-    chars = []
-    for row, line in enumerate(run_lines):
-        start = CONTAINER_PREFIX.match(line).end()
-        chars.extend((line[column], row, column + 1) for column in range(start, len(line)))
-        chars.append(("\n", row, len(line) + 1))
-    text = "".join(char for char, _, _ in chars)
-    visible = [[] for _ in run_lines]
-    spans = []
-    index = 0
-    while index < len(text):
-        char, row, column = chars[index]
-        if char == "`":
-            run = len(text[index:]) - len(text[index:].lstrip("`"))
-            closer = re.compile(r"(?<!`)" + "`" * run + r"(?!`)").search(text, index + run)
-            end = closer.end() if closer else index + run
-            spans.append((text[index:end], [(inner_row, inner_column) for inner_char, inner_row, inner_column
-                                            in chars[index:end] if inner_char != "\n"]))
-            if closer is None:
-                visible[row].extend((char, column + offset) for offset in range(run))
-                index += run
-                continue
-            touched = {}
-            for _, inner_row, inner_column in chars[index:closer.end()]:
-                touched.setdefault(inner_row, inner_column)
-            for inner_row, inner_column in touched.items():
-                visible[inner_row].append((CODE_MARK, inner_column))
-            index = closer.end()
-            continue
-        if char == "\\" and index + 1 < len(text) and text[index + 1] in ASCII_PUNCTUATION:
-            # CommonMark backslash escape: the next character is literal and
-            # opens nothing ("\\`" is a backtick, not a code span).
-            visible[row].extend((inner_char, inner_column) for inner_char, _, inner_column
-                                in chars[index:index + 2] if inner_char != "\n")
-            index += 2
-            continue
-        entity = NBSP_ENTITY.match(text, index)
-        if entity is not None:
-            visible[row].append(("\u00a0", column))
-            index = entity.end()
-            continue
-        hidden = HIDDEN_SPAN.match(text, index)
-        if hidden is not None and hidden.end() > index:
-            index = hidden.end()
-            continue
-        if char not in "*\n":
-            visible[row].append((char, column))
-        index += 1
-    return visible, spans
+def get_link_titles(lines):
+    """Return [(1-based line, 1-based col, title_text), ...] for inline and reference link titles."""
+    return parse_document(lines)["link_titles"]
 
 
 def _nearest(chars, position, step, beyond=()):
@@ -909,18 +1135,26 @@ def scan_line(chars, next_chars=(), previous_chars=()):
 def scan_lines(lines, wanted):
     """Return (line, column, check, message) for the scanned checks on the wanted lines."""
     alerts = []
-    for run in get_runs(lines, get_prose_mask(lines)):
-        if not wanted.intersection(run):
+    parsed = parse_document(lines)
+    for unit in parsed["units"]:
+        line_indices = sorted(unit)
+        if not any((idx + 1) in wanted for idx in line_indices):
             continue
-        visible = get_visible_chars([lines[number - 1] for number in run])
-        for row, number in enumerate(run):
+        for pos, line_idx in enumerate(line_indices):
+            number = line_idx + 1
             if number not in wanted:
                 continue
-            following = visible[row + 1] if row + 1 < len(run) else ()
-            preceding = visible[row - 1] if row else ()
-            for column, check, token in scan_line(visible[row], following, preceding):
+            following = unit[line_indices[pos + 1]] if pos + 1 < len(line_indices) else ()
+            preceding = unit[line_indices[pos - 1]] if pos else ()
+            for column, check, token in scan_line(unit[line_idx], following, preceding):
                 alerts.append((number, column, check, SCANNER_MESSAGES[check].format(token)))
-    return alerts
+    for line_number, col, title_text in parsed["link_titles"]:
+        if line_number not in wanted:
+            continue
+        title_chars = [(ch, col + offset) for offset, ch in enumerate(title_text)]
+        for column, check, token in scan_line(title_chars):
+            alerts.append((line_number, column, check, SCANNER_MESSAGES[check].format(token)))
+    return sorted(alerts)
 
 
 def merge_alerts(vale_alerts, scanned_alerts):
@@ -951,10 +1185,11 @@ def merge_alerts(vale_alerts, scanned_alerts):
 def mask_block_quotes(text):
     """Return text with block-quote lines (and their lazy continuations) blanked."""
     lines = split_lines(text)
-    keep = get_prose_mask(lines, skip_quotes=True)
-    quoted = get_prose_mask(lines, skip_quotes=False)
-    return "\n".join("" if quoted[index] and not keep[index] else line
-                     for index, line in enumerate(lines)) + "\n"
+    reading = read_markdown(lines)
+    return "\n".join(
+        "" if quoted and not alert and kind in ("prose", "definition") else line
+        for line, (kind, _, quoted, alert) in zip(lines, reading, strict=True)
+    ) + "\n"
 
 
 def run_vale(binary, files, cwd):
@@ -992,8 +1227,9 @@ def lint_documents(binary, documents, scan=True):
     """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed paragraphs.
 
     An alert is kept when any line of its paragraph changed, so a phrase that
-    wraps from an unchanged line onto a changed one is not dropped. With scan,
-    the scanner's alerts are merged in (merge_alerts).
+    wraps from an unchanged line onto a changed one is not dropped. Link
+    titles are passed to both Vale and the scanner with their source line and
+    column. With scan, the scanner's alerts are merged in (merge_alerts).
     """
     by_label = {label: [] for label in documents}
     wanted_by_label = {}
@@ -1010,13 +1246,23 @@ def lint_documents(binary, documents, scan=True):
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
                 group_text, offset = build_group_text(vale_lines, group)
                 shadow.write_text(group_text, encoding="utf-8")
-                owners[str(shadow)] = (label, offset)
+                owners[str(shadow)] = (label, offset, None)
+            for line_number, col, title_text in get_link_titles(lines):
+                if line_number not in wanted:
+                    continue
+                shadow = Path(scratch) / f"g{len(owners):05d}.md"
+                clean_title = LONG_BACKTICKS.sub(lambda m: "C" * len(m.group()),
+                                                 OTHER_LINE_BREAKS.sub(" ", title_text))
+                shadow.write_text(GROUP_GUARD + "\n" + clean_title + "\n", encoding="utf-8")
+                owners[str(shadow)] = (label, line_number - 2, col - 1)
         alerts = run_vale(binary, sorted(owners), scratch) if owners else []
     for path, line, column, check, message in alerts:
-        label, offset = owners[path]
+        label, offset, col_offset = owners[path]
         lines, wanted, shifts = wanted_by_label[label]
-        if line + offset in wanted:
-            by_label[label].append((line + offset, column + shifts[line + offset - 1], check, message))
+        actual_line = line + offset
+        if actual_line in wanted:
+            shift = shifts[actual_line - 1] if col_offset is None else col_offset
+            by_label[label].append((actual_line, column + shift, check, message))
     kept = []
     for label, vale_alerts in by_label.items():
         lines, wanted, _ = wanted_by_label[label]
