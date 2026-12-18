@@ -62,7 +62,7 @@ fi
 export AA2_MUTATION_TOOLS_PYTHON=$PY AA2_MUTATION_TEST_PYTHON=$PY AA2_MUTATION_JOBS=2
 unset AA2_MUTATION_TOOLS AA2_MUTATION_CR_WORKERS AA2_MUTATION_CR_MAX_SECS AA2_MUTATION_TMP AA2_MUTATION_REPORT_DIR \
     AA2_MUTATION_KEEP SELFTEST_MARK_DIR SELFTEST_SLOW SELFTEST_LOAD_FLAKE SELFTEST_RECHECK_SLOW \
-    SELFTEST_TIMEOUT_ONCE SELFTEST_FAIL_SECOND_BASELINE SELFTEST_FAIL_IN_WORKER STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
+    SELFTEST_TIMEOUT_ONCE SELFTEST_SLOW_SECOND_BASELINE SELFTEST_FAIL_SECOND_BASELINE SELFTEST_FAIL_IN_WORKER STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
 
 # Exact counts of the control run (fermut 0.9.3, cosmic-ray 8.9.0).
 FERMUT_EXECUTED=${SELFTEST_FERMUT_EXECUTED:-24}
@@ -144,6 +144,8 @@ def _mark():
         with open(os.path.join(d, f"tmp.{os.getpid()}"), "w") as f:
             f.write(tempfile.gettempdir())
     load = os.environ.get("SELFTEST_LOAD_FLAKE")
+    if load and not in_worker and not os.path.exists(os.path.join(load, "head")):
+        time.sleep(2)   # a measurable first baseline, so the estimate is not 0
     if load:
         # Mutants with an odd hash are immune to the flake, so their first
         # result is real: one rerun after the first pass means a survivor was
@@ -177,6 +179,11 @@ def _mark():
                 time.sleep(50)   # past the first pass's timeout, once
         elif first:
             time.sleep(6)   # a slow first baseline: the recheck must measure its own
+    slow2 = os.environ.get("SELFTEST_SLOW_SECOND_BASELINE")
+    if slow2 and not in_worker:
+        first = not os.path.exists(os.path.join(slow2, "head"))
+        if not _is_mutant(slow2) and not first:
+            time.sleep(45)   # the baseline before the recheck spends the cap
     fail2 = os.environ.get("SELFTEST_FAIL_SECOND_BASELINE")
     if fail2 and not in_worker:
         first = not os.path.exists(os.path.join(fail2, "head"))
@@ -409,7 +416,7 @@ grep -q 'cosmic_ray_workers=2' "$T/rep3/report.txt" || fail "report does not rec
 # Tests failed whenever another test run was active: only rerunning each
 # kill on its own brings the counts back to the serial ones.
 rechecked=$(sed -n 's/.*cosmic_ray_kills_rechecked=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
-flips=$(sed -n 's/.*cosmic_ray_recheck_flips=\([0-9]*\).*/\1/p' "$T/rep3/report.txt")
+flips=$(sed -n 's/^kill recheck .* flipped to survived \([0-9]*\) .*/\1/p' "$T/rep3/report.txt")
 [ -n "$rechecked" ] && [ -n "$flips" ] && [ "$flips" -gt 0 ] && [ "$flips" = $((rechecked - cr_killed)) ] || \
     fail "kill recheck: rechecked '$rechecked', flipped '$flips', want flipped = rechecked - $cr_killed > 0"
 listed=$(grep -c '^FLIPPED app/pkg/calc.py:[0-9]* \[core/[A-Za-z_]* #[0-9]*\] first run: FAIL: test_checked (tests.test_calc.CalcTests[^)]*): AssertionError: simulated load flake' \
@@ -419,7 +426,7 @@ grep -q "^kill recheck (every kill of the parallel pass), one mutant at a time a
     "$T/rep3/report.txt" || fail "no kill recheck summary"
 [ "$(grep -c '^mutation_changed: flipped on the kill recheck: ' "$T/run3.err")" = "$flips" ] || fail "the flips are not on stderr"
 [ -s "$T/rep3/cosmic_ray_first_kills.json" ] || fail "the first-pass kills were not kept"
-est=$(grep -o "estimate [0-9]*s ($cr_exec x [0-9.]*s baseline / 2 worker(s))" "$T/run3.err") || fail "no 2-worker estimate"
+est=$(grep -o "estimate [1-9][0-9]*s ($cr_exec x [0-9.]*s baseline / 2 worker(s))" "$T/run3.err") || fail "no non-zero 2-worker estimate"
 "$PY" - "$est" "$cr_exec" <<'EOF' || fail "the estimate does not divide by the workers: $est"
 import re, sys
 e, b = re.match(r"estimate (\d+)s \(\d+ x ([\d.]+)s", sys.argv[1]).groups()
@@ -462,6 +469,8 @@ grep -q '^WARNING: Cosmic Ray incomplete: stopped at the AA2_MUTATION_CR_MAX_SEC
 grep -q '^WARNING: Cosmic Ray: [0-9]* first-pass kills were not rerun by the recheck' "$T/rep3b/report.txt" || \
     fail "kills left unrechecked at the cap are not warned"
 groups_gone "$T/run3b.err" || fail "a group survived the cap in the recheck"
+cr_spent=$(sed -n 's/.* cosmic_ray=\([0-9]*\)s .*/\1/p' "$T/rep3b/report.txt")
+[ -n "$cr_spent" ] && [ "$cr_spent" -le 45 ] || fail "Cosmic Ray ran ${cr_spent}s against a 40 s cap: the recheck got more than was left"
 # Cosmic Ray ran the slow test in its own session; it must end with Cosmic Ray.
 sleep 1
 for f in "$T/slow3b"/sleeper.*; do
@@ -509,6 +518,20 @@ grep -q 'simulated failure of the baseline before the recheck' "$T/rep3d/recheck
     fail "recheck_baseline_unittest.log was not kept"
 grep -q 'simulated failure of the baseline before the recheck' "$T/run3d.err" || fail "the baseline failure is not on stderr"
 note "recheck baseline fails: exit 1, WARNING, log kept"
+
+# --- 3e. The baseline before the recheck spends the cap. ---
+R=$T/repo3e
+make_repo "$R"
+mkdir -p "$T/slow3e"
+rc=0
+SELFTEST_SLOW_SECOND_BASELINE=$T/slow3e AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_CR_MAX_SECS=30 \
+    AA2_MUTATION_TMP=$T/tmp3e AA2_MUTATION_REPORT_DIR=$T/rep3e \
+    "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py test_calc > /dev/null 2> "$T/run3e.err" || rc=$?
+[ "$rc" = 3 ] || { tail -n 20 "$T/run3e.err" >&2; fail "cap spent before the recheck: exit $rc, want 3"; }
+grep -q '^WARNING: Cosmic Ray incomplete: the AA2_MUTATION_CR_MAX_SECS cap of 30s was spent before the kill recheck; [1-9][0-9]* kills were not rechecked and may be false' \
+    "$T/rep3e/report.txt" || fail "no WARNING that the cap was spent before the recheck"
+[ ! -e "$T/rep3e/cosmic_ray_recheck.log" ] || fail "a recheck started with the cap already spent"
+note "cap spent before the recheck: no recheck, WARNING, exit 3"
 
 # --- 4. Wall-clock cap. ---
 R=$T/repo4

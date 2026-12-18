@@ -557,7 +557,6 @@ fi
 # --- Cosmic Ray. Its timeout is fixed, so derive it from the baseline. ---
 cr_secs=0
 cr_rechecked=n/a
-cr_flips=n/a
 cr_timeout=n/a
 cr_estimate=n/a
 cr_recheck_baseline=n/a
@@ -623,7 +622,6 @@ cr_recheck() {
     local n left t1 rc=0
     n=$(cr_count)
     cr_rechecked=$n
-    cr_flips=0
     [ "$n" -gt 0 ] || return 0
     left=$(cr_left)
     if [ "$left" = -1 ]; then
@@ -669,15 +667,7 @@ PY
         tail -n 30 "$OUT/cosmic_ray_recheck.log" >&2
         cr_status="failed: cosmic-ray exec (kill recheck) exit $rc; see cosmic_ray_recheck.log"
     fi
-    cr_flips=$("$TOOLS_PY" - "$CRDB" "$FIRST_KILLS" <<'PY'
-import json, sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-ids = list(json.load(open(sys.argv[2], encoding="utf-8"))["kills"])
-print(sum(1 for i in ids for (o,) in db.execute("select test_outcome from work_results where job_id = ?", (i,))
-          if (o or "").upper() == "SURVIVED"))
-PY
-)
-    say "Cosmic Ray: $cr_flips of $n first-pass kills survived the recheck; the report lists them"
+    # The report writer compares the saved kills with the recheck and lists the flips.
 }
 
 if [ "$run_cr" = 1 ]; then
@@ -860,7 +850,7 @@ report_rc=0
     --cosmic-ray-first-kills "$FIRST_KILLS" \
     --base-ref "$BASE_REF" --merge-base "$merge_base" --head "$head_sha" \
     --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
-    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_recheck_scope=${recheck_scope:-n/a} cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_flips=$cr_flips cosmic_ray_recheck_baseline=${cr_recheck_baseline}s cosmic_ray_recheck_timeout=${cr_recheck_timeout}s cosmic_ray_recheck=${cr_recheck_secs}s" \
+    --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_recheck_scope=${recheck_scope:-n/a} cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_baseline=${cr_recheck_baseline}s cosmic_ray_recheck_timeout=${cr_recheck_timeout}s cosmic_ray_recheck=${cr_recheck_secs}s" \
     --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
     "${modules[@]}" || report_rc=$?
 case "$report_rc" in
