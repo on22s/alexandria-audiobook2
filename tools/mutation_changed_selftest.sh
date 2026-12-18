@@ -24,7 +24,8 @@
 #     (a load-dependent flake): the kills are rerun one at a time after the
 #     workers stop, survivors are never rerun, and every flip is listed with
 #     the failing test. The tests ran in the workers' copies (module copies
-#     private, the rest hard links on tmpfs), each worker had its own TMPDIR,
+#     private, the rest hard links on tmpfs, without the scratch's runtime
+#     files such as a lock the baseline created), each worker had its own TMPDIR,
 #     workers listen on 127.0.0.1 and are waited for, the estimate divides by
 #     the workers, the skipped tool and an unchanged named module are WARNINGs
 #     (exit 3), and no worker survives;
@@ -62,7 +63,7 @@ fi
 export AA2_MUTATION_TOOLS_PYTHON=$PY AA2_MUTATION_TEST_PYTHON=$PY AA2_MUTATION_JOBS=2
 unset AA2_MUTATION_TOOLS AA2_MUTATION_CR_WORKERS AA2_MUTATION_CR_MAX_SECS AA2_MUTATION_TMP AA2_MUTATION_REPORT_DIR \
     AA2_MUTATION_KEEP SELFTEST_MARK_DIR SELFTEST_SLOW SELFTEST_LOAD_FLAKE SELFTEST_RECHECK_SLOW \
-    SELFTEST_TIMEOUT_ONCE SELFTEST_SLOW_SECOND_BASELINE SELFTEST_FAIL_SECOND_BASELINE SELFTEST_FAIL_IN_WORKER STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
+    SELFTEST_TIMEOUT_ONCE SELFTEST_STATE_LOCK SELFTEST_SLOW_SECOND_BASELINE SELFTEST_FAIL_SECOND_BASELINE SELFTEST_FAIL_IN_WORKER STUB_FERMUT STUB_CR_EXEC STUB_SLOW_WORKER STUB_DEAD_WORKER
 
 # Exact counts of the control run (fermut 0.9.3, cosmic-ray 8.9.0).
 FERMUT_EXECUTED=${SELFTEST_FERMUT_EXECUTED:-24}
@@ -143,6 +144,18 @@ def _mark():
             f.write(path)
         with open(os.path.join(d, f"tmp.{os.getpid()}"), "w") as f:
             f.write(tempfile.gettempdir())
+    if os.environ.get("SELFTEST_STATE_LOCK"):
+        # Runtime state under the copy's root, as the app's task locks are:
+        # the scratch's baseline creates it before the workers are copied.
+        import fcntl
+        state = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(path))), ".selftest_state")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "task.lock"), "a+b") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise AssertionError("state lock busy: another worker holds this copy's lock")
+            time.sleep(0.3)
     load = os.environ.get("SELFTEST_LOAD_FLAKE")
     if load and not in_worker and not os.path.exists(os.path.join(load, "head")):
         time.sleep(2)   # a measurable first baseline, so the estimate is not 0
@@ -385,7 +398,7 @@ before=$(snapshot "$R")
 mkdir -p "$T/mark3" "$T/flaky3"
 rc=0
 # The stub python starts each worker 3 s late: exec must wait for them.
-SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+SELFTEST_STATE_LOCK=1 SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
     AA2_MUTATION_TOOLS_PYTHON=$S/python STUB_SLOW_WORKER=3 AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
@@ -426,6 +439,9 @@ grep -q "^kill recheck (every kill of the parallel pass), one mutant at a time a
     "$T/rep3/report.txt" || fail "no kill recheck summary"
 [ "$(grep -c '^mutation_changed: flipped on the kill recheck: ' "$T/run3.err")" = "$flips" ] || fail "the flips are not on stderr"
 [ -s "$T/rep3/cosmic_ray_first_kills.json" ] || fail "the first-pass kills were not kept"
+# Hard-linked worker copies must not share the scratch's runtime state.
+! grep -q 'state lock busy' "$T/rep3/cosmic_ray_first_kills.json" || \
+    fail "workers shared the scratch's lock file: a test in one worker blocked a test in another"
 est=$(grep -o "estimate [1-9][0-9]*s ($cr_exec x [0-9.]*s baseline / 2 worker(s))" "$T/run3.err") || fail "no non-zero 2-worker estimate"
 "$PY" - "$est" "$cr_exec" <<'EOF' || fail "the estimate does not divide by the workers: $est"
 import re, sys

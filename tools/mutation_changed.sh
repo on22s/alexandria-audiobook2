@@ -711,6 +711,13 @@ for s in socks:
     s.close()
 PY
 )
+        # Files the baseline and fermut wrote into the scratch (task locks,
+        # logs, .coverage) are untracked. A hard-link copy would share each
+        # one's inode across all workers: on 2026-12-17 every false kill on
+        # routers/script.py was one test's flock on the scratch's
+        # .task_ownership lock, held by another worker. Each worker starts
+        # without them and makes its own.
+        sgit ls-files -z --others > "$WORK/untracked" || fatal "cannot list the scratch's untracked files"
         i=0
         for port in $ports; do
             i=$((i + 1))
@@ -723,6 +730,9 @@ PY
                 cp -al "$REPO" "$wdir" || { keep_evidence; fatal "cannot copy the scratch for worker $i; logs kept in $report_dir"; }
             fi
             rm -rf "$wdir/.git"
+            while IFS= read -r -d '' f; do
+                rm -f "$wdir/$f"
+            done < "$WORK/untracked"
             for m in "${modules[@]}"; do
                 rm -f "$wdir/app/$m"
                 cp -p "$WORK/head/$m" "$wdir/app/$m"
