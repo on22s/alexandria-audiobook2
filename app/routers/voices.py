@@ -2661,7 +2661,8 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
         except _NoOpEcho:
             return {"status": "saved", "revision": expected_revision, "book_token": book_token}
         return {"status": "saved", "revision": get_voice_config_revision(updated),
-                "book_token": book_token}
+                "book_token": book_token,
+                "seed_changes": get_unseeded_voice_seed_changes(updated)}
 
 
 @router.post("/api/save_voice_config")

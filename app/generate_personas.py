@@ -859,14 +859,37 @@ def _fallback_compiled_persona(character_ref, design_text_range=(DESIGN_TEXT_MIN
     return description, ref_text
 
 
+def _generate_persona_preview_wav(root, engine, description, ref_text):
+    """Generate a temporary voice-design preview WAV via external or local/MLX TTS."""
+    if getattr(engine, "mode", None) == "external":
+        from external_tts_design import generate_external_design
+        previews_dir = os.path.join(root, "designed_voices", "previews")
+        design_result = generate_external_design(
+            engine,
+            description=description,
+            sample_text=ref_text,
+            language=None,
+            language_hint=getattr(engine, "_language", None),
+            seed=-1,
+            previews_dir=previews_dir,
+        )
+        if design_result is not None:
+            wav_path, _ = design_result
+            return wav_path
+    wav_path, _ = engine.generate_voice_design(description=description, sample_text=ref_text)
+    return wav_path
+
+
 def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None):
     try:
-        wav_path, _ = engine.generate_voice_design(description=description, sample_text=ref_text)
+        wav_path = _generate_persona_preview_wav(root, engine, description, ref_text)
     except Exception as e:
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
         voice_entry = voice_config.get(speaker, {})
-        voice_entry.update({"type": "design", "description": description, "ref_text": ref_text,
-                            "persona_status": "generated"})
+        fallback = {"description": description, "ref_text": ref_text, "persona_status": "generated"}
+        if getattr(engine, "mode", None) != "external":
+            fallback["type"] = "design"
+        voice_entry.update(fallback)
         voice_config[speaker] = voice_entry
         return False
 

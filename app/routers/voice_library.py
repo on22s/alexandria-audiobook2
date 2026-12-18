@@ -57,6 +57,7 @@ router = APIRouter()
 
 class CastCreateRequest(BaseModel):
     name: str
+    exist_ok: bool = False
 
 class LibrarySaveRequest(BaseModel):
     cast: str
@@ -425,13 +426,19 @@ async def voice_library_create_cast(request: CastCreateRequest):
         # Reserved sentinel: other endpoints treat this name as the global
         # shared pool, so a real cast by this name would be unaddressable.
         raise HTTPException(status_code=400, detail="'__shared__' is a reserved name.")
+    created = True
+
     def create(lib):
+        nonlocal created
         if name in lib["casts"]:
+            if request.exist_ok:
+                created = False
+                return
             raise HTTPException(status_code=409, detail=f"Cast '{name}' already exists.")
         lib["casts"][name] = {"members": {}}
 
     await _mutate_voice_library_async(create)
-    return {"status": "created", "name": name}
+    return {"status": "created" if created else "exists", "name": name}
 
 
 @router.post("/api/voice_library/catalog_member")

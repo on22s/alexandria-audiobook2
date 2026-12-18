@@ -6183,6 +6183,19 @@
     , "tests.test_dirty_patch_capture.DirtyPatchCaptureTests.test_patch_output_redirection_failure_is_unsaved"
     , "tests.test_dirty_patch_capture.DirtyPatchCaptureTests.test_patch_rename_failure_does_not_advertise_partial_evidence"
   ]
+  , "test_disc2623_tester_bugs": [
+    "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_fresh_upload_starts_over_completed_prior_book_checkpoint"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_incomplete_prior_book_checkpoint_still_refuses_with_409"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_legacy_checkpoint_without_selection_still_refuses_with_409"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_publishing_prior_book_checkpoint_still_refuses_with_409"
+    , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_apply_stable_seeds_succeeds_after_autosave_advances_revision_js"
+    , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_voice_save_returns_updated_seed_changes"
+    , "tests.test_disc2623_tester_bugs.Bug3VoiceLibraryCreateCastExistOkTests.test_create_cast_exist_ok_returns_200_without_409"
+    , "tests.test_disc2623_tester_bugs.Bug3VoiceLibraryCreateCastExistOkTests.test_keep_current_voices_sends_exist_ok_js"
+    , "tests.test_disc2623_tester_bugs.Bugs456ExternalPersonaDesignTests.test_external_design_from_chosen_line_uses_external_design"
+    , "tests.test_disc2623_tester_bugs.Bugs456ExternalPersonaDesignTests.test_external_persona_preview_uses_external_design_and_saves_clone"
+    , "tests.test_disc2623_tester_bugs.Bugs456ExternalPersonaDesignTests.test_external_preview_failure_preserves_existing_voice_type"
+  ]
   , "test_distill_eval_books": [
     "tests.test_distill_eval_books.BookArgumentTests.test_duplicate_books_are_refused_not_deduplicated"
     , "tests.test_distill_eval_books.BookArgumentTests.test_every_book_named_once_is_accepted"
