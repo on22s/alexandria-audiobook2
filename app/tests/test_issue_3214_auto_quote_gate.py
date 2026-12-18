@@ -40,6 +40,10 @@ def narrated(*paragraphs):
     return [{"type": "NARRATOR", "text": text} for text in paragraphs]
 
 
+def spoken(text):
+    return {"type": "SPOKEN", "text": text}
+
+
 class AutoQuoteGateTests(unittest.TestCase):
     def setUp(self):
         self.params = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
@@ -2183,11 +2187,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                                            exact=True, counted=True)
 
     def test_elided_word_does_not_open_a_quote_around_a_later_pause(self):
-        # #3322: `rock ‘n’ roll` and `give ‘em` no longer pair with the pause's closer, whatever follows
-        # in the chunk (its end, a reopened paragraph); `o’clock` opens nothing. Only the mark's own word
-        # decides (`_LOCAL_ELISION`).
+        # #3322: `rock ‘n’ roll` and `give ‘em` no longer pair with the pause's closer at the chunk's end or
+        # before a new paragraph; `o’clock` opens nothing. Only the mark's own word is evidence
+        # (`_LOCAL_ELISION`). A reopened next paragraph keeps the main reading
+        # (`test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading`).
         for lead in ("They played rock ‘n’ roll.", "They played rock ‘n roll.", "Give ‘em room.", "At five o’clock it rang."):
-            for pause, later in itertools.product(("‘…?’", "‘—…’", "‘⋯’"), ("", "\n\n‘Then she came back.")):
+            for pause, later in itertools.product(("‘…?’", "‘—…’", "‘⋯’"), ("", "\n\nThen she came back.")):
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, later=later, system=system):
                         self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.{later}", pause, system)
@@ -2555,7 +2560,10 @@ class AutoQuoteGateTests(unittest.TestCase):
         for lead, pause, later in itertools.product(
                 ("‘Tis late.", "‘Twas cold.", "‘Scuse the mess.", "‘Ello there.", "‘Fraid so.", "He sat. ‘90s were wild.",
                  "Back then. ‘74 was hot.", "So ‘Tis late, she said", "He sat down and ‘tis said she wept.",
-                 "She said ‘round the back.", "Rain fell. ‘Scuse me.", "'Scuse me.", "'Ello there."),
+                 "She said ‘round the back.", "Rain fell. ‘Scuse me.", "'Scuse me.", "'Ello there.",
+                 "She waited ‘til dark.", "She waited ‘till dark.", "He came ‘bout noon.", "He left ‘cos it rained.",
+                 "He left ‘cause it rained.", "He said ‘twere best.", "He said ‘Twill pass.", "Back in ‘89 it was hot.",
+                 "Get ‘em. Now.", "We had café ‘n’ tea.", "Give\n‘em room."),
                 ("‘…?’", "'…?'"), ("", "\n\nRain fell.")):
             shapes.append(([f"{lead} She turned. {pause} He left.{later}", "The watch continued."], pause,
                            ("R" if lead[0] == pause[0] == "'" else "C") + "AA", None))
@@ -2575,23 +2583,140 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_split_recovery(chunks, [rows, *map(narrated, chunks[1:])], 0, accepted, system,
                                                exact=exact)
 
+    def get_recovery_bits(self, chunks, batches, target, system):
+        # -> "1"/"0" per path for the whole reply: live, exact, counted, legacy and verified recovery.
+        from fastapi import HTTPException
+        from routers import script
+
+        self.params.model_system = system
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[target]
+        verdicts = [worker.validate_segment_for_params(chunks[target], batches[target], self.params, analysis)["passed"]]
+        records = [{"text": text} for text in chunks]
+        spec = dict(chunk_digests=worker.get_segment_chunk_digests(records), params=vars(self.params),
+                    **worker.get_saved_plan_fields(worker.NATIVE_AUTO_QUOTE_PLAN, params=self.params))
+        labels = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        saved = sum(batches, [])
+        options = dict(segment_controls=self.params, quote_resolutions=labels,
+                       resolutions=[label or "clean" for label in labels], segment_chunk_counts=list(map(len, batches)))
+        verdicts += [pq.is_completed_prefix_matching(saved, chunks, len(chunks), auto_quote_roles=True,
+                                                     model_system=system, **controls) for controls in ({}, options)]
+        for controls in ({}, options):
+            checkpoint = dict(stage="segment", chunks_done=len(chunks), segmented=saved)
+            if controls:
+                checkpoint.update(resolutions=options["resolutions"], segment_chunk_counts=options["segment_chunk_counts"])
+            try:
+                script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=not controls)
+            except HTTPException:
+                verdicts.append(False)
+            else:
+                verdicts.append(True)
+        return "".join("1" if verdict else "0" for verdict in verdicts)
+
+    def test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading(self):
+        # #3322 (score6 L1, L2): `‘em` or `‘n` that opens real speech (a stammer, a hesitation, Portuguese,
+        # Dutch) and an elided word inside speech opened outside the pause's window (carried from the
+        # previous chunk, or opened more than 500 characters back). The speech's closer is refused (the
+        # other single kind, a prime, a footnote digit), past a cut, reopened in the next paragraph or
+        # missing. Each speech kind and pause spelling. Every reply keeps main's verdict, measured on main
+        # for the pause spoken, the pause narrated, the whole line narrated and the outer speech spoken:
+        # A accepted on every path, C live, counted and verified only, R refused.
+        codes = {"A": "11111", "C": "10101", "R": "00000"}
+        later = "again.’ He nodded."
+        rows = []
+        for o, c, other in (("‘", "’", "'"), ("'", "'", "’")):
+            curly = o == "‘"
+            for body in ("…?", "— …"):
+                pause = f"{o}{body}{c}"
+                for word in ("n-no, not now.", "n—no.", "em, I forget.", "em… well, maybe.", "em casa, claro.",
+                             "n beetje."):
+                    lead = f"He said {o}{word} She asked {pause} and left"
+                    outer = [*narrated("He said"), spoken(f"{word} She asked {pause} and left.")]
+                    for close in (other, "′"):
+                        rows.append(([f"{lead}.{close} He nodded.\n\nRain fell.", "Rain fell."], 0,
+                                     [*outer, *narrated("He nodded.", "Rain fell.")], "CAAC" if curly else "ARRR"))
+                    rows.append(([f"{lead}.{c}2 He nodded.\n\nRain fell.", "Rain fell."], 0, None,
+                                 "CAA" if curly else "ARR"))
+                    rows.append(([lead, later.replace("’", c)], 0,
+                                  [*narrated("He said"), spoken(f"{word} She asked {pause} and left")],
+                                  "CCCC" if curly else "CRRR"))
+                    rows.append(([f"{lead}.\n\n{o}Then she came back.{c} He nodded.", "Rain fell."], 0,
+                                 [*outer, spoken("Then she came back."), *narrated("He nodded.")],
+                                 "RAAR" if curly else "ARRR"))
+                carried = [f"He said, {o}Wait here", f"and give {o}em a hand. She asked {pause} and left"]
+                rows.append(([*carried, later.replace("’", c)], 1, [spoken(carried[1])], "CCCC" if curly else "CRRR"))
+                speech = "Wait here, " + "and wait, " * 58
+                for close in (other, "′", ""):
+                    rows.append(([carried[0], f"{carried[1]}.{close} He nodded.\n\nRain fell."], 1,
+                                 [spoken(f"{carried[1]}."), *narrated("He nodded.", "Rain fell.")],
+                                 "CCCC" if curly else "CRRR"))
+                    text = f"{o}{speech}so give {o}em a hand. She asked {pause} and left.{close} He nodded.\n\nRain fell."
+                    rows.append(([text, "Rain fell."], 0,
+                                 [spoken(f"{speech}so give {o}em a hand. She asked {pause} and left."),
+                                  *narrated("He nodded.", "Rain fell.")], "CAAC" if curly else "ARRR"))
+        neighbours = {"Rain fell.": narrated("Rain fell."), later: [spoken("again."), *narrated("He nodded.")],
+                      later.replace("’", "'"): [spoken("again."), *narrated("He nodded.")],
+                      "He said, ‘Wait here": [*narrated("He said,"), spoken("Wait here")],
+                      "He said, 'Wait here": [*narrated("He said,"), spoken("Wait here")]}
+        for chunks, target, outer, expected in rows:
+            text = chunks[target]
+            pause = next(pause for pause in ("‘…?’", "‘— …’", "'…?'", "'— …'") if pause in text)
+            lead, tail = (part.strip() for part in text.rsplit(pause, 1))
+            rest = narrated(*tail.split("\n\n")) if tail else []
+            replies = [[*narrated(lead), spoken(pause[1:-1]), *rest], [*narrated(lead, pause), *rest],
+                       narrated(text), *([outer] if outer else [])]
+            for (reply, verdict), system in itertools.product(zip(replies, expected, strict=True), (False, True)):
+                batches = [reply if index == target else neighbours[chunk] for index, chunk in enumerate(chunks)]
+                with self.subTest(chunks=chunks, rows=reply, system=system):
+                    self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), codes[verdict])
+
     def test_elision_decision_names_each_ambiguous_pairing(self):
         # #3322: one decision per chunk. Only the mark's own word is evidence: `em` or `n` in lower case
-        # straight after a word and one space. Each shape that falls to main is named here.
+        # straight after a word and one space, then one space and a lower-case word, or `‘n’`. Each shape
+        # that falls to main is named here.
         later = "\n\nRain fell."
         for chunk, expected in (
-                # local evidence, whatever follows: the chunk's end, a reopened paragraph, a later closer
+                # local evidence: the chunk's end, a new paragraph, a closer in a later paragraph
                 ("Give ‘em room. She turned. ‘…?’ He left.", True),
                 ("They played rock ‘n’ roll. She turned. ‘…?’ He left.", True),
                 ("They played rock ‘n roll, she said ‘…?’ He left.", True),
-                ("Hi, give ‘em ‘…?’ then.", True),
-                ("Give ‘em room. She turned. ‘…?’ He left.\n\n‘Then she came back.", True),
                 ("Give ‘em room. She turned. ‘…?’ He left.\n\nThen she came back.’ He nodded.", True),
+                # the speech the word might open may go on past the pause: a reopened paragraph or any
+                # single-quote mark after the pause in its paragraph (score6 L1, L2; h5, h7, h8)
+                ("Give ‘em room. She turned. ‘…?’ He left.\n\n‘Then she came back.", False),
+                ("Ela respondeu ‘em casa, claro. She asked ‘…?’ and left.\n\n‘Then she came back.’ He nodded.", False),
+                ("Give ‘em room. She said 'no. '…?' ‘…?’ He left.' He nodded.", False),
+                ("Give ‘em room. She said ‘no. ‘…?’ " + "a" * 470 + " she left.’ He nodded.", False),
+                ("Give ‘em room. She turned. ‘…?’ " + "a" * 485 + ".’She left.", False),
+                ("Give ‘em room. She turned. ‘…?’ He left′ and ‛so′.", False),
+                ("Give ‘em room. She turned. ‘…?’ He left ‘now.", False),
+                ("Give ‘em room. She turned. ‘…?’ He left.\u2029And she wept.’ He nodded.", False),
+                # an earlier straight pause is masked, and the loop goes on past it (Cosmic Ray, line 3578)
+                ("Give ‘em room 'n stuff '…?' She turned. ‘…?’ He left.", True),
+                # a stammer, a hesitation or a mark after the word may open speech (score6 L1)
+                ("Hi, give ‘em ‘…?’ then.", False),
+                ("He stammered ‘n-no, not now. She asked ‘…?’ and left.", False),
+                ("He stammered ‘n—no. She asked ‘…?’ and left.", False),
+                ("She said ‘em, I forget. She asked ‘…?’ and left.", False),
+                ("She said ‘em… well, maybe. She asked ‘…?’ and left.", False),
+                ("Give ‘em. She turned. ‘…?’ He left.", False),
+                ("Give ‘em Al. She turned. ‘…?’ He left.", False),
+                ("Give ‘em 2 rooms. She turned. ‘…?’ He left.", False),
+                ("Give ‘em  room. She turned. ‘…?’ He left.", False),
+                ("Give ‘em\troom. She turned. ‘…?’ He left.", False),
+                ("Give ‘em élan. She turned. ‘…?’ He left.", False),
+                ("They played rock ‘n' roll. She turned. ‘…?’ He left.", False),
+                # a closer in a later paragraph does not reach the pause
                 # a closed quote, a mid-word mark, a missing space or a glued straight mark is in no way
                 ("Give ‘em room. ‘Hi,’ she said. ‘…?’ He left.", True),
                 ("Give ‘em room. Back in the 80’s. She turned. ‘…?’ He left.", True),
                 ("Give ‘em room,there. She turned. ‘…?’ He left.", True),
                 ("Give ‘em all.'Tis late. She turned. ‘…?’ He left.", True),
+                # the lead before the mark: a letter and one space only (score6 N1)
+                ("Give2 ‘em room. She turned. ‘…?’ He left.", False),
+                ("We had café ‘n’ tea. She turned. ‘…?’ He left.", False),
+                ("Give_ ‘em room. She turned. ‘…?’ He left.", False),
+                ("Give\n‘em room. She turned. ‘…?’ He left.", False),
+                ("Give\t‘em room. She turned. ‘…?’ He left.", False),
                 # no local evidence: a capital, a digit, a whole word, another lead or a longer word
                 ("‘Tis late. She turned. ‘…?’ He left.", False),
                 ("He sat down and ‘tis said she wept. ‘…?’ He left.", False),
@@ -2603,6 +2728,18 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("‘em all, she said. ‘…?’ He left.", False),
                 ("Give  ‘em room. She turned. ‘…?’ He left.", False),
                 ("Give ‘emma room. She turned. ‘…?’ He left.", False),
+                # listed and other words that may start speech (score6 L4)
+                ("She waited ‘til dark. ‘…?’ He left.", False),
+                ("She waited ‘till dark. ‘…?’ He left.", False),
+                ("He came ‘bout noon. ‘…?’ He left.", False),
+                ("He left ‘cos it rained. ‘…?’ He left.", False),
+                ("He left ‘cause it rained. ‘…?’ He left.", False),
+                ("He sat down and ‘twas said she wept. ‘…?’ He left.", False),
+                ("He said ‘twere best. ‘…?’ He left.", False),
+                ("He said ‘twill pass. ‘…?’ He left.", False),
+                ("He said ‘Twill pass. ‘…?’ He left.", False),
+                ("He said ‘Twere best. ‘…?’ He left.", False),
+                ("Back in ‘89 it was hot. ‘…?’ He left.", False),
                 # score5 M1 and L1: a refused closer or a listed word that opens speech is no evidence
                 ("‘Listen. She asked ‘…?’ and left.' He nodded." + later, False),
                 ("‘Em, come here. She asked ‘…?’ and left.\n\n‘Then she came back.’ He nodded.", False),
@@ -2621,9 +2758,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("Give ‘em the U.S.'s flag. She turned. ‘…?’ He left.", False),
                 ("‘Hi. Give ‘em room. ‘…?’ He left.", False),
                 ("‘— Give ‘em room. She said ‘no ‘…?’ He left.", False),
-                # the range of an opener at 5 ends at 506, so a pause at 505 is inside and one at 506 is not
-                ("Give ‘em. " + "a" * 494 + " ‘…?’ He left.", True),
-                ("Give ‘em. " + "a" * 495 + " ‘…?’ He left.", False),
+                # the pause's paragraph starts at most 500 characters back: a pause at 500 has a window,
+                # one at 501 falls to main (score6 L2)
+                ("Give ‘em all " + "a" * 486 + " ‘…?’ He left.", True),
+                ("Give ‘em all " + "a" * 487 + " ‘…?’ He left.", False),
+                ("Rain fell.\n\nGive ‘em all " + "a" * 486 + " ‘…?’ He left.", True),
+                ("Rain fell.\n\nGive ‘em all " + "a" * 487 + " ‘…?’ He left.", False),
                 # only the pause's own paragraph counts
                 ("Give ‘em.\n\n‘…?’ He left.", False),
                 # a pause whose closer the scanner would not close is no pause
@@ -2632,6 +2772,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                 start = max(text.rfind("‘…?’"), text.rfind("'…?'"))
                 with self.subTest(chunk=text):
                     self.assertEqual((start, start + 3) in pq._get_pause_elisions(text), expected)
+                    # speech carried into the pause's paragraph, or a paragraph that may run on into a chunk
+                    # that holds a closer
+                    for opened, open_end, near in ((True, False, text[:start]), (False, True, text[start:])):
+                        if "\n\n" not in near:
+                            self.assertNotIn((start, start + 3), pq._get_pause_elisions(text, opened, open_end))
         # Every pause is masked before the pairing, so a spaced pause's own marks do not pair the
         # elided word; a pause at the chunk start and earlier paragraphs are masked and skipped too.
         for text, pause in (("Give ‘em room. She turned. ‘ …? ’ He left.", "‘ …? ’"),
