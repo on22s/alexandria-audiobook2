@@ -20,8 +20,10 @@ and records with the route frames and the stack:
   or creating a directory, outside the allowed roots: the scratch folder, the
   temp folder the server was given (TMPDIR), the guard log's folder (all three
   inside scratch under run.sh), and /dev/null. sqlite3.connect is held to the
-  same roots. The audit events carry no dir_fd and mkfifo raises none, so the
-  sandbox, not this rule, is what stops such writes;
+  same roots. The open event carries no dir_fd, the other events' paths are read
+  against the current folder whatever dir_fd they carry, and mkfifo raises no
+  event, so the sandbox, not this rule, is what stops such writes. A mkdir of a
+  path that already exists is allowed only when it carries no dir_fd;
 - signal: os.kill, os.killpg or signal.pthread_kill with any signal but 0
   (signal 0 only asks whether a process exists);
 - ctypes: loading a library or looking up a symbol through ctypes once the
@@ -319,8 +321,12 @@ def _audit(event: str, args) -> None:
             if event == "sqlite3.connect" and path in _SQLITE_MEMORY:
                 continue
             # mkdir of a path that exists creates nothing (EEXIST): app startup's
-            # os.makedirs(..., exist_ok=True) on folders of the read-only tree.
-            if event == "os.mkdir" and isinstance(path, (str, bytes, os.PathLike)) and os.path.lexists(path):
+            # os.makedirs(..., exist_ok=True) on folders of the read-only tree. The
+            # event is (path, mode, dir_fd), dir_fd -1 when none was given; with a
+            # dir_fd, lexists() would test the wrong folder, so that case gets the
+            # normal rule.
+            if (event == "os.mkdir" and len(args) > 2 and args[2] in (None, -1)
+                    and isinstance(path, (str, bytes, os.PathLike)) and os.path.lexists(path)):
                 continue
             if not _is_allowed_write(path):
                 _refuse("write", event, repr(path))

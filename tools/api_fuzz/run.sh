@@ -10,12 +10,13 @@
 # routes, and runs serve.sh inside one bwrap sandbox (sandbox.py): the whole
 # filesystem read-only, user trees masked, the scratch folder and its worktree
 # read-only, only scratch/work writable (Landlock), no Unix sockets (seccomp),
-# and new user, PID, network (loopback only), IPC, UTS and cgroup namespaces.
+# and new user, PID, network (loopback only), IPC, UTS and cgroup namespaces,
+# under a systemd scope with memory and task ceilings.
 # serve.sh starts the app on a free 127.0.0.1 port with GPUs hidden, an empty
 # ALEXANDRIA_DATA_DIR, Hugging Face offline and the runtime guard (guard/)
 # loaded, filters the OpenAPI schema with api_fuzz.py's rule and runs
 # Schemathesis with a fixed seed. Its outputs are copied from scratch/work to
-# OUT and triaged into OUT/report.md. Without a working bwrap and Landlock the
+# OUT and triaged into OUT/report.md. Without bwrap, Landlock or the scope the
 # run stops (exit 2); there is no weaker mode. Exit: 0 no findings, 1 findings,
 # 2 tool error (including "unsafe route reached X" from the guard), 64 usage
 # error. The sandbox is stopped by PID; the scratch tree is removed on exit and
@@ -50,7 +51,7 @@ while [ $# -gt 0 ]; do
             exit 0 ;;
         --selftest)
             exec "$(cd "$REPO" && tools/regen_derived.sh --python)" "$HERE/api_fuzz.py" selftest --e2e ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) usage "unknown argument $1" ;;
     esac
 done
@@ -70,11 +71,13 @@ sha="$(git -C "$REPO" rev-parse --verify "$commit^{commit}")"
 [ -n "$out" ] || out="$(mktemp -d /var/tmp/aa2-apifuzz-out.XXXXXX)"
 mkdir -p "$out"
 out="$(cd -- "$out" && pwd -P)"
-rm -f "$out/guard.jsonl" "$out/serve.result" "$out/sandbox_probe.json"
 # Files the sandbox writes, relative to the scratch folder; run.sh copies them to OUT.
+# serve.sh copies the guard log out of the server's tmpfs into work/out.
 OUTPUTS=(work/out/server.log work/out/openapi.json work/out/openapi_filtered.json work/out/excluded_routes.txt
          work/out/filter.log work/out/schemathesis.log work/out/schemathesis.ndjson work/out/serve.result
-         work/srv/guard/guard.jsonl)
+         work/out/guard.jsonl)
+# A file left from an earlier run in OUT must never stand in for one this run did not deliver.
+for f in "${OUTPUTS[@]}" sandbox_probe.json report.md summary.json; do rm -f "$out/${f##*/}"; done
 # Nothing outside the sandbox trusts a path the sandbox can write: sandbox.py copies
 # the outputs through descriptors that never follow a symlink, and removes the scratch
 # folder only if every path it recorded before the sandbox started is unchanged.
@@ -110,7 +113,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 t0=$SECONDS
-echo "api_fuzz: commit $sha${base:+ (changed against $base)}; out $out"
+echo "api_fuzz: commit $sha${base:+ (changed against $base)}; out $out; scratch $scratch"
 wt=(git -C "$REPO" worktree)
 git -C "$REPO" coworktree list >/dev/null 2>&1 && wt=(git -C "$REPO" coworktree)
 "${wt[@]}" add --detach "$tree" "$sha" >"$out/worktree.log" 2>&1
@@ -140,21 +143,30 @@ export APIFUZZ_WORK="$work" APIFUZZ_IN="$scratch/in" APIFUZZ_TREE="$tree" APIFUZ
 set +e
 # sandbox.py closes inherited descriptors, checks the sandbox from inside, then execs
 # bwrap (same PID) on serve.sh.
-"${SANDBOX[@]}" run "$scratch" --work "$work" --ro "$HERE" --ro "$gitdir" --python "$PY" --python "$VENV/bin/python" \
-    --report "$out/sandbox_probe.json" -- bash "$HERE/serve.sh" </dev/null &
+"${SANDBOX[@]}" run "$scratch" --work "$work" --bounded "$work/srv" --ro "$HERE" --ro "$gitdir" --python "$PY" \
+    --python "$VENV/bin/python" --report "$out/sandbox_probe.json" -- bash "$HERE/serve.sh" </dev/null &
 serve_pid=$!
 # `wait` returns at once on a signal, so the trap runs without waiting for the sandbox.
 wait "$serve_pid"
 serve_rc=$?
 serve_pid=""
-set -e
 "${SANDBOX[@]}" collect "$scratch" "$out" "${OUTPUTS[@]}"
+collect_rc=$?
+set -e
 if [ "$serve_rc" != 0 ]; then
     where="the console above"
-    [ ! -f "$out/server.log" ] || where="the console above and $out/server.log"
+    for f in server.log schemathesis.log; do [ ! -f "$out/$f" ] || where="$where, $out/$f"; done
     echo "api_fuzz: serve stage failed (rc $serve_rc); see $where" >&2
     exit 2
 fi
+if [ "$collect_rc" != 0 ]; then
+    echo "api_fuzz: the sandbox's outputs could not all be copied safely (see the console above)" >&2
+    exit 2
+fi
+# The files the triage reads must come from this run (a server can chmod them so collect cannot read them).
+for f in server.log filter.log serve.result schemathesis.ndjson; do
+    [ -f "$out/$f" ] || { echo "api_fuzz: this run delivered no $f" >&2; exit 2; }
+done
 
 meta=("commit=$sha" "base=${base:-none (full run)}" "$(sed -n 's/^mode: /mode=/p' "$out/filter.log")"
       "seed=$seed" "max_examples=$max_examples" "schemathesis=$want" "routes=$(head -n 1 "$out/filter.log")"

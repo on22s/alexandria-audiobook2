@@ -14,8 +14,9 @@ tools/api_fuzz/run.sh --selftest   # scan, filter, triage, guard and sandbox che
 Never install Schemathesis into `app/env`. Set `AA2_APIFUZZ_VENV` to use another venv.
 
 The check needs bubblewrap (`bwrap`) and Landlock ABI 6 or newer (Linux 6.12, with
-`landlock` in `/sys/kernel/security/lsm`) on x86_64 or aarch64. Without them it stops with
-exit 2 and says so. There is no weaker mode.
+`landlock` in `/sys/kernel/security/lsm`) on x86_64 or aarch64, and a systemd user manager
+(`systemd-run --user --scope`) that can set `MemoryMax` and `TasksMax`. Without them it
+stops with exit 2 and says so. There is no weaker mode.
 
 ## Run
 
@@ -113,10 +114,36 @@ Inside `bwrap`, `sandbox.py confine` adds two kernel layers before the command s
   starts the server through `confine` again, limited to `work/srv`. So the server cannot
   write `work/out`, where the filter and Schemathesis write the files the report reads,
   and cannot signal `serve.sh` or Schemathesis.
-- seccomp. `socket(AF_UNIX, ...)` fails with `EACCES` and `io_uring_setup` with `EPERM`.
-  So no Unix socket on the host can be reached, even one created after the start-time
-  scan in a folder the sandbox sees read-only, such as a `git fsmonitor` socket in the
-  bound `.git` folder. `socketpair` still works, which asyncio needs.
+
+  What it can still do to them: change the mode, times or extended attributes of files in
+  `work/out` (Landlock does not cover metadata). That can make the run fail, never pass:
+  `run.sh` deletes this run's output names from OUT before it starts, `collect` refuses a
+  file it cannot read (exit 1), and `run.sh` exits 2 when `collect` refuses one or a file
+  the triage reads is missing. Its other levers on them, signals, `prlimit` and scheduling,
+  are closed (Landlock and seccomp above).
+- seccomp. `socket(AF_UNIX, ...)` fails with `EACCES`, and so does `socketpair` of any type
+  but `SOCK_STREAM`. A stream pair is already connected and cannot address another socket;
+  a datagram pair could send to any socket file by path. So no Unix socket on the host can
+  be reached, even one created after the start-time scan in a folder the sandbox sees
+  read-only, such as a `git fsmonitor` socket in the bound `.git` folder. Stream
+  `socketpair` still works, which asyncio needs. Also `EPERM`: `io_uring_setup` (it can
+  make and connect sockets without `socket()`), every x32 syscall (x32 is on in some
+  kernels, and its `socket` number is not 41), `prlimit64` that sets another process's
+  limits, `setpriority` and `ioprio_set` unless aimed at the caller alone, and
+  `sched_setparam`, `sched_setscheduler`, `sched_setaffinity` and `sched_setattr` with a
+  nonzero pid. A foreign architecture is killed: on x86_64, an i386 syscall through
+  `int 0x80` would otherwise skip every rule above. The probe tests that kill on x86_64
+  only; on aarch64 it is kept untested, because reaching the arm32 ABI needs 32-bit code.
+- `RLIMIT_FSIZE`: no file grows past `FILE_MAX` (256 MiB), so a sparse file cannot pass
+  for a huge one.
+
+Resource ceilings. `sandbox.py run` re-executes itself (same PID) through
+`systemd-run --user --scope -p MemoryMax=16G -p TasksMax=4096` unless its cgroup already
+has ceilings at least that tight, and checks the ceilings it gets. `run.sh` mounts the
+server's folder, `work/srv`, as a 2 GiB tmpfs (`--bounded`), so the server's disk use is
+bounded too, and charged to the memory ceiling. `serve.sh` copies the guard log out of it
+with `sandbox.py collect` when it stops. `collect` copies nothing over `FILE_MAX` and the
+triage reads nothing over it.
 
 So a write outside `work/`, a hard link out (`EXDEV`), a FIFO, a SQLite URI or a `dir_fd`
 write fails with `EROFS`, `EACCES` or `EXDEV`, whichever library makes it, and so does
@@ -138,9 +165,18 @@ through `confine`, and stops the run (exit 2) unless every check holds:
 - creating a file or a FIFO in the private `/tmp` fails with `EACCES` (Landlock), a
   signal to the parent fails with `EPERM` (Landlock), and an `AF_UNIX` socket fails
   with `EACCES` (seccomp);
+- each seccomp rule holds: datagram and seqpacket `socketpair` fail and a stream pair
+  works, x32 `socket` and `io_uring_setup` fail with `EPERM`, an i386 syscall kills its
+  process (x86_64), and every limit, priority and scheduler change aimed at the parent or
+  at a whole process group fails while the probe's own limits can still be set;
+- `RLIMIT_FSIZE` is `FILE_MAX` and growing a file past it fails with `EFBIG`, `work/srv`
+  is a tmpfs of at most 2 GiB, and (checked outside) the cgroup has the memory and task
+  ceilings;
 - ten write attacks fail on each read-only input folder: the tool folder, the git
   folder, the scratch folder, `tree/` and `in/`;
-- no socket, FIFO or device node outside `work/` can be reached.
+- no socket, FIFO or device node outside `work/` can be reached. A socket counts as
+  reachable when any socket type can connect or send to it, or a `socketpair` of any
+  type can send to it.
 
 The probe takes about 4 to 6 s.
 
@@ -157,7 +193,11 @@ inputs and the record, signal the parent and write `/tmp`, and checks that every
 outside is unchanged. It kills the process that started `bwrap` and checks that nothing
 in the sandbox survives. It runs the probe in deliberately weakened sandboxes to show
 that every check reports what it guards. It plants symlinks, FIFOs, a replaced worktree,
-a changed `.git` file and unreadable folders for `collect` and `cleanup`. With `--e2e`
+a changed `.git` file, new folders at the recorded `in/` and `work/` paths, a symlink to
+a locked outside folder, an unreadable file and a sparse file over `FILE_MAX` for `collect`
+and `cleanup`, and unreadable folders. It also sends to a host datagram socket through a
+`socketpair`, sets the parent's `RLIMIT_CPU`, grows a file past `FILE_MAX` and writes
+through an inherited descriptor 3 from inside. With `--e2e`
 (`run.sh --selftest`) it runs the real `run.sh` with a server that attacks these edges at
 startup, and checks that a decoy folder and a file behind an inherited descriptor
 survive.
@@ -183,9 +223,11 @@ and the stack in `guard.jsonl`:
   creating a directory, outside `work/srv` (which holds `TMPDIR` and
   `guard/guard.jsonl`) and `/dev/null`. A `mkdir` of a path that already exists is
   allowed: it creates nothing, and app startup calls `os.makedirs(..., exist_ok=True)` on
-  folders of the read-only worktree. `sqlite3.connect` follows the same rule. This
-  rule only names the route; the sandbox is what stops the write (the audit events carry
-  no `dir_fd`, and `mkfifo` has none).
+  folders of the read-only worktree, but only when the call has no `dir_fd`.
+  `sqlite3.connect` follows the same rule. This rule only names the route; the sandbox is
+  what stops the write. The `open` event carries no `dir_fd`, the other events' paths are
+  read against the current folder whatever `dir_fd` they carry, and `mkfifo` raises no
+  event.
 - **signal:** `os.kill`, `os.killpg` or `signal.pthread_kill` with any signal but 0.
 - **ctypes:** loading a library or looking up a symbol through `ctypes` after startup.
 - **thread:** a thread start through `Thread.start`, `_thread.start_new_thread`, its alias

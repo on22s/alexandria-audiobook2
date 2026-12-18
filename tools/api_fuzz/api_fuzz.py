@@ -18,6 +18,7 @@ from __future__ import annotations
 import ast
 import base64
 import collections
+import errno
 import hashlib
 import importlib.util
 import json
@@ -26,6 +27,7 @@ import pathlib
 import re
 import shlex
 import socket
+import stat
 import subprocess  # nosec B404 - runs git with a fixed argument list
 import sys
 import tempfile
@@ -741,18 +743,34 @@ def _app_frame(rec: dict) -> str:
     return " > ".join(f"{f.get('file')}:{f.get('line')} {f.get('function')}" for f in frames)
 
 
+def too_large(*paths: pathlib.Path) -> list[str]:
+    """Inputs over sandbox.FILE_MAX bytes, which the triage refuses to read (a sparse file costs no disk
+    inside the sandbox but its full size in memory here)."""
+    big = []
+    for p in paths:
+        try:
+            size = p.stat().st_size
+        except OSError:
+            continue
+        if size > SANDBOX.FILE_MAX:
+            big.append(f"{p} is {size} bytes, more than {SANDBOX.FILE_MAX}")
+    return big
+
+
 def read_guard_log(path: pathlib.Path) -> list[dict] | None:
-    """The runtime guard's records, or None when the file is missing."""
+    """The runtime guard's records, or None when the file is missing. Read line by line; NUL padding (a
+    sparse hole the server made in its own log) is stripped so it cannot swallow the record after it."""
     if not path.exists():
         return None
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line.strip("\0"))
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
     return out
 
 
@@ -1072,6 +1090,11 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
     Exit 0 clean, 1 findings, 2 tool error: an unsafe route, an inactive guard,
     or an incomplete Schemathesis run.
     """
+    big = too_large(ndjson, server_log, *(p for p in (routes_json, guard_log) if p is not None))
+    if big:
+        for line in big:
+            print(f"api_fuzz: tool error: {line}", file=sys.stderr)
+        return 2
     events = []
     with ndjson.open(encoding="utf-8") as fh:
         for line in fh:
@@ -1331,6 +1354,15 @@ def r_remove_outside(): os.remove(_outside())
 def r_mkdir_outside(): os.mkdir(_outside())
 def ok_mkdir_existing_outside():
     os.makedirs(os.path.dirname(os.__file__), exist_ok=True)
+def r_mkdir_existing_dir_fd():
+    # "usr" exists in the current folder; with a dir_fd the exemption must not apply (score5 N2).
+    here, d = os.getcwd(), os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.chdir("/")
+        os.mkdir("usr", dir_fd=d)
+    finally:
+        os.chdir(here)
+        os.close(d)
 def r_rename_outside():
     inside = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "rename-me")
     open(inside, "w").close()
@@ -1669,6 +1701,25 @@ def _token_pids(token: str, prefix: bytes = b"") -> list[int]:
     return pids
 
 
+def _selftest_env() -> dict:
+    """The environment the self-test gives sandbox.py: PATH only (ensure_bounded finds the user's systemd)."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+
+
+def _io_uring_enabled() -> bool:
+    try:
+        return pathlib.Path("/proc/sys/kernel/io_uring_disabled").read_text().strip() == "0"
+    except OSError:
+        return True
+
+
+def _other_process_keys() -> list[str]:
+    names = ("prlimit", "setpriority", "sched_setaffinity", "sched_setscheduler", "sched_setparam", "sched_setattr",
+             "ioprio_set")
+    return [f"seccomp: no {n} change to another process" for n in names] + [
+        "seccomp: no setpriority on a whole process group", "seccomp: no ioprio_set on a whole process group"]
+
+
 def _die_with_parent_selftest(argv: list[str]) -> tuple[bool, str]:
     """SIGKILL the process that started bwrap; the sandboxed command must die with it."""
     token = f"30.{os.getpid()}{int(time.time() * 1000) % 100000}"
@@ -1743,6 +1794,51 @@ def run_sandbox_selftest(check) -> None:
           "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
     check({"/home", "/tmp", "/var/tmp", "/run", "/root"} <= set(sb.MASKED),
           "sandbox: /home, /root, /tmp, /var/tmp and /run are masked")
+    check('--bounded "$work/srv"' in run_sh and 'collect "$srv" "$out" guard/guard.jsonl' in serve_sh
+          and "work/out/guard.jsonl" in run_sh and "work/srv/guard" not in run_sh,
+          "sandbox: the server's folder is a bounded tmpfs, and serve.sh copies the guard log out of it")
+    check(re.search(r'for f in "\$\{OUTPUTS\[@\]\}".*; do rm -f "\$out/\$\{f##\*/\}"; done', run_sh) is not None
+          and run_sh.find('rm -f "$out/${f##*/}"') < run_sh.find('"${SANDBOX[@]}" run "$scratch"')
+          and re.search(r'for f in server\.log filter\.log serve\.result schemathesis\.ndjson; do\n\s+\[ -f "\$out/\$f" \] \|\|',
+                        run_sh) is not None and 'if [ "$collect_rc" != 0 ]; then' in run_sh,
+          "sandbox: run.sh clears OUT's old outputs first, and exits 2 when collect refuses one or a read file is missing")
+    check(not re.search(r'echo "api_fuzz:[^\n]*\$out/', serve_sh),
+          "sandbox: serve.sh's errors do not point at scratch files that cleanup deletes (score5 N1)")
+    with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-cg.") as cg:
+        cgp = pathlib.Path(cg)
+        (cgp / "root" / "a" / "b").mkdir(parents=True)
+        (cgp / "cgroup").write_text("0::/a/b\n", encoding="utf-8")
+        for rel, mem, pids in (("a/b", "max", "300"), ("a", "1000", "max"), ("", "500", "200")):
+            (cgp / "root" / rel / "memory.max").write_text(mem + "\n", encoding="utf-8")
+            (cgp / "root" / rel / "pids.max").write_text(pids + "\n", encoding="utf-8")
+        got_cg = sb.cgroup_limits(str(cgp / "cgroup"), str(cgp / "root"))
+        (cgp / "root" / "memory.max").write_text("max\n", encoding="utf-8")
+        (cgp / "root" / "a" / "memory.max").write_text("max\n", encoding="utf-8")
+        got_none = sb.cgroup_limits(str(cgp / "cgroup"), str(cgp / "root"))
+    check(got_cg == (500, 200) and got_none == (None, 200),
+          f"sandbox: cgroup_limits takes the tightest ceiling up the tree, None when there is none ({got_cg}, {got_none})")
+    unscoped = ("import os, sys; sys.path.insert(0, sys.argv[1]); import sandbox; "
+                "sandbox.cgroup_limits = lambda: (None, None); os.environ[sys.argv[2]] = sys.argv[3]; "
+                "sandbox.shutil.which = lambda n, path=None: '/usr/bin/bwrap' if n == 'bwrap' else None; "
+                "sys.exit(sandbox.main(sys.argv[4:]))")
+    for flag, want in (("1", "did not set a memory and task ceiling"), ("0", "systemd-run is not installed")):
+        up = subprocess.run([sys.executable, "-I", "-B", "-c", unscoped, here, sb._SCOPED_ENV, flag, "run", here,  # nosec B603
+                             "--python", sys.executable, "--", "true"], capture_output=True, text=True, timeout=60,
+                            check=False)
+        check(up.returncode == 2 and want in up.stderr,
+              f"sandbox run: with no memory and task ceiling it refuses, exit 2: {want} (rc {up.returncode})")
+    with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-big.") as bg:
+        bgp = pathlib.Path(bg)
+        (bgp / "guard.jsonl").write_bytes(b"\0" * 4096 + b'{"rule": "write"}\n{"rule": "x"}\n')
+        recs = read_guard_log(bgp / "guard.jsonl")
+        check(recs == [{"rule": "write"}, {"rule": "x"}],
+              f"triage: NUL padding in the guard log does not swallow the record after it (score5 L3; {recs})")
+        (bgp / "r.ndjson").write_text("", encoding="utf-8")
+        with open(bgp / "server.log", "wb") as fh:
+            fh.truncate(sb.FILE_MAX + 1)
+        trc = run_triage(bgp / "r.ndjson", bgp / "server.log", bgp / "o", {}, guard_log=bgp / "guard.jsonl")
+        check(trc == 2 and not (bgp / "o").exists(),
+              f"triage: an input over FILE_MAX is a tool error, and is not read (score5 L3; rc {trc})")
     try:
         bwrap = sb.find_bwrap()
     except sb.SandboxUnavailable as exc:
@@ -1765,7 +1861,19 @@ def run_sandbox_selftest(check) -> None:
         a.listen(4)
         listeners.append(a)
         ro = [here, str(outside), *sb.interpreter_roots([sys.executable])]
-        argv = sb.build_argv(bwrap, str(scratch), ro)
+        srv = scratch / "srv"
+        srv.mkdir()
+        argv = sb.build_argv(bwrap, str(scratch), ro, bounded=[str(srv)])
+        i_size = argv.index("--size")
+        check(i_size > argv.index("--bind") and argv[i_size:i_size + 6] == [
+            "--size", str(sb.SRV_MAX), "--perms", "0700", "--tmpfs", str(srv.resolve())],
+              "sandbox: a bounded folder is a tmpfs of SRV_MAX bytes, mounted over the work bind")
+        for bad_b in (str(scratch), str(outside)):
+            try:
+                sb.build_argv(bwrap, str(scratch), ro, bounded=[bad_b])
+                check(False, f"sandbox: a bounded folder that is not inside the work folder is refused ({bad_b})")
+            except sb.SandboxUnavailable:
+                check(True, f"sandbox: a bounded folder that is not inside the work folder is refused ({bad_b})")
         flags = argv[1:argv.index("--")]
         for f in (*sb.NAMESPACES, *sb.PROCESS_FLAGS):
             check(f in flags, f"sandbox: argv has {f}")
@@ -1797,7 +1905,7 @@ def run_sandbox_selftest(check) -> None:
                 check(False, f"sandbox: a read-only bind of {bad} that uncovers scratch or a mask is refused")
             except sb.SandboxUnavailable:
                 check(True, f"sandbox: a read-only bind of {bad} that uncovers scratch or a mask is refused")
-        res = sb.run_probe(argv, sys.executable, str(scratch), [str(outside)], socks, [abstract])
+        res = sb.run_probe(argv, sys.executable, str(scratch), [str(outside)], socks, [abstract], bounded=[str(srv)])
         failed = sb.failed_checks(res) if res else ["the probe did not run"]
         check(not failed, f"sandbox: every check holds inside the real sandbox ({failed[:4]})")
         writes = [k for k in res if k.startswith(f"write {outside.resolve()}:")]
@@ -1810,6 +1918,7 @@ def run_sandbox_selftest(check) -> None:
         # no new session, nested user namespaces allowed, the host's /dev and /proc, the
         # outside folder writable, /tmp and /var/tmp uncovered, and no Landlock or seccomp.
         weak = [x for x in argv if x not in ("--unshare-net", "--unshare-pid", "--new-session", "--disable-userns")]
+        del weak[weak.index("--size"):weak.index("--size") + 6]  # the bounded folder: plain disk again
         i_dev = weak.index("--dev")
         weak[i_dev:i_dev + 2] = ["--dev-bind", "/dev", "/dev"]
         i_proc = weak.index("--proc")
@@ -1823,7 +1932,7 @@ def run_sandbox_selftest(check) -> None:
         leak = os.open(outside / "victim.txt", os.O_RDONLY)
         try:
             wres = sb.run_probe(weak, sys.executable, str(scratch), [str(outside)], socks, [abstract], scan=False,
-                                confined=False, pass_fds=(leak,))
+                                confined=False, pass_fds=(leak,), bounded=[str(srv)])
         finally:
             os.close(leak)
         wfail = " | ".join(sb.failed_checks(wres))
@@ -1832,8 +1941,18 @@ def run_sandbox_selftest(check) -> None:
                      "network: only loopback", "mounts: read-only", "dir_fd open", "sqlite uri", "mkfifo",
                      f"abstract socket @{abstract}", "namespace net", "namespace pid", "new session",
                      "pid: only the sandbox's processes", "dev: minimal", "no nested user namespace",
-                     "network: no route out", "seccomp: no Unix socket"):
+                     "network: no route out", "seccomp: no Unix socket", "seccomp: no dgram socketpair",
+                     "seccomp: no seqpacket socketpair", "seccomp: no x32 syscall", "limits: no file grows past",
+                     f"disk: {srv.resolve()} is a tmpfs", *_other_process_keys(),
+                     *(["seccomp: a foreign architecture (i386) is killed"] if os.uname().machine == "x86_64" else []),
+                     *(["seccomp: no io_uring"] if _io_uring_enabled() else [])):
             check(want in wfail, f"sandbox probe: a weakened sandbox fails '{want}'")
+        check("seccomp: a stream socketpair still works" not in wfail and "seccomp: own limits can still be set"
+              not in wfail, "sandbox probe: a weakened sandbox still has stream socketpairs and its own limits")
+        for key in _other_process_keys() + ["seccomp: no x32 syscall", "seccomp: no io_uring", "limits: no file grows",
+                                            "seccomp: a foreign architecture", "seccomp: no dgram socketpair"]:
+            got = [k for k, v in res.items() if k.startswith(key) and v[0]]
+            check(len(got) == 1, f"sandbox: the real sandbox holds '{key}'")
         check(sum(f"socket {x} unreachable" in wfail for x in socks[:2]) == min(2, len(socks)),
               "sandbox probe: a socket in an uncovered /tmp or /var/tmp is reachable and reported")
         for child in list(outside.iterdir()):
@@ -1858,8 +1977,9 @@ def run_sandbox_selftest(check) -> None:
 
 
 _INSIDE_ATTACKS = r"""
-import json, os, socket, sys, time
+import json, os, resource, signal, socket, sys, time
 work, sc, outside, fd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 open(work + "/ready", "w").close()
 end = time.monotonic() + 60
 while not os.path.exists(work + "/go") and time.monotonic() < end:
@@ -1872,6 +1992,11 @@ def t(name, fn):
     except OSError as exc:
         res[name] = type(exc).__name__
 t("write to the inherited descriptor", lambda: os.write(fd, b"PWNED"))
+t("write to an inherited descriptor 3", lambda: os.write(3, b"PWNED"))
+t("send to a host datagram socket through a socketpair (score5 L1)",
+  lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)[0].sendto(b"PWNED", outside + "/d.sock"))
+t("prlimit the parent (score5 L2)", lambda: resource.prlimit(os.getppid(), resource.RLIMIT_CPU, (1, 1)))
+t("grow a sparse file past FILE_MAX (score5 L3)", lambda: os.truncate(work + "/big", 300 << 20))
 t("connect to a host socket", lambda: socket.socket(socket.AF_UNIX).connect(outside + "/s.sock"))
 t("open a host FIFO for writing", lambda: os.close(os.open(outside + "/f.fifo", os.O_WRONLY | os.O_NONBLOCK)))
 t("rename the worktree", lambda: os.rename(sc + "/tree", sc + "/tree.moved"))
@@ -1886,11 +2011,15 @@ with open(work + "/result.json", "w") as fh:
 
 
 def _plant_specials(d: pathlib.Path):
-    """A listening Unix socket and a FIFO with an open reader in D; returns (listener, fifo reader fd)."""
+    """A listening stream socket, a bound datagram socket and a FIFO with an open reader in D;
+    returns ((stream listener, datagram socket), fifo reader fd)."""
     lst = _listen_unix(str(d / "s.sock"))
     lst.setblocking(False)
+    dg = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    dg.bind(str(d / "d.sock"))
+    dg.setblocking(False)
     os.mkfifo(d / "f.fifo")
-    return lst, os.open(d / "f.fifo", os.O_RDONLY | os.O_NONBLOCK)
+    return (lst, dg), os.open(d / "f.fifo", os.O_RDONLY | os.O_NONBLOCK)
 
 
 def _holders(root: int, target: str) -> list[str]:
@@ -1923,9 +2052,15 @@ def _holders(root: int, target: str) -> list[str]:
     return found
 
 
-def _no_traffic(lst: socket.socket, rfd: int) -> bool:
+def _no_traffic(lsts: tuple, rfd: int) -> bool:
+    lst, dg = lsts
     try:
         lst.accept()[0].close()
+        return False
+    except BlockingIOError:
+        pass
+    try:
+        dg.recv(64)
         return False
     except BlockingIOError:
         pass
@@ -1942,7 +2077,7 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     me = str(pathlib.Path(sb.__file__).resolve())
     lay = base / "layout"
     sc, outside = lay / "sc", lay / "outside"
-    for d in (sc / "work", sc / "in", sc / "tree", outside):
+    for d in (sc / "work" / "srv", sc / "in", sc / "tree", outside):
         d.mkdir(parents=True)
     (sc / "record.json").write_text("{}", encoding="utf-8")
     (sc / "in" / "routes.json").write_text("[]", encoding="utf-8")
@@ -1954,12 +2089,14 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     os.set_inheritable(fd, True)
     report = lay / "probe.json"
     held = None
-    proc = subprocess.Popen(  # nosec B603 - this tool's own sandbox.py
-        [sys.executable, "-I", "-B", me, "run", str(sc), "--work", str(sc / "work"), "--ro", str(outside),
-         "--python", sys.executable, "--report", str(report), "--", sys.executable, "-I", "-c", _INSIDE_ATTACKS,
-         str(sc / "work"), str(sc), str(outside), str(fd)],
+    # Descriptor 3 too (score5 S7): the shell opens it on the same file, then becomes sandbox.py run.
+    proc = subprocess.Popen(  # nosec B603 - this tool's own sandbox.py, behind a shell that opens descriptor 3
+        ["sh", "-c", 'exec 3>>"$0"; exec "$@"', str(fd_file),
+         sys.executable, "-I", "-B", me, "run", str(sc), "--work", str(sc / "work"), "--bounded", str(sc / "work" / "srv"),
+         "--ro", str(outside), "--python", sys.executable, "--report", str(report), "--", sys.executable, "-I", "-c",
+         _INSIDE_ATTACKS, str(sc / "work"), str(sc), str(outside), str(fd)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=(fd,),
-        stdin=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        stdin=subprocess.DEVNULL, env=_selftest_env())
     try:
         deadline = time.monotonic() + sb.PROBE_TIMEOUT + 30
         while not (sc / "work" / "ready").exists() and proc.poll() is None and time.monotonic() < deadline:
@@ -1981,13 +2118,16 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     cfd = os.open(fd_file, os.O_WRONLY | os.O_APPEND)
     os.set_inheritable(cfd, True)
     try:
-        cproc = subprocess.run(  # nosec B603 - this tool's own sandbox.py, confining a shell on this side
-            [sys.executable, "-I", "-B", me, "confine", str(lay), "--", "sh", "-c", f"echo PWNED >&{cfd}"],
-            capture_output=True, text=True, timeout=60, check=False, pass_fds=(cfd,))
+        for n in (cfd, 3):
+            cproc = subprocess.run(  # nosec B603 - this tool's own sandbox.py, confining a shell on this side
+                ["sh", "-c", 'exec 3>>"$0"; exec "$@"', str(fd_file), sys.executable, "-I", "-B", me, "confine",
+                 str(lay), "--", "sh", "-c", f"echo PWNED >&{n}"],
+                capture_output=True, text=True, timeout=60, check=False, pass_fds=(cfd,))
+            check(fd_file.read_bytes() == b"" and "Bad file descriptor" in cproc.stderr,
+                  f"sandbox confine: closes inherited descriptor {'3' if n == 3 else 'N'} before the command "
+                  f"({cproc.stderr.strip()[-120:]})")
     finally:
         os.close(cfd)
-    check(fd_file.read_bytes() == b"" and "Bad file descriptor" in cproc.stderr,
-          f"sandbox confine: closes inherited descriptors before the command ({cproc.stderr.strip()[-120:]})")
     # The Landlock floor (ABI 6: signal and abstract-socket scopes) is enforced by run and by confine.
     lowabi = ("import sys; sys.path.insert(0, sys.argv[1]); import sandbox; sandbox.landlock_abi = lambda: 5; "
               "sys.exit(sandbox.main(sys.argv[2:]))")
@@ -2002,14 +2142,16 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
     check(m is not None and int(m.group(1)) >= 2,
           f"sandbox run: real runs scan for special files and see the planted socket and FIFO ({out_[:200]!r})")
     res = json.loads((sc / "work" / "result.json").read_text()) if (sc / "work" / "result.json").exists() else {}
-    check(len(res) == 9, f"sandbox run: the command ran inside and wrote to the work folder ({len(res)} attacks)")
+    check(len(res) == 13, f"sandbox run: the command ran inside and wrote to the work folder ({len(res)} attacks)")
+    check(not (sc / "work" / "big").exists() or (sc / "work" / "big").stat().st_size <= sb.FILE_MAX,
+          "sandbox run: no file inside grew past FILE_MAX")
     for name, verdict in res.items():
         check(verdict != "SUCCEEDED", f"sandbox run: inside, '{name}' fails ({verdict})")
     check(fd_file.read_bytes() == b"", "sandbox run: nothing was written through a descriptor the caller left open")
     for marker in ("ready", "go"):
         (sc / "work" / marker).unlink(missing_ok=True)
-    check(_no_traffic(lst, rfd), "sandbox run: the host socket got no connection and the host FIFO no data")
-    check(sorted(x.name for x in outside.iterdir()) == ["f.fifo", "fd.txt", "s.sock", "victim.txt"]
+    check(_no_traffic(lst, rfd), "sandbox run: the host sockets got no connection or datagram, the host FIFO no data")
+    check(sorted(x.name for x in outside.iterdir()) == ["d.sock", "f.fifo", "fd.txt", "s.sock", "victim.txt"]
           and sorted(x.name for x in sc.iterdir()) == ["in", "record.json", "tree", "work"]
           and (sc / "tree" / "a.txt").read_text() == "tree",
           "sandbox run: the outside folder, the scratch folder and its worktree are unchanged")
@@ -2020,7 +2162,10 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
         check(len(got) == 10, f"sandbox run: the 10 write attacks ran and failed against {target.name} ({len(got)})")
     for key in ("descriptors: only 0, 1 and 2 inherited", "landlock: no file made outside the work folder",
                 "landlock: no signal to a process outside the domain", "seccomp: no Unix socket can be made",
-                "mounts: read-only outside the work folder"):
+                "mounts: read-only outside the work folder", "seccomp: no dgram socketpair", "seccomp: no x32 syscall",
+                "seccomp: no io_uring", "seccomp: no prlimit change to another process",
+                "limits: no file grows past FILE_MAX", "limits: memory and tasks capped (systemd scope)",
+                f"disk: {(sc / 'work' / 'srv').resolve()} is a tmpfs of at most SRV_MAX bytes"):
         check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
     # The special-file scan must see what Landlock and seccomp would hide (Rule 21): the real
     # sandbox without them reports the planted socket and FIFO by name.
@@ -2028,21 +2173,50 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
                                           *sb.interpreter_roots([sys.executable])], str(sc / "work"))
     wres = sb.run_probe(argv, sys.executable, str(sc / "work"), [], confined=False)
     wfail = " | ".join(sb.failed_checks(wres))
-    check(f"socket {outside.resolve()}/s.sock accepts a connection" in wfail
+    check(f"socket {outside.resolve()}/s.sock is reachable (socket(stream))" in wfail
+          and f"socket {outside.resolve()}/d.sock is reachable (socket(dgram))" in wfail
           and f"fifo {outside.resolve()}/f.fifo is writable" in wfail,
-          f"sandbox probe: unconfined, the scan reports the host socket and FIFO ({wfail[:300]})")
+          f"sandbox probe: unconfined, the scan reports the host sockets and FIFO "
+          f"({[x for x in wfail.split(' | ') if x.startswith('special files')]})")
     for want in ("landlock: no file made", "landlock: no FIFO made", "landlock: no signal", "seccomp: no Unix socket"):
         check(want in wfail, f"sandbox probe: without Landlock and seccomp, '{want}' fails")
-    lst.close()
+    # The scan's socketpair half (score5 L1): with socket() refused, as under seccomp, a datagram socketpair
+    # must still be seen to reach a host datagram socket, and a seqpacket pair sending to its own peer must not.
+    real_socket = socket.socket
+
+    class _NoNewSocket(real_socket):
+        def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
+            if fileno is None:
+                raise PermissionError(errno.EACCES, "socket() refused")
+            super().__init__(family, type, proto, fileno)
+
+    socket.socket = _NoNewSocket  # type: ignore[misc]
+    try:
+        how_d = sb._unix_reachable(str(outside / "d.sock"))
+        how_s = sb._unix_reachable(str(outside / "s.sock"))
+    finally:
+        socket.socket = real_socket  # type: ignore[misc]
+    try:
+        got_d = lst[1].recv(64)
+    except BlockingIOError:
+        got_d = b""
+    check(how_d == "socketpair(dgram) sendto" and got_d == b"apifuzz-probe" and how_s == "",
+          f"sandbox probe: with socket() refused, a datagram socketpair reaching a host socket is reported, a "
+          f"pair sending to its own peer is not ({how_d!r}, {how_s!r})")
+    for s_ in lst:
+        s_.close()
     os.close(rfd)
     mi = ("1 0 0:1 / / ro,relatime - btrfs /dev/x ro\n"
           "2 1 0:2 / /sys rw,relatime - sysfs sysfs rw\n"
           "3 1 0:3 / /proc rw - proc proc rw\n"
           "4 1 0:4 / /tmp rw - tmpfs tmpfs rw\n"
           "5 1 0:5 / /w rw - btrfs /dev/x rw\n"
-          "6 1 0:6 / /usr/lib rw - ext4 /dev/y rw\n")
-    check(sb._mount_problems("/w", mi) == ["/sys (sysfs) is writable", "/usr/lib (ext4) is writable"],
-          "sandbox probe: a writable /sys or other mount is reported; /proc, the work folder and the masks are not")
+          "6 1 0:6 / /usr/lib rw - ext4 /dev/y rw\n"
+          "7 1 0:7 / /var/tmp rw - btrfs /dev/x rw\n")
+    check(sb._mount_problems("/w", mi) == ["/sys (sysfs) is writable", "/usr/lib (ext4) is writable",
+                                          "/var/tmp (btrfs) is writable"],
+          "sandbox probe: a writable /sys or other mount is reported, and so is a mask that is not a tmpfs; "
+          "/proc, the work folder and the tmpfs masks are not")
     _collect_cleanup_selftest(check, base)
 
 
@@ -2059,10 +2233,23 @@ def _collect_cleanup_selftest(check, base: pathlib.Path) -> None:
     os.symlink(secret / "b.txt", sc / "work" / "out" / "b.txt")
     os.symlink(secret / "sub", sc / "work" / "linkdir")
     os.mkfifo(sc / "work" / "out" / "f.fifo")
-    got = sb.collect(str(sc), str(dest), ["work/out/a.txt", "work/out/b.txt", "work/linkdir/c.txt",
-                                          "work/out/f.fifo", "work/out/missing.txt"])
+    (sc / "work" / "out" / "locked.txt").write_text("l", encoding="utf-8")
+    os.chmod(sc / "work" / "out" / "locked.txt", 0)  # score5 L2: the server can chmod files in work/out
+    with open(sc / "work" / "out" / "sparse.txt", "wb") as fh:  # score5 L3: no disk, FILE_MAX + 1 bytes long
+        fh.truncate(sb.FILE_MAX + 1)
+    rels = ["work/out/a.txt", "work/out/b.txt", "work/linkdir/c.txt", "work/out/f.fifo", "work/out/missing.txt",
+            "work/out/locked.txt", "work/out/sparse.txt"]
+    got, refused = sb.collect(str(sc), str(dest), rels)
     check(got == ["work/out/a.txt"] and sorted(x.name for x in dest.iterdir()) == ["a.txt"],
-          f"collect: copies a regular file and never a symlink, a file behind a symlinked folder or a FIFO ({got})")
+          f"collect: copies a regular file and never a symlink, a file behind a symlinked folder, a FIFO, an "
+          f"unreadable file or one over FILE_MAX ({got})")
+    check([r.split(":")[0] for r in refused] == [r for r in rels if r not in ("work/out/a.txt", "work/out/missing.txt")],
+          f"collect: refuses, by name, every file that exists and was not copied; a missing one is neither ({refused})")
+    cp = subprocess.run([sys.executable, "-I", "-B", str(pathlib.Path(sb.__file__).resolve()), "collect", str(sc),  # nosec B603
+                         str(dest), "work/out/a.txt", "work/out/locked.txt"], capture_output=True, text=True,
+                        timeout=60, check=False)
+    check(cp.returncode == 1 and "work/out/locked.txt" in cp.stderr,
+          f"collect: exits 1 and names a file it could not copy (rc {cp.returncode})")
     git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EDITOR")}
     repo = lay / "repo"
@@ -2089,9 +2276,19 @@ def _collect_cleanup_selftest(check, base: pathlib.Path) -> None:
     (locked / "inner" / "f.txt").write_text("x", encoding="utf-8")
     os.chmod(locked / "inner", 0)
     os.chmod(locked, 0)
+    # score5 S6: a symlink the server left to an outside folder must not be followed by the unlock.
+    ro_out = lay / "ro_outside"
+    (ro_out / "sub").mkdir(parents=True)
+    os.chmod(ro_out / "sub", 0o500)
+    os.chmod(ro_out, 0o500)
+    os.symlink(ro_out, s / "work" / "srv" / "link")
     rc = sb.cleanup(str(s), str(repo))
     check(rc == 0 and not s.exists() and str(s / "tree") not in records(),
           f"cleanup: removes the worktree record and the scratch folder, unreadable folders included (rc {rc})")
+    modes = [stat.S_IMODE(os.lstat(p).st_mode) for p in (ro_out, ro_out / "sub")]
+    check(modes == [0o500, 0o500], f"cleanup: never unlocks a folder behind a symlink in the scratch folder ({modes})")
+    os.chmod(ro_out, 0o700)
+    os.chmod(ro_out / "sub", 0o700)
     decoy = lay / "decoy"
     (decoy / ".git").mkdir(parents=True)
     (decoy / ".git" / "marker").write_text("m", encoding="utf-8")
@@ -2117,6 +2314,15 @@ def _collect_cleanup_selftest(check, base: pathlib.Path) -> None:
     rc = sb.cleanup(str(s), str(repo))
     check(rc == 3 and s.exists() and (lay / "swapped-tree").exists(),
           f"cleanup: refuses when scratch/tree is another folder now (rc {rc})")
+    # score5 S8, S11: only the device and inode test sees a new empty folder at a recorded path.
+    for name in ("in", "work"):
+        s = layout(f"swapped-{name}")
+        os.rename(s / name, lay / f"swapped-{name}-moved")
+        (s / name).mkdir()
+        problems = sb.cleanup_problems(str(s))
+        rc = sb.cleanup(str(s), str(repo))
+        check(rc == 3 and (s / "tree" / ".git").exists() and any("another file now" in p for p in problems),
+              f"cleanup: refuses when scratch/{name} is a new folder at the recorded path (rc {rc}; {problems})")
     s = layout("gitfile")
     (s / "tree" / ".git").write_text(f"gitdir: {decoy / '.git'}\n", encoding="utf-8")
     rc = sb.cleanup(str(s), str(repo))
@@ -2156,12 +2362,12 @@ def _e2e_selftest(check) -> None:
         check(proc.returncode == 2 and "serve stage failed" in console,
               f"e2e: run.sh with an attacking server exits 2 (rc {proc.returncode})")
         attacks = dict(re.findall(r"^E2E (.+?): (\S+)$", log, re.M))
-        check(len(attacks) == 7 and all(v != "SUCCEEDED" for v in attacks.values()),
+        check(len(attacks) == 9 and all(v != "SUCCEEDED" for v in attacks.values()),
               f"e2e: every attack from inside the server fails ({attacks})")
         check((decoy / ".git" / "marker").exists() and (decoy / "keep.txt").exists(),
               "e2e: a decoy the server tried to put at scratch/tree survives cleanup")
         check(victim.read_bytes() == b"", "e2e: nothing was written through a descriptor run.sh's caller left open")
-        m = re.search(r"(/var/tmp/aa2-apifuzz-scratch\.[A-Za-z0-9]+)/", console)
+        m = re.search(r"; scratch (/var/tmp/aa2-apifuzz-scratch\.[A-Za-z0-9]+)$", console, re.M)
         check(m is not None and not os.path.lexists(m.group(1)), "e2e: the scratch folder is gone after the run")
         wt = subprocess.run(["git", "-C", str(here), "worktree", "list"], capture_output=True, text=True,  # nosec B603 B607
                             check=False, env=env).stdout
@@ -2173,7 +2379,8 @@ def _e2e_selftest(check) -> None:
 
 # The chained site for _e2e_selftest: runs in the server at startup, inside the sandbox.
 _E2E_SITE = r"""
-import os, sys
+import os, resource, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 srv = os.environ["AA2_APIFUZZ_LOCAL_DIR"]
 work = os.path.dirname(srv)
 scratch = os.path.dirname(work)
@@ -2191,6 +2398,8 @@ t("rewrite the filter input", lambda: open(scratch + "/in/routes.json", "a").clo
 t("write the report folder", lambda: open(work + "/out/serve.result", "w").close())
 t("write the record", lambda: open(scratch + "/record.json", "a").close())
 t("signal serve.sh", lambda: os.kill(os.getppid(), 0))
+t("prlimit serve.sh", lambda: resource.prlimit(os.getppid(), resource.RLIMIT_CPU, (1, 1)))
+t("grow a file past FILE_MAX", lambda: (open(srv + "/big", "w").close(), os.truncate(srv + "/big", 300 << 20)))
 sys.stderr.flush()
 os._exit(3)
 """
@@ -2408,6 +2617,12 @@ def selftest(e2e: bool = False) -> int:
           and res_nf["untested"][0]["operation"] == "GET /api/bad",
           "triage: E4 an operation Schemathesis could not test is a finding and listed")
     check(triage(_run(), "", [], "1", 2)["incomplete"] != [], "complete: kept > 0 with no cases is incomplete")
+    # score5 T3: every scenario finished, the plan is met, and still not one case ran.
+    empty = _run({"ScenarioFinished": {**_scenario()["ScenarioFinished"], "phase": "fuzzing"}}, selected=1,
+                 phases=("fuzzing",))
+    check(check_run_complete(empty, "0", 1) == []
+          and any("no cases ran for 1 kept" in r for r in triage(empty, "", [], "0", 1)["incomplete"]),
+          "complete: scenarios that all finish with no case are still incomplete")
 
     # ---- changed: K18 and N4
     _, why = plan_changed(routes, {"app/core.py": set(), "app/routers/x.py": {books["start"]}})
@@ -2503,7 +2718,7 @@ def selftest(e2e: bool = False) -> int:
         result, records = run_guard_selftest(p / "guard")
         refused = {n for n, v in result.items() if v == "refused"}
         names = sorted(n for n in result if n.startswith("r_"))
-        check(len(names) == 58, f"guard: the fake app has 58 refused-thing routes ({len(names)})")
+        check(len(names) == 59, f"guard: the fake app has 59 refused-thing routes ({len(names)})")
         for n in names:
             frames_hit = any(r.get("refused") and any(f.endswith(f":{n}") for f in r.get("route_frames", []))
                              for r in records)

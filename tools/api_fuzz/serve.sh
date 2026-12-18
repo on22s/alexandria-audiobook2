@@ -7,8 +7,11 @@
 # (sandbox.py confine) to its own folder, work/srv: it cannot write work/out,
 # where the filter and Schemathesis write, nor signal this script or
 # Schemathesis. Inputs come from the APIFUZZ_* variables run.sh exports and the
-# read-only APIFUZZ_IN. Exit 0 when the stage finished (whatever Schemathesis
-# found), 2 on a tool error.
+# read-only APIFUZZ_IN. work/srv is a size-limited tmpfs (sandbox.py --bounded),
+# so the server's own files vanish with the sandbox: on exit this script copies
+# the guard log to work/out with sandbox.py collect, which never follows a
+# symlink and refuses a file over FILE_MAX. Exit 0 when the stage finished
+# (whatever Schemathesis found), 2 on a tool error.
 set -euo pipefail
 
 server_pid=""
@@ -21,6 +24,10 @@ stop() {
         kill -TERM "$server_pid" 2>/dev/null || true
         for _ in $(seq 1 50); do kill -0 "$server_pid" 2>/dev/null || break; sleep 0.2; done
         kill -0 "$server_pid" 2>/dev/null && kill -KILL "$server_pid" 2>/dev/null
+    fi
+    if [ -n "${srv:-}" ] && ! "$APIFUZZ_PY" -I -B "$APIFUZZ_SANDBOX" collect "$srv" "$out" guard/guard.jsonl; then
+        echo "api_fuzz: the guard log could not be copied safely" >&2
+        [ "$rc" != 0 ] || rc=2
     fi
     exit "$rc"
 }
@@ -58,7 +65,7 @@ server_pid=$!
 url="http://127.0.0.1:$port"
 t0=$SECONDS
 until curl -sf --max-time 5 -o "$out/openapi.json" "$url/openapi.json"; do
-    kill -0 "$server_pid" 2>/dev/null || { echo "api_fuzz: server exited; see $out/server.log" >&2; exit 2; }
+    kill -0 "$server_pid" 2>/dev/null || { echo "api_fuzz: server exited; see server.log in the output folder" >&2; exit 2; }
     [ $((SECONDS - t0)) -lt 120 ] || { echo "api_fuzz: server did not answer in 120 s" >&2; exit 2; }
     sleep 0.5
 done
@@ -92,7 +99,7 @@ else
     set -e
     st_secs=$((SECONDS - st_t0))
     ndjson=("$out"/st-report/ndjson-*.ndjson)
-    [ -f "${ndjson[0]}" ] || { echo "api_fuzz: Schemathesis wrote no ndjson (rc $st_rc); see $out/schemathesis.log" >&2; exit 2; }
+    [ -f "${ndjson[0]}" ] || { echo "api_fuzz: Schemathesis wrote no ndjson (rc $st_rc); see schemathesis.log in the output folder" >&2; exit 2; }
     mv -f "${ndjson[0]}" "$out/schemathesis.ndjson"
     grep -E '^ +[0-9]+ generated|^Seed:' "$out/schemathesis.log" || true
 fi
