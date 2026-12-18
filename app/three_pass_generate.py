@@ -3069,7 +3069,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             if check_rescue_budget:
                 before = _tail_join(chunks[:index], min_window)
                 after = _head_join(chunks[index + 1:], min_window)
-                segment_system, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
+                segment_system, _ = get_segment_request_prompts(
+                    params, chunk=chunk, quote_analysis=analysis if grounded else None)
                 overhead_chars = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
                 if not _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
                     return False
