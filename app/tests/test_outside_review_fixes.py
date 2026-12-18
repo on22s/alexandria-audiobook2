@@ -151,13 +151,35 @@ class VoiceCardJsTests(unittest.TestCase):
         self.run_node(r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(process.argv[1],'utf8');
-const context={escapeHtml:v=>String(v).replace(/</g,'&lt;').replace(/"/g,'&quot;')};vm.createContext(context);
+const context={escapeHtml:v=>String(v).replace(/</g,'&lt;').replace(/"/g,'&quot;'),t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m)};vm.createContext(context);
 vm.runInContext(s.slice(s.indexOf('function getSavedAdapterOption('),s.indexOf('function showVoiceTypeOptions(')),context);
 const option=context.getSavedAdapterOption('gone"<b>',[{id:'kept'}]);
 assert(option.includes('selected'));assert(option.includes('value="gone&quot;&lt;b>"'));assert(!option.includes('"<b>'));
 assert.strictEqual(context.getSavedAdapterOption('kept',[{id:'kept'}]),'');
 assert.strictEqual(context.getSavedAdapterOption('',[]),'');
 assert.strictEqual(context.getSavedAdapterOption(undefined,[]),'');
+context.t=(k,e,v={})=>{assert.strictEqual(k,'voice.card.adapter-saved-missing');return v.name+'（已保存）';};
+assert(context.getSavedAdapterOption('gone"<b>',[{id:'kept'}]).includes('gone&quot;&lt;b>（已保存）'));
+''')
+
+    def test_persona_recovery_state_option_uses_translated_label(self):
+        self.run_node(r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const s=fs.readFileSync(process.argv[1],'utf8');
+const field={dataset:{},value:'',innerHTML:''};
+const elements={'persona-recovery-state':field,'persona-recovery-speaker':{value:'Hero'}};
+const calls=[];
+const context={
+ document:{getElementById:id=>elements[id]||null},
+ window:{_voicesByName:{Hero:{persona_states:[{version_id:'s1',gender:'female',age_group:'young_adult',state_number:2}]}}},
+ escapeHtml:v=>String(v).replace(/</g,'&lt;').replace(/"/g,'&quot;'),
+ t:(k,e,v={})=>{calls.push({k,v});return k==='voices.recovery.state-option'?`${v.gender} · ${v.age} · 状態 ${v.number}`:e;},
+};
+vm.createContext(context);
+vm.runInContext(s.slice(s.indexOf('function renderPersonaRecoveryTargets()'),s.indexOf('window.openStatePersonaRecovery =')),context);
+context.renderPersonaRecoveryTargets();
+assert(calls.some(c=>c.k==='voices.recovery.state-option'&&c.v.number===2&&c.v.age==='young adult'));
+assert(field.innerHTML.includes('female · young adult · 状態 2'));
 ''')
 
     def test_showing_an_applied_suggestion_does_not_queue_a_second_save(self):

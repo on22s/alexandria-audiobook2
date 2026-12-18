@@ -6179,7 +6179,7 @@
             const previous = field.dataset.bookToken === token && field.dataset.speaker === speaker ? field.value : '';
             field.innerHTML = (states.length ? `<option value="" disabled>${escapeHtml(t('voices.recovery.choose-state', 'Choose base or state persona'))}</option>` : '')
                 + `<option value="__base__" data-i18n="voices.recovery.base" data-i18n-source="Base character persona">${escapeHtml(t('voices.recovery.base', 'Base character persona'))}</option>`
-                + states.map(state => `<option value="${escapeHtml(state.version_id)}">${escapeHtml(`${state.gender} · ${state.age_group.replaceAll('_', ' ')} · state ${state.state_number}`)}</option>`).join('');
+                + states.map(state => `<option value="${escapeHtml(state.version_id)}">${escapeHtml(t('voices.recovery.state-option', '{gender} · {age} · state {number}', {gender: state.gender, age: state.age_group.replaceAll('_', ' '), number: state.state_number}))}</option>`).join('');
             field.value = states.length ? (previous === '__base__' || states.some(state => state.version_id === previous) ? previous : '') : '__base__';
             field.dataset.bookToken = token;
             field.dataset.speaker = speaker;
@@ -7004,7 +7004,7 @@
 
         function getSavedAdapterOption(adapterId, models) {
             if (!adapterId || models.some(model => model.id === adapterId)) { return ''; }
-            return `<option value="${escapeHtml(adapterId)}" selected>${escapeHtml(adapterId)} (saved, not in the current list)</option>`;
+            return `<option value="${escapeHtml(adapterId)}" selected>${escapeHtml(t('voice.card.adapter-saved-missing', '{name} (saved, not in the current list)', {name: adapterId}))}</option>`;
         }
 
         function showVoiceTypeOptions(radio) {
@@ -10322,7 +10322,8 @@
                 chunkSnapshotRevision = null;
                 throw new Error(t('core.editor.snapshot-incomplete', 'Editor snapshot is incomplete.'));
             }
-            const hadGeneratingChunk = cachedChunks.some(c => c.status === 'generating');
+            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
+            const hadGeneratingChunk = sameBook && cachedChunks.some(c => c.status === 'generating');
             const completed = chunks.filter(c => c.status === 'done').length;
             window.renderPendingCount?.(chunks);
             const total = chunks.length;
@@ -10339,7 +10340,6 @@
                 return chunks;
             }
 
-            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
             const playing = sameBook && !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
             const mounted = Array.from(tbody.children);
             const sameRows = !forceFullRedraw &&
@@ -10567,15 +10567,23 @@
             // If any chunk is generating, poll (without full redraw). Once a
             // single-chunk render finishes, reload the saved-server clone
             // delivery state because the request may have observed a schema change.
+            const pendingDelivery = window._pendingSingleChunkDeliveryRefresh;
+            const pendingMatchesBook = !!(pendingDelivery
+                && pendingDelivery.book === refreshBook
+                && pendingDelivery.token === snapshot.book_token);
             const hasGeneratingChunk = chunks.some(c => c.status === 'generating');
             if (!isRenderingAll && hasGeneratingChunk) {
                 loadChunksTimer = setTimeout(() => loadChunks(false), 2000);
-            } else if (!isRenderingAll && (hadGeneratingChunk || (typeof window !== 'undefined' && window._pendingSingleChunkDeliveryRefresh))) {
-                if (typeof window !== 'undefined') { window._pendingSingleChunkDeliveryRefresh = false; }
-                window.refreshTtsExternalCloneDeliveryState?.();
+            } else if (!isRenderingAll && (hadGeneratingChunk || pendingMatchesBook)) {
+                finishRenderDeliveryRefresh();
             }
 
             return chunks;
+        }
+
+        function finishRenderDeliveryRefresh() {
+            window._pendingSingleChunkDeliveryRefresh = null;
+            window.refreshTtsExternalCloneDeliveryState?.();
         }
 
         function cacheChunkSnapshot(chunks, book, snapshot) {
@@ -11424,6 +11432,7 @@
 
         window.generateChunk = async (id) => {
             try {
+                const book = currentBookFilename;
                 const context = captureChunkMutation(id);
                 // First, save any pending edits in this row
                 await saveRowEdits(id);
@@ -11462,7 +11471,7 @@
                 }
 
                 await API.post(`/api/chunks/${id}/generate?${context.query}`, {});
-                window._pendingSingleChunkDeliveryRefresh = true;
+                window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
                 setTimeout(() => loadChunks(false), 1000);
@@ -11591,10 +11600,7 @@
                         if (!isRenderingAll) { return; }
                         document.querySelectorAll('tr').forEach(r => r.classList.remove('table-info'));
                         cancelRender(true);
-                        if (typeof window !== 'undefined') {
-                            window._pendingSingleChunkDeliveryRefresh = false;
-                            window.refreshTtsExternalCloneDeliveryState?.();
-                        }
+                        finishRenderDeliveryRefresh();
 
                         if (batchBook !== currentBookFilename || batchToken !== chunkSnapshotBookToken) {
                             showToast(t('safety.core.editor.previous-book', 'Render finished for a previous book. Open that book to check its audio.'), 'warning');
