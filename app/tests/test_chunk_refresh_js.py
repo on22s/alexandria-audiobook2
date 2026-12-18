@@ -150,6 +150,195 @@ assert(html.includes('Clone voices ignore per-line delivery instructions.'));
 assert(!/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/.test(html));
 ''')
 
+    def test_delivery_box_refreshes_after_batch_and_single_chunk_render_finish(self):
+        """#3392: editor sends exactly one delivery-box request per render completion."""
+        self.run_js(r'''
+const capabilities=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-tts-capabilities.js'),'utf8');
+run(capabilities);
+element('tts-mode').value='external';
+let delivery={mode:'supported'}, rows=[{...chunk(0,'pending'),instruct:'Softly.',clone_ignores_delivery:true}];
+let activeToken='token-A';
+const gets=[];
+ctx.API.get=async path=>{
+ gets.push(path);
+ if(path==='/api/tts/external-clone-delivery'){return delivery;}
+ return {book_token:activeToken,revision:'rev-'+JSON.stringify(rows)+'-'+activeToken,full:true,total:rows.length,running_count:rows.filter(r=>r.status==='generating').length,changed_ids:rows.map(r=>r.id),chunks:rows};
+};
+let postImpl=async()=>({total_chunks:1,workers:1});
+ctx.API.post=async(...args)=>postImpl(...args);
+run("setTtsSavedMode('external');");
+await turn();
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+await ctx.loadChunks(true);
+// Batch render: polls during isRenderingAll send 0 delivery requests; onDone sends exactly 1 and clears the pending flag.
+let pollOpts=null;
+Object.assign(ctx,{
+ showToast(){},showActionError(a,e){if(a!=='Failed to start generation'){throw e;}},cancelRender(){run('isRenderingAll=false;');},
+ getBatchOutcome:()=>({complete:true,completed:1,failed:0,cancelled:0,unfinished:0}),
+ runDriftCheck(){},refreshEditorChapterMap(){},
+ ensureEditorRenderSnapshot:async()=>rows,
+ isChunkPendingRender:c=>c.status!=='done'&&!!c.text?.trim(),
+ chunkStatusLabel:s=>s,
+ _startPolling:(_k,_f,opts)=>{pollOpts=opts;},
+});
+const batchStart=source.indexOf('async function _runBatchRender(');
+run(source.slice(batchStart,source.indexOf('window.renderAll =',batchStart)));
+const deliveryGets=()=>gets.filter(p=>p==='/api/tts/external-clone-delivery');
+gets.length=0;
+delivery={mode:'unsupported'};
+ctx._pendingSingleChunkDeliveryRefresh={book:'A',token:'token-A'};
+assert.equal(await ctx._runBatchRender('/api/generate_batch',false,{label:'batch',describeStart:()=>''}),true);
+assert(pollOpts && typeof pollOpts.onDone==='function');
+// Simulate batch polls with a generating -> done transition while isRenderingAll is true.
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(false);
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(false);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+await pollOpts.onDone({audio:{running:false},chunks:[{...rows[0],status:'done'}]});
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+// Following loads after batch completion send no extra delivery requests.
+gets.length=0;
+await ctx.loadChunks(false);
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+// Batch onDone after a book switch still refreshes the per-server delivery state once and clears the pending flag.
+gets.length=0;
+rows=[{...chunk(0,'pending'),instruct:'Softly.',clone_ignores_delivery:true}];
+delivery={mode:'supported'};
+ctx._pendingSingleChunkDeliveryRefresh={book:'A',token:'token-A'};
+assert.equal(await ctx._runBatchRender('/api/generate_batch',false,{label:'batch',describeStart:()=>''}),true);
+run("currentBookFilename='B';");
+activeToken='token-B';
+await pollOpts.onDone({audio:{running:false},chunks:[{...rows[0],status:'done'}]});
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+run("currentBookFilename='A';");
+activeToken='token-A';
+await ctx.loadChunks(true);
+// Single-chunk render completion (generating -> done transition): exactly 1 request total.
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+gets.length=0;
+delivery={mode:'unsupported'};
+await ctx.loadChunks(false);
+await ctx.loadChunks(false);
+assert.deepEqual(deliveryGets(),[]);
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(false);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+await ctx.loadChunks(false);
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+// Fast single-chunk render finishing before first poll sees generating: exactly 1 request total.
+const genStart=source.indexOf('window.generateChunk =');
+run(source.slice(genStart,source.indexOf('window.cancelRender =',genStart)));
+Object.assign(ctx,{captureChunkMutation:()=>({query:'expected_book_token=token-A',bookToken:'token-A',isCurrent:()=>true}),saveRowEdits:async()=>{}});
+gets.length=0;
+delivery={mode:'supported'};
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.generateChunk(0);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+await ctx.loadChunks(false);
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+// Failed generateChunk POST must not set the pending flag or send a delivery request on catch loadChunks(true).
+gets.length=0;
+postImpl=async()=>{throw new Error('boom');};
+await ctx.generateChunk(0);
+await turn();
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.deepEqual(deliveryGets(),[]);
+postImpl=async()=>({total_chunks:1,workers:1});
+// Book switch with same filename but new book_token must not refresh early (kills token-only bypass).
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await ctx.generateChunk(0);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+gets.length=0;
+activeToken='token-A2';
+rows=[{...chunk(0,'done'),uid:'a2-0',instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+// Book switch with same book_token but new filename must not refresh early (kills filename-only bypass).
+activeToken='token-A';
+run("currentBookFilename='B';");
+rows=[{...chunk(0,'done'),uid:'b-0',instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+// Book switch while single chunk is still generating on book A: no early refresh on book B (first or second load).
+delivery={mode:'unsupported'};
+activeToken='token-B';
+rows=[{...chunk(0,'done'),uid:'b-0',instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await ctx.loadChunks(false);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+// Returning to book A while still generating keeps waiting; finishing refreshes exactly once.
+run("currentBookFilename='A';");
+activeToken='token-A';
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(false);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'unsupported');
+// Returning to book A after it finished while viewing book B refreshes immediately on the first A load.
+await ctx.generateChunk(0);
+gets.length=0;
+delivery={mode:'supported'};
+run("currentBookFilename='B';");
+activeToken='token-B';
+rows=[{...chunk(0,'done'),uid:'b-0',instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+assert.deepEqual(deliveryGets(),[]);
+run("currentBookFilename='A';");
+activeToken='token-A';
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+assert.equal(ctx.getTtsExternalCloneDeliveryMode(),'supported');
+// Local mode does not fetch delivery state after a render finishes, and still clears the flag.
+gets.length=0;
+run("setTtsSavedMode('local');");
+ctx._pendingSingleChunkDeliveryRefresh={book:'A',token:'token-A'};
+rows=[{...chunk(0,'generating'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+rows=[{...chunk(0,'done'),instruct:'Softly.',clone_ignores_delivery:true}];
+await ctx.loadChunks(true);
+await turn();
+assert.deepEqual(deliveryGets(),[]);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+''')
+
     def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
         self.run_js(r'''
 const start = source.indexOf('function updateChunkRow(');
