@@ -1874,12 +1874,13 @@ def _triage_rc(p: pathlib.Path, name: str, ndjson: pathlib.Path, server_log: str
 
 def _run_sh_triage_rc_selftest(check, run_sh: str) -> None:
     """score7 L4 (N9): run.sh's own lines from the triage to its exit, run with a stand-in triage. A triage killed
-    (as at the reader scope's ceiling, SIGKILL) must end the run with exit 2; a triage's 0, 1 or 2 is kept."""
+    (as at the reader scope's ceiling, SIGKILL, or SIGTERM) must end the run with exit 2; a triage's 0, 1 or 2 is kept."""
     start = run_sh.find('set +e\n"${READER[@]}" "$PY" "$HELPER" triage ')
     tail = run_sh[start:] if start >= 0 else "exit 99\n"
     with tempfile.TemporaryDirectory(prefix="aa2-apifuzz-selftest-rc.") as d:
         got = {}
-        for name, body in (("killed", "kill -KILL $$"), ("findings", "exit 1"), ("clean", "exit 0")):
+        for name, body in (("killed", "kill -KILL $$"), ("terminated", "kill -TERM $$"),
+                           ("findings", "exit 1"), ("clean", "exit 0")):
             fake = pathlib.Path(d) / f"{name}.sh"
             fake.write_text(body + "\n", encoding="utf-8")
             prelude = (f"set -euo pipefail\nREADER=()\nPY=bash\nHELPER={shlex.quote(str(fake))}\n"
@@ -1887,8 +1888,8 @@ def _run_sh_triage_rc_selftest(check, run_sh: str) -> None:
             proc = subprocess.run(["bash", "-c", prelude + tail], capture_output=True, text=True,  # nosec B603 B607
                                   timeout=30, check=False)
             got[name] = (proc.returncode, "tool error" in proc.stderr)
-    check(start >= 0 and got == {"killed": (2, True), "findings": (1, False), "clean": (0, False)},
-          f"triage: run.sh ends a killed triage with exit 2, and keeps a triage's own 0 or 1 (score7 N9; {got})")
+    check(start >= 0 and got == {"killed": (2, True), "terminated": (2, True), "findings": (1, False), "clean": (0, False)},
+          f"triage: run.sh ends a killed or terminated triage with exit 2, and keeps a triage's own 0 or 1 (score7 N9; {got})")
 
 
 def _longest_str(obj) -> int:
@@ -2484,8 +2485,8 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
               f"sandbox: the seccomp syscall numbers and F_SETLEASE match the kernel's headers ({bad or len(table)})")
     else:
         print("note: seccomp syscall numbers not checked against the kernel's headers (no x86_64 unistd_64.h)")
-    # score7 L2: full runs peak at 28 tasks; TasksMax stays near that (see sandbox.py), far under the old 4096.
-    check(28 < sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
+    # score7 L2, #3432: full runs peaked at 28 tasks; keep room for anyio's 40-thread pool, far under the old 4096.
+    check(28 + 40 <= sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
     want_lim = f"memory {sb.MEMORY_MAX >> 20} MiB, swap 0 MiB, {sb.TASKS_MAX} tasks, cpu.idle 1"
     check(rep_.get(sb.LIMITS_KEY, [False, ""])[1] == want_lim,
           f"sandbox run: the scope applies MemoryMax, MemorySwapMax=0, TasksMax and CPUWeight=idle "

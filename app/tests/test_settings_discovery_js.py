@@ -341,8 +341,8 @@ revealed=null;context.onSetupSettingsInvalid({target:key});assert.strictEqual(re
                     'assert.equal(context.t(key,text,Object.assign(literal,values)),expected);'
                     # Literal template tokens ({roster}) are shown as themselves; any
                     # other brace left after substitution is an unfilled runtime value.
-                    'for(const left of expected.matchAll(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g)){assert(Object.hasOwn(literal,left[1]),key+": unfilled "+left[0]);}'
-                    'assert(!/[{}]/.test(expected.replace(/\{[a-zA-Z][a-zA-Z0-9_]*\}/g,"")));}')
+                    'for(const left of expected.matchAll(/\\{([a-zA-Z][a-zA-Z0-9_]*)\\}/g)){assert(Object.hasOwn(literal,left[1]),key+": unfilled "+left[0]);}'
+                    'assert(!/[{}]/.test(expected.replace(/\\{[a-zA-Z][a-zA-Z0-9_]*\\}/g,"")));}')
 
 
 def contrast(a,b):

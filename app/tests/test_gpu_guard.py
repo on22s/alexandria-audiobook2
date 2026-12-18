@@ -209,6 +209,30 @@ class LockPathAgreementTest(unittest.TestCase):
             finally:
                 default_lock.cache_clear()
 
+    def test_default_lock_is_private_during_a_test_run(self):
+        from experiments import gpu_guard
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        queue_lock = os.path.realpath(os.path.join(
+            repo, 'ab_test_runtime', 'logs', 'alexandria_gpu.lock'))
+        self.assertIn('GPU_LOCK', os.environ)
+        self.assertNotEqual(queue_lock, os.path.realpath(os.environ['GPU_LOCK']))
+        gpu_guard.default_lock.cache_clear()
+        try:
+            if sys.platform != 'win32':
+                self.assertNotEqual(queue_lock, os.path.realpath(gpu_guard.default_lock()))
+                self.assertEqual(os.path.realpath(os.environ['GPU_LOCK']),
+                                 os.path.realpath(gpu_guard.default_lock()))
+            handle = gpu_guard.acquire_gpu_lock()
+            try:
+                self.assertNotEqual(queue_lock, os.path.realpath(handle.name))
+                self.assertEqual(os.path.realpath(os.environ['GPU_LOCK']),
+                                 os.path.realpath(handle.name))
+            finally:
+                gpu_guard.release_gpu_lock(handle)
+        finally:
+            gpu_guard.default_lock.cache_clear()
+
     def test_windows_default_task_admission_needs_no_bash_and_still_holds_a_lock(self):
         from experiments import gpu_guard
         with tempfile.TemporaryDirectory(prefix='TTS Story Work ') as root, \

@@ -70,7 +70,6 @@ from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
                               resolve_alias_source,
                               resolve_speaker_label, get_validated_alias_map,
-                              is_group_speaker_label as _is_group_label,
                               is_speaker_merge_allowed, get_resolved_speaker_merge_map,
                               get_validated_alias_graph, get_safe_alias_proposals)
 

@@ -636,7 +636,7 @@ def set_journal_members(root, targets, backups, *, staged=None, receipts=None, s
     return members
 
 
-def write_set_journal(root, targets, backups, prior_ledger=None, committed=False, *,
+def write_set_journal(root, targets, backups, committed=False, *,
                       staged=None, sources=None, commit_check=None):
     root = Path(os.path.abspath(root))
     if committed:

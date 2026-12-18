@@ -1028,6 +1028,7 @@ class BatchTests(unittest.TestCase):
                     (core, "process_state", states), (script, "process_state", states),
                     (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                     (script, "UPLOADS_DIR", str(root)), (script, "SCRIPTS_DIR", str(root)),
+                    (core, "DATA_DIR", str(data)),
                     (script, "DATA_DIR", str(data)), (scripts_library, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
@@ -1055,6 +1056,11 @@ class BatchTests(unittest.TestCase):
         self.assertEqual({"book-1.txt": br.get_bracket_roles({"square": "speech"}),
                           "book-2.txt": br.get_bracket_roles({"lenticular": "system"}),
                           "book-3.txt": None}, chosen)
+
+    def test_each_book_runs_with_its_own_choice_ignores_real_task_lock(self):
+        from task_ownership import acquire_task_lease
+        with acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
+            self.test_each_book_runs_with_its_own_choice()
 
 
 class BatchOutputTests(unittest.TestCase):
