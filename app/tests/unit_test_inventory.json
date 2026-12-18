@@ -10525,6 +10525,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_narrator_rule_without_marks_resumes_with_system_off"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_system_needs_marks_for_a_newly_freed_speech_guess_with_system_off"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_sentence_boundary_separates_a_pause_from_worded_speech"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_shapes_without_local_elision_evidence_keep_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_sign_after_a_lone_pause_is_the_pauses_own"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_cut_keeps_exact_speech_and_checks_system_spelling"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_single_cut_keeps_existing_defaults_only"
@@ -10547,7 +10548,6 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_refuses_both_roles_before_relative_clauses"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_straight_closed_speech_that_starts_like_an_elision_still_pairs"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_straight_marks_that_open_no_quote_leave_a_straight_pause_listed"
-    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_straight_or_mixed_elided_word_does_not_open_a_quote_around_a_later_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_straight_pause_glued_after_a_word_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_straight_single_pause_beside_a_cut_is_speech"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_system_cut_keeps_the_only_delimiter_in_a_pause_only_chunk"
@@ -10556,7 +10556,6 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_mark_pauses_split_at_a_cut_need_both_halves_spoken"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_marks_inside_worded_quotes_keep_the_ordinary_cut_rule"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_two_sided_cut_still_resumes_a_narrated_command"
-    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_unlisted_elided_word_does_not_open_a_quote_around_a_later_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worded_ellipsis_tokenizer_calls_stay_flat"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worker_retries_an_edited_neighbour_only_after_a_pause_changes_routing"
   ]

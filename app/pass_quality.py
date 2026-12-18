@@ -85,9 +85,11 @@ _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
-# A single mark before a Latin letter may elide a word (`‘Scuse`, `'Ello`, #3322).
-_ELIDED_WORD_START = re.compile(r"[A-Za-z]")
-_ELIDED_SENTENCE_END = re.compile(r"[.!?…]\s")
+# A curly mark whose own word shows an elision (#3322): `em` (them) or `n`
+# (and), which never start an utterance, in lower case straight after a word
+# and one space (`give ‘em`, `rock ‘n’ roll`). Any other word, a capital, a
+# digit or another lead may open speech (`‘Tis`, `‘Em,`, `‘20`), so main decides.
+_LOCAL_ELISION = re.compile(r"(?<=[A-Za-z] )‘(?:em|n)(?!\w)")
 # Words whose final apostrophe is a dialect elision as well as a closer: `an’`
 # (and), `o’` (of), `ol’`, `wi’`, `th’`, and the dropped g of common verbs
 # (`goin’`, `nothin’`). It is a closed list because no word shape separates a
@@ -3474,29 +3476,16 @@ def _is_pause_opener(text, start):
 
 
 def _get_auto_pause_singles(text, singles):
-    if "‘" not in text and "'" not in text:
+    if "‘" not in text:
         return singles
     known = {a for a, _, _, _ in singles}
     added = [(m.start(), m.start(1), m.end(1), m.end() - 1)
              for m in re.finditer(r"‘([^‘’]*)’", text)
              if m.start() not in known and (m[1][:1].isspace() or (m.start() and text[m.start() - 1] == "’")
-                                            or _get_pause_elision(text, m.start(), m.end() - 1) == "elided")
+                                            or (m.start(), m.end() - 1) in _get_pause_elisions(text))
              and _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
              and _is_pause_opener(text, m.start())]
-    # A straight elided word (`'Scuse`) takes the pause's opener as its own
-    # closer, so that span gives way to the pause (#3322). Only a sure
-    # elision may move a span the scanner paired.
-    straight = [(m.start(), m.start(1), m.end(1), m.end(1))
-                for m in re.finditer(r"(?='([^']*)')", text)
-                if m.start() not in known and _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
-                and _is_pause_opener(text, m.start()) and _get_pause_elision(text, m.start(), m.end(1)) == "elided"]
-    marks = {mark for a, _, _, d in straight for mark in (a, d)}
-    return [span for span in singles if span[0] not in marks and span[3] not in marks] + added + straight
-
-
-def _get_pause_elision(text, start, end):
-    """-> "elided", "ambiguous" or "" for the single pause at `start`..`end` (#3322); see `_get_pause_elisions`."""
-    return _get_pause_elisions(text).get((start, end), "")
+    return singles + added
 
 
 # A closing-kind mark typed straight against the next word after punctuation:
@@ -3506,81 +3495,43 @@ _GLUED_SINGLE_CLOSER = re.compile(r"(?<=[^\w\s])['’](?=[^\W\d_])")
 
 @lru_cache(maxsize=64)
 def _get_pause_elisions(text):
-    """-> {(opener, closer): "elided" or "ambiguous"}: does an elided word (`‘Tis`, `'Scuse`) open no quote around each single pause (#3322)?
+    """-> the (opener, closer) of each curly single pause that an elided word (`give ‘em`) does not wrap (#3322).
 
-    One decision per chunk, made from the scanner's own pairing (Rule 15) and
-    cached per text, so every pause and every caller reuses it. Every single
-    pause in the chunk is masked. Each opener before a pause in the pause's
-    paragraph is paired by `_scan_single_quoted_speech_spans` as a top-level
-    quote, once. A paired opener (`'Listen … '…?' and left.'`) is no elided
-    word, and the scanner's reading stands. An unpaired opener is an elided
-    word only on positive evidence; otherwise it may still be speech, and
-    main decides:
-    - a listed elision (`‘Tis`, `‘90s`), which the scanner itself never
-      certifies as speech; or
-    - a Latin letter after the mark, a sentence end before the pause, and a
-      speech that provably ends unclosed in this chunk: its range stops at a
-      blank line, the next paragraph does not reopen with a single mark, and
-      no later mark of its kind outside a later quote could close it. A range that reaches the
-      chunk's end, or a later paragraph that reopens or may close it, leaves
-      the opener open (the next chunk, or the reopen-each-paragraph style).
-    An elided word whose pairing has another reading is "ambiguous". The
-    caller then keeps main's reading: it adds no pause and applies no
-    positional reading:
-    - the scan recorded an ambiguous mark (a possessive) in its range;
+    Only the elided word itself is evidence: `_LOCAL_ELISION`, read from the
+    mark's own word and the characters before it. Nothing is inferred from a
+    closer that is missing, later in the chunk or past it. One decision per
+    chunk, cached per text. Every single pause in the chunk is masked, and
+    each opener before a pause in its paragraph is paired once by
+    `_scan_single_quoted_speech_spans` as a top-level quote. A paired opener
+    is no elided word, and the scanner's reading stands. A pause is returned
+    when its unpaired openers are all elided words and no pairing has another
+    reading; otherwise main decides. Other readings:
+    - another unpaired opener sits beside the elided word, so the pause may be
+      in that speech (`‘Hi. Give ‘em ‘…?’`);
+    - the scan recorded an ambiguous mark (a possessive) in the range;
     - a quote opened after the mark and before the pause closes after it, so
-      the mark could close there instead (`‘Ello. She said ‘no. ‘…?’ she left.’`);
-    - a mark of its kind anywhere in its range, before or after the pause, is
-      typed straight against the next word after punctuation, a closer typo or
-      an apostrophe (`'Hi.'She`, `… '…?' and left,'she`);
-    - another unpaired opener that is no elided word sits beside it, so the
-      pause may be in that speech (`‘— ‘Ello. She said ‘no ‘…?’`).
-    A pause whose closer the scanner would not close (`'…?'s`) is no pause here.
+      the pause is inside that quote (`give ‘em. She said ‘no. ‘…?’ she left.’`);
+    - a closer of its kind in its range is typed straight against the next
+      word after punctuation, a closer typo or an apostrophe (`… ‘…?’ and left,’she`).
+    A pause whose closer the scanner would not close (`‘…?’s`) is no pause here.
     """
     pauses = sorted({(m.start(), m.start() + len(m[1]) + 1)
                      for pattern in (r"‘([^‘’]*)’", r"(?='([^']*)')") for m in re.finditer(pattern, text)
                      if _PAUSE_BODY.fullmatch(m[1]) and not _BLANK_LINE.search(m[1])
                      and _record_single_quote_closer(text, m.start() + len(m[1]) + 1)})
     if not pauses:
-        return {}
+        return frozenset()
     pieces, cursor = [], 0
     for start, end in pauses:
         if end >= cursor:
             pieces += [text[cursor:max(cursor, start)], "…" * (end + 1 - max(cursor, start))]
             cursor = end + 1
     masked = "".join(pieces) + text[cursor:]
-    endings, limits, pairings, inners, flaws, quoted, result = {}, {}, {}, {}, {}, [], {}
-
-    def is_ended(limit, closer):
-        # Does a speech that fails at `limit` end unclosed inside this chunk?
-        if (limit, closer) not in endings:
-            blank = _BLANK_LINE.match(masked, limit)
-            following = masked[blank.end():].lstrip() if blank else ""
-            ended = bool(following) and following[0] not in _SINGLE_QUOTE_OPEN_CLOSE
-            index = masked.find(closer, blank.end()) if ended else -1
-            while ended and index != -1:
-                # A later closer that pairs its own quote cannot close this one.
-                ended = is_quoted(index) or not _record_single_quote_closer(masked, index)
-                index = masked.find(closer, index + 1)
-            endings[limit, closer] = ended
-        return endings[limit, closer]
-
-    def is_quoted(index):
-        # Is `index` inside one of the chunk's top-level single quotes? One scan; a paragraph bounds each.
-        if not quoted:
-            quoted.append([(span[0], span[3]) for span in _scan_single_quoted_speech_spans(masked)[0]])
-        spans = quoted[0]
-        found = bisect.bisect_left(spans, (index,)) - 1
-        return found >= 0 and spans[found][0] < index <= spans[found][1]
+    limits, pairings, inners, flaws, result = {}, {}, {}, {}, set()
 
     def scan_from(position, stop):
-        # Scan `masked[position:stop]` behind one space. The scan needs only that
-        # piece. Keep the rest only when it holds the paired quote the possessive
-        # lookahead asks about.
-        scan = " " + masked[position:stop]
-        if _contains_paired_quote(masked, position) != _contains_paired_quote(scan):
-            scan = " " + masked[position:]
-        return _scan_single_quoted_speech_spans(scan)
+        # Scan `masked[position:stop]` behind one space: the scan needs only that piece.
+        return _scan_single_quoted_speech_spans(" " + masked[position:stop])
 
     def get_limit(position):
         if position not in limits:
@@ -3591,9 +3542,7 @@ def _get_pause_elisions(text):
         # -> None when the opener pairs, else (limit, whether an ambiguous mark is in its range).
         if position not in pairings:
             limit = get_limit(position)
-            blank = _BLANK_LINE.match(masked, limit)
-            _spans, failed, ambiguous, _elisions, _settled = scan_from(
-                position, max(limit + 1, blank.end() if blank else 0))
+            _spans, failed, ambiguous, _elisions, _settled = scan_from(position, limit + 1)
             pairings[position] = None if dict(failed).get(1) is None else (
                 limit, any(position < position - 1 + index < limit for index in ambiguous))
         return pairings[position]
@@ -3619,55 +3568,45 @@ def _get_pause_elisions(text):
     def is_flawed(position, limit, ambiguous):
         # Has the candidate's range another reading, whatever the pause?
         if position not in flaws:
-            closer = _SINGLE_QUOTE_OPEN_CLOSE[text[position]]
-            flaws[position] = ambiguous or any(masked[index] == closer for index in glued[
+            flaws[position] = ambiguous or any(masked[index] == "’" for index in glued[
                 bisect.bisect_left(glued, position):bisect.bisect_left(glued, limit)])
         return flaws[position]
 
     openers = [m.start() for m in re.finditer("['‘]", masked) if _is_single_quote_opener(masked, m.start())]
-    # Only these can be an elided word on positive evidence; any other unpaired
-    # opener may still be speech ("open").
-    hopeful = [position for position in openers if _STRAIGHT_SINGLE_ELISION.match(text, position + 1) or (
-        _ELIDED_WORD_START.match(text, position + 1) and is_ended(
-            get_limit(position), _SINGLE_QUOTE_OPEN_CLOSE[text[position]]))]
+    words = [position for position in openers if _LOCAL_ELISION.match(text, position)]
     glued = [m.start() for m in _GLUED_SINGLE_CLOSER.finditer(masked)]
     breaks = [m.end() for m in _BLANK_LINE.finditer(text)]
     for start, end in pauses:
+        if text[start] != "‘":
+            # A curly elided word cannot pair with a straight pause's closer.
+            continue
         first = breaks[bisect.bisect_right(breaks, start) - 1] if breaks and breaks[0] <= start else 0
         # Only an opener whose range reaches the pause could wrap it. No range
         # runs past 500 characters or past its paragraph.
         first = max(first, start - _SINGLE_QUOTE_MAX_SPAN)
-        sure = hopeful[bisect.bisect_left(hopeful, first):bisect.bisect_left(hopeful, start)]
+        sure = words[bisect.bisect_left(words, first):bisect.bisect_left(words, start)]
         if not sure:
             continue
         hoped = set(sure)
         others = [position for position in openers[bisect.bisect_left(openers, first):bisect.bisect_left(openers, start)]
                   if position not in hoped]
-        verdicts = set()
-        # The hopeful openers first: the others only add "open", which matters
-        # only beside an elided word. Stop once the result is settled.
+        elided = other = False
+        # The elided words first: another unpaired opener matters only beside
+        # one. Stop once another reading is found.
         for position in sure + others:
-            if "ambiguous" in verdicts or {"open", "elided"} <= verdicts or (
-                    position not in hoped and "elided" not in verdicts):
+            if other or (position not in hoped and not elided):
                 break
             pairing = get_pairing(position)
             if pairing is None:
                 continue
             limit, ambiguous = pairing
-            # `hoped` already holds the listed words and the ended speeches.
-            if position not in hoped or not (_STRAIGHT_SINGLE_ELISION.match(text, position + 1)
-                                             or _ELIDED_SENTENCE_END.search(text, position + 1, start)):
-                verdicts.add("open")
-            elif is_flawed(position, limit, ambiguous) or is_crossed(position, start, end):
-                verdicts.add("ambiguous")
+            if position not in hoped or is_flawed(position, limit, ambiguous) or is_crossed(position, start, end):
+                other = True
             else:
-                verdicts.add("elided")
-        # One ambiguous reading leaves the whole decision to main, whatever the order.
-        if "ambiguous" in verdicts or {"open", "elided"} <= verdicts:
-            result[start, end] = "ambiguous"
-        elif "elided" in verdicts:
-            result[start, end] = "elided"
-    return result
+                elided = True
+        if elided and not other:
+            result.add((start, end))
+    return frozenset(result)
 
 
 def _get_complete_pause_reading(text, ordinary, singles, before, after):
@@ -3682,12 +3621,10 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
         return {}
     reading = {}
     positions = {(a, b) for a, b, _ in pauses}
-    # A straight elided word's span that ends on a pause's opener gives way (#3322).
-    marks = {mark for a, b, _ in pauses if text[a] == "'" for mark in (a, b)}
     spans = ordinary.get("auto_quote_spans")
     if spans:
         reading["auto_quote_spans"] = sorted(
-            [span for span in spans if span[:2] not in positions and not marks.intersection(span[:2])] + pauses)
+            [span for span in spans if span[:2] not in positions] + pauses)
         defaults = ordinary.get("auto_quote_defaults", ())
         if defaults:
             reading["auto_quote_defaults"] = tuple(
@@ -3695,12 +3632,9 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
                 or _AUTO_ELLIPSIS_BODY.fullmatch(text, span[0] + 1, span[1]))
     else:
         reading["auto_quote_pauses"] = pauses
-        if any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses) and not any(
-                _get_pause_elision(text, a, b) == "ambiguous" for a, b, _ in pauses):
+        if any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses):
             # A positional reading may prove a stripped pause.
-            # It never replaces the ordinary neighbour gate, and it never
-            # settles an ambiguous elision (#3322): the rest of that chunk
-            # keeps its ordinary reading.
+            # It never replaces the ordinary neighbour gate.
             reading["auto_quote_spans"] = [
                 (a, b, "SPOKEN" if (a, b) in positions or text[a] not in _SINGLE_QUOTE_OPEN_CLOSE
                  else "NARRATOR") for a, b in outer]
