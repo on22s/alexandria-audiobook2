@@ -5,7 +5,7 @@
 #
 # Checks, each printed as PASS or FAIL:
 #  1. only the module that imports hypothesis is fuzzed, and the run records
-#     that its tests ran examples;
+#     that exactly its 2 property tests ran examples;
 #  2. the fuzz run finds the planted bug and the report shows the shrunk example
 #     ([1000]) and that it also fails under app/env;
 #  3. neither the passing property nor a plain (non-Hypothesis) test is reported,
@@ -16,12 +16,17 @@
 #  5. a run that fuzzed or replayed nothing exits 3 with "Run incomplete": a
 #     mistyped module, a module with no Hypothesis test, and a test that never
 #     runs an example;
-#  6. `--procs` above the maximum is refused, and a run at the maximum has at
-#     most 4 processes in its fuzz process group;
-#  7. the memory stop acts within a few seconds of available memory falling,
-#     and not before;
+#  6. `--procs` above the maximum is refused, and so is an --out that already
+#     holds a database; a run at the maximum has at most 4 processes in its
+#     fuzz process group;
+#  7. the memory check polls at least every 2 s, and the memory stop acts
+#     within 2 s of available memory falling, and not before;
 #  8. SIGTERM, SIGINT, and a second SIGTERM during cleanup each leave no fuzz
-#     process and no scratch tree, and the example database packed.
+#     process and no scratch tree, and the example database packed;
+#  9. Ctrl-C while the normal pack writes the archive still leaves a complete
+#     one; Ctrl-C while it deletes db/ keeps the complete archive and the run's
+#     own stop reason; Ctrl-C during the cleanup after a normal exit is
+#     ignored: exit 0 and no scratch tree.
 # Exit 0 only if every check passes. Uses the real fuzz venv (built on first use).
 set -uo pipefail
 unset ARGV0 GIT_DIR GIT_WORK_TREE GIT_EDITOR
@@ -44,8 +49,10 @@ fail() { echo "FAIL: $*"; FAILED=1; }
 
 ST=$(mktemp -d /var/tmp/aa2-hypfuzz-selftest.XXXXXX)
 BG_PID=''
+MEM_WRITER=''
 finish() {
   if [ -n "$BG_PID" ] && kill -0 "$BG_PID" 2>/dev/null; then kill -TERM "$BG_PID"; fi
+  if [ -n "$MEM_WRITER" ]; then kill -TERM "$MEM_WRITER" 2>/dev/null; fi
   if [ "$KEEP" -eq 1 ]; then echo "kept $ST"; else rm -rf -- "$ST"; fi
 }
 trap finish EXIT
@@ -133,7 +140,8 @@ cat "$ST/fuzz1.out"
 
 modules=$(meta "$OUT" modules)
 ran=$(meta "$OUT" fuzz_tests_ran)
-if [ "$modules" = "['tests/test_property_planted.py']" ] && [ "${ran:-0}" -ge 1 ] 2>/dev/null; then
+# Two property tests: test_planted_sum_bound and test_utf8_round_trip.
+if [ "$modules" = "['tests/test_property_planted.py']" ] && [ "$ran" = 2 ]; then
   pass "only the hypothesis module was selected; $ran test(s) ran examples"
 else
   fail "selected modules: $modules; tests that ran examples: $ran"
@@ -220,6 +228,15 @@ if [ "$rc" -eq 2 ] && grep -q -- '--procs must be 1\.\.2' "$ST/procs3.out" && [ 
   pass "--procs 3 refused (rc 2)"
 else
   fail "--procs 3 not refused: rc=$rc"
+fi
+before=$(sha256sum < "$OUT/db.tar.gz")
+"$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$OUT" > "$ST/reuse.out" 2>&1
+rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'already holds an example database' "$ST/reuse.out" \
+    && [ "$(sha256sum < "$OUT/db.tar.gz")" = "$before" ] && [ ! -e "$OUT/db" ]; then
+  pass "an --out that already holds a database is refused (rc 2), its archive untouched"
+else
+  fail "reused --out not refused: rc=$rc"; cat "$ST/reuse.out"
 fi
 
 wait_for_fuzz() {
@@ -311,17 +328,37 @@ echo "== second SIGTERM during cleanup"
 signal_case term-twice 1 TERM TERM
 
 echo "== memory stop"
+# The fake meminfo is a FIFO: each read by run.sh waits for this writer, which
+# logs the time of every read, so the poll interval is measured, not inferred.
 FAKE="$ST/meminfo"
-printf 'MemTotal: 999999999 kB\nMemAvailable: 104857600 kB\n' > "$FAKE"
+mkfifo "$FAKE"
+echo 104857600 > "$ST/memvalue"
+(
+  while :; do
+    exec 3> "$FAKE"
+    date +%s.%N >> "$ST/memreads"
+    printf 'MemTotal: 999999999 kB\nMemAvailable: %s kB\n' "$(cat "$ST/memvalue")" >&3
+    exec 3>&-
+  done
+) &
+MEM_WRITER=$!
 OUTM="$ST/mem"
 AA2_HYPFUZZ_MEMINFO="$FAKE" "$RUN" fuzz --repo "$REPO" --budget 600 --procs 1 --out "$OUTM" > "$ST/mem.out" 2>&1 &
 BG_PID=$!
-# 13 s: off the phase of a slower poll loop (a 10 s poll would check about
-# 1 s after an 8 s settle and hide its delay).
-wait_for_fuzz "$OUTM" 13
+wait_for_fuzz "$OUTM" 0
+window=$(date +%s.%N)
+sleep 8
 fuzz_pid=$(cat "$OUTM/fuzz.pid" 2>/dev/null || true)
 changed=$(date +%s.%N)
-printf 'MemTotal: 999999999 kB\nMemAvailable: 1048576 kB\n' > "$FAKE.new" && mv -f -- "$FAKE.new" "$FAKE"
+echo 1048576 > "$ST/memvalue.new" && mv -f -- "$ST/memvalue.new" "$ST/memvalue"
+polls=$(awk -v a="$window" -v b="$changed" '$1 >= a && $1 <= b { if (n++) { d = $1 - last; if (d > max) max = d } last = $1 }
+  END { printf "%d %.2f", n, max }' "$ST/memreads")
+echo "memory polls in the 8 s before the drop: ${polls% *}, longest interval ${polls#* } s"
+if [ "${polls% *}" -ge 5 ] && awk -v m="${polls#* }" 'BEGIN { exit !(m <= 2) }'; then
+  pass "memory check polled ${polls% *} times in 8 s, at most ${polls#* } s apart"
+else
+  fail "memory check polled ${polls% *} times in 8 s, longest interval ${polls#* } s (limit 2 s)"
+fi
 end=$((SECONDS + 120))
 until [ -n "$(meta "$OUTM" fuzz_end_epoch 2>/dev/null)" ] || ! kill -0 "$BG_PID" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
 gone_after=''
@@ -332,6 +369,7 @@ while kill -0 "$BG_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; do
 wait "$BG_PID"
 rc=$?
 BG_PID=''
+kill -TERM "$MEM_WRITER" 2>/dev/null; wait "$MEM_WRITER" 2>/dev/null; MEM_WRITER=''
 grep -h 'available memory\|stopped process group' "$ST/mem.out" || true
 detected=$(meta "$OUTM" fuzz_detected_epoch)
 ended=$(meta "$OUTM" fuzz_end_epoch)
@@ -346,6 +384,100 @@ else
   fail "memory stop: latency '$latency', meta: $(meta "$OUTM" fuzz_stop)"
 fi
 check_stopped_run memory "$OUTM" "$fuzz_pid" "$rc" 0
+
+pad() {
+  # pad DIR: 100,000 empty files under DIR/zzpadding, so deleting DIR takes long
+  # enough for a signal to land during the delete.
+  python3 - "$1/zzpadding" <<'PYPAD'
+import os, sys
+for i in range(1000):
+    d = os.path.join(sys.argv[1], f"{i:04d}")
+    os.makedirs(d, exist_ok=True)
+    for j in range(100):
+        open(os.path.join(d, f"{j:03d}"), "wb").close()
+PYPAD
+}
+wait_for_child() {
+  # wait_for_child PID NAME: until PID runs a NAME child (or exits, or 300 s pass).
+  local end=$((SECONDS + 300))
+  until ps -o comm= --ppid "$1" | grep -qx "$2" || ! kill -0 "$1" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.05; done
+  ps -o comm= --ppid "$1" | grep -qx "$2"
+}
+ctrl_c_case() {
+  # ctrl_c_case LABEL WHAT: Ctrl-C (INT to run.sh's whole process group) during
+  # the normal pack's "tar" of db/, its delete of "db", or the delete of the
+  # scratch tree ("work") in the cleanup after a normal exit. Each is padded so
+  # the signal lands inside it.
+  local label=$1 what=$2 out="$ST/ctrlc-$1" rc pg work in_window=0
+  set -m
+  "$RUN" fuzz --repo "$REPO" --budget 25 --procs 1 --out "$out" > "$ST/ctrlc-$label.out" 2>&1 &
+  BG_PID=$!
+  set +m
+  pg=$(ps -o pgid= -p "$BG_PID" | tr -d ' ')
+  wait_for_fuzz "$out" 0
+  work=$(work_dirs | head -n 1)
+  if [ "$what" != work ]; then
+    pad "$out/db"
+    [ -e "$out/db.tar.gz" ] && fail "$label: the budget ended before the padding was in place"
+  else
+    pad "$work"
+    local end=$((SECONDS + 300))
+    until [ -n "$(find "$out" -name report.md 2>/dev/null)" ] || ! kill -0 "$BG_PID" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
+  fi
+  local child=rm
+  [ "$what" = tar ] && child=tar
+  if wait_for_child "$BG_PID" "$child"; then
+    sleep 0.1
+    if [ "$what" = tar ]; then
+      ps -o comm= --ppid "$BG_PID" | grep -qx tar && [ ! -e "$out/db.tar.gz" ] && in_window=1
+    elif [ "$what" = db ]; then
+      [ -f "$out/db.tar.gz" ] && [ -d "$out/db" ] && in_window=1
+    else
+      [ -n "$(find "$out" -name report.md)" ] && [ -d "$work" ] && in_window=1
+    fi
+  fi
+  kill -INT -- "-$pg" 2>/dev/null
+  wait "$BG_PID"
+  rc=$?
+  BG_PID=''
+  if [ "$in_window" -eq 1 ]; then
+    pass "$label: the signal landed while $what was being deleted"
+  else
+    fail "$label: the signal missed the delete of $what; nothing was tested"
+  fi
+  local padded
+  padded=$(tar -tzf "$out/db.tar.gz" 2>/dev/null | grep -c 'zzpadding/[0-9]*/[0-9]')
+  if [ "$what" != work ]; then
+    local keys stop='"fuzz_stop": "budget reached"'
+    # Stopped before the archive was in place: packed again, and recorded.
+    [ "$what" = tar ] && stop='"fuzz_stop": "interrupted by a signal'
+    keys=$(tar -tzf "$out/db.tar.gz" 2>/dev/null | awk -F/ 'NF >= 3 && $2 != "zzpadding" { print $2 }' | sort -u | wc -l)
+    if [ "$rc" -eq 130 ] && [ "$padded" -eq 100000 ] && [ "$keys" -ge 1 ] && [ ! -e "$out/db" ] \
+        && [ ! -e "$out/db.tar.gz.part" ] && grep -q "$stop" "$out/meta.json"; then
+      pass "$label: rc 130, a complete archive ($padded padding files, $keys keys), stop: $(meta "$out" fuzz_stop)"
+    else
+      fail "$label: rc=$rc, archive holds $padded of 100000 padding files and $keys keys; stop: $(meta "$out" fuzz_stop)"
+    fi
+  else
+    if [ "$rc" -eq 0 ] && [ "$padded" -eq 0 ] && tar -tzf "$out/db.tar.gz" > /dev/null 2>&1 && [ ! -e "$out/db" ]; then
+      pass "$label: the signal was ignored: rc 0, database packed"
+    else
+      fail "$label: rc=$rc after a signal during the normal-exit cleanup"
+    fi
+  fi
+  if [ -z "$(work_dirs)" ]; then
+    pass "$label: no scratch tree left"
+  else
+    fail "$label: scratch trees left: $(work_dirs)"
+    rm -rf -- $(work_dirs)
+  fi
+}
+echo "== Ctrl-C while the normal pack writes the archive"
+ctrl_c_case tar tar
+echo "== Ctrl-C while the normal pack deletes db/"
+ctrl_c_case pack db
+echo "== Ctrl-C during the cleanup after a normal exit"
+ctrl_c_case exit work
 
 if [ "$FAILED" -eq 0 ]; then echo "SELFTEST OK"; else echo "SELFTEST FAILED"; fi
 exit "$FAILED"

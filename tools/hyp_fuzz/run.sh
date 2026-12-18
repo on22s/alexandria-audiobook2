@@ -81,6 +81,8 @@ stop_child() {
 pack_db() {
   # A 30-minute database is ~200,000 small files: ~100 MB of data but ~800 MB on
   # btrfs (measured). Keep it packed; replay unpacks a copy into the scratch dir.
+  # The archive is written under a temporary name and renamed into place, so
+  # db.tar.gz exists only once it is complete; a half-written one never replaces it.
   [ -d "$1/db" ] || return 0
   tar -czf "$1/db.tar.gz.part" -C "$1" db && mv -f -- "$1/db.tar.gz.part" "$1/db.tar.gz" \
     && rm -rf -- "$1/db"
@@ -91,7 +93,12 @@ cleanup() {
   # A second signal must not cut the cleanup short.
   trap '' INT TERM HUP
   stop_child
-  if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR/db" ]; then
+  if [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/db.tar.gz" ]; then
+    # Stopped while the normal pack was deleting db/: the archive is complete
+    # (run dirs start without one, and it appears only by rename), so the rest
+    # of db/ is redundant. Repacking it would lose saved failures.
+    rm -rf -- "$RUN_DIR/db"
+  elif [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR/db" ]; then
     # Stopped by a signal before the normal pack: keep the database, packed.
     write_json "$RUN_DIR/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
       "fuzz_stop=interrupted by a signal (exit $rc)" || true
@@ -103,7 +110,8 @@ cleanup() {
   exit "$rc"
 }
 on_signal() {
-  # Ignore further signals from here on; cleanup keeps them ignored.
+  # Ignore further signals from here on. cleanup ignores them too, and on a
+  # normal exit or a die that is the only protection: keep both.
   trap '' INT TERM HUP
   log "interrupted; cleaning up"
   exit 130
@@ -310,6 +318,10 @@ cmd_fuzz() {
 
   stamp=$(date -u '+%Y%m%dT%H%M%SZ')
   run_dir=${out:-$RESULTS_ROOT/$stamp-${commit:0:9}}
+  # cleanup trusts an existing db.tar.gz as this run's complete archive.
+  if [ -e "$run_dir/db.tar.gz" ] || [ -e "$run_dir/db" ]; then
+    die "$run_dir already holds an example database; choose a new --out"
+  fi
   mkdir -p "$run_dir/db"
   run_dir=$(cd "$run_dir" && pwd)
   RUN_DIR=$run_dir
@@ -341,7 +353,8 @@ cmd_fuzz() {
       log "$stop_reason"
       break
     fi
-    # Checked every second, so the memory stop acts within about a second.
+    # Checked every second, so the memory stop acts within about a second
+    # (the self-test fails any poll interval over 2 s).
     sleep 1
   done
   if ! kill -0 "$CHILD_PID" 2>/dev/null; then

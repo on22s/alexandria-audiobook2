@@ -46,7 +46,10 @@ Then `report.md` opens with **Run incomplete** and the reason.
 
 The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. A run
 stopped by a signal still packs its example database into `db.tar.gz` and
-records the interruption in `meta.json`. Results
+records the interruption in `meta.json`. The archive is written under a
+temporary name and renamed into place, so a signal never leaves a partial
+`db.tar.gz`. A signal that arrives after it is in place leaves it and the
+run's own stop reason untouched. `--out` must not already hold a database. Results
 stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
 `fuzz.log`, `db.tar.gz` (the example database, packed: unpacked, a 30-minute
 run's database is about 200,000 files and 800 MB on btrfs) and one
@@ -55,7 +58,8 @@ run's database is about 200,000 files and 800 MB on btrfs) and one
 Limits: `--procs N` starts N + 2 Python processes (the HypoFuzz parent, its
 multiprocessing Manager and N workers), so the maximum, `--procs 2`
 (`AA2_HYPFUZZ_MAX_PROCS`), keeps a run at 4. The run checks available memory
-every second and stops the fuzz group within about a second when it drops
+every second (the self-test fails any interval over 2 s) and stops the fuzz
+group within about a second when it drops
 below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU variables are emptied for
 everything it starts.
 
@@ -72,11 +76,12 @@ reach that input.
 Each failure is either a product bug or a test that is too strict. Decide which
 before filing:
 
-- **Product bug:** the code breaks an invariant the test states, and the
-  behaviour reaches users. Candidate example: #3413, where a persona alias
-  chooses one of two voice entries that differ only by case or accent (`Jose`
-  and `JOSE`), against the test's stated rule. The issue leaves to the owner
-  whether that is a bug or an acceptable fold.
+- **Product bug:** the code does something wrong that reaches users. Example:
+  #3413. Voice entries whose names differ only by case or accent (`Jose` and
+  `JOSE`) are one person (owner, 2026-12-17). With the same voice that is fine.
+  With different voices the app must refuse with an error that names both
+  entries; instead it silently picks one. The same failure also showed a test
+  defect: the test's rule that such a shared fold stays unresolved is too strict.
 - **Test defect:** the code is right and the test's oracle leaves something out.
   Example: #3414, where the test said a speaker got no voice, but
   `tts.get_resolved_speaker` resolves it at render time.
