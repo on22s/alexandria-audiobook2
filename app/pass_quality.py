@@ -3508,7 +3508,6 @@ def _get_pause_elisions(text):
     reading; otherwise main decides. Other readings:
     - another unpaired opener sits beside the elided word, so the pause may be
       in that speech (`‘Hi. Give ‘em ‘…?’`);
-    - the scan recorded an ambiguous mark (a possessive) in the range;
     - a quote opened after the mark and before the pause closes after it, so
       the pause is inside that quote (`give ‘em. She said ‘no. ‘…?’ she left.’`);
     - a closer of its kind in its range is typed straight against the next
@@ -3538,13 +3537,10 @@ def _get_pause_elisions(text):
             limits[position] = _single_quote_span_limit(masked, position)
         return limits[position]
 
-    def get_pairing(position):
-        # -> None when the opener pairs, else (limit, whether an ambiguous mark is in its range).
+    def is_paired(position):
         if position not in pairings:
-            limit = get_limit(position)
-            _spans, failed, ambiguous, _elisions, _settled = scan_from(position, limit + 1)
-            pairings[position] = None if dict(failed).get(1) is None else (
-                limit, any(position < position - 1 + index < limit for index in ambiguous))
+            _spans, failed, _ambiguous, _elisions, _settled = scan_from(position, get_limit(position) + 1)
+            pairings[position] = dict(failed).get(1) is None
         return pairings[position]
 
     def get_inner(position):
@@ -3565,11 +3561,11 @@ def _get_pause_elisions(text):
         found = bisect.bisect_left(inner_openers, start)
         return found > 0 and latest[found - 1] > end
 
-    def is_flawed(position, limit, ambiguous):
-        # Has the candidate's range another reading, whatever the pause?
+    def is_flawed(position):
+        # Is a closer of the candidate's kind in its range glued to the next word?
         if position not in flaws:
-            flaws[position] = ambiguous or any(masked[index] == "’" for index in glued[
-                bisect.bisect_left(glued, position):bisect.bisect_left(glued, limit)])
+            flaws[position] = any(masked[index] == "’" for index in glued[
+                bisect.bisect_left(glued, position):bisect.bisect_left(glued, get_limit(position))])
         return flaws[position]
 
     openers = [m.start() for m in re.finditer("['‘]", masked) if _is_single_quote_opener(masked, m.start())]
@@ -3596,11 +3592,9 @@ def _get_pause_elisions(text):
         for position in sure + others:
             if other or (position not in hoped and not elided):
                 break
-            pairing = get_pairing(position)
-            if pairing is None:
+            if is_paired(position):
                 continue
-            limit, ambiguous = pairing
-            if position not in hoped or is_flawed(position, limit, ambiguous) or is_crossed(position, start, end):
+            if position not in hoped or is_flawed(position) or is_crossed(position, start, end):
                 other = True
             else:
                 elided = True
