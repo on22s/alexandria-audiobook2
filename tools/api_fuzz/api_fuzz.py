@@ -1794,7 +1794,9 @@ def run_sandbox_selftest(check) -> None:
           "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
     check({"/home", "/tmp", "/var/tmp", "/run", "/root"} <= set(sb.MASKED),
           "sandbox: /home, /root, /tmp, /var/tmp and /run are masked")
-    check('--bounded "$work/srv"' in run_sh and 'collect "$srv" "$out" guard/guard.jsonl' in serve_sh
+    check('--bounded "$work/srv"' in run_sh
+          and 'if [ -n "${srv:-}" ] && ! "$APIFUZZ_PY" -I -B "$APIFUZZ_SANDBOX" collect "$srv" "$out" guard/guard.jsonl; then'
+          in serve_sh and serve_sh.find("guard/guard.jsonl; then") < serve_sh.find("trap stop EXIT")
           and "work/out/guard.jsonl" in run_sh and "work/srv/guard" not in run_sh,
           "sandbox: the server's folder is a bounded tmpfs, and serve.sh copies the guard log out of it")
     check(re.search(r'for f in "\$\{OUTPUTS\[@\]\}".*; do rm -f "\$out/\$\{f##\*/\}"; done', run_sh) is not None

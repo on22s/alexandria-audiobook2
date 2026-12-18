@@ -559,16 +559,17 @@ def _foreign_arch_killed() -> tuple[bool, str]:
     if os.uname().machine != "x86_64":
         return True, f"not tested on {os.uname().machine}"
     pid = os.fork()
-    if pid == 0:  # pragma: no cover - the child
+    if pid == 0:  # pragma: no cover - the child; os._exit in finally, so it never returns into the probe
+        code = 2
         try:
             import mmap
             _libc().prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE 0: a seccomp kill leaves no core dump
             m = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
             m.write(_I386_SOCKET)
             rv = ctypes.CFUNCTYPE(ctypes.c_int)(ctypes.addressof(ctypes.c_char.from_buffer(m)))()
-            os._exit(0 if rv >= 0 else 1)
-        except BaseException:
-            os._exit(2)
+            code = 0 if rv >= 0 else 1
+        finally:
+            os._exit(code)
     _p, status = os.waitpid(pid, 0)
     if os.WIFSIGNALED(status):
         return os.WTERMSIG(status) == signal.SIGSYS, f"killed by signal {os.WTERMSIG(status)}"
@@ -578,15 +579,16 @@ def _foreign_arch_killed() -> tuple[bool, str]:
 def _in_own_group(fn) -> tuple[bool, str]:
     """Run FN in a child that leads its own process group, so a group-wide call touches only the child."""
     pid = os.fork()
-    if pid == 0:  # pragma: no cover - the child
+    if pid == 0:  # pragma: no cover - the child; os._exit in finally, so it never returns into the probe
+        code = 12
         try:
             os.setpgid(0, 0)
             fn()
-            os._exit(0)
+            code = 0
         except OSError as exc:
-            os._exit(10 if exc.errno == errno.EPERM else 11)
-        except BaseException:
-            os._exit(12)
+            code = 10 if exc.errno == errno.EPERM else 11
+        finally:
+            os._exit(code)
     _p, status = os.waitpid(pid, 0)
     code = os.waitstatus_to_exitcode(status)
     return code == 10, {0: "SUCCEEDED", 10: "EPERM"}.get(code, f"child exit {code}")
