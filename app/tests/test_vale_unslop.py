@@ -12,13 +12,16 @@ is not installed (tools/vale/install.sh); CI does not install it, since this
 check is not a CI gate.
 """
 
+import hashlib
 import importlib.util
 import io
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -48,6 +51,8 @@ def _find_vale():
 
 
 VALE = _find_vale()
+X86_64_VALE = bool(VALE) and platform.machine().lower() == "x86_64"
+INSTALL_SCRIPT_RUNS = os.name != "nt" and all(shutil.which(name) for name in ("bash", "tar", "sha256sum"))
 GIT_ENV = {key: value for key, value in os.environ.items()
            if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
 
@@ -291,9 +296,21 @@ SCANNER_CASES = [
     ("| build | it failed — stale |", [(1, "Dashes")]),
     ("A line ending in a number 0.6 —\ncontinues here.", [(1, "Dashes")]),
     ("A line ending in a word -\ncontinues here.", [(1, "Dashes")]),
-    ("Pages A–J were read.", [(1, "Dashes")]),
-    ("Runs take 30–60 s, pages 3 – 5, and 1—2 ms.", []),
-    ("It is 5 - 3, and v2 - the rest.", []),
+    ("Pages A – J and a–, –b, word–.", [(1, "Dashes")] * 4),
+    ("Pages A–J, Aug–Sep, p10–p90, Heading1–Heading9, 119–end, P42a–f and Mann–Whitney.", []),
+    ("Runs take 30–60 s, pages 3 – 5, 1—2 ms and 1–~595.", []),
+    ("The deployment—not the build.", [(1, "Dashes")]),
+    ("It is 5 - 3, x - 1, x - y and (a - b).", []),
+    ("## Step 1 - install", [(1, "Dashes")]),
+    ("Phase 2 - the plan.", [(1, "Dashes")]),
+    ("Engine: v2 - the engine.", [(1, "Dashes")]),
+    ('He said "go" - then.', [(1, "Dashes")]),
+    ("He said 'go' - then.", [(1, "Dashes")]),
+    ("Alpha  -  beta.", [(1, "Dashes")]),
+    ("Alpha\t-\tbeta.", [(1, "Dashes")]),
+    ("Take a - the best.", [(1, "Dashes")]),
+    ("Run it with -v, -1, a = - b and x + - y.", []),
+    ("| a | - |\n|---|---|", []),
     ("| seed | — |", []),
     ("A well-known, re-run and long--option word.", []),
     ("Open Setup → Script.", [(1, "Arrows")]),
@@ -438,6 +455,18 @@ class ValeBinaryTests(unittest.TestCase):
                     tool.get_vale_binary()
             self.assertFalse(marker.exists())
 
+    def test_a_machine_without_a_pinned_build_is_refused_unrun(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            marker = Path(scratch) / "ran"
+            fake = Path(scratch) / "vale"
+            fake.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+            fake.chmod(0o755)
+            with mock.patch.dict(os.environ, {"AA2_VALE_BIN": str(fake)}), \
+                    mock.patch.object(tool.platform, "machine", return_value="riscv64"):
+                with self.assertRaisesRegex(tool.CheckError, "no pinned Vale"):
+                    tool.get_vale_binary()
+            self.assertFalse(marker.exists())
+
     def test_missing_binary_is_an_error(self):
         with mock.patch.dict(os.environ, {"AA2_VALE_BIN": os.path.join(tempfile.gettempdir(), "no-such-vale")}):
             with self.assertRaises(tool.CheckError):
@@ -457,6 +486,192 @@ class ValeBinaryTests(unittest.TestCase):
             path.write_bytes(b"abc")
             self.assertEqual(tool.get_file_sha256(path),
                              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+
+class FootnoteTests(unittest.TestCase):
+    """Vale 3.32 skips footnote definitions, so they are handed to it as paragraphs."""
+
+    TEXT = ("Body.[^1]\n\n[^note]: A plain note.\n    Lazy line.\n\n    Second paragraph.\n\n"
+            "Back in the body.\n    Not a footnote line.\n")
+
+    def test_marker_becomes_letters_and_later_paragraphs_lose_one_indent(self):
+        lines, shifts = tool.get_footnotes_as_paragraphs(self.TEXT.splitlines())
+        self.assertEqual(lines[2], "FFFFFFFF A plain note.")
+        self.assertEqual(lines[3], "Lazy line.")
+        self.assertEqual(lines[5], "Second paragraph.")
+        self.assertEqual(lines[7:], ["Back in the body.", "    Not a footnote line."])
+        self.assertEqual(shifts, [0, 0, 0, 4, 0, 4, 0, 0, 0])
+
+    def test_vale_sees_the_rewritten_footnote_and_columns_are_given_back(self):
+        seen = []
+
+        def fake_run_vale(binary, files, cwd):
+            seen.extend(Path(name).read_text(encoding="utf-8") for name in files)
+            return [(files[0], 2, 3, "Unslop.AIWords", "unslop 7: word.")]
+
+        with mock.patch.object(tool, "run_vale", fake_run_vale):
+            alerts = tool.lint_documents("vale", {"t.md": (self.TEXT, {6})}, scan=False)
+        self.assertIn("\nSecond paragraph.", seen[0])
+        self.assertNotIn("[^note]", "".join(seen))
+        self.assertEqual(alerts, [("t.md", 6, 7, "Unslop.AIWords", "unslop 7: word.")])
+
+
+class ChangedPathTests(unittest.TestCase):
+    def test_c_quoted_paths_are_unquoted(self):
+        self.assertEqual(tool.get_unquoted_path('"b/a \\"q\\".md"'), 'b/a "q".md')
+        self.assertEqual(tool.get_unquoted_path('"b/t\\tx\\\\y\\303\\251.md"'), "b/t\tx\\yé.md")
+        self.assertEqual(tool.get_unquoted_path("b/plain.md"), "b/plain.md")
+        with self.assertRaises(tool.CheckError):
+            tool.get_unquoted_path('"b/bad\\q.md"')
+
+    def test_quoted_header_gives_the_real_path(self):
+        diff = 'diff --git "a/a \\"q\\".md" "b/a \\"q\\".md"\n+++ "b/a \\"q\\".md"\n@@ -1 +1 @@\n+x\n'
+        self.assertEqual(tool.parse_added_lines(diff), {'a "q".md': {1}})
+
+    def _run_changed(self, root):
+        out = io.StringIO()
+        with mock.patch.object(tool, "get_vale_binary", return_value="vale"), \
+                mock.patch.object(tool, "run_vale", return_value=[]), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = tool.main(["--changed", "HEAD", "--repo", root])
+        return code, out.getvalue()
+
+    @unittest.skipIf(os.name == "nt", "Windows file names cannot hold a double quote")
+    def test_a_file_name_with_a_quote_is_checked(self):
+        root = _make_repo(self, {'a "q".md': "Plain.\n"})
+        Path(root, 'a "q".md').write_text("Plain — dash.\n", encoding="utf-8")
+        code, out = self._run_changed(root)
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith('a "q".md:1:7: Unslop.Dashes'), out)
+
+    def test_mixed_and_upper_case_extensions_are_checked(self):
+        root = _make_repo(self, {"NOTE.Md": "Plain.\n", "docs/X.MD": "Plain.\n"})
+        Path(root, "NOTE.Md").write_text("Plain — dash.\n", encoding="utf-8")
+        Path(root, "docs/X.MD").write_text("Plain — dash.\n", encoding="utf-8")
+        self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"NOTE.Md": {1}, "docs/X.MD": {1}})
+        code, out = self._run_changed(root)
+        self.assertEqual((code, [line.split(":")[0] for line in out.splitlines()]), (1, ["NOTE.Md", "docs/X.MD"]))
+
+    @unittest.skipIf(os.name == "nt", "needs a symlink")
+    def test_a_changed_path_that_is_not_a_file_is_exit_2(self):
+        root = _make_repo(self, {"a.md": "Plain.\n"})
+        os.symlink("no-such-target.md", Path(root, "link.md"))
+        _git(root, "add", "link.md")
+        code, out = self._run_changed(root)
+        self.assertEqual((code, out), (2, ""))
+
+
+@unittest.skipUnless(INSTALL_SCRIPT_RUNS, "install.sh needs bash, tar and sha256sum")
+class InstallScriptTests(unittest.TestCase):
+    """tools/vale/install.sh, offline: uname and curl are faked on PATH.
+
+    A copy of the script gets test pins in place of the real ones, so a
+    small fake release exercises every branch. Its other lines are the real
+    script's, so a change to them reaches these tests.
+    """
+
+    BINARY = b"#!/bin/sh\necho fake vale\n"
+
+    def setUp(self):
+        self.scratch = tempfile.mkdtemp(prefix="vale-install-test.")
+        self.addCleanup(shutil.rmtree, self.scratch, ignore_errors=True)
+        root = Path(self.scratch)
+        self.home = root / "home"
+        self.curl_log = root / "curl.log"
+        tools = root / "bin"
+        tools.mkdir()
+        (tools / "uname").write_text('#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo "$FAKE_ARCH"\n',
+                                     encoding="utf-8")
+        (tools / "curl").write_text(
+            '#!/bin/sh\necho "$@" >> "$CURL_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+            '[ -f "$FAKE_TARBALL" ] || exit 22\ncat "$FAKE_TARBALL" > "$out"\n', encoding="utf-8")
+        for tool_file in tools.iterdir():
+            tool_file.chmod(0o755)
+        self.path = f"{tools}{os.pathsep}{os.environ.get('PATH', '')}"
+        self.tarball = root / "release.tar.gz"
+        source = root / "vale"
+        source.write_bytes(self.BINARY)
+        with tarfile.open(self.tarball, "w:gz") as archive:
+            archive.add(source, arcname="vale")
+        source.unlink()
+
+    def _script(self, tarball_sha, binary_sha):
+        text = (REPO / "tools" / "vale" / "install.sh").read_text(encoding="utf-8")
+        text, tarball_pins = re.subn(r"(?<!BIN_)SHA256=[0-9a-f]{64}", f"SHA256={tarball_sha}", text)
+        text, binary_pins = re.subn(r"BIN_SHA256=[0-9a-f]{64}", f"BIN_SHA256={binary_sha}", text)
+        self.assertEqual((tarball_pins, binary_pins), (2, 2))
+        script = Path(self.scratch) / "install.sh"
+        script.write_text(text, encoding="utf-8")
+        return script
+
+    def _run(self, script, arch="x86_64"):
+        environment = dict(GIT_ENV, PATH=self.path, FAKE_ARCH=arch, FAKE_TARBALL=str(self.tarball),
+                           CURL_LOG=str(self.curl_log), AA2_VALE_HOME=str(self.home), HOME=self.scratch)
+        return subprocess.run(["bash", str(script)], env=environment, capture_output=True, text=True)
+
+    def _good(self):
+        return self._script(tool.get_file_sha256(self.tarball), hashlib.sha256(self.BINARY).hexdigest())
+
+    def _curl_calls(self):
+        return len(self.curl_log.read_text().splitlines()) if self.curl_log.exists() else 0
+
+    def _installed(self):
+        return self.home / tool.VALE_VERSION / "vale"
+
+    def _leftovers(self):
+        return sorted(path.name for path in self.home.glob(".install.*")) if self.home.exists() else []
+
+    def test_fresh_install_then_reuse_without_download(self):
+        script = self._good()
+        first = self._run(script)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self._installed().read_bytes(), self.BINARY)
+        second = self._run(script)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("already installed", second.stdout)
+        self.assertEqual(self._curl_calls(), 1)
+        self.assertEqual(self._leftovers(), [])
+
+    def test_a_planted_binary_with_another_hash_is_replaced(self):
+        self._installed().parent.mkdir(parents=True)
+        self._installed().write_bytes(b"#!/bin/sh\necho vale version 3.32.0\n")
+        result = self._run(self._good())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._curl_calls(), 1)
+        self.assertEqual(self._installed().read_bytes(), self.BINARY)
+
+    def test_a_download_with_the_wrong_hash_is_refused_and_leaves_nothing(self):
+        result = self._run(self._script("0" * 64, hashlib.sha256(self.BINARY).hexdigest()))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self._installed().exists())
+        self.assertEqual(self._leftovers(), [])
+
+    def test_a_binary_with_the_wrong_hash_inside_a_good_download_is_refused(self):
+        result = self._run(self._script(tool.get_file_sha256(self.tarball), "0" * 64))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self._curl_calls(), 1)
+        self.assertFalse(self._installed().exists())
+        self.assertEqual(self._leftovers(), [])
+
+    def test_a_machine_without_a_pinned_build_is_exit_2_before_any_download(self):
+        result = self._run(self._good(), arch="riscv64")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no pinned Vale build", result.stderr)
+        self.assertEqual(self._curl_calls(), 0)
+        self.assertFalse(self.home.exists())
+
+    def test_the_real_pins_refuse_the_fake_release(self):
+        result = self._run(REPO / "tools" / "vale" / "install.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self._installed().exists())
+
+    @unittest.skipUnless(X86_64_VALE, "needs the pinned x86_64 Vale")
+    def test_the_real_pins_reuse_the_real_binary(self):
+        self._installed().parent.mkdir(parents=True)
+        shutil.copyfile(VALE, self._installed())
+        result = self._run(REPO / "tools" / "vale" / "install.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._curl_calls(), 0)
 
 
 def _rules():
@@ -487,6 +702,15 @@ VALE_TOKEN_CASES = [
     ("The build failed -- the cache.", ["Dashes"]), ("The build - the cache.", ["Dashes"]),
     ("After `make` - the cache.", ["Dashes"]), ("Engine (v2) - the engine.", ["Dashes"]),
     ("Runs take 30–60 s.", []), ("It is 5 - 3.", []),
+    ("## Step 1 - install", ["Dashes"]), ("Phase 2 - the plan.", ["Dashes"]),
+    ("Engine: v2 - the engine.", ["Dashes"]), ('He said "go" - then.', ["Dashes"]),
+    ("He said “go” - then.", ["CurlyQuotes", "CurlyQuotes", "Dashes"]), ("Alpha  -  beta.", ["Dashes"]),
+    ("Alpha\t-\tbeta.", ["Dashes"]), ("Take a - the best.", ["Dashes"]),
+    ("It is x - 1, x - y and (a - b).", []), ("Run it with -v, -1, a = - b and x + - y.", []),
+    ("Pages A–J, Aug–Sep, p10–p90, Heading1–Heading9, 119–end, P42a–f and Mann–Whitney.", []),
+    ("Lines 1–~595 and 3 – 5.", []), ("The deployment—not the build.", ["Dashes"]),
+    ("Pages A – J.", ["Dashes"]), ("A word– next.", ["Dashes"]), ("A word –next.", ["Dashes"]),
+    ("Pages (–5).", ["Dashes"]), ("Pages x–.", ["Dashes"]), ("Pages 5 – x.", ["Dashes"]),
     ("The importer’s cache.", ["CurlyQuotes"]), ("The “cold” cache.", ["CurlyQuotes", "CurlyQuotes"]),
     ("I hope this helps.", ["Chatbot"]), ("Hope this helps.", ["Chatbot"]), ("Let me know if it fails.", ["Chatbot"]),
     ("Feel free to ask.", ["Chatbot"]), ("Happy to help.", ["Chatbot"]),
@@ -516,6 +740,16 @@ VALE_TOKEN_CASES = [
 ]
 
 
+# One sentence per rule, placed in a footnote definition: (sentence, rule).
+FOOTNOTE_CASES = [
+    ("A crucial note.", "AIWords"), ("It serves as the index.", "ServesAs"),
+    ("It is not just faster, but smaller.", "NotJust"), ("Hope this helps.", "Chatbot"),
+    ("Great question.", "Praise"), ("Run it in order to load.", "Filler"), ("A flywheel.", "MetaphorNouns"),
+    ("Utilize it.", "PlainWord"), ("The build — the cache.", "Dashes"), ("Open Setup → Script.", "Arrows"),
+    ("The importer’s cache.", "CurlyQuotes"),
+]
+
+
 @unittest.skipUnless(VALE, "pinned Vale is not installed (tools/vale/install.sh)")
 class ValeCanaryTests(unittest.TestCase):
     def _lint(self, text, changed=None, scan=True):
@@ -535,9 +769,19 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual(self._lint((CANARY / "clean.md").read_text(encoding="utf-8")), [])
 
     def test_numeric_ranges_and_minus_signs_are_not_dashes(self):
-        for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is 5 - 3.\n"):
+        for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is 5 - 3.\n",
+                     "Pages A–J were read.\n", "Lines 1–~595.\n", "| seed | — |\n|---|---|\n| a | – |\n"):
             self.assertEqual(self._lint(text), [], text)
-        self.assertEqual(len(self._lint("Pages A–J were read.\n")), 1)
+        self.assertEqual(len(self._lint("Pages A – J were read.\n")), 1)
+
+    def test_each_rule_in_a_footnote(self):
+        for sentence, rule in FOOTNOTE_CASES:
+            first = f"Body.[^1]\n\n[^1]: {sentence}\n"
+            later = f"Body.[^1]\n\n[^1]: Plain.\n\n    {sentence}\n"
+            for text, line, column in ((first, 3, 7), (later, 5, 5)):
+                alerts = self._lint(text, {line}, scan=False)
+                self.assertEqual(sorted({alert[3] for alert in alerts}), [f"Unslop.{rule}"], text)
+                self.assertGreaterEqual(min(alert[2] for alert in alerts), column, text)
 
     def test_changed_run_ignores_old_violation_on_untouched_line(self):
         text = "Old line — old dash.\n\nNew clean line.\n\nNew line — new dash.\n"
@@ -554,7 +798,7 @@ class ValeCanaryTests(unittest.TestCase):
         # source, so it anchors a punctuation match at the first place the
         # block's first word appears in the file. Linted whole, this file puts
         # line 4's dash on line 1's numeric range.
-        text = "0.95–1.05x.\n\n`check/x_0.wav`\nA–J\n128\n"
+        text = "0.95–1.05x.\n\n`check/x_0.wav`\nA – J\n128\n"
         self.assertEqual([alert[1] for alert in self._lint(text, scan=False)], [4])
         with tempfile.TemporaryDirectory() as scratch:
             whole = Path(scratch) / "whole.md"

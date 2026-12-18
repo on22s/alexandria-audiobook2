@@ -19,6 +19,12 @@ block quotes (">" lines) are not checked either: in a PR or issue body they
 hold logs or someone else's words, not the author's prose. In --changed mode
 they are checked, because a doc's block quotes are its author's notes.
 
+Footnote definitions are checked like any paragraph (get_footnotes_as_paragraphs).
+Ranges are not dashes: digits on both sides ("30–60 s", "1–~595"), or an
+unspaced en dash between letters or digits ("A–J", "P42a–f"). An em dash in a
+quoted title inside link text is still flagged: quote the title with a plain
+hyphen instead.
+
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
   block's line offset is added to Vale's line number (see build_group_text).
@@ -76,6 +82,36 @@ def is_checked_path(path, derived=frozenset()):
     return path not in derived
 
 
+C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def get_unquoted_path(target):
+    """Return a diff header path without git's C quoting ("b/a \\"q\\".md" gives b/a "q".md).
+
+    git quotes a path that holds a double quote, a backslash or a control
+    character. An escape it does not write is an error, not a guess.
+    """
+    if not (len(target) >= 2 and target.startswith('"') and target.endswith('"')):
+        return target
+    body, raw, index = target[1:-1], bytearray(), 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\":
+            raw += char.encode("utf-8", "surrogateescape")
+            index += 1
+            continue
+        escape = body[index + 1:index + 2]
+        if escape in C_ESCAPES:
+            raw.append(C_ESCAPES[escape])
+            index += 2
+        elif re.fullmatch(r"[0-3][0-7]{2}", body[index + 1:index + 4]):
+            raw.append(int(body[index + 1:index + 4], 8))
+            index += 4
+        else:
+            raise CheckError(f"unreadable quoted path in git diff: {target!r}")
+    return raw.decode("utf-8", "surrogateescape")
+
+
 def parse_added_lines(diff_text):
     """Map each new-side path in a `git diff -U0` to the line numbers it adds.
 
@@ -93,7 +129,7 @@ def parse_added_lines(diff_text):
             continue
         if not in_hunk:
             if line.startswith("+++ "):
-                target = line[4:].rstrip("\t")
+                target = get_unquoted_path(line[4:].rstrip("\t"))
                 path = None if target == "/dev/null" else target[2:] if target.startswith("b/") else target
                 continue
             if not line.startswith("@@"):
@@ -151,7 +187,7 @@ def get_changed_lines(repo, base_ref):
     """Added lines of tracked Markdown since merge-base(base_ref, HEAD), working tree included."""
     merge_base = _git(repo, "merge-base", base_ref, "HEAD").strip()
     diff = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
-                merge_base, "--", "*.md", "*.MD")
+                merge_base, "--", ":(icase)*.md")
     added = parse_added_lines(diff)
     return select_changed_lines(added, get_derived_paths(repo, sorted(added)))
 
@@ -270,6 +306,39 @@ def build_group_text(lines, group):
     return "\n" * lead + "\n".join(lines[first - 1:last]) + "\n", first - 1 - lead
 
 
+FOOTNOTE_MARKER = re.compile(r"^( {0,3})(\[\^[^\]\s]+\]:)")
+FOOTNOTE_INDENT = re.compile(r"^(?: {4}|\t)")
+
+
+def get_footnotes_as_paragraphs(lines):
+    """Return (lines, column shifts): footnote definitions rewritten so Vale reads them.
+
+    Vale 3.32 does not lint a footnote definition. Its "[^N]:" marker becomes
+    the same number of "F" letters, so the first paragraph keeps its columns,
+    and the footnote's later paragraphs (indented after a blank line) lose one
+    indent, which shifts[index] gives back to Vale's column. The scanner reads
+    the original lines.
+    """
+    result, shifts = [], []
+    in_footnote = previous_blank = False
+    for line in lines:
+        marker = FOOTNOTE_MARKER.match(line)
+        shift = 0
+        if marker:
+            line = marker.group(1) + "F" * len(marker.group(2)) + line[marker.end():]
+            in_footnote = True
+        elif in_footnote and line.strip():
+            indent = FOOTNOTE_INDENT.match(line)
+            if indent:
+                line, shift = line[indent.end():], indent.end()
+            elif previous_blank:
+                in_footnote = False
+        previous_blank = not line.strip()
+        result.append(line)
+        shifts.append(shift)
+    return result, shifts
+
+
 # The independent scanner. It reads Markdown on its own (no Vale) and finds
 # the punctuation that Dashes, Arrows and CurlyQuotes look for, so an alert
 # Vale moves or drops is still reported.
@@ -289,8 +358,10 @@ CONTAINER_PREFIX = re.compile(r"^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[
 HIDDEN_SPAN = re.compile(r"<!--.*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
                          r"|(?<=\])\([^()\s]*(?:\s+\"[^\"]*\")?\)|https?://\S+", re.IGNORECASE)
 CODE_MARK = "\x00"
-WORD_LEFT = re.compile(r"[^\W\d_]|[)\]" + CODE_MARK + "]")
 LETTER = re.compile(r"[^\W\d_]")
+ALNUM = re.compile(r"[^\W_]")
+# Before a spaced hyphen, these mean it is not a dash: "a = - b", "x + - y", "| - |".
+NOT_DASH_LEFT = "-+=/<>|—–"
 ARROW_CHARS = "→←⇒⇐⟶⟵⟷↔⇔➜➔"
 SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
 JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
@@ -444,6 +515,39 @@ def _nearest(chars, position, step, beyond=()):
     return ""
 
 
+def _is_range(chars, position):
+    """True when an en dash joins two letters or digits with no space: "A–J", "P42a–f", "1–~595"."""
+    if position == 0 or position + 1 >= len(chars):
+        return False
+    left, right = chars[position - 1][0], chars[position + 1][0]
+    if right == "~" and position + 2 < len(chars):
+        right = chars[position + 2][0] if chars[position + 2][0].isdigit() else right
+    return ALNUM.match(left) is not None and ALNUM.match(right) is not None
+
+
+def _is_spaced_dash(text, position, next_chars):
+    """True when the hyphen at position, with space on both sides, is used as a dash.
+
+    The next word must start with a letter (a digit makes it a minus sign), and
+    the previous word must end in anything but a hyphen or an operator. Single
+    letters on both sides are algebra ("x - y").
+    """
+    if position == 0 or not text[position - 1].isspace():
+        return False
+    after = text[position + 1:]
+    if after and not after[0].isspace():
+        return False
+    before = text[:position].rstrip()
+    if not before or before[-1] in NOT_DASH_LEFT:
+        return False
+    rest = after.lstrip() or "".join(char for char, _ in next_chars).lstrip()
+    if not LETTER.match(rest[:1] or "0"):
+        return False
+    left_word = re.search(r"\w*$", before).group()
+    right_word = re.match(r"\w*", rest).group()
+    return not (len(left_word) == 1 and LETTER.match(left_word) and len(right_word) == 1)
+
+
 def scan_line(chars, next_chars=(), previous_chars=()):
     """Return (column, check, token) for each dash, arrow and curly quote in one line's visible chars."""
     text = "".join(char for char, _ in chars)
@@ -451,21 +555,15 @@ def scan_line(chars, next_chars=(), previous_chars=()):
     for position, char in enumerate(text):
         column = chars[position][1]
         if char in "—–":
+            if char == "–" and _is_range(chars, position):
+                continue
             left = _nearest(chars, position, -1, list(reversed(previous_chars)))
             right = _nearest(chars, position, 1, next_chars)
             if (left and not left.isdigit() and left not in "—–") or \
                     (right and not right.isdigit() and right not in "—–"):
                 found.append((column, "Unslop.Dashes", char))
-        elif char == "-" and 0 < position and text[position - 1] == " " and text[position + 1:position + 2] != "-" \
-                and text[position - 2:position - 1] != "-":
-            left = text[position - 2:position - 1]
-            after = text[position + 1:]
-            if after:
-                right = after[1:2] if after[:1] == " " else ""
-            else:
-                right = "".join(char for char, _ in next_chars).lstrip()[:1]
-            if WORD_LEFT.match(left or "0") and LETTER.match(right or "0"):
-                found.append((column, "Unslop.Dashes", char))
+        elif char == "-" and _is_spaced_dash(text, position, next_chars):
+            found.append((column, "Unslop.Dashes", char))
         elif char in ARROW_CHARS:
             found.append((column, "Unslop.Arrows", char))
         elif char in "“”‘’":
@@ -563,20 +661,22 @@ def lint_documents(binary, documents, scan=True):
         for label, (text, changed) in documents.items():
             lines = text.splitlines()
             wanted = set(range(1, len(lines) + 1)) if changed is None else set(changed)
-            wanted_by_label[label] = (lines, wanted)
-            for group in select_groups(lines, wanted):
+            vale_lines, shifts = get_footnotes_as_paragraphs(lines)
+            wanted_by_label[label] = (lines, wanted, shifts)
+            for group in select_groups(vale_lines, wanted):
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
-                group_text, offset = build_group_text(lines, group)
+                group_text, offset = build_group_text(vale_lines, group)
                 shadow.write_text(group_text, encoding="utf-8")
                 owners[str(shadow)] = (label, offset)
         alerts = run_vale(binary, sorted(owners), scratch) if owners else []
     for path, line, column, check, message in alerts:
         label, offset = owners[path]
-        if line + offset in wanted_by_label[label][1]:
-            by_label[label].append((line + offset, column, check, message))
+        lines, wanted, shifts = wanted_by_label[label]
+        if line + offset in wanted:
+            by_label[label].append((line + offset, column + shifts[line + offset - 1], check, message))
     kept = []
     for label, vale_alerts in by_label.items():
-        lines, wanted = wanted_by_label[label]
+        lines, wanted, _ = wanted_by_label[label]
         merged = merge_alerts(vale_alerts, scan_lines(lines, wanted)) if scan else vale_alerts
         kept.extend((label,) + alert for alert in merged)
     return sorted(kept)
@@ -587,8 +687,9 @@ def check_changed(repo, base_ref):
     documents = {}
     for path, lines in sorted(changed.items()):
         source = Path(repo) / path
-        if source.is_file():
-            documents[path] = (source.read_text(encoding="utf-8"), lines)
+        if not source.is_file():
+            raise CheckError(f"changed file {path!r} is not a readable file in the work tree")
+        documents[path] = (source.read_text(encoding="utf-8"), lines)
     if not documents:
         return []
     return lint_documents(get_vale_binary(), documents)
