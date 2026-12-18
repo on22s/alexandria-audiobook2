@@ -2175,6 +2175,8 @@
     "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_distinguishes_missing_files_from_book_faults"
     , "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_logs_validation_reason_and_keeps_valid_pending_as_409"
     , "tests.test_book_read_faults.BookReadFaultTests.test_download_and_export_reads_report_damaged_journal_without_recovery"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_export_reader_admission_timeout_is_409_and_body_transaction_error_propagates"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_readaloud_epub_routes_translate_mid_download_book_faults"
     , "tests.test_book_read_faults.BookReadFaultTests.test_reads_report_busy_and_damaged_books_and_recover_after_release"
   ]
   , "test_book_recovery_archive": [

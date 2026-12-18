@@ -1,4 +1,6 @@
 """#3345: Script and Editor readers share the book journal's HTTP contract."""
+import errno
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -98,6 +100,22 @@ class BookReadFaultTests(unittest.TestCase):
                 journal.unlink()
                 recover.reset_mock()
 
+                legacy_journal = b'{"version":1}'
+                journal.write_bytes(legacy_journal)
+                with patch.object(
+                    books, "_validate_recovery_journal_shape",
+                    side_effect=books.BookJournalMigrationRequired("legacy v1 journal"),
+                ):
+                    with self.subTest(fault="legacy"):
+                        legacy_resp = client.get("/api/chapter_exports")
+                self._assert_fault(legacy_resp, root, 409, books.BOOK_JOURNAL_MIGRATION_DETAIL,
+                                   "safety.generation.book_recovery_detail")
+                self.assertEqual(legacy_journal, journal.read_bytes())
+                recover.assert_not_called()
+
+                journal.unlink()
+                recover.reset_mock()
+
                 def interrupt(*_args, **_kwargs):
                     raise _InterruptBeforeCommit()
 
@@ -185,6 +203,7 @@ class BookReadFaultTests(unittest.TestCase):
                     self._assert_fault(response, root, 500, books.BookTransactionError.DETAIL,
                                        "safety.generation.book_recovery_detail")
                     self.assertEqual(damaged, journal.read_bytes())
+                recover.assert_not_called()
 
                 journal.unlink()
                 recover.reset_mock()
@@ -203,11 +222,84 @@ class BookReadFaultTests(unittest.TestCase):
                 for name, call in download_calls:
                     with self.subTest(route=name, fault="valid_pending"):
                         response = call(client)
+                        # Pins main's generic 500 for valid pending journals until leftover #3487 is fixed.
                         self.assertEqual(500, response.status_code)
                         if not name.startswith("HEAD "):
                             self.assertNotEqual(books.BookTransactionError.DETAIL, response.text)
                         self.assertEqual(pending_bytes, journal.read_bytes())
                 recover.assert_not_called()
+
+    def test_export_reader_admission_timeout_is_409_and_body_transaction_error_propagates(self):
+        import project_scope_exports as exports
+
+        with editor_http_fixture() as (root, _, _, _):
+            mp3 = root / "cloned_audiobook.mp3"
+            mp3.write_bytes(b"synthetic")
+            exports.record_export_publication(root, mp3)
+            app = FastAPI()
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            app.include_router(editor.router)
+
+            def timed_out(*_args, **_kwargs):
+                raise TimeoutError(errno.ETIMEDOUT, "Connection timed out")
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(exports, "get_historical_export_reason", side_effect=timed_out), \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                response = client.get("/api/audiobook")
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("Book metadata is busy; retry the download.", response.json()["detail"])
+            self.assertNotIn(str(root), response.text)
+
+            with self.assertRaises(books.BookTransactionError) as caught:
+                with exports.export_reader_admission(root):
+                    raise books.BookTransactionError("body fault")
+            self.assertEqual("body fault", str(caught.exception))
+
+    def test_readaloud_epub_routes_translate_mid_download_book_faults(self):
+        import epub_readaloud
+        import project_scope_exports as exports
+        import readalong_export
+        import readalong_sidecar
+
+        with editor_http_fixture() as (root, _, _, _):
+            epub = Path(readalong_export.get_epub_output_path(root))
+            receipt_path = Path(readalong_export.get_epub_receipt_output_path(root))
+            mp3 = root / "cloned_audiobook.mp3"
+            epub_bytes = b"synthetic epub"
+            mp3_bytes = b"synthetic mp3"
+            epub.write_bytes(epub_bytes)
+            receipt_path.write_bytes(b"{}")
+            mp3.write_bytes(mp3_bytes)
+            for path in (epub, receipt_path, mp3):
+                exports.record_export_publication(root, path)
+            receipt = {
+                "epub_sha256": hashlib.sha256(epub_bytes).hexdigest(),
+                "audio_sha256": hashlib.sha256(mp3_bytes).hexdigest(),
+            }
+            journal = root / books.JOURNAL
+            damaged = b"{malformed"
+            app = FastAPI()
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            app.include_router(editor.router)
+
+            def damage_after_admission(_path):
+                journal.write_bytes(damaged)
+                return receipt["audio_sha256"], len(mp3_bytes)
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
+                    patch.object(epub_readaloud, "validate_epub_readaloud"), \
+                    patch.object(readalong_sidecar, "get_audio_file_sha256", side_effect=damage_after_admission), \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                for route in ("/api/readaloud_epub", "/api/readaloud_epub/audio"):
+                    if journal.exists():
+                        journal.unlink()
+                    with self.subTest(route=route):
+                        response = client.get(route)
+                        self._assert_fault(response, root, 500, books.BookTransactionError.DETAIL,
+                                           "safety.generation.book_recovery_detail")
+                        self.assertEqual(damaged, journal.read_bytes())
 
     def test_reads_report_busy_and_damaged_books_and_recover_after_release(self):
         rows = [{"id": i, "uid": f"line-{i}", "speaker": "A", "text": text, "status": "pending"}

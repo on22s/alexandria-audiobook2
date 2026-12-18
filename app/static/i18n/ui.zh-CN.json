@@ -1387,7 +1387,7 @@
   "error.upload.storage_limit": "已达到源文件上传存储上限。",
   "error.upload.unsupported_format": "支持的源格式为 TXT、Markdown、EPUB 和已确认的单书 DOCX。",
   "error.voice.cast_members_one_speaker": "这些声音阵容成员现在是同一个说话人：{members}。请从声音阵容中移除不需要的成员，然后重试。",
-  "error.voice.casting_marks_corrupt": "选角标记无法读取或已损坏。请检查服务器日志并修复标记文件。",
+  "error.voice.casting_marks_corrupt": "试音标记无法读取或已损坏。请检查服务器日志并修复标记文件。",
   "error.voice.alias_resolution": "无法解析声音别名。{reason}",
   "error.voice.library_busy": "声音库正忙，请稍后重试。",
   "error.voice.library_unavailable": "声音库不可用。请检查服务器日志后重试。",

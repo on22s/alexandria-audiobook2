@@ -1387,7 +1387,7 @@
   "error.upload.storage_limit": "Se alcanzó el límite de almacenamiento para subir textos fuente.",
   "error.upload.unsupported_format": "Los formatos de texto fuente admitidos son TXT, Markdown, EPUB y DOCX confirmados de un solo libro.",
   "error.voice.cast_members_one_speaker": "Estos miembros del reparto ahora son un mismo personaje: {members}. Quita del reparto los que no quieras y vuelve a intentarlo.",
-  "error.voice.casting_marks_corrupt": "Las marcas de reparto no se pueden leer o están dañadas. Revisa el registro del servidor y repara el archivo de marcas.",
+  "error.voice.casting_marks_corrupt": "Las marcas de selección no se pueden leer o están dañadas. Revisa el registro del servidor y repara el archivo de marcas.",
   "error.voice.alias_resolution": "No se pudo resolver el alias de voz. {reason}",
   "error.voice.library_busy": "La biblioteca de voces está ocupada. Vuelve a intentarlo en un momento.",
   "error.voice.library_unavailable": "La biblioteca de voces no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",

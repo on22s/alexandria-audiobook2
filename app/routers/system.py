@@ -795,8 +795,8 @@ def _log_llm_failure(kind: str, error=None, *, operation=None, resource=None, ex
     return path
 
 
-def _write_remote_optimize_task_log(category: str, message: str, *, ssh_alias: str = "") -> str:
-    """Write a bounded, redacted remote optimize failure excerpt to the local task log."""
+def _write_optimize_task_log(category: str, message: str, *, ssh_alias: str = "") -> str:
+    """Write a bounded, redacted optimize failure excerpt to the local task log."""
     raw = str(message or "").strip()
     excerpt = redact_text(get_path_free_text(raw[:_OPTIMIZE_STDERR_MAX_CHARS])) if raw else ""
     if ssh_alias:
@@ -807,7 +807,7 @@ def _write_remote_optimize_task_log(category: str, message: str, *, ssh_alias: s
     return _init_task_log("lmstudio_optimize", extra_header="\n".join(lines) + "\n")
 
 
-def _get_remote_reload_failure(message):
+def _get_reload_failure(message):
     """Extract a safe category and optional exit code from a reload failure."""
     category = get_settings_failure_category(message)
     exit_code = None
@@ -890,10 +890,10 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
         if not is_remote_llm(full_cfg.get("llm_mode", "local"), cfg.get("base_url", "")):
             ok, msg = apply_lmstudio_settings(model_name, ideal=req.enable)
             if not ok:
-                category, exit_code = _get_remote_reload_failure(msg)
+                category, exit_code = _get_reload_failure(msg)
                 _log_llm_failure("optimize", operation='reload', resource='local',
                                  exit_code=exit_code, category=category)
-                _write_remote_optimize_task_log(category, msg)
+                _write_optimize_task_log(category, msg)
                 raise AppError(
                     502,
                     f"Could not apply local LM Studio settings ({category}). See the lmstudio_optimize log.",
@@ -910,10 +910,10 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
                 "the Setup tab's Remote LLM settings (run `tnr connect <id>` once first)."))
         ok, msg = apply_remote_lmstudio_settings(ssh_alias, model_name, req.enable, ownership["management_port"])
         if not ok:
-            category, exit_code = _get_remote_reload_failure(msg)
+            category, exit_code = _get_reload_failure(msg)
             _log_llm_failure("optimize", operation='reload', resource=ssh_alias,
                              exit_code=exit_code, category=category)
-            _write_remote_optimize_task_log(category, msg, ssh_alias=ssh_alias)
+            _write_optimize_task_log(category, msg, ssh_alias=ssh_alias)
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not apply remote LM Studio settings ({category}). See the lmstudio_optimize log.",

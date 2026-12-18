@@ -1683,7 +1683,7 @@ class AbsCancelRequest(BaseModel):
 
 
 def _abs_book_check(token):
-    with ensure_book_state(DATA_DIR):
+    with ensure_book_state(DATA_DIR, guard=lambda: raise_if_book_journal_invalid(DATA_DIR)):
         check_chunk_identity(0, token)
 
 
