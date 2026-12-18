@@ -2965,6 +2965,7 @@
   "safety.abs.send-outcome.failed": "El envío se rechazó antes de la entrega; puedes corregirlo y reintentar sin riesgo. La exportación local no cambió ({bytes} bytes, SHA-256 {sha}).",
   "safety.abs.send-outcome.sent": "Entregado: bytes del archivo verificados. La exportación local no cambió ({bytes} bytes, SHA-256 {sha}).",
   "safety.abs.send-outcome.unknown": "Resultado desconocido: verifica antes de reintentar. El reenvío sigue bloqueado hasta que la verificación de bytes confirme la entrega. La exportación local no cambió ({bytes} bytes, SHA-256 {sha}).",
+  "safety.abs.send-refused": "Envío rechazado. La exportación local no cambió.",
   "safety.abs.sending": "Enviando… la exportación local permanece en su sitio. Puedes cancelar; un envío cancelado puede haber llegado igualmente, así que se comprueba antes de cualquier reintento.",
   "safety.abs.verify": "Tras enviar, elige Verificar entrega para comparar el archivo remoto con esta exportación. Hasta que los bytes coincidan, la entrega sigue sin confirmar y los envíos duplicados siguen bloqueados. La confirmación de derechos no anula esa comprobación.",
   "safety.abs.verify.other": "Estado: {status}",
