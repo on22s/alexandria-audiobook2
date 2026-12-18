@@ -3515,17 +3515,19 @@ def _get_pause_bounds(before, text, after):
 
     `opened` when the previous chunk does not end with a paragraph end. `open_end` when the next chunk may close speech
     left open in the last paragraph (a single-quote mark anywhere in the next
-    chunk's first paragraph, however far in: score8 R1) or, after a paragraph
-    end, reopens it with a single opener. A lone U+2029 is no paragraph end
-    here, as for the scanner.
+    chunk's first paragraph, however far in, or no paragraph end in it at all:
+    score8 R1) or, after a paragraph end, reopens it with a single opener. A
+    lone U+2029 is no paragraph end here, as for the scanner.
     """
     before, after = before or "", after or ""
     opened = bool(before.strip()) and next(_iter_single_quote_paragraph_ends(before, len(before.rstrip())), None) is None
     if next(_iter_single_quote_paragraph_ends(text, len(text.rstrip())), None):
         open_end = after.lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE
     else:
+        # With no paragraph end the speech may cross the whole next chunk and close past it.
         first = next(_iter_single_quote_paragraph_ends(after), None)
-        open_end = _SINGLE_QUOTE_MARK.search(after, 0, first.start() if first else len(after)) is not None
+        open_end = (_SINGLE_QUOTE_MARK.search(after, 0, first.start()) is not None if first
+                    else bool(after.strip()))
     return opened, open_end
 
 

@@ -2191,11 +2191,23 @@ class AutoQuoteGateTests(unittest.TestCase):
         # before a new paragraph; `o’clock` opens nothing. Only the mark's own word is evidence
         # (`_LOCAL_ELISION`). A reopened next paragraph keeps the main reading
         # (`test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading`).
+        # fix10 shape A (deliberate hand-back): with the pause in the chunk's last paragraph and a next chunk
+        # with no paragraph end, speech may cross that chunk, so the elided word keeps main's reading: the
+        # pause spoken is live, counted and verified only, and the pause narrated passes as on main.
         for lead in ("They played rock ‘n’ roll.", "They played rock ‘n roll.", "Give ‘em room.", "At five o’clock it rang."):
             for pause, later in itertools.product(("‘…?’", "‘—…’", "‘⋯’"), ("", "\n\nThen she came back.")):
+                chunk = f"{lead} She turned. {pause} He left.{later}"
                 for system in (False, True):
                     with self.subTest(lead=lead, pause=pause, later=later, system=system):
-                        self.assert_pause_after_elision(f"{lead} She turned. {pause} He left.{later}", pause, system)
+                        if later or "o’clock" in lead:
+                            self.assert_pause_after_elision(chunk, pause, system)
+                            continue
+                        chunks, after = [chunk, "The watch continued."], [narrated("The watch continued.")]
+                        spoken = [*narrated(f"{lead} She turned."), {"type": "SPOKEN", "text": pause[1:-1]},
+                                  *narrated("He left.")]
+                        for rows, expected in ((spoken, "10101"), ([*spoken[:1], *narrated(pause), *spoken[2:]], "11111"),
+                                               (narrated(chunk), "11111")):
+                            self.assertEqual(self.get_recovery_bits(chunks, [rows, *after], 0, system), expected)
 
     def test_korean_particle_glued_to_a_closed_single_quote(self):
         # #3054: `‘…했다.’라고` closes like the spaced form and does not swallow the next turn.
@@ -2704,7 +2716,8 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_pause_bounds_read_only_the_neighbouring_chunks(self):
         # #3322 (score6 L1, L2): the chunk's first paragraph may continue the previous chunk unless that
         # chunk ends with a paragraph end; the last paragraph may run on into a next chunk that holds a
-        # single-quote mark anywhere in its first paragraph (score8 R1: however far in), and a chunk that
+        # single-quote mark anywhere in its first paragraph or has no paragraph end at all (score8 R1: the
+        # speech may close however far in, or past the next chunk: fix10 shape A), and a chunk that
         # ends with a paragraph end may be followed by a reopened paragraph. A lone U+2029 ends no
         # paragraph on either side (score8 L3), as for the scanner.
         text, ended = "Give ‘em a hand.", "Give ‘em a hand.\n\n"
@@ -2719,10 +2732,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("He sat.", text, "", (True, False)),
                 ("He sat.\n", text, "", (True, False)),
                 ("He said, ‘Wait", text, "", (True, False)),
-                # known limit (fix9, to file): with no mark and no paragraph end in the next chunk, speech that
-                # crosses it and closes in the chunk after still reads as elided
-                ("", text, "Rain fell.", (False, False)),
+                # fix10 shape A: no mark and no paragraph end in the next chunk, so speech may cross it and
+                # close in the chunk after (was the fix9 known limit `(False, False)`)
+                ("", text, "Rain fell.", (False, True)),
                 ("", text, " \n ", (False, False)),
+                ("", text, "Rain fell.\n\nThen she came back.", (False, False)),
                 ("", text, "again.’ He nodded.", (False, True)),
                 ("", text, "again.' He nodded.", (False, True)),
                 ("", text, "again′ he said.", (False, True)),
@@ -2733,7 +2747,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("", text, "a" * 10 + ".\n\nThen she came back.’", (False, False)),
                 ("", text, "a" * 10 + ".\u2029\u2029Then she came back.’", (False, False)),
                 ("", text + "\u2029", "again.’ He nodded.", (False, True)),
-                ("", text + "\u2029", "Then she came back.", (False, False)),
+                # fix10 shape A: a lone U+2029 ends no paragraph, and the next chunk has none either
+                ("", text + "\u2029", "Then she came back.", (False, True)),
                 ("", text + "\u2029\u2029", "again.’ He nodded.", (False, False)),
                 ("", ended, "‘Then she came back.’", (False, True)),
                 ("", ended, "  'Then she came back.'", (False, True)),
@@ -2763,6 +2778,13 @@ class AutoQuoteGateTests(unittest.TestCase):
                 cases.append(([f"{head} ‘{body}’ and left", f"{filler[:k]}and that was all.’ He nodded."],
                               [*narrated(lead), spoken(f"{start} She asked ‘{body}’ and left")],
                               [*narrated(head), spoken(body), *narrated("and left")]))
+            # fix10 shape A: the speech crosses a whole next chunk with no mark and no paragraph end, and
+            # closes in the chunk after; main keeps the outer reading, so the lane must too
+            for body, k in itertools.product(("…?", "— …"), (300, 2000)):
+                head = f"{lead} ‘{start} She asked"
+                cases.append(([f"{head} ‘{body}’ and left", (filler * 3)[:k], "and that was all.’ He nodded."],
+                              [*narrated(lead), spoken(f"{start} She asked ‘{body}’ and left")],
+                              [*narrated(head), spoken(body), *narrated("and left")]))
         for body, k in itertools.product(("…?", "— …"), (100, 900)):
             speech = f"Wait here.\u2029and give ‘em a hand. She asked ‘{body}’ and left"
             cases.append(([f"He said, ‘{speech}", f"{filler[:k]}and that was all.’ He nodded."],
@@ -2770,10 +2792,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                           [*narrated("He said,"), spoken("Wait here."), *narrated("and give ‘em a hand. She asked"),
                            spoken(body), *narrated("and left")]))
         for chunks, outer, paused in cases:
-            after = [spoken(chunks[1].rsplit(".’", 1)[0] + "."), *narrated("He nodded.")]
+            after = [[spoken(chunk)] for chunk in chunks[1:-1]]
+            after.append([spoken(chunks[-1].rsplit(".’", 1)[0] + "."), *narrated("He nodded.")])
             for rows, system in itertools.product((outer, paused, narrated(chunks[0])), (False, True)):
                 with self.subTest(chunks=chunks, rows=rows, system=system):
-                    self.assertEqual(self.get_recovery_bits(chunks, [rows, after], 0, system), "10101")
+                    self.assertEqual(self.get_recovery_bits(chunks, [rows, *after], 0, system), "10101")
 
     def test_elision_decision_names_each_ambiguous_pairing(self):
         # #3322: one decision per chunk. Only the mark's own word is evidence: `em` or `n` in lower case
