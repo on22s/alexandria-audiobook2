@@ -90,13 +90,13 @@ class Review21Regressions(unittest.TestCase):
 
                     child(case, command, ('4096', 'segment', 'after-prefix'), 1)
                     checkpoint = gap.script.get_current_generation_checkpoint()
-                    self.assertEqual(('segment_failed', 1, 32), (
+                    self.assertEqual(('segment_failed', 1, 16), (
                         checkpoint['stage'], checkpoint['chunks_done'], checkpoint['failed']['chunks_total']))
-                    self.assertEqual((32768, 4096, 32), (
+                    self.assertEqual((32768, 4096, 16), (
                         spec['llm_profile']['context_length'], spec['params']['context_length'],
                         mounted['chunk_count']))
                     self.assertEqual(control_plan, spec['chunk_digests'])
-                    self.assertEqual(32, len(control_plan))
+                    self.assertEqual(16, len(control_plan))
                     self.assertIsNone(case.h.rows())
 
                     planned.return_value = {'known': True, 'context': 3072, 'parallel': 1}
@@ -104,7 +104,7 @@ class Review21Regressions(unittest.TestCase):
                     planned.return_value = {'known': True, 'context': 8192, 'parallel': 1}
                     command = case._start(route)
                 rebound = gap.script.run_spec_receipt.load_receipt(case.h.root)
-                self.assertEqual((4096, 32, control_plan), (
+                self.assertEqual((4096, 16, control_plan), (
                     rebound['spec']['params']['context_length'], rebound['chunk_count'],
                     rebound['spec']['chunk_digests']))
                 before = case.native._snapshot()
@@ -116,7 +116,7 @@ class Review21Regressions(unittest.TestCase):
                 self.assertEqual(process, gap.core.process_state)
                 self.assertIsNone(case.h.rows())
                 logs = child(case, command, ('8192', '', 'settled'), 0)
-                self.assertIn('1/32 chunks already split', logs)
+                self.assertIn('1/16 chunks already split', logs)
                 self.assertEqual(control_rows, case.h.rows())
                 self.assertEqual(control_bytes, case.h.script_path.read_bytes())
                 self.assertEqual('complete', json.loads(case.manifest.read_bytes())['status'])

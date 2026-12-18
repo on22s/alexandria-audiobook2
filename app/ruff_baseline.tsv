@@ -1161,7 +1161,7 @@ app/tests/test_word_timing.py	B023	db64a948e883d19f 6836f57133bf8dda	Keep loop c
 app/tests/test_workspace_guidance.py	B905	274fa8daf8ca31fc	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
 app/three_pass_generate.py	B023	66707b4e804936f3 5fa9d48d7d208a98	Size singleton requests with the roster rebuilt after each accepted subdivision.
-app/three_pass_generate.py	B905	b353a1a1f0c83402 0d8dca40d9ed24db 6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 39fcafcfece9eb0a b8cdc048cac03a8f edcab5fca5b8e69f 717f318353c4786c 7659de90ff59ecc1 22b3818550b16ac4 e937a28d95f7a500	Preserve zip truncation until input lengths are checked.
+app/three_pass_generate.py	B905	b353a1a1f0c83402 0d8dca40d9ed24db 6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 39fcafcfece9eb0a 717f318353c4786c 7659de90ff59ecc1 22b3818550b16ac4 e937a28d95f7a500	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	BLE001	cf65096692473d7e	run_three_pass - Boundary reports failure or records an unavailable result.
 app/train_lora.py	B905	0e1343bba620d7d2 897e1b796f704414 0e1343bba620d7d2	Preserve zip truncation until input lengths are checked.
 app/train_lora.py	BLE001	09ae0066155b8133	module - Boundary reports failure or records an unavailable result.
