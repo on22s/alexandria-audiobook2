@@ -38,7 +38,7 @@
             // collector still clears both keys.
             if (!(typeof alias === 'string' && alias.trim())) { return ''; }
             if (alias === voice.name) {
-                return `<option value="${escapeHtml(alias)}" selected>${escapeHtml(alias)} (invalid self-alias)</option>`;
+                return `<option value="${escapeHtml(alias)}" selected>${escapeHtml(t('voice.card.alias-invalid-self', '{name} (invalid self-alias)', {name: alias}))}</option>`;
             }
             return `<option value="${escapeHtml(alias)}" selected>${escapeHtml(alias)}</option>`;
         }
@@ -62,9 +62,13 @@
                 const option = document.createElement('option');
                 option.value = value; option.textContent = label; fragment.appendChild(option);
             };
-            if (kind === 'alias') { append('', '-- None --'); }
-            if (kind === 'speaker' && !current) { append('', '-- No speaker selected --'); }
-            if (current && !names.includes(current)) { append(current, current === self ? `${current} (invalid self-alias)` : `${current} (custom)`); }
+            if (kind === 'alias') { append('', t('voice.card.alias-none', '-- None --')); }
+            if (kind === 'speaker' && !current) { append('', t('core.editor.no-speaker-selected', '-- No speaker selected --')); }
+            if (current && !names.includes(current)) {
+                append(current, current === self
+                    ? t('voice.card.alias-invalid-self', '{name} (invalid self-alias)', {name: current})
+                    : t('core.editor.speaker-custom', '{name} (custom)', {name: current}));
+            }
             for (const name of names) { append(name, name); }
             select.replaceChildren(fragment);
             select.value = current;
@@ -6175,7 +6179,7 @@
             const previous = field.dataset.bookToken === token && field.dataset.speaker === speaker ? field.value : '';
             field.innerHTML = (states.length ? `<option value="" disabled>${escapeHtml(t('voices.recovery.choose-state', 'Choose base or state persona'))}</option>` : '')
                 + `<option value="__base__" data-i18n="voices.recovery.base" data-i18n-source="Base character persona">${escapeHtml(t('voices.recovery.base', 'Base character persona'))}</option>`
-                + states.map(state => `<option value="${escapeHtml(state.version_id)}">${escapeHtml(`${state.gender} · ${state.age_group.replaceAll('_', ' ')} · state ${state.state_number}`)}</option>`).join('');
+                + states.map(state => `<option value="${escapeHtml(state.version_id)}">${escapeHtml(t('voices.recovery.state-option', '{gender} · {age} · state {number}', {gender: state.gender, age: state.age_group.replaceAll('_', ' '), number: state.state_number}))}</option>`).join('');
             field.value = states.length ? (previous === '__base__' || states.some(state => state.version_id === previous) ? previous : '') : '__base__';
             field.dataset.bookToken = token;
             field.dataset.speaker = speaker;
@@ -7000,7 +7004,7 @@
 
         function getSavedAdapterOption(adapterId, models) {
             if (!adapterId || models.some(model => model.id === adapterId)) { return ''; }
-            return `<option value="${escapeHtml(adapterId)}" selected>${escapeHtml(adapterId)} (saved, not in the current list)</option>`;
+            return `<option value="${escapeHtml(adapterId)}" selected>${escapeHtml(t('voice.card.adapter-saved-missing', '{name} (saved, not in the current list)', {name: adapterId}))}</option>`;
         }
 
         function showVoiceTypeOptions(radio) {
@@ -9743,8 +9747,8 @@
         function buildSpeakerSelect(chunk) {
             const roster = ensureVoiceRosterCache();
             const current = (chunk.speaker || '').trim();
-            const label = current && !roster.editorSet.has(current) ? `${current} (custom)` : current;
-            const option = `<option value="${escapeHtml(current)}" selected>${escapeHtml(label || '-- No speaker selected --')}</option>`;
+            const label = current && !roster.editorSet.has(current) ? t('core.editor.speaker-custom', '{name} (custom)', {name: current}) : current;
+            const option = `<option value="${escapeHtml(current)}" selected>${escapeHtml(label || t('core.editor.no-speaker-selected', '-- No speaker selected --'))}</option>`;
             return `<label class="visually-hidden" for="chunk-speaker-${chunk.id}">${escapeHtml(t('core.editor.speaker-line', 'Speaker for line {line}', {line: chunk.id + 1}))}</label><select id="chunk-speaker-${chunk.id}" class="form-select form-select-sm" data-voice-roster="speaker" data-roster-book="${escapeHtml(roster.book)}" onchange="updateChunk(${chunk.id}, 'speaker', this.value)">${option}</select>${buildHtmlChoice(chunk)}`;
         }
 
@@ -10318,6 +10322,8 @@
                 chunkSnapshotRevision = null;
                 throw new Error(t('core.editor.snapshot-incomplete', 'Editor snapshot is incomplete.'));
             }
+            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
+            const hadGeneratingChunk = sameBook && cachedChunks.some(c => c.status === 'generating');
             const completed = chunks.filter(c => c.status === 'done').length;
             window.renderPendingCount?.(chunks);
             const total = chunks.length;
@@ -10334,7 +10340,6 @@
                 return chunks;
             }
 
-            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
             const playing = sameBook && !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
             const mounted = Array.from(tbody.children);
             const sameRows = !forceFullRedraw &&
@@ -10514,7 +10519,7 @@
                                 if (saved.selector === 'select' && !Array.from(field.options).some(option => option.value === saved.value)) {
                                     const option = document.createElement('option');
                                     option.value = saved.value;
-                                    option.textContent = saved.value + ' (custom)';
+                                    option.textContent = t('core.editor.speaker-custom', '{name} (custom)', {name: saved.value});
                                     field.appendChild(option);
                                 }
                                 field.value = saved.value;
@@ -10559,12 +10564,26 @@
 
             window.renderEditorQualityInbox?.();
 
-            // If any chunk is generating, poll (without full redraw)
-            if (!isRenderingAll && chunks.some(c => c.status === 'generating')) {
+            // If any chunk is generating, poll (without full redraw). Once a
+            // single-chunk render finishes, reload the saved-server clone
+            // delivery state because the request may have observed a schema change.
+            const pendingDelivery = window._pendingSingleChunkDeliveryRefresh;
+            const pendingMatchesBook = !!(pendingDelivery
+                && pendingDelivery.book === refreshBook
+                && pendingDelivery.token === snapshot.book_token);
+            const hasGeneratingChunk = chunks.some(c => c.status === 'generating');
+            if (!isRenderingAll && hasGeneratingChunk) {
                 loadChunksTimer = setTimeout(() => loadChunks(false), 2000);
+            } else if (!isRenderingAll && (hadGeneratingChunk || pendingMatchesBook)) {
+                finishRenderDeliveryRefresh();
             }
 
             return chunks;
+        }
+
+        function finishRenderDeliveryRefresh() {
+            window._pendingSingleChunkDeliveryRefresh = null;
+            window.refreshTtsExternalCloneDeliveryState?.();
         }
 
         function cacheChunkSnapshot(chunks, book, snapshot) {
@@ -11413,6 +11432,7 @@
 
         window.generateChunk = async (id) => {
             try {
+                const book = currentBookFilename;
                 const context = captureChunkMutation(id);
                 // First, save any pending edits in this row
                 await saveRowEdits(id);
@@ -11451,6 +11471,7 @@
                 }
 
                 await API.post(`/api/chunks/${id}/generate?${context.query}`, {});
+                window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
                 setTimeout(() => loadChunks(false), 1000);
@@ -11579,6 +11600,7 @@
                         if (!isRenderingAll) { return; }
                         document.querySelectorAll('tr').forEach(r => r.classList.remove('table-info'));
                         cancelRender(true);
+                        finishRenderDeliveryRefresh();
 
                         if (batchBook !== currentBookFilename || batchToken !== chunkSnapshotBookToken) {
                             showToast(t('safety.core.editor.previous-book', 'Render finished for a previous book. Open that book to check its audio.'), 'warning');
