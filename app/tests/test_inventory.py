@@ -283,6 +283,7 @@ class TestInventoryTests(unittest.TestCase):
             (root / 'tests/__init__.py').touch()
             app = Path(__file__).resolve().parents[1]
             shutil.copyfile(app / 'update_test_inventory.py', root / 'update_test_inventory.py')
+            shutil.copyfile(app / 'api_test_support.py', root / 'api_test_support.py')
             shutil.copyfile(app / 'utils.py', root / 'utils.py')
             shutil.copyfile(app.parent / 'gpu_stats.py', root.parent / 'gpu_stats.py')
             shutil.copyfile(app / 'loaded_module_code.py', root / 'loaded_module_code.py')

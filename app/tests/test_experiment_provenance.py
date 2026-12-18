@@ -280,7 +280,7 @@ class ReproducibleHarnessTests(unittest.TestCase):
         self.prepare_goal_audit()
         directory = self.repo / 'app/tests'
         directory.mkdir()
-        for name in ('utils.py', 'update_test_inventory.py'):
+        for name in ('api_test_support.py', 'utils.py', 'update_test_inventory.py'):
             shutil.copyfile(root / 'app' / name, self.repo / 'app' / name)
         for name in ('__init__.py', 'test_inventory.py', 'test_support.py'):
             shutil.copyfile(root / 'app/tests' / name, directory / name)

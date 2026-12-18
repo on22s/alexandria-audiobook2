@@ -2038,6 +2038,12 @@ def run_sandbox_selftest(check) -> None:
           and run_sh.count('"$HELPER" triage') == 1,
           "sandbox: run.sh runs collect and the triage only under sandbox.py's reader scope (score6 M1)")
     _run_sh_triage_rc_selftest(check, run_sh)
+    server_cmd = re.search(
+        r'confine "\$srv" --\s*\\\n(.*?app\.py)', serve_sh, re.S)
+    check(server_cmd is not None
+          and re.search(r'(?m)^[ \t]*(?:[^#\n]*[ \t])?OPENBLAS_NUM_THREADS=1(?:[ \t\\]|$)',
+                        server_cmd.group(1)) is not None,
+          "sandbox: serve.sh pins OPENBLAS_NUM_THREADS=1 in the server environment (#3432)")
     check(re.search(r'exec "\$APIFUZZ_PY" -I -B "\$APIFUZZ_SANDBOX" confine "\$srv" --', serve_sh) is not None
           and 'AA2_APIFUZZ_LOCAL_DIR="$srv"' in serve_sh and 'cd "$work/st"' in serve_sh,
           "sandbox: serve.sh starts the server confined to work/srv, and Schemathesis from work/st")
@@ -2485,8 +2491,10 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
               f"sandbox: the seccomp syscall numbers and F_SETLEASE match the kernel's headers ({bad or len(table)})")
     else:
         print("note: seccomp syscall numbers not checked against the kernel's headers (no x86_64 unistd_64.h)")
-    # score7 L2, #3432: full runs peaked at 28 tasks; keep room for anyio's 40-thread pool, far under the old 4096.
-    check(28 + 40 <= sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
+    # score7 L2, #3432: full runs peaked at 28 tasks before serve.sh pinned OPENBLAS_NUM_THREADS=1
+    # (not yet re-measured after the pin); keep room for anyio's 40-thread pool and asyncio's
+    # default executor (at most 32), far under the old 4096.
+    check(28 + 40 + 32 <= sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
     want_lim = f"memory {sb.MEMORY_MAX >> 20} MiB, swap 0 MiB, {sb.TASKS_MAX} tasks, cpu.idle 1"
     check(rep_.get(sb.LIMITS_KEY, [False, ""])[1] == want_lim,
           f"sandbox run: the scope applies MemoryMax, MemorySwapMax=0, TasksMax and CPUWeight=idle "

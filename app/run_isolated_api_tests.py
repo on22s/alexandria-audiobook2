@@ -10,9 +10,8 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 from api_test_auth import get_api_test_headers
+from api_test_support import parse_api_test_arguments, use_private_cpu_fixture_lock
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
-from tests.test_api import parse_api_test_arguments
-from tests.test_support import use_private_cpu_fixture_lock
 
 
 SERVER_CODE = "from run_isolated_api_tests import run_isolated_server; run_isolated_server()"

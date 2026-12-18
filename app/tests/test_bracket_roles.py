@@ -10,6 +10,9 @@ import contextlib
 import copy
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import typing
 import unittest
@@ -1059,8 +1062,37 @@ class BatchTests(unittest.TestCase):
 
     def test_each_book_runs_with_its_own_choice_ignores_real_task_lock(self):
         from task_ownership import acquire_task_lease
-        with acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
-            self.test_each_book_runs_with_its_own_choice()
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            with patch.object(core, "DATA_DIR", shared_tmp), \
+                    acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
+                self.test_each_book_runs_with_its_own_choice()
+
+    def test_two_copies_run_at_once_without_task_lock_collision(self):
+        app_dir = str(Path(__file__).resolve().parents[1])
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            env = dict(os.environ, ALEXANDRIA_DATA_DIR=shared_tmp)
+            command = [
+                sys.executable, "-m", "unittest",
+                "tests.test_bracket_roles.BatchTests.test_each_book_runs_with_its_own_choice",
+            ]
+            procs = [
+                subprocess.Popen(
+                    command, cwd=app_dir, env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for _ in range(2)
+            ]
+            try:
+                outputs = [proc.communicate(timeout=60) for proc in procs]
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None and not stream.closed:
+                            stream.close()
+            for proc, (out, err) in zip(procs, outputs, strict=True):
+                self.assertEqual(0, proc.returncode, out + err)
 
 
 class BatchOutputTests(unittest.TestCase):

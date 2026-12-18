@@ -34,9 +34,14 @@ if os.name != 'nt' and _resolved != tempfile.gettempdir():
 
 # Point the GPU lock at a private temp file for the test process so unit tests
 # never take the real queue lock or fail while a GPU job is running (#3439).
+# Keep a lock explicitly inherited from a test parent or CPU fixture context so
+# subprocess lock checks see the parent's choice without leaking temp folders.
 # Tests that check gpu_job.sh's own default pop GPU_LOCK inside a patch.dict().
-_gpu_lock_dir = tempfile.TemporaryDirectory(prefix='aa2-test-gpu-lock-')
-atexit.register(_gpu_lock_dir.cleanup)
-os.environ['GPU_LOCK'] = os.path.join(_gpu_lock_dir.name, 'gpu.lock')
-if 'experiments.gpu_guard' in sys.modules:
-    sys.modules['experiments.gpu_guard'].default_lock.cache_clear()
+_TEST_GPU_LOCK_MARKER = 'AA2_TEST_GPU_LOCK_SET'
+if not (os.environ.get('GPU_LOCK') and os.environ.get(_TEST_GPU_LOCK_MARKER) == '1'):
+    _gpu_lock_dir = tempfile.TemporaryDirectory(prefix='aa2-test-gpu-lock-')
+    atexit.register(_gpu_lock_dir.cleanup)
+    os.environ['GPU_LOCK'] = os.path.join(_gpu_lock_dir.name, 'gpu.lock')
+    os.environ[_TEST_GPU_LOCK_MARKER] = '1'
+    if 'experiments.gpu_guard' in sys.modules:
+        sys.modules['experiments.gpu_guard'].default_lock.cache_clear()

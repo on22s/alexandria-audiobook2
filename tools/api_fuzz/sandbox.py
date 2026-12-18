@@ -108,8 +108,8 @@ SRV_MAX = 2 << 30
 # did when everything shared one cgroup). "sandbox": around the whole sandbox; full runs peaked at 649 to
 # 913 MiB (page cache included; see the README), so 2 GiB is over twice the need and leaves the 14 GB this
 # machine keeps free. TasksMax: full runs peaked at 28 tasks (threads included, before serve.sh pinned
-# OPENBLAS_NUM_THREADS=1); 128 leaves room for anyio's 40-thread pool and asyncio's default executor (at
-# most 32) on top of that. "reader": around collect and the triage on this side, which read what the sandbox wrote; the
+# OPENBLAS_NUM_THREADS=1; not yet re-measured after the pin); 128 leaves room for anyio's 40-thread
+# pool and asyncio's default executor (at most 32) on top of that. "reader": around collect and the triage on this side, which read what the sandbox wrote; the
 # streaming triage peaks well under it on the worst inputs the caps allow (see the README).
 MEMORY_MAX = 2 << 30
 TASKS_MAX = 128

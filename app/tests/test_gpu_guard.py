@@ -216,22 +216,74 @@ class LockPathAgreementTest(unittest.TestCase):
         queue_lock = os.path.realpath(os.path.join(
             repo, 'ab_test_runtime', 'logs', 'alexandria_gpu.lock'))
         self.assertIn('GPU_LOCK', os.environ)
-        self.assertNotEqual(queue_lock, os.path.realpath(os.environ['GPU_LOCK']))
+        env_lock = os.path.realpath(os.environ['GPU_LOCK'])
+        self.assertNotEqual(queue_lock, env_lock)
+        self.assertTrue(
+            os.path.basename(os.path.dirname(env_lock)).startswith('aa2-test-gpu-lock-'),
+            env_lock)
         gpu_guard.default_lock.cache_clear()
         try:
             if sys.platform != 'win32':
                 self.assertNotEqual(queue_lock, os.path.realpath(gpu_guard.default_lock()))
-                self.assertEqual(os.path.realpath(os.environ['GPU_LOCK']),
-                                 os.path.realpath(gpu_guard.default_lock()))
+                self.assertEqual(env_lock, os.path.realpath(gpu_guard.default_lock()))
             handle = gpu_guard.acquire_gpu_lock()
             try:
                 self.assertNotEqual(queue_lock, os.path.realpath(handle.name))
-                self.assertEqual(os.path.realpath(os.environ['GPU_LOCK']),
-                                 os.path.realpath(handle.name))
+                self.assertEqual(env_lock, os.path.realpath(handle.name))
             finally:
                 gpu_guard.release_gpu_lock(handle)
         finally:
             gpu_guard.default_lock.cache_clear()
+
+    def test_importing_tests_after_gpu_guard_clears_cached_default_lock(self):
+        app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = textwrap.dedent("""
+            import os, sys
+            from experiments import gpu_guard
+            before = os.path.realpath(gpu_guard.default_lock())
+            import tests
+            after = os.path.realpath(gpu_guard.default_lock())
+            assert after != before, (before, after)
+            assert os.path.basename(os.path.dirname(after)).startswith('aa2-test-gpu-lock-'), after
+            assert os.path.realpath(os.environ['GPU_LOCK']) == after
+            print('CACHE_CLEARED_OK')
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+            env.pop('GPU_LOCK', None)
+            env.pop('AA2_TEST_GPU_LOCK_SET', None)
+            result = subprocess.run([sys.executable, '-c', code], cwd=app_dir,
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn('CACHE_CLEARED_OK', result.stdout)
+            leftovers = [name for name in os.listdir(tmp)
+                         if name.startswith('aa2-test-gpu-lock-')]
+            self.assertEqual([], leftovers)
+
+    def test_inherited_test_lock_is_preserved_without_extra_dir(self):
+        app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = textwrap.dedent("""
+            import os, sys
+            import tests
+            expected = os.environ['EXPECTED_PARENT_LOCK']
+            tmpdir = os.environ['TMPDIR']
+            assert os.environ['GPU_LOCK'] == expected, (os.environ['GPU_LOCK'], expected)
+            extra = [n for n in os.listdir(tmpdir) if n.startswith('aa2-test-gpu-lock-')]
+            assert extra == [], extra
+            print('INHERITED_LOCK_OK')
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            parent_lock = os.path.join(tmp, 'parent.lock')
+            env = dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp,
+                       GPU_LOCK=parent_lock, AA2_TEST_GPU_LOCK_SET='1',
+                       EXPECTED_PARENT_LOCK=parent_lock)
+            result = subprocess.run([sys.executable, '-c', code], cwd=app_dir,
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn('INHERITED_LOCK_OK', result.stdout)
+            leftovers = [name for name in os.listdir(tmp)
+                         if name.startswith('aa2-test-gpu-lock-')]
+            self.assertEqual([], leftovers)
 
     def test_windows_default_task_admission_needs_no_bash_and_still_holds_a_lock(self):
         from experiments import gpu_guard
