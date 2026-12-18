@@ -2719,7 +2719,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("He sat.", text, "", (True, False)),
                 ("He sat.\n", text, "", (True, False)),
                 ("He said, ‘Wait", text, "", (True, False)),
+                # known limit (fix9, to file): with no mark and no paragraph end in the next chunk, speech that
+                # crosses it and closes in the chunk after still reads as elided
                 ("", text, "Rain fell.", (False, False)),
+                ("", text, " \n ", (False, False)),
                 ("", text, "again.’ He nodded.", (False, True)),
                 ("", text, "again.' He nodded.", (False, True)),
                 ("", text, "again′ he said.", (False, True)),
