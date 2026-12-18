@@ -19,6 +19,7 @@ import ast
 import base64
 import collections
 import errno
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -2472,6 +2473,17 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
                 "seccomp: no file lease (F_SETLEASE)",
                 f"disk: {(sc / 'work' / 'srv').resolve()} is a tmpfs of at most SRV_MAX bytes"):
         check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
+    # The probe calls each refused syscall by the number the filter uses, so a wrong number would refuse another
+    # call and the probe would still pass (fix8 mutant F2). Check the table against the kernel's own header.
+    hdr = pathlib.Path("/usr/include/asm/unistd_64.h")
+    if os.uname().machine == "x86_64" and hdr.exists():
+        kern = {n: int(v) for n, v in re.findall(r"#define __NR_(\w+) (\d+)", hdr.read_text(encoding="utf-8"))}
+        table = dict(sb._SECCOMP_ARCH["x86_64"][1], io_uring_setup=sb._NR_IO_URING_SETUP)
+        bad = {n: v for n, v in table.items() if kern.get(n) != v}
+        check(not bad and sb._F_SETLEASE == getattr(fcntl, "F_SETLEASE", 1024),
+              f"sandbox: the seccomp syscall numbers and F_SETLEASE match the kernel's headers ({bad or len(table)})")
+    else:
+        print("note: seccomp syscall numbers not checked against the kernel's headers (no x86_64 unistd_64.h)")
     # score7 L2: full runs peak at 28 tasks; TasksMax stays near that (see sandbox.py), far under the old 4096.
     check(28 < sb.TASKS_MAX <= 128, f"sandbox: TasksMax is the measured need plus margin ({sb.TASKS_MAX})")
     want_lim = f"memory {sb.MEMORY_MAX >> 20} MiB, swap 0 MiB, {sb.TASKS_MAX} tasks, cpu.idle 1"
