@@ -689,7 +689,9 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
             source, 40000, replace(self.params, context_length=32768, hard_max_tokens=4096, max_tokens=4096),
             relocate_source_cuts=True, count_unspaced_scripts=False)]
         self.assertGreater(tp.get_largest_segment_completion(old_chunks, self.params), 4096)
-        # ...but a run saved with that layout is admitted on the estimate that planned it.
+        # ...but a run saved with that layout is planned and admitted on the
+        # estimate that planned it.
+        self.assertEqual(len(old_chunks), saved["chunk_count"])
         self.assertFalse(saved["exceeds_output_ceiling"])
         for chunk_size in (6000, 12000, 25000):
             with self.subTest(chunk_size=chunk_size):
@@ -698,6 +700,17 @@ class UnspacedScriptBudgetTests(unittest.TestCase):
                 retry = self._sizing(source, refused["suggested_chunk_size"])
                 self.assertFalse(retry["exceeds_output_ceiling"])
                 self.assertLess(refused["suggested_chunk_size"], chunk_size)
+
+    def test_suggested_size_is_checked_again_when_chunk_lengths_do_not_scale(self):
+        # Chinese paragraphs of growing length among English ones: a size
+        # scaled from the refused layout's longest chunk can still be refused.
+        english = " ".join(["He waited by the door and did not answer her for a long time."] * 40)
+        source = "\n\n".join([self.zh * count for count in (1, 2, 3, 4, 6, 8)] + [english] * 20)
+        for chunk_size in (9000, 20000):
+            with self.subTest(chunk_size=chunk_size):
+                refused = self._sizing(source, chunk_size)
+                self.assertTrue(refused["exceeds_output_ceiling"])
+                self.assertFalse(self._sizing(source, refused["suggested_chunk_size"])["exceeds_output_ceiling"])
 
     def test_english_sizing_is_the_same_under_either_estimate(self):
         source = "\n\n".join(['"The rain is heavy today," she said, and set the cup on the table. '
