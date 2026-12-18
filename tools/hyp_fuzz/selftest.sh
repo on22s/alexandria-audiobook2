@@ -8,7 +8,8 @@
 #  2. the fuzz run finds the planted bug and the report shows the shrunk example
 #     ([1000]) and that it also fails under app/env;
 #  3. neither the passing property nor a plain (non-Hypothesis) test is reported;
-#  4. `run.sh replay` reproduces the stored failure without fuzzing again;
+#  4. the database is packed, and `run.sh replay` reproduces the stored failure
+#     from it without fuzzing again;
 #  5. a fuzz run stopped with SIGTERM leaves no fuzz process and no scratch tree.
 # Exit 0 only if every check passes. Uses the real fuzz venv (built on first use).
 set -uo pipefail
@@ -116,7 +117,7 @@ rc=$?
 cat "$ST/replay.out"
 count=$(find "$OUT" -name report.md | wc -l)
 second=$(find "$OUT" -name report.md | sort | tail -n 1)
-if [ "$rc" -eq 0 ] && [ "$count" -eq 2 ] && grep -q "'values': \[1000\]" "$second" \
+if [ "$rc" -eq 0 ] && [ "$count" -eq 2 ] && [ -f "$OUT/db.tar.gz" ] && [ ! -e "$OUT/db" ] && grep -q "'values': \[1000\]" "$second" \
     && grep -q '\*\*fails\*\*' "$second" && ! grep -q 'test_utf8_round_trip' "$second"; then
   pass "replay reproduced the stored failure without fuzzing"
 else

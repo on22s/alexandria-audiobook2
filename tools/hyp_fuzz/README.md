@@ -37,8 +37,9 @@ What a run does:
 
 The scratch tree is removed on exit and on SIGINT, SIGTERM and SIGHUP. Results
 stay in `/var/tmp/aa2-hypfuzz-results/<UTC time>-<commit>/`: `meta.json`,
-`fuzz.log`, `db/` (the example database) and one `replay-<UTC time>/` folder per
-replay (`report.md`, `replay.log`, `examples/`, `appenv/`).
+`fuzz.log`, `db.tar.gz` (the example database, packed: unpacked, a 30-minute
+run's database is about 200,000 files and 800 MB on btrfs) and one
+`replay-<UTC time>/` folder per replay (`report.md`, `replay.log`, `examples/`, `appenv/`).
 
 Limits: at most 3 fuzz processes (`AA2_HYPFUZZ_MAX_PROCS`), and the run stops
 early when available memory drops below 14 GB (`AA2_HYPFUZZ_MIN_AVAIL_GB`). GPU

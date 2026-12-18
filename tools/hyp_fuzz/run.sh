@@ -200,11 +200,13 @@ do_replay() {
   mkdir -p "$replay_dir/examples" "$replay_dir/appenv"
   mapfile -t modules < <(meta_get "$run_dir" modules)
   [ "${#modules[@]}" -gt 0 ] || die "no modules recorded in $run_dir/meta.json"
-  rm -rf -- "$WORK/db-replay"
-  if [ -d "$run_dir/db" ]; then
+  rm -rf -- "$WORK/db-replay" "$WORK/db"
+  if [ -f "$run_dir/db.tar.gz" ]; then
+    tar -xzf "$run_dir/db.tar.gz" -C "$WORK" && mv -- "$WORK/db" "$WORK/db-replay"
+  elif [ -d "$run_dir/db" ]; then
     cp -a -- "$run_dir/db" "$WORK/db-replay"
   else
-    mkdir -p "$WORK/db-replay"
+    die "no example database in $run_dir"
   fi
   start=$(date '+%Y-%m-%d %H:%M:%S %Z')
   log "replaying the saved database (no new examples) -> $replay_dir"
@@ -317,6 +319,11 @@ cmd_fuzz() {
   write_json "$run_dir/meta.json" "fuzz_end=$(date '+%Y-%m-%d %H:%M:%S %Z')" \
     "fuzz_stop=$stop_reason" \
     "fuzz_collected=$(grep -m1 -oE 'to fuzz [0-9]+ tests?( \(skipped [0-9]+ tests?\))?' "$run_dir/fuzz.log" || echo 'not reported; see fuzz.log')"
+
+  # A 30-minute database is ~200,000 small files: ~100 MB of data but ~800 MB on
+  # btrfs (measured). Keep it packed; replay unpacks a copy into the scratch dir.
+  tar -czf "$run_dir/db.tar.gz" -C "$run_dir" db
+  rm -rf -- "$run_dir/db"
 
   do_replay "$run_dir"
   log "report: $REPORT"
