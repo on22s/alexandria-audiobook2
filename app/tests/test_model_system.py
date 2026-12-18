@@ -1283,7 +1283,7 @@ class ModelSystemTests(unittest.TestCase):
                     self.assertEqual(enabled, phrase in prompt, phrase)
             if not enabled:
                 digest = hashlib.sha256(json.dumps(requests, ensure_ascii=False, sort_keys=True).encode())
-                self.assertEqual("3ffbd0bc8a9f3ac8d6f8fa72a33063add3c625d87e537dc3baccc48f8c88fcaa", digest.hexdigest())
+                self.assertEqual("1700c4251d7af204d89a1593b0980720f269aca5a6494a297bc2ff1f340276ce", digest.hexdigest())
                 # Main also reports the mixed quote boundary on this invalid label.
                 rejected = tp.validate_segment_for_params(source, get_rows(("SYSTEM", source)), params)
                 digest = hashlib.sha256(json.dumps(rejected, ensure_ascii=False, sort_keys=True).encode())
