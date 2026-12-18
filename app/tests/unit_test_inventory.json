@@ -10683,6 +10683,7 @@
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_speech_lead_with_document_word_or_earlier_clause_requires_spoken"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_stray_lone_quote_on_middle_paragraph_stays_unverified"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_article_quote_with_positive_speech_evidence_accepts_spoken"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_legacy_auto_quote_roles_leaves_ambiguous_possessive_speech_unforced"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_lexical_label_before_paragraph_break_frees_clause_speech_and_keeps_split_labels_narrated"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_lexical_segmentation_mode_keeps_main_verdicts"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_mimicry_verb_with_personal_subject_requires_spoken_and_keeps_written_subjects_narrated"

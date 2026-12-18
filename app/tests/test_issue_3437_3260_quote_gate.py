@@ -29,6 +29,11 @@ class QuoteGate3437Tests(unittest.TestCase):
                  _seg("which had been spoken before.")],
             ),
             (
+                'And the "Oh! What a surprise this is!" being all she could say, she left.',
+                [_seg("And the"), _seg("Oh! What a surprise this is!", "SPOKEN"),
+                 _seg("being all she could say, she left.")],
+            ),
+            (
                 'Observing that "it was a house she could admire," she added, "Now let us go."',
                 [_seg("Observing that"), _seg("it was a house she could admire,", "SPOKEN"),
                  _seg("she added,"), _seg("Now let us go.", "SPOKEN")],
@@ -67,25 +72,31 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("He hated the", "What? Again?", "label which they printed."),
             ("He hunted the", "Hawk,", 'also called "Ned", for years.'),
             ("The tale of the", "Red Fox,", 'also called "Colin Roy", was well known.'),
+            ("We saw the", "Oh! Calcutta!", "that ran for years."),
+            ("He hummed the", "Yes, Sir", "that played on the radio."),
+            ("They sang the", "Yes! We Have No Bananas", "which was popular then."),
+            ("She read the", "Goodbye, Mr. Chips", "that lay on her desk."),
         )
         for lead, quoted, tail in controls:
-            text = f'{lead} "{quoted}" {tail}'
-            with self.subTest(text=text):
-                qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
-                self.assertTrue(
-                    pq.validate_segment_quality(text, [_seg(text)], qa, auto_quote_roles=True)["passed"]
-                )
-                self.assertFalse(
-                    pq.validate_segment_quality(
-                        text, [_seg(lead), _seg(quoted, "SPOKEN"), _seg(tail)], qa, auto_quote_roles=True
-                    )["passed"]
-                )
+            for opener, closer in (('"', '"'), ("“", "”")):
+                text = f"{lead} {opener}{quoted}{closer} {tail}"
+                with self.subTest(text=text):
+                    qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                    self.assertTrue(
+                        pq.validate_segment_quality(text, [_seg(text)], qa, auto_quote_roles=True)["passed"]
+                    )
+                    self.assertFalse(
+                        pq.validate_segment_quality(
+                            text, [_seg(lead), _seg(quoted, "SPOKEN"), _seg(tail)], qa, auto_quote_roles=True
+                        )["passed"]
+                    )
 
     def test_possessive_before_multi_clause_speech_accepts_both_and_keeps_scare_quotes_narrated(self):
         spoken_cases = (
             ("He thought her", "much brighter today. Have you been resting well?", "She smiled."),
             ("In vain was her", "Please, sir, stop; please, Mr. Vale,", "repeated twice over."),
             ("They listened to his", "Turn the valve! Let the steam out!", "and ran."),
+            ("They heard her", "Wait… do not go yet!", "from the hall."),
         )
         for lead, speech, tail in spoken_cases:
             text = f'{lead} "{speech}" {tail}'
@@ -120,6 +131,8 @@ class QuoteGate3437Tests(unittest.TestCase):
             ('Ian enrolled thanks to his "rarity" in the guild.', "rarity"),
             ('He allowed him to write to her "as a friend," and send notes.', "as a friend,"),
             ('She could use "light" magic easily.', "light"),
+            ('She lost her "Oh! Calcutta!" tickets on the train.', "Oh! Calcutta!"),
+            ('He played their "Yes! We Have No Bananas" record all night.', "Yes! We Have No Bananas"),
         )
         for text, term in lexical_cases:
             with self.subTest(lexical=text):
@@ -170,7 +183,8 @@ class QuoteGate3437Tests(unittest.TestCase):
         for subject, verb, label, speech in (
             ("She", "repeated", "word", "Selfish?"),
             ("He", "echoed", "word", "Never!"),
-            ("Marianne", "mimicked", "term", "Unworthy?"),
+            ("I", "softly repeated", "word", "Selfish?"),
+            ("You", "mimicked", "term", "Unworthy?"),
         ):
             lead = f"{subject} {verb} the {label}"
             tail = "in a sharp tone."
@@ -185,6 +199,25 @@ class QuoteGate3437Tests(unittest.TestCase):
                 self.assertFalse(
                     pq.validate_segment_quality(text, [_seg(text)], qa, auto_quote_roles=True)["passed"]
                 )
+
+        # L2: capitalized non-pronoun mimicry subjects with !/? accept either role (never newly refuse NARRATOR).
+        for lead, quoted, tail in (
+            ("Marianne mimicked the term", "Unworthy?", "in a sharp tone."),
+            ("Banners echoed the word", "Victory!", "in red letters."),
+            ("Reuters echoed the term", "recession!", "in every report."),
+        ):
+            for opener, closer in (('"', '"'), ("“", "”")):
+                text = f"{lead} {opener}{quoted}{closer} {tail}"
+                with self.subTest(ambiguous_mimic=text):
+                    qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                    self.assertTrue(
+                        pq.validate_segment_quality(text, [_seg(text)], qa, auto_quote_roles=True)["passed"]
+                    )
+                    self.assertTrue(
+                        pq.validate_segment_quality(
+                            text, [_seg(lead), _seg(quoted, "SPOKEN"), _seg(tail)], qa, auto_quote_roles=True
+                        )["passed"]
+                    )
 
         # L1/L2: written/inanimate subjects (with or without determiners) stay NARRATOR.
         for lead, quoted, tail in (
@@ -235,15 +268,27 @@ class QuoteGate3437Tests(unittest.TestCase):
                 self.assertEqual("quote_presegmented", mode)
                 self.assertTrue(all(r["type"] == "NARRATOR" for r in regions))
 
+    def test_legacy_auto_quote_roles_leaves_ambiguous_possessive_speech_unforced(self):
+        text = 'In vain was her "Please, sir, stop; please, Mr. Vale," repeated twice over.'
+        qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES)
+        self.assertNotIn("NARRATOR", [role for _, _, role in qa.get("auto_quote_spans") or ()])
+
 
 class QuoteGate3260Tests(unittest.TestCase):
     def test_reopened_multi_paragraph_letter_with_any_cue_accepts_both_roles_and_asks_model(self):
         leads = (
             "He opened the letter and read:",
-            "The letter ran thus:",
-            "It was as follows:",
+            "He read as follows:",
+            "She read, as follows:",
             "She wrote:",
+            "He sat down and wrote as follows:",
+            "I sat down and wrote Mr. Hale as follows:",
+            "The letter ran thus:",
+            "The old letter ran thus:",
+            "Her letter was as follows:",
+            "The notice stated:",
             "The note from his brother:",
+            "This inventory I afterwards translated, and is, word for word, as follows:",
         )
         for lead in leads:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -360,6 +405,14 @@ class QuoteGate3260Tests(unittest.TestCase):
 
     def test_speech_lead_with_document_word_or_earlier_clause_requires_spoken(self):
         speech_leads = (
+            "He rose and addressed the meeting as follows:",
+            "She answered him as follows:",
+            "His words to the crew were as follows:",
+            "The captain's speech ran thus:",
+            "He spoke, and the gist of his reply ran thus:",
+            "Then, on a note of warning:",
+            "Please note:",
+            "Then he spoke, the letter in his hand:",
             "He handed back the card and said:",
             "Holding up the letter, he said to them all:",
             "He took the note from her hand and shouted:",
@@ -388,7 +441,7 @@ class QuoteGate3260Tests(unittest.TestCase):
 
     def test_single_paragraph_letter_cue_and_nested_quote_letter_keep_main_verdicts(self):
         # Single-paragraph quote after a letter cue keeps main's SPOKEN verdict (kills R03).
-        for lead in ("The letter ran thus:", "The note:", "He wrote:", "It was as follows:"):
+        for lead in ("The letter ran thus:", "The note:", "He wrote:", "He read as follows:"):
             text = f'{lead}\n\n"Part 1 of the note."'
             with self.subTest(single_para=lead):
                 qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
@@ -418,6 +471,27 @@ class QuoteGate3260Tests(unittest.TestCase):
         )
         self.assertFalse(
             pq.validate_segment_quality(nested_text, [_seg(nested_text)], qa_nested, auto_quote_roles=True)["passed"]
+        )
+
+        # Multi-paragraph letter containing inch marks keeps either-role (N3: preserves digit-before-quote check).
+        inch_lead = "The letter ran thus:"
+        inch_paras = ['The board measured 6" by 8" on the table.', "Yours, T."]
+        inch_text = f"{inch_lead}\n\n“{inch_paras[0]}\n\n“{inch_paras[1]}”"
+        qa_inch = pq.analyze_outer_quote_regions(inch_text, auto_quote_roles=True)
+        self.assertEqual(
+            (None, None, "auto_quote_role_undecided"),
+            tp.quote_regions_decision("auto", inch_text, qa_inch, with_reason=True),
+        )
+        self.assertTrue(
+            pq.validate_segment_quality(
+                inch_text,
+                [_seg(inch_lead), _seg(inch_paras[0], "SPOKEN"), _seg(inch_paras[1], "SPOKEN")],
+                qa_inch,
+                auto_quote_roles=True,
+            )["passed"]
+        )
+        self.assertTrue(
+            pq.validate_segment_quality(inch_text, [_seg(inch_text)], qa_inch, auto_quote_roles=True)["passed"]
         )
 
     def test_is_false_strict_continuation_pairing_boundaries(self):
