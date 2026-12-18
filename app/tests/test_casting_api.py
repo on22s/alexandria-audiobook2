@@ -71,6 +71,38 @@ class CastingApiTests(unittest.TestCase):
                 self.assertNotIn('private path', response.text)
                 self.assertEqual(before, self.library.read_bytes())
 
+    def test_catalog_member_unreadable_marks_logs_cause_without_leaking_path(self):
+        import errno
+        import casting_catalog
+        from fastapi.testclient import TestClient
+        self.client.post('/api/voice_library/casts', json={'name': 'Collection'}).raise_for_status()
+        self.marks.write_text('{}', encoding='utf-8')
+        before = self.library.read_bytes()
+        real_open = open
+
+        def deny_marks(path, *args, **kwargs):
+            if Path(path) == self.marks:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(self.marks))
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(casting_catalog, 'open', deny_marks, create=True), \
+                self.assertLogs('AlexandriaUI', level='WARNING') as captured, \
+                TestClient(self.client.app, raise_server_exceptions=False) as client:
+            response = client.post('/api/voice_library/catalog_member', json={
+                'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': 'ADAM'})
+        self.assertEqual(500, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual('error.voice.casting_marks_corrupt', body['message_key'])
+        self.assertEqual(
+            'Casting marks are unreadable or corrupt. Check the server log and repair the marks file.',
+            body['detail'])
+        self.assertNotIn(str(self.marks.parent), response.text)
+        self.assertNotIn(str(self.marks), response.text)
+        self.assertEqual(before, self.library.read_bytes())
+        joined = '\n'.join(captured.output)
+        self.assertIn('casting marks are unreadable', joined)
+        self.assertIn('Permission denied', joined)
+
     def test_collection_saves_clone_and_applies_through_existing_book_fence(self):
         created = self.client.post('/api/voice_library/casts', json={'name': 'Collection'})
         self.assertEqual(200, created.status_code, created.text)

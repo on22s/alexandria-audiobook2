@@ -5306,27 +5306,43 @@ def _is_retained_evidence_name(name):
     return name.casefold().startswith((QUARANTINE_PREFIX, MIGRATION_PREFIX))
 
 
+def get_book_journal_diagnostic(root):
+    """-> (status, error) for root's pending journal without attempting recovery.
+
+    status is 'absent' | 'valid' | 'legacy' | 'invalid'. When status is 'invalid',
+    error holds the read-only validation exception so callers can log the real
+    reason instead of discarding it."""
+    root = Path(root)
+    journal = root / JOURNAL
+    try:
+        if not _has_book_transaction(root):
+            return 'absent', None
+        if not _is_book_workspace_present(journal):
+            _get_completed_dispatch_proof(root)
+            return 'valid', None
+        data, _version = _read_book_journal(journal)
+        _validate_recovery_journal_shape(Path(root), journal, data)
+    except BookJournalMigrationRequired as error:
+        return 'legacy', error
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return 'invalid', error
+    return 'valid', None
+
+
 def get_book_journal_status(root):
     """-> 'absent' | 'valid' | 'legacy' | 'invalid' for root's pending journal.
 
     Recovery's own shape check decides (#1660): 'legacy' is a well-formed v1
     journal, which only migrate-legacy may act on; 'invalid' is one that
     finish, quarantine and migrate-legacy would all refuse."""
-    root = Path(root)
-    journal = root / JOURNAL
-    try:
-        if not _has_book_transaction(root):
-            return 'absent'
-        if not _is_book_workspace_present(journal):
-            _get_completed_dispatch_proof(root)
-            return 'valid'
-        data, _version = _read_book_journal(journal)
-        _validate_recovery_journal_shape(Path(root), journal, data)
-    except BookJournalMigrationRequired:
-        return 'legacy'
-    except (OSError, ValueError, TypeError, KeyError):
-        return 'invalid'
-    return 'valid'
+    return get_book_journal_diagnostic(root)[0]
+
+
+def raise_if_book_journal_invalid(root):
+    """Raise BookTransactionError carrying the read-only validation cause."""
+    status, error = get_book_journal_diagnostic(root)
+    if status == 'invalid':
+        raise BookTransactionError(str(error) or BookTransactionError.DETAIL) from error
 
 
 def get_admitted_book_root(data_dir):
