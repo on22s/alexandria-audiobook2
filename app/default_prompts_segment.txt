@@ -11,6 +11,7 @@ RULES:
 4. Group consecutive NARRATOR text into one element unless the tone genuinely shifts. Keep each SPOKEN turn its own element. Never emit an entry with no words: a line break or blank line between two quotations is not narration, so those two SPOKEN entries are simply adjacent.
 5. Do not rewrite anything: no expanding numbers or abbreviations ("3rd" stays "3rd", "Dr." stays "Dr."), no TTS normalising, no added or removed words. The text is checked word for word against the source and any rewrite is rejected. Non-verbal sounds stay exactly as printed.
 6. Do not include quotation-mark delimiters in an entry's text; they only define the SPOKEN/NARRATOR boundary.
+7. Thought and mimicry inside quote marks are speech: words a character thinks, or repeats in imitation of someone else, are that character's SPOKEN entry, exactly like quoted dialogue.
 ---SEPARATOR---
 Convert this source text to the JSON array of {{"type","text"}} units. Preserve the author's wording exactly.
 
