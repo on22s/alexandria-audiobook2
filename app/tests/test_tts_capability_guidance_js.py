@@ -863,3 +863,26 @@ for(const key of ['endpoint','adapter','parameters']){
                 refused_namespace['get_tts_external_capabilities'](request_value)
             self.assertEqual(400, refused_context.exception.status_code)
             self.assertEqual([], RecordingClient.instances)
+
+    def test_refresh_helper_fetches_delivery_state_only_in_external_mode(self):
+        """#3392: refreshTtsExternalCloneDeliveryState gates fetches on saved external mode."""
+        script_body = r"""
+let deliveryMode='unsupported';
+const gets=[];
+context.API={get:async path=>{gets.push(path);return {mode:deliveryMode};}};
+context.setTtsSavedMode('local');
+gets.length=0;
+await context.refreshTtsExternalCloneDeliveryState();
+assert.deepEqual(gets,[]);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'local');
+context.setTtsSavedMode('external');
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.deepEqual(gets,['/api/tts/external-clone-delivery']);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'unsupported');
+gets.length=0;
+deliveryMode='supported';
+await context.refreshTtsExternalCloneDeliveryState();
+assert.deepEqual(gets,['/api/tts/external-clone-delivery']);
+assert.equal(context.getTtsExternalCloneDeliveryMode(),'supported');
+"""
+        self.run_external_capabilities_case(script_body)
