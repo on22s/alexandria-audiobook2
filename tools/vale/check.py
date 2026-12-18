@@ -16,8 +16,8 @@ not run (Vale missing or the wrong version, a git error, bad arguments).
 An alert counts as changed when any line of its paragraph changed, so a
 phrase that wraps onto a changed line is reported (on the line it starts).
 
-Translated docs (a language suffix such as README_CN.md, when README.md sits
-beside it), archived history (docs/history, docs/audits), generated files
+Translated docs (a CN, ES or JA suffix such as README_CN.md, when README.md
+sits beside it), archived history (docs/history, docs/audits), generated files
 (merge=ours in .gitattributes), vendored files and this tool's canaries are
 never checked. Vale skips code spans and fenced code by itself. In --text mode
 block quotes (">" lines) are not checked either: in a PR or issue body they
@@ -28,17 +28,22 @@ quotes are its author's notes.
 
 Footnote definitions are checked like any paragraph, also inside a block quote
 or a list item (get_footnotes_as_paragraphs).
-Ranges are not dashes: digits on both sides ("30–60 s", "1–~595"), or an
-unspaced en dash between letters or digits ("A–J", "P42a–f"). An em dash in a
-quoted title inside link text is still flagged: quote the title with a plain
-hyphen instead.
+Ranges are not dashes: digits on both sides of an em, en or figure dash
+("30–60 s", "1–~595", "555‒1234"), an unspaced en dash between letters or
+digits ("A–J", "P42a–f"), or an unspaced "--" between digits ("35--37%",
+"1--~595"). The horizontal bar, two-em, three-em and small em dash have no
+range exception. An em dash in a quoted title inside link text is still
+flagged: quote the title with a plain hyphen instead.
 
 A spaced hyphen (" - ") and a "--" after a word are dashes by default. The
 only exceptions: a list marker at the start of a line, a command flag ("-v",
-"--flag"), a negative number ("-1"), a hyphen that opens a table cell, and
-arithmetic, where both sides are numbers, single letters or an operator on
-the left ("5 - 3", "n - 1", "x - y", "a = - b"). The words "a", "A" and "I"
-followed by another word are not operands ("Option B - a cheaper path").
+"--flag"), a negative number ("-1"), a hyphen that opens a table cell, and a
+whole arithmetic expression. There, the left side is a number, a single
+letter or an operator, the right side is a number or a single letter, and
+only the line end, an operator or closing punctuation follows it ("5 - 3.",
+"n - 1)", "x - y = z", "a = - b"). A word after the right operand makes it a
+dash ("Option B - I'm", "Plan B - 2 days", "x - y is small"); write maths in
+a code span or say "minus". Known limit: "Plan B - 2." reads as maths.
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
@@ -72,10 +77,10 @@ CONFIG = HERE / "vale.ini"
 ARCHIVED_PREFIXES = ("docs/history/", "docs/audits/")
 # Vendored text, and the canaries that break every rule on purpose.
 VENDORED_PREFIXES = ("app/static/vendor/", "tools/vale/canary/")
-# A language suffix on the file stem: README_CN.md, Home-JA.md, guide.zh-TW.md.
-TRANSLATED_SUFFIX = re.compile(
-    r"[-_.](?:cn|zh(?:[-_](?:cn|tw|hk|hans|hant))?|ja|jp|ko|es|fr|de|it|ru|pt(?:[-_]br)?)\.md$",
-    re.IGNORECASE)
+# A language suffix on the file stem, for the locales this repo translates
+# into (README_CN.md, README_ES.md, Home-JA.md). Other suffixes are English
+# names (ship-it.md, opt-in-de.md) and are checked.
+TRANSLATED_SUFFIX = re.compile(r"[-_.](?:cn|es|ja)\.md$", re.IGNORECASE)
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 UNSLOP_NUMBER = re.compile(r"unslop (\d+)\b")
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -88,9 +93,10 @@ class CheckError(Exception):
 def is_checked_path(path, exists, derived=frozenset()):
     """Return True when a repo-relative path is an English Markdown doc to check.
 
-    A language suffix marks a translation only when exists() finds the same
-    doc without it beside it (README_CN.md and README.md); otherwise the
-    suffix is part of an English name (ship-it.md) and the doc is checked.
+    A suffix for one of the repo's locales (TRANSLATED_SUFFIX: CN, ES, JA)
+    marks a translation only when exists() finds the same doc without it
+    beside it (README_CN.md and README.md). Otherwise the suffix is part of an
+    English name (ship-it.md, notes-es.md alone) and the doc is checked.
     """
     path = path.replace("\\", "/")
     if not path.lower().endswith(".md"):
@@ -357,6 +363,7 @@ OTHER_LINE_BREAKS = re.compile("[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 # markers and a list marker, in any mix ("> [^1]:", "- [^2]:", "  [^3]:").
 FOOTNOTE_MARKER = re.compile(r"^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(\[\^[^\]\s]+\]:)")
 FOOTNOTE_INDENT = re.compile(r"^(?: {4}|\t)")
+QUOTE_MARKERS = re.compile(r"^(?:[ \t]*>)*")
 
 
 def get_footnotes_as_paragraphs(lines):
@@ -366,25 +373,40 @@ def get_footnotes_as_paragraphs(lines):
     ">" markers, a list marker) is stripped before the "[^N]:" marker is
     matched, with or without a space after the colon. The marker becomes "F"
     letters and one space, the same width, so the first paragraph keeps its
-    columns and its first word starts a word. The footnote's later paragraphs
-    (indented after a blank line) lose one indent, which shifts[index] gives
-    back to Vale's column. The scanner reads the original lines.
+    columns and its first word starts a word. The footnote's later lines keep
+    the marker line's container: its ">" markers, and the width of its indent
+    and list marker. Inside it, a later paragraph (indented after a blank
+    line, and a ">" line alone is blank in a quote) loses one indent, which
+    shifts[index] gives back to Vale's column. The scanner reads the original
+    lines.
     """
     result, shifts = [], []
     in_footnote = previous_blank = False
+    quotes, pad = "", 0
     for line in lines:
         marker = FOOTNOTE_MARKER.match(line)
         shift = 0
         if marker:
             line = marker.group(1) + "F" * (len(marker.group(2)) - 1) + " " + line[marker.end():]
             in_footnote = True
-        elif in_footnote and line.strip():
-            indent = FOOTNOTE_INDENT.match(line)
-            if indent:
-                line, shift = line[indent.end():], indent.end()
-            elif previous_blank:
-                in_footnote = False
-        previous_blank = not line.strip()
+            quotes = QUOTE_MARKERS.match(marker.group(1)).group(0)
+            pad = len(marker.group(1)) - len(quotes)
+            body = line[len(quotes):]
+        elif in_footnote:
+            prefix = quotes if line.startswith(quotes) else ""
+            body = line[len(prefix):]
+            if body.strip():
+                # Keep the container's own indent when one more indent follows it.
+                lead = pad if not body[:pad].strip() and FOOTNOTE_INDENT.match(body[pad:]) else 0
+                indent = FOOTNOTE_INDENT.match(body[lead:])
+                if indent:
+                    body = body[:lead] + body[lead + indent.end():]
+                    line, shift = prefix + body, indent.end()
+                elif previous_blank:
+                    in_footnote = False
+        else:
+            body = line
+        previous_blank = not body.strip()
         result.append(line)
         shifts.append(shift)
     return result, shifts
@@ -415,12 +437,21 @@ TABLE_RULE = re.compile(r"^\s*(?:>\s?)*\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\
 THEMATIC_BREAK = re.compile(r"^\s*(?:>\s?)*\s*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 # GitHub alert blocks: the author's own text, though written as a block quote.
 ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
-# The arithmetic exception for a spaced hyphen, the same as Dashes.yml: the
-# left side ends in an operator, a number or a single letter; the right side
-# starts with a number or a single letter, but not with the words "a", "A" or
-# "I" followed by another word ("Option B - a cheaper path", "A - I think").
+# A line of block-quote markers alone (">", "> >", "> "): a blank line inside the quote.
+QUOTE_BREAK = re.compile(r"^\s*>(?:\s*>)*\s*$")
+# The arithmetic exception for a spaced hyphen, the same as Dashes.yml. It
+# needs a whole expression: the left side ends in an operator, a number or a
+# single letter; the right operand is a number or a single letter; and after
+# it come only the end of the paragraph, an operator, a table cell edge, or
+# punctuation (".,;:)]}") with no letter or digit right after it. So "5 - 3.",
+# "n - 1)" and "x - y = z" pass, while "Option B - I'm", "Plan B - 2 days",
+# "in 2024 - i.e." and "x - y is small" are dashes.
 LEFT_OPERAND = re.compile(r"(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*\x00])[^\W\d_])$")
-RIGHT_OPERAND = re.compile(r"\d|(?![aAI](?!\w)\s*[^\W\d_])[^\W\d_](?!\w)")
+RIGHT_OPERAND = re.compile(r"(?:\d+(?:[.,]\d+)*%?|[^\W\d_])\s*(?:$|[-+/=<>^|]|[.,;:)\]}](?!\w))")
+# Em dashes by name or use: horizontal bar, two-em, three-em and small em dash.
+# They have no range exception. The figure dash takes the em dash's digit rule.
+EM_DASH_FAMILY = "―⸺⸻﹘"
+DASH_CHARS = "—–‒" + EM_DASH_FAMILY
 ARROW_CHARS = "→←⇒⇐⟶⟵⟷↔⇔➜➔"
 SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
 JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
@@ -433,7 +464,9 @@ def get_prose_mask(lines, skip_quotes=False):
     comments, front matter, indented code blocks and link reference
     definitions, table delimiter rows and thematic breaks are not prose. With
     skip_quotes, block quotes and their lazy continuation lines are not prose
-    either, except a GitHub alert block ("> [!NOTE]").
+    either, except a GitHub alert block ("> [!NOTE]"). A line of ">" markers
+    alone is a blank line inside the quote: it ends a paragraph (so get_runs
+    splits there) and allows no lazy continuation after it.
     """
     prose = [False] * len(lines)
     index = 0
@@ -443,7 +476,7 @@ def get_prose_mask(lines, skip_quotes=False):
                 index = end + 1
                 break
     fence = None
-    in_comment = in_quote = in_list = in_alert = False
+    in_comment = in_quote = in_list = in_alert = quote_open = False
     previous_blank = True
     while index < len(lines):
         line = lines[index]
@@ -460,6 +493,11 @@ def get_prose_mask(lines, skip_quotes=False):
             continue
         if not stripped:
             previous_blank, in_quote = True, False
+            continue
+        if QUOTE_BREAK.match(line):
+            if not in_quote:
+                in_alert = False
+            in_quote, quote_open, previous_blank = True, False, True
             continue
         match = FENCE_LINE.match(line)
         if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
@@ -479,10 +517,10 @@ def get_prose_mask(lines, skip_quotes=False):
             continue
         previous_blank = False
         quoted = line.lstrip().startswith(">")
-        if quoted or (in_quote and not LIST_ITEM.match(line) and not stripped.startswith("#")):
+        if quoted or (in_quote and quote_open and not LIST_ITEM.match(line) and not stripped.startswith("#")):
             if not in_quote:
                 in_alert = ALERT_MARKER.match(line) is not None
-            in_quote = True
+            in_quote = quote_open = True
             if skip_quotes and not in_alert:
                 continue
         else:
@@ -592,9 +630,11 @@ def _is_spaced_dash(text, position, next_chars):
 
     Every spaced hyphen is a dash except: a list marker (nothing before it on
     the line), a hyphen that opens a table cell ("| - |"; Vale reads each cell
-    alone and never sees it), and arithmetic (LEFT_OPERAND on the left and
-    RIGHT_OPERAND on the right: "5 - 3", "n - 1", "x - y", "a = - b").
-    The next line of the paragraph counts as what follows, as Vale reads it.
+    alone and never sees it), and a whole arithmetic expression
+    (LEFT_OPERAND on the left, RIGHT_OPERAND and what may follow it on the
+    right: "5 - 3.", "n - 1)", "x - y = z", "a = - b").
+    The expression ends at the end of its line. A hyphen that ends its line
+    takes what follows from the next line of the paragraph.
     """
     if position == 0 or not text[position - 1].isspace():
         return False
@@ -604,7 +644,9 @@ def _is_spaced_dash(text, position, next_chars):
     before = text[:position].rstrip()
     if not before:
         return False
-    rest = (after + " " + "".join(char for char, _ in next_chars)).lstrip()
+    # The expression ends at the line end, as Vale reads it; a hyphen that
+    # ends its line takes its right operand from the next line.
+    rest = after.lstrip() or "".join(char for char, _ in next_chars).lstrip()
     if not rest:
         return False
     if before[-1] == "|":
@@ -649,13 +691,16 @@ def scan_line(chars, next_chars=(), previous_chars=()):
     found = []
     for position, char in enumerate(text):
         column = chars[position][1]
-        if char in "—–":
+        if char in DASH_CHARS:
             if char == "–" and _is_range(chars, position):
                 continue
             left = _nearest(chars, position, -1, list(reversed(previous_chars)))
             right = _nearest(chars, position, 1, next_chars)
-            if (left and not left.isdigit() and left not in "—–") or \
-                    (right and not right.isdigit() and right not in "—–"):
+            if char in EM_DASH_FAMILY:
+                if left or right:
+                    found.append((column, "Unslop.Dashes", char))
+            elif (left and not left.isdigit() and left not in DASH_CHARS) or \
+                    (right and not right.isdigit() and right not in DASH_CHARS):
                 found.append((column, "Unslop.Dashes", char))
         elif char == "-" and _is_spaced_dash(text, position, next_chars):
             found.append((column, "Unslop.Dashes", char))

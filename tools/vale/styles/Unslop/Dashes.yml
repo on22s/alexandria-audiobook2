@@ -4,18 +4,24 @@
 # a name ("A–J", "P42a–f", "Mann–Whitney"), and a dash alone in a table cell
 # is a placeholder, so none is punctuation. An unspaced "--" between two
 # digits is a numeric range too ("35--37%", "0--5/20", "1--~595"). Em dashes have no range
-# exception besides digits ("deployment—not" is flagged).
+# exception besides digits ("deployment—not" is flagged). The figure dash
+# (U+2012) follows the em dash's digit rule ("555‒1234" passes). The horizontal
+# bar, two-em, three-em and small em dash (U+2015, U+2E3A, U+2E3B, U+FE58) are
+# em dashes with no exception at all.
 # A spaced hyphen (one or more spaces or tabs on each side) is a dash by
 # default, and so is "--" after a word or between spaces. The allowlist, the
 # same as check.py's scanner: list markers (Vale never sees them), command
 # flags ("-v", "--flag" at a token start: no space after the hyphen), negative
 # numbers ("-1", likewise), a hyphen that opens a table cell ("| - |"; Vale
-# reads each cell alone, so nothing comes before it), and arithmetic: the left
-# side ends in an operator, a number or a single letter, and the right side
-# starts with a number or a single letter, but not "a", "A" or "I" followed by
-# another word ("5 - 3", "n - 1", "x - y", "a = - b"; not "Option B - a
-# cheaper path", not "I - then"). Vale masks a code span as "*" characters,
-# so a code span on either side is not an operand.
+# reads each cell alone, so nothing comes before it), and a whole arithmetic
+# expression: the left side ends in an operator, a number or a single letter;
+# the right operand is a number or a single letter; and after it come only the
+# end of the text, an operator, a cell edge, or ".,;:)]}" with no letter or
+# digit right after it ("5 - 3.", "n - 1)", "x - y = z", "a = - b"). A word,
+# an apostrophe, "i.e." or a unit after the right operand makes it a dash
+# ("Option B - I'm", "Plan B - 2 days", "in 2024 - i.e.", "x - y is small").
+# Known limit: "Plan B - 2." reads as maths. Vale masks a code span as "*"
+# characters, so a code span on either side is not an operand.
 # Each token matches the dash alone (context sits in lookarounds), because
 # Vale finds an alert's line by searching the source for the matched text and
 # markup such as "**Label** —" would otherwise move it to another line.
@@ -24,8 +30,10 @@ message: "unslop 13: dash used as punctuation; use a period or a comma."
 level: error
 nonword: true
 tokens:
-  - '(?<=[^\d\s]\s*)—'
-  - '—(?=\s*[^\d\s])'
+  - '(?<=[^\d\s]\s*)[—‒]'
+  - '[—‒](?=\s*[^\d\s])'
+  - '(?<=\S\s*)[―⸺⸻﹘]'
+  - '[―⸺⸻﹘](?=\s*\S)'
   - '(?<=(?:[^\w\s]|_)\s*|[^\W\d_]\s+)–'
   - '(?<=[^\W\d_])–(?![^\W_]|~\d)'
   - '–(?=\s*(?:[^\w\s~]|~(?!\d)|_)|\s+[^\W\d_])'
@@ -34,4 +42,4 @@ tokens:
   - '(?<![-<>!\d])(?<!(?:^|\s)[(\[{"''“‘]*)--(?=[^\->])'
   - '(?<=\d)--(?!~?\d)(?=[^\->])'
   - '(?<=[^\s|]\s+)(?<!(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)'
-  - '(?<=(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)(?!\s+(?:\d|(?![aAI](?!\w)\s*[^\W\d_])[^\W\d_](?!\w)))'
+  - '(?<=(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)(?!\s+(?:\d+(?:[.,]\d+)*%?|[^\W\d_])\s*(?:$|[-+/=<>^|]|[.,;:)\]}](?!\w)))'

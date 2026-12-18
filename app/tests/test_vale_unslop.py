@@ -99,8 +99,7 @@ class CheckedPathTests(unittest.TestCase):
 
     def test_translated_archived_vendored_and_non_markdown_are_not(self):
         for path in ("README_CN.md", "README_JA.md", "README_ES.md", "docs/wiki/Home-JA.md",
-                     "docs/guides/COLAB_CN.md", "docs/x.zh-TW.md", "docs/y-ko.md", "docs/z_PT_BR.md",
-                     "docs/history/BRIEF.md", "docs/audits/claude_md_rule_audit/FIXED.md",
+                     "docs/guides/COLAB_CN.md", "docs/x-es.md", "docs/y.ja.md", "docs/history/BRIEF.md", "docs/audits/claude_md_rule_audit/FIXED.md",
                      "app/static/vendor/marked-12.0.2/LICENSE.md", "tools/vale/canary/hits.md",
                      "app/app.py", "notes.txt"):
             self.assertFalse(tool.is_checked_path(path, _every_file), path)
@@ -112,11 +111,21 @@ class CheckedPathTests(unittest.TestCase):
     def test_a_language_suffix_is_a_translation_only_beside_its_base(self):
         present = {"README.md", "docs/wiki/Home.md", "docs/x.md"}
         for path, base in (("README_CN.md", "README.md"), ("docs/wiki/Home-JA.md", "docs/wiki/Home.md"),
-                           ("docs/x.zh-TW.md", "docs/x.md")):
+                           ("docs/x-es.md", "docs/x.md")):
             self.assertFalse(tool.is_checked_path(path, present.__contains__), path)
             self.assertTrue(tool.is_checked_path(path, (present - {base}).__contains__), path)
         for path in ("docs/how-to-fix-it.md", "docs/ship-it.md", "x/opt-in-de.md", "docs/hand_it.md"):
             self.assertTrue(tool.is_checked_path(path, present.__contains__), path)
+
+    def test_only_the_repos_locales_are_translations(self):
+        # A suffix this repo never translates into is part of an English name,
+        # even beside a doc with the shorter name.
+        present = {"docs/ship.md", "x/opt-in.md", "docs/x.md", "docs/y.md", "docs/z.md", "docs/n.md"}
+        for path in ("docs/ship-it.md", "x/opt-in-de.md", "docs/x.zh-TW.md", "docs/y-ko.md", "docs/z_PT_BR.md",
+                     "docs/n-fr.md"):
+            self.assertTrue(tool.is_checked_path(path, present.__contains__), path)
+        for path in ("docs/ship-CN.md", "docs/ship_es.md", "docs/ship.JA.md"):
+            self.assertFalse(tool.is_checked_path(path, present.__contains__), path)
 
     def test_generated_files_are_not_checked(self):
         self.assertFalse(tool.is_checked_path("RESULTS_INDEX.md", _every_file, frozenset({"RESULTS_INDEX.md"})))
@@ -314,7 +323,15 @@ SCANNER_CASES = [
     ("Pages A–J, Aug–Sep, p10–p90, Heading1–Heading9, 119–end, P42a–f and Mann–Whitney.", []),
     ("Runs take 30–60 s, pages 3 – 5, 1—2 ms and 1–~595.", []),
     ("The deployment—not the build.", [(1, "Dashes")]),
-    ("It is 5 - 3, x - 1, x - y and (a - b).", []),
+    ("It is 5 - 3, x - 1, x - y, and (a - b).", []),
+    ("It is 5 - 3, x - 1, x - y and (a - b).", [(1, "Dashes")]),
+    ("It is 5 - 3.\nIt is n - 1)\nIt is x - y = z\nIt is n - 1\nitems.", []),
+    ("It is n -\n1 items.", [(1, "Dashes")]),
+    ("The plan ― then, the plan⸺then, the plan⸻then and the plan ﹘ then.", [(1, "Dashes")] * 4),
+    ("The plan ‒ then.", [(1, "Dashes")]),
+    ("Call 555‒1234, pages 3 ‒ 5.", []),
+    ("Pages 1―2 and 1⸺2.", [(1, "Dashes")] * 2),
+    ("| seed | ― |\n|---|---|", []),
     ("## Step 1 - install", [(1, "Dashes")]),
     ("Phase 2 - the plan.", [(1, "Dashes")]),
     ("Engine: v2 - the engine.", [(1, "Dashes")]),
@@ -323,7 +340,7 @@ SCANNER_CASES = [
     ("Alpha  -  beta.", [(1, "Dashes")]),
     ("Alpha\t-\tbeta.", [(1, "Dashes")]),
     ("Take a - the best.", [(1, "Dashes")]),
-    ("Run it with -v, -1, a = - b and x + - y.", []),
+    ("Run it with -v, -1, a = - b, and x + - y.", []),
     ("| a | - |\n|---|---|", []),
     ("| seed | — |", []),
     ("A well-known, re-run word with --option and -v flags.", []),
@@ -384,10 +401,14 @@ DASH_ALLOWLIST = [
     ("command flag --flag", '--verbose is on, and so is ("--flag") or \'--quiet\'.', "The plan--then we left."),
     ("command flag after a space", "Pass --dry-run first.", "The plan -- then we left."),
     ("negative number", "It is -1, = -5 and (-3).", "The cache shrank - 40% of it."),
-    ("numbers", "It is 5 - 3, 40% - 10% and 2024 - 2025.", "Phase 2 - the plan."),
-    ("letter and number", "It is n - 1 and 5 - x.", "I - then left."),
-    ("letters", "It is x - y, x - y is small and (a - b).", "Option B - a cheaper path."),
-    ("operator on the left", "Use a = - b and x + - y.", "Plan A - I think it works."),
+    ("numbers", "It is 5 - 3, 40% - 10%, and 2024 - 2025.", "Phase 2 - the plan."),
+    ("letter and number", "It is n - 1, and 5 - x.", "I - then left."),
+    ("letters", "It is x - y, and (a - b).", "Option B - a cheaper path."),
+    ("operator on the left", "Use a = - b, and x + - y.", "Plan A - I think it works."),
+    ("operator after the right operand", "It is x - y = z and x - y - z.", "It is x - y is small."),
+    ("punctuation after the right operand", "It is 5 - 3. And n - 1) ends; x - y, too.",
+     "We shipped in 2024 - i.e. the old base."),
+    ("line end after the right operand", "It is n - 1", "Plan B - 2 days of work."),
     ("table cell", "| a | - |\n|---|---|", "| a | b - then |\n|---|---|"),
     ("table rule", "| a | b |\n| -- | - |\n| c | d |", "| a | b -- then |\n|---|---|"),
 ]
@@ -395,7 +416,18 @@ DASH_ALLOWLIST = [
 # parenthesis or bold, and a "--" after a word.
 DASH_DEFAULT_CASES = ["The file - `app.py` holds it.", 'He said - "go" now.', "The cache - (mostly) cold.",
                       "The cache - **was** cold.", "**88.9** - the rest.", "The plan-- then we left.",
-                      '"go"--then.', "The plan -\nthen we left.", "The plan --\nthen we left."]
+                      '"go"--then.', "The plan -\nthen we left.", "The plan --\nthen we left.",
+                      # Round 4's arithmetic leaks: anything but the end, an operator or
+                      # closing punctuation after the right operand makes it a dash.
+                      "Option B - I'm not sure it is cheaper.", "Plan A - I'd say it works.",
+                      "It rose 40% - e.g. on GOALS.", "Rule 9 - e.g. the GPU lock.", "Choose B - x marks it.",
+                      "Plan B - o the other one.", "It took 2 - 3 s.", "It is n - 1 items.",
+                      "Use a = - b and so on.", "It is x - y `code`."]
+
+
+# An unspaced "--" with a digit on each side is a range; with a word on one side it is a dash.
+DIGIT_DOUBLE_HYPHEN_RANGES = ["Gains of 35--37% held.", "Scores 0--5/20.", "Lines 1--~595."]
+DIGIT_DOUBLE_HYPHEN_DASHES = ["Phase 2--the plan held.", "The plan--3 days."]
 
 
 class DashAllowlistTests(unittest.TestCase):
@@ -406,6 +438,12 @@ class DashAllowlistTests(unittest.TestCase):
 
     def test_other_spaced_hyphens_and_double_hyphens_are_dashes(self):
         for text in DASH_DEFAULT_CASES:
+            self.assertEqual(_scan(text), [(1, "Dashes")], text)
+
+    def test_the_scanner_alone_reads_a_digit_double_hyphen_as_a_range(self):
+        for text in DIGIT_DOUBLE_HYPHEN_RANGES:
+            self.assertEqual(_scan(text), [], text)
+        for text in DIGIT_DOUBLE_HYPHEN_DASHES:
             self.assertEqual(_scan(text), [(1, "Dashes")], text)
 
 
@@ -454,6 +492,14 @@ class BlockQuoteMaskTests(unittest.TestCase):
                              [f"> {marker}", "> This change — breaks old configs.", "", ""], marker)
         text = "> Quoted.\n> [!NOTE]\n> Still a quote — x.\n"
         self.assertEqual(tool.mask_block_quotes(text).splitlines(), ["", "", ""])
+        # Text after the marker makes it an ordinary quote on GitHub.
+        text = "> [!NOTE] see the log\n> 02:40:11 - INFO - x\n"
+        self.assertEqual(tool.mask_block_quotes(text).splitlines(), ["", ""])
+
+    def test_a_marker_line_alone_splits_a_quote_and_ends_lazy_continuation(self):
+        text = "> [!NOTE]\n> First — part.\n>\n> Second — part.\n\n> Log - x\n>\nAfter - it.\n"
+        self.assertEqual(tool.mask_block_quotes(text).splitlines(),
+                         ["> [!NOTE]", "> First — part.", ">", "> Second — part.", "", "", ">", "After - it."])
 
 
 class StubbedValeTests(unittest.TestCase):
@@ -501,6 +547,23 @@ class StubbedValeTests(unittest.TestCase):
         wanted = tool.get_paragraph_lines(lines, {2, 6})
         self.assertEqual(wanted, {1, 2, 6})
         self.assertEqual([alert[0] for alert in tool.scan_lines(lines, wanted)], [1])
+
+    def test_a_marker_line_alone_ends_a_paragraph_in_a_quote(self):
+        for gap in (">", "> ", ">  ", "> >", "  >"):
+            text = f"> Old note — stale.\n{gap}\n> Second quote paragraph is plain.\n"
+            lines = tool.split_lines(text)
+            self.assertEqual(tool.get_runs(lines, tool.get_prose_mask(lines)), [[1], [3]], repr(gap))
+            self.assertEqual(tool.get_paragraph_lines(lines, {3}), {3}, repr(gap))
+            with mock.patch.object(tool, "run_vale", return_value=[]):
+                self.assertEqual(tool.lint_documents("vale", {"t.md": (text, {3})}), [], repr(gap))
+        lines = tool.split_lines("> One — a.\n> two.\n")
+        self.assertEqual(tool.get_paragraph_lines(lines, {2}), {1, 2})
+
+    def test_a_heading_does_not_join_the_paragraph_under_it(self):
+        lines = tool.split_lines("## Heading — old\nChanged line.\nMore — old.\n")
+        self.assertEqual(tool.get_runs(lines, tool.get_prose_mask(lines)), [[1], [2, 3]])
+        self.assertEqual(tool.get_paragraph_lines(lines, {2}), {2, 3})
+        self.assertEqual([alert[0] for alert in tool.scan_lines(lines, {2, 3})], [3])
 
     def test_changed_mode_fails_when_vale_drops_the_only_alert(self):
         text, first = _deep_block(200, dash_line="Beta, terse, sparsely attributed")
@@ -633,6 +696,17 @@ class FootnoteTests(unittest.TestCase):
             self.assertEqual(len(rewritten), len(line), line)
             self.assertRegex(rewritten, r"^[\s>\-1.]*F+ (?! *F)", line)
         self.assertEqual(tool.get_footnotes_as_paragraphs(["[^3]:Crucially."])[0], ["FFFF Crucially."])
+
+    def test_later_paragraphs_keep_their_container(self):
+        for text, later, shift in (("> [^1]: A plain note.\n>\n>     More crucial text.", "> More crucial text.", 4),
+                                   ("> > [^1]: A note.\n> >\n> >     More crucial text.", "> > More crucial text.", 4),
+                                   ("- [^2]: An item.\n\n      More crucial text.", "  More crucial text.", 4),
+                                   ("1. [^2]: An item.\n\n       More crucial text.", "   More crucial text.", 4),
+                                   ("  [^4]: A note.\n\n      More crucial text.", "  More crucial text.", 4)):
+            lines, shifts = tool.get_footnotes_as_paragraphs(text.split("\n"))
+            self.assertEqual((lines[2], shifts[2]), (later, shift), text)
+        lines, shifts = tool.get_footnotes_as_paragraphs("> [^1]: A note.\n>\n> Not indented.".split("\n"))
+        self.assertEqual((lines[2], shifts[2]), ("> Not indented.", 0))
         self.assertEqual(tool.get_footnotes_as_paragraphs(["Text [^1]: not a definition."])[0],
                          ["Text [^1]: not a definition."])
 
@@ -699,10 +773,11 @@ class ChangedPathTests(unittest.TestCase):
                          (1, [["docs/ship-it.md", "1"], ["new.md", "2"]]))
 
     def test_a_language_suffix_without_its_base_is_checked(self):
-        root = _make_repo(self, {"notes-it.md": "Plain.\n", "guide.md": "Base.\n", "guide-de.md": "Alt.\n"})
-        Path(root, "notes-it.md").write_text("Plain — dash.\n", encoding="utf-8")
-        Path(root, "guide-de.md").write_text("Alt — dash.\n", encoding="utf-8")
-        self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"notes-it.md": {1}})
+        root = _make_repo(self, {"notes-es.md": "Plain.\n", "guide.md": "Base.\n", "guide-JA.md": "Alt.\n",
+                                 "ship.md": "Base.\n", "ship-it.md": "Plain.\n"})
+        for name in ("notes-es.md", "guide-JA.md", "ship-it.md"):
+            Path(root, name).write_text("Plain — dash.\n", encoding="utf-8")
+        self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"notes-es.md": {1}, "ship-it.md": {1}})
 
     def test_a_form_feed_or_lone_cr_does_not_move_line_numbers(self):
         root = _make_repo(self, {"a.md": "One \f page.\n\nPlain.\n"})
@@ -865,7 +940,12 @@ VALE_TOKEN_CASES = [
     ("Engine: v2 - the engine.", ["Dashes"]), ('He said "go" - then.', ["Dashes"]),
     ("He said “go” - then.", ["CurlyQuotes", "CurlyQuotes", "Dashes"]), ("Alpha  -  beta.", ["Dashes"]),
     ("Alpha\t-\tbeta.", ["Dashes"]), ("Take a - the best.", ["Dashes"]),
-    ("It is x - 1, x - y and (a - b).", []), ("Run it with -v, -1, a = - b and x + - y.", []),
+    ("It is x - 1, x - y, and (a - b).", []), ("Run it with -v, -1, a = - b, and x + - y.", []),
+    ("It is x - y and (a - b).", ["Dashes"]), ("It is x - y = z.", []), ("It is n - 1)", []),
+    ("We shipped in 2024 - i.e. the old base.", ["Dashes"]), ("Option B - I'm not sure.", ["Dashes"]),
+    ("The plan ― then.", ["Dashes"]), ("The plan⸺then.", ["Dashes"]), ("The plan⸻then.", ["Dashes"]),
+    ("The plan ﹘ then.", ["Dashes"]), ("The plan ‒ then.", ["Dashes"]), ("Call 555‒1234.", []),
+    ("Pages 1―2.", ["Dashes"]),
     ("Pages A–J, Aug–Sep, p10–p90, Heading1–Heading9, 119–end, P42a–f and Mann–Whitney.", []),
     ("Lines 1–~595 and 3 – 5.", []), ("The deployment—not the build.", ["Dashes"]),
     ("Pages A – J.", ["Dashes"]), ("A word– next.", ["Dashes"]), ("A word –next.", ["Dashes"]),
@@ -936,6 +1016,14 @@ class ValeCanaryTests(unittest.TestCase):
         for text in ("Phase 2--the plan held.\n", "The plan--3 days.\n", "Gains 35 -- 37% held.\n"):
             self.assertEqual(len(self._lint(text)), 1, text)
 
+    def test_vale_alone_reads_a_digit_double_hyphen_as_a_range(self):
+        for text in DIGIT_DOUBLE_HYPHEN_RANGES:
+            self.assertEqual(self._lint(text + "\n", scan=False), [], text)
+        for text in DIGIT_DOUBLE_HYPHEN_DASHES:
+            self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)], ["Unslop.Dashes"], text)
+            # Both readers agree, so the union carries no mark.
+            self.assertNotIn("only]", " ".join(alert[4] for alert in self._lint(text + "\n")), text)
+
     def test_each_rule_in_a_footnote(self):
         for sentence, rule in FOOTNOTE_CASES:
             first = f"Body.[^1]\n\n[^1]: {sentence}\n"
@@ -961,6 +1049,14 @@ class ValeCanaryTests(unittest.TestCase):
             alerts = self._lint(text, {3}, scan=False)
             self.assertEqual([(alert[1], alert[2], alert[3]) for alert in alerts],
                              [(3, column, "Unslop.AIWords")], line)
+
+    def test_a_footnotes_later_paragraph_in_a_container_is_linted(self):
+        for footnote in ("> [^1]: A plain note.\n>\n>     More crucial text.",
+                         "- [^2]: A plain item.\n\n      More crucial text."):
+            text = f"Body.[^1]\n\n{footnote}\n"
+            alerts = self._lint(text, {5}, scan=False)
+            self.assertEqual([(alert[1], alert[2], alert[3]) for alert in alerts], [(5, 12, "Unslop.AIWords")],
+                             footnote)
 
     def test_text_mode_checks_github_alert_blocks(self):
         body = "> [!NOTE]\n> This crucial change — breaks old configs.\n\n> 02:40:11 - INFO - log\n"
