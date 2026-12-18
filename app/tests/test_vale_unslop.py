@@ -1,15 +1,16 @@
 """Unit tests for tools/vale/check.py, the agent-side unslop prose check.
 
-Most classes need no Vale: they pin which files are checked (translated,
-archived, generated and vendored docs are not), which lines count as changed
-in a `git diff -U0`, how a document is cut into the blocks that are linted
-alone, the line offset added to Vale's numbers, the independent scanner, the
-merge of the two, the block-quote mask, and the sha256 pin on the binary.
-Vale itself is replaced by a stub where a test needs one.
+Tests pin which files are checked (translated, archived, generated and vendored
+docs are not), which lines count as changed in a `git diff -U0`, how a document
+is cut into blocks and parsed via the pinned markdown-it-py wheels, the line
+offset added to Vale's numbers, the independent scanner, the merge of the two,
+the block-quote mask, and the sha256 pins on Vale and the wheels. Vale itself
+is replaced by a stub where a test needs one.
 
-The last class runs the pinned Vale binary on synthetic text and skips when it
-is not installed (tools/vale/install.sh); CI does not install it, since this
-check is not a CI gate.
+Classes that parse Markdown skip when the pinned markdown-it-py wheels are not
+installed, and the last class runs the pinned Vale binary on synthetic text and
+skips when it is not installed (tools/vale/install.sh). Linux CI runs
+tools/vale/install.sh before the unit suite so none of these tests skip there.
 """
 
 import hashlib
@@ -50,7 +51,15 @@ def _find_vale():
         return None
 
 
-VALE = _find_vale()
+def _find_markdown_it():
+    try:
+        return tool.get_markdown_wheels()
+    except tool.CheckError:
+        return None
+
+
+MARKDOWN_IT = _find_markdown_it()
+VALE = _find_vale() if MARKDOWN_IT else None
 X86_64_VALE = bool(VALE) and platform.machine().lower() == "x86_64"
 INSTALL_SCRIPT_RUNS = os.name != "nt" and all(shutil.which(name) for name in ("bash", "tar", "sha256sum"))
 GIT_ENV = {key: value for key, value in os.environ.items()
@@ -280,7 +289,7 @@ LONG_BACKTICK_MASKS = [
     ("Type \\\\```x``` is crucial.", "Type \\\\CCCCCCC is crucial."),
 ]
 
-# (lines, read_markdown kinds): a line is code only when the reader is sure.
+# (lines, read_markdown kinds): markdown-it-py CommonMark + GFM table classification.
 READER_CASES = [
     (["The plan held and", "    ``` is crucial."], "PP"),
     (["The plan held and", "\t``` is crucial."], "PP"),
@@ -288,8 +297,8 @@ READER_CASES = [
     (["[a]: ```x``` is crucial.", "[b]: /x is crucial."], "PP"),
     (["[a]: https://x.example", "[b]: <y.md> 'T'", "[c]: z (T)"], "DDD"),
     (["Note <!-- x", "y --> is crucial."], "PP"),
-    (["<!-- x", "y -->", "Next."], "CCP"),
-    (["> <!-- x", "", "Next."], "C_P"),
+    (["<!-- x", "y -->", "Next."], "HHP"),
+    (["> <!-- x", "", "Next."], "H_P"),
     (["- a", "  ```", "  code", "Note is crucial."], "PFKP"),
     (["> ```", "> code", "", "Note."], "FK_P"),
     (["- a", "  ```", "", "  code", "  ```", "After."], "PFKKFP"),
@@ -302,19 +311,25 @@ READER_CASES = [
     (["Title", "===", "    after"], "PRK"),
     (["===", "Text"], "PP"),
     (["Para.", "", "---", "The plan held", "---"], "P_RPR"),
-    (["| a |", "|---|", "    cell"], "PRP"),
-    (["## Head", "    text"], "PP"),
+    (["| a |", "|---|", "    cell"], "PRK"),
+    (["## Head", "    text"], "PK"),
     (["```x``` is crucial."], "P"),
     (["    ```", "    code"], "KK"),
     (["  ```", "  code", "  ```"], "FKF"),
     (["````", "```", "code", "````", "After."], "FKKFP"),
     (["Text.", "", "\tcode", "", "- a", "", "\tb"], "P_K_P_P"),
-    (["<!-- x", "y --> after"], "CC"),
+    (["<!-- x", "y --> after"], "HH"),
+    # #3448: HTML block start (types 1-6) interrupts a paragraph; type 7 (<span>) does not.
+    (["The ``` plan is crucial.", "<div>", "x ``` y", "</div>"], "PHHH"),
+    (["The ``` plan is crucial.", "<span>", "x ``` y", "</span>"], "PPPP"),
+    # #3451: indented code immediately after an HTML comment block.
+    (["<!-- x -->", "    The plan - held."], "HK"),
 ]
-READER_KINDS = {"P": "prose", "F": "fence", "K": "code", "C": "comment", "D": "definition", "R": "rule",
+READER_KINDS = {"P": "prose", "F": "fence", "K": "code", "H": "html", "D": "definition", "R": "rule",
                 "B": "break", "_": "blank"}
 
 
+@unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class BlockTests(unittest.TestCase):
     def test_blocks_keep_fences_and_comments_whole(self):
         # Front matter is not special: Vale never reads it as front matter
@@ -341,7 +356,7 @@ class BlockTests(unittest.TestCase):
         for line in ("```x```", "- ```x``` y", "> ```x``` y", "1. ```` a`b ```` y"):
             self.assertEqual(tool.read_markdown([line])[0][0], "prose", line)
         for line in ("```", "```python", "~~~ a`b", "````"):
-            self.assertIsNotNone(tool.get_fence_mark(tool.FENCE_OPEN.match(line)), line)
+            self.assertEqual(tool.read_markdown([line])[0][0], "fence", line)
 
     def test_the_reader_calls_a_line_code_only_when_sure(self):
         for lines, kinds in READER_CASES:
@@ -384,8 +399,7 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(tool.get_code_spans(["> a ```b", "> c``` d"]),
                          [("```b\nc```", [(0, 5), (0, 6), (0, 7), (0, 8), (1, 3), (1, 4), (1, 5), (1, 6)])])
         self.assertEqual(tool.get_code_spans(["a ```` b ``` c `d`"]),
-                         [("````", [(0, 3), (0, 4), (0, 5), (0, 6)]), ("```", [(0, 10), (0, 11), (0, 12)]),
-                          ("`d`", [(0, 16), (0, 17), (0, 18)])])
+                         [("`d`", [(0, 16), (0, 17), (0, 18)])])
 
     def test_a_tab_indented_block_takes_its_list_item(self):
         lines = ["Intro.", "", "- Item", "", "\tMore text.", "", "\tAnd more."]
@@ -427,6 +441,9 @@ class RuleFileTests(unittest.TestCase):
         pinned = set(re.findall(r"BIN_SHA256=([0-9a-f]{64})", script))
         self.assertEqual(pinned, set(tool.VALE_BINARY_SHA256.values()))
         self.assertIn(f"VERSION={tool.VALE_VERSION}", script)
+        for wheel, sha in tool.MARKDOWN_IT_WHEELS:
+            self.assertIn(wheel, script)
+            self.assertIn(sha, script)
 
     def test_scanner_messages_match_their_rule_files(self):
         for check, message in tool.SCANNER_MESSAGES.items():
@@ -512,8 +529,20 @@ SCANNER_CASES = [
     ("<!-- a comment\nthat runs — on -->\nAfter it.", []),
     # A title must be quoted, so this is a paragraph to CommonMark and Vale.
     ("[ref]: https://x.example/a — b", [(1, "Dashes")]),
-    ('[ref]: https://x.example/a "A — b"', []),
-    ("[ref]: <https://x.example/a> 'A — b'", []),
+    # #3450: link titles (inline, image and reference definitions) are prose.
+    ('[ref]: https://x.example/a "A — b"', [(1, "Dashes")]),
+    ("[ref]: <https://x.example/a> 'A — b'", [(1, "Dashes")]),
+    ('[ref]: https://x.example/a "A, b"', []),
+    ("[ref]: https://x.example/a-b", []),
+    ('[a](b.md "The plan — held")', [(1, "Dashes")]),
+    ("[a](b.md 'The plan — held')", [(1, "Dashes")]),
+    ("[a](b.md (The plan — held))", [(1, "Dashes")]),
+    ('![alt](b.png "The plan — held")', [(1, "Dashes")]),
+    ('[a](b.md "The plan, held")', []),
+    # #3451: indented code after an HTML comment block is code, not prose.
+    ("<!-- x -->\n    The plan - held.", []),
+    # Autolinks (non-http too) are URLs, not prose.
+    ("See <mailto:a--b@example.com> and <https://x.example/a--b>.", []),
     ("```text\nfenced — code -> and “quotes”\n```", []),
     ("> ```\n> fenced — in a quote\n> ```", []),
     ("Text.\n\n    indented — code block", []),
@@ -559,6 +588,7 @@ NBSP_NOT_DASHES = ["Use&nbsp;--flag here.", "Use\u00a0-v here.", "Pages 5&nbsp;�
                    "The plan&NBSP;- held.", "The plan&Nbsp;- held."]
 
 
+@unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class ScannerTests(unittest.TestCase):
     def test_each_token_and_exception(self):
         for text, expected in SCANNER_CASES:
@@ -578,7 +608,7 @@ class ScannerTests(unittest.TestCase):
     def test_an_escaped_backtick_opens_no_code_span(self):
         self.assertEqual(_scan("Type \\``` and then the plan - held ```."), [(1, "Dashes")])
         self.assertEqual(_scan("Type \\\\``` and then the plan - held ```."), [])
-        self.assertEqual(tool.get_code_spans(["a \\``` b ```"]), [("``", [(0, 5), (0, 6)]), ("```", [(0, 10), (0, 11), (0, 12)])])
+        self.assertEqual(tool.get_code_spans(["a \\``` b ```"]), [])
 
     def test_only_wanted_lines_are_reported(self):
         text = "Old — dash.\nNew — dash.\n\nOther — dash."
@@ -593,6 +623,88 @@ class ScannerTests(unittest.TestCase):
     def test_deep_block_lines_are_found_by_the_scanner(self):
         text, first = _deep_block(200)
         self.assertEqual(_scan(text), [(first + 1, "Dashes"), (first + 2, "Dashes")])
+
+    def test_columns_after_escapes_entities_html_and_table_cells(self):
+        # L3 / S3: table cell with escaped pipe keeps exact source column.
+        cases = [
+            ("| a | b |\n| --- | --- |\n| `x \\| y` then - more | ok |", [(3, 17, "Unslop.Dashes")]),
+            ("| a | b |\n| --- | --- |\n| `x \\| y \\| z` then — more | ok |", [(3, 22, "Unslop.Dashes")]),
+            ("| a | b |\n| --- | --- |\n| `x \\| y` ok | ok - z |", [(3, 20, "Unslop.Dashes")]),
+            # H11: next_cursor must advance past len(escaped), not len(cline), so cell 2 does not rematch cell 1.
+            ("| a | b |\n| --- | --- |\n| `a \\| b \\| c \\| d \\| e \\| f` x - y | x - y |",
+             [(3, 34, "Unslop.Dashes"), (3, 42, "Unslop.Dashes")]),
+            # S8: table row cursor resets on each tr_open under a wider header.
+            ("| first cell long text | b |\n| --- | --- |\n| x - y | z |", [(3, 5, "Unslop.Dashes")]),
+            # S13: inline HTML tag is skipped so column lands on prose after it.
+            ('A <span class="note">b - c</span> d.', [(1, 24, "Unslop.Dashes")]),
+            # S4: entities of several lengths (including >8 chars) keep exact columns.
+            ("A &amp;a - bad.", [(1, 10, "Unslop.Dashes")]),
+            ("A &mdash; B - bad.", [(1, 3, "Unslop.Dashes"), (1, 13, "Unslop.Dashes")]),
+            ("A &#x0000026; B - bad.", [(1, 17, "Unslop.Dashes")]),
+            ("A &longrightarrow; B - bad.", [(1, 3, "Unslop.Arrows"), (1, 22, "Unslop.Dashes")]),
+            # M1 (S9, S6, S5) + L1: link titles with angle dest, paren ref, indent, escapes, entities.
+            ('See [x](<a b.png> "Angle - title") now.', [(1, 26, "Unslop.Dashes")]),
+            ("See [x][r].\n\n[r]: https://a.b (Paren - title)", [(3, 25, "Unslop.Dashes")]),
+            ('See [x](https://a.b "first\n   second - part") now.', [(2, 11, "Unslop.Dashes")]),
+            ('See [x](https://a.b "first\n          second - part") now.', [(2, 18, "Unslop.Dashes")]),
+            ("See [x][r].\n\n[r]: https://a.b (first\n   second - part)", [(4, 11, "Unslop.Dashes")]),
+            ('See [x](https://a.b "He said \\"hi\\" - bad") now.', [(1, 37, "Unslop.Dashes")]),
+            # H5: long run of escaped backslashes (>8 extra chars) requires the escape branch.
+            ('See [x](https://a.b "A \\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\ - bad") now.', [(1, 43, "Unslop.Dashes")]),
+            ('See [x](https://a.b "A &amp; B - title") now.', [(1, 32, "Unslop.Dashes")]),
+            ('See [x](https://a.b "A &#x0000026; B - title") now.', [(1, 38, "Unslop.Dashes")]),
+            ('See [x](https://a.b "A &longrightarrow; B - title") now.',
+             [(1, 24, "Unslop.Arrows"), (1, 43, "Unslop.Dashes")]),
+        ]
+        for text, expected in cases:
+            lines = tool.split_lines(text)
+            alerts = tool.scan_lines(lines, set(range(1, len(lines) + 1)))
+            self.assertEqual([(a[0], a[1], a[2]) for a in alerts], expected, text)
+
+    def test_pinned_wheel_wins_when_older_markdown_it_is_on_sys_path(self):
+        # L2 / S1: pinned 4.4.0 wheel must win over an older markdown_it on sys.path,
+        # and a pre-imported older markdown_it must be refused with exit 2.
+        vale_home = str(tool.get_vale_home())
+        check_path = str(REPO / "tools" / "vale" / "check.py")
+        with tempfile.TemporaryDirectory() as scratch:
+            fake_site = Path(scratch) / "fake_site"
+            (fake_site / "markdown_it").mkdir(parents=True)
+            (fake_site / "markdown_it" / "__init__.py").write_text(
+                '__version__ = "4.2.0"\nclass MarkdownIt:\n'
+                '    def __init__(self, *a, **k): pass\n'
+                '    def enable(self, *a, **k): return self\n',
+                encoding="utf-8",
+            )
+            env = dict(os.environ, AA2_VALE_HOME=vale_home,
+                       PYTHONPATH=f"{fake_site}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+            env.pop("ARGV0", None)
+            probe_ok = (
+                "import importlib.util, os, sys; "
+                f"spec = importlib.util.spec_from_file_location('chk', {check_path!r}); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "m.get_markdown_parser(); "
+                "import markdown_it, mdurl; "
+                "print(markdown_it.__version__, os.path.realpath(markdown_it.__file__), "
+                "os.path.realpath(mdurl.__file__))"
+            )
+            res = subprocess.run([sys.executable, "-c", probe_ok], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            ver, mdit_file, mdurl_file = res.stdout.strip().split(" ", 2)
+            self.assertEqual(ver, tool.MARKDOWN_IT_VERSION)
+            self.assertTrue(mdit_file.startswith(os.path.realpath(MARKDOWN_IT[0]) + os.sep), mdit_file)
+            self.assertTrue(mdurl_file.startswith(os.path.realpath(MARKDOWN_IT[1]) + os.sep), mdurl_file)
+
+            probe_preloaded = (
+                "import importlib.util, io, sys; "
+                "import markdown_it; "
+                f"spec = importlib.util.spec_from_file_location('chk', {check_path!r}); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "sys.stdin = io.TextIOWrapper(io.BytesIO(b'Plain.\\n')); "
+                "sys.exit(m.main(['--text', '-']))"
+            )
+            res2 = subprocess.run([sys.executable, "-c", probe_preloaded], env=env, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 2, res2.stdout + res2.stderr)
+            self.assertIn("not the pinned", res2.stderr)
 
 
 # The spaced-hyphen and "--" allowlist: (entry, text it passes, nearest prose
@@ -638,6 +750,7 @@ DIGIT_DOUBLE_HYPHEN_RANGES = ["Gains of 35--37% held.", "Scores 0--5/20.", "Line
 DIGIT_DOUBLE_HYPHEN_DASHES = ["Phase 2--the plan held.", "The plan--3 days."]
 
 
+@unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class DashAllowlistTests(unittest.TestCase):
     def test_each_allowlist_entry_passes_and_its_nearest_prose_is_flagged(self):
         for entry, passes, flagged in DASH_ALLOWLIST:
@@ -685,6 +798,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(tool.merge_alerts(vale, []), vale)
 
 
+@unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class BlockQuoteMaskTests(unittest.TestCase):
     def test_quoted_lines_and_lazy_continuations_are_blanked(self):
         text = "Intro — dash.\n\n> 2026-12-18 02:40:11 - INFO - started\n> ERROR - cache miss\nlazy - line\n\nAfter."
@@ -716,6 +830,7 @@ class BlockQuoteMaskTests(unittest.TestCase):
                          ["> [!NOTE]", "> First — part.", ">", "> Second — part.", "", "", ">", "After - it."])
 
 
+@unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class StubbedValeTests(unittest.TestCase):
     """The runner's own logic with Vale replaced, so CI covers it."""
 
@@ -825,6 +940,16 @@ class StubbedValeTests(unittest.TestCase):
         diff = "diff --git a/f.md b/f.md\n+++ b/f.md\n@@ -0,0 +1,3 @@\n+a\fb\n+c\u2028d\r\n+e\n"
         self.assertEqual(tool.parse_added_lines(diff), {"f.md": {1, 2, 3}})
 
+    def test_unchanged_heading_above_changed_line_is_dropped(self):
+        # #3451 (J12): an alert on an unchanged heading in the same group is dropped.
+        text = "# The plan is crucial\nThe plan is plain.\n"
+
+        def fake_run_vale(binary, files, cwd):
+            return [(files[0], 2, 15, "Unslop.AIWords", "unslop 7: AI word 'crucial'.")]
+
+        with mock.patch.object(tool, "run_vale", fake_run_vale):
+            self.assertEqual(tool.lint_documents("vale", {"t.md": (text, {2})}), [])
+
     def test_text_mode_skips_quoted_logs(self):
         body = "A plain body.\n\n> 2026-12-18 02:40:11 - INFO - importer started\n> ERROR - cache miss\n"
         with mock.patch.object(tool, "get_vale_binary", return_value="vale"), \
@@ -886,6 +1011,81 @@ class ValeBinaryTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"AA2_VALE_BIN": str(good)}):
                     self.assertEqual(tool.get_vale_binary(), good)
 
+    def test_sha256_diff_only_after_first_8_hex_digits_is_refused(self):
+        # #3451 (J4): full 64-hex-digit comparison, not a prefix match.
+        with tempfile.TemporaryDirectory() as scratch:
+            binary = Path(scratch) / "vale"
+            binary.write_bytes(b"fake-vale-binary")
+            actual = tool.get_file_sha256(binary)
+            bad_pin = actual[:-1] + ("0" if actual[-1] != "0" else "1")
+            self.assertEqual(actual[:8], bad_pin[:8])
+            with mock.patch.object(tool, "VALE_BINARY_SHA256", {"x86_64": bad_pin}), \
+                    mock.patch.object(tool.platform, "machine", return_value="x86_64"), \
+                    mock.patch.dict(os.environ, {"AA2_VALE_BIN": str(binary)}):
+                with self.assertRaisesRegex(tool.CheckError, "not the pinned"):
+                    tool.get_vale_binary()
+
+    def test_markdown_wheels_require_exact_pinned_sha256(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            with mock.patch.dict(os.environ, {"AA2_VALE_HOME": str(home)}):
+                with self.assertRaisesRegex(tool.CheckError, "not installed"):
+                    tool.get_markdown_wheels()
+            py_dir = home / "python"
+            py_dir.mkdir()
+            pins = []
+            for name, _ in tool.MARKDOWN_IT_WHEELS:
+                wheel = py_dir / name
+                wheel.write_bytes(f"wheel:{name}".encode("utf-8"))
+                pins.append((name, tool.get_file_sha256(wheel)))
+            with mock.patch.dict(os.environ, {"AA2_VALE_HOME": str(home)}), \
+                    mock.patch.object(tool, "MARKDOWN_IT_WHEELS", tuple(pins)):
+                self.assertEqual(len(tool.get_markdown_wheels()), len(pins))
+            # Flip the last hex digit of the first wheel's pin: must be refused.
+            first_name, first_sha = pins[0]
+            bad_sha = first_sha[:-1] + ("0" if first_sha[-1] != "0" else "1")
+            bad_pins = ((first_name, bad_sha),) + tuple(pins[1:])
+            with mock.patch.dict(os.environ, {"AA2_VALE_HOME": str(home)}), \
+                    mock.patch.object(tool, "MARKDOWN_IT_WHEELS", bad_pins):
+                with self.assertRaisesRegex(tool.CheckError, "not the pinned"):
+                    tool.get_markdown_wheels()
+                with self.assertRaisesRegex(tool.CheckError, "has sha256"):
+                    tool.get_markdown_parser()
+
+    def test_preloaded_wrong_markdown_it_or_mdurl_is_refused(self):
+        # L2: cached wrong markdown_it or mdurl in sys.modules is refused with CheckError.
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            py_dir = home / "python"
+            py_dir.mkdir()
+            pins = []
+            for name, _ in tool.MARKDOWN_IT_WHEELS:
+                wheel = py_dir / name
+                wheel.write_bytes(f"wheel:{name}".encode("utf-8"))
+                pins.append((name, tool.get_file_sha256(wheel)))
+            fake_mdurl = mock.MagicMock(__file__=str(home / "site" / "mdurl" / "__init__.py"))
+            good_mdit = mock.MagicMock(__version__=tool.MARKDOWN_IT_VERSION,
+                                       __file__=str(py_dir / pins[0][0] / "markdown_it" / "__init__.py"))
+            good_mdurl = mock.MagicMock(__file__=str(py_dir / pins[1][0] / "mdurl" / "__init__.py"))
+            bad_ver = mock.MagicMock(__version__="4.2.0",
+                                     __file__=str(py_dir / pins[0][0] / "markdown_it" / "__init__.py"))
+            bad_path = mock.MagicMock(__version__=tool.MARKDOWN_IT_VERSION,
+                                      __file__=str(home / "site" / "markdown_it" / "__init__.py"))
+            spoof_path = mock.MagicMock(__version__=tool.MARKDOWN_IT_VERSION,
+                                        __file__=str(py_dir / (pins[0][0] + ".evil") / "markdown_it" / "__init__.py"))
+            for mdit_mod, mdurl_mod, pattern in (
+                (bad_ver, good_mdurl, "not the pinned"),
+                (bad_path, good_mdurl, "not the pinned"),
+                (spoof_path, good_mdurl, "not the pinned"),
+                (good_mdit, fake_mdurl, "loaded mdurl"),
+            ):
+                with mock.patch.dict(os.environ, {"AA2_VALE_HOME": str(home)}), \
+                        mock.patch.object(tool, "MARKDOWN_IT_WHEELS", tuple(pins)), \
+                        mock.patch.object(tool, "_MARKDOWN_PARSER", None), \
+                        mock.patch.dict(sys.modules, {"markdown_it": mdit_mod, "mdurl": mdurl_mod}):
+                    with self.assertRaisesRegex(tool.CheckError, pattern):
+                        tool.get_markdown_parser()
+
     def test_sha256_of_a_file(self):
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "f"
@@ -931,6 +1131,7 @@ class FootnoteTests(unittest.TestCase):
         self.assertEqual(tool.get_footnotes_as_paragraphs(["Text [^1]: not a definition."])[0],
                          ["Text [^1]: not a definition."])
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_vale_sees_the_rewritten_footnote_and_columns_are_given_back(self):
         seen = []
 
@@ -966,6 +1167,7 @@ class ChangedPathTests(unittest.TestCase):
         return code, out.getvalue()
 
     @unittest.skipIf(os.name == "nt", "Windows file names cannot hold a double quote")
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_a_file_name_with_a_quote_is_checked(self):
         root = _make_repo(self, {'a "q".md': "Plain.\n"})
         Path(root, 'a "q".md').write_text("Plain — dash.\n", encoding="utf-8")
@@ -973,6 +1175,7 @@ class ChangedPathTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith('a "q".md:1:7: Unslop.Dashes'), out)
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_mixed_and_upper_case_extensions_are_checked(self):
         root = _make_repo(self, {"NOTE.Md": "Plain.\n", "docs/X.MD": "Plain.\n"})
         Path(root, "NOTE.Md").write_text("Plain — dash.\n", encoding="utf-8")
@@ -981,6 +1184,7 @@ class ChangedPathTests(unittest.TestCase):
         code, out = self._run_changed(root)
         self.assertEqual((code, [line.split(":")[0] for line in out.splitlines()]), (1, ["NOTE.Md", "docs/X.MD"]))
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_untracked_markdown_is_checked_and_ignored_markdown_is_not(self):
         root = _make_repo(self, {"a.md": "Plain.\n", "README.md": "Base.\n", ".gitignore": "ignored.md\n"})
         Path(root, "new.md").write_text("Line one.\nNew — dash.\n", encoding="utf-8")
@@ -1000,6 +1204,7 @@ class ChangedPathTests(unittest.TestCase):
             Path(root, name).write_text("Plain — dash.\n", encoding="utf-8")
         self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"notes-es.md": {1}, "ship-it.md": {1}})
 
+    @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
     def test_a_form_feed_or_lone_cr_does_not_move_line_numbers(self):
         root = _make_repo(self, {"a.md": "One \f page.\n\nPlain.\n"})
         Path(root, "a.md").write_bytes("One \f page.\nTwo \r cr.\nThree — dash.\n\nPlain.\n".encode("utf-8"))
@@ -1026,6 +1231,8 @@ class InstallScriptTests(unittest.TestCase):
     """
 
     BINARY = b"#!/bin/sh\necho fake vale\n"
+    MDIT_WHEEL = b"fake-markdown-it-py-wheel"
+    MDURL_WHEEL = b"fake-mdurl-wheel"
 
     def setUp(self):
         self.scratch = tempfile.mkdtemp(prefix="vale-install-test.")
@@ -1038,8 +1245,15 @@ class InstallScriptTests(unittest.TestCase):
         (tools / "uname").write_text('#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo "$FAKE_ARCH"\n',
                                      encoding="utf-8")
         (tools / "curl").write_text(
-            '#!/bin/sh\necho "$@" >> "$CURL_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
-            '[ -f "$FAKE_TARBALL" ] || exit 22\ncat "$FAKE_TARBALL" > "$out"\n', encoding="utf-8")
+            '#!/bin/sh\necho "$@" >> "$CURL_LOG"\n'
+            'while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; url=$1; shift; done\n'
+            'case "$url" in\n'
+            '  *.tar.gz) src="$FAKE_TARBALL" ;;\n'
+            '  *markdown_it_py*) src="$FAKE_MDIT_WHL" ;;\n'
+            '  *mdurl*) src="$FAKE_MDURL_WHL" ;;\n'
+            '  *) exit 22 ;;\n'
+            'esac\n'
+            '[ -f "$src" ] || exit 22\ncat "$src" > "$out"\n', encoding="utf-8")
         for tool_file in tools.iterdir():
             tool_file.chmod(0o755)
         self.path = f"{tools}{os.pathsep}{os.environ.get('PATH', '')}"
@@ -1049,18 +1263,27 @@ class InstallScriptTests(unittest.TestCase):
         with tarfile.open(self.tarball, "w:gz") as archive:
             archive.add(source, arcname="vale")
         source.unlink()
+        self.mdit_whl = root / "markdown_it.whl"
+        self.mdit_whl.write_bytes(self.MDIT_WHEEL)
+        self.mdurl_whl = root / "mdurl.whl"
+        self.mdurl_whl.write_bytes(self.MDURL_WHEEL)
 
-    def _script(self, tarball_sha, binary_sha):
+    def _script(self, tarball_sha, binary_sha, mdit_sha=None, mdurl_sha=None):
+        mdit_sha = mdit_sha or hashlib.sha256(self.MDIT_WHEEL).hexdigest()
+        mdurl_sha = mdurl_sha or hashlib.sha256(self.MDURL_WHEEL).hexdigest()
         text = (REPO / "tools" / "vale" / "install.sh").read_text(encoding="utf-8")
-        text, tarball_pins = re.subn(r"(?<!BIN_)SHA256=[0-9a-f]{64}", f"SHA256={tarball_sha}", text)
+        text, tarball_pins = re.subn(r"(?<![A-Z_])SHA256=[0-9a-f]{64}", f"SHA256={tarball_sha}", text)
         text, binary_pins = re.subn(r"BIN_SHA256=[0-9a-f]{64}", f"BIN_SHA256={binary_sha}", text)
-        self.assertEqual((tarball_pins, binary_pins), (2, 2))
+        text, mdit_pins = re.subn(r"MARKDOWN_IT_SHA256=[0-9a-f]{64}", f"MARKDOWN_IT_SHA256={mdit_sha}", text)
+        text, mdurl_pins = re.subn(r"MDURL_SHA256=[0-9a-f]{64}", f"MDURL_SHA256={mdurl_sha}", text)
+        self.assertEqual((tarball_pins, binary_pins, mdit_pins, mdurl_pins), (2, 2, 1, 1))
         script = Path(self.scratch) / "install.sh"
         script.write_text(text, encoding="utf-8")
         return script
 
     def _run(self, script, arch="x86_64"):
         environment = dict(GIT_ENV, PATH=self.path, FAKE_ARCH=arch, FAKE_TARBALL=str(self.tarball),
+                           FAKE_MDIT_WHL=str(self.mdit_whl), FAKE_MDURL_WHL=str(self.mdurl_whl),
                            CURL_LOG=str(self.curl_log), AA2_VALE_HOME=str(self.home), HOME=self.scratch)
         return subprocess.run(["bash", str(script)], env=environment, capture_output=True, text=True)
 
@@ -1073,6 +1296,9 @@ class InstallScriptTests(unittest.TestCase):
     def _installed(self):
         return self.home / tool.VALE_VERSION / "vale"
 
+    def _installed_wheel(self, index=0):
+        return self.home / "python" / tool.MARKDOWN_IT_WHEELS[index][0]
+
     def _leftovers(self):
         return sorted(path.name for path in self.home.glob(".install.*")) if self.home.exists() else []
 
@@ -1081,10 +1307,12 @@ class InstallScriptTests(unittest.TestCase):
         first = self._run(script)
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(self._installed().read_bytes(), self.BINARY)
+        self.assertEqual(self._installed_wheel(0).read_bytes(), self.MDIT_WHEEL)
+        self.assertEqual(self._installed_wheel(1).read_bytes(), self.MDURL_WHEEL)
         second = self._run(script)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("already installed", second.stdout)
-        self.assertEqual(self._curl_calls(), 1)
+        self.assertEqual(self._curl_calls(), 3)
         self.assertEqual(self._leftovers(), [])
 
     def test_a_planted_binary_with_another_hash_is_replaced(self):
@@ -1092,8 +1320,28 @@ class InstallScriptTests(unittest.TestCase):
         self._installed().write_bytes(b"#!/bin/sh\necho vale version 3.32.0\n")
         result = self._run(self._good())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self._curl_calls(), 1)
+        self.assertEqual(self._curl_calls(), 3)
         self.assertEqual(self._installed().read_bytes(), self.BINARY)
+
+    def test_a_planted_wheel_with_another_hash_is_replaced(self):
+        # M1 / S14: an existing wheel whose sha256 does not match the pin is redownloaded.
+        self._installed().parent.mkdir(parents=True)
+        self._installed().write_bytes(self.BINARY)
+        self._installed_wheel(0).parent.mkdir(parents=True)
+        self._installed_wheel(0).write_bytes(b"corrupt-markdown-it-wheel")
+        self._installed_wheel(1).write_bytes(b"corrupt-mdurl-wheel")
+        result = self._run(self._good())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._curl_calls(), 2)
+        self.assertEqual(self._installed_wheel(0).read_bytes(), self.MDIT_WHEEL)
+        self.assertEqual(self._installed_wheel(1).read_bytes(), self.MDURL_WHEEL)
+
+    def test_a_wheel_with_the_wrong_hash_is_refused_and_leaves_nothing(self):
+        result = self._run(self._script(tool.get_file_sha256(self.tarball),
+                                        hashlib.sha256(self.BINARY).hexdigest(), mdit_sha="0" * 64))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self._installed_wheel(0).exists())
+        self.assertEqual(self._leftovers(), [])
 
     def test_a_download_with_the_wrong_hash_is_refused_and_leaves_nothing(self):
         result = self._run(self._script("0" * 64, hashlib.sha256(self.BINARY).hexdigest()))
@@ -1124,6 +1372,9 @@ class InstallScriptTests(unittest.TestCase):
     def test_the_real_pins_reuse_the_real_binary(self):
         self._installed().parent.mkdir(parents=True)
         shutil.copyfile(VALE, self._installed())
+        self._installed_wheel(0).parent.mkdir(parents=True)
+        for index, wheel_path in enumerate(MARKDOWN_IT):
+            shutil.copyfile(wheel_path, self._installed_wheel(index))
         result = self._run(REPO / "tools" / "vale" / "install.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._curl_calls(), 0)
@@ -1467,6 +1718,69 @@ class ValeCanaryTests(unittest.TestCase):
             self.assertEqual(tool.main(["--changed", "main", "--repo", root]), 1)
         self.assertEqual(out.getvalue().splitlines(),
                          ["docs/guide.md:3:1: Unslop.AIWords (unslop 7): AI word 'Additionally'."])
+
+    def test_html_block_start_ends_paragraph_so_backticks_cannot_pair_across_it(self):
+        # #3448: CommonMark HTML blocks (types 1-6) interrupt paragraphs.
+        for tag in ("<div>", "<details>", "<p>", "<pre>"):
+            text = f"The ``` plan is crucial.\n{tag}\nx ``` y\n"
+            alerts = self._lint(text, {1})
+            self.assertEqual([(a[1], a[3]) for a in alerts], [(1, "Unslop.AIWords")], tag)
+        dash_text = "The ``` plan - held.\n<div>\nx ``` y\n</div>\n"
+        alerts = self._lint(dash_text, {1})
+        self.assertEqual([(a[1], a[3]) for a in alerts], [(1, "Unslop.Dashes")])
+        self.assertNotIn("only]", alerts[0][4])
+        for container in ("> The ``` plan is crucial.\n> <div>\n> x ``` y\n",
+                          "- The ``` plan is crucial.\n  <div>\n  x ``` y\n"):
+            alerts = self._lint(container, {1})
+            self.assertEqual([(a[1], a[3]) for a in alerts], [(1, "Unslop.AIWords")], container)
+        # Type 7 HTML (<span>) cannot interrupt a paragraph, so the code span pairs.
+        self.assertEqual(self._lint("The ``` plan is crucial.\n<span>\nx ``` y\n</span>\n", {1}), [])
+
+    def test_issue_number_or_pipe_continuation_keeps_paragraph_for_wrapped_phrase(self):
+        # #3449: #NNN and non-table | continue the paragraph instead of splitting it.
+        for text in ("It is not just\n#2601 that broke, but more.\n",
+                     "It is not just the\n| pipe that broke, but more.\n"):
+            alerts = self._lint(text, {2})
+            self.assertEqual([(a[1], a[3]) for a in alerts], [(1, "Unslop.NotJust")], text)
+        # A real ATX heading or table ends the paragraph.
+        self.assertEqual(self._lint("It is not just\n# Heading that broke, but more.\n", {2}), [])
+        self.assertEqual(self._lint("It is not just\n| a | b |\n|---|---|\n| c | d |\n", {2}), [])
+
+    def test_link_titles_are_checked_by_both_vale_and_scanner_with_columns(self):
+        # #3450: inline, image and reference link titles are prose.
+        for text, line, col in (('[a](b.md "The plan — held")\n', 1, 20),
+                                ("[a](b.md 'The plan — held')\n", 1, 20),
+                                ("[a](b.md (The plan — held))\n", 1, 20),
+                                ('![alt](b.png "The plan — held")\n', 1, 24),
+                                ('[a][r]\n\n[r]: b.md "The plan — held"\n', 3, 21)):
+            alerts = self._lint(text, {line})
+            self.assertEqual([(a[1], a[2], a[3]) for a in alerts], [(line, col, "Unslop.Dashes")], text)
+            self.assertNotIn("only]", alerts[0][4], text)
+        word_alerts = self._lint('[a](b.md "A crucial plan")\n', {1})
+        self.assertEqual([(a[1], a[2], a[3]) for a in word_alerts], [(1, 13, "Unslop.AIWords")])
+        self.assertEqual(self._lint('[a](b.md "The plan, held")\n', {1}), [])
+        self.assertEqual(self._lint('Plain line.\n\n[a](b.md "The plan — held")\n', {1}), [])
+
+    def test_link_title_escapes_entities_angle_dest_and_multiline_columns(self):
+        # L1 + M1 (S5, S6, S9) + S4: both Vale and scanner report exact source columns.
+        for text, line, col, rule in (
+            ('See [x](<a b.png> "Angle - title") now.\n', 1, 26, "Unslop.Dashes"),
+            ("See [x][r].\n\n[r]: https://a.b (Paren - title)\n", 3, 25, "Unslop.Dashes"),
+            ('See [x](https://a.b "first\n   second - part") now.\n', 2, 11, "Unslop.Dashes"),
+            ('See [x](https://a.b "first\n    second - part") now.\n', 2, 12, "Unslop.Dashes"),
+            ('See [x](https://a.b "He said \\"hi\\" - bad") now.\n', 1, 37, "Unslop.Dashes"),
+            ('See [x](https://a.b "A &amp; B - title") now.\n', 1, 32, "Unslop.Dashes"),
+            ('See [x](https://a.b "A &#x0000026; B - title") now.\n', 1, 38, "Unslop.Dashes"),
+            ('See [x](https://a.b "A &amp; crucial plan") now.\n', 1, 30, "Unslop.AIWords"),
+        ):
+            alerts = self._lint(text, {line})
+            self.assertEqual([(a[1], a[2], a[3]) for a in alerts], [(line, col, rule)], text)
+            self.assertNotIn("only]", alerts[0][4], text)
+
+    def test_round_8_surviving_mutants_are_killed(self):
+        # #3451: indented code after comment block; unchanged heading above changed line.
+        self.assertEqual(self._lint("<!-- x -->\n    The plan - held.\n"), [])
+        self.assertEqual(self._lint("# The plan is crucial\nThe plan is plain.\n", {2}), [])
 
     def test_text_mode_exit_codes_and_quoted_logs(self):
         with tempfile.TemporaryDirectory() as scratch:
