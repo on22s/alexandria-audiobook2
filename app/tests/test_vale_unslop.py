@@ -254,6 +254,33 @@ class BlockTests(unittest.TestCase):
         lines = ["```", "x", "", "```python", "y", "```", "", "After"]
         self.assertEqual(tool.split_blocks(lines), [(1, 6), (8, 8)])
 
+    def test_a_line_opening_code_span_is_not_a_fence(self):
+        # CommonMark: a backtick fence's info string holds no backtick.
+        lines = ["```x``` is crucial.", "", "Next para.", "", "Last para."]
+        self.assertEqual(tool.split_blocks(lines), [(1, 1), (3, 3), (5, 5)])
+        self.assertEqual(tool.get_prose_mask(lines), [True, False, True, False, True])
+        for line in ("```x```", "- ```x``` y", "> ```x``` y", "1. ```` a`b ```` y"):
+            self.assertIsNone(tool.get_fence_mark(tool.FENCE_LINE.match(line)), line)
+        for line in ("```", "```python", "~~~ a`b", "````"):
+            self.assertIsNotNone(tool.get_fence_mark(tool.FENCE_OPEN.match(line)), line)
+
+    def test_group_text_masks_a_line_opening_code_span_at_the_same_width(self):
+        cases = [("```x``` is crucial.", "CCCCCCC is crucial."),
+                 ("- ```x``` is crucial.", "- CCCCCCC is crucial."),
+                 ("> ```x``` is crucial.", "> CCCCCCC is crucial."),
+                 ("```x is `y` crucial", "CCCx is `y` crucial"),
+                 ("````a```b```` crucial", "CCCCCCCCCCCCC crucial"),
+                 ("```python", "```python"), ("Text ```x``` crucial", "Text ```x``` crucial")]
+        for line, masked in cases:
+            self.assertEqual(tool.build_group_text([line], (1, 1)), (masked + "\n", 0), line)
+        lines = ["~~~", "```x``` inside a fence", "~~~"]
+        self.assertEqual(len(tool.build_group_text(lines, (1, 3))[0]), len("\n".join(lines)) + 1)
+
+    def test_a_tab_indented_block_takes_its_list_item(self):
+        lines = ["Intro.", "", "- Item", "", "\tMore text.", "", "\tAnd more."]
+        self.assertEqual(tool.select_groups(lines, {5}), [(3, 5)])
+        self.assertEqual(tool.select_groups(lines, {7}), [(3, 7)])
+
     def test_groups_take_the_whole_block_and_its_list_item(self):
         lines = ["Intro.", "", "1. Item", "", "    Continued item text.", "", "Other para", "line two"]
         self.assertEqual(tool.select_groups(lines, {5}), [(3, 5)])
@@ -323,16 +350,18 @@ SCANNER_CASES = [
     ("Pages A–J, Aug–Sep, p10–p90, Heading1–Heading9, 119–end, P42a–f and Mann–Whitney.", []),
     ("Runs take 30–60 s, pages 3 – 5, 1—2 ms and 1–~595.", []),
     ("The deployment—not the build.", [(1, "Dashes")]),
-    ("It is 5 - 3, x - 1, x - y, and (a - b).", []),
-    ("It is 5 - 3, x - 1, x - y and (a - b).", [(1, "Dashes")]),
-    ("It is 5 - 3.\nIt is n - 1)\nIt is x - y = z\nIt is n - 1\nitems.", []),
+    ("It is 5 - 3, x - 1, x - y, and (a - b).", [(1, "Dashes")] * 4),
+    ("It is 5 - 3.\nIt is n - 1)\nIt is x - y = z\nIt is n - 1\nitems.", [(1, "Dashes"), (2, "Dashes"),
+                                                                       (3, "Dashes"), (4, "Dashes")]),
+    ("It is `5 - 3`, `n - 1` and `x - y = z`.", []),
     ("It is n -\n1 items.", [(1, "Dashes")]),
     ("The plan ― then, the plan⸺then, the plan⸻then and the plan ﹘ then.", [(1, "Dashes")] * 4),
     ("The plan ‒ then.", [(1, "Dashes")]),
     ("Call 555‒1234, pages 3 ‒ 5.", []),
     ("Pages 1―2 and 1⸺2.", [(1, "Dashes")] * 2),
     ("| seed | ― |\n|---|---|", []),
-    ("| a | 5 - 3 | n - 1 |\n|---|---|---|", []),
+    ("| a | 5 - 3 | n - 1 |\n|---|---|---|", [(1, "Dashes")] * 2),
+    ("| a | `5 - 3` | `n - 1` |\n|---|---|---|", []),
     ("| a | 5 - 3 days |\n|---|---|", [(1, "Dashes")]),
     ("## Step 1 - install", [(1, "Dashes")]),
     ("Phase 2 - the plan.", [(1, "Dashes")]),
@@ -342,7 +371,13 @@ SCANNER_CASES = [
     ("Alpha  -  beta.", [(1, "Dashes")]),
     ("Alpha\t-\tbeta.", [(1, "Dashes")]),
     ("Take a - the best.", [(1, "Dashes")]),
-    ("Run it with -v, -1, a = - b, and x + - y.", []),
+    ("Run it with -v, -1, (-3) and = -5.", []),
+    ("Use a = - b, and x + - y.", [(1, "Dashes")] * 2),
+    ("The plan ‐ then, the plan ‑ then, the plan ﹣ then and the plan － then.", [(1, "Dashes")] * 4),
+    ("A well‐known, non‑breaking, a﹣b and a－b word, and ‐then.", []),
+    ("The plan ‐\nthen we left.", [(1, "Dashes")]),
+    ("We left\n‐ then came back.", [(2, "Dashes")]),
+    ("We left\n- then came back.", []),
     ("| a | - |\n|---|---|", []),
     ("| seed | — |", []),
     ("A well-known, re-run word with --option and -v flags.", []),
@@ -403,28 +438,34 @@ DASH_ALLOWLIST = [
     ("command flag --flag", '--verbose is on, and so is ("--flag") or \'--quiet\'.', "The plan--then we left."),
     ("command flag after a space", "Pass --dry-run first.", "The plan -- then we left."),
     ("negative number", "It is -1, = -5 and (-3).", "The cache shrank - 40% of it."),
-    ("numbers", "It is 5 - 3, 40% - 10%, and 2024 - 2025.", "Phase 2 - the plan."),
-    ("letter and number", "It is n - 1, and 5 - x.", "I - then left."),
-    ("letters", "It is x - y, and (a - b).", "Option B - a cheaper path."),
-    ("operator on the left", "Use a = - b, and x + - y.", "Plan A - I think it works."),
-    ("operator after the right operand", "It is x - y = z and x - y - z.", "It is x - y is small."),
-    ("punctuation after the right operand", "It is 5 - 3. And n - 1) ends; x - y, too.",
-     "We shipped in 2024 - i.e. the old base."),
-    ("line end after the right operand", "It is n - 1", "Plan B - 2 days of work."),
+    ("maths in a code span", "It is `5 - 3`, `n - 1` and `x - y = z`.", "It is 5 - 3."),
     ("table cell", "| a | - |\n|---|---|", "| a | b - then |\n|---|---|"),
     ("table rule", "| a | b |\n| -- | - |\n| c | d |", "| a | b -- then |\n|---|---|"),
 ]
 # Round 3's silent shapes: a spaced hyphen before a code span, a quote, a
 # parenthesis or bold, and a "--" after a word.
+# There is no arithmetic exception: maths in prose is a dash, and in a code
+# span neither reader looks (MATHS_IN_PROSE, MATHS_IN_CODE).
+MATHS_IN_PROSE = ["It is 5 - 3.", "Use n - 1 items.", "So x - y = z.", "It is 5 - 3", "It is n - 1)",
+                  "It is 40% - 10%.", "Use a = - b.", "It is x + - y.", "It is 5 - 3, done."]
+MATHS_IN_CODE = ["It is `5 - 3`.", "Use `n - 1` items.", "So `x - y = z`.", "It is `40% - 10%`, `a = - b`."]
 DASH_DEFAULT_CASES = ["The file - `app.py` holds it.", 'He said - "go" now.', "The cache - (mostly) cold.",
                       "The cache - **was** cold.", "**88.9** - the rest.", "The plan-- then we left.",
                       '"go"--then.', "The plan -\nthen we left.", "The plan --\nthen we left.",
-                      # Round 4's arithmetic leaks: anything but the end, an operator or
-                      # closing punctuation after the right operand makes it a dash.
+                      # Round 4's leaks, kept after the arithmetic exception was removed.
                       "Option B - I'm not sure it is cheaper.", "Plan A - I'd say it works.",
                       "It rose 40% - e.g. on GOALS.", "Rule 9 - e.g. the GPU lock.", "Choose B - x marks it.",
                       "Plan B - o the other one.", "It took 2 - 3 s.", "It is n - 1 items.",
-                      "Use a = - b and so on.", "It is x - y `code`."]
+                      "Use a = - b and so on.", "It is x - y `code`.",
+                      # Round 5's leaks: punctuation, then prose, after the right side
+                      # (R5-1), and a line wrap right after it (R5-2).
+                      "Rule 9 - I, for one, follow it.", "Plan B - I, at least, prefer it.", "In 2024 - I; we left.",
+                      "Phase 2 - A: the parser is next.", "Plan B - 2. Then we ship.",
+                      "We picked Plan B - I\nthink it is fine.", "Rule 9 - 2\ndays of work.",
+                      "In 2024 - a\nyear went by.",
+                      # R5-3: hyphen characters with a space on each side.
+                      "The plan \u2010 then we left.", "The plan \u2011 then.", "The plan \ufe63 then.",
+                      "The plan \uff0d then."]
 
 
 # An unspaced "--" with a digit on each side is a range; with a word on one side it is a dash.
@@ -441,6 +482,12 @@ class DashAllowlistTests(unittest.TestCase):
     def test_other_spaced_hyphens_and_double_hyphens_are_dashes(self):
         for text in DASH_DEFAULT_CASES:
             self.assertEqual(_scan(text), [(1, "Dashes")], text)
+
+    def test_maths_in_prose_is_a_dash_and_in_a_code_span_is_not(self):
+        for text in MATHS_IN_PROSE:
+            self.assertEqual(_scan(text), [(1, "Dashes")] * text.count(" - "), text)
+        for text in MATHS_IN_CODE:
+            self.assertEqual(_scan(text), [], text)
 
     def test_the_scanner_alone_reads_a_digit_double_hyphen_as_a_range(self):
         for text in DIGIT_DOUBLE_HYPHEN_RANGES:
@@ -560,6 +607,13 @@ class StubbedValeTests(unittest.TestCase):
                 self.assertEqual(tool.lint_documents("vale", {"t.md": (text, {3})}), [], repr(gap))
         lines = tool.split_lines("> One — a.\n> two.\n")
         self.assertEqual(tool.get_paragraph_lines(lines, {2}), {1, 2})
+
+    def test_a_line_under_a_table_row_does_not_join_the_row(self):
+        lines = tool.split_lines("| a | b |\n|---|---|\n| c | changed |\nOld — dash.\n")
+        self.assertEqual(tool.get_runs(lines, tool.get_prose_mask(lines)), [[1], [3], [4]])
+        self.assertEqual(tool.get_paragraph_lines(lines, {3}), {3})
+        with mock.patch.object(tool, "run_vale", return_value=[]):
+            self.assertEqual(tool.lint_documents("vale", {"t.md": ("\n".join(lines) + "\n", {3})}), [])
 
     def test_a_heading_does_not_join_the_paragraph_under_it(self):
         lines = tool.split_lines("## Heading — old\nChanged line.\nMore — old.\n")
@@ -937,13 +991,15 @@ VALE_TOKEN_CASES = [
     ("The build failed — the cache.", ["Dashes"]), ("The build failed – the cache.", ["Dashes"]),
     ("The build failed -- the cache.", ["Dashes"]), ("The build - the cache.", ["Dashes"]),
     ("After `make` - the cache.", ["Dashes"]), ("Engine (v2) - the engine.", ["Dashes"]),
-    ("Runs take 30–60 s.", []), ("It is 5 - 3.", []),
+    ("Runs take 30–60 s.", []), ("It is 5 - 3.", ["Dashes"]), ("It is `5 - 3`.", []),
     ("## Step 1 - install", ["Dashes"]), ("Phase 2 - the plan.", ["Dashes"]),
     ("Engine: v2 - the engine.", ["Dashes"]), ('He said "go" - then.', ["Dashes"]),
     ("He said “go” - then.", ["CurlyQuotes", "CurlyQuotes", "Dashes"]), ("Alpha  -  beta.", ["Dashes"]),
     ("Alpha\t-\tbeta.", ["Dashes"]), ("Take a - the best.", ["Dashes"]),
-    ("It is x - 1, x - y, and (a - b).", []), ("Run it with -v, -1, a = - b, and x + - y.", []),
-    ("It is x - y and (a - b).", ["Dashes"]), ("It is x - y = z.", []), ("It is n - 1)", []),
+    ("It is x - 1, x - y, and (a - b).", ["Dashes"] * 3), ("Run it with -v, -1, (-3) and = -5.", []),
+    ("Use a = - b, and x + - y.", ["Dashes"] * 2), ("It is x - y = z.", ["Dashes"]), ("It is n - 1)", ["Dashes"]),
+    ("The plan \u2010 then.", ["Dashes"]), ("The plan \u2011 then.", ["Dashes"]), ("The plan \ufe63 then.", ["Dashes"]),
+    ("The plan \uff0d then.", ["Dashes"]), ("A well\u2010known, non\u2011breaking, a\ufe63b, a\uff0db word.", []),
     ("We shipped in 2024 - i.e. the old base.", ["Dashes"]), ("Option B - I'm not sure.", ["Dashes"]),
     ("The plan ― then.", ["Dashes"]), ("The plan⸺then.", ["Dashes"]), ("The plan⸻then.", ["Dashes"]),
     ("The plan ﹘ then.", ["Dashes"]), ("The plan ‒ then.", ["Dashes"]), ("Call 555‒1234.", []),
@@ -1010,12 +1066,12 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual(self._lint((CANARY / "clean.md").read_text(encoding="utf-8")), [])
 
     def test_numeric_ranges_and_minus_signs_are_not_dashes(self):
-        for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is 5 - 3.\n",
+        for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is `5 - 3`.\n",
                      "Pages A–J were read.\n", "Lines 1–~595.\n", "| seed | — |\n|---|---|\n| a | – |\n",
                      "Gains of 35--37% held.\n", "Scores 0--5/20.\n", "Lines 1--~595.\n"):
             self.assertEqual(self._lint(text), [], text)
         self.assertEqual(len(self._lint("Pages A – J were read.\n")), 1)
-        for text in ("Phase 2--the plan held.\n", "The plan--3 days.\n", "Gains 35 -- 37% held.\n"):
+        for text in ("Phase 2--the plan held.\n", "The plan--3 days.\n", "Gains 35 -- 37% held.\n", "It is 5 - 3.\n"):
             self.assertEqual(len(self._lint(text)), 1, text)
 
     def test_vale_alone_reads_a_digit_double_hyphen_as_a_range(self):
@@ -1042,6 +1098,35 @@ class ValeCanaryTests(unittest.TestCase):
                              ["Unslop.Dashes"], entry)
         for text in DASH_DEFAULT_CASES:
             self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)], ["Unslop.Dashes"], text)
+
+    def test_maths_in_prose_is_a_dash_to_vale_and_in_a_code_span_is_not(self):
+        for text in MATHS_IN_PROSE:
+            self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)],
+                             ["Unslop.Dashes"] * text.count(" - "), text)
+        for text in MATHS_IN_CODE:
+            self.assertEqual(self._lint(text + "\n", scan=False), [], text)
+
+    def test_round_5_leaks_fail_the_changed_check_deep_in_a_file(self):
+        # Score5's reproductions: one changed line after 300 filler lines.
+        filler = "".join(f"Filler line {n}.\n\n" for n in range(150))
+        for case in DASH_DEFAULT_CASES[-12:]:
+            text = filler + case + "\n"
+            line = filler.count("\n") + 1
+            alerts = self._lint(text, {line})
+            self.assertEqual([(alert[1], alert[3]) for alert in alerts], [(line, "Unslop.Dashes")], case)
+            self.assertNotIn("only]", alerts[0][4], case)
+
+    def test_a_paragraph_that_opens_with_a_long_code_span_gets_the_word_rules(self):
+        for sentence, rule in FOOTNOTE_CASES:
+            for text, line in ((f"```x``` {sentence}\n", 1), (f"- ```x``` {sentence}\n", 1),
+                               (f"Plain text.\n```x``` {sentence}\n", 2),
+                               (f"> ```x``` {sentence}\n", 1)):
+                alerts = self._lint(text, {line}, scan=False)
+                self.assertEqual(sorted({(alert[1], alert[3]) for alert in alerts}), [(line, f"Unslop.{rule}")], text)
+
+    def test_a_tab_indented_list_continuation_is_linted_with_its_item(self):
+        text = "- item\n\n\tMore crucial text.\n"
+        self.assertEqual([(alert[1], alert[3]) for alert in self._lint(text, {3})], [(3, "Unslop.AIWords")])
 
     def test_a_footnote_in_a_quote_a_list_indented_or_without_a_space_is_linted(self):
         for line, column in (("> [^1]: A crucial note.", 11), ("- [^2]: A crucial item.", 11),

@@ -4,7 +4,7 @@ Synthetic text. Nothing here breaks a checked rule.
 
 Runs take 30–60 s, and the window is 3 – 5 minutes.
 
-A well-known option set on 2026-12-18 takes 3 from 5, so 5 - 3 = 2.
+A well-known option set on 2026-12-18 takes 3 from 5, so `5 - 3 = 2`.
 
 | Setting | Value |
 |---|---|

@@ -8,20 +8,17 @@
 # (U+2012) follows the em dash's digit rule ("555‒1234" passes). The horizontal
 # bar, two-em, three-em and small em dash (U+2015, U+2E3A, U+2E3B, U+FE58) are
 # em dashes with no exception at all.
-# A spaced hyphen (one or more spaces or tabs on each side) is a dash by
-# default, and so is "--" after a word or between spaces. The allowlist, the
-# same as check.py's scanner: list markers (Vale never sees them), command
-# flags ("-v", "--flag" at a token start: no space after the hyphen), negative
+# A spaced hyphen (one or more spaces or tabs on each side) is a dash, and so
+# is "--" after a word or between spaces. The allowlist, the same as
+# check.py's scanner: list markers (Vale never sees them), command flags
+# ("-v", "--flag" at a token start: no space after the hyphen), negative
 # numbers ("-1", likewise), a hyphen that opens a table cell ("| - |"; Vale
-# reads each cell alone, so nothing comes before it), and a whole arithmetic
-# expression: the left side ends in an operator, a number or a single letter;
-# the right operand is a number or a single letter; and after it come only the
-# end of the text, an operator, a cell edge, or ".,;:)]}" with no letter or
-# digit right after it ("5 - 3.", "n - 1)", "x - y = z", "a = - b"). A word,
-# an apostrophe, "i.e." or a unit after the right operand makes it a dash
-# ("Option B - I'm", "Plan B - 2 days", "in 2024 - i.e.", "x - y is small").
-# Known limit: "Plan B - 2." reads as maths. Vale masks a code span as "*"
-# characters, so a code span on either side is not an operand.
+# reads each cell alone, so nothing comes before it), and the digit "--"
+# range above. There is no arithmetic exception: "5 - 3" and "x - y = z" in
+# prose are dashes. Maths belongs in a code span (`x - y`), which Vale skips.
+# The hyphen (U+2010), non-breaking hyphen (U+2011), small hyphen-minus
+# (U+FE63) and fullwidth hyphen-minus (U+FF0D) follow the same rule: spaced,
+# they are dashes; unspaced, they are hyphens.
 # Each token matches the dash alone (context sits in lookarounds), because
 # Vale finds an alert's line by searching the source for the matched text and
 # markup such as "**Label** —" would otherwise move it to another line.
@@ -41,5 +38,4 @@ tokens:
   - '(?<=\s)--(?=\s)'
   - '(?<![-<>!\d])(?<!(?:^|\s)[(\[{"''“‘]*)--(?=[^\->])'
   - '(?<=\d)--(?!~?\d)(?=[^\->])'
-  - '(?<=[^\s|]\s+)(?<!(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)'
-  - '(?<=(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)(?!\s+(?:\d+(?:[.,]\d+)*%?|[^\W\d_])\s*(?:$|[-+/=<>^|]|[.,;:)\]}](?!\w)))'
+  - '(?<=[^\s|]\s+)[-‐‑﹣－](?=\s+\S)'

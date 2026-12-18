@@ -37,13 +37,12 @@ flagged: quote the title with a plain hyphen instead.
 
 A spaced hyphen (" - ") and a "--" after a word are dashes by default. The
 only exceptions: a list marker at the start of a line, a command flag ("-v",
-"--flag"), a negative number ("-1"), a hyphen that opens a table cell, and a
-whole arithmetic expression. There, the left side is a number, a single
-letter or an operator, the right side is a number or a single letter, and
-only the line end, an operator or closing punctuation follows it ("5 - 3.",
-"n - 1)", "x - y = z", "a = - b"). A word after the right operand makes it a
-dash ("Option B - I'm", "Plan B - 2 days", "x - y is small"); write maths in
-a code span or say "minus". Known limit: "Plan B - 2." reads as maths.
+"--flag"), a negative number ("-1"), a hyphen that opens a table cell, and
+the digit "--" range above. There is no arithmetic exception: "5 - 3" and
+"x - y = z" in prose are dashes. Write maths in a code span (`x - y`), where
+neither reader looks, or say "minus". The hyphen characters U+2010, U+2011,
+U+FE63 and U+FF0D follow the same rule: spaced, they are dashes; unspaced,
+they are hyphens.
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
@@ -83,7 +82,18 @@ VENDORED_PREFIXES = ("app/static/vendor/", "tools/vale/canary/")
 TRANSLATED_SUFFIX = re.compile(r"[-_.](?:cn|es|ja)\.md$", re.IGNORECASE)
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 UNSLOP_NUMBER = re.compile(r"unslop (\d+)\b")
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def get_fence_mark(match):
+    """Return the fence's opening run for a FENCE_OPEN or FENCE_LINE match, or None.
+
+    CommonMark: a backtick fence's info string may not hold a backtick, so
+    "```x``` is crucial" opens no fence. It is an inline code span and prose.
+    """
+    if match is None or (match.group(1)[0] == "`" and "`" in match.group(2)):
+        return None
+    return match.group(1)
 
 
 class CheckError(Exception):
@@ -302,9 +312,8 @@ def split_blocks(lines):
             index += 1
             continue
         else:
-            fence = FENCE_OPEN.match(line)
-            if fence:
-                mark = fence.group(1)
+            mark = get_fence_mark(FENCE_OPEN.match(line))
+            if mark:
                 closer = lambda text, mark=mark: (text.startswith(mark[0] * len(mark))
                                                   and not text.strip(mark[0]))
             elif "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
@@ -351,11 +360,37 @@ def build_group_text(lines, group):
     that opens with "---" is not read as front matter.
     Characters other parsers treat as line breaks (form feed, U+2028, NEL, a
     lone CR) become spaces, so Vale cannot count an extra line.
+    A line that opens with an inline code span of three or more backticks
+    ("```x``` is crucial") is no fence (get_fence_mark), but Vale 3.32 reads
+    it as one and lints nothing after it in the paragraph. That code span
+    becomes "C" letters of the same width, so Vale reads a word and the
+    columns do not move.
     """
     first, last = group
     lead = 0 if first == 1 else 1
-    body = OTHER_LINE_BREAKS.sub(" ", "\n".join(lines[first - 1:last]))
+    rows = [_mask_fence_lookalike(line) for line in lines[first - 1:last]]
+    body = OTHER_LINE_BREAKS.sub(" ", "\n".join(rows))
     return "\n" * lead + body + "\n", first - 1 - lead
+
+
+# A backtick run at a line start, after any container (indent, ">", a list marker).
+LINE_START_BACKTICKS = re.compile(r"^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,})(.*)$")
+
+
+def _mask_fence_lookalike(line):
+    """Return line with a line-opening code span of 3+ backticks turned into "C" letters.
+
+    Only a run whose info string holds a backtick (so it opens no fence) is
+    changed. The span runs to the next run of the same length on the line;
+    with none, only the opening run is changed.
+    """
+    match = LINE_START_BACKTICKS.match(line)
+    if match is None or "`" not in match.group(3):
+        return line
+    start, run = match.start(2), match.group(2)
+    closer = re.compile(r"(?<!`)" + run + r"(?!`)").search(line, match.end(2))
+    end = closer.end() if closer else match.end(2)
+    return line[:start] + "C" * (end - start) + line[end:]
 
 
 OTHER_LINE_BREAKS = re.compile("[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
@@ -435,15 +470,11 @@ THEMATIC_BREAK = re.compile(r"^\s*(?:>\s?)*\s*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
 # A line of block-quote markers alone (">", "> >", "> "): a blank line inside the quote.
 QUOTE_BREAK = re.compile(r"^\s*>(?:\s*>)*\s*$")
-# The arithmetic exception for a spaced hyphen, the same as Dashes.yml. It
-# needs a whole expression: the left side ends in an operator, a number or a
-# single letter; the right operand is a number or a single letter; and after
-# it come only the end of the paragraph, an operator, a table cell edge, or
-# punctuation (".,;:)]}") with no letter or digit right after it. So "5 - 3.",
-# "n - 1)" and "x - y = z" pass, while "Option B - I'm", "Plan B - 2 days",
-# "in 2024 - i.e." and "x - y is small" are dashes.
-LEFT_OPERAND = re.compile(r"(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*\x00])[^\W\d_])$")
-RIGHT_OPERAND = re.compile(r"(?:\d+(?:[.,]\d+)*%?|[^\W\d_])\s*(?:$|[-+/=<>^|]|[.,;:)\]}](?!\w))")
+# Hyphens that are dashes when spaced, the same set as Dashes.yml: the
+# hyphen-minus, the hyphen (U+2010), the non-breaking hyphen (U+2011), the
+# small hyphen-minus (U+FE63) and the fullwidth hyphen-minus (U+FF0D).
+# There is no arithmetic exception: maths belongs in a code span.
+HYPHENS = "-\u2010\u2011\ufe63\uff0d"
 # Em dashes by name or use: horizontal bar, two-em, three-em and small em dash.
 # They have no range exception. The figure dash takes the em dash's digit rule.
 EM_DASH_FAMILY = "―⸺⸻﹘"
@@ -495,9 +526,9 @@ def get_prose_mask(lines, skip_quotes=False):
                 in_alert = False
             in_quote, quote_open, previous_blank = True, False, True
             continue
-        match = FENCE_LINE.match(line)
-        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
-            fence = match.group(1)
+        mark = get_fence_mark(FENCE_LINE.match(line))
+        if mark:
+            fence = mark
             previous_blank = False
             continue
         if "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
@@ -621,33 +652,29 @@ def _is_range(chars, position):
     return ALNUM.match(left) is not None and ALNUM.match(right) is not None
 
 
-def _is_spaced_dash(text, position, next_chars):
+def _is_spaced_dash(text, position, next_chars, previous_chars=()):
     """True when the hyphen at position, with space on both sides, is used as a dash.
 
-    Every spaced hyphen is a dash except: a list marker (nothing before it on
-    the line), a hyphen that opens a table cell ("| - |"; Vale reads each cell
-    alone and never sees it), and a whole arithmetic expression
-    (LEFT_OPERAND on the left, RIGHT_OPERAND and what may follow it on the
-    right: "5 - 3.", "n - 1)", "x - y = z", "a = - b").
-    The expression ends at the end of its line. A hyphen that ends its line
-    takes what follows from the next line of the paragraph.
+    Every spaced hyphen (any of HYPHENS) with text on each side is a dash
+    except a list marker (nothing before it on the line) and a hyphen that
+    opens a table cell ("| - |"; Vale reads each cell alone and never sees
+    it). There is no arithmetic exception: "5 - 3" in prose is a dash, and
+    maths goes in a code span. A hyphen that ends its line takes what
+    follows from the next line of the paragraph. A hyphen other than "-" at
+    a line start is no list marker: it takes what comes before it from the
+    previous line of the paragraph.
     """
-    if position == 0 or not text[position - 1].isspace():
+    if position > 0 and not text[position - 1].isspace():
         return False
     after = text[position + 1:]
     if after and not after[0].isspace():
         return False
     before = text[:position].rstrip()
-    if not before:
+    if not before and text[position] != "-":
+        before = "".join(char for char, _ in previous_chars).rstrip()
+    if not before or before[-1] == "|":
         return False
-    # The expression ends at the line end, as Vale reads it; a hyphen that
-    # ends its line takes its right operand from the next line.
-    rest = after.lstrip() or "".join(char for char, _ in next_chars).lstrip()
-    if not rest:
-        return False
-    if before[-1] == "|":
-        return False
-    return not (LEFT_OPERAND.search(before) and RIGHT_OPERAND.match(rest))
+    return bool(after.strip() or "".join(char for char, _ in next_chars).strip())
 
 
 TOKEN_OPENERS = "([{\"'“‘"
@@ -698,7 +725,7 @@ def scan_line(chars, next_chars=(), previous_chars=()):
             elif (left and not left.isdigit() and left not in DASH_CHARS) or \
                     (right and not right.isdigit() and right not in DASH_CHARS):
                 found.append((column, "Unslop.Dashes", char))
-        elif char == "-" and _is_spaced_dash(text, position, next_chars):
+        elif char in HYPHENS and _is_spaced_dash(text, position, next_chars, previous_chars):
             found.append((column, "Unslop.Dashes", char))
         elif char in ARROW_CHARS:
             found.append((column, "Unslop.Arrows", char))
