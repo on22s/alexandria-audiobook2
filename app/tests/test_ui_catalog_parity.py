@@ -137,6 +137,8 @@ def validate(payload, english, locale):
             counterpart = messages.get(key[:-4] + '.many')
             if counterpart is not None and value != counterpart:
                 errors.append(f'{locale}: {key} must equal its .many text (no plural inflection)')
+        if locale == 'zh-CN' and ('「' in value or '」' in value):
+            errors.append(f'{locale}: {key} uses corner quotes instead of “”')
     safety = [key for key in messages if key.startswith('safety.')]
     if safety and status.get('safety') != 'human-reviewed' and status.get('all') == 'human-reviewed':
         errors.append(f'{locale}: safety text is unreviewed but the locale is offered as reviewed')
@@ -240,6 +242,12 @@ class CheckerFixtureTests(unittest.TestCase):
     def test_chinese_plural_forms_that_differ_are_rejected(self):
         broken = dict(ZH_FIXTURE, **{'setup.finder.many': '匹配到 {count} 项设置们。'})
         self.assertRejected(catalog('zh-CN', broken), ENGLISH_FIXTURE, 'zh-CN', 'must equal its .many')
+
+    def test_chinese_corner_quotes_are_rejected(self):
+        for mark in ('「', '」'):
+            with self.subTest(mark=mark):
+                broken = dict(ZH_FIXTURE, **{'setup.finder.label': f'查找{mark}设置'})
+                self.assertRejected(catalog('zh-CN', broken), ENGLISH_FIXTURE, 'zh-CN', 'corner quotes')
 
     def test_empty_padded_and_interpolated_values_are_rejected(self):
         for value, needle in (('  ', 'empty or padded'), (' 查找设置', 'empty or padded'),
@@ -352,6 +360,11 @@ class RealCatalogTests(unittest.TestCase):
 
     def test_japanese_help_keeps_the_four_examples_together(self):
         self.assertIn('[…]、<…>、《…》、【…】', self.catalogs['ja']['help.field.tp-bracket-roles.what'])
+
+    def test_zh_cn_catalog_has_no_corner_quotes(self):
+        raw = (I18N / 'ui.zh-CN.json').read_text(encoding='utf-8')
+        self.assertNotIn('「', raw)
+        self.assertNotIn('」', raw)
 
     def test_the_english_catalog_matches_a_fresh_harvest_of_the_source(self):
         spec = importlib.util.spec_from_file_location(
