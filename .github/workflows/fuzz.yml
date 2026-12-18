@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       duration_seconds:
-        description: "Fuzzing duration per harness in seconds (default 180)"
+        description: "Fuzzing duration per harness in seconds (default 900)"
         required: false
-        default: "180"
+        default: "900"
         type: string
       target:
         description: "Harness to run"
@@ -118,7 +118,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          DURATION: ${{ inputs.duration_seconds || '180' }}
+          DURATION: ${{ inputs.duration_seconds || '900' }}
           OUT_DIR: ${{ runner.temp }}/fuzz-artifacts/${{ matrix.target }}
         run: |
           set -euo pipefail
