@@ -18,7 +18,7 @@ tools/hyp_fuzz/run.sh fuzz                       # 30 minutes, 2 fuzz processes,
 tools/hyp_fuzz/run.sh fuzz --budget 10m --ref origin/main
 tools/hyp_fuzz/run.sh fuzz -- tests/test_property_dialogue_spans.py   # one module
 tools/hyp_fuzz/run.sh replay /var/tmp/aa2-hypfuzz-results/<run>       # no new fuzzing
-tools/hyp_fuzz/run.sh selftest                   # planted bug, about 3 minutes
+tools/hyp_fuzz/run.sh selftest                   # planted bug, about 4 minutes
 ```
 
 What a run does:
