@@ -757,20 +757,47 @@ def too_large(*paths: pathlib.Path) -> list[str]:
     return big
 
 
+LINE_MAX = 4 << 20
+
+
+def read_lines(path: pathlib.Path, keep=None) -> tuple[list[str], int]:
+    """PATH's lines (those KEEP accepts, if given) and how many were longer than LINE_MAX and skipped.
+
+    Read in 1 MiB blocks with NUL bytes dropped, so a sparse hole the server made in its own log costs
+    neither memory here nor the record that follows it."""
+    lines, skipped, buf, too_long = [], 0, b"", False
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            parts = (buf + chunk.replace(b"\0", b"")).split(b"\n") if chunk else [buf]
+            buf = parts.pop() if chunk else b""
+            for raw in parts:
+                if too_long:
+                    too_long = False  # the tail of a line already skipped
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                if keep is None or keep(text):
+                    lines.append(text)
+            if len(buf) > LINE_MAX:
+                skipped += 0 if too_long else 1
+                buf, too_long = b"", True
+            if not chunk:
+                break
+    return lines, skipped
+
+
 def read_guard_log(path: pathlib.Path) -> list[dict] | None:
-    """The runtime guard's records, or None when the file is missing. Read line by line; NUL padding (a
-    sparse hole the server made in its own log) is stripped so it cannot swallow the record after it."""
+    """The runtime guard's records, or None when the file is missing (read_lines: NULs dropped)."""
     if not path.exists():
         return None
     out = []
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            try:
-                rec = json.loads(line.strip("\0"))
-            except ValueError:
-                continue
-            if isinstance(rec, dict):
-                out.append(rec)
+    for line in read_lines(path)[0]:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
     return out
 
 
@@ -1100,7 +1127,12 @@ def run_triage(ndjson: pathlib.Path, server_log: pathlib.Path, out_dir: pathlib.
         for line in fh:
             if line.strip():
                 events.append(json.loads(line))
-    log_text = server_log.read_text(encoding="utf-8", errors="replace") if server_log.exists() else ""
+    log_text = ""
+    if server_log.exists():
+        diag, skipped = read_lines(server_log, keep=lambda ln: "AlexandriaDiagnostics:" in ln)
+        log_text = "\n".join(diag)
+        if skipped:
+            print(f"api_fuzz: note: {skipped} server.log lines over {LINE_MAX} bytes were not read", file=sys.stderr)
     routes = json.loads(routes_json.read_text(encoding="utf-8")) if routes_json else []
     res = triage(events, log_text, routes, st_rc, kept)
     if guard_log is not None:
@@ -1835,6 +1867,10 @@ def run_sandbox_selftest(check) -> None:
         recs = read_guard_log(bgp / "guard.jsonl")
         check(recs == [{"rule": "write"}, {"rule": "x"}],
               f"triage: NUL padding in the guard log does not swallow the record after it (score5 L3; {recs})")
+        (bgp / "long.log").write_bytes(b"x" * (LINE_MAX + (3 << 20)) + b"\nkept\n" + b"\0" * (3 << 20) + b"also\n")
+        got_l = read_lines(bgp / "long.log")
+        check(got_l == (["kept", "also", ""], 1),
+              f"triage: a line over LINE_MAX is skipped and counted, NULs are dropped, the rest is read ({got_l[1]})")
         (bgp / "r.ndjson").write_text("", encoding="utf-8")
         with open(bgp / "server.log", "wb") as fh:
             fh.truncate(sb.FILE_MAX + 1)
