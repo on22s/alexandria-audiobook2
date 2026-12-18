@@ -23319,6 +23319,7 @@
     , "tests.test_vale_unslop.ScannerTests.test_only_wanted_lines_are_reported"
     , "tests.test_vale_unslop.StubbedValeTests.test_changed_mode_fails_when_vale_drops_the_only_alert"
     , "tests.test_vale_unslop.StubbedValeTests.test_text_mode_skips_quoted_logs"
+    , "tests.test_vale_unslop.StubbedValeTests.test_vale_alerts_on_unchanged_lines_are_dropped"
     , "tests.test_vale_unslop.StubbedValeTests.test_vale_line_numbers_get_the_group_offset"
     , "tests.test_vale_unslop.ValeBinaryTests.test_a_binary_that_only_claims_the_pinned_version_is_refused_unrun"
     , "tests.test_vale_unslop.ValeBinaryTests.test_missing_binary_is_an_error"

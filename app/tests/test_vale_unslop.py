@@ -394,6 +394,17 @@ class StubbedValeTests(unittest.TestCase):
         self.assertEqual(alerts, [("t.md", first + 1, 5, "Unslop.Dashes", "unslop 13: dash.")])
         self.assertLess(len(seen[-1].splitlines()), 10)
 
+    def test_vale_alerts_on_unchanged_lines_are_dropped(self):
+        text = "Old — dash.\nNew line.\n"
+
+        def fake_run_vale(binary, files, cwd):
+            return [(files[0], 1, 5, "Unslop.Dashes", "unslop 13: dash."),
+                    (files[0], 2, 1, "Unslop.AIWords", "unslop 7: word.")]
+
+        with mock.patch.object(tool, "run_vale", fake_run_vale):
+            alerts = tool.lint_documents("vale", {"t.md": (text, {2})}, scan=False)
+        self.assertEqual(alerts, [("t.md", 2, 1, "Unslop.AIWords", "unslop 7: word.")])
+
     def test_changed_mode_fails_when_vale_drops_the_only_alert(self):
         text, first = _deep_block(200, dash_line="Beta, terse, sparsely attributed")
         root = _make_repo(self, {"docs/deep.md": text})
