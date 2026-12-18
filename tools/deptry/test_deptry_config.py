@@ -41,12 +41,15 @@ MODULES = {
     # Experiments: scipy is declared only in requirements-experiments.txt.
     'experiments/probe.py': 'import scipy\nimport aa2_synthetic_experiment_missing\n',
 }
-REQUIREMENTS = {
+CLEAN_REQUIREMENTS = {
     'requirements.txt': 'requests==2.34.2\n',
     'requirements-qwen.txt': 'aa2_synthetic_qwen_package==1.0\n',
     'requirements-experiments.txt': 'scipy==1.15.3\n',
     'requirements-test.txt': 'aa2_synthetic_dev_package==1.0\n',
 }
+# Nothing imports aa2_synthetic_unused_package: the full scan reports DEP002.
+REQUIREMENTS = {**CLEAN_REQUIREMENTS,
+                'requirements.txt': 'requests==2.34.2\naa2_synthetic_unused_package==1.0\n'}
 CLEAN_MODULES = {
     'declared_user.py': 'import requests\n',
     'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
@@ -54,7 +57,7 @@ CLEAN_MODULES = {
 }
 
 
-def _build_tree(root, modules):
+def _build_tree(root, modules, requirements=CLEAN_REQUIREMENTS):
     """Lay out root/app and root/tools/deptry; return the copied deptry_check.py."""
     tools = root / 'tools' / 'deptry'
     tools.mkdir(parents=True)
@@ -64,7 +67,7 @@ def _build_tree(root, modules):
     app.mkdir()
     config = deptry_check.get_config(tools / 'deptry.toml')
     for name in [*config['requirements_files'], *config['requirements_files_dev']]:
-        (app / name).write_text(REQUIREMENTS.get(name, ''), encoding='utf-8')
+        (app / name).write_text(requirements.get(name, ''), encoding='utf-8')
     for name, source in modules.items():
         (app / name).parent.mkdir(parents=True, exist_ok=True)
         (app / name).write_text(source, encoding='utf-8')
@@ -80,7 +83,7 @@ class DeptryConfigTests(unittest.TestCase):
     def setUpClass(cls):
         cls._temp = tempfile.TemporaryDirectory()
         root = Path(cls._temp.name) / 'findings'
-        cls.script = _build_tree(root, MODULES)
+        cls.script = _build_tree(root, MODULES, REQUIREMENTS)
         config_path = cls.script.parent / 'deptry.toml'
         cls.results = {}
         for scan, arguments in deptry_check.get_scan_arguments(
@@ -145,6 +148,7 @@ class DeptryConfigTests(unittest.TestCase):
         self.assertFalse([path for _, _, path in production if path.startswith('experiments/')])
 
     def test_only_full_scan_reports_unused_requirements(self):
+        self.assertIn(('DEP002', 'aa2_synthetic_unused_package', 'requirements.txt'), self._findings('full'))
         self.assertFalse([item for item in self._findings('production') if item[0] == 'DEP002'])
         scans = deptry_check.get_scan_arguments(deptry_check.get_config(deptry_check.CONFIG))
         self.assertIn('--ignore', scans['production'])
