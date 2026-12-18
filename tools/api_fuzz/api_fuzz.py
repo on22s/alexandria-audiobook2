@@ -1804,8 +1804,11 @@ def _io_uring_enabled() -> bool:
 
 
 def _quota_call_keys() -> list[str]:
-    nr = SANDBOX._SECCOMP_ARCH.get(os.uname().machine, (0, {}))[1]
-    return [f"seccomp: no {n} (per-user quota)" for n in SANDBOX._QUOTA_CALLS if n in nr]
+    """The refused per-user-quota calls, listed here rather than read from sandbox.py, so dropping one there fails."""
+    names = ("inotify_init1", "fanotify_init", "add_key", "request_key", "keyctl")
+    if os.uname().machine == "x86_64":
+        names = ("inotify_init", *names)  # aarch64 has no inotify_init
+    return [f"seccomp: no {n} (per-user quota)" for n in names]
 
 
 def _other_process_keys() -> list[str]:
@@ -2395,6 +2398,10 @@ def _boundary_selftest(check, bwrap: str, base: pathlib.Path) -> None:
                 "limits: no POSIX message queue (RLIMIT_MSGQUEUE 0)", *_quota_call_keys(),
                 f"disk: {(sc / 'work' / 'srv').resolve()} is a tmpfs of at most SRV_MAX bytes"):
         check(rep_.get(key, [False])[0], f"sandbox run: the probe checks '{key}'")
+    want_lim = f"memory {sb.MEMORY_MAX >> 20} MiB, swap 0 MiB, {sb.TASKS_MAX} tasks, cpu.idle 1"
+    check(rep_.get(sb.LIMITS_KEY, [False, ""])[1] == want_lim,
+          f"sandbox run: the scope applies MemoryMax, MemorySwapMax=0, TasksMax and CPUWeight=idle "
+          f"({rep_.get(sb.LIMITS_KEY, [False, ''])[1]})")
     # The special-file scan must see what Landlock and seccomp would hide (Rule 21): the real
     # sandbox without them reports the planted socket and FIFO by name.
     argv = sb.build_argv(bwrap, str(sc), [str(pathlib.Path(me).parent), str(outside),
