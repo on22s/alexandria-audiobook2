@@ -2965,6 +2965,7 @@
   "safety.abs.send-outcome.failed": "发送在投递前被拒绝；可以安全修复后重试。本地导出未更改（{bytes} 字节，SHA-256 {sha}）。",
   "safety.abs.send-outcome.sent": "已投递——文件字节已验证。本地导出未更改（{bytes} 字节，SHA-256 {sha}）。",
   "safety.abs.send-outcome.unknown": "结果未知——重试前请验证。在字节验证确认投递之前，重新发送会一直被阻止。本地导出未更改（{bytes} 字节，SHA-256 {sha}）。",
+  "safety.abs.send-refused": "发送被拒绝。本地导出未更改。",
   "safety.abs.sending": "正在发送…本地导出保持原位。你可以取消；已取消的发送可能仍已到达，因此任何重试前都会先检查。",
   "safety.abs.verify": "发送后，请选择“验证投递”将远程文件与此导出进行比较。在字节匹配之前，投递保持未确认，重复发送保持阻止。权利确认不能取代该检查。",
   "safety.abs.verify.other": "状态：{status}",
