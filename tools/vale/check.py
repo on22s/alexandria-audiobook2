@@ -630,16 +630,12 @@ def _is_double_hyphen_dash(text, start, next_chars):
 
 
 def _starts_token(text, start):
-    """True when only space or opening brackets and quotes come before start in its token.
+    """True when only opening brackets and quotes stand between start and a space or the line start.
 
-    A straight quote right after a word closes a quote ('"go"--then'), so it
-    does not open a token.
+    A quote right after a word closes a quote, so '"go"--then' is not a token start.
     """
     index = start - 1
     while index >= 0 and text[index] in TOKEN_OPENERS:
-        if text[index] in "\"'" and index > 0 and not text[index - 1].isspace() \
-                and text[index - 1] not in TOKEN_OPENERS:
-            return False
         index -= 1
     return index < 0 or text[index].isspace()
 

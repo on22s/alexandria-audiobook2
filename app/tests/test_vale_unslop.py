@@ -328,6 +328,7 @@ SCANNER_CASES = [
     ("| seed | — |", []),
     ("A well-known, re-run word with --option and -v flags.", []),
     ("A long--option word.", [(1, "Dashes")]),
+    ("<!-- note --> - an HTML block line, not a dash.", []),
     ("Open Setup → Script.", [(1, "Arrows")]),
     ("Tags go A ← B, A ⇒ B, A ⇐ B and A ⟶ B.", [(1, "Arrows")] * 4),
     ("Tags go A ↔ B, A ➜ B, A ⇔ B, A ⟵ B, A ⟷ B and A ➔ B.", [(1, "Arrows")] * 6),
@@ -380,7 +381,7 @@ class ScannerTests(unittest.TestCase):
 DASH_ALLOWLIST = [
     ("list marker", "- item one\n- - nested item", "Item - then the rest."),
     ("command flag -x", "Run it with -v.", "Plan - v."),
-    ("command flag --flag", 'Run it with --verbose or ("--flag").', "The plan--then we left."),
+    ("command flag --flag", '--verbose is on, and so is ("--flag") or \'--quiet\'.', "The plan--then we left."),
     ("command flag after a space", "Pass --dry-run first.", "The plan -- then we left."),
     ("negative number", "It is -1, = -5 and (-3).", "The cache shrank - 40% of it."),
     ("numbers", "It is 5 - 3, 40% - 10% and 2024 - 2025.", "Phase 2 - the plan."),
@@ -704,11 +705,11 @@ class ChangedPathTests(unittest.TestCase):
         self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"notes-it.md": {1}})
 
     def test_a_form_feed_or_lone_cr_does_not_move_line_numbers(self):
-        root = _make_repo(self, {"a.md": "One \f page.\nTwo.\n\nPlain.\n"})
-        Path(root, "a.md").write_bytes("One \f page.\nTwo \r cr.\n\nPlain — dash.\n".encode("utf-8"))
-        self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"a.md": {2, 4}})
+        root = _make_repo(self, {"a.md": "One \f page.\n\nPlain.\n"})
+        Path(root, "a.md").write_bytes("One \f page.\nTwo \r cr.\nThree — dash.\n\nPlain.\n".encode("utf-8"))
+        self.assertEqual(tool.get_changed_lines(root, "HEAD"), {"a.md": {2, 3}})
         code, out = self._run_changed(root)
-        self.assertEqual((code, [line.split(":")[:2] for line in out.splitlines()]), (1, [["a.md", "4"]]))
+        self.assertEqual((code, [line.split(":")[:2] for line in out.splitlines()]), (1, [["a.md", "3"]]))
 
     @unittest.skipIf(os.name == "nt", "needs a symlink")
     def test_a_changed_path_that_is_not_a_file_is_exit_2(self):
