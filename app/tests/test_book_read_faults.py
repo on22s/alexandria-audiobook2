@@ -56,6 +56,159 @@ class BookReadFaultTests(unittest.TestCase):
                 self.assertEqual(raw, manifest.read_bytes())
                 self.assertEqual(b"synthetic audio", audio.read_bytes())
 
+    def test_chapter_listing_logs_validation_reason_and_keeps_valid_pending_as_409(self):
+        class _InterruptBeforeCommit(RuntimeError):
+            pass
+
+        with editor_http_fixture() as (root, _, states, _):
+            folder = Path(editor._chapter_export_dir())
+            folder.mkdir()
+            audio = folder / "one.mp3"
+            audio.write_bytes(b"synthetic audio")
+            manifest = folder / "manifest.json"
+            raw = json.dumps({"chapters": [{"file": audio.name, "index": 0}]}).encode()
+            manifest.write_bytes(raw)
+            app = FastAPI()
+            app.include_router(editor.router)
+            app.include_router(script.router)
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            journal = root / books.JOURNAL
+            duplicate_journal = b'{"version":3,"version":4}'
+
+            with patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=editor.SCRIPT_PATH,
+                                CONFIG_PATH=editor.CONFIG_PATH, process_state=states), \
+                    patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                journal.write_bytes(duplicate_journal)
+                with self.assertLogs("AlexandriaUI", level="WARNING") as chapter_logs:
+                    chapter_resp = client.get("/api/chapter_exports")
+                self._assert_fault(chapter_resp, root, 500, books.BookTransactionError.DETAIL,
+                                   "safety.generation.book_recovery_detail")
+                self.assertEqual(duplicate_journal, journal.read_bytes())
+                recover.assert_not_called()
+                self.assertIn("Duplicate active-book transaction field", "\n".join(chapter_logs.output))
+
+                with self.assertLogs("AlexandriaUI", level="WARNING") as script_logs:
+                    script_resp = client.get("/api/annotated_script")
+                self._assert_fault(script_resp, root, 500, books.BookTransactionError.DETAIL,
+                                   "safety.generation.book_recovery_detail")
+                self.assertIn("Duplicate active-book transaction field", "\n".join(script_logs.output))
+                self.assertEqual(duplicate_journal, journal.read_bytes())
+
+                journal.unlink()
+                recover.reset_mock()
+
+                def interrupt(*_args, **_kwargs):
+                    raise _InterruptBeforeCommit()
+
+                with patch.object(books, "_validate_staged_replacement", side_effect=interrupt), \
+                        patch.object(books, "_retire_unpublished_journal", side_effect=interrupt), \
+                        self.assertRaises(_InterruptBeforeCommit):
+                    with books.ensure_book_state(root):
+                        books.apply_book_state_locked(root, {"state.json": b'{"active_book_id":"next"}'}, [])
+                self.assertEqual("valid", books.get_book_journal_status(root))
+                recover.reset_mock()
+                pending_bytes = journal.read_bytes()
+                pending_resp = client.get("/api/chapter_exports")
+                self.assertEqual(409, pending_resp.status_code, pending_resp.text)
+                self.assertEqual("error.book.chunk_snapshot_unreadable", pending_resp.json()["message_key"])
+                self.assertNotIn(str(root), pending_resp.text)
+                self.assertEqual(pending_bytes, journal.read_bytes())
+                self.assertEqual(raw, manifest.read_bytes())
+                self.assertEqual(b"synthetic audio", audio.read_bytes())
+                recover.assert_not_called()
+
+    def test_download_and_export_reads_report_damaged_journal_without_recovery(self):
+        import project_scope_exports as exports
+
+        class _InterruptBeforeCommit(RuntimeError):
+            pass
+
+        with editor_http_fixture() as (root, _, _, _):
+            mp3 = root / "cloned_audiobook.mp3"
+            m4b = root / "audiobook.m4b"
+            aud = root / "audacity_export.zip"
+            ch_dir = Path(editor._chapter_export_dir())
+            ch_dir.mkdir()
+            ch = ch_dir / "one.mp3"
+            epub = root / "readaloud.epub"
+            for path in (mp3, m4b, aud, ch, epub):
+                path.write_bytes(b"synthetic")
+                exports.record_export_publication(root, path)
+            (ch_dir / "manifest.json").write_text(
+                json.dumps({"chapters": [{"file": "one.mp3", "index": 0}]}), encoding="utf-8")
+            token = books.get_book_operation_token(root)
+            journal = root / books.JOURNAL
+            damaged = b"{malformed"
+            app = FastAPI()
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            app.include_router(editor.router)
+
+            download_calls = (
+                ("HEAD /api/audiobook", lambda c: c.head("/api/audiobook")),
+                ("GET /api/audiobook", lambda c: c.get("/api/audiobook")),
+                ("GET /api/audiobook_m4b", lambda c: c.get("/api/audiobook_m4b")),
+                ("GET /api/export_audacity", lambda c: c.get("/api/export_audacity")),
+                ("GET /api/export_zip", lambda c: c.get("/api/export_zip")),
+                ("GET /api/chapter_exports/file/one.mp3", lambda c: c.get("/api/chapter_exports/file/one.mp3")),
+                ("GET /api/chapter_exports/zip", lambda c: c.get("/api/chapter_exports/zip")),
+                ("GET /api/readaloud_epub", lambda c: c.get("/api/readaloud_epub")),
+                ("GET /api/readaloud_epub/audio", lambda c: c.get("/api/readaloud_epub/audio")),
+            )
+            abs_preview = lambda c: c.post("/api/abs/preview", json={
+                "expected_book_token": token,
+                "base_url": "http://abs.invalid:13378",
+                "export_file": "cloned_audiobook.mp3",
+                "library_id": "lib1",
+                "folder_id": "fol1",
+                "title": "T",
+            })
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(editor, "M4B_PATH", str(m4b)), \
+                    patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                journal.write_bytes(damaged)
+                for name, call in download_calls:
+                    with self.subTest(route=name, fault="damaged"):
+                        response = call(client)
+                        if name.startswith("HEAD "):
+                            self.assertEqual(500, response.status_code)
+                        else:
+                            self._assert_fault(response, root, 500, books.BookTransactionError.DETAIL,
+                                               "safety.generation.book_recovery_detail")
+                        self.assertEqual(damaged, journal.read_bytes())
+                recover.assert_not_called()
+
+                with self.subTest(route="POST /api/abs/preview", fault="damaged"):
+                    response = abs_preview(client)
+                    self._assert_fault(response, root, 500, books.BookTransactionError.DETAIL,
+                                       "safety.generation.book_recovery_detail")
+                    self.assertEqual(damaged, journal.read_bytes())
+
+                journal.unlink()
+                recover.reset_mock()
+
+                def interrupt(*_args, **_kwargs):
+                    raise _InterruptBeforeCommit()
+
+                with patch.object(books, "_validate_staged_replacement", side_effect=interrupt), \
+                        patch.object(books, "_retire_unpublished_journal", side_effect=interrupt), \
+                        self.assertRaises(_InterruptBeforeCommit):
+                    with books.ensure_book_state(root):
+                        books.apply_book_state_locked(root, {"state.json": b'{"active_book_id":"next"}'}, [])
+                self.assertEqual("valid", books.get_book_journal_status(root))
+                recover.reset_mock()
+                pending_bytes = journal.read_bytes()
+                for name, call in download_calls:
+                    with self.subTest(route=name, fault="valid_pending"):
+                        response = call(client)
+                        self.assertEqual(500, response.status_code)
+                        if not name.startswith("HEAD "):
+                            self.assertNotEqual(books.BookTransactionError.DETAIL, response.text)
+                        self.assertEqual(pending_bytes, journal.read_bytes())
+                recover.assert_not_called()
+
     def test_reads_report_busy_and_damaged_books_and_recover_after_release(self):
         rows = [{"id": i, "uid": f"line-{i}", "speaker": "A", "text": text, "status": "pending"}
                 for i, text in enumerate(("Synthetic", "sentence."))]

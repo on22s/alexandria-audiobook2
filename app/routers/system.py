@@ -42,6 +42,7 @@ from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_
 
 
 from core import (
+    AppError,
     get_task_lifecycle,
     API_LOG_DIR,
     CONFIG_PATH,
@@ -807,14 +808,16 @@ def _write_remote_optimize_task_log(category: str, message: str, *, ssh_alias: s
 
 
 def _get_remote_reload_failure(message):
-    """Extract a safe category and optional exit code from a remote reload failure."""
+    """Extract a safe category and optional exit code from a reload failure."""
     category = get_settings_failure_category(message)
     exit_code = None
-    if category.startswith("ssh_exit_"):
-        try:
-            exit_code = int(category[len("ssh_exit_"):])
-        except ValueError:
-            exit_code = None
+    for prefix in ("ssh_exit_", "lms_load_exit_"):
+        if category.startswith(prefix):
+            try:
+                exit_code = int(category[len(prefix):])
+            except ValueError:
+                exit_code = None
+            break
     return category, exit_code
 
 
@@ -887,7 +890,16 @@ async def lmstudio_optimize(req: LMStudioOptimizeRequest):
         if not is_remote_llm(full_cfg.get("llm_mode", "local"), cfg.get("base_url", "")):
             ok, msg = apply_lmstudio_settings(model_name, ideal=req.enable)
             if not ok:
-                raise HTTPException(status_code=502, detail=msg)
+                category, exit_code = _get_remote_reload_failure(msg)
+                _log_llm_failure("optimize", operation='reload', resource='local',
+                                 exit_code=exit_code, category=category)
+                _write_remote_optimize_task_log(category, msg)
+                raise AppError(
+                    502,
+                    f"Could not apply local LM Studio settings ({category}). See the lmstudio_optimize log.",
+                    key="error.llm.local_optimize_failed",
+                    values={"category": category},
+                )
             return _get_reload_response(msg)
 
         # Remote: needs the SSH host alias (e.g. "tnr-0" from `tnr connect`).

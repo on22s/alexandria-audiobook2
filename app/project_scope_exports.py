@@ -201,17 +201,28 @@ def _receipt_key(root, path):
 
 @contextmanager
 def export_reader_admission(root):
-    from book_state_transaction import ensure_book_state, is_book_state_admitted
+    from book_state_transaction import (BookTransactionError, ensure_book_state,
+                                        is_book_state_admitted, raise_if_book_journal_invalid)
     root = os.path.abspath(root)
     if is_book_state_admitted(root):
         yield
         return
+    entered = False
     try:
-        with ensure_book_state(root, timeout=0, recover=False):
+        with ensure_book_state(root, timeout=0, recover=False,
+                               guard=lambda: raise_if_book_journal_invalid(root)):
+            entered = True
             yield
     except TimeoutError as error:
+        if entered:
+            raise
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail='Book metadata is busy; retry the download.') from error
+    except BookTransactionError as error:
+        if entered:
+            raise
+        from voice_storage import raise_book_fault
+        raise_book_fault(error)
 
 
 def read_book_state_bounded(root):
