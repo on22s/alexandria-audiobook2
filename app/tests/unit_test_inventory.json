@@ -4815,6 +4815,7 @@
   ]
   , "test_cpu_fixture_lock": [
     "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_exception_restores_the_callers_inherited_claim_without_borrowing_it"
+    , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_fixture_lock_marks_env_so_child_tests_keep_it"
     , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_lease_is_native_and_external_lease_stays_protected"
   ]
   , "test_cpu_speaker_windows_archive": [
@@ -9211,8 +9212,10 @@
     , "tests.test_gpu_guard.LockPathAgreementTest.test_default_lock_is_private_during_a_test_run"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_importing_tests_after_gpu_guard_clears_cached_default_lock"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_inherited_test_lock_is_preserved_without_extra_dir"
+    , "tests.test_gpu_guard.LockPathAgreementTest.test_marker_without_private_lock_still_privatizes"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_no_chain_names_a_lock_other_than_the_shared_one"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_no_chain_writes_its_queue_log_outside_the_repo"
+    , "tests.test_gpu_guard.LockPathAgreementTest.test_parent_sets_marker_and_grandchild_inherits_lock_without_extra_dir"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_the_default_is_the_same_from_any_working_directory"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_the_guard_and_gpu_job_agree_on_the_default_lock"
     , "tests.test_gpu_guard.LockPathAgreementTest.test_the_queue_log_default_is_the_repo_one_too"

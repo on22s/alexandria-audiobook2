@@ -285,6 +285,82 @@ class LockPathAgreementTest(unittest.TestCase):
                          if name.startswith('aa2-test-gpu-lock-')]
             self.assertEqual([], leftovers)
 
+    def test_parent_sets_marker_and_grandchild_inherits_lock_without_extra_dir(self):
+        app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = textwrap.dedent("""
+            import os, subprocess, sys
+            import tests
+            assert os.environ.get('AA2_TEST_GPU_LOCK_SET') == '1', os.environ.get('AA2_TEST_GPU_LOCK_SET')
+            parent_lock = os.environ['GPU_LOCK']
+            assert os.path.basename(os.path.dirname(os.path.realpath(parent_lock))).startswith(
+                'aa2-test-gpu-lock-'), parent_lock
+            tmpdir = os.environ['TMPDIR']
+            before = sorted(n for n in os.listdir(tmpdir) if n.startswith('aa2-test-gpu-lock-'))
+            assert len(before) == 1, before
+            grandchild = (
+                "import os, tests\\n"
+                "expected = os.environ['EXPECTED_PARENT_LOCK']\\n"
+                "tmpdir = os.environ['TMPDIR']\\n"
+                "before = os.environ['BEFORE_LOCK_DIRS'].split(',')\\n"
+                "assert os.environ['GPU_LOCK'] == expected, (os.environ['GPU_LOCK'], expected)\\n"
+                "assert os.environ.get('AA2_TEST_GPU_LOCK_SET') == '1'\\n"
+                "after = sorted(n for n in os.listdir(tmpdir) if n.startswith('aa2-test-gpu-lock-'))\\n"
+                "assert after == before, (before, after)\\n"
+                "print('GRANDCHILD_LOCK_OK')\\n"
+            )
+            env = dict(os.environ, EXPECTED_PARENT_LOCK=parent_lock,
+                       BEFORE_LOCK_DIRS=','.join(before))
+            res = subprocess.run([sys.executable, '-c', grandchild], cwd=os.getcwd(),
+                                 env=env, capture_output=True, text=True, timeout=60)
+            assert res.returncode == 0, res.stdout + res.stderr
+            assert 'GRANDCHILD_LOCK_OK' in res.stdout, res.stdout
+            print('PARENT_AND_GRANDCHILD_OK')
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+            env.pop('GPU_LOCK', None)
+            env.pop('AA2_TEST_GPU_LOCK_SET', None)
+            result = subprocess.run([sys.executable, '-c', code], cwd=app_dir,
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn('PARENT_AND_GRANDCHILD_OK', result.stdout)
+            leftovers = [name for name in os.listdir(tmp)
+                         if name.startswith('aa2-test-gpu-lock-')]
+            self.assertEqual([], leftovers)
+
+    def test_marker_without_private_lock_still_privatizes(self):
+        app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        repo_dir = os.path.dirname(app_dir)
+        from alexandria_file_lock import get_default_gpu_lock_path
+        queue_lock = get_default_gpu_lock_path(repo_dir)
+        code = textwrap.dedent("""
+            import os
+            import tests
+            lock = os.environ.get('GPU_LOCK', '')
+            assert lock, repr(lock)
+            real_lock = os.path.realpath(lock)
+            assert real_lock != os.path.realpath(os.environ['QUEUE_LOCK']), real_lock
+            assert os.path.basename(os.path.dirname(real_lock)).startswith(
+                'aa2-test-gpu-lock-'), real_lock
+            assert os.environ.get('AA2_TEST_GPU_LOCK_SET') == '1'
+            print('PRIVATIZED_OK')
+        """)
+        for label, value in [('unset', None), ('empty', ''), ('queue', queue_lock)]:
+            with self.subTest(gpu_lock=label), tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp,
+                           AA2_TEST_GPU_LOCK_SET='1', QUEUE_LOCK=queue_lock)
+                if value is None:
+                    env.pop('GPU_LOCK', None)
+                else:
+                    env['GPU_LOCK'] = value
+                result = subprocess.run([sys.executable, '-c', code], cwd=app_dir,
+                                        env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertIn('PRIVATIZED_OK', result.stdout)
+                leftovers = [name for name in os.listdir(tmp)
+                             if name.startswith('aa2-test-gpu-lock-')]
+                self.assertEqual([], leftovers)
+
     def test_windows_default_task_admission_needs_no_bash_and_still_holds_a_lock(self):
         from experiments import gpu_guard
         with tempfile.TemporaryDirectory(prefix='TTS Story Work ') as root, \

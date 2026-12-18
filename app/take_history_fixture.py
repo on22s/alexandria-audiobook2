@@ -1,7 +1,7 @@
-"""CPU fixture helpers for E2E take-history seeding and server wrappers.
+"""Shared CPU fixture helpers for take-publication tests and E2E scripts.
 
-These helpers mirror the synthetic take-publication test fixture without
-importing the ``tests`` package from ``tools/e2e/``.
+Lives outside ``tests/`` so ``tools/e2e/`` and ``TakePublicationTests`` share
+one implementation without importing the ``tests`` package from E2E wrappers.
 """
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -25,7 +25,7 @@ from synthesis_settings import get_synthesis_window_settings
 
 
 @contextmanager
-def fixture_owner():
+def use_fixture_owner():
     mutex = threading.Lock()
 
     @contextmanager

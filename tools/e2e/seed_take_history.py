@@ -22,8 +22,8 @@ from take_retention import get_take_history_policy, set_take_history_policy
 from take_history_fixture import (
     build_fixture_engine,
     capture_fixture_admission,
-    fixture_owner,
     render_fixture_audio,
+    use_fixture_owner,
 )
 
 
@@ -45,7 +45,7 @@ def main(data_dir):
     manager.save_chunks([dict(id=0, uid='line', text='Original synthetic words.',
         speaker='NARRATOR', instruct='', take=2, status='done',
         audio_path='voicelines/prior.wav', audio_revision='original-revision')])
-    with fixture_owner():
+    with use_fixture_owner():
         engine = build_fixture_engine()
         (target / 'config.json').write_text(json.dumps({'tts': {
             **engine.get_model_settings(), 'synthesis_recovery': engine._synthesis_recovery}}))

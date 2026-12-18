@@ -8,7 +8,6 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import tempfile
-from unittest.mock import patch
 
 
 TEST_GPU_LOCK_MARKER = 'AA2_TEST_GPU_LOCK_SET'
@@ -36,9 +35,18 @@ def use_private_cpu_fixture_lock():
     """
     with tempfile.TemporaryDirectory(prefix='aa2-cpu-fixture-lock-') as directory:
         lock = Path(directory) / 'gpu.lock'
-        with patch.dict(os.environ, {
+        updates = {
             'GPU_LOCK': str(lock),
             'ALEXANDRIA_GPU_LOCK_HELD': '0',
             TEST_GPU_LOCK_MARKER: '1',
-        }):
+        }
+        previous = {key: os.environ[key] for key in updates if key in os.environ}
+        os.environ.update(updates)
+        try:
             yield lock
+        finally:
+            for key in updates:
+                if key in previous:
+                    os.environ[key] = previous[key]
+                else:
+                    os.environ.pop(key, None)
