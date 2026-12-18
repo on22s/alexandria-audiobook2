@@ -2738,6 +2738,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("", text, " \n ", (False, False)),
                 ("", text, "Rain fell.\n\nThen she came back.", (False, False)),
                 ("", text, "again.’ He nodded.", (False, True)),
+                # fix10 fermut: a closer as the next chunk's first character still counts
+                ("", text, "’ he said.\n\nRain fell.", (False, True)),
                 ("", text, "again.' He nodded.", (False, True)),
                 ("", text, "again′ he said.", (False, True)),
                 ("", text, "a" * 499 + "’", (False, True)),
