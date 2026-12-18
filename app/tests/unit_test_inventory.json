@@ -10540,6 +10540,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_that_closes_after_its_pause_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_speech_that_may_still_close_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_accepts_folded_marks_but_needs_the_actual_half"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_after_an_elided_word_keeps_the_main_reading"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_folds_width_and_doubled_dots"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_split_pause_keeps_both_notice_and_cry_spoken_live"

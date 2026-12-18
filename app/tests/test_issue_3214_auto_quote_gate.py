@@ -2669,6 +2669,20 @@ class AutoQuoteGateTests(unittest.TestCase):
                 with self.subTest(chunks=chunks, rows=reply, system=system):
                     self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), codes[verdict])
 
+    def test_split_pause_after_an_elided_word_keeps_the_main_reading(self):
+        # #3322 known limit (To file): a pause cut at the chunk's end has its closer in the next chunk, and
+        # that mark counts as one the speech may close on, so main decides. Verdicts measured on main:
+        # C live, counted and verified only; A accepted on every path.
+        for lead in ("Give ‘em room.", "They played rock ‘n’ roll."):
+            for half, rest in (("…", "?"), ("...", "!")):
+                chunks = [f"{lead} She turned. ‘{half}", f"{rest}’ He left."]
+                after = [spoken(rest), *narrated("He left.")]
+                for rows, expected in (([*narrated(f"{lead} She turned."), spoken(half)], "10101"),
+                                       (narrated(chunks[0]), "11111")):
+                    for system in (False, True):
+                        with self.subTest(chunks=chunks, rows=rows, system=system):
+                            self.assertEqual(self.get_recovery_bits(chunks, [rows, after], 0, system), expected)
+
     def test_pause_bounds_read_only_the_neighbouring_chunks(self):
         # #3322 (score6 L1, L2): the chunk's first paragraph may continue the previous chunk unless that
         # chunk ends with a blank line; the last paragraph may run on into a next chunk that holds a
@@ -2799,6 +2813,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("Rain fell.\n\nGive ‘em all " + "a" * 487 + " ‘…?’ He left.", False),
                 # only the pause's own paragraph counts
                 ("Give ‘em.\n\n‘…?’ He left.", False),
+                ("Give ‘em a hand.\n\n‘…?’ He left.", False),
                 # a pause whose closer the scanner would not close is no pause
                 ("Give ‘em room. She said ‘…?’s all.", False)):
             for text in (chunk, chunk + later) if "\n\n" not in chunk else (chunk,):
