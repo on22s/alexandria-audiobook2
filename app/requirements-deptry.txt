@@ -1,0 +1,7 @@
+# Monthly import-to-requirements check (tools/deptry/, .github/workflows/deptry-monthly.yml).
+#
+# NOT installed by app/requirements.txt (Pinokio runtime) or app/requirements-test.txt
+# (unit shards). Only the monthly workflow installs it. Locally, install it into a
+# scratch folder and put that on PYTHONPATH; never into app/env:
+#   uv pip install --python app/env/bin/python --target <scratch> -r app/requirements-deptry.txt
+deptry==0.25.1
