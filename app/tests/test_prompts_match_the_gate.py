@@ -56,6 +56,100 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("mixed_quote_region", {f["code"] for f in report["findings"]})
 
+    def test_quoted_thought_and_mimicry_are_spoken_like_dialogue(self):
+        # #3331: quoted thought and mimicry are the character's speech turn. The rule
+        # names no tags and gives no example tags: a version that did made the model
+        # drop the comma before the closing quote, which the gate rejects.
+        rule = next(line for line in self.prompt.splitlines() if line.startswith("7. "))
+        self.assertIn("Thought and mimicry inside quote marks are speech", rule)
+        self.assertIn("SPOKEN entry", rule)
+        for unwanted in ('("', "NARRATOR", "title"):
+            self.assertNotIn(unwanted, rule)
+        source = 'She sat down. "I should leave now," Mara thought. "Leave now," Tom mimicked.'
+        spoken = [{"type": "NARRATOR", "text": "She sat down."},
+                  {"type": "SPOKEN", "text": "I should leave now,"},
+                  {"type": "NARRATOR", "text": "Mara thought."},
+                  {"type": "SPOKEN", "text": "Leave now,"},
+                  {"type": "NARRATOR", "text": "Tom mimicked."}]
+        self.assertTrue(validate_segment_quality(source, spoken)["passed"])
+        narrated = [{"type": "NARRATOR", "text": "She sat down. I should leave now, Mara thought."}] + spoken[3:]
+        report = validate_segment_quality(source, narrated)
+        self.assertFalse(report["passed"])
+        self.assertTrue({"quote_region_misclassified", "crosses_quote_boundary", "mixed_quote_region"}
+                        & {f["code"] for f in report["findings"]}, report["findings"])
+
+    def test_thought_and_mimicry_rule_reaches_step1_requests(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        import three_pass_generate as tp
+        from generate_script import LLMGenParams
+
+        expected_rule = (
+            "7. Thought and mimicry inside quote marks are speech: words a character thinks, "
+            "or repeats in imitation of someone else, are that character's SPOKEN entry, "
+            "exactly like quoted dialogue."
+        )
+        source = 'She sat down. "I should leave now," Mara thought. "Leave now," Tom mimicked.'
+        reply = [
+            {"type": "NARRATOR", "text": "She sat down."},
+            {"type": "SPOKEN", "text": "I should leave now,"},
+            {"type": "NARRATOR", "text": "Mara thought."},
+            {"type": "SPOKEN", "text": "Leave now,"},
+            {"type": "NARRATOR", "text": "Tom mimicked."},
+        ]
+        response = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(reply, ensure_ascii=False)),
+                finish_reason="stop",
+            )]
+        )
+        params = LLMGenParams(segmentation="llm")
+        for label, call, extra_args in (
+            ("segment_chunk", tp.segment_chunk, ()),
+            ("segment_chunk_with_context", tp.segment_chunk_with_context, ("Earlier.", "Later.")),
+        ):
+            with self.subTest(call=label):
+                client = MagicMock()
+                client.chat.completions.create.return_value = response
+                result = call(client, "test-model", source, *extra_args, params)
+                self.assertEqual(reply, result)
+                client.chat.completions.create.assert_called_once()
+                messages = client.chat.completions.create.call_args.kwargs["messages"]
+                self.assertEqual("system", messages[0]["role"])
+                self.assertIn(expected_rule, messages[0]["content"])
+
+    def test_pre_rule7_checkpoint_does_not_resume_silently_under_new_prompt(self):
+        import tempfile
+        from unittest.mock import patch
+
+        import default_prompts
+        import three_pass_generate as tp
+        from generate_script import LLMGenParams
+
+        sys_prompt, usr_prompt = default_prompts.load_segment_prompts()
+        old_lines = [line for line in sys_prompt.splitlines() if not line.startswith("7. ")]
+        old_sys_prompt = "\n".join(old_lines)
+        self.assertNotEqual(sys_prompt, old_sys_prompt)
+
+        source = 'She sat down. "I should leave now," Mara thought.'
+        params = LLMGenParams(segmentation="llm")
+        new_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
+        with patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
+            old_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
+
+        self.assertEqual(old_fp["source_sha256"], new_fp["source_sha256"])
+        self.assertNotEqual(old_fp["settings_sha256"], new_fp["settings_sha256"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "script.json")
+            saved_rows = [{"type": "NARRATOR", "text": "She sat down."}]
+            tp._save_three_pass_checkpoint(out_path, old_fp, "segment", saved_rows, 1, [], [])
+            self.assertIsNotNone(tp._load_three_pass_checkpoint(out_path, old_fp, chunk_count=1))
+            self.assertIsNone(tp._load_three_pass_checkpoint(out_path, new_fp, chunk_count=1))
+            self.assertTrue(os.path.exists(tp.three_pass_checkpoint_path(out_path)))
+
 
 class Pass2PromptLabelsEveryEntry(unittest.TestCase):
     def test_michel2_opens_as_an_every_entry_task_and_names_narration_first(self):

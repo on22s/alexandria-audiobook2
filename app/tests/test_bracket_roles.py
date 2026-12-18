@@ -385,7 +385,7 @@ class DefaultParityTests(unittest.TestCase):
 
     def test_identity_gains_a_key_only_off_the_default(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["settings_sha256"]
-        self.assertEqual("fc67ee2f69056bba4864b2bfec5b24a472a98774813ebc5ef9f7a601ed6d8f9a", golden)
+        self.assertEqual("3251f8aea438e815e3589ab8175165787954ef881221bc2b7a3b11b750c4237d", golden)
 
         def fingerprint(roles):
             return tp.three_pass_fingerprint(support.SOURCE, "m", support.CHUNK_SIZE, support.get_params(
@@ -395,7 +395,7 @@ class DefaultParityTests(unittest.TestCase):
             ("other", {"angle": "speech"}))}
         self.assertEqual(golden, prints["default"])
         # The version 1 choice is part of the saved checkpoint identity.
-        self.assertEqual("840aef46677b0a4a2d861c0e61418108e07fbf8c3a520cb7b282910f7daf58ae", prints["speech"])
+        self.assertEqual("9b774e9f6370a7f72cb143490b8fb0a3068913483df69929c3fbae11719216c4", prints["speech"])
         self.assertEqual(4, len(set(prints.values())), prints)
 
         def spec_params(roles):

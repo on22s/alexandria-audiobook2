@@ -88,6 +88,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
+                                  get_layout_output_estimate, get_output_estimate_fields,
                                   get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
@@ -3733,10 +3734,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        # Auto can require a model under one issuing policy and skip it under
-        # another. Size a resumed run only after obtaining its saved plan.
-        check_saved_plan = settings["segmentation"] in ("auto", "quotes")
-        sized_fresh = (not check_saved_plan or (request and request.start_over)
+        # Size a resumed run only after obtaining its saved plan: Auto can
+        # require a model under one issuing policy and skip it under another,
+        # and every mode replays its saved layout on its saved estimate (#3433).
+        sized_fresh = ((request and request.start_over)
                        or not os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)))
         if sized_fresh:
             _require_script_sizing(check_sizing(settings))
@@ -3822,11 +3823,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 saved_receipt = None
             saved_checkpoint = (get_current_generation_checkpoint(locked=True)
                                 if resumes_checkpoint and saved_receipt is None else None)
-            if not require_recovery and check_saved_plan:
+            if not require_recovery:
                 if resumes_checkpoint:
-                    plan = (get_source_cut_plan(saved_receipt["spec"]) if saved_receipt
-                            else get_native_checkpoint_plan(saved_checkpoint))
-                    _require_script_sizing(check_sizing({**settings, "relocate_source_cuts": plan}))
+                    _require_script_sizing(check_sizing(get_resume_sizing_settings(
+                        settings, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:
                     _require_script_sizing(check_sizing(settings))
             if saved_receipt is None and reads_recovery:
@@ -4928,12 +4928,34 @@ def _get_admitted_chunk_records(prepared_text, spec=None):
         params = get_three_pass_run_params(
             config, {'context_length': llm.get('context_length')},
             get_active_reasoning_effort(), settings)
+    # Without a receipt this reads live settings for a run admitted before
+    # receipts, whose layout was planned with the old estimate (#3433).
     return get_segment_chunk_records(prepared_text, chunk_size, params,
-                                     relocate_source_cuts=get_source_cut_plan(spec))
+                                     relocate_source_cuts=get_source_cut_plan(spec),
+                                     count_unspaced_scripts=get_layout_output_estimate(spec))
 
 
 def _admitted_chunk_texts(prepared_text, spec=None):
     return [record['text'] for record in _get_admitted_chunk_records(prepared_text, spec)]
+
+
+def get_resume_sizing_settings(settings, saved_receipt, checkpoint):
+    """Size a run that has saved progress on the layout its worker plans (#3433):
+    the saved cut plan and the estimate that planned it, every chunk counted.
+
+    The worker plans with these whether it resumes the checkpoint or starts the
+    same layout again, so nothing here depends on that choice."""
+    if saved_receipt is not None:
+        saved = saved_receipt["spec"]
+        plan = get_source_cut_plan(saved)
+    else:
+        saved = (checkpoint or {}).get("fingerprint")
+        plan = get_native_checkpoint_plan(checkpoint)
+    try:
+        count_unspaced = get_layout_output_estimate(saved if isinstance(saved, dict) else None)
+    except ValueError as error:
+        _refuse_recovery_identity(error, field='checkpoint.fingerprint.output_estimate')
+    return {**settings, "relocate_source_cuts": plan, "count_unspaced_scripts": count_unspaced}
 
 
 def get_native_checkpoint_plan(checkpoint):
@@ -5107,10 +5129,13 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
     }
     if saved_receipt:
         plan = get_source_cut_plan(saved_receipt['spec'])
+        count_unspaced = get_layout_output_estimate(saved_receipt['spec'])
     elif legacy_runtime or legacy_layout:
         plan = native_plan
+        count_unspaced = get_layout_output_estimate(native_identity if isinstance(native_identity, dict) else None)
     else:
         plan = True
+        count_unspaced = True
     if legacy_runtime:
         from dataclasses import replace
         narrator = options.get('first_person_narrator')
@@ -5125,6 +5150,7 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
                    first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
         native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
+        native_fingerprint.update(get_output_estimate_fields(count_unspaced, prepared_text))
         # The saved identity is the receipt's, or the native checkpoint's on upgrade.
         saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
         if isinstance(saved_identity, dict):
@@ -5138,7 +5164,7 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             **fingerprint_controls)
     secondary = get_failover_llm_config(config) or {}
     resolved = three_pass_run_spec.canonical_spec(
-        relocate_source_cuts=plan,
+        relocate_source_cuts=plan, count_unspaced_scripts=count_unspaced,
         prepared_text=prepared_text, model_name=llm.get('model_name'),
         chunk_size=settings['chunk_size'], params=params, options=options,
         settings=settings, llm_profile=llm,
@@ -7684,7 +7710,8 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
     digest = None
     if job.get("output_path"):
         plan, checkpoint, digest = get_output_source_cut_plan(job["output_path"], text, True)
-        settings = {**settings, "relocate_source_cuts": plan}
+        settings = ({**settings, "relocate_source_cuts": plan} if checkpoint is None
+                    else get_resume_sizing_settings(settings, None, checkpoint))
     identity = get_batch_script_sizing_identity(text, settings, context_windows, context)
     if digest is not None:
         identity = (identity, job["output_path"], digest)

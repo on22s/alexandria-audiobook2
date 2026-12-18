@@ -1,0 +1,36 @@
+# unslop 7: no AI vocabulary.
+# Exceptions: "enhancement" is left out because it is the GitHub issue type and
+# label name in this repo. "underscore" is checked only as a verb followed by
+# its object, because the noun names the "_" character. "vibrant" is checked
+# in lower case only, because "Vibrant" is a TTS emotion tag in the voice
+# reference tables.
+extends: existence
+message: "unslop 7: AI word '%s'."
+level: error
+ignorecase: true
+tokens:
+  - additionally
+  - crucial
+  - crucially
+  - delve
+  - delves
+  - delved
+  - delving
+  - enhance
+  - enhances
+  - enhanced
+  - enhancing
+  - foster
+  - fosters
+  - fostered
+  - fostering
+  - landscape
+  - landscapes
+  - pivotal
+  - showcase
+  - showcases
+  - showcased
+  - showcasing
+  - testament
+  - '(?-i:vibrant)'
+  - 'underscor(?:e|es|ed|ing) (?:the|that|how|why|this|these|its|our)'

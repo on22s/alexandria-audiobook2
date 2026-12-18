@@ -1,0 +1,7 @@
+# unslop 9: no "not just X, but Y".
+extends: existence
+message: "unslop 9: 'not just X, but Y'; state the point."
+level: error
+ignorecase: true
+tokens:
+  - 'not (?:just|only|merely) [^.;:()*]{1,80}?,? but\b'

@@ -2804,6 +2804,39 @@ def get_saved_plan_fields(plan, *, params=None):
     return fields
 
 
+# Which Step 1 reply estimate planned a saved chunk layout (#3433). A new run
+# plans with the Chinese/Japanese-aware estimate; a layout saved without this
+# field was planned with characters / 3 and is replayed with it.
+OUTPUT_ESTIMATE_KEY = "segment_output_estimate"
+UNSPACED_OUTPUT_ESTIMATE = "unspaced_v1"
+
+
+def get_layout_output_estimate(saved):
+    """-> True when the saved run's chunk layout was planned with the unspaced estimate.
+
+    `saved` is a receipt spec or checkpoint fingerprint. This is the one place
+    that decides which estimate replays a saved layout (Rule 15); a new run
+    passes True itself.
+    """
+    value = (saved or {}).get(OUTPUT_ESTIMATE_KEY)
+    if value is None:
+        return False
+    if value != UNSPACED_OUTPUT_ESTIMATE:
+        raise ValueError("Saved generation layout has an unknown output estimate.")
+    return True
+
+
+def get_output_estimate_fields(count_unspaced_scripts, source_text):
+    """-> the field a saved layout records, or {} when both estimates agree.
+
+    Text without a counted character gets the same estimate either way, so its
+    receipts and checkpoints stay exactly what they were before #3433.
+    """
+    if count_unspaced_scripts and _UNSPACED_SCRIPT_CHARACTER.search(source_text):
+        return {OUTPUT_ESTIMATE_KEY: UNSPACED_OUTPUT_ESTIMATE}
+    return {}
+
+
 def get_inert_parser_fields(saved, plan, params):
     """Return the parser field that a pre-#2733 record saved for a mode that never parses.
 
@@ -2896,6 +2929,7 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
     if not (stored is None or isinstance(stored, bool)
             or stored in _SAVED_CUT_PLANS):
         raise ValueError('Saved generation checkpoint has an unknown cut plan.')
+    get_layout_output_estimate(identity)
     validate_three_pass_checkpoint(checkpoint)
     return get_source_cut_plan(identity), checkpoint, digest
 
@@ -2907,8 +2941,13 @@ def get_context_cut_plan(plan, chunk_size, params):
     return plan
 
 
-def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False):
-    """Bound opt-in large Pass-1 targets with the same prompt/output budget."""
+def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False,
+                              count_unspaced_scripts=True):
+    """Bound opt-in large Pass-1 targets with the same prompt/output budget.
+
+    count_unspaced_scripts picks the Step 1 reply estimate: True for a new run,
+    and get_layout_output_estimate(saved) when replaying a saved layout (#3433).
+    """
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
     count_tail = relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
@@ -2935,7 +2974,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         else:
             system_prompt, user_template = get_segment_request_prompts(
                 params, chunk=text, quote_analysis=analysis if grounded else None)
-        output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text)
+        output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text,
+                                                   count_unspaced_scripts=count_unspaced_scripts)
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
@@ -3121,7 +3161,8 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
     chunk_size = settings["chunk_size"]
     plan = settings.get("relocate_source_cuts", True)
     params = replace(params, auto_quote_roles=get_auto_quote_policy(plan))
-    records = get_segment_chunk_records(source_text, chunk_size, params, relocate_source_cuts=plan)
+    records = get_segment_chunk_records(source_text, chunk_size, params, relocate_source_cuts=plan,
+                                        count_unspaced_scripts=settings.get("count_unspaced_scripts", True))
     if interrupted_checkpoint is not None:
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
         if cut:
@@ -3288,11 +3329,12 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
     # whose predicted output exceeds it cannot succeed at any retry, and the
     # caller should refuse the run rather than let it fail chunk by chunk.
     output_ceiling = params.hard_max_tokens
-    largest_completion = 0
-    for index in unresolved_analyses:
-        chunk = chunks[index]
-        largest_completion = max(largest_completion, resolve_completion_ceiling(
-            max(1, len(chunk.split())), params, source_text=chunk))
+    # A layout saved before #3433 is checked on the estimate that planned it,
+    # as main admitted it. Every chunk counts: sizing cannot know whether the
+    # worker resumes the saved progress or starts the same layout again.
+    largest_completion = get_largest_segment_completion(
+        [chunks[index] for index in unresolved_analyses], params,
+        count_unspaced_scripts=settings.get("count_unspaced_scripts", True))
     for index, analysis in unresolved_analyses.items():
         chunk = chunks[index]
         completion = min(
@@ -3399,10 +3441,42 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # the largest chunk size whose predicted output would fit, for the
         # refusal message; None when the current one already fits
         "suggested_chunk_size": (
-            max(500, int(chunk_size * output_ceiling / largest_completion) // 100 * 100)
+            get_accepted_chunk_size(source_text, settings, params, output_ceiling,
+                                    [chunks[index] for index in unresolved_analyses])
             if largest_completion > output_ceiling else None),
         "requests": requests,
     }, context_length, parallel)
+
+
+def get_largest_segment_completion(chunks, params, *, count_unspaced_scripts=True):
+    """-> the largest Step 1 reply budget among these model-segmented chunks."""
+    return max((resolve_completion_ceiling(max(1, len(chunk.split())), params, source_text=chunk,
+                                           count_unspaced_scripts=count_unspaced_scripts)
+                for chunk in chunks), default=0)
+
+
+def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_chunks):
+    """-> a chunk size whose fresh layout the output-ceiling check accepts.
+
+    Chunk lengths do not scale with the setting (a context-sized layout is
+    smaller than it, and cuts move to sentence ends), so each candidate is
+    planned and checked again rather than scaled once (#3433). The search
+    starts from the model-segmented chunks of the refused layout; 500 is the
+    floor.
+    """
+    fresh = {**settings, "count_unspaced_scripts": True}
+    size = settings["chunk_size"]
+    while True:
+        largest = get_largest_segment_completion(open_chunks, params)
+        if largest <= output_ceiling:
+            return size
+        if size <= 500:
+            return 500
+        longest = max(len(chunk) for chunk in open_chunks)
+        size = max(500, min(size - 100, 30000, int(longest * output_ceiling / largest) // 100 * 100))
+        chunks, _, unresolved, _ = _get_three_pass_quote_plan(
+            source_text, {**fresh, "chunk_size": size}, params)
+        open_chunks = [chunks[index] for index in unresolved]
 
 
 def get_three_pass_preflight_capacity(report, context_length, parallel):
@@ -4183,7 +4257,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=None, on_run_start=None):
+                    relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -4207,9 +4281,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # intentionally seeded input values still apply to this run; only the
     # in-run learning is local.
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
+    if run_spec_receipt:
+        count_unspaced_scripts = get_layout_output_estimate(run_spec_receipt["spec"])
     plan = get_context_cut_plan(plan, chunk_size, params)
     if plan is None and output_path and get_segment_auto_quote_policy(params):
-        plan, _, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+        plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+        if saved is not None:
+            count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
     if (run_spec_receipt is not None and get_segment_auto_quote_policy(params, plan) is True
             and "auto_quote_parser" in run_spec_receipt["spec"]
             and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
@@ -4245,7 +4323,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     narrator = normalize_narrator_name(first_person_narrator)
     chunk_records = get_segment_chunk_records(
         source_text, chunk_size, params,
-        relocate_source_cuts=plan)
+        relocate_source_cuts=plan, count_unspaced_scripts=count_unspaced_scripts)
     chunks = [record["text"] for record in chunk_records]
     if run_spec_receipt is not None and (
             len(chunks) != run_spec_receipt['chunk_count']
@@ -4273,6 +4351,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             first_person_narrator=narrator, speaker_traits=speaker_traits)
 
         native.update(get_saved_plan_fields(plan, params=params))
+        native.update(get_output_estimate_fields(count_unspaced_scripts, source_text))
         return native
 
     if run_spec_receipt is not None:
@@ -5476,21 +5555,72 @@ def bound_index_request_params(call_params, entry_count, per_entry_tokens):
 
 
 def resolve_completion_ceiling(source_words, params, reasoning_allowance=0, *,
-                               source_text=None):
+                               source_text=None, count_unspaced_scripts=True):
     """Bound segmentation output, leaving room for invisible reasoning.
 
     Keep the word-ratio floor and estimate JSON overhead for line-heavy text.
     One object per nonblank line is a budgeting surrogate, not a segmentation
     rule or a tokenizer guarantee. Words-only callers retain their old bound.
     Reasoning is added once, separately from the visible output allowance.
+    Chinese and Japanese characters count one token each (#3433), and their
+    lines count one object per quoted span and per narration around it,
+    unless count_unspaced_scripts is False, which keeps the
+    3-characters-per-token, one-object-per-line estimate that saved chunk
+    layouts were planned with.
     """
     visible = max(512, math.ceil(max(1, source_words) * params.segment_output_ratio))
     if source_text is not None:
-        entries = [{"type": "NARRATOR", "text": line}
-                   for line in source_text.splitlines() if line.strip()]
+        lines = [line for line in source_text.splitlines() if line.strip()]
+        if count_unspaced_scripts:
+            lines = [row for line in lines for row in get_unspaced_reply_rows(line)]
+        entries = [{"type": "NARRATOR", "text": line} for line in lines]
         serialized = json.dumps(entries, ensure_ascii=False, indent=2)
-        visible = max(visible, get_prompt_token_estimate([{"content": serialized}]))
+        estimate = (get_unspaced_output_token_estimate(serialized) if count_unspaced_scripts
+                    else get_prompt_token_estimate([{"content": serialized}]))
+        visible = max(visible, estimate)
     return visible + max(0, int(reasoning_allowance))
+
+
+# Chinese and Japanese characters: radicals, CJK punctuation, kana, Bopomofo,
+# enclosed and compatibility squares, ideographs, vertical and compatibility
+# forms, and full-width forms. These scripts have no spaces, so split() sees
+# about one "word" per paragraph, and they tokenize near one token per
+# character, not three characters per token (#3433). Korean is written with
+# spaces and stays on the word estimate, so Hangul is left out everywhere:
+# syllables and jamo, enclosed Hangul (U+3200-321F, U+3260-327F) and
+# half-width Hangul (U+FFA0-FFDF).
+_UNSPACED_SCRIPT_CHARACTER = re.compile(
+    "[\u2e80-\u2fdf\u3000-\u303f\u3040-\u30ff\u3100-\u312f\u31a0-\u31bf\u31f0-\u31ff"
+    "\u3220-\u325f\u3280-\u33ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    "\ufe10-\ufe1f\ufe30-\ufe4f\uff00-\uff9f\uffe0-\uffef"
+    "\U0001b000-\U0001b16f\U00020000-\U0003ffff]")
+
+
+# A quoted span in Chinese or Japanese text: curly double quotes and corner brackets.
+_UNSPACED_QUOTE_SPAN = re.compile("(\u201c[^\u201d]*\u201d|\u300c[^\u300d]*\u300d|\u300e[^\u300f]*\u300f)")
+
+
+def get_unspaced_reply_rows(line):
+    """-> the reply rows one Chinese or Japanese line can take: each quoted span
+    and each narration run around it (#3433). A Step 1 reply gives speech its
+    own row, so a line of dialogue with speech tags is several rows, each with
+    its own JSON overhead. Lines without a counted character stay one row, so
+    spaced text keeps its estimate."""
+    if not _UNSPACED_SCRIPT_CHARACTER.search(line):
+        return [line]
+    return [part for part in _UNSPACED_QUOTE_SPAN.split(line) if part.strip()] or [line]
+
+
+def get_unspaced_output_token_estimate(text):
+    """Estimate reply tokens with Chinese and Japanese characters at one token each.
+
+    Every other character keeps the 3-characters-per-token rate of
+    get_prompt_token_estimate, so text without these characters gets exactly
+    that estimate. Only the Step 1 output budget uses this; prompt admission
+    keeps get_prompt_token_estimate.
+    """
+    rest, unspaced = _UNSPACED_SCRIPT_CHARACTER.subn("", text)
+    return unspaced + get_prompt_token_estimate([{"content": rest}])
 
 
 MAX_REPLACEMENT_DENSITY = 0.02
@@ -6135,18 +6265,34 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"model={get_safe_model_name(model_name)}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
     relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
+    # The Step 1 estimate that plans this run's layout: the receipt's or saved
+    # checkpoint's when one is replayed, else the new run's (#3433).
+    count_unspaced = get_layout_output_estimate(admitted_receipt['spec']) if admitted_receipt else True
     if not admitted_receipt and not relocate and get_segment_auto_quote_policy(params):
         relocate = NATIVE_AUTO_QUOTE_PLAN
     if admitted_receipt is None and (args.output or get_segment_auto_quote_policy(params)):
         try:
-            relocate, _, _ = get_output_source_cut_plan(output_path, book, relocate)
+            relocate, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+            if saved_checkpoint is not None:
+                count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
         except (OSError, ValueError) as error:
             raise RunRefusal("saved_layout_unreadable",
                              f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
+    elif admitted_receipt is None:
+        # An app run admitted before receipts keeps main's cut plan here, but
+        # its layout and identity need the estimate its progress was planned
+        # with, or the checkpoint it resumes no longer matches (#3433).
+        try:
+            _, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+        except (OSError, ValueError):
+            saved_checkpoint = None  # The worker's own checkpoint loader decides, as on main.
+        if saved_checkpoint is not None:
+            count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
-        **({"relocate_source_cuts": relocate} if not admitted_receipt else {}),
+        **({"relocate_source_cuts": relocate, "count_unspaced_scripts": count_unspaced}
+           if not admitted_receipt else {}),
         "on_exhaustion": args.pass2_on_exhaustion,
         "keep_scope": keep_scope,
         "speaker_traits": speaker_traits,
@@ -6170,7 +6316,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     })
     planning_settings = MappingProxyType({
         **generation_settings, **run_options,
-        'relocate_source_cuts': relocate,
+        'relocate_source_cuts': relocate, 'count_unspaced_scripts': count_unspaced,
     })
 
     # Preflight samples can contain only narration even when the book qualifies.

@@ -206,6 +206,12 @@ jobs:
           tests.test_chain_stage_commit_failures tests.test_regate_deadline
           tests.test_e_row_cache_and_scoring tests.test_unseen_books_reporting -v
 
+      # The prose-check tests run the pinned Vale; the verifier refuses skipped tests.
+      # install.sh downloads Vale 3.32.0 and checks its SHA-256 before keeping it.
+      - name: Install the pinned Vale for the prose-check tests
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: bash ../tools/vale/install.sh
+
       - name: Shared release verifier
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         id: verify
