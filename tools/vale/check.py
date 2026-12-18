@@ -14,14 +14,22 @@ not run (Vale missing or the wrong version, a git error, bad arguments).
 
 Translated docs, archived history (docs/history, docs/audits), generated files
 (merge=ours in .gitattributes), vendored files and this tool's canaries are
-never checked. Vale skips code spans and fenced code by itself.
+never checked. Vale skips code spans and fenced code by itself. In --text mode
+block quotes (">" lines) are not checked either: in a PR or issue body they
+hold logs or someone else's words, not the author's prose. In --changed mode
+they are checked, because a doc's block quotes are its author's notes.
 
-Each changed block is linted in a file of its own, padded with blank lines so
-Vale's line numbers stay those of the source: linted whole, Vale 3.32 can move
-an alert to another block's line (see build_group_text).
+Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
+- Each changed block is linted in a file of its own with no padding, and the
+  block's line offset is added to Vale's line number (see build_group_text).
+- For dashes, arrows and curly quotes, an independent scanner (scan_lines)
+  reads the same lines, and the two results are merged. An alert only one of
+  them found is still reported, marked "[scanner only]" or "[Vale only]".
 """
 import argparse
+import hashlib
 import json
+import platform
 import os
 import re
 import subprocess
@@ -30,6 +38,13 @@ import tempfile
 from pathlib import Path
 
 VALE_VERSION = "3.32.0"
+# sha256 of the vale binary inside each pinned release archive (install.sh pins
+# the archives). A binary that differs is refused, whatever version it prints.
+VALE_BINARY_SHA256 = {
+    "x86_64": "a7a624e4d1716d83530ebfedc1e954730be3c3ab3505f52258a0d18a6acf3b59",
+    "aarch64": "9e5873e7cd8adf96a2f1454a7a99691fe2dc787dba7f7dd622a6e0bab4bf43a2",
+    "arm64": "9e5873e7cd8adf96a2f1454a7a99691fe2dc787dba7f7dd622a6e0bab4bf43a2",
+}
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "vale.ini"
 
@@ -141,8 +156,19 @@ def get_changed_lines(repo, base_ref):
     return select_changed_lines(added, get_derived_paths(repo, sorted(added)))
 
 
+def get_file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def get_vale_binary():
-    """Return the pinned Vale binary: $AA2_VALE_BIN, else the install.sh location."""
+    """Return the pinned Vale binary: $AA2_VALE_BIN, else the install.sh location.
+
+    The binary must match the pinned sha256; it is never run before that check.
+    """
     explicit = os.environ.get("AA2_VALE_BIN")
     if explicit:
         binary = Path(explicit)
@@ -152,10 +178,13 @@ def get_vale_binary():
         binary = home / VALE_VERSION / "vale"
     if not binary.is_file():
         raise CheckError(f"Vale {VALE_VERSION} is not installed at {binary}; run tools/vale/install.sh")
-    result = subprocess.run([str(binary), "--version"], capture_output=True, text=True)
-    version = result.stdout.strip().rsplit(" ", 1)[-1]
-    if result.returncode != 0 or version != VALE_VERSION:
-        raise CheckError(f"{binary} reports {result.stdout.strip() or 'nothing'}; this check pins Vale {VALE_VERSION}")
+    expected = VALE_BINARY_SHA256.get(platform.machine().lower())
+    if expected is None:
+        raise CheckError(f"no pinned Vale {VALE_VERSION} build for {platform.machine()}")
+    actual = get_file_sha256(binary)
+    if actual != expected:
+        raise CheckError(f"{binary} has sha256 {actual}, not the pinned Vale {VALE_VERSION} build; "
+                         "run tools/vale/install.sh")
     return binary
 
 
@@ -226,15 +255,279 @@ def select_groups(lines, changed):
 
 
 def build_group_text(lines, group):
-    """The group's lines at their own line numbers: blank lines stand in for the rest.
+    """Return (text, offset): the group's lines alone, and what to add to Vale's line.
 
     Vale 3.32 can report a punctuation match at the wrong line when a block
     holds inline markup: it then searches from the first place the block's
     first word appears anywhere in the file. A file holding one group gives
-    it nothing else to land on.
+    it nothing else to land on. The group is not padded to its own line
+    numbers: with 200 or more leading blank lines Vale moves alerts again.
+    One blank line goes first unless the group starts the file, so a group
+    that opens with "---" is not read as front matter.
     """
     first, last = group
-    return "\n" * (first - 1) + "\n".join(lines[first - 1:last]) + "\n"
+    lead = 0 if first == 1 else 1
+    return "\n" * lead + "\n".join(lines[first - 1:last]) + "\n", first - 1 - lead
+
+
+# The independent scanner. It reads Markdown on its own (no Vale) and finds
+# the punctuation that Dashes, Arrows and CurlyQuotes look for, so an alert
+# Vale moves or drops is still reported.
+SCANNED_CHECKS = ("Unslop.Dashes", "Unslop.Arrows", "Unslop.CurlyQuotes")
+SCANNER_MESSAGES = {
+    "Unslop.Dashes": "unslop 13: dash used as punctuation; use a period or a comma.",
+    "Unslop.Arrows": "unslop 33: arrow '{}'; spell it out.",
+    "Unslop.CurlyQuotes": "unslop 19: curly quote '{}'; use a straight quote.",
+}
+FENCE_LINE = re.compile(r"^\s*(?:>\s?)*\s*(`{3,}|~{3,})(.*)$")
+REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]^][^\]]*\]:\s*\S")
+LIST_ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+CONTAINER_PREFIX = re.compile(r"^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)?")
+# Spans the scanner does not read, all removed: inline HTML comments, HTML
+# tags, autolinks, link and image destinations, bare URLs. Code spans become
+# one placeholder that counts as a word, as Vale's "*" mask does.
+HIDDEN_SPAN = re.compile(r"<!--.*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
+                         r"|(?<=\])\([^()\s]*(?:\s+\"[^\"]*\")?\)|https?://\S+", re.IGNORECASE)
+CODE_MARK = "\x00"
+WORD_LEFT = re.compile(r"[^\W\d_]|[)\]" + CODE_MARK + "]")
+LETTER = re.compile(r"[^\W\d_]")
+ARROW_CHARS = "→←⇒⇐⟶⟵⟷↔⇔➜➔"
+SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
+JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
+
+
+def get_prose_mask(lines, skip_quotes=False):
+    """Return a list with, per line, True when the scanner reads it as prose.
+
+    Fenced code (also inside lists and block quotes), multi-line HTML
+    comments, front matter, indented code blocks and link reference
+    definitions are not prose. With skip_quotes, block quotes and their lazy
+    continuation lines are not prose either.
+    """
+    prose = [False] * len(lines)
+    index = 0
+    if lines and lines[0].strip() == "---":
+        for end in range(1, len(lines)):
+            if lines[end].strip() in ("---", "..."):
+                index = end + 1
+                break
+    fence = None
+    in_comment = in_quote = in_list = False
+    previous_blank = True
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        index += 1
+        if fence is not None:
+            match = FENCE_LINE.match(line)
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
+                    and not match.group(2).strip():
+                fence = None
+            continue
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if not stripped:
+            previous_blank, in_quote = True, False
+            continue
+        match = FENCE_LINE.match(line)
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            fence = match.group(1)
+            previous_blank = False
+            continue
+        if "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
+            in_comment = True
+            previous_blank = False
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        if LIST_ITEM.match(line):
+            in_list = True
+        elif indent == 0:
+            in_list = False
+        if indent >= 4 and previous_blank and not in_list:
+            continue
+        previous_blank = False
+        quoted = line.lstrip().startswith(">")
+        if quoted or (in_quote and not LIST_ITEM.match(line) and not stripped.startswith("#")):
+            in_quote = True
+            if skip_quotes:
+                continue
+        else:
+            in_quote = False
+        if REFERENCE_DEFINITION.match(line):
+            continue
+        prose[index - 1] = True
+    return prose
+
+
+def get_runs(lines, prose):
+    """Group prose line numbers into runs that inline markup can span.
+
+    A run is a paragraph: it ends at a non-prose line, and a list item, a
+    heading or a table row starts a new one (headings and table rows stand
+    alone).
+    """
+    runs = []
+    for number, line in enumerate(lines, 1):
+        if not prose[number - 1]:
+            continue
+        alone = line.lstrip().startswith(("|", "#"))
+        joins = (runs and runs[-1][-1] == number - 1 and not alone and not LIST_ITEM.match(line)
+                 and not lines[number - 2].lstrip().startswith(("|", "#")))
+        if joins:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    return runs
+
+
+def get_visible_chars(run_lines):
+    """Return, per line of a run, its prose characters as [(char, 1-based column)].
+
+    The container prefix (">", a list marker, "#") and hidden spans are
+    dropped, emphasis "*" is dropped, and a code span becomes one CODE_MARK
+    on each line it touches (a code span can wrap onto the next line).
+    """
+    chars = []
+    for row, line in enumerate(run_lines):
+        start = CONTAINER_PREFIX.match(line).end()
+        chars.extend((line[column], row, column + 1) for column in range(start, len(line)))
+        chars.append(("\n", row, len(line) + 1))
+    text = "".join(char for char, _, _ in chars)
+    visible = [[] for _ in run_lines]
+    index = 0
+    while index < len(text):
+        char, row, column = chars[index]
+        if char == "`":
+            run = len(text[index:]) - len(text[index:].lstrip("`"))
+            closer = re.compile(r"(?<!`)" + "`" * run + r"(?!`)").search(text, index + run)
+            if closer is None:
+                visible[row].extend((char, column + offset) for offset in range(run))
+                index += run
+                continue
+            touched = {}
+            for _, inner_row, inner_column in chars[index:closer.end()]:
+                touched.setdefault(inner_row, inner_column)
+            for inner_row, inner_column in touched.items():
+                visible[inner_row].append((CODE_MARK, inner_column))
+            index = closer.end()
+            continue
+        hidden = HIDDEN_SPAN.match(text, index)
+        if hidden is not None and hidden.end() > index:
+            index = hidden.end()
+            continue
+        if char not in "*\n":
+            visible[row].append((char, column))
+        index += 1
+    return visible
+
+
+def _nearest(chars, position, step, beyond=()):
+    """The nearest non-space char from position in direction step.
+
+    Returns "" at a table cell edge. At the line edge it reads on into beyond
+    (the neighbouring line of the same paragraph, already ordered outward).
+    """
+    position += step
+    while 0 <= position < len(chars):
+        char = chars[position][0]
+        if char == "|":
+            return ""
+        if not char.isspace():
+            return char
+        position += step
+    for char, _ in beyond:
+        if char == "|":
+            return ""
+        if not char.isspace():
+            return char
+    return ""
+
+
+def scan_line(chars, next_chars=(), previous_chars=()):
+    """Return (column, check, token) for each dash, arrow and curly quote in one line's visible chars."""
+    text = "".join(char for char, _ in chars)
+    found = []
+    for position, char in enumerate(text):
+        column = chars[position][1]
+        if char in "—–":
+            left = _nearest(chars, position, -1, list(reversed(previous_chars)))
+            right = _nearest(chars, position, 1, next_chars)
+            if (left and not left.isdigit() and left not in "—–") or \
+                    (right and not right.isdigit() and right not in "—–"):
+                found.append((column, "Unslop.Dashes", char))
+        elif char == "-" and 0 < position and text[position - 1] == " " and text[position + 1:position + 2] != "-" \
+                and text[position - 2:position - 1] != "-":
+            left = text[position - 2:position - 1]
+            after = text[position + 1:]
+            if after:
+                right = after[1:2] if after[:1] == " " else ""
+            else:
+                right = "".join(char for char, _ in next_chars).lstrip()[:1]
+            if WORD_LEFT.match(left or "0") and LETTER.match(right or "0"):
+                found.append((column, "Unslop.Dashes", char))
+        elif char in ARROW_CHARS:
+            found.append((column, "Unslop.Arrows", char))
+        elif char in "“”‘’":
+            found.append((column, "Unslop.CurlyQuotes", char))
+    for match in re.finditer(r"(?:(?<=\s)|^)--(?=\s)", text):
+        if text[match.end():].strip():
+            found.append((chars[match.start()][1], "Unslop.Dashes", "--"))
+    for pattern in (SPACED_ARROW, JOINED_ARROW):
+        for match in pattern.finditer(text):
+            found.append((chars[match.start(1)][1], "Unslop.Arrows", match.group(1)))
+    return sorted(found)
+
+
+def scan_lines(lines, wanted):
+    """Return (line, column, check, message) for the scanned checks on the wanted lines."""
+    alerts = []
+    for run in get_runs(lines, get_prose_mask(lines)):
+        if not wanted.intersection(run):
+            continue
+        visible = get_visible_chars([lines[number - 1] for number in run])
+        for row, number in enumerate(run):
+            if number not in wanted:
+                continue
+            following = visible[row + 1] if row + 1 < len(run) else ()
+            preceding = visible[row - 1] if row else ()
+            for column, check, token in scan_line(visible[row], following, preceding):
+                alerts.append((number, column, check, SCANNER_MESSAGES[check].format(token)))
+    return alerts
+
+
+def merge_alerts(vale_alerts, scanned_alerts):
+    """Union Vale's and the scanner's alerts, one document at a time.
+
+    Both are (line, column, check, message). For the scanned checks, a line
+    where the two disagree keeps every alert, and the ones only one side
+    found are marked. Vale's other checks pass through unchanged.
+    """
+    keys = {(line, check) for line, _, check, _ in vale_alerts if check in SCANNED_CHECKS}
+    keys |= {(line, check) for line, _, check, _ in scanned_alerts}
+    merged = [alert for alert in vale_alerts if alert[2] not in SCANNED_CHECKS]
+    for line, check in keys:
+        from_vale = [alert for alert in vale_alerts if alert[0] == line and alert[2] == check]
+        from_scan = [alert for alert in scanned_alerts if alert[0] == line and alert[2] == check]
+        vale_columns = {alert[1] for alert in from_vale}
+        scan_columns = {alert[1] for alert in from_scan}
+        for alert in from_vale:
+            if len(from_vale) > len(from_scan) and alert[1] not in scan_columns:
+                alert = alert[:3] + (alert[3] + " [Vale only]",)
+            merged.append(alert)
+        extra = [alert for alert in from_scan if alert[1] not in vale_columns]
+        for alert in extra[:max(0, len(from_scan) - len(from_vale))]:
+            merged.append(alert[:3] + (alert[3] + " [scanner only]",))
+    return sorted(merged)
+
+
+def mask_block_quotes(text):
+    """Return text with block-quote lines (and their lazy continuations) blanked."""
+    lines = text.splitlines()
+    keep = get_prose_mask(lines, skip_quotes=True)
+    quoted = get_prose_mask(lines, skip_quotes=False)
+    return "\n".join("" if quoted[index] and not keep[index] else line
+                     for index, line in enumerate(lines)) + "\n"
 
 
 def run_vale(binary, files, cwd):
@@ -258,23 +551,34 @@ def run_vale(binary, files, cwd):
     return sorted(alerts)
 
 
-def lint_documents(binary, documents):
-    """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed lines."""
+def lint_documents(binary, documents, scan=True):
+    """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed lines.
+
+    With scan, the scanner's alerts are merged in (merge_alerts).
+    """
+    by_label = {label: [] for label in documents}
+    wanted_by_label = {}
     with tempfile.TemporaryDirectory(prefix="aa2-vale.") as scratch:
         owners = {}
         for label, (text, changed) in documents.items():
             lines = text.splitlines()
             wanted = set(range(1, len(lines) + 1)) if changed is None else set(changed)
+            wanted_by_label[label] = (lines, wanted)
             for group in select_groups(lines, wanted):
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
-                shadow.write_text(build_group_text(lines, group), encoding="utf-8")
-                owners[str(shadow)] = (label, wanted)
+                group_text, offset = build_group_text(lines, group)
+                shadow.write_text(group_text, encoding="utf-8")
+                owners[str(shadow)] = (label, offset)
         alerts = run_vale(binary, sorted(owners), scratch) if owners else []
-    kept = []
     for path, line, column, check, message in alerts:
-        label, wanted = owners[path]
-        if line in wanted:
-            kept.append((label, line, column, check, message))
+        label, offset = owners[path]
+        if line + offset in wanted_by_label[label][1]:
+            by_label[label].append((line + offset, column, check, message))
+    kept = []
+    for label, vale_alerts in by_label.items():
+        lines, wanted = wanted_by_label[label]
+        merged = merge_alerts(vale_alerts, scan_lines(lines, wanted)) if scan else vale_alerts
+        kept.extend((label,) + alert for alert in merged)
     return sorted(kept)
 
 
@@ -291,7 +595,8 @@ def check_changed(repo, base_ref):
 
 
 def check_text(text, label):
-    return lint_documents(get_vale_binary(), {label: (text, None)})
+    """Lint a PR, issue or comment body; block quotes are not the author's prose and are skipped."""
+    return lint_documents(get_vale_binary(), {label: (mask_block_quotes(text), None)})
 
 
 def main(argv=None):

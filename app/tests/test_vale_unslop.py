@@ -1,21 +1,29 @@
 """Unit tests for tools/vale/check.py, the agent-side unslop prose check.
 
-The first classes need no Vale: they pin which files are checked (translated,
+Most classes need no Vale: they pin which files are checked (translated,
 archived, generated and vendored docs are not), which lines count as changed
-in a `git diff -U0`, and how a document is cut into the blocks that are linted
-alone. The last class runs the pinned Vale binary on the synthetic canaries in
-tools/vale/canary/ and skips when it is not installed (tools/vale/install.sh);
-CI does not install it, since this check is not a CI gate.
+in a `git diff -U0`, how a document is cut into the blocks that are linted
+alone, the line offset added to Vale's numbers, the independent scanner, the
+merge of the two, the block-quote mask, and the sha256 pin on the binary.
+Vale itself is replaced by a stub where a test needs one.
+
+The last class runs the pinned Vale binary on synthetic text and skips when it
+is not installed (tools/vale/install.sh); CI does not install it, since this
+check is not a CI gate.
 """
 
 import importlib.util
 import io
 import os
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 CANARY = REPO / "tools" / "vale" / "canary"
@@ -50,8 +58,9 @@ def _git(repo, *args):
                    cwd=repo, env=GIT_ENV, check=True, capture_output=True, text=True)
 
 
-def _make_repo(files):
+def _make_repo(test, files):
     root = tempfile.mkdtemp(prefix="vale-unslop-test.")
+    test.addCleanup(shutil.rmtree, root, ignore_errors=True)
     _git(root, "init", "-q", "-b", "main")
     for name, text in files.items():
         path = Path(root) / name
@@ -60,6 +69,18 @@ def _make_repo(files):
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "base")
     return root
+
+
+def _deep_block(depth, dash_line="Beta - terse, sparsely attributed"):
+    """Synthetic text: filler paragraphs, then a block at line depth + 1 that opens with a code span."""
+    filler = []
+    for index in range(depth // 2):
+        filler += [f"Filler paragraph {index} is plain.", ""]
+    block = ["`run_eval__a3b-iq3xxs-mix2_full-local-9070xt-lite-low-schema-20260917.json`.",
+             f"The two hard books are Alpha and {dash_line}",
+             "dialogue - the same shape the other tool showed (Gamma its low book at",
+             "92.1). Higher than its four-book 88.0: the short books are the harder"]
+    return "\n".join(filler + block) + "\n", len(filler) + 1
 
 
 class CheckedPathTests(unittest.TestCase):
@@ -144,9 +165,10 @@ class AddedLineTests(unittest.TestCase):
 
 class GitChangedLineTests(unittest.TestCase):
     def test_only_added_lines_of_checked_files_since_the_merge_base(self):
-        root = _make_repo({"docs/guide.md": "Old line — kept.\n\nSecond paragraph.\n",
-                           "docs/history/old.md": "History.\n", "README_JA.md": "JA.\n",
-                           "RESULTS_INDEX.md": "Index.\n", ".gitattributes": "RESULTS_INDEX.md merge=ours\n"})
+        root = _make_repo(self, {"docs/guide.md": "Old line — kept.\n\nSecond paragraph.\n",
+                                 "docs/history/old.md": "History.\n", "README_JA.md": "JA.\n",
+                                 "RESULTS_INDEX.md": "Index.\n",
+                                 ".gitattributes": "RESULTS_INDEX.md merge=ours\n"})
         _git(root, "checkout", "-q", "-b", "lane")
         Path(root, "docs/guide.md").write_text("Old line — kept.\n\nSecond paragraph.\nAdded line.\n",
                                                encoding="utf-8")
@@ -159,7 +181,7 @@ class GitChangedLineTests(unittest.TestCase):
         self.assertEqual(tool.get_changed_lines(root, "main"), {"docs/guide.md": {4, 5}})
 
     def test_main_moving_ahead_does_not_count_its_lines(self):
-        root = _make_repo({"docs/guide.md": "Base.\n"})
+        root = _make_repo(self, {"docs/guide.md": "Base.\n"})
         _git(root, "checkout", "-q", "-b", "lane")
         Path(root, "docs/lane.md").write_text("Lane text.\n", encoding="utf-8")
         _git(root, "add", "-A")
@@ -171,11 +193,23 @@ class GitChangedLineTests(unittest.TestCase):
         self.assertEqual(tool.get_changed_lines(root, "main"), {"docs/lane.md": {1}})
 
     def test_bad_base_ref_is_exit_2(self):
-        root = _make_repo({"docs/guide.md": "Base.\n"})
+        root = _make_repo(self, {"docs/guide.md": "Base.\n"})
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
             self.assertEqual(tool.main(["--changed", "no-such-ref", "--repo", root]), 2)
         self.assertIn("git merge-base", err.getvalue())
+
+    def test_temp_repos_are_removed(self):
+        roots = []
+
+        class Probe(unittest.TestCase):
+            def runTest(self):
+                roots.append(_make_repo(self, {"a.md": "A.\n"}))
+
+        result = unittest.TestResult()
+        Probe().run(result)
+        self.assertTrue(result.wasSuccessful(), result.errors)
+        self.assertFalse(Path(roots[0]).exists())
 
 
 class BlockTests(unittest.TestCase):
@@ -188,6 +222,10 @@ class BlockTests(unittest.TestCase):
         lines = ["~~~", "```", "", "x", "~~~", "", "After"]
         self.assertEqual(tool.split_blocks(lines), [(1, 5), (7, 7)])
 
+    def test_fence_with_an_info_string_does_not_close_a_fence(self):
+        lines = ["```", "x", "", "```python", "y", "```", "", "After"]
+        self.assertEqual(tool.split_blocks(lines), [(1, 6), (8, 8)])
+
     def test_groups_take_the_whole_block_and_its_list_item(self):
         lines = ["Intro.", "", "1. Item", "", "    Continued item text.", "", "Other para", "line two"]
         self.assertEqual(tool.select_groups(lines, {5}), [(3, 5)])
@@ -195,31 +233,287 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(tool.select_groups(lines, {1, 5}), [(1, 1), (3, 5)])
         self.assertEqual(tool.select_groups(lines, {2}), [])
 
-    def test_group_text_keeps_line_numbers(self):
+    def test_group_text_is_not_padded_and_carries_its_offset(self):
         lines = ["a", "", "b", "c"]
-        text = tool.build_group_text(lines, (3, 4))
-        self.assertEqual(text.splitlines()[2:4], ["b", "c"])
-        self.assertEqual(text.splitlines()[:2], ["", ""])
+        self.assertEqual(tool.build_group_text(lines, (1, 1)), ("a\n", 0))
+        self.assertEqual(tool.build_group_text(lines, (3, 4)), ("\nb\nc\n", 1))
+        deep = ["x"] * 500
+        text, offset = tool.build_group_text(deep, (450, 451))
+        self.assertEqual(text, "\nx\nx\n")
+        self.assertEqual(offset + 2, 450)
 
     def test_format_names_the_unslop_rule(self):
         self.assertEqual(tool.format_alert("a.md", 3, 7, "Unslop.Dashes", "unslop 13: dash used."),
                          "a.md:3:7: Unslop.Dashes (unslop 13): dash used.")
 
 
+class RuleFileTests(unittest.TestCase):
+    def test_every_rule_cites_an_unslop_number(self):
+        rules = sorted(STYLE.glob("*.yml"))
+        self.assertEqual(len(rules), 11)
+        for path in rules:
+            text = path.read_text(encoding="utf-8")
+            self.assertRegex(text, r"(?m)^# unslop \d+:", path.stem)
+            self.assertRegex(text, r'(?m)^message: "unslop \d+:', path.stem)
+
+    def test_install_script_pins_the_same_binaries_as_the_check(self):
+        script = (REPO / "tools" / "vale" / "install.sh").read_text(encoding="utf-8")
+        pinned = set(re.findall(r"BIN_SHA256=([0-9a-f]{64})", script))
+        self.assertEqual(pinned, set(tool.VALE_BINARY_SHA256.values()))
+        self.assertIn(f"VERSION={tool.VALE_VERSION}", script)
+
+    def test_scanner_messages_match_their_rule_files(self):
+        for check, message in tool.SCANNER_MESSAGES.items():
+            text = (STYLE / f"{check.split('.')[1]}.yml").read_text(encoding="utf-8")
+            number = message.split(":")[0]
+            self.assertIn(f'message: "{number}:', text, check)
+
+
+def _scan(text, wanted=None):
+    lines = text.splitlines()
+    wanted = set(range(1, len(lines) + 1)) if wanted is None else wanted
+    return [(line, check.split(".")[1]) for line, _, check, _ in tool.scan_lines(lines, wanted)]
+
+
+# One line per scanned token and exception: (text, expected (line, rule) hits).
+SCANNER_CASES = [
+    ("The build failed — the cache.", [(1, "Dashes")]),
+    ("The build failed – the cache.", [(1, "Dashes")]),
+    ("The build failed—the cache.", [(1, "Dashes")]),
+    ("The build failed -- the cache.", [(1, "Dashes")]),
+    ("The build - the cache.", [(1, "Dashes")]),
+    ("- `app/tts.py` - the engine.", [(1, "Dashes")]),
+    ("After `make` - the cache.", [(1, "Dashes")]),
+    ("- Engine (v2) - the engine.", [(1, "Dashes")]),
+    ("- [link](https://x.example/a-b) - the engine.", [(1, "Dashes")]),
+    ("- **Bold** - the engine.", [(1, "Dashes")]),
+    ("[^1]: The footnote — dash.", [(1, "Dashes")]),
+    ("| build | it failed — stale |", [(1, "Dashes")]),
+    ("A line ending in a number 0.6 —\ncontinues here.", [(1, "Dashes")]),
+    ("A line ending in a word -\ncontinues here.", [(1, "Dashes")]),
+    ("Pages A–J were read.", [(1, "Dashes")]),
+    ("Runs take 30–60 s, pages 3 – 5, and 1—2 ms.", []),
+    ("It is 5 - 3, and v2 - the rest.", []),
+    ("| seed | — |", []),
+    ("A well-known, re-run and long--option word.", []),
+    ("Open Setup → Script.", [(1, "Arrows")]),
+    ("Tags go A ← B, A ⇒ B, A ⇐ B and A ⟶ B.", [(1, "Arrows")] * 4),
+    ("Tags go A ↔ B, A ➜ B, A ⇔ B, A ⟵ B, A ⟷ B and A ➔ B.", [(1, "Arrows")] * 6),
+    ("Tags go A -> B.", [(1, "Arrows")]),
+    ("Tags go A => B.", [(1, "Arrows")]),
+    ("Tags go A --> B.", [(1, "Arrows")]),
+    ("Tags go A <- B.", [(1, "Arrows")]),
+    ("Tags go A <-> B.", [(1, "Arrows")]),
+    ("Tags go A->B.", [(1, "Arrows")]),
+    ("Tags go A<-B.", [(1, "Arrows")]),
+    ("Tags go A<->B and back.", [(1, "Arrows")]),
+    ("Keep x<-1, a <= b, a >= b and i->1 as they are.", []),
+    ("The importer’s “cold” cache, ‘tags’.", [(1, "CurlyQuotes")] * 5),
+    ("Inline code is skipped: `a — b -> c “q”`.", []),
+    ("A code span that wraps `x — y\n-> z` across a line.", []),
+    ("<!-- a comment — with a dash -> here -->", []),
+    ("<!-- a comment\nthat runs — on -->\nAfter it.", []),
+    ("[ref]: https://x.example/a — b", []),
+    ("```text\nfenced — code -> and “quotes”\n```", []),
+    ("> ```\n> fenced — in a quote\n> ```", []),
+    ("Text.\n\n    indented — code block", []),
+    ("- Item.\n\n    Continued — item text.", [(3, "Dashes")]),
+    ("---\ntitle: front — matter\n---\nBody.", []),
+    ("> Quoted — dash.", [(1, "Dashes")]),
+]
+
+
+class ScannerTests(unittest.TestCase):
+    def test_each_token_and_exception(self):
+        for text, expected in SCANNER_CASES:
+            self.assertEqual(_scan(text), expected, text)
+
+    def test_only_wanted_lines_are_reported(self):
+        text = "Old — dash.\nNew — dash.\n\nOther — dash."
+        self.assertEqual(_scan(text, {2}), [(2, "Dashes")])
+
+    def test_columns_point_at_the_mark(self):
+        alerts = tool.scan_lines(["After `make` - the -> cache “q”."], {1})
+        self.assertEqual([(column, check) for _, column, check, _ in alerts],
+                         [(14, "Unslop.Dashes"), (20, "Unslop.Arrows"), (29, "Unslop.CurlyQuotes"),
+                          (31, "Unslop.CurlyQuotes")])
+
+    def test_deep_block_lines_are_found_by_the_scanner(self):
+        text, first = _deep_block(200)
+        self.assertEqual(_scan(text), [(first + 1, "Dashes"), (first + 2, "Dashes")])
+
+
+class MergeTests(unittest.TestCase):
+    DASH = "unslop 13: dash."
+
+    def test_agreeing_alerts_are_reported_once_and_unmarked(self):
+        vale = [(3, 7, "Unslop.Dashes", self.DASH)]
+        scan = [(3, 8, "Unslop.Dashes", self.DASH)]
+        self.assertEqual(tool.merge_alerts(vale, scan), vale)
+
+    def test_alert_vale_dropped_is_reported_and_marked(self):
+        scan = [(3, 8, "Unslop.Dashes", self.DASH)]
+        self.assertEqual(tool.merge_alerts([], scan), [(3, 8, "Unslop.Dashes", self.DASH + " [scanner only]")])
+
+    def test_alert_vale_moved_to_another_line_is_reported_on_both(self):
+        vale = [(2, 5, "Unslop.Dashes", self.DASH), (2, 9, "Unslop.Dashes", self.DASH)]
+        scan = [(2, 5, "Unslop.Dashes", self.DASH), (3, 4, "Unslop.Dashes", self.DASH)]
+        self.assertEqual(tool.merge_alerts(vale, scan),
+                         [(2, 5, "Unslop.Dashes", self.DASH), (2, 9, "Unslop.Dashes", self.DASH + " [Vale only]"),
+                          (3, 4, "Unslop.Dashes", self.DASH + " [scanner only]")])
+
+    def test_unscanned_rules_pass_through(self):
+        vale = [(1, 1, "Unslop.AIWords", "unslop 7: x.")]
+        self.assertEqual(tool.merge_alerts(vale, []), vale)
+
+
+class BlockQuoteMaskTests(unittest.TestCase):
+    def test_quoted_lines_and_lazy_continuations_are_blanked(self):
+        text = "Intro — dash.\n\n> 2026-12-18 02:40:11 - INFO - started\n> ERROR - cache miss\nlazy - line\n\nAfter."
+        self.assertEqual(tool.mask_block_quotes(text).splitlines(),
+                         ["Intro — dash.", "", "", "", "", "", "After."])
+
+    def test_quotes_inside_fences_are_left_alone(self):
+        text = "```\n> not a quote\n```\n"
+        self.assertEqual(tool.mask_block_quotes(text), text)
+
+
+class StubbedValeTests(unittest.TestCase):
+    """The runner's own logic with Vale replaced, so CI covers it."""
+
+    def test_vale_line_numbers_get_the_group_offset(self):
+        text, first = _deep_block(450)
+        seen = []
+
+        def fake_run_vale(binary, files, cwd):
+            seen.extend(Path(name).read_text(encoding="utf-8") for name in files)
+            return [(files[-1], 3, 5, "Unslop.Dashes", "unslop 13: dash.")]
+
+        with mock.patch.object(tool, "run_vale", fake_run_vale):
+            alerts = tool.lint_documents("vale", {"t.md": (text, None)}, scan=False)
+        self.assertEqual(alerts, [("t.md", first + 1, 5, "Unslop.Dashes", "unslop 13: dash.")])
+        self.assertLess(len(seen[-1].splitlines()), 10)
+
+    def test_changed_mode_fails_when_vale_drops_the_only_alert(self):
+        text, first = _deep_block(200, dash_line="Beta, terse, sparsely attributed")
+        root = _make_repo(self, {"docs/deep.md": text})
+        Path(root, "docs/deep.md").write_text(text.replace("Beta, terse", "Beta - terse"), encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.object(tool, "get_vale_binary", return_value="vale"), \
+                mock.patch.object(tool, "run_vale", return_value=[]), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(tool.main(["--changed", "HEAD", "--repo", root]), 1)
+        self.assertEqual(out.getvalue().splitlines(),
+                         [f"docs/deep.md:{first + 1}:39: Unslop.Dashes (unslop 13): dash used as punctuation; "
+                          "use a period or a comma. [scanner only]"])
+
+    def test_text_mode_skips_quoted_logs(self):
+        body = "A plain body.\n\n> 2026-12-18 02:40:11 - INFO - importer started\n> ERROR - cache miss\n"
+        with mock.patch.object(tool, "get_vale_binary", return_value="vale"), \
+                mock.patch.object(tool, "run_vale", return_value=[]):
+            self.assertEqual(tool.check_text(body, "body.md"), [])
+
+
+class ValeBinaryTests(unittest.TestCase):
+    def test_a_binary_that_only_claims_the_pinned_version_is_refused_unrun(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            marker = Path(scratch) / "ran"
+            fake = Path(scratch) / "vale"
+            fake.write_text(f"#!/bin/sh\ntouch '{marker}'\necho 'vale version {tool.VALE_VERSION}'\n",
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            with mock.patch.dict(os.environ, {"AA2_VALE_BIN": str(fake)}):
+                with self.assertRaises(tool.CheckError):
+                    tool.get_vale_binary()
+            self.assertFalse(marker.exists())
+
+    def test_missing_binary_is_an_error(self):
+        with mock.patch.dict(os.environ, {"AA2_VALE_BIN": os.path.join(tempfile.gettempdir(), "no-such-vale")}):
+            with self.assertRaises(tool.CheckError):
+                tool.get_vale_binary()
+
+    def test_vale_exiting_nonzero_is_an_error_not_an_empty_result(self):
+        # The Python interpreter rejects Vale's flags and exits 2, as a broken Vale would.
+        with tempfile.TemporaryDirectory() as scratch:
+            page = Path(scratch) / "a.md"
+            page.write_text("A — b.\n", encoding="utf-8")
+            with self.assertRaises(tool.CheckError):
+                tool.run_vale(sys.executable, [str(page)], scratch)
+
+    def test_sha256_of_a_file(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "f"
+            path.write_bytes(b"abc")
+            self.assertEqual(tool.get_file_sha256(path),
+                             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+
 def _rules():
     return sorted(path.stem for path in STYLE.glob("*.yml"))
 
 
+# One line per Vale token or exception: (text, expected rules), linted by Vale alone.
+VALE_TOKEN_CASES = [
+    ("Additionally, tags load.", ["AIWords"]), ("A crucial step.", ["AIWords"]),
+    ("Crucially, it loads.", ["AIWords"]), ("We delve in.", ["AIWords"]), ("It delves in.", ["AIWords"]),
+    ("It delved in.", ["AIWords"]), ("Delving in.", ["AIWords"]), ("It will enhance tags.", ["AIWords"]),
+    ("It enhances tags.", ["AIWords"]), ("Tags enhanced.", ["AIWords"]), ("Enhancing tags.", ["AIWords"]),
+    ("Foster reuse.", ["AIWords"]), ("It fosters reuse.", ["AIWords"]), ("It fostered reuse.", ["AIWords"]),
+    ("Fostering reuse.", ["AIWords"]), ("The landscape changed.", ["AIWords"]),
+    ("The landscapes changed.", ["AIWords"]), ("A pivotal fix.", ["AIWords"]), ("We showcase it.", ["AIWords"]),
+    ("It showcases tags.", ["AIWords"]), ("It showcased tags.", ["AIWords"]), ("Showcasing tags.", ["AIWords"]),
+    ("A testament to care.", ["AIWords"]), ("The vibrant palette.", ["AIWords"]),
+    ("It underscores the risk.", ["AIWords"]), ("This underscored how it fails.", ["AIWords"]),
+    ("The Vibrant tag, an enhancement label, an underscore character.", []),
+    ("It serves as the index.", ["ServesAs"]), ("They serve as the index.", ["ServesAs"]),
+    ("It served as the index.", ["ServesAs"]), ("Serving as the index.", ["ServesAs"]),
+    ("It stands as the record.", ["ServesAs"]), ("They stand as the record.", ["ServesAs"]),
+    ("It boasts a seed.", ["ServesAs"]), ("The new design features a cache.", []),
+    ("It is not just faster, but smaller.", ["NotJust"]), ("It is not only fast but small.", ["NotJust"]),
+    ("It is not merely a rename but a rewrite.", ["NotJust"]),
+    ('Rule 12 is "Verify Functionality, Not Just Return Values" (every piece, but tests first).', []),
+    ("The build failed — the cache.", ["Dashes"]), ("The build failed – the cache.", ["Dashes"]),
+    ("The build failed -- the cache.", ["Dashes"]), ("The build - the cache.", ["Dashes"]),
+    ("After `make` - the cache.", ["Dashes"]), ("Engine (v2) - the engine.", ["Dashes"]),
+    ("Runs take 30–60 s.", []), ("It is 5 - 3.", []),
+    ("The importer’s cache.", ["CurlyQuotes"]), ("The “cold” cache.", ["CurlyQuotes", "CurlyQuotes"]),
+    ("I hope this helps.", ["Chatbot"]), ("Hope this helps.", ["Chatbot"]), ("Let me know if it fails.", ["Chatbot"]),
+    ("Feel free to ask.", ["Chatbot"]), ("Happy to help.", ["Chatbot"]),
+    ("Great question.", ["Praise"]), ("Good question.", ["Praise"]), ("Excellent question.", ["Praise"]),
+    ("You're absolutely right.", ["Praise"]), ("You are absolutely right.", ["Praise"]),
+    ("You’re absolutely right.", ["CurlyQuotes", "Praise"]), ("Excellent point.", ["Praise"]),
+    ("Run it in order to load.", ["Filler"]), ("It is important to note that it loads.", ["Filler"]),
+    ("It's important to note that it loads.", ["Filler"]), ("It is worth noting that it loads.", ["Filler"]),
+    ("It's worth noting that it loads.", ["Filler"]), ("It should be noted that it loads.", ["Filler"]),
+    ("Needless to say, it loads.", ["Filler"]), ("At the end of the day, it loads.", ["Filler"]),
+    ("A substrate.", ["MetaphorNouns"]), ("A wedge.", ["MetaphorNouns"]), ("A nexus.", ["MetaphorNouns"]),
+    ("A ratchet.", ["MetaphorNouns"]), ("Two ratchets.", ["MetaphorNouns"]), ("The north star.", ["MetaphorNouns"]),
+    ("A flywheel.", ["MetaphorNouns"]), ("Some scaffolding.", ["MetaphorNouns"]),
+    ("The test harness, a paradigm, a scaffold arm.", []),
+    ("Utilize it.", ["PlainWord"]), ("It utilizes it.", ["PlainWord"]), ("It utilized it.", ["PlainWord"]),
+    ("Utilizing it.", ["PlainWord"]), ("Utilise it.", ["PlainWord"]), ("It utilises it.", ["PlainWord"]),
+    ("It utilised it.", ["PlainWord"]), ("Utilising it.", ["PlainWord"]), ("It leverages it.", ["PlainWord"]),
+    ("It leveraged it.", ["PlainWord"]), ("Leveraging it.", ["PlainWord"]), ("We leverage the cache.", ["PlainWord"]),
+    ("We leverage it daily.", ["PlainWord"]), ("We leverage them daily.", ["PlainWord"]),
+    ("Equal leverage on the crossover.", []),
+    ("Open Setup → Script.", ["Arrows"]), ("A ← B.", ["Arrows"]), ("A ⇒ B.", ["Arrows"]), ("A ⇐ B.", ["Arrows"]),
+    ("A ⟶ B.", ["Arrows"]), ("A ⟵ B.", ["Arrows"]), ("A ⟷ B.", ["Arrows"]), ("A ↔ B.", ["Arrows"]),
+    ("A ⇔ B.", ["Arrows"]), ("A ➜ B.", ["Arrows"]), ("A ➔ B.", ["Arrows"]), ("Tags go A -> B.", ["Arrows"]),
+    ("Tags go A => B.", ["Arrows"]), ("Tags go A --> B.", ["Arrows"]), ("Tags go A <- B.", ["Arrows"]),
+    ("Tags go A <-> B.", ["Arrows"]), ("Tags go A->B.", ["Arrows"]), ("Tags go A<-B.", ["Arrows"]),
+    ("Tags go A<->B.", ["Arrows"]), ("Keep x<-1, a <= b and i->1.", []),
+]
+
+
 @unittest.skipUnless(VALE, "pinned Vale is not installed (tools/vale/install.sh)")
 class ValeCanaryTests(unittest.TestCase):
-    def _lint(self, text, changed=None):
-        return tool.lint_documents(VALE, {"t.md": (text, changed)})
+    def _lint(self, text, changed=None, scan=True):
+        return tool.lint_documents(VALE, {"t.md": (text, changed)}, scan=scan)
 
-    def test_every_rule_cites_an_unslop_number(self):
-        for rule in _rules():
-            text = (STYLE / f"{rule}.yml").read_text(encoding="utf-8")
-            self.assertRegex(text, r"(?m)^# unslop \d+:", rule)
-            self.assertRegex(text, r'(?m)^message: "unslop \d+:', rule)
+    def test_each_vale_token_alone(self):
+        for text, expected in VALE_TOKEN_CASES:
+            alerts = self._lint(text + "\n", scan=False)
+            self.assertEqual(sorted(alert[3].split(".")[1] for alert in alerts), sorted(expected), text)
 
     def test_hit_canary_gives_exactly_one_alert_per_rule(self):
         alerts = self._lint((CANARY / "hits.md").read_text(encoding="utf-8"))
@@ -250,14 +544,37 @@ class ValeCanaryTests(unittest.TestCase):
         # block's first word appears in the file. Linted whole, this file puts
         # line 4's dash on line 1's numeric range.
         text = "0.95–1.05x.\n\n`check/x_0.wav`\nA–J\n128\n"
-        self.assertEqual([alert[1] for alert in self._lint(text)], [4])
+        self.assertEqual([alert[1] for alert in self._lint(text, scan=False)], [4])
         with tempfile.TemporaryDirectory() as scratch:
             whole = Path(scratch) / "whole.md"
             whole.write_text(text, encoding="utf-8")
             self.assertEqual([alert[1] for alert in tool.run_vale(VALE, [str(whole)], scratch)], [1])
 
+    def test_deep_block_keeps_its_lines_in_vale_alone(self):
+        # With 200 or more blank lines of padding, Vale 3.32 moved line 2's
+        # dash into the code span on line 1 (and dropped it from 400 on).
+        for depth in (200, 450):
+            text, first = _deep_block(depth)
+            self.assertEqual([alert[1] for alert in self._lint(text, scan=False)], [first + 1, first + 2], depth)
+            with tempfile.TemporaryDirectory() as scratch:
+                padded = Path(scratch) / "padded.md"
+                lines = text.splitlines()
+                padded.write_text("\n" * (first - 1) + "\n".join(lines[first - 1:]) + "\n", encoding="utf-8")
+                moved = [alert[1] for alert in tool.run_vale(VALE, [str(padded)], scratch)]
+                self.assertNotEqual(moved, [first + 1, first + 2], depth)
+
+    def test_deep_block_changed_line_fails_the_check(self):
+        text, first = _deep_block(200, dash_line="Beta, terse, sparsely attributed")
+        root = _make_repo(self, {"docs/deep.md": text})
+        Path(root, "docs/deep.md").write_text(text.replace("Beta, terse", "Beta - terse"), encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(tool.main(["--changed", "HEAD", "--repo", root]), 1)
+        self.assertEqual([line.split(":")[1] for line in out.getvalue().splitlines()], [str(first + 1)])
+        self.assertNotIn("only]", out.getvalue())
+
     def test_changed_mode_end_to_end(self):
-        root = _make_repo({"docs/guide.md": "Old — dash.\n", "README_CN.md": "Old.\n"})
+        root = _make_repo(self, {"docs/guide.md": "Old — dash.\n", "README_CN.md": "Old.\n"})
         _git(root, "checkout", "-q", "-b", "lane")
         Path(root, "docs/guide.md").write_text("Old — dash.\n\nAdditionally, a new line.\n", encoding="utf-8")
         Path(root, "README_CN.md").write_text("Old.\n\nNew — dash.\n", encoding="utf-8")
@@ -268,10 +585,11 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines(),
                          ["docs/guide.md:3:1: Unslop.AIWords (unslop 7): AI word 'Additionally'."])
 
-    def test_text_mode_exit_codes(self):
+    def test_text_mode_exit_codes_and_quoted_logs(self):
         with tempfile.TemporaryDirectory() as scratch:
             body = Path(scratch) / "body.md"
-            body.write_text("A plain body.\n", encoding="utf-8")
+            body.write_text("A plain body.\n\n> 2026-12-18 02:40:11 - INFO - importer started\n"
+                            "> ERROR - cache miss on tags\n", encoding="utf-8")
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(tool.main(["--text", str(body)]), 0)
             body.write_text("A body — with a dash.\n", encoding="utf-8")

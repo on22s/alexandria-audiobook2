@@ -1,6 +1,7 @@
 # unslop 31: use the plain word: "use", not "utilize" or "leverage".
 # Exception: "leverage" is checked only as a verb, because the noun ("equal
 # leverage on the crossover") is a literal quantity in RECIPES.md.
+# "leverage it" and "leverage them" are the verb.
 extends: existence
 message: "unslop 31: '%s'; say 'use'."
 level: error
@@ -17,4 +18,4 @@ tokens:
   - leverages
   - leveraged
   - leveraging
-  - 'leverage (?:the|a|an|this|these|those|our|their|its|existing)'
+  - 'leverage (?:the|a|an|this|these|those|our|their|its|existing|it|them)'
