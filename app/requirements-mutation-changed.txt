@@ -1,0 +1,20 @@
+# Changed-lines mutation testing (tools/mutation_changed.sh): fermut + Cosmic Ray.
+#
+# NOT installed by app/requirements.txt and NEVER into app/env. The wrapper
+# creates its own venv under /var/tmp and appends app/env's packages after its
+# own with a .pth file, so the app's imports resolve while these pins win:
+#   tools/mutation_changed.sh --setup
+# (AA2_MUTATION_TOOLS_VENV names another venv; AA2_MUTATION_TEST_PYTHON another
+# test interpreter.)
+#
+# Versions are the ones the 2026-12-17 trials scored (fermut 91/100, Cosmic Ray
+# 87/100 on PR #3352). fermut is a compiled (Rust) wheel; the rest is pure
+# Python. pytest matches app/env's 9.0.3 so the per-test coverage build and
+# the per-mutant runs use the same pytest as the app's own test runs.
+fermut==0.9.3
+cosmic-ray==8.9.0
+pytest==9.0.3
+pytest-cov==7.1.0
+coverage==7.16.2
+# The wrapper's Cosmic Ray http workers import aiohttp directly (cosmic-ray pulls it in).
+aiohttp==3.14.5
