@@ -269,6 +269,25 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         self.assertEqual(old, resumed["chunks_done"])
         self.assertNotIn(worker.OUTPUT_ESTIMATE_KEY, resumed["fingerprint"])
 
+    def test_direct_model_segmented_run_restarts_a_checkpoint_saved_before_3433(self):
+        # Without Auto quote roles a direct call reads no saved plan (as on
+        # main), so it cannot replay the old layout: it starts Step 1 again
+        # on the new one and never mixes the two.
+        with _planned_before_3433(), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_CancelRun):
+            worker.run_three_pass(_step1_client(self.checkpoint_path, 1, []), "synthetic-local", self.text,
+                                  worker.LLMGenParams(**_PARAMS), 40000, on_exhaustion="keep",
+                                  output_path=str(self.output))
+        self.assertEqual(1, worker.load_generation_delta_checkpoint(self.checkpoint_path)["chunks_done"])
+        sent = []
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(_CancelRun):
+            worker.run_three_pass(_step1_client(self.checkpoint_path, 0, sent), "synthetic-local", self.text,
+                                  worker.LLMGenParams(**_PARAMS), 40000, on_exhaustion="keep",
+                                  output_path=str(self.output))
+        self.assertEqual(self.fresh, sent)
+        restarted = worker.load_generation_delta_checkpoint(self.checkpoint_path)
+        self.assertEqual(len(self.fresh), restarted["chunks_done"])
+        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, restarted["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+
 
 if __name__ == "__main__":
     unittest.main()
