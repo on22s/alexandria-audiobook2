@@ -9,6 +9,8 @@ const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs
 const marker=source.includes('const pendingChunkEdits =')?'const pendingChunkEdits =':'window.updateChunk =';
 const edits=source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh('))
     +source.slice(source.indexOf(marker),source.indexOf('window.generateChunk ='));
+const deliveryRefresh=source.includes('function finishRenderDeliveryRefresh(')
+    ?source.slice(source.indexOf('function finishRenderDeliveryRefresh('),source.indexOf('function cacheChunkSnapshot(')):'';
 const render=source.slice(source.indexOf('async function _runBatchRender('),source.indexOf("document.getElementById('btn-merge').addEventListener"));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function client(){
@@ -25,7 +27,7 @@ function client(){
  batches.push({url,data:JSON.parse(JSON.stringify(data)),artifact:JSON.parse(fs.readFileSync(artifact))});return{total_chunks:1,workers:1};
  },get:async url=>{assert.strictEqual(url,'/api/chunks');gets.push(url);const snapshot=JSON.parse(fs.readFileSync(artifact));if(holdRead){await new Promise(resolve=>readRelease=resolve);holdRead=false;}return snapshot;}}};
  context.window=context;context.t=(key,english,values={})=>String(english).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(values,n)?String(values[n]):m);
-context.joinUiSentences=(parts,locale)=>(Array.isArray(parts)?parts:[]).filter(part=>typeof part==='string'&&part.trim()!=='').map(part=>part.trim()).join(' ');context.formatUiSafetyText=context.t;context.getIntlUiLocale=()=> 'en';vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function showActionError('),source.indexOf('function showConfirm(')),context);vm.runInContext('let isRenderingAll=false;let chunkSnapshotBookToken="book-token";let chunkSnapshotBook="fixture-book";let cachedChunks=[{id:7,uid:"row-7",text:"",speaker:"OLD",instruct:"",status:"pending"}];'+edits+source.slice(source.indexOf('function captureChunkMutation('),source.indexOf('window.insertChunkAfter ='))+source.slice(source.indexOf('window.generateChunk ='),source.indexOf('window.cancelRender ='))+render,context);
+context.joinUiSentences=(parts,locale)=>(Array.isArray(parts)?parts:[]).filter(part=>typeof part==='string'&&part.trim()!=='').map(part=>part.trim()).join(' ');context.formatUiSafetyText=context.t;context.getIntlUiLocale=()=> 'en';vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function showActionError('),source.indexOf('function showConfirm(')),context);vm.runInContext('let isRenderingAll=false;let chunkSnapshotBookToken="book-token";let chunkSnapshotBook="fixture-book";let cachedChunks=[{id:7,uid:"row-7",text:"",speaker:"OLD",instruct:"",status:"pending"}];'+edits+deliveryRefresh+source.slice(source.indexOf('function captureChunkMutation('),source.indexOf('window.insertChunkAfter ='))+source.slice(source.indexOf('window.generateChunk ='),source.indexOf('window.cancelRender ='))+render,context);
  return{context,row,controls,calls,errors,gates,gets,batches,setHold:x=>hold=x,setFail:x=>fail=x,holdNextRead:()=>holdRead=true,releaseRead:()=>readRelease(),getReadRelease:()=>readRelease};
 }
 let finished=false;process.on('beforeExit',()=>assert(finished,'Editor barrier assertions must finish'));

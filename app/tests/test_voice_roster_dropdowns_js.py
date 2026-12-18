@@ -235,3 +235,31 @@ context.window._voicesNames=['New'];
 choose('SYSTEM');
 assert.deepEqual(saved,[['change','SYSTEM'],['change','NARRATOR']]);
 ''')
+
+    def test_dropdown_labels_use_translated_strings(self):
+        """#3424: alias and speaker dropdown labels must render through t()."""
+        self.run_js(r'''
+const translated = {
+ 'voice.card.alias-none': '-- Ninguno --',
+ 'voice.card.alias-invalid-self': '{name} (autoalias no válido)',
+ 'core.editor.no-speaker-selected': '-- Ningún hablante seleccionado --',
+ 'core.editor.speaker-custom': '{name} (personalizado)',
+};
+context.t = (key, english, values = {}) => {
+ const text = Object.prototype.hasOwnProperty.call(translated, key) ? translated[key] : english;
+ return String(text).replace(/\{(\w+)\}/g, (m, n) => Object.prototype.hasOwnProperty.call(values, n) ? String(values[n]) : m);
+};
+assert(context.renderInitialAliasOptions({name:'Alice',config:{alias_of:'Alice'}}).includes('Alice (autoalias no válido)'));
+const aliasSel = select('alias', 'Alice', 'Alice');
+ensure(aliasSel);
+assert.equal(aliasSel.options[0].textContent, '-- Ninguno --');
+assert.equal(aliasSel.options[1].textContent, 'Alice (autoalias no válido)');
+const speakerCustom = select('speaker', 'Ghost');
+ensure(speakerCustom);
+assert.equal(speakerCustom.options[0].textContent, 'Ghost (personalizado)');
+const speakerBlank = select('speaker', '');
+ensure(speakerBlank);
+assert.equal(speakerBlank.options[0].textContent, '-- Ningún hablante seleccionado --');
+assert(context.buildSpeakerSelect({id:1,speaker:''}).includes('-- Ningún hablante seleccionado --'));
+assert(context.buildSpeakerSelect({id:1,speaker:'Ghost'}).includes('Ghost (personalizado)'));
+''')
