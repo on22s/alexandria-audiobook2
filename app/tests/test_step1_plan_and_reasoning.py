@@ -284,6 +284,36 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         with self.assertRaises(TokenBudgetError):
             tp.get_segment_chunk_records(book, 50000, params, relocate_source_cuts=True)
 
+    def test_unquoted_binary_search_layout_still_fits_pass2_preflight(self):
+        # Unquoted prose at tight context (4,096) must not pack Pass 1 chunks so
+        # tightly that Pass 2 preflight refuses a single unresolved chunk plus
+        # its neighbor contexts and estimated roster.
+        book = _synthetic_english_book(paragraphs=220)
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "auto",
+            "max_tokens": 10000,
+            "segment_output_ratio": 3.0,
+            "pass1_format": "ordinary",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        counts = []
+        for size in (40000, 50000, 100000):
+            report = tp.build_three_pass_request_preflight(
+                book, {**settings, "chunk_size": size}, 4096, 1
+            )
+            counts.append(report["segmentation"]["chunks"])
+        self.assertEqual(counts[0], counts[1])
+        self.assertEqual(counts[1], counts[2])
+
 
 class Step1ReasoningAllowanceTest(unittest.TestCase):
     """#3438: seed first Step 1 call and persist learned allowance in checkpoint."""

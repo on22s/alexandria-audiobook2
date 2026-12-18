@@ -20804,6 +20804,7 @@
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_cjk_output_ceiling"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_chunk_count_is_non_increasing_for_spaced_context_limit"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_saved_old_halving_plan_replays_unchanged_on_resume"
+    , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_unquoted_binary_search_layout_still_fits_pass2_preflight"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_checkpoint_saves_and_restores_learned_reasoning_allowance_on_resume"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_first_step1_call_seeded_when_reasoning_effort_enabled"
     , "tests.test_step1_plan_and_reasoning.Step1ReasoningAllowanceTest.test_non_reasoning_model_gets_exact_main_budget"

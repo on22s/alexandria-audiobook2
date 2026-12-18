@@ -3046,6 +3046,25 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             piece_depth = analysis['final_depth']
         return True
 
+    def fits_unresolved_attribute(chunks, whole_chunk_indices):
+        if not whole_chunk_indices or not params.context_length:
+            return True
+        worst = max(
+            whole_chunk_indices,
+            key=lambda i: (len(chunks[i])
+                           + (len(chunks[i - 1]) if i > 0 else 0)
+                           + (len(chunks[i + 1]) if i + 1 < len(chunks) else 0)),
+        )
+        ctx = {}
+        if worst > 0:
+            ctx["previous_context"] = {"type": "SPOKEN", "text": chunks[worst - 1]}
+        if worst + 1 < len(chunks):
+            ctx["next_context"] = {"type": "SPOKEN", "text": chunks[worst + 1]}
+        roster = ["R" * min(4096, 32 * len(whole_chunk_indices))] if len(whole_chunk_indices) > 1 else []
+        system_prompt, user_prompt = get_attribute_sizing_request(
+            [{"type": "SPOKEN", "text": chunks[worst]}], params, roster, [ctx], None, "default", None, None)
+        return does_request_fit_context(system_prompt, user_prompt, params, 256, allow_retry_growth=True)
+
     def fits_layout(records):
         if not count_tail and (not fresh or params.segmentation == 'llm'):
             return all(fits_context(record['text']) for record in records)
@@ -3057,6 +3076,9 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         for text, analysis in zip(chunks, analyses):
             if not fits_pass_one(text, analysis):
                 return False
+        if binary_search:
+            whole_chunk_indices = [i for i, text in enumerate(chunks) if not _has_quote_mark(text)]
+            return fits_unresolved_attribute(chunks, whole_chunk_indices)
         return True
 
     cursor = depth = 0
