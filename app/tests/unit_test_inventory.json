@@ -12579,6 +12579,28 @@
     "tests.test_muse_gpu_lock.MuseGpuLockTests.test_reasoning_recipe_queues_before_owned_server_and_requests"
     , "tests.test_muse_gpu_lock.MuseGpuLockTests.test_rest_recipe_queues_before_owned_server_and_requests"
   ]
+  , "test_mutation_changed_report": [
+    "tests.test_mutation_changed_report.CosmicRayTests.test_session_left_mid_write_is_still_read"
+    , "tests.test_mutation_changed_report.CosmicRayTests.test_skipped_and_pending_rows_are_not_executed"
+    , "tests.test_mutation_changed_report.CosmicRayTests.test_upper_case_enum_names_are_normal_results"
+    , "tests.test_mutation_changed_report.FermutTests.test_dropped_item_after_a_comma_merges_on_its_own_line"
+    , "tests.test_mutation_changed_report.FermutTests.test_first_item_drop_is_labelled_with_its_own_line"
+    , "tests.test_mutation_changed_report.FermutTests.test_survival_is_over_executed_mutants_only"
+    , "tests.test_mutation_changed_report.FermutTests.test_unknown_status_is_reported_and_warned"
+    , "tests.test_mutation_changed_report.FirstFailureTests.test_chained_traceback_gives_the_last_exception"
+    , "tests.test_mutation_changed_report.FirstFailureTests.test_first_failing_test_and_its_error_line"
+    , "tests.test_mutation_changed_report.FirstFailureTests.test_timeout_and_output_without_a_unittest_failure"
+    , "tests.test_mutation_changed_report.ReportTests.test_capped_run_reports_executed_of_planned"
+    , "tests.test_mutation_changed_report.ReportTests.test_clean_run_merges_by_line_and_exits_0"
+    , "tests.test_mutation_changed_report.ReportTests.test_failed_tool_keeps_the_other_tools_results"
+    , "tests.test_mutation_changed_report.ReportTests.test_flipped_kills_are_listed_with_the_first_failure"
+    , "tests.test_mutation_changed_report.ReportTests.test_kills_the_recheck_never_reran_are_a_warning"
+    , "tests.test_mutation_changed_report.ReportTests.test_no_recheck_file_means_no_recheck_section"
+    , "tests.test_mutation_changed_report.ReportTests.test_nothing_executed_is_a_warning_and_exit_3"
+    , "tests.test_mutation_changed_report.ReportTests.test_saved_kill_with_no_row_is_not_confirmed"
+    , "tests.test_mutation_changed_report.ReportTests.test_skipped_tool_and_wrapper_notes_are_warnings"
+    , "tests.test_mutation_changed_report.ReportTests.test_unexpected_recheck_outcomes_are_a_warning"
+  ]
   , "test_name_attestation_short_titles": [
     "tests.test_name_attestation_short_titles.NameAttestationShortTitleTests.test_exact_short_source_boundary_and_rejection_message"
     , "tests.test_name_attestation_short_titles.NameAttestationShortTitleTests.test_long_book_thresholds_and_once_full_name_fallback_are_preserved"
