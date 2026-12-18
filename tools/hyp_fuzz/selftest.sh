@@ -371,11 +371,6 @@ signal_case() {
   size=$(group_size "$fuzz_pid")
   echo "fuzz group at --procs $procs: $size process(es)"
   ps -e -o pid=,pgid=,comm= | awk -v p="${fuzz_pid:-0}" '$2 == p'
-  if [ "$size" -ge 1 ] && [ "$size" -le 4 ]; then
-    pass "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
-  else
-    fail "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
-  fi
   kill "-$sig" "$BG_PID"
   if [ -n "$second" ]; then
     local end=$((SECONDS + 30))
@@ -396,7 +391,13 @@ signal_case() {
   wait "$BG_PID"
   rc=$?
   BG_PID=''
+  # Judged only now: a memory stop before the count empties the group.
   invalid_if_env "$label" "$ST/sig-$label.out" "$out" && return
+  if [ "$size" -ge 1 ] && [ "$size" -le 4 ]; then
+    pass "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
+  else
+    fail "$label: $size processes in the fuzz group at --procs $procs (limit 4)"
+  fi
   check_stopped_run "$label" "$out" "$fuzz_pid" "$rc" 130
   if grep -q 'interrupted by a signal' "$out/meta.json"; then
     pass "$label: meta.json records the interruption"
@@ -500,7 +501,7 @@ ctrl_c_case() {
   # the normal pack's "tar" of db/, its delete of "db", or the delete of the
   # scratch tree ("work") in the cleanup after a normal exit. Each is padded so
   # the signal lands inside it.
-  local label=$1 what=$2 out="$ST/ctrlc-$1" rc pg work in_window=0
+  local label=$1 what=$2 out="$ST/ctrlc-$1" rc pg work in_window=0 early=0
   case_start
   set -m
   "$RUN" fuzz --repo "$REPO" --budget 25 --procs 1 --out "$out" > "$ST/ctrlc-$label.out" 2>&1 &
@@ -516,7 +517,7 @@ ctrl_c_case() {
     # Empty files tar in about a second; 100 MB that gzip cannot shrink takes
     # several, so the signal reliably lands while tar runs.
     [ "$what" = tar ] && head -c 100000000 /dev/urandom > "$out/db/zzpadding/random.bin"
-    [ -e "$out/db.tar.gz" ] && fail "$label: the budget ended before the padding was in place"
+    [ -e "$out/db.tar.gz" ] && early=1
   else
     pad "$work"
     local end=$((SECONDS + 300))
@@ -542,6 +543,7 @@ ctrl_c_case() {
     rm -rf -- $(work_dirs)
     return
   fi
+  [ "$early" -eq 1 ] && fail "$label: the budget ended before the padding was in place"
   if [ "$in_window" -eq 1 ]; then
     pass "$label: the signal landed inside its window ($what)"
   else
