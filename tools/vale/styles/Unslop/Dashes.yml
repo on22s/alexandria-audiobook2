@@ -4,12 +4,17 @@
 # a name ("A–J", "P42a–f", "Mann–Whitney"), and a dash alone in a table cell
 # is a placeholder, so none is punctuation. Em dashes have no range
 # exception besides digits ("deployment—not" is flagged).
-# A spaced hyphen (one or more spaces or tabs on each side) is a dash when a
-# letter follows it and anything but space, a hyphen or an operator comes
-# before it: a word, a digit ("Phase 2 - the plan"), a quote ('"go" - then'),
-# ")" or "*" (Vale masks a code span as "*" characters, so
-# "- `app/tts.py` - the engine" counts). A digit after it is a minus sign
-# ("5 - 3", "x - 1"), and single letters on both sides are algebra ("x - y").
+# A spaced hyphen (one or more spaces or tabs on each side) is a dash by
+# default, and so is "--" after a word or between spaces. The allowlist, the
+# same as check.py's scanner: list markers (Vale never sees them), command
+# flags ("-v", "--flag" at a token start: no space after the hyphen), negative
+# numbers ("-1", likewise), a hyphen that opens a table cell ("| - |"; Vale
+# reads each cell alone, so nothing comes before it), and arithmetic: the left
+# side ends in an operator, a number or a single letter, and the right side
+# starts with a number or a single letter, but not "a", "A" or "I" followed by
+# another word ("5 - 3", "n - 1", "x - y", "a = - b"; not "Option B - a
+# cheaper path", not "I - then"). Vale masks a code span as "*" characters,
+# so a code span on either side is not an operand.
 # Each token matches the dash alone (context sits in lookarounds), because
 # Vale finds an alert's line by searching the source for the matched text and
 # markup such as "**Label** —" would otherwise move it to another line.
@@ -25,5 +30,6 @@ tokens:
   - '–(?=\s*(?:[^\w\s~]|~(?!\d)|_)|\s+[^\W\d_])'
   - '(?<![^\W_])–(?=[^\W\d_])'
   - '(?<=\s)--(?=\s)'
-  - '(?<=[^\s\-+=/<>|—–]\s+)(?<!(?<![\w*])[^\W\d_]\s+)-(?=\s+[^\W\d_])'
-  - '(?<=(?<![\w*])[^\W\d_]\s+)-(?=\s+[^\W\d_]\w)'
+  - '(?<=[^\s\-<>!(\[{"''“‘]|[^\s(\[{"''“‘]["''])--(?=[^\->])'
+  - '(?<=[^\s|]\s+)(?<!(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)'
+  - '(?<=(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*])[^\W\d_])\s+)-(?=\s+\S)(?!\s+(?:\d|(?![aAI](?!\w)\s*[^\W\d_])[^\W\d_](?!\w)))'

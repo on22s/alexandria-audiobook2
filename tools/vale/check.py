@@ -5,25 +5,40 @@ This is an agent-side check, not a CI gate. Two modes:
 
   check.py --changed <base-ref>   lines added since the merge base of <base-ref>
                                   and HEAD, in tracked Markdown files, including
-                                  uncommitted edits to tracked files
+                                  uncommitted edits, plus every line of untracked
+                                  (not ignored) Markdown files
   check.py --text <file>          a PR, issue or comment body; "-" reads stdin
 
 Exit 0: no alert. Exit 1: at least one alert, each printed as
 "<path>:<line>:<col>: <rule> (unslop <n>): <message>". Exit 2: the check could
 not run (Vale missing or the wrong version, a git error, bad arguments).
 
-Translated docs, archived history (docs/history, docs/audits), generated files
+An alert counts as changed when any line of its paragraph changed, so a
+phrase that wraps onto a changed line is reported (on the line it starts).
+
+Translated docs (a language suffix such as README_CN.md, when README.md sits
+beside it), archived history (docs/history, docs/audits), generated files
 (merge=ours in .gitattributes), vendored files and this tool's canaries are
 never checked. Vale skips code spans and fenced code by itself. In --text mode
 block quotes (">" lines) are not checked either: in a PR or issue body they
-hold logs or someone else's words, not the author's prose. In --changed mode
-they are checked, because a doc's block quotes are its author's notes.
+hold logs or someone else's words, not the author's prose. GitHub alert blocks
+("> [!NOTE]", "> [!WARNING]" and the rest) are the author's text and are
+checked. In --changed mode all block quotes are checked, because a doc's block
+quotes are its author's notes.
 
-Footnote definitions are checked like any paragraph (get_footnotes_as_paragraphs).
+Footnote definitions are checked like any paragraph, also inside a block quote
+or a list item (get_footnotes_as_paragraphs).
 Ranges are not dashes: digits on both sides ("30–60 s", "1–~595"), or an
 unspaced en dash between letters or digits ("A–J", "P42a–f"). An em dash in a
 quoted title inside link text is still flagged: quote the title with a plain
 hyphen instead.
+
+A spaced hyphen (" - ") and a "--" after a word are dashes by default. The
+only exceptions: a list marker at the start of a line, a command flag ("-v",
+"--flag"), a negative number ("-1"), a hyphen that opens a table cell, and
+arithmetic, where both sides are numbers, single letters or an operator on
+the left ("5 - 3", "n - 1", "x - y", "a = - b"). The words "a", "A" and "I"
+followed by another word are not operands ("Option B - a cheaper path").
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 - Each changed block is linted in a file of its own with no padding, and the
@@ -70,14 +85,20 @@ class CheckError(Exception):
     """The check could not run; the message says why."""
 
 
-def is_checked_path(path, derived=frozenset()):
-    """Return True when a repo-relative path is an English Markdown doc to check."""
+def is_checked_path(path, exists, derived=frozenset()):
+    """Return True when a repo-relative path is an English Markdown doc to check.
+
+    A language suffix marks a translation only when exists() finds the same
+    doc without it beside it (README_CN.md and README.md); otherwise the
+    suffix is part of an English name (ship-it.md) and the doc is checked.
+    """
     path = path.replace("\\", "/")
     if not path.lower().endswith(".md"):
         return False
     if path.startswith(ARCHIVED_PREFIXES) or path.startswith(VENDORED_PREFIXES):
         return False
-    if TRANSLATED_SUFFIX.search(path.rsplit("/", 1)[-1]):
+    suffix = TRANSLATED_SUFFIX.search(path)
+    if suffix and exists(path[:suffix.start()] + path[-3:]):
         return False
     return path not in derived
 
@@ -123,7 +144,7 @@ def parse_added_lines(diff_text):
     path = None
     line_number = None
     in_hunk = False
-    for line in diff_text.splitlines():
+    for line in split_lines(diff_text):
         if line.startswith("diff --git "):
             path, line_number, in_hunk = None, None, False
             continue
@@ -151,9 +172,22 @@ def parse_added_lines(diff_text):
     return added
 
 
-def select_changed_lines(added, derived=frozenset()):
-    """Keep only the checked paths of a parse_added_lines result."""
-    return {path: lines for path, lines in added.items() if lines and is_checked_path(path, derived)}
+def select_changed_lines(added, exists, derived=frozenset()):
+    """Keep only the checked paths of a parse_added_lines result (None means every line)."""
+    return {path: lines for path, lines in added.items()
+            if (lines is None or lines) and is_checked_path(path, exists, derived)}
+
+
+def split_lines(text):
+    """Split text at "\\n" only, as git counts lines, and drop each line's trailing "\\r".
+
+    str.splitlines() also splits at a form feed, U+2028, NEL and a lone CR,
+    which would move every later line number.
+    """
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
 
 
 def format_alert(path, line, column, check, message):
@@ -166,11 +200,13 @@ def format_alert(path, line, column, check, message):
 def _git(repo, *args):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    # Bytes, decoded here: text mode would turn a lone CR inside a line into a line break.
     result = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, env=environment,
-                            capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+                            capture_output=True)
     if result.returncode != 0:
-        raise CheckError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout
+        stderr = result.stderr.decode("utf-8", "replace").strip()
+        raise CheckError(f"git {' '.join(args)} failed: {stderr}")
+    return result.stdout.decode("utf-8", "surrogateescape")
 
 
 def get_derived_paths(repo, paths):
@@ -184,12 +220,19 @@ def get_derived_paths(repo, paths):
 
 
 def get_changed_lines(repo, base_ref):
-    """Added lines of tracked Markdown since merge-base(base_ref, HEAD), working tree included."""
+    """Added lines of Markdown since merge-base(base_ref, HEAD), working tree included.
+
+    An untracked, not ignored Markdown file maps to None: every line is new.
+    """
     merge_base = _git(repo, "merge-base", base_ref, "HEAD").strip()
     diff = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
                 merge_base, "--", ":(icase)*.md")
     added = parse_added_lines(diff)
-    return select_changed_lines(added, get_derived_paths(repo, sorted(added)))
+    untracked = _git(repo, "ls-files", "-z", "--others", "--exclude-standard", "--", ":(icase)*.md")
+    for path in filter(None, untracked.split("\0")):
+        added[path] = None
+    return select_changed_lines(added, lambda path: (Path(repo) / path).is_file(),
+                                get_derived_paths(repo, sorted(added)))
 
 
 def get_file_sha256(path):
@@ -300,24 +343,32 @@ def build_group_text(lines, group):
     numbers: with 200 or more leading blank lines Vale moves alerts again.
     One blank line goes first unless the group starts the file, so a group
     that opens with "---" is not read as front matter.
+    Characters other parsers treat as line breaks (form feed, U+2028, NEL, a
+    lone CR) become spaces, so Vale cannot count an extra line.
     """
     first, last = group
     lead = 0 if first == 1 else 1
-    return "\n" * lead + "\n".join(lines[first - 1:last]) + "\n", first - 1 - lead
+    body = OTHER_LINE_BREAKS.sub(" ", "\n".join(lines[first - 1:last]))
+    return "\n" * lead + body + "\n", first - 1 - lead
 
 
-FOOTNOTE_MARKER = re.compile(r"^( {0,3})(\[\^[^\]\s]+\]:)")
+OTHER_LINE_BREAKS = re.compile("[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+# A footnote marker after its container is stripped: any indent, block-quote
+# markers and a list marker, in any mix ("> [^1]:", "- [^2]:", "  [^3]:").
+FOOTNOTE_MARKER = re.compile(r"^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(\[\^[^\]\s]+\]:)")
 FOOTNOTE_INDENT = re.compile(r"^(?: {4}|\t)")
 
 
 def get_footnotes_as_paragraphs(lines):
     """Return (lines, column shifts): footnote definitions rewritten so Vale reads them.
 
-    Vale 3.32 does not lint a footnote definition. Its "[^N]:" marker becomes
-    the same number of "F" letters, so the first paragraph keeps its columns,
-    and the footnote's later paragraphs (indented after a blank line) lose one
-    indent, which shifts[index] gives back to Vale's column. The scanner reads
-    the original lines.
+    Vale 3.32 does not lint a footnote definition. The container (indent,
+    ">" markers, a list marker) is stripped before the "[^N]:" marker is
+    matched, with or without a space after the colon. The marker becomes "F"
+    letters and one space, the same width, so the first paragraph keeps its
+    columns and its first word starts a word. The footnote's later paragraphs
+    (indented after a blank line) lose one indent, which shifts[index] gives
+    back to Vale's column. The scanner reads the original lines.
     """
     result, shifts = [], []
     in_footnote = previous_blank = False
@@ -325,7 +376,7 @@ def get_footnotes_as_paragraphs(lines):
         marker = FOOTNOTE_MARKER.match(line)
         shift = 0
         if marker:
-            line = marker.group(1) + "F" * len(marker.group(2)) + line[marker.end():]
+            line = marker.group(1) + "F" * (len(marker.group(2)) - 1) + " " + line[marker.end():]
             in_footnote = True
         elif in_footnote and line.strip():
             indent = FOOTNOTE_INDENT.match(line)
@@ -358,10 +409,18 @@ CONTAINER_PREFIX = re.compile(r"^\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[
 HIDDEN_SPAN = re.compile(r"<!--.*?-->|</?[A-Za-z][^<>]*>|<[a-z][a-z0-9+.-]*:[^<>\s]*>"
                          r"|(?<=\])\([^()\s]*(?:\s+\"[^\"]*\")?\)|https?://\S+", re.IGNORECASE)
 CODE_MARK = "\x00"
-LETTER = re.compile(r"[^\W\d_]")
 ALNUM = re.compile(r"[^\W_]")
-# Before a spaced hyphen, these mean it is not a dash: "a = - b", "x + - y", "| - |".
-NOT_DASH_LEFT = "-+=/<>|—–"
+# Table delimiter rows ("|---|:--|", "| - | - |") and thematic breaks are not prose.
+TABLE_RULE = re.compile(r"^\s*(?:>\s?)*\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+THEMATIC_BREAK = re.compile(r"^\s*(?:>\s?)*\s*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+# GitHub alert blocks: the author's own text, though written as a block quote.
+ALERT_MARKER = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.IGNORECASE)
+# The arithmetic exception for a spaced hyphen, the same as Dashes.yml: the
+# left side ends in an operator, a number or a single letter; the right side
+# starts with a number or a single letter, but not with the words "a", "A" or
+# "I" followed by another word ("Option B - a cheaper path", "A - I think").
+LEFT_OPERAND = re.compile(r"(?:[-=+/<>(^]|(?<![\w.,])\d[\d.,]*%?|(?<![\w*\x00])[^\W\d_])$")
+RIGHT_OPERAND = re.compile(r"\d|(?![aAI](?!\w)\s*[^\W\d_])[^\W\d_](?!\w)")
 ARROW_CHARS = "→←⇒⇐⟶⟵⟷↔⇔➜➔"
 SPACED_ARROW = re.compile(r"(?:(?<=\s)|^)(<->|-->|<-|->|=>)(?=\s|$)")
 JOINED_ARROW = re.compile(r"(?<=[^\W\d_])(<->|<-|->)(?=[^\W\d_])")
@@ -372,8 +431,9 @@ def get_prose_mask(lines, skip_quotes=False):
 
     Fenced code (also inside lists and block quotes), multi-line HTML
     comments, front matter, indented code blocks and link reference
-    definitions are not prose. With skip_quotes, block quotes and their lazy
-    continuation lines are not prose either.
+    definitions, table delimiter rows and thematic breaks are not prose. With
+    skip_quotes, block quotes and their lazy continuation lines are not prose
+    either, except a GitHub alert block ("> [!NOTE]").
     """
     prose = [False] * len(lines)
     index = 0
@@ -383,7 +443,7 @@ def get_prose_mask(lines, skip_quotes=False):
                 index = end + 1
                 break
     fence = None
-    in_comment = in_quote = in_list = False
+    in_comment = in_quote = in_list = in_alert = False
     previous_blank = True
     while index < len(lines):
         line = lines[index]
@@ -420,12 +480,14 @@ def get_prose_mask(lines, skip_quotes=False):
         previous_blank = False
         quoted = line.lstrip().startswith(">")
         if quoted or (in_quote and not LIST_ITEM.match(line) and not stripped.startswith("#")):
+            if not in_quote:
+                in_alert = ALERT_MARKER.match(line) is not None
             in_quote = True
-            if skip_quotes:
+            if skip_quotes and not in_alert:
                 continue
         else:
             in_quote = False
-        if REFERENCE_DEFINITION.match(line):
+        if REFERENCE_DEFINITION.match(line) or TABLE_RULE.match(line) or THEMATIC_BREAK.match(line):
             continue
         prose[index - 1] = True
     return prose
@@ -528,9 +590,11 @@ def _is_range(chars, position):
 def _is_spaced_dash(text, position, next_chars):
     """True when the hyphen at position, with space on both sides, is used as a dash.
 
-    The next word must start with a letter (a digit makes it a minus sign), and
-    the previous word must end in anything but a hyphen or an operator. Single
-    letters on both sides are algebra ("x - y").
+    Every spaced hyphen is a dash except: a list marker (nothing before it on
+    the line), a hyphen that opens a table cell ("| - |"; Vale reads each cell
+    alone and never sees it), and arithmetic (LEFT_OPERAND on the left and
+    RIGHT_OPERAND on the right: "5 - 3", "n - 1", "x - y", "a = - b").
+    The next line of the paragraph counts as what follows, as Vale reads it.
     """
     if position == 0 or not text[position - 1].isspace():
         return False
@@ -538,14 +602,46 @@ def _is_spaced_dash(text, position, next_chars):
     if after and not after[0].isspace():
         return False
     before = text[:position].rstrip()
-    if not before or before[-1] in NOT_DASH_LEFT:
+    if not before:
         return False
-    rest = after.lstrip() or "".join(char for char, _ in next_chars).lstrip()
-    if not LETTER.match(rest[:1] or "0"):
+    rest = (after + " " + "".join(char for char, _ in next_chars)).lstrip()
+    if not rest:
         return False
-    left_word = re.search(r"\w*$", before).group()
-    right_word = re.match(r"\w*", rest).group()
-    return not (len(left_word) == 1 and LETTER.match(left_word) and len(right_word) == 1)
+    if before[-1] == "|":
+        return False
+    return not (LEFT_OPERAND.search(before) and RIGHT_OPERAND.match(rest))
+
+
+TOKEN_OPENERS = "([{\"'“‘"
+
+
+def _is_double_hyphen_dash(text, start, next_chars):
+    """True when the "--" at start is a dash: after a word, or spaced with text after it.
+
+    "--flag" at the start of a token is a command flag, and a "--" with
+    nothing after it in the paragraph is left alone.
+    """
+    following = text[start + 2:] + (" " + "".join(char for char, _ in next_chars) if next_chars else "")
+    if not following.strip():
+        return False
+    if _starts_token(text, start):
+        return following[0].isspace()
+    return True
+
+
+def _starts_token(text, start):
+    """True when only space or opening brackets and quotes come before start in its token.
+
+    A straight quote right after a word closes a quote ('"go"--then'), so it
+    does not open a token.
+    """
+    index = start - 1
+    while index >= 0 and text[index] in TOKEN_OPENERS:
+        if text[index] in "\"'" and index > 0 and not text[index - 1].isspace() \
+                and text[index - 1] not in TOKEN_OPENERS:
+            return False
+        index -= 1
+    return index < 0 or text[index].isspace()
 
 
 def scan_line(chars, next_chars=(), previous_chars=()):
@@ -568,8 +664,8 @@ def scan_line(chars, next_chars=(), previous_chars=()):
             found.append((column, "Unslop.Arrows", char))
         elif char in "“”‘’":
             found.append((column, "Unslop.CurlyQuotes", char))
-    for match in re.finditer(r"(?:(?<=\s)|^)--(?=\s)", text):
-        if text[match.end():].strip():
+    for match in re.finditer(r"(?<![-<>!])--(?![->])", text):
+        if _is_double_hyphen_dash(text, match.start(), next_chars):
             found.append((chars[match.start()][1], "Unslop.Dashes", "--"))
     for pattern in (SPACED_ARROW, JOINED_ARROW):
         for match in pattern.finditer(text):
@@ -621,7 +717,7 @@ def merge_alerts(vale_alerts, scanned_alerts):
 
 def mask_block_quotes(text):
     """Return text with block-quote lines (and their lazy continuations) blanked."""
-    lines = text.splitlines()
+    lines = split_lines(text)
     keep = get_prose_mask(lines, skip_quotes=True)
     quoted = get_prose_mask(lines, skip_quotes=False)
     return "\n".join("" if quoted[index] and not keep[index] else line
@@ -649,21 +745,35 @@ def run_vale(binary, files, cwd):
     return sorted(alerts)
 
 
-def lint_documents(binary, documents, scan=True):
-    """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed lines.
+def get_paragraph_lines(lines, changed):
+    """Return the changed lines plus every line of a paragraph (get_runs) that holds one."""
+    changed = set(changed)
+    kept = set(changed)
+    for run in get_runs(lines, get_prose_mask(lines)):
+        if not changed.isdisjoint(run):
+            kept.update(run)
+    return kept
 
-    With scan, the scanner's alerts are merged in (merge_alerts).
+
+def lint_documents(binary, documents, scan=True):
+    """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed paragraphs.
+
+    An alert is kept when any line of its paragraph changed, so a phrase that
+    wraps from an unchanged line onto a changed one is not dropped. With scan,
+    the scanner's alerts are merged in (merge_alerts).
     """
     by_label = {label: [] for label in documents}
     wanted_by_label = {}
     with tempfile.TemporaryDirectory(prefix="aa2-vale.") as scratch:
         owners = {}
         for label, (text, changed) in documents.items():
-            lines = text.splitlines()
-            wanted = set(range(1, len(lines) + 1)) if changed is None else set(changed)
+            lines = split_lines(text)
+            if changed is None:
+                changed = range(1, len(lines) + 1)
+            wanted = get_paragraph_lines(lines, changed)
             vale_lines, shifts = get_footnotes_as_paragraphs(lines)
             wanted_by_label[label] = (lines, wanted, shifts)
-            for group in select_groups(vale_lines, wanted):
+            for group in select_groups(vale_lines, set(changed)):
                 shadow = Path(scratch) / f"g{len(owners):05d}.md"
                 group_text, offset = build_group_text(vale_lines, group)
                 shadow.write_text(group_text, encoding="utf-8")
@@ -689,7 +799,7 @@ def check_changed(repo, base_ref):
         source = Path(repo) / path
         if not source.is_file():
             raise CheckError(f"changed file {path!r} is not a readable file in the work tree")
-        documents[path] = (source.read_text(encoding="utf-8"), lines)
+        documents[path] = (source.read_bytes().decode("utf-8"), lines)
     if not documents:
         return []
     return lint_documents(get_vale_binary(), documents)
@@ -712,10 +822,10 @@ def main(argv=None):
             repo = _git(args.repo, "rev-parse", "--show-toplevel").strip()
             alerts = check_changed(repo, args.changed)
         elif args.text == "-":
-            alerts = check_text(sys.stdin.read(), "<stdin>")
+            alerts = check_text(sys.stdin.buffer.read().decode("utf-8"), "<stdin>")
         else:
-            alerts = check_text(Path(args.text).read_text(encoding="utf-8"), args.text)
-    except (CheckError, OSError) as error:
+            alerts = check_text(Path(args.text).read_bytes().decode("utf-8"), args.text)
+    except (CheckError, OSError, UnicodeDecodeError) as error:
         print(f"vale-unslop: {error}", file=sys.stderr)
         return 2
     for alert in alerts:
