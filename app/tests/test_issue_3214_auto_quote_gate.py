@@ -2872,6 +2872,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # speech carried in reaches only the chunk's first paragraph
                 ("Rain.\n\ngive ‘em all ‘…?’", True, False, ["‘…?’"]),
                 ("give ‘em all ‘…?’", True, False, []),
+                # a closer the scanner refuses makes no pause; an odd-length body still finds its closer
+                ("we ‘n they ‘…’s", False, False, []),
+                ("Rain.\n\nwe ‘n they ‘…’s", False, False, []),
+                ("give ‘em all ‘…’ hat", False, False, ["‘…’"]),
+                # the window starts at the last break before the pause, however many came before
+                ("a.\n\nb.\n\ngive ‘em all x.\n\nthen ‘…?’", False, False, []),
+                # a doubled U+2029 ends the paragraph for the mark search; a lone one does not
+                ("give ‘em all ‘…?’ x.\u2029\u2029Then ’ok.", False, False, ["‘…?’"]),
+                ("give ‘em all ‘…?’ x.\u2029Then ’ok.", False, False, []),
                 # a mark glued straight after the pause's closer counts
                 ("give ‘em all ‘…?’’s hat", False, False, []),
                 ("give ‘em all ‘…?’ hat", False, False, ["‘…?’"]),
