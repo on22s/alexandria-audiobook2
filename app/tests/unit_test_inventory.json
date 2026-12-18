@@ -1281,6 +1281,7 @@
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_panel_open_hook_loads_on_open_not_close"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_permanent_config_error_is_not_told_to_reopen_the_panel"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_reconcile_sent_renders_byte_verified"
+    , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_refused_send_shows_refusal_message"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_reset_and_preview_gate"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_save_after_load_and_clear_posts_nulls"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_save_after_restore_accepts_a_trailing_slash"
