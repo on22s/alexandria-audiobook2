@@ -30,7 +30,6 @@ import pprint
 import traceback
 from pathlib import Path
 
-import pytest
 from hypothesis import HealthCheck, Phase, settings
 from hypothesis.control import current_build_context
 from hypothesis.database import DirectoryBasedExampleDatabase
@@ -129,9 +128,8 @@ def _picklable(value):
     return True
 
 
-# tryfirst: HypoFuzz reads ``inner_test`` in pytest_collection_finish; the
-# wrapper must be in place before any other plugin looks at the items.
-@pytest.hookimpl(tryfirst=True)
+# HypoFuzz reads ``inner_test`` in pytest_collection_finish, after every
+# pytest_collection_modifyitems hook, so the wrappers are in place by then.
 def pytest_collection_modifyitems(session, config, items):
     if _RAN and not _RECORD:
         for item in items:

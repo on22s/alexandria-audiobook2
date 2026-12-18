@@ -52,7 +52,12 @@ trap finish EXIT
 
 work_dirs() { find /var/tmp -maxdepth 1 -name 'aa2-hypfuzz-work.*' -newer "$ST/stamp" 2>/dev/null | sort; }
 meta() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$1/meta.json" "$2" 2>&1; }
-group_size() { ps -e -o pgid= | awk -v p="$1" '$1 == p { n++ } END { print n + 0 }'; }
+group_size() {
+  # Members of process group $1; an empty or non-numeric id counts as none
+  # (pgid 0 would match the kernel's threads).
+  case "$1" in ''|*[!0-9]*|0) echo 0; return ;; esac
+  ps -e -o pgid= | awk -v p="$1" '$1 == p { n++ } END { print n + 0 }'
+}
 
 make_repo() {
   # make_repo DIR: a git repository with the real shared Hypothesis profile.
@@ -218,11 +223,12 @@ else
 fi
 
 wait_for_fuzz() {
-  # wait_for_fuzz OUT: until the fuzz parent has collected and its workers had time to start.
+  # wait_for_fuzz OUT [SETTLE]: until the fuzz parent has collected, then SETTLE
+  # seconds (default 8) so its workers have run examples.
   local end=$((SECONDS + 120))
   until [ -s "$1/fuzz.pid" ] || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
   until grep -q 'to fuzz' "$1/fuzz.log" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 1; done
-  local settle=$((SECONDS + 8))
+  local settle=$((SECONDS + ${2:-8}))
   until [ "$SECONDS" -ge "$settle" ]; do sleep 1; done
 }
 
@@ -254,7 +260,15 @@ signal_case() {
   BG_PID=$!
   wait_for_fuzz "$out"
   fuzz_pid=$(cat "$out/fuzz.pid" 2>/dev/null || true)
-  size=$(group_size "${fuzz_pid:-0}")
+  if [ -z "$fuzz_pid" ]; then
+    fail "$label: run.sh never started fuzzing"
+    cat "$ST/sig-$label.out"
+    kill -TERM "$BG_PID" 2>/dev/null || true
+    wait "$BG_PID" 2>/dev/null
+    BG_PID=''
+    return
+  fi
+  size=$(group_size "$fuzz_pid")
   echo "fuzz group at --procs $procs: $size process(es)"
   ps -e -o pid=,pgid=,comm= | awk -v p="${fuzz_pid:-0}" '$2 == p'
   if [ "$size" -ge 1 ] && [ "$size" -le 4 ]; then
@@ -302,7 +316,9 @@ printf 'MemTotal: 999999999 kB\nMemAvailable: 104857600 kB\n' > "$FAKE"
 OUTM="$ST/mem"
 AA2_HYPFUZZ_MEMINFO="$FAKE" "$RUN" fuzz --repo "$REPO" --budget 600 --procs 1 --out "$OUTM" > "$ST/mem.out" 2>&1 &
 BG_PID=$!
-wait_for_fuzz "$OUTM"
+# 13 s: off the phase of a slower poll loop (a 10 s poll would check about
+# 1 s after an 8 s settle and hide its delay).
+wait_for_fuzz "$OUTM" 13
 fuzz_pid=$(cat "$OUTM/fuzz.pid" 2>/dev/null || true)
 changed=$(date +%s.%N)
 printf 'MemTotal: 999999999 kB\nMemAvailable: 1048576 kB\n' > "$FAKE.new" && mv -f -- "$FAKE.new" "$FAKE"
@@ -319,11 +335,12 @@ BG_PID=''
 grep -h 'available memory\|stopped process group' "$ST/mem.out" || true
 detected=$(meta "$OUTM" fuzz_detected_epoch)
 ended=$(meta "$OUTM" fuzz_end_epoch)
+# The loop checks every second: detection within 2 s, the group stopped within 5 s.
 latency=$(awk -v a="$changed" -v d="${detected:-0}" -v e="${ended:-0}" \
-  'BEGIN { if (d < a || e < a) print "early"; else printf "%.1f %.1f", d - a, e - a }')
+  'BEGIN { if (d < a || e < a) print "early"; else if (d - a > 2) printf "slow %.1f %.1f", d - a, e - a; else printf "%.1f %.1f", d - a, e - a }')
 echo "memory stop: detected and stopped after: $latency s; group gone after ${gone_after} s (from the change)"
 if grep -q 'stopped early at .* available memory fell below 14 GB' "$OUTM/meta.json" \
-    && [ "$latency" != early ] && awk -v l="${latency#* }" 'BEGIN { exit !(l <= 5) }'; then
+    && [ "$latency" != early ] && [ "${latency#slow}" = "$latency" ] && awk -v l="${latency#* }" 'BEGIN { exit !(l <= 5) }'; then
   pass "memory stop acted ${latency#* }s after memory fell, not before"
 else
   fail "memory stop: latency '$latency', meta: $(meta "$OUTM" fuzz_stop)"
