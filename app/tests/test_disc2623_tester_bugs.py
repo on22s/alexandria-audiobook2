@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -73,6 +75,12 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 manifest={"status": "complete", "diagnostic_failures": []},
             )
             bg = Mock()
+            started_event = threading.Event()
+
+            def fake_run_process(*_args, **_kwargs):
+                started_event.set()
+                return 0
+
             with patch.object(script_router, "DATA_DIR", str(root)), \
                  patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
                  patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
@@ -81,18 +89,23 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                  patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
                  patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
                  patch.object(script_router, "three_pass_refusal", return_value=None), \
-                 patch.object(script_router, "run_process", return_value=0) as run_proc:
+                 patch.object(script_router, "run_process", side_effect=fake_run_process) as run_proc:
                 result = script_router.start_script_generation(
                     background_tasks=bg,
                     input_file=str(book_b),
                     request=script_router.GenerateScriptRequest(start_over=False),
                 )
+                self.assertTrue(started_event.wait(timeout=5), "start_over worker did not invoke run_process")
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and (
+                    core.is_task_running("script", core.process_state) or "script" in core._task_claims
+                ):
+                    time.sleep(0.01)
             self.assertEqual(result.get("status"), "started")
             # The prior completed checkpoint must be replaced by fresh initial artifacts.
             new_cp = json.loads(Path(three_pass_checkpoint_path(str(script_path))).read_text(encoding="utf-8"))
             self.assertNotEqual(new_cp.get("stage"), "done")
-            # Worker thread may still be finishing mocked run_process; join cleanly.
-            run_proc.assert_called()
+            run_proc.assert_called_once()
 
     def test_incomplete_prior_book_checkpoint_still_refuses_with_409(self):
         with tempfile.TemporaryDirectory() as tmp:
