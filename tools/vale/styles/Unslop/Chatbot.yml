@@ -1,0 +1,11 @@
+# unslop 20: no chatbot phrases.
+extends: existence
+message: "unslop 20: chatbot phrase '%s'."
+level: error
+ignorecase: true
+tokens:
+  - I hope this helps
+  - hope this helps
+  - let me know if
+  - feel free to
+  - happy to help

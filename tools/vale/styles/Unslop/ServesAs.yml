@@ -1,0 +1,15 @@
+# unslop 8: say "is" or "has", not "serves as", "stands as", "boasts".
+# Exception: "features" is left out; in this repo it is almost always the
+# plain noun.
+extends: existence
+message: "unslop 8: '%s'; say 'is' or 'has'."
+level: error
+ignorecase: true
+tokens:
+  - serves as
+  - serve as
+  - served as
+  - serving as
+  - stands as
+  - stand as
+  - boasts

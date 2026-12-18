@@ -1,0 +1,19 @@
+# unslop 26: no abstract metaphor nouns.
+# Exceptions: vector, primitive, harness and surface are left out (literal
+# technical meanings here: test harness, embedding vectors, lock primitives,
+# UI surface). "paradigm" is left out because CLAUDE.md Rule 13 uses it in its
+# literal programming sense. "scaffold" (a prompt arm name in the results) is
+# left out; "scaffolding" is kept.
+extends: existence
+message: "unslop 26: metaphor noun '%s'; use the concrete word."
+level: error
+ignorecase: true
+tokens:
+  - substrate
+  - wedge
+  - nexus
+  - ratchet
+  - ratchets
+  - north star
+  - flywheel
+  - scaffolding

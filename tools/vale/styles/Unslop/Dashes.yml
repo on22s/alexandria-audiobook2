@@ -1,0 +1,43 @@
+# unslop 13: no em dashes, en dashes, or hyphens used as dashes.
+# Exceptions: a dash between two digits is a numeric range ("30–60 s",
+# "1–~595"), an unspaced en dash between two letters or digits is a range or
+# a name ("A–J", "P42a–f", "Mann–Whitney"), and a dash alone in a table cell
+# is a placeholder, so none is punctuation. An unspaced "--" between two
+# digits is a numeric range too ("35--37%", "0--5/20", "1--~595"). Em dashes have no range
+# exception besides digits ("deployment—not" is flagged). The figure dash
+# (U+2012) follows the em dash's digit rule ("555‒1234" passes). The horizontal
+# bar, two-em, three-em and small em dash (U+2015, U+2E3A, U+2E3B, U+FE58) are
+# em dashes with no exception at all.
+# A spaced hyphen (one or more spaces or tabs on each side) is a dash, and so
+# is "--" after a word or between spaces. The allowlist, the same as
+# check.py's scanner: list markers (Vale never sees them), command flags
+# ("-v", "--flag" at a token start: no space after the hyphen), negative
+# numbers ("-1", likewise), a hyphen that opens a table cell ("| - |"; Vale
+# reads each cell alone, so nothing comes before it), and the digit "--"
+# range above. There is no arithmetic exception: "5 - 3" and "x - y = z" in
+# prose are dashes. Maths belongs in a code span (`x - y`), which Vale skips.
+# The hyphen (U+2010), non-breaking hyphen (U+2011), small hyphen-minus
+# (U+FE63) and fullwidth hyphen-minus (U+FF0D) follow the same rule: spaced,
+# they are dashes; unspaced, they are hyphens.
+# A no-break space (U+00A0, or "&nbsp;", "&#160;", which Vale decodes to it)
+# counts as a space in every token, as in the scanner: Vale's \s does not match it.
+# Each token matches the dash alone (context sits in lookarounds), because
+# Vale finds an alert's line by searching the source for the matched text and
+# markup such as "**Label** —" would otherwise move it to another line.
+extends: existence
+message: "unslop 13: dash used as punctuation; use a period or a comma."
+level: error
+nonword: true
+tokens:
+  - '(?<=[^\d\s\u00a0][\s\u00a0]*)[—‒]'
+  - '[—‒](?=[\s\u00a0]*[^\d\s\u00a0])'
+  - '(?<=[^\s\u00a0][\s\u00a0]*)[―⸺⸻﹘]'
+  - '[―⸺⸻﹘](?=[\s\u00a0]*[^\s\u00a0])'
+  - '(?<=(?:[^\w\s\u00a0]|_)[\s\u00a0]*|[^\W\d_][\s\u00a0]+)–'
+  - '(?<=[^\W\d_])–(?![^\W_]|~\d)'
+  - '–(?=[\s\u00a0]*(?:[^\w\s\u00a0~]|~(?!\d)|_)|[\s\u00a0]+[^\W\d_])'
+  - '(?<![^\W_])–(?=[^\W\d_])'
+  - '(?<=[\s\u00a0])--(?=[\s\u00a0])'
+  - '(?<![-<>!\d])(?<!(?:^|[\s\u00a0])[(\[{"''“‘]*)--(?=[^\->])'
+  - '(?<=\d)--(?!~?\d)(?=[^\->])'
+  - '(?<=[^\s\u00a0|][\s\u00a0]+)[-‐‑﹣－](?=[\s\u00a0]+[^\s\u00a0])'
