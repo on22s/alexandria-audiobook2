@@ -9639,6 +9639,17 @@
     "tests.test_hosted_llm_endpoints.HostedLlmEndpointTests.test_lookalikes_insecure_origins_and_untrusted_networks_remain_blocked"
     , "tests.test_hosted_llm_endpoints.HostedLlmEndpointTests.test_save_preview_diagnostics_and_cached_client_accept_official_origins"
   ]
+  , "test_hyp_fuzz_report": [
+    "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_complete_run_and_replay_have_no_reason"
+    , "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_fuzzer_that_exited_with_an_error_is_incomplete"
+    , "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_fuzzer_that_finished_early_on_its_own_without_error_is_complete"
+    , "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_no_example_run_is_incomplete"
+    , "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_replay_that_did_not_run_is_incomplete"
+    , "tests.test_hyp_fuzz_report.IncompleteReasonsTests.test_run_from_before_these_fields_is_judged_on_its_replay"
+    , "tests.test_hyp_fuzz_report.ReportFileTests.test_complete_run_without_failures_says_so_and_exits_0"
+    , "tests.test_hyp_fuzz_report.ReportFileTests.test_incomplete_run_exits_3_and_never_says_no_failures"
+    , "tests.test_hyp_fuzz_report.ReportFileTests.test_incomplete_run_still_lists_the_failures_it_found"
+  ]
   , "test_hypothesis_profile": [
     "tests.test_hypothesis_profile.InProcessRerunTests.test_a_property_test_class_runs_twice_in_one_process"
     , "tests.test_hypothesis_profile.LocalConstantGuardTests.test_a_raising_module_added_after_the_profile_is_imported"
