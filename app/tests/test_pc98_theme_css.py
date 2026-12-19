@@ -57,15 +57,6 @@ _FORCED_COLORS_MEDIA_RE = re.compile(
     r"^@media\s+(?:(?:screen|all)\s+and\s+)?\(\s*forced-colors\s*:\s*active\s*\)$",
     re.I,
 )
-_BARE_CHECKBOX_RESTORE_SEL_RE = re.compile(
-    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
-    r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))$'
-)
-_BARE_CHECKBOX_STATE_SEL_RE = re.compile(
-    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
-    r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))'
-    r'(?:[:.\[].*)?$'
-)
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.I)
 _PC98_SCOPE_PREFIX_RE = re.compile(
     r'^(html\[data-theme\^="pc98"\]|html\[data-theme="pc98"\]|html\[data-theme="pc98-dark"\])(?:\s+|$)'
@@ -531,7 +522,22 @@ def _classify_bare_checkbox_selector(selector):
         if tag not in ("input", "*"):
             return None
     elif not type_match:
-        return None
+        if stripped:
+            fn_match = re.match(r"^:(is|where)\(", stripped, re.I)
+            if fn_match:
+                depth = 1
+                j = fn_match.end()
+                while j < len(stripped) and depth > 0:
+                    if stripped[j] == "(":
+                        depth += 1
+                    elif stripped[j] == ")":
+                        depth -= 1
+                    j += 1
+                inner = stripped[fn_match.end() : j - 1] if depth == 0 else ""
+                if not any(_classify_bare_checkbox_selector(arg) is not None for arg in _split_top_level_commas(inner)):
+                    return None
+            elif not (stripped.startswith(":") and "." not in stripped and "#" not in stripped):
+                return None
     if re.search(r':not\(\s*\[type=["\']checkbox["\']\]\s*\)', subject, re.I):
         return None
     return (themes, False)
@@ -572,7 +578,12 @@ def validate_forced_colors_checkbox_restore(css_text):
             return
         prop, val = stmt.split(":", 1)
         prop_l = prop.strip().lower()
-        if prop_l not in ("appearance", "-webkit-appearance"):
+        is_all = prop_l == "all"
+        if is_all:
+            target_props = ("appearance", "-webkit-appearance")
+        elif prop_l in ("appearance", "-webkit-appearance"):
+            target_props = (prop_l,)
+        else:
             return
         raw_val = val.strip()
         is_imp = bool(_IMPORTANT_RE.search(raw_val))
@@ -586,13 +597,14 @@ def validate_forced_colors_checkbox_restore(css_text):
             themes, is_exact = classified
             spec = _css_specificity(sel)
             for theme in themes:
-                if val_l == "auto":
-                    if is_exact and in_forced_colors and not in_supports:
-                        restores[theme][prop_l].append((is_imp, spec, cur_order))
-                else:
-                    overrides[theme][prop_l].append(
-                        (is_imp, spec, cur_order, is_exact, in_forced_colors)
-                    )
+                for target_prop in target_props:
+                    if not is_all and val_l == "auto":
+                        if is_exact and in_forced_colors and not in_supports:
+                            restores[theme][target_prop].append((is_imp, spec, cur_order))
+                    else:
+                        overrides[theme][target_prop].append(
+                            (is_imp, spec, cur_order, is_exact, in_forced_colors)
+                        )
 
     def walk(text, in_forced_colors=False, in_supports=False, parent_selectors=None):
         for prelude, body in _iter_css_items(text):
@@ -1191,16 +1203,79 @@ class Pc98ThemeCssTests(unittest.TestCase):
                 'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) + label '
                 '{ appearance: auto; -webkit-appearance: auto; } }',
             ),
+            (
+                "post-media-variant-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; }',
+            ),
+            (
+                "pre-media-higher-specificity-override",
+                'html[data-theme^="pc98"] #app-main input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } '
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "post-media-is-input-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :is(input) { appearance: none; }',
+            ),
+            (
+                "post-media-bare-not-form-check-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :not(.form-check-input) { appearance: none; }',
+            ),
+            (
+                "post-media-pseudo-checked-only-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :checked { appearance: none; }',
+            ),
+            (
+                "all-unset-after-auto",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; all: unset; } }',
+            ),
         )
         for label, sample in negative_cases:
             with self.subTest(case=label):
                 self.assertTrue(validate_forced_colors_checkbox_restore(sample), label)
-        positive_case = (
-            '@media (forced-colors: active) { '
-            'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
-            '{ appearance: auto !important; -webkit-appearance: auto !important; appearance: none; } }'
+        positive_cases = (
+            (
+                "important-auto-beats-normal-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto !important; -webkit-appearance: auto !important; appearance: none; } }',
+            ),
+            (
+                "earlier-lower-spec-outside-media-then-restore",
+                'html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)) '
+                '{ appearance: none; -webkit-appearance: none; } '
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "post-media-is-select-ignored",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :is(select, textarea) { appearance: none; }',
+            ),
         )
-        self.assertEqual([], validate_forced_colors_checkbox_restore(positive_case))
+        for label, sample in positive_cases:
+            with self.subTest(case=label):
+                self.assertEqual([], validate_forced_colors_checkbox_restore(sample), label)
 
 
 def _hex_to_rgb(hex_color):

@@ -244,6 +244,241 @@ def _load_rendered_fixture():
     voicesList.appendChild(candCard);
     voicesList.appendChild(seedAlert);
 
+    const splitTopLevelCommas = (sel) => {
+        const parts = [];
+        let depth = 0;
+        let start = 0;
+        let quote = '';
+        for (let i = 0; i < sel.length; i++) {
+            const ch = sel[i];
+            if (quote) {
+                if (ch === '\\') {
+                    i++;
+                } else if (ch === quote) {
+                    quote = '';
+                }
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                quote = ch;
+            } else if (ch === '(') {
+                depth++;
+            } else if (ch === ')' && depth > 0) {
+                depth--;
+            } else if (ch === ',' && depth === 0) {
+                parts.push(sel.slice(start, i));
+                start = i + 1;
+            }
+        }
+        parts.push(sel.slice(start));
+        return parts;
+    };
+    const resolveColorOn = (el, rawVal) => {
+        if (!rawVal) {
+            return '';
+        }
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:fixed;width:0;height:0;visibility:hidden;';
+        probe.style.color = rawVal;
+        el.appendChild(probe);
+        const val = getComputedStyle(probe).color;
+        probe.remove();
+        return val;
+    };
+    const compareSpec = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+    const selectorSpecificity = (selector) => {
+        let ids = 0;
+        let classes = 0;
+        let types = 0;
+        let i = 0;
+        const n = selector.length;
+        while (i < n) {
+            const ch = selector[i];
+            if (ch === '"' || ch === "'") {
+                const quote = ch;
+                i++;
+                while (i < n && selector[i] !== quote) {
+                    if (selector[i] === '\\') {
+                        i++;
+                    }
+                    i++;
+                }
+                i++;
+            } else if (ch === '[') {
+                classes++;
+                i++;
+                while (i < n && selector[i] !== ']') {
+                    if (selector[i] === '"' || selector[i] === "'") {
+                        const quote = selector[i];
+                        i++;
+                        while (i < n && selector[i] !== quote) {
+                            if (selector[i] === '\\') {
+                                i++;
+                            }
+                            i++;
+                        }
+                    }
+                    i++;
+                }
+                i++;
+            } else if (ch === ':') {
+                if (selector[i + 1] === ':') {
+                    types++;
+                    i += 2;
+                    while (i < n && /[\w-]/.test(selector[i])) {
+                        i++;
+                    }
+                } else {
+                    i++;
+                    const start = i;
+                    while (i < n && /[\w-]/.test(selector[i])) {
+                        i++;
+                    }
+                    const pseudo = selector.slice(start, i).toLowerCase();
+                    if (i < n && selector[i] === '(') {
+                        let depth = 1;
+                        const argStart = i + 1;
+                        i++;
+                        while (i < n && depth > 0) {
+                            if (selector[i] === '(') {
+                                depth++;
+                            } else if (selector[i] === ')') {
+                                depth--;
+                            }
+                            i++;
+                        }
+                        const arg = selector.slice(argStart, i - 1);
+                        if (pseudo === 'where') {
+                            continue;
+                        }
+                        if (pseudo === 'is' || pseudo === 'not' || pseudo === 'has') {
+                            let best = [0, 0, 0];
+                            for (const sub of splitTopLevelCommas(arg)) {
+                                const cand = selectorSpecificity(sub.trim());
+                                if (compareSpec(cand, best) > 0) {
+                                    best = cand;
+                                }
+                            }
+                            ids += best[0];
+                            classes += best[1];
+                            types += best[2];
+                        } else {
+                            classes++;
+                        }
+                    } else {
+                        classes++;
+                    }
+                }
+            } else if (ch === '#') {
+                ids++;
+                i++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else if (ch === '.') {
+                classes++;
+                i++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else if (/[a-zA-Z_]/.test(ch)) {
+                types++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else {
+                i++;
+            }
+        }
+        return [ids, classes, types];
+    };
+    const isHigherCascade = (cand, win) => {
+        if (!win) {
+            return true;
+        }
+        if (cand.imp !== win.imp) {
+            return cand.imp > win.imp;
+        }
+        const specCmp = compareSpec(cand.spec, win.spec);
+        if (specCmp !== 0) {
+            return specCmp > 0;
+        }
+        return cand.order > win.order;
+    };
+    const matchingHoverDecl = (element) => {
+        let colorWin = null;
+        let bgWin = null;
+        let order = 0;
+        for (const sheet of document.styleSheets) {
+            let rules;
+            try {
+                rules = sheet.cssRules;
+            } catch (err) {
+                continue;
+            }
+            for (const rule of rules) {
+                if (!rule.selectorText || !rule.style) {
+                    continue;
+                }
+                const rawColor = rule.style.color;
+                const rawBg = rule.style.backgroundColor;
+                if (!rawColor && !rawBg) {
+                    continue;
+                }
+                let bestSpec = null;
+                for (const part of splitTopLevelCommas(rule.selectorText)) {
+                    const trimmed = part.trim();
+                    if (!/:hover\b/i.test(trimmed)) {
+                        continue;
+                    }
+                    const baseSel = trimmed
+                        .replace(/:is\(\s*(?::(?:hover|focus)(?:\s*,\s*)?)+\s*\)/gi, '')
+                        .replace(/:(?:hover|focus)\b/gi, '')
+                        .trim();
+                    try {
+                        if (baseSel && element.matches(baseSel)) {
+                            const spec = selectorSpecificity(trimmed);
+                            if (!bestSpec || compareSpec(spec, bestSpec) > 0) {
+                                bestSpec = spec;
+                            }
+                        }
+                    } catch (err) {
+                        continue;
+                    }
+                }
+                if (!bestSpec) {
+                    continue;
+                }
+                order++;
+                if (rawColor) {
+                    const cand = {
+                        imp: rule.style.getPropertyPriority('color') === 'important' ? 1 : 0,
+                        spec: bestSpec,
+                        order,
+                        value: rawColor,
+                    };
+                    if (isHigherCascade(cand, colorWin)) {
+                        colorWin = cand;
+                    }
+                }
+                if (rawBg) {
+                    const cand = {
+                        imp: rule.style.getPropertyPriority('background-color') === 'important' ? 1 : 0,
+                        spec: bestSpec,
+                        order,
+                        value: rawBg,
+                    };
+                    if (isHigherCascade(cand, bgWin)) {
+                        bgWin = cand;
+                    }
+                }
+            }
+        }
+        return {
+            colorRaw: colorWin ? colorWin.value : '',
+            bgRaw: bgWin ? bgWin.value : '',
+        };
+    };
     const matchingOutlineColor = (element, pseudoFragment) => {
         let color = '';
         for (const sheet of document.styleSheets) {
@@ -280,6 +515,7 @@ def _load_rendered_fixture():
     const advNav = document.getElementById('advancedNavDropdown');
     const navBgEl = document.querySelector('.navbar');
     const seedSpan = seedAlert.querySelector('span[data-i18n="voice.seed_apply"]');
+    const reportMuted = reportItem.querySelector('.text-muted');
 
     document.querySelectorAll('.tab-content').forEach((tab) => {
         tab.style.display = tab.id === 'voices-tab' ? 'block' : 'none';
@@ -299,28 +535,68 @@ def _load_rendered_fixture():
             advOutlineRaw,
         };
         if (theme === 'light') {
-            row.useCandRatio = contrast(parseRgba(getComputedStyle(candBtn).color), effectiveBg(candBtn));
-            row.useCandColor = getComputedStyle(candBtn).color;
+            const btnCs = getComputedStyle(candBtn);
+            const hoverFg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-hover-color').trim());
+            const hoverBg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-hover-bg').trim());
+            const activeFg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-active-color').trim());
+            const activeBg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-active-bg').trim());
+            row.useCandRatio = contrast(parseRgba(btnCs.color), effectiveBg(candBtn));
+            row.useCandColor = btnCs.color;
+            row.useCandHoverBg = hoverBg;
+            row.useCandHoverRatio = contrast(parseRgba(hoverFg), parseRgba(hoverBg));
+            row.useCandActiveRatio = contrast(parseRgba(activeFg), parseRgba(activeBg));
         }
         if (theme === 'cyberpunk') {
             row.seedRatio = contrast(parseRgba(getComputedStyle(seedSpan).color), effectiveBg(seedSpan));
             row.seedColor = getComputedStyle(seedSpan).color;
             row.seedBg = getComputedStyle(seedAlert).backgroundColor;
+            row.seedAlertColor = getComputedStyle(seedAlert).color;
+            row.expectedTextPrimary = resolveVar('--text-primary');
+            row.seedAlertRatio = contrast(parseRgba(row.seedAlertColor), effectiveBg(seedAlert));
         }
         if (['night', 'super-night', 'cyberpunk', 'leek'].includes(theme)) {
-            row.reportHoverColorVar = resolveVar('--text-primary');
-            row.reportHoverBgVar = resolveVar('--bg-card-header');
+            const hoverDecl = matchingHoverDecl(reportItem);
+            const hoverColor = resolveColorOn(reportItem, hoverDecl.colorRaw) || getComputedStyle(reportItem).color;
+            const hoverBg = resolveColorOn(reportItem, hoverDecl.bgRaw);
+            const hoverBgRgba = parseRgba(hoverBg);
+            const effectiveHoverBg = hoverBgRgba
+                ? composite(hoverBgRgba, effectiveBg(reportItem.parentElement))
+                : effectiveBg(reportItem);
+            row.reportHoverColorRaw = hoverDecl.colorRaw;
+            row.reportHoverBgRaw = hoverDecl.bgRaw;
+            row.reportHoverColor = hoverColor;
+            row.reportHoverBg = hoverBg;
             row.reportHoverRatio = contrast(
-                parseRgba(row.reportHoverColorVar),
-                parseRgba(row.reportHoverBgVar)
+                composite(parseRgba(hoverColor), effectiveHoverBg),
+                effectiveHoverBg
             );
             row.reportMutedHoverRatio = contrast(
-                parseRgba(resolveVar('--text-muted')),
-                parseRgba(row.reportHoverBgVar)
+                composite(parseRgba(getComputedStyle(reportMuted).color), effectiveHoverBg),
+                effectiveHoverBg
             );
         }
         out.contrast3521[theme] = row;
     }
+
+    // #3521 PC-98 guard: navbar status-pill danger override must not leak onto PC-98 themes
+    // (tested both on #sys-gpu-val inside .status-cluster and on a standalone .navbar .status-pill).
+    out.pc98Gpu = {};
+    const unscopedPill = document.createElement('span');
+    unscopedPill.className = 'status-pill';
+    unscopedPill.innerHTML = '<span class="text-danger">Probe</span>';
+    navBgEl.appendChild(unscopedPill);
+    const unscopedDanger = unscopedPill.querySelector('.text-danger');
+    for (const theme of ['pc98', 'pc98-dark']) {
+        applyTheme(theme, false);
+        const gpuFg = getComputedStyle(sysGpuVal).color;
+        out.pc98Gpu[theme] = {
+            gpuFg,
+            unscopedFg: getComputedStyle(unscopedDanger).color,
+            expectedDanger: resolveVar('--danger'),
+            gpuRatio: contrast(parseRgba(gpuFg), effectiveBg(sysGpuVal)),
+        };
+    }
+    unscopedPill.remove();
 
     // #3524: PC-98 Light voices header controls use standard face and accent ink.
     applyTheme('pc98', false);
@@ -374,6 +650,7 @@ def _load_rendered_fixture():
 def _load_390_checkbox_fixture():
     source = (STATIC / "index.html").read_text(encoding="utf-8")
     source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
+    source = _inline_stylesheets(source)
     source = source.replace("/static/", STATIC.as_uri() + "/")
     core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
     theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
@@ -394,27 +671,33 @@ def _load_390_checkbox_fixture():
     const cast = document.getElementById('voices-keep-cast');
     cast.textContent = 'Narrator, Mira, Oren, Captain Vane';
     const box = document.getElementById('voices-keep-in-library');
-    const out = {};
+    const out = { width: window.innerWidth, themes: {} };
     for (const theme of THEMES) {
         applyTheme(theme.key, false);
         const cs = getComputedStyle(box);
         const rect = box.getBoundingClientRect();
-        out[theme.key] = {
+        out.themes[theme.key] = {
             w: rect.width,
             h: rect.height,
             flexShrink: cs.flexShrink,
         };
     }
-    const pre = document.createElement('pre');
+    const resultDoc = window.parent.document;
+    const pre = resultDoc.createElement('pre');
     pre.id = 'checkbox-390-results';
     pre.textContent = JSON.stringify(out);
-    document.body.appendChild(pre);
+    resultDoc.body.appendChild(pre);
 })();
 """
     source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    # Wrap in a 390 px srcdoc iframe so Chromium does not clamp the viewport wider on Windows.
+    wrapper = (
+        '<html><body style="margin:0"><iframe style="border:0;width:390px;height:844px" '
+        + 'srcdoc="' + html.escape(source, quote=True) + '"></iframe></body></html>'
+    )
     with tempfile.TemporaryDirectory(prefix="aa2-ui-chk390-") as directory:
         fixture = Path(directory) / "fixture.html"
-        fixture.write_text(source, encoding="utf-8")
+        fixture.write_text(wrapper, encoding="utf-8")
         result = subprocess.run(
             [
                 find_browser(),
@@ -426,7 +709,7 @@ def _load_390_checkbox_fixture():
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--user-data-dir=" + str(Path(directory) / "profile"),
-                "--window-size=390,844",
+                "--window-size=1400,900",
                 "--virtual-time-budget=3000",
                 "--dump-dom",
                 fixture.as_uri(),
@@ -449,8 +732,6 @@ class UiThemesContrastTests(unittest.TestCase):
     def setUpClass(cls):
         cls.data = _load_rendered_fixture()
         cls.chk390 = _load_390_checkbox_fixture()
-        cls.navbar_css = (STATIC / "css/navbar-theme.css").read_text(encoding="utf-8")
-        cls.phone_css = (STATIC / "css/phone-layout.css").read_text(encoding="utf-8")
 
     def test_leek_switch_updates_closed_details_llm_fields_immediately(self):
         """#3522: switching from leek to every theme paints target tokens on all 5 LLM fields."""
@@ -477,7 +758,8 @@ class UiThemesContrastTests(unittest.TestCase):
 
     def test_voices_keep_in_library_stays_square_at_390px(self):
         """#3523: #voices-keep-in-library keeps flex-shrink: 0 and square dimensions at 390 px."""
-        for theme, row in self.chk390.items():
+        self.assertEqual(390, self.chk390["width"])
+        for theme, row in self.chk390["themes"].items():
             with self.subTest(theme=theme):
                 self.assertEqual("0", row["flexShrink"])
                 self.assertAlmostEqual(row["w"], row["h"], places=1)
@@ -490,14 +772,26 @@ class UiThemesContrastTests(unittest.TestCase):
                 self.assertGreaterEqual(row["gpuRatio"], 4.5, f"{theme}: {row['gpuRatio']:.2f} ({row['gpuFg']})")
             with self.subTest(theme=theme, surface="navbar-brand-focus"):
                 self.assertEqual("rgb(255, 255, 255)", row["brandOutlineRaw"])
+        for theme, row in self.data["pc98Gpu"].items():
+            with self.subTest(theme=theme, surface="sys-gpu-val-pc98"):
+                self.assertEqual(row["expectedDanger"], row["gpuFg"])
+                self.assertEqual(row["expectedDanger"], row["unscopedFg"])
+                self.assertGreaterEqual(row["gpuRatio"], 4.5, f"{theme}: {row['gpuRatio']:.2f} ({row['gpuFg']})")
         self.assertEqual("rgb(255, 255, 255)", self.data["contrast3521"]["night"]["advOutlineRaw"])
-        self.assertGreaterEqual(self.data["contrast3521"]["light"]["useCandRatio"], 4.5)
-        self.assertGreaterEqual(self.data["contrast3521"]["cyberpunk"]["seedRatio"], 4.5)
-        self.assertIn(".report-list-item:not(.active):is(:hover, :focus)", self.phone_css)
+        light_row = self.data["contrast3521"]["light"]
+        self.assertGreaterEqual(light_row["useCandRatio"], 4.5)
+        self.assertGreaterEqual(light_row["useCandHoverRatio"], 4.5, light_row["useCandHoverBg"])
+        self.assertGreaterEqual(light_row["useCandActiveRatio"], 4.5)
+        cyber_row = self.data["contrast3521"]["cyberpunk"]
+        self.assertGreaterEqual(cyber_row["seedRatio"], 4.5)
+        self.assertEqual(cyber_row["expectedTextPrimary"], cyber_row["seedAlertColor"])
+        self.assertGreaterEqual(cyber_row["seedAlertRatio"], 4.5)
         for theme in ("night", "super-night", "cyberpunk", "leek"):
+            hover_row = self.data["contrast3521"][theme]
             with self.subTest(theme=theme, surface="report-list-item-hover"):
-                self.assertGreaterEqual(self.data["contrast3521"][theme]["reportHoverRatio"], 4.5)
-                self.assertGreaterEqual(self.data["contrast3521"][theme]["reportMutedHoverRatio"], 4.5)
+                self.assertTrue(hover_row["reportHoverBgRaw"], f"{theme}: no hover background rule matched")
+                self.assertGreaterEqual(hover_row["reportHoverRatio"], 4.5, f"{theme}: {hover_row}")
+                self.assertGreaterEqual(hover_row["reportMutedHoverRatio"], 4.5, f"{theme}: {hover_row}")
 
     def test_pc98_light_voices_header_uses_standard_face(self):
         """#3524: PC-98 Light #voices-tab header buttons match --pc98-face / --accent-strong."""
