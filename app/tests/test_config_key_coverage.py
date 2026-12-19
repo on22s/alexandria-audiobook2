@@ -167,6 +167,8 @@ def get_receiver_sections(node, aliases, names=NAME_SECTION):
 def _target_names(target):
     if isinstance(target, ast.Name):
         return [target.id]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
     if isinstance(target, (ast.Tuple, ast.List)):
         return [name for element in target.elts for name in _target_names(element)]
     return []
@@ -238,6 +240,64 @@ def _iter_comp_walrus_nodes(comp):
         stack.extend(ast.iter_child_nodes(node))
 
 
+def _declared_names(root_nodes, decl_type):
+    """Names declared with `nonlocal` or `global` directly in this scope."""
+    names = set()
+    stack = list(root_nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _SCOPE_TYPES):
+            continue
+        if isinstance(node, decl_type):
+            names.update(node.names)
+        stack.extend(ast.iter_child_nodes(node))
+    return names
+
+
+def _collect_nonlocal_rebindings(root_nodes):
+    """Names declared `nonlocal` and rebound in descendants targeting this scope."""
+    rebound = set()
+    stack = list(root_nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _SCOPE_TYPES):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                child_nonlocals = _declared_names(node.body, ast.Nonlocal)
+                child_bindings = _collect_scope_bindings(
+                    node.body, initial_cancelled=_param_names(node.args))
+                rebound.update(child_nonlocals & set(child_bindings))
+                nested = _collect_nonlocal_rebindings(node.body)
+                bound_locally = set(child_bindings) - child_nonlocals
+                rebound.update(nested - bound_locally)
+            elif isinstance(node, ast.ClassDef):
+                child_nonlocals = _declared_names(node.body, ast.Nonlocal)
+                if child_nonlocals:
+                    child_bindings = _collect_scope_bindings(node.body)
+                    rebound.update(child_nonlocals & set(child_bindings))
+                rebound.update(_collect_nonlocal_rebindings(node.body))
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return rebound
+
+
+def _collect_global_rebindings(root_nodes):
+    """Names declared `global` and rebound in any nested scope under `root_nodes`."""
+    rebound = set()
+    stack = list(root_nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _SCOPE_TYPES):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                child_globals = _declared_names(node.body, ast.Global)
+                if child_globals:
+                    child_bindings = _collect_scope_bindings(node.body)
+                    rebound.update(child_globals & set(child_bindings))
+                stack.extend(node.body)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return rebound
+
+
 def _collect_scope_bindings(root_nodes, initial_cancelled=(), *, include_comp_walrus=True):
     """Collect alias bindings for one lexical scope without leaking child scopes."""
     bindings = {}
@@ -263,7 +323,8 @@ def _collect_scope_bindings(root_nodes, initial_cancelled=(), *, include_comp_wa
         if isinstance(node, ast.Assign):
             section = _single_section(node.value)
             for target in node.targets:
-                bind(_target_names(target), section)
+                target_section = section if isinstance(target, ast.Name) else None
+                bind(_target_names(target), target_section)
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             bind(_target_names(node.target), _single_section(node.value))
         elif isinstance(node, ast.NamedExpr):
@@ -277,6 +338,17 @@ def _collect_scope_bindings(root_nodes, initial_cancelled=(), *, include_comp_wa
             bind([node.name], None)
         elif isinstance(node, ast.AugAssign):
             bind(_target_names(node.target), None)
+        elif isinstance(node, ast.MatchAs) and node.name:
+            bind([node.name], None)
+        elif isinstance(node, ast.MatchStar) and node.name:
+            bind([node.name], None)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bind([node.rest], None)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bind([alias.asname or alias.name.split(".")[0]], None)
         stack.extend(ast.iter_child_nodes(node))
     return bindings
 
@@ -300,7 +372,13 @@ def collect_aliases(tree):
     assignment) is left unaliased: ambiguity could only produce a false
     positive.
     """
-    return _resolve_aliases({}, _collect_scope_bindings(tree.body))
+    return _resolve_aliases(
+        {},
+        _collect_scope_bindings(
+            tree.body,
+            initial_cancelled=_collect_global_rebindings(tree.body),
+        ),
+    )
 
 
 def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
@@ -312,7 +390,7 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
         include_comp_walrus=not is_comprehension,
     )
     aliases = _resolve_aliases(outer_aliases, bindings)
-    next_enclosing = enclosing_aliases if (is_comprehension or is_class) else aliases
+    next_enclosing = enclosing_aliases if is_class else aliases
 
     def record(node, active_aliases):
         for section, key in read_sections(node, active_aliases):
@@ -334,7 +412,8 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                 ]
                 first_iter = [node.generators[0].iter]
                 _scan_scope(first_iter, aliases, next_enclosing, filename,
-                            violations, seen_exceptions, is_comprehension=False)
+                            violations, seen_exceptions, is_comprehension=False,
+                            is_class=is_class)
                 rest = []
                 for idx, gen in enumerate(node.generators):
                     if idx > 0:
@@ -344,14 +423,14 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                     rest.extend([node.key, node.value])
                 else:
                     rest.append(node.elt)
-                _scan_scope(rest, aliases, next_enclosing, filename,
+                _scan_scope(rest, next_enclosing, next_enclosing, filename,
                             violations, seen_exceptions,
                             initial_cancelled=comp_targets, is_comprehension=True)
             elif isinstance(node, ast.ClassDef):
                 headers = _header_nodes(node)
                 if headers:
                     _scan_scope(headers, aliases, next_enclosing, filename,
-                                violations, seen_exceptions)
+                                violations, seen_exceptions, is_class=is_class)
                 _scan_scope(node.body, aliases, next_enclosing, filename,
                             violations, seen_exceptions,
                             is_class=True)
@@ -359,11 +438,18 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                 headers = _header_nodes(node)
                 if headers:
                     _scan_scope(headers, aliases, next_enclosing, filename,
-                                violations, seen_exceptions)
+                                violations, seen_exceptions, is_class=is_class)
                 body = [node.body] if isinstance(node, ast.Lambda) else node.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    cancelled = [
+                        *_param_names(node.args),
+                        *_collect_nonlocal_rebindings(node.body),
+                    ]
+                else:
+                    cancelled = _param_names(node.args)
                 _scan_scope(body, next_enclosing, next_enclosing, filename,
                             violations, seen_exceptions,
-                            initial_cancelled=_param_names(node.args))
+                            initial_cancelled=cancelled)
             continue
         record(node, aliases)
         stack.extend(ast.iter_child_nodes(node))
@@ -388,7 +474,10 @@ def scan_source(source, filename="<synthetic>"):
     """Return (undeclared reads, exception keys seen) for one Python source."""
     tree = ast.parse(source, filename=filename)
     violations, seen_exceptions = set(), set()
-    _scan_scope(tree.body, {}, {}, filename, violations, seen_exceptions)
+    _scan_scope(
+        tree.body, {}, {}, filename, violations, seen_exceptions,
+        initial_cancelled=_collect_global_rebindings(tree.body),
+    )
     return sorted(violations), seen_exceptions
 
 
@@ -556,6 +645,189 @@ class ConfigReadCoverageTests(unittest.TestCase):
                 "    def method(self):\n"
                 "        return g.get('not_a_declared_setting')\n"
             ))
+
+    def test_comprehension_and_class_header_scoping(self):
+        # Nested lambda inside a comprehension inherits the comprehension target shadow.
+        self.assertEqual([], self._violations(
+            "def outer(config, items):\n"
+            "    g = config['generation']\n"
+            "    return [lambda: g.get('not_a_declared_setting') for g in items]\n"
+        ))
+        # Class attributes do not leak into comprehension bodies or lambdas in headers.
+        for source in (
+            "class C:\n"
+            "    g = config['generation']\n"
+            "    vals = [g.get('not_a_declared_setting') for _ in items]\n",
+            "class C:\n"
+            "    g = config['generation']\n"
+            "    def method(self, fn=lambda: g.get('not_a_declared_setting')):\n"
+            "        pass\n",
+            "class C:\n"
+            "    g = config['generation']\n"
+            "    vals = [x for x in (lambda: g.get('not_a_declared_setting'))()]\n",
+            "class C:\n"
+            "    g = config['generation']\n"
+            "    class Inner(metaclass=(lambda: g.get('not_a_declared_setting'))):\n"
+            "        pass\n",
+        ):
+            with self.subTest(no_leak=source):
+                self.assertEqual([], self._violations(source))
+        # Outer module aliases remain visible when a class attribute shadows the name.
+        for source, expected in (
+            ("g = config['generation']\n"
+             "class C:\n"
+             "    g = {'other': 1}\n"
+             "    vals = [g.get('not_a_declared_setting') for _ in items]\n",
+             ["synthetic.py:4: undeclared generation.not_a_declared_setting"]),
+            ("g = config['generation']\n"
+             "class C:\n"
+             "    g = {'other': 1}\n"
+             "    def method(self, fn=lambda: g.get('not_a_declared_setting')):\n"
+             "        pass\n",
+             ["synthetic.py:4: undeclared generation.not_a_declared_setting"]),
+            ("g = config['generation']\n"
+             "class C:\n"
+             "    g = {'other': 1}\n"
+             "    vals = [x for x in (lambda: g.get('not_a_declared_setting'))()]\n",
+             ["synthetic.py:4: undeclared generation.not_a_declared_setting"]),
+            ("class C:\n"
+             "    g = config['generation']\n"
+             "    vals = [x for x in g.get('not_a_declared_setting')]\n",
+             ["synthetic.py:3: undeclared generation.not_a_declared_setting"]),
+            ("class C:\n"
+             "    g = config['generation']\n"
+             "    def method(self, x=g.get('not_a_declared_setting')):\n"
+             "        pass\n",
+             ["synthetic.py:3: undeclared generation.not_a_declared_setting"]),
+        ):
+            with self.subTest(visible=source):
+                self.assertEqual(expected, self._violations(source))
+
+    def test_starred_targets_tuple_unpacking_and_chained_assign(self):
+        for name, source in (
+            ("starred_assign",
+             "def f(config, items):\n"
+             "    g = config['generation']\n"
+             "    a, *g = items\n"
+             "    return g.get('not_a_declared_setting')\n"),
+            ("starred_for",
+             "def f(config, rows):\n"
+             "    g = config['generation']\n"
+             "    for a, *g in rows:\n"
+             "        return g.get('not_a_declared_setting')\n"),
+            ("starred_comp",
+             "def f(config, rows):\n"
+             "    g = config['generation']\n"
+             "    return [g.get('not_a_declared_setting') for a, *g in rows]\n"),
+            ("tuple_unpack",
+             "def f(config):\n"
+             "    a, b = config['generation']\n"
+             "    return a.get('not_a_declared_setting')\n"),
+        ):
+            with self.subTest(case=name):
+                self.assertEqual([], self._violations(source))
+        self.assertEqual(
+            ["synthetic.py:3: undeclared generation.not_a_declared_setting",
+             "synthetic.py:3: undeclared generation.other_missing"],
+            self._violations(
+                "def f(config):\n"
+                "    a = b = config['generation']\n"
+                "    return a.get('not_a_declared_setting'), b.get('other_missing')\n"
+            ),
+        )
+
+    def test_nonlocal_global_match_and_import_rebindings(self):
+        cancelled = (
+            ("nonlocal",
+             "def outer(config):\n"
+             "    g = config['generation']\n"
+             "    def inner():\n"
+             "        nonlocal g\n"
+             "        g = {'other': 1}\n"
+             "    inner()\n"
+             "    return g.get('not_a_declared_setting')\n"),
+            ("nonlocal_through_class",
+             "def outer(config):\n"
+             "    g = config['generation']\n"
+             "    class C:\n"
+             "        g = config['generation']\n"
+             "        def inner(self):\n"
+             "            nonlocal g\n"
+             "            g = {'other': 1}\n"
+             "    return g.get('not_a_declared_setting')\n"),
+            ("global",
+             "g = config['generation']\n"
+             "def reset():\n"
+             "    global g\n"
+             "    g = {'other': 1}\n"
+             "x = g.get('not_a_declared_setting')\n"),
+            ("match_as",
+             "def f(config, val):\n"
+             "    g = config['generation']\n"
+             "    match val:\n"
+             "        case {'k': g}:\n"
+             "            return g.get('not_a_declared_setting')\n"),
+            ("match_star",
+             "def f(config, val):\n"
+             "    g = config['generation']\n"
+             "    match val:\n"
+             "        case [first, *g]:\n"
+             "            return g.get('not_a_declared_setting')\n"),
+            ("match_mapping",
+             "def f(config, val):\n"
+             "    g = config['generation']\n"
+             "    match val:\n"
+             "        case {'a': 1, **g}:\n"
+             "            return g.get('not_a_declared_setting')\n"),
+            ("import_as",
+             "def f(config):\n"
+             "    g = config['generation']\n"
+             "    import os as g\n"
+             "    return g.get('not_a_declared_setting')\n"),
+            ("from_import",
+             "def f(config):\n"
+             "    g = config['generation']\n"
+             "    from os import path as g\n"
+             "    return g.get('not_a_declared_setting')\n"),
+            ("dotted_import",
+             "def f(config):\n"
+             "    os = config['generation']\n"
+             "    import os.path\n"
+             "    return os.get('not_a_declared_setting')\n"),
+        )
+        for name, source in cancelled:
+            with self.subTest(cancel=name):
+                self.assertEqual([], self._violations(source))
+        kept = (
+            ("nonlocal_read_only",
+             "def outer(config):\n"
+             "    g = config['generation']\n"
+             "    def inner():\n"
+             "        nonlocal g\n"
+             "        return g.get('not_a_declared_setting')\n"
+             "    return inner()\n",
+             ["synthetic.py:5: undeclared generation.not_a_declared_setting"]),
+            ("global_read_only",
+             "g = config['generation']\n"
+             "def read():\n"
+             "    global g\n"
+             "    return g.get('not_a_declared_setting')\n",
+             ["synthetic.py:4: undeclared generation.not_a_declared_setting"]),
+            ("nonlocal_shadowed_by_mid_func",
+             "def outer(config):\n"
+             "    g = config['generation']\n"
+             "    def mid():\n"
+             "        g = {'other': 1}\n"
+             "        def inner():\n"
+             "            nonlocal g\n"
+             "            g = {'other': 2}\n"
+             "        return inner\n"
+             "    return g.get('not_a_declared_setting')\n",
+             ["synthetic.py:9: undeclared generation.not_a_declared_setting"]),
+        )
+        for name, source, expected in kept:
+            with self.subTest(kept=name):
+                self.assertEqual(expected, self._violations(source))
 
     def test_alias_cancel_and_bind_branches(self):
         cancelled_cases = (

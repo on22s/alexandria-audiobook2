@@ -842,11 +842,26 @@ class ReleaseVerifierTests(unittest.TestCase):
         # The owner wrapper keeps stdout open until its child exits on Linux,
         # so use a stand-in whose stdout hits EOF immediately to reach the
         # post-loop `process.wait(timeout=...)` branch (#2441).
+        class _EofMarkingStream:
+            def __init__(self, on_eof):
+                self._on_eof = on_eof
+
+            def __iter__(self):
+                self._on_eof()
+                return iter(())
+
+            def close(self):
+                pass
+
         class _PostLoopHangingProcess:
             def __init__(self):
-                self.stdout = io.StringIO("")
+                self.saw_eof = False
+                self.stdout = _EofMarkingStream(self._mark_eof)
                 self.returncode = None
                 self.wait_timeouts = []
+
+            def _mark_eof(self):
+                self.saw_eof = True
 
             def wait(self, timeout=None):
                 self.wait_timeouts.append(timeout)
@@ -857,14 +872,19 @@ class ReleaseVerifierTests(unittest.TestCase):
                 return 0
 
         process = _PostLoopHangingProcess()
+
+        def monotonic():
+            return 100.2 if process.saw_eof else 100.0
+
         with patch.object(verify_release, "start_owned_subprocess", return_value=process), \
-             patch.object(verify_release, "stop_process_group") as stop_mock:
+             patch.object(verify_release, "stop_process_group") as stop_mock, \
+             patch.object(verify_release.time, "monotonic", side_effect=monotonic), \
+             contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(TimeoutError, r"post-loop shard 2/6.*timed out"):
                 verify_release.run_command("post-loop shard 2/6", ["stand-in"], ".", timeout=0.5)
         self.assertEqual(1, len(process.wait_timeouts))
         self.assertIsNotNone(process.wait_timeouts[0])
-        self.assertGreater(process.wait_timeouts[0], 0.0)
-        self.assertLessEqual(process.wait_timeouts[0], 0.5)
+        self.assertAlmostEqual(0.3, process.wait_timeouts[0], places=3)
         stop_mock.assert_called_once_with(process)
 
 

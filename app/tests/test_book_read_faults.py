@@ -302,6 +302,7 @@ class BookReadFaultTests(unittest.TestCase):
                 self.assertLess(elapsed, 0.5, f"download waited {elapsed:.3f}s on contended book lock")
                 self.assertGreaterEqual(ensure_spy.call_count, 1)
                 for call in ensure_spy.call_args_list:
+                    self.assertIs(int, type(call.kwargs.get("timeout")), call)
                     self.assertEqual(0, call.kwargs.get("timeout"), call)
                     self.assertIs(False, call.kwargs.get("recover"), call)
             finally:
