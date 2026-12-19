@@ -19,7 +19,7 @@ ROWS=[{'speaker':'NARRATOR','text':'Copyright Publisher','instruct':' Neutral. '
 STALE_DETAIL='Script changed after preview; preview it again.'
 # Admission waits this long only inside the serialization test, so a slow
 # fsync (btrfs) cannot turn the contended token check into a busy refusal.
-# The 0.25 s production deadline is left alone and has its own test.
+# The 1.0 s production deadline (#2752) is left alone and has its own tests.
 ADMISSION_WAIT=60
 
 def direction(number):
@@ -147,3 +147,29 @@ class ContentRepairTransactionTests(unittest.TestCase):
             self.assertEqual(BOOK_STATE_BUSY_DETAIL,busy.json().get('detail'),busy.text)
             self.assertEqual(original,script.read_bytes())
             self.assertEqual(['book.json'],sorted(p.name for p in root.iterdir()))
+
+    def test_brief_book_lock_release_under_one_second_succeeds(self):
+        import time
+        app=FastAPI();app.include_router(scripts_library.router)
+        with tempfile.TemporaryDirectory() as tmp,TestClient(app) as client:
+            data_dir=Path(tmp)/'data';root=Path(tmp)/'scripts'
+            data_dir.mkdir();root.mkdir()
+            script=root/'book.json';original=json.dumps(ROWS).encode();script.write_bytes(original)
+            body={'expected_sha256':hashlib.sha256(original).hexdigest(),'direction_changes':[direction(1)]}
+            acquired=threading.Event()
+            def hold_briefly():
+                with scripts_library.ensure_book_state(str(data_dir)):
+                    acquired.set()
+                    time.sleep(0.45)
+            holder=threading.Thread(target=hold_briefly)
+            holder.start()
+            self.assertTrue(acquired.wait(5))
+            try:
+                with patch.object(scripts_library,'DATA_DIR',str(data_dir)), \
+                     patch.object(scripts_library,'SCRIPTS_DIR',str(root)):
+                    result=client.post('/api/scripts/book/repair/content/apply',json=body)
+            finally:
+                holder.join(5)
+            self.assertEqual(200,result.status_code,result.text)
+            self.assertEqual('repaired',result.json().get('status'))
+            self.assertEqual([{**ROWS[0],'instruct':'Neutral.'},ROWS[1]],json.loads(script.read_bytes()))
