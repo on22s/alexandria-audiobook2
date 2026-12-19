@@ -2258,15 +2258,20 @@ class EpubStructureTests(unittest.TestCase):
         self.assertFalse(_is_title_element(f'{{{svg}}}title', _XHTML_EXCLUDE))
         self.assertTrue(_is_title_element('{urn:other}title', _EXCLUDE_METADATA))
         self.assertFalse(_is_title_element('{urn:other}title', _XHTML_EXCLUDE))
+        self.assertTrue(_is_title_element(f'{{{X}}}title', _XHTML_EXCLUDE))
+        self.assertFalse(_is_title_element(f'{{{X}}}TITLE', _XHTML_EXCLUDE))
+        self.assertFalse(_is_title_element(f'{{{X}}}p', _XHTML_EXCLUDE))
+        self.assertFalse(_is_title_element(f'{{{X}}}ul', _XHTML_EXCLUDE))
         # text/html parity across get_xhtml_segments, extract_epub_text, load_epub, and export.
         import os
         import tempfile
         from alexandria_alignment import load_epub
-        from epub_readaloud import get_xhtml_segments
+        from epub_readaloud import _has_mixed_flow, get_xhtml_segments
         for body_inner in (
                 f'<svg xmlns="{svg}"><title>SvgT</title><text>Real.</text></svg>',
                 '<title xmlns="urn:other">Other</title><p>Real.</p>',
-                '<title><p>Meta</p></title><p>Real.</p>'):
+                '<title><p>Meta</p></title><p>Real.</p>',
+                '<TITLE><p>Meta</p></TITLE><p>Real.</p>'):
             with self.subTest(body_inner=body_inner):
                 doc = f'<html xmlns="{X}"><head><title>T</title><BODY>{body_inner}</BODY></head></html>'
                 raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Ch1')])
@@ -2285,32 +2290,82 @@ class EpubStructureTests(unittest.TestCase):
                 for aligned in (False, True):
                     built, _ = _build(raw, ['Real.'], qwen=aligned)
                     validate_epub_readaloud(built)
-        # Folded BODY keeps direct <title> outside <p> and excludes nested <title> from sentence spans.
-        direct_title_doc = f'<html xmlns="{X}"><head><title>T</title><BODY><title>Meta</title><p>Real.</p></BODY></head></html>'
-        direct_title_raw = make_epub('', media_type='text/html', raw_document=direct_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
-        direct_title_path = get_spine_documents(direct_title_raw)[4][0]['path']
-        dt_root, dt_segs, _ = get_xhtml_segments(direct_title_raw, direct_title_path)
-        self.assertEqual(['Real.'], [s['text'] for s in dt_segs])
-        dt_body = dt_root.find(f'.//{{{X}}}BODY')
-        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p'], [child.tag for child in dt_body])
-        # Direct <title> beside loose prose and a block stays outside <p> when loose prose wraps.
-        loose_title_doc = f'<html xmlns="{X}"><head><title>T</title><BODY><title>Meta</title>Loose.<p>Real.</p></BODY></head></html>'
-        loose_title_raw = make_epub('', media_type='text/html', raw_document=loose_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
-        loose_title_path = get_spine_documents(loose_title_raw)[4][0]['path']
-        lt_root, lt_segs, _ = get_xhtml_segments(loose_title_raw, loose_title_path)
-        self.assertEqual(['Loose.', 'Real.'], [s['text'] for s in lt_segs])
-        lt_body = lt_root.find(f'.//{{{X}}}BODY')
-        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in lt_body])
-        self.assertEqual('Loose.', lt_body[1].text)
-        # Nested <title> inside <p> in folded BODY does not coarsen aligned sentence spans.
-        p_title_doc = f'<html xmlns="{X}"><head><title>T</title><BODY><p><title>Meta</title>One. Two.</p></BODY></head></html>'
-        p_title_raw = make_epub('', media_type='text/html', raw_document=p_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
-        p_title_built, _ = _build(p_title_raw, ['One. Two.'], qwen=True)
-        validate_epub_readaloud(p_title_built)
-        with zipfile.ZipFile(io.BytesIO(p_title_built)) as archive:
-            smil_name = [n for n in archive.namelist() if n.endswith('.smil')][0]
-            smil = ET.fromstring(archive.read(smil_name))
-        self.assertEqual(2, len(smil.findall('.//{http://www.w3.org/ns/SMIL}par')))
+        # Folded BODY keeps direct <title>/<TITLE> (and inline wrappers holding only <title>)
+        # outside <p>, and excludes nested <title>/<TITLE> from aligned sentence spans.
+        for title_tag in ('title', 'TITLE'):
+            direct_title_doc = (
+                f'<html xmlns="{X}"><head><title>T</title>'
+                f'<BODY><{title_tag}>Meta</{title_tag}><span id="empty"/><p>Real.</p></BODY></head></html>')
+            direct_title_raw = make_epub('', media_type='text/html', raw_document=direct_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            direct_title_path = get_spine_documents(direct_title_raw)[4][0]['path']
+            dt_root, dt_segs, _ = get_xhtml_segments(direct_title_raw, direct_title_path)
+            self.assertEqual(['Real.'], [s['text'] for s in dt_segs])
+            dt_body = dt_root.find(f'.//{{{X}}}BODY')
+            self.assertEqual([f'{{{X}}}{title_tag}', f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in dt_body])
+            self.assertFalse(_has_mixed_flow(dt_body, _EXCLUDE_METADATA, skip_titles=True))
+            # Direct <title>/<TITLE> beside inline prose and a block stays outside <p> while inline prose wraps.
+            loose_title_doc = (
+                f'<html xmlns="{X}"><head><title>T</title>'
+                f'<BODY><{title_tag}>Meta</{title_tag}><span>Inline</span>Loose.<p>Real.</p></BODY></head></html>')
+            loose_title_raw = make_epub('', media_type='text/html', raw_document=loose_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            loose_title_path = get_spine_documents(loose_title_raw)[4][0]['path']
+            lt_root, lt_segs, _ = get_xhtml_segments(loose_title_raw, loose_title_path)
+            self.assertEqual(['InlineLoose.', 'Real.'], [s['text'] for s in lt_segs])
+            lt_body = lt_root.find(f'.//{{{X}}}BODY')
+            self.assertEqual([f'{{{X}}}{title_tag}', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in lt_body])
+            self.assertEqual(f'{{{X}}}span', lt_body[1][0].tag)
+            # Nested <title>/<TITLE> inside <p> in folded BODY does not coarsen aligned sentence spans.
+            p_title_doc = (
+                f'<html xmlns="{X}"><head><title>T</title>'
+                f'<BODY><p><{title_tag}>Meta</{title_tag}>One. Two.</p></BODY></head></html>')
+            p_title_raw = make_epub('', media_type='text/html', raw_document=p_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            p_title_built, _ = _build(p_title_raw, ['One. Two.'], qwen=True)
+            validate_epub_readaloud(p_title_built)
+            with zipfile.ZipFile(io.BytesIO(p_title_built)) as archive:
+                smil_name = [n for n in archive.namelist() if n.endswith('.smil')][0]
+                smil = ET.fromstring(archive.read(smil_name))
+            self.assertEqual(2, len(smil.findall('.//{http://www.w3.org/ns/SMIL}par')))
+        # Nested <title> inside an inline wrapper under folded BODY is ignored during mixed-flow detection.
+        nested_title_doc = f'<html xmlns="{X}"><head><title>T</title><BODY><span><title>Meta</title></span><p>Real.</p></BODY></head></html>'
+        nested_title_raw = make_epub('', media_type='text/html', raw_document=nested_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+        nt_path = get_spine_documents(nested_title_raw)[4][0]['path']
+        nt_root, nt_segs, _ = get_xhtml_segments(nested_title_raw, nt_path)
+        self.assertEqual(['Real.'], [s['text'] for s in nt_segs])
+        self.assertEqual([f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in nt_root.find(f'.//{{{X}}}BODY')])
+        # Outside a folded <BODY> in <head>, <title> keeps skip_titles=False during mixed-flow wrapping.
+        for outside_body in ('body', 'BODY'):
+            outside_doc = (
+                f'<html xmlns="{X}"><head><title>T</title></head>'
+                f'<{outside_body}><title>Keep</title>Loose.<p>Real.</p></{outside_body}></html>')
+            outside_raw = make_epub('', media_type='text/html', raw_document=outside_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            ob_path = get_spine_documents(outside_raw)[4][0]['path']
+            ob_root, _ob_segs, _ = get_xhtml_segments(outside_raw, ob_path)
+            ob_el = ob_root.find(f'.//{{{X}}}{outside_body}')
+            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
+            self.assertEqual(f'{{{X}}}title', ob_el[0][0].tag)
+        # Textless SVG containing <title> inside folded BODY emits <title> as an atom,
+        # and an empty <g><title/></g> between SVG <text> runs does not insert a label space.
+        svg_title_inline = (
+            f'<html xmlns="{X}"><head><title>T</title>'
+            f'<BODY><p>One.<svg xmlns="{svg}"><title>Meta</title></svg>Two.</p></BODY></head></html>')
+        sti_raw = make_epub('', media_type='text/html', raw_document=svg_title_inline, toc_links=[('ch1.xhtml', 'Ch1')])
+        sti_path = get_spine_documents(sti_raw)[4][0]['path']
+        _sti_root, sti_segs, _ = get_xhtml_segments(sti_raw, sti_path)
+        self.assertEqual(['One.Two.'], [s['text'] for s in sti_segs])
+        from epub_readaloud import _inline_events
+        sti_svg = sti_segs[0]['element'][0]
+        sti_events = _inline_events(sti_segs[0]['element'], _EXCLUDE_METADATA, skip_titles=True)
+        self.assertEqual([('text', 'One.'), ('open', sti_svg), ('atom', sti_svg[0]), ('close', sti_svg), ('text', 'Two.')],
+                         sti_events)
+        svg_empty_title = (
+            f'<html xmlns="{X}"><head><title>T</title>'
+            f'<BODY><p><svg xmlns="{svg}"><text>One.<tspan><title/></tspan>Two.</text></svg></p></BODY></head></html>')
+        set_raw = make_epub('', media_type='text/html', raw_document=svg_empty_title, toc_links=[('ch1.xhtml', 'Ch1')])
+        set_path = get_spine_documents(set_raw)[4][0]['path']
+        _set_root, set_segs, _ = get_xhtml_segments(set_raw, set_path)
+        self.assertEqual(['One.Two.'], [s['text'] for s in set_segs])
+        set_events = _inline_events(set_segs[0]['element'], _EXCLUDE_METADATA, skip_titles=True)
+        self.assertNotIn(('space', None), set_events)
         # Script-only folded BODY is skipped (kills or -> and on skip guard).
         script_body = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><BODY><script>Skip</script></BODY></head></html>')
         self.assertEqual((True, None, False), _first_visible_body(script_body, _EXCLUDE_METADATA))
@@ -2348,6 +2403,8 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual((True, None, False), _first_visible_body(uc_title, _EXCLUDE_METADATA))
         outside_empty = ET.fromstring(f'<html xmlns="{X}"><body/><body><p>Second.</p></body></html>')
         self.assertEqual((True, outside_empty[0], False), _first_visible_body(outside_empty, _EXCLUDE_METADATA))
+        two_lc_in_head = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><body><p>First.</p></body><BODY><p>Second.</p></BODY></head></html>')
+        self.assertEqual((True, two_lc_in_head[0][1], True), _first_visible_body(two_lc_in_head, _EXCLUDE_METADATA))
         # Direct _repair_leaf_toc_spans guards: empty leaf span stays span even beside live link;
         # pass 1 promotes leaf spans carrying a live nested link so pass 2 binds adjacent leaf spans to them.
         empty_nav = ET.fromstring(
@@ -2372,6 +2429,19 @@ class EpubStructureTests(unittest.TestCase):
         _repair_leaf_toc_spans(prev_nav)
         prev_items = prev_nav.findall(f'{{{X}}}ol/{{{X}}}li')
         self.assertEqual('two.xhtml#top', prev_items[2][0].get('href'))
+        # Empty leaf span holding an unlabelled nested anchor is skipped by both prev_href and next_href.
+        empty_nested_prev = ET.fromstring(
+            f'<nav xmlns="{X}"><ol><li><a href="good.xhtml">Good</a></li>'
+            '<li><span><a href="bad.xhtml"></a></span></li>'
+            '<li><span>After</span></li></ol></nav>')
+        _repair_leaf_toc_spans(empty_nested_prev)
+        self.assertEqual('good.xhtml', empty_nested_prev.findall(f'{{{X}}}ol/{{{X}}}li')[2][0].get('href'))
+        empty_nested_next = ET.fromstring(
+            f'<nav xmlns="{X}"><ol><li><span>Before</span></li>'
+            '<li><span><a href="bad.xhtml"></a></span></li>'
+            '<li><a href="good.xhtml">Good</a></li></ol></nav>')
+        _repair_leaf_toc_spans(empty_nested_next)
+        self.assertEqual('good.xhtml', empty_nested_next.findall(f'{{{X}}}ol/{{{X}}}li')[0][0].get('href'))
 
     def test_html_loose_text_after_and_around_body_exports(self):
         # #3308: loose text before, between, and after body/BODY in text/html.
@@ -2629,16 +2699,30 @@ class EpubStructureTests(unittest.TestCase):
         self.assertTrue(_repair_toc_list(drop_nav))
         self.assertIsNone(drop_nav.find(f'{{{X}}}ol'))
         self.assertEqual('one.xhtml', drop_nav.find(f'{{{X}}}a').get('href'))
-        # Single-pass _repair_toc_list drops empty direct headings and wraps img labels in exact <span>.
-        for body in (
-                '<h2></h2><ul><li><a href="one.xhtml">One</a></li></ul><ol><li><a href="two.xhtml">Two</a></li></ol>',
-                '<ul><li><a href="one.xhtml">One</a></li></ul><h2></h2>',
-                '<h2><a href="one.xhtml"></a></h2><ul><li><a href="one.xhtml">One</a></li></ul><ol><li><a href="two.xhtml">Two</a></li></ol>',
-                '<ul><li><a href="one.xhtml">One</a></li></ul><h2><a href="one.xhtml"></a></h2>'):
+        # Single-pass _repair_toc_list drops empty direct headings while keeping all links,
+        # converts direct non-heading <p> to <span>, and wraps img labels in exact <span>.
+        p_single = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<p>Intro</p><ul><li><a href="one.xhtml">One</a></li></ul></nav>')
+        self.assertTrue(_repair_toc_list(p_single))
+        self.assertIsNone(_get_toc_list_error(p_single))
+        self.assertIsNone(p_single.find(f'.//{{{X}}}p'))
+        self.assertEqual('Intro', p_single.findtext(f'{{{X}}}ol/{{{X}}}li/{{{X}}}span'))
+        for body, expected_links in (
+                ('<h2></h2><ul><li><a href="one.xhtml">One</a></li></ul><ol><li><a href="two.xhtml">Two</a></li></ol>',
+                 [('one.xhtml', 'One'), ('two.xhtml', 'Two')]),
+                ('<ul><li><a href="one.xhtml">One</a></li></ul><h2></h2>',
+                 [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml"></a></h2><ul><li><a href="one.xhtml">One</a></li></ul><ol><li><a href="two.xhtml">Two</a></li></ol>',
+                 [('one.xhtml', 'One'), ('two.xhtml', 'Two')]),
+                ('<ul><li><a href="one.xhtml">One</a></li></ul><h2><a href="one.xhtml"></a></h2>',
+                 [('one.xhtml', 'One')])):
             with self.subTest(single_pass_body=body):
                 nav = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{body}</nav>')
                 self.assertTrue(_repair_toc_list(nav))
                 self.assertIsNone(_get_toc_list_error(nav))
+                self.assertEqual(expected_links,
+                                 [(a.get('href'), ''.join(a.itertext())) for a in nav.iter(f'{{{X}}}a')])
         img_nav = ET.fromstring(
             f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
             '<ol><li><img src="x.png" alt="Icon"/><ol><li><a href="one.xhtml">One</a></li></ol></li></ol></nav>')
