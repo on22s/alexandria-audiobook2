@@ -3324,6 +3324,7 @@
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
+    , "tests.test_casting_api.CastingApiTests.test_casting_voices_unreadable_meta_logs_cause_without_leaking_path"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
@@ -4561,10 +4562,13 @@
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_a_tracked_name_is_assumed_to_be_its_section"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_alias_cancel_and_bind_branches"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_aliases_respect_lexical_scope"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_bool_or_wrapped_section_aliases"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_chained_and_subscript_reads_require_a_config_receiver"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_class_body_alias_does_not_leak_into_methods"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_comprehension_and_class_header_scoping"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_every_read_config_key_is_declared"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_nested_class_does_not_inherit_outer_class_alias"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_nested_global_resolves_against_module_aliases"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_nonlocal_global_match_and_import_rebindings"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_profile_subscript_is_not_a_config_key"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_receiver_call_arguments_are_not_followed"
@@ -4735,7 +4739,8 @@
     , "tests.test_content_repair_membership.EmptyDirectionPreviewTests.test_whitespace_only_directions_are_not_offered_as_empty_repairs"
   ]
   , "test_content_repair_transaction": [
-    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_busy_book_admission_refuses_without_touching_the_script"
+    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_brief_book_lock_release_under_one_second_succeeds"
+    , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_busy_book_admission_refuses_without_touching_the_script"
     , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_two_real_http_workers_serialize_token_check_backup_and_publication"
     , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_whole_script_token_rejects_changed_text_speaker_or_unselected_entry"
   ]
@@ -9982,6 +9987,7 @@
     , "tests.test_inventory.UncollectedTestGuardTests.test_bare_function_hidden_under_main_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_class_method_does_not_excuse_a_same_named_bare_function"
     , "tests.test_inventory.UncollectedTestGuardTests.test_correct_non_test_classes_are_not_flagged"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_cross_module_mixin_reexported_via_helper_is_accepted_when_collected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_cross_module_test_mixin_is_accepted_while_unused_class_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_excluded_module_is_not_scanned_or_inventoried"
     , "tests.test_inventory.UncollectedTestGuardTests.test_imported_test_class_belongs_to_its_own_module"
@@ -10000,6 +10006,8 @@
     , "tests.test_inventory.UncollectedTestGuardTests.test_shared_checks_mixin_used_by_a_test_case_is_not_flagged"
     , "tests.test_inventory.UncollectedTestGuardTests.test_test_named_class_without_test_functions_is_not_flagged"
     , "tests.test_inventory.UncollectedTestGuardTests.test_test_named_enum_member_is_not_a_test_function"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_tuple_and_list_unpacked_aliases_in_unexecuted_branch"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_tuple_unpacked_non_functions_in_unexecuted_branch_pass"
     , "tests.test_inventory.UncollectedTestGuardTests.test_two_problems_in_one_module_are_both_reported"
     , "tests.test_inventory.UncollectedTestGuardTests.test_update_check_fails_on_a_bare_function_readded_to_a_real_module"
     , "tests.test_inventory.UntrackedTestWarningTest.test_a_new_untracked_test_file_is_reported"
@@ -10990,6 +10998,7 @@
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_directed_build_guidance_replaces_extract_in_script_and_ignore_file"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_failed_batch_leaves_existing_labels_and_sig_untouched"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_find_duplicate_labels_flags_collisions"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_live_graphify_shell_check_is_guarded_to_posix"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_missing_analysis_file_reports_directed_build_steps_and_cluster_only_layout"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_parse_label_response_extracts_wrapped_json_and_rejects_bad_answers"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_fails_loudly_when_graphify_replaces_labels"
@@ -16183,6 +16192,7 @@
     , "tests.test_recipes.ChainsUseWorkingRatesTest.test_the_scanner_sees_a_multiline_invocation"
     , "tests.test_recipes.RecipesFileTest.test_the_file_lists_the_trainer_default_as_working"
     , "tests.test_recipes.RecipesFileTest.test_the_parser_reads_status_not_prose"
+    , "tests.test_recipes.RecipesFileTest.test_the_parser_respects_gfm_escaped_pipes"
     , "tests.test_recipes.RecipesFileTest.test_the_runaway_rate_is_not_listed_as_working"
   ]
   , "test_record_add_accepts_every_caller": [
@@ -19195,6 +19205,18 @@
     , "tests.test_sec_err_2.SecErr2Tests.test_epub_readaloud_409_logs_oserror_cause_without_leaking_path"
     , "tests.test_sec_err_2.SecErr2Tests.test_japanese_casting_marks_corrupt_uses_matching_term"
   ]
+  , "test_sec_err_3": [
+    "tests.test_sec_err_3.SecErr3Tests.test_3553_real_open_retained_epub_oserror_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3553_retained_source_oserror_logs_without_leaking_and_preserves_valueerror"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_serve_bound_audio_oserror_logs_without_leaking_for_epub_and_sidecar"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_routes_translate_ensure_book_state_faults"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_validation_oserror_logs_without_leaking_and_preserves_valueerror"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_qwen_capability_oserror_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_qwen_runtime_identity_timeout_and_oserror_no_leak"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_retained_epub_timing_language_oserror_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_start_readaloud_timing_persist_failure_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_timing_current_sites_log_oserror_without_leaking_and_preserve_valueerror"
+  ]
   , "test_second_english_selection": [
     "tests.test_second_english_selection.SecondEnglishSelectionTests.test_duplicate_voice_or_adapter_refuses_before_workers"
     , "tests.test_second_english_selection.SecondEnglishSelectionTests.test_empty_malformed_or_missing_selection_refuses"
@@ -21585,6 +21607,9 @@
     , "tests.test_take_history_policy.TakeHistoryPolicyTests.test_public_editor_view_redacts_private_receipt_without_mutating_saved_rows"
     , "tests.test_take_history_policy.TakeHistoryPolicyTests.test_real_routes_default_enable_strict_boolean_and_stale_revision"
   ]
+  , "test_take_history_ui_js": [
+    "tests.test_take_history_ui_js.TakeHistoryUiJsTests.test_retired_take_renders_audio_and_hides_restore_and_mutating_buttons"
+  ]
   , "test_take_identity_settlement": [
     "tests.test_take_identity_settlement.SettledIdentityTests.test_bad_row_settles_without_aborting_grouped_or_recovery_batch"
     , "tests.test_take_identity_settlement.SettledIdentityTests.test_numbered_take_batch_keeps_bound_seed"
@@ -21671,6 +21696,29 @@
   ]
   , "test_take_retention_process_death": [
     "tests.test_take_retention_process_death.TakeRetentionProcessDeathTests.test_actual_process_death_preserves_original_take_and_allows_explicit_retry"
+  ]
+  , "test_takes_repair_bundle": [
+    "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_brief_script_file_lock_release_under_one_second_succeeds"
+    , "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_constant_is_one_second_and_busy_book_still_refuses_after_deadline"
+    , "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_persistent_saved_book_and_script_locks_refuse_within_one_second_deadline"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_carry_publication_rule_report_merges_distinct_uids_and_unbound_new_losses"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_preserves_unseen_warning_and_next_publication_keeps_it"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_removes_stale_report_and_carries_corrupt_report"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_512_old_bundles_do_not_hide_newest_bundle"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_hf_survivor_boundaries_and_rollback_invariants"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_list_ordering_pagination_multibook_filter_and_find_retired_validation"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_load_script_with_malformed_prior_state_does_not_crash_or_archive"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_manifest_fsync_failure_does_not_double_close_fd"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_multiple_changes_create_one_bundle_per_change_and_keep_mutable_history_intact"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_oversized_or_unserializable_row_does_not_abort_valid_takes"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_bundle_ignores_pending_crash_leftovers_and_blocks_traversal"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_lock_symlink_outside_root_is_refused_without_creating_target"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_publication_rows_excludes_kept_takes_and_failed_publish_creates_no_bundle"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_source_change_via_apply_book_input_selection_archives_retired_takes"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_staging_failure_aborts_before_deleting_chunks_and_staged_exists_before_commit"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_validate_retired_manifest_rejects_malformed_fields"
   ]
   , "test_task_claim_ownership": [
     "tests.test_task_claim_ownership.TaskClaimOwnershipTests.test_actual_book_load_keeps_started_export_reserved_after_legacy_flag_clears"
