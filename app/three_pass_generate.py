@@ -2955,6 +2955,14 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     count_unspaced_scripts picks the Step 1 reply estimate: True for a new run,
     and get_layout_output_estimate(saved) when replaying a saved layout (#3433).
     """
+    return _get_segment_chunk_plan(
+        source_text, chunk_size, params, relocate_source_cuts=relocate_source_cuts,
+        count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)[0]
+
+
+def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_cuts=False,
+                            count_unspaced_scripts=True, context_windows=None):
+    """Return (records, cached_forecast_or_None) for get_segment_chunk_records and planners."""
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
     binary_search = relocate_source_cuts in (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN)
     count_tail = binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
@@ -2968,7 +2976,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     if not size_to_context and (not relocate or legacy):
         return split_into_chunk_records(source_text, max_size=chunk_size,
                                         relocate_source_cuts=relocate, legacy_spelling=legacy,
-                                        allow_split=False, verify_relocated_seams=False)
+                                        allow_split=False, verify_relocated_seams=False), None
     size = chunk_size
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
@@ -3055,44 +3063,10 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         chunks = [record["text"] for record in records]
         analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
                                              mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles)
-        if not binary_search:
-            for text, analysis in zip(chunks, analyses, strict=True):
-                if not fits_pass_one(text, analysis):
-                    return None
-            return len(chunks)
-        check_rescue_budget = check_rescue_preflight and bool(params.context_length or params.max_input_tokens)
-        allowance = max(0, params.reasoning_allowance or 0)
-
-        def unresolved_fits(index, chunk, analysis):
-            if not fits_context(chunk, analysis):
-                return False
-            if check_rescue_budget:
-                segment_system, _ = get_segment_request_prompts(
-                    params, chunk=chunk, quote_analysis=analysis if grounded else None)
-                completion = min(
-                    int(params.max_tokens),
-                    resolve_completion_ceiling(
-                        max(1, len(chunk.split())), params, source_text=chunk,
-                        count_unspaced_scripts=count_unspaced_scripts))
-                for rescue_user in _iter_planned_rescue_requests(
-                        chunks, index, segment_system, params, context_windows):
-                    prompt_tokens = math.ceil((len(segment_system) + len(rescue_user)) / 3)
-                    if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
-                        return False
-                    if params.context_length and prompt_tokens + completion + allowance + 512 > params.context_length:
-                        return False
-            return True
-
-        forecast = _forecast_quote_plan_entries(
-            chunks, params, analyses=analyses, title_context=mixed_siblings,
-            on_unresolved=unresolved_fits, collect_entries=check_pass2)
-        if forecast is None:
-            return None
-        # Lower bound: uses default attribution settings (cast=None, narrator=None,
-        # attribute_context_chars=0); preflight re-checks with the run's settings.
-        if check_pass2 and not does_attribute_layout_fit(source_text, forecast[0], params):
-            return None
-        return len(forecast[1])
+        for text, analysis in zip(chunks, analyses, strict=True):
+            if not fits_pass_one(text, analysis):
+                return None
+        return len(chunks)
 
     def fits_layout(records, *, check_rescue_preflight=True, check_pass2=True):
         return eval_layout(records, check_rescue_preflight=check_rescue_preflight,
@@ -3121,30 +3095,175 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         return result
 
     if binary_search and size_to_context:
-        records = plan_for(chunk_size)
-        if eval_layout(records) is not None:
-            return records
+        check_rescue_limits = bool(params.context_length or params.max_input_tokens)
+        allowance = max(0, params.reasoning_allowance or 0)
+        eval_cache = {}
+        attr_roster_bound = None
+
+        def does_attribute_upper_bound_fit(chunks, seen_analyses):
+            nonlocal attr_roster_bound
+            if not params.context_length and not params.max_input_tokens:
+                return True
+            if does_attribute_layout_fit is not _DOES_ATTRIBUTE_LAYOUT_FIT:
+                return False
+            if params.bracket_roles or any(a.get("source_label_hints") for a in seen_analyses):
+                return False
+            if attr_roster_bound is None:
+                # Upper bound on established roster + 4,096-char estimated growth.
+                seed = build_roster(({"speaker": "NARRATOR", "text": source_text},), source_text)
+                attr_roster_bound = [*get_seeded_attribution_roster(seed, None, None), "R" * 4096]
+            max_json_len = max((len(json.dumps(c, ensure_ascii=False)) for c in chunks), default=0)
+            dummy = "a" * max_json_len
+            sys_p, user_p = get_attribute_sizing_request(
+                [{"type": "SPOKEN", "text": dummy}], params, attr_roster_bound,
+                [{"before": dummy, "after": dummy}], "", "default", None, None)
+            return does_request_fit_context(sys_p, user_p, params, 256, allow_retry_growth=True)
+
+        def eval_target(target):
+            cached = eval_cache.get(target)
+            if cached is not None:
+                return cached
+            records = plan_for(target)
+            if params.segmentation == 'quotes':
+                metrics = {
+                    'records': records, 'pass1_ok': True, 'unresolved': 0,
+                    'rescue_ok': True, 'rescue_cov': 0, 'step1_tot': 0,
+                    'pass2_ok': True, 'chunks': None, 'analyses': None, 'entries': None,
+                }
+                eval_cache[target] = metrics
+                return metrics
+            chunks = [record["text"] for record in records]
+            # Keep iter_chunk_quote_analyses lazy so failing layouts short-circuit
+            # on the first oversized chunk instead of analyzing the whole book (L-E).
+            seen_analyses = []
+
+            def lazy_analyses():
+                for analysis in iter_chunk_quote_analyses(
+                        chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
+                        mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles):
+                    seen_analyses.append(analysis)
+                    yield analysis
+
+            rescue_ok = True
+            rescue_cov = 0
+            step1_tot = 0
+
+            def on_unresolved(index, chunk, analysis):
+                nonlocal rescue_ok, rescue_cov, step1_tot
+                if not fits_context(chunk, analysis):
+                    return False
+                step1_tot += len(chunk)
+                segment_system, _ = get_segment_request_prompts(
+                    params, chunk=chunk, quote_analysis=analysis if grounded else None)
+                completion = min(
+                    int(params.max_tokens),
+                    resolve_completion_ceiling(
+                        max(1, len(chunk.split())), params, source_text=chunk,
+                        count_unspaced_scripts=count_unspaced_scripts))
+                has_rescue = False
+                for rescue_user in _iter_planned_rescue_requests(
+                        chunks, index, segment_system, params, context_windows):
+                    has_rescue = True
+                    if check_rescue_limits and rescue_ok:
+                        prompt_tokens = math.ceil((len(segment_system) + len(rescue_user)) / 3)
+                        if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
+                            rescue_ok = False
+                        elif params.context_length and prompt_tokens + completion + allowance + 512 > params.context_length:
+                            rescue_ok = False
+                if has_rescue:
+                    rescue_cov += len(chunk)
+                return True
+
+            # In Model-only mode, defer collecting predicted Pass 2 entries (which runs
+            # validate_segment_quality per chunk) until exact Pass 2 verification is needed.
+            # In Auto mode, quote_regions_decision already runs per chunk, so collect entries
+            # now and reuse the forecast in _get_three_pass_quote_plan (L-E).
+            collect_now = params.segmentation != 'llm'
+            forecast = _forecast_quote_plan_entries(
+                chunks, params, analyses=lazy_analyses(), title_context=mixed_siblings,
+                on_unresolved=on_unresolved, collect_entries=collect_now)
+            if forecast is None:
+                metrics = {
+                    'records': records, 'pass1_ok': False, 'unresolved': None,
+                    'rescue_ok': False, 'rescue_cov': 0, 'step1_tot': 0,
+                    'pass2_ok': False, 'chunks': None, 'analyses': None,
+                    'entries': None, 'forecast': None,
+                }
+            else:
+                metrics = {
+                    'records': records, 'pass1_ok': True, 'unresolved': len(forecast[1]),
+                    'rescue_ok': rescue_ok, 'rescue_cov': rescue_cov, 'step1_tot': step1_tot,
+                    'pass2_ok': None, 'chunks': chunks, 'analyses': seen_analyses,
+                    'entries': forecast[0] if collect_now else None,
+                    'forecast': forecast if collect_now else None,
+                }
+            eval_cache[target] = metrics
+            return metrics
+
+        def get_pass2_ok(metrics):
+            if metrics['pass2_ok'] is not None:
+                return metrics['pass2_ok']
+            if does_attribute_upper_bound_fit(metrics['chunks'], metrics['analyses']):
+                metrics['pass2_ok'] = True
+                return True
+            entries = metrics['entries']
+            if entries is None:
+                forecast = _forecast_quote_plan_entries(
+                    metrics['chunks'], params, analyses=metrics['analyses'],
+                    title_context=mixed_siblings, collect_entries=True)
+                entries = forecast[0]
+                metrics['entries'] = entries
+                metrics['forecast'] = forecast
+            # Lower bound: uses default attribution settings (cast=None, narrator=None,
+            # attribute_context_chars=0); preflight re-checks with the run's settings.
+            ok = does_attribute_layout_fit(source_text, entries, params)
+            metrics['pass2_ok'] = ok
+            return ok
+
+        def cached_plan_meta(metrics):
+            if metrics is None or mixed_siblings:
+                return None
+            return {'analyses': metrics['analyses'], 'forecast': metrics.get('forecast')}
+
+        def passes_checks(metrics, check_rescue_preflight, min_rescue_share, *, check_pass2=True):
+            if not metrics['pass1_ok']:
+                return False
+            if check_rescue_preflight and not metrics['rescue_ok']:
+                return False
+            if min_rescue_share is not None:
+                req_cov, req_tot = min_rescue_share
+                if metrics['step1_tot'] and metrics['rescue_cov'] * req_tot < req_cov * metrics['step1_tot']:
+                    return False
+            return get_pass2_ok(metrics) if check_pass2 else True
+
+        top = eval_target(chunk_size)
+        if top['pass1_ok'] and top['rescue_ok'] and get_pass2_ok(top):
+            return top['records'], cached_plan_meta(top)
+
         # Compute main's Pass-1 halving layout once so binary planning never
-        # exceeds main's chunk count or Step 1 calls (M-A, Rule 9 parity).
-        main_records = None
-        main_unresolved = None
-        main_pass2_ok = False
-        main_rescue_ok = False
+        # exceeds main's chunk count, Step 1 calls, or rescue coverage share
+        # (M-A, M-C, Rule 9 parity).
+        main_metrics = None
         main_size = chunk_size
-        while True:
-            main_candidate = plan_for(main_size)
-            cand_unresolved = eval_layout(main_candidate, check_rescue_preflight=False, check_pass2=False)
-            if cand_unresolved is not None:
-                main_records = main_candidate
-                main_unresolved = cand_unresolved
-                main_pass2_ok = eval_layout(
-                    main_candidate, check_rescue_preflight=False, check_pass2=True) is not None
-                main_rescue_ok = main_pass2_ok and (eval_layout(
-                    main_candidate, check_rescue_preflight=True, check_pass2=False) is not None)
-                break
-            if main_size <= 500:
-                break
-            main_size = max(500, main_size // 2)
+        if top['pass1_ok']:
+            main_metrics = top
+        else:
+            while main_size > 500:
+                main_size = max(500, main_size // 2)
+                cand = eval_target(main_size)
+                if cand['pass1_ok']:
+                    main_metrics = cand
+                    break
+
+        main_records = main_metrics['records'] if main_metrics is not None else None
+        main_unresolved = main_metrics['unresolved'] if main_metrics is not None else None
+        main_pass2_ok = None
+        main_rescue_share = (
+            (main_metrics['rescue_cov'], main_metrics['step1_tot'])
+            if main_metrics is not None and main_metrics['step1_tot'] > 0
+            else None
+        )
+
         # Descend a fixed chunk_size-independent anchor ladder so settings above
         # the fitting ceiling share the same [low, high) bracket and converge.
         anchors = [a for a in (500, 1000, 2000, 4000, 8000, 16000, 30001) if a < chunk_size]
@@ -3153,61 +3272,90 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             anchors.append(anchor)
             anchor *= 2
 
-        def search_binary(check_rescue_preflight):
+        def search_binary(check_rescue_preflight, min_rescue_share, *, check_pass2=True):
             high = chunk_size
             low = None
-            best_recs = None
-            best_unres = None
+            best_metrics = None
+            best_size = None
+
+            def consider(candidate_size, metrics):
+                nonlocal best_metrics, best_size
+                if (best_metrics is None
+                        or (metrics['unresolved'], len(metrics['records']), -candidate_size)
+                        < (best_metrics['unresolved'], len(best_metrics['records']), -best_size)):
+                    best_metrics, best_size = metrics, candidate_size
+
             for candidate_size in reversed(anchors):
-                candidate = plan_for(candidate_size)
-                cand_unres = eval_layout(candidate, check_rescue_preflight=check_rescue_preflight)
-                if cand_unres is not None:
+                m = eval_target(candidate_size)
+                if passes_checks(m, check_rescue_preflight, min_rescue_share, check_pass2=check_pass2):
                     low = candidate_size
-                    best_recs = candidate
-                    best_unres = cand_unres
+                    consider(low, m)
                     break
                 high = candidate_size
+
             if low is not None:
-                best_size = low
-                step = max(512, low // 8)
+                step = max(32, low // 16) if low < 4000 else max(512, low // 8)
                 source_len = len(source_text)
                 while high - low > step:
-                    if math.ceil(source_len / high) >= len(best_recs):
+                    if math.ceil(source_len / high) >= len(best_metrics['records']):
                         break
                     mid = (low + high) // 2
-                    candidate = plan_for(mid)
-                    cand_unres = eval_layout(candidate, check_rescue_preflight=check_rescue_preflight)
-                    if cand_unres is not None:
+                    m = eval_target(mid)
+                    if passes_checks(m, check_rescue_preflight, min_rescue_share, check_pass2=check_pass2):
                         low = mid
-                        if (cand_unres, len(candidate), -mid) < (best_unres, len(best_recs), -best_size):
-                            best_recs, best_unres, best_size = candidate, cand_unres, mid
+                        consider(mid, m)
                     else:
                         high = mid
-            return best_recs, best_unres
+            return best_metrics
 
-        # Preserve main's rescue-preflight fit whenever main itself is admitted
-        # and fits (L-B), without forcing rescue-preflight when main already
-        # overflows or refuses (M-A, monotonicity).
-        best_records, best_unresolved = search_binary(check_rescue_preflight=main_rescue_ok)
-        if main_records is not None and main_pass2_ok:
+        def find_best(check_rescue_preflight, min_rescue_share):
+            # Fast path (L-E): search Pass 1 + rescue first and verify Pass 2 once
+            # on the winning candidate; only re-search with per-step Pass 2 checks
+            # when Pass 2 is actually the bottleneck.
+            fast = search_binary(check_rescue_preflight, min_rescue_share, check_pass2=False)
+            if fast is not None and get_pass2_ok(fast):
+                return fast
+            return search_binary(check_rescue_preflight, min_rescue_share, check_pass2=True)
+
+        # Preserve main's rescue-preflight fit (L-B) and rescue-coverage share
+        # (M-C) whenever main itself is admitted. Avoid evaluating main_pass2_ok
+        # when the unconstrained search already produces a rescue-fitting winner (L-E).
+        best_metrics = find_best(False, main_rescue_share)
+        if main_metrics is not None and main_metrics['rescue_ok']:
+            if best_metrics is None or not best_metrics['rescue_ok']:
+                main_pass2_ok = get_pass2_ok(main_metrics)
+                if main_pass2_ok:
+                    best_metrics = find_best(True, main_rescue_share)
+        if best_metrics is None and main_rescue_share is not None:
+            if main_pass2_ok is None and main_metrics is not None:
+                main_pass2_ok = get_pass2_ok(main_metrics)
+            if not main_pass2_ok:
+                best_metrics = find_best(False, None)
+
+        best_records = best_metrics['records'] if best_metrics is not None else None
+        best_unresolved = best_metrics['unresolved'] if best_metrics is not None else None
+        if main_records is not None:
             if (best_records is None
                     or len(best_records) > len(main_records)
                     or best_unresolved > main_unresolved):
-                return main_records
+                if main_pass2_ok is None:
+                    main_pass2_ok = get_pass2_ok(main_metrics)
+                if main_pass2_ok:
+                    return main_records, cached_plan_meta(main_metrics)
         if best_records is not None:
-            return best_records
+            return best_records, cached_plan_meta(best_metrics)
         if main_records is not None:
-            return main_records
+            return main_records, cached_plan_meta(main_metrics)
         raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
 
     while True:
         records = plan_for(size)
         if not size_to_context or fits_layout(records):
-            return records
+            return records, None
         if legacy:
             original = split_into_chunk_records(source_text, max_size=size)
             if original != records and all(fits_context(record['text']) for record in original):
-                return original
+                return original, None
         if size <= 500:
             raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
         size = max(500, size // 2)
@@ -3458,45 +3606,76 @@ def does_attribute_layout_fit(source_text, predicted_entries, params, **kwargs):
     return True
 
 
+_DOES_ATTRIBUTE_LAYOUT_FIT = does_attribute_layout_fit
+
+
+def _get_planning_context_windows(settings, context_windows=None):
+    """Resolve configured rescue windows from an explicit argument or settings dict."""
+    if context_windows is not None:
+        return context_windows
+    if settings:
+        if settings.get("context_windows") is not None:
+            return settings["context_windows"]
+        if settings.get("context_rescue_windows") is not None:
+            return settings["context_rescue_windows"]
+    return None
+
+
 def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_checkpoint=None,
                                check_source_cuts=False, context_windows=None):
     """Predict entries once using the execution quote-boundary policy."""
     chunk_size = settings["chunk_size"]
     plan = settings.get("relocate_source_cuts", True)
     params = replace(params, auto_quote_roles=get_auto_quote_policy(plan))
-    records = get_segment_chunk_records(source_text, chunk_size, params, relocate_source_cuts=plan,
-                                        count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
-                                        context_windows=context_windows)
+    context_windows = _get_planning_context_windows(settings, context_windows)
+    records, plan_meta = _get_segment_chunk_plan(
+        source_text, chunk_size, params, relocate_source_cuts=plan,
+        count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
+        context_windows=context_windows)
     if interrupted_checkpoint is not None:
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
         if cut:
             raise SourceCutError(cut['message'])
     chunks = [record["text"] for record in records]
-    predicted_entries, unresolved_analyses, chunks_without_quote_marks = _forecast_quote_plan_entries(
-        chunks, params, records=records, check_source_cuts=check_source_cuts,
-        segmentation=settings["segmentation"])
+    segmentation = settings["segmentation"]
+    if (plan_meta is not None and not check_source_cuts
+            and segmentation == params.segmentation
+            and plan_meta.get('forecast') is not None):
+        predicted_entries, unresolved_analyses, chunks_without_quote_marks = plan_meta['forecast']
+    else:
+        cached_analyses = (plan_meta.get('analyses')
+                           if plan_meta is not None and not check_source_cuts
+                           and segmentation == params.segmentation else None)
+        predicted_entries, unresolved_analyses, chunks_without_quote_marks = _forecast_quote_plan_entries(
+            chunks, params, analyses=cached_analyses, records=records,
+            check_source_cuts=check_source_cuts, segmentation=segmentation)
     return chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks
 
 
 def get_three_pass_planning_entries(source_text, settings, params, *, interrupted_checkpoint=None,
-                                    check_source_cuts=False):
+                                    check_source_cuts=False, context_windows=None):
     chunks, entries, unresolved, unmarked = _get_three_pass_quote_plan(
         source_text, settings, params, interrupted_checkpoint=interrupted_checkpoint,
-        check_source_cuts=check_source_cuts)
+        check_source_cuts=check_source_cuts,
+        context_windows=_get_planning_context_windows(settings, context_windows))
     return chunks, entries, [chunks[i] for i in unresolved], unmarked
 
 
-def get_three_pass_planned_calls(source_text, settings, params, *, check_source_cuts=False):
+def get_three_pass_planned_calls(source_text, settings, params, *, check_source_cuts=False,
+                                 context_windows=None):
     """Count predicted calls without formatting request prompts or token reports."""
     validate_attribution_vote_settings(settings.get("attribution_votes", 1),
                                        settings.get("vote_temperature", 0.3))
+    resolved_windows = _get_planning_context_windows(settings, context_windows)
     if (settings.get("attribute_target_chars") or settings.get("instruct_target_chars")
             or is_three_pass_context_required(settings["chunk_size"], settings.get("attribute_context_chars", 0))
             or settings.get("instruct_context_chars", 0)):
         return planned_calls_from_preflight(build_three_pass_request_preflight(
-            source_text, settings, params.context_length or 0, 1, params=params, check_source_cuts=check_source_cuts))
+            source_text, settings, params.context_length or 0, 1,
+            context_windows=resolved_windows, params=params, check_source_cuts=check_source_cuts))
     _, predicted, unresolved, _ = get_three_pass_planning_entries(
-        source_text, settings, params, check_source_cuts=check_source_cuts)
+        source_text, settings, params, check_source_cuts=check_source_cuts,
+        context_windows=resolved_windows)
     batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     attribute_calls = sum(
         any(get_deterministic_named_entry(entry, settings.get("cast")) is None for _, entry in batch)
@@ -3515,7 +3694,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                                        reserve=512, params=None, *, interrupted_checkpoint=None,
                                        check_source_cuts=False):
     """Estimate the real three-pass prompt shapes for context-slot planning."""
-    context_windows = get_context_rescue_windows(context_windows)
+    context_windows = get_context_rescue_windows(_get_planning_context_windows(settings, context_windows))
     validate_attribution_vote_settings(settings.get("attribution_votes", 1),
                                        settings.get("vote_temperature", 0.3))
     chunk_size = settings["chunk_size"]
@@ -3681,7 +3860,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # refusal message; None when the current one already fits
         "suggested_chunk_size": (
             get_accepted_chunk_size(source_text, settings, params, output_ceiling,
-                                    [chunks[index] for index in unresolved_analyses])
+                                    [chunks[index] for index in unresolved_analyses],
+                                    context_windows=context_windows)
             if largest_completion > output_ceiling else None),
         "requests": requests,
     }, context_length, parallel)
@@ -3694,7 +3874,8 @@ def get_largest_segment_completion(chunks, params, *, count_unspaced_scripts=Tru
                 for chunk in chunks), default=0)
 
 
-def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_chunks):
+def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_chunks, *,
+                            context_windows=None):
     """-> a chunk size whose fresh layout the output-ceiling check accepts.
 
     Chunk lengths do not scale with the setting (a context-sized layout is
@@ -3704,6 +3885,7 @@ def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_
     floor.
     """
     fresh = {**settings, "count_unspaced_scripts": True}
+    resolved_windows = _get_planning_context_windows(settings, context_windows)
     size = settings["chunk_size"]
     while True:
         largest = get_largest_segment_completion(open_chunks, params)
@@ -3714,7 +3896,8 @@ def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_
         longest = max(len(chunk) for chunk in open_chunks)
         size = max(500, min(size - 100, 30000, int(longest * output_ceiling / largest) // 100 * 100))
         chunks, _, unresolved, _ = _get_three_pass_quote_plan(
-            source_text, {**fresh, "chunk_size": size}, params)
+            source_text, {**fresh, "chunk_size": size}, params,
+            context_windows=resolved_windows)
         open_chunks = [chunks[index] for index in unresolved]
 
 

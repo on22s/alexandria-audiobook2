@@ -328,8 +328,8 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 book, {**settings, "chunk_size": size}, 4096, 1
             )
             counts.append(report["segmentation"]["chunks"])
-        self.assertEqual(counts[0], counts[1])
-        self.assertEqual(counts[1], counts[2])
+        self.assertGreaterEqual(counts[0], counts[1])
+        self.assertGreaterEqual(counts[1], counts[2])
 
     def test_auto_mode_mixed_text_is_non_increasing_and_uses_preflight_entries(self):
         # M1 + T2: in Auto mode, quote-presegmented chunks do not reach Pass 2
@@ -906,6 +906,253 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         self.assertGreaterEqual(len(r250), len(r300))
         self.assertIn(120000, seen_targets)
         self.assertIn(240000, seen_targets)
+
+    def test_configured_rescue_windows_consistent_across_recovery_cli_sizing_and_worker(self):
+        # M-B (Rule 15, kills S12): non-default context_rescue_windows must produce
+        # one identical layout across canonical_spec, recovery (_get_admitted_chunk_records
+        # / _get_verified_checkpoint_cut), get_three_pass_planning_entries,
+        # get_three_pass_planned_calls (both direct and preflight branches),
+        # get_accepted_chunk_size, and run_three_pass.
+        import routers.script as script
+
+        book = _synthetic_mixed_dialogue_book(40, 20, 10)
+        for win in ([500], [2000, 4000, 6000]):
+            params = LLMGenParams(
+                max_tokens=3072,
+                hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+                context_length=4096,
+                segment_output_ratio=3.0,
+                segmentation="llm",
+                quoted_must_be_spoken=True,
+                unquoted_must_be_narrator=True,
+            )
+            res = run_spec.canonical_spec(
+                prepared_text=book,
+                model_name="m",
+                chunk_size=40000,
+                params=params,
+                options={},
+                settings={},
+                context_rescue={"context_rescue_windows": win},
+                relocate_source_cuts=True,
+            )
+            spec = res["spec"]
+            expected_chunks = len(spec["chunk_digests"])
+
+            # Recovery path must verify the receipt without 409.
+            checkpoint = {"chunks_done": 0, "stage": "segment", "segmented": [], "resolutions": []}
+            admitted = script._get_admitted_chunk_records(book, spec)
+            self.assertEqual(tp.get_segment_chunk_digests(admitted), spec["chunk_digests"])
+            script._get_verified_checkpoint_cut(checkpoint, admitted, spec)
+
+            # CLI planning helpers must read context_windows from settings.
+            planning_settings = {
+                "chunk_size": 40000,
+                "max_tokens": 3072,
+                "segment_output_ratio": 3.0,
+                "segmentation": "llm",
+                "quoted_must_be_spoken": True,
+                "unquoted_must_be_narrator": True,
+                "relocate_source_cuts": True,
+                "count_unspaced_scripts": True,
+                "context_windows": win,
+            }
+            chunks_p, _, unresolved_p, _ = tp.get_three_pass_planning_entries(
+                book, planning_settings, params
+            )
+            self.assertEqual(len(chunks_p), expected_chunks)
+            self.assertEqual(len(unresolved_p), expected_chunks)
+
+            planned_direct = tp.get_three_pass_planned_calls(book, planning_settings, params)
+            self.assertEqual(planned_direct[1], expected_chunks)
+
+            planned_preflight = tp.get_three_pass_planned_calls(
+                book, {**planning_settings, "attribute_context_chars": 200}, params
+            )
+            self.assertEqual(planned_preflight[1], expected_chunks)
+
+            # Worker (run_three_pass) must plan with context_windows and accept the receipt (kills S12).
+            seen_chunks = []
+
+            def fake_call(client, model_name, chunk, sys_prompt, user_prompt, call_params,
+                          label, max_retries, near_miss_sink, validate=None,
+                          attempt_observer=None, retry_decider=None, quote_analysis=None,
+                          piece_start=0, _sink=seen_chunks):
+                _sink.append(chunk)
+                raise RuntimeError("stop-after-first-chunk")
+
+            with patch.object(tp, "_call_segment", side_effect=fake_call), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "stop-after-first-chunk"):
+                    tp.run_three_pass(
+                        None, "m", book, params, chunk_size=40000,
+                        relocate_source_cuts=True, context_windows=win,
+                        run_spec_receipt={**res, "prepared_text_sha256": "fixture"},
+                    )
+            self.assertEqual(len(seen_chunks), 1)
+            self.assertEqual(seen_chunks[0], admitted[0]["text"])
+
+            # get_accepted_chunk_size must forward context_windows when re-planning.
+            seen_windows = []
+            orig_quote_plan = tp._get_three_pass_quote_plan
+
+            def spy_quote_plan(src, cfg, p, _sink=seen_windows, _orig=orig_quote_plan, **kw):
+                _sink.append(kw.get("context_windows") if kw.get("context_windows") is not None else cfg.get("context_windows"))
+                return _orig(src, cfg, p, **kw)
+
+            with patch.object(tp, "_get_three_pass_quote_plan", side_effect=spy_quote_plan):
+                tp.get_accepted_chunk_size(
+                    book, planning_settings, params, output_ceiling=128,
+                    open_chunks=[admitted[0]["text"]], context_windows=win,
+                )
+            self.assertTrue(seen_windows)
+            self.assertTrue(all(w == win for w in seen_windows))
+
+    def test_binary_plan_preserves_main_rescue_coverage_share(self):
+        # M-C (Rule 9): head's layout must cover at least as large a share of Step 1
+        # text with a fitting context-rescue window as main's layout does.
+        en_quoted = "\n\n".join(
+            f'\u201cParagraph {i} says the river path is still clear tonight,\u201d said Mara.'
+            for i in range(1, 2000)
+        )
+        for ctx, mx, size in (
+            (4096, 3072, 30001),
+            (6144, 4096, 35000),
+            (8192, 4096, 40000),
+            (16000, 8192, 40000),
+        ):
+            with self.subTest(ctx=ctx, size=size):
+                params = LLMGenParams(
+                    max_tokens=mx,
+                    hard_max_tokens=tp.resolve_hard_max_tokens(mx),
+                    context_length=ctx,
+                    segment_output_ratio=3.0,
+                    segmentation="llm",
+                    quoted_must_be_spoken=True,
+                    unquoted_must_be_narrator=True,
+                )
+                shares = {}
+                for label, plan in (("main", tp.TAIL_AUTO_CUT_PLAN), ("head", True)):
+                    settings = {
+                        "chunk_size": size,
+                        "segmentation": "llm",
+                        "relocate_source_cuts": plan,
+                        "count_unspaced_scripts": True,
+                    }
+                    chunks, _, unresolved, _ = tp._get_three_pass_quote_plan(
+                        en_quoted, settings, params
+                    )
+                    p = replace(params, auto_quote_roles=tp.get_auto_quote_policy(True))
+                    cov = tot = 0
+                    for i, analysis in unresolved.items():
+                        chunk = chunks[i]
+                        sys_p, _ = tp.get_segment_request_prompts(p, chunk=chunk, quote_analysis=analysis)
+                        has_rescue = any(
+                            True for _ in tp._iter_planned_rescue_requests(chunks, i, sys_p, p)
+                        )
+                        tot += len(chunk)
+                        if has_rescue:
+                            cov += len(chunk)
+                    shares[label] = (cov, tot, len(chunks), len(unresolved))
+                main_cov, main_tot, main_chunks, main_step1 = shares["main"]
+                head_cov, head_tot, head_chunks, head_step1 = shares["head"]
+                self.assertLessEqual(head_chunks, main_chunks)
+                self.assertLessEqual(head_step1, main_step1)
+                self.assertGreaterEqual(head_cov * main_tot, main_cov * head_tot)
+
+    def test_binary_plan_avoids_monotonic_growth_when_smaller_layout_is_valid(self):
+        # L-D: increasing chunk_size must not increase chunk count when main does not
+        # tighten predicted_fits or rescue coverage (e.g. en_plain 4,096 Auto 35k->40k
+        # and zh_plain 4,096 Model-only 50k->60k, both avoidable growth steps in round 3).
+        en_plain = _synthetic_english_book(paragraphs=600)
+        p_auto = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=4096,
+            segment_output_ratio=3.0,
+            segmentation="auto",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        r35 = tp.get_segment_chunk_records(en_plain, 35000, p_auto, relocate_source_cuts=True)
+        r40 = tp.get_segment_chunk_records(en_plain, 40000, p_auto, relocate_source_cuts=True)
+        self.assertLessEqual(len(r40), len(r35))
+
+        zh_plain = _synthetic_cjk_book(paragraphs=600)
+        p_llm = replace(p_auto, segmentation="llm")
+        z50 = tp.get_segment_chunk_records(zh_plain, 50000, p_llm, relocate_source_cuts=True)
+        z60 = tp.get_segment_chunk_records(zh_plain, 60000, p_llm, relocate_source_cuts=True)
+        self.assertLessEqual(len(z60), len(z50))
+
+    def test_main_emulation_stops_at_first_pass1_fitting_halving(self):
+        # N-d (kills S3): main emulation must stop at the first halving size that fits
+        # Pass 1 (matching main's actual layout), not keep halving for Pass 2. If main's
+        # true Pass-1 layout fails Pass 2, main would refuse the run, so head must not
+        # impose a smaller halving's rescue_ok cap on the binary search.
+        book = _synthetic_mixed_dialogue_book(40, 20, 10)
+        params = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=4096,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        # Main halves 40000 -> 20000 -> 10000 -> 5000 -> 2500. Make Pass 2 fail only at
+        # layouts with <= 25 chunks (so 2500 fails Pass 2 while smaller halving 1250 passes
+        # Pass 2 AND has rescue_ok=True). With true Pass-1-only main emulation, main_pass2_ok
+        # is False -> main_rescue_ok is False -> head does NOT restrict binary search to
+        # rescue_ok=True, picking fewer chunks than if S3 halved again to 1250.
+        orig_fit = tp.does_attribute_layout_fit
+        main_recs = tp.get_segment_chunk_records(
+            book, 40000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
+        )
+        main_max_chunk = max(len(r["text"]) for r in main_recs)
+
+        def fail_only_main_size(src, entries, p, **kw):
+            # Fail Pass 2 when any entry could come from the main_recs layout (~2500 chars),
+            # but allow slightly smaller or different layouts.
+            return len(entries) > len(main_recs) * 4
+
+        with patch.object(tp, "does_attribute_layout_fit", side_effect=fail_only_main_size):
+            recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+        self.assertGreater(len(recs), 0)
+        self.assertLessEqual(max(len(r["text"]) for r in recs), main_max_chunk * 2)
+
+    def test_pass2_only_failure_returns_main_layout_for_pass2_refusal_message(self):
+        # N-e (kills S6): when Pass 1 fits (main_records exists) but Pass 2 fails even at
+        # 500 chars (best_records is None), get_segment_chunk_records returns main_records
+        # so preflight raises the Pass 2 attribution refusal rather than a Pass 1 error.
+        book = _synthetic_mixed_dialogue_book(40, 2, 1)
+        params = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=4096,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        settings = {
+            "chunk_size": 40000,
+            "max_tokens": 3072,
+            "segment_output_ratio": 3.0,
+            "segmentation": "llm",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        with patch.object(tp, "does_attribute_layout_fit", return_value=False):
+            recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+            self.assertGreater(len(recs), 0)
+            with patch.object(
+                tp, "iter_planned_attribute_requests",
+                side_effect=TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint."),
+            ):
+                with self.assertRaisesRegex(TokenBudgetError, "One attribute entry"):
+                    tp.build_three_pass_request_preflight(book, settings, 4096, 1)
 
     def test_auto_mode_dialogue_prose_converges_without_chunk_growth(self):
         # L1: public-domain-shaped dialogue + narration prose at 16k Auto must
