@@ -588,6 +588,68 @@ class SourceLabelGateTests3367(unittest.TestCase):
         rep_no_qa = pq.validate_segment_quality(ord_chunk, ord_bad, quote_analysis=None, auto_quote_roles=False)
         self.assertFalse(rep_no_qa["passed"], rep_no_qa["findings"])
 
+        # R2-F3 (#3367) — kill all 5 misclassified non-equivalent HF mutation survivors:
+        # 1. 6438 (offset + count -> offset | count / offset ^ count): offset=2, count=3 -> 2+3=5 vs 2|3=3, 2^3=1.
+        sys_add_regions = [
+            {"type": "NARRATOR", "text": "Bob nodded."},
+            {"type": "SYSTEM", "text": "go— ''em'. now.", "source_label": "Quest"},
+        ]
+        sys_add_rows = [
+            _seg("Bob nodded."),
+            _seg("go—", "SYSTEM", source_label="Quest"),
+            _seg("''em'. now.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertIsNone(pq._get_source_label_mismatch(sys_add_rows, sys_add_regions, model_system=True)[0])
+
+        # 2. 6455 (cand["text"] == row["text"] -> <=): U+FF01 ('！') < U+FF1F ('？') at offset 0.
+        zero_order_regions = [
+            {"type": "SPOKEN", "text": "…！", "source_label": "Tala"},
+            {"type": "SPOKEN", "text": "…？", "source_label": "Nia"},
+        ]
+        zero_order_rows = [
+            _seg("…？", "SPOKEN", source_label="Nia"),
+            _seg("…！", "SPOKEN", source_label="Tala"),
+        ]
+        self.assertIsNone(pq._get_source_label_mismatch(zero_order_rows, zero_order_regions)[0])
+
+        # 3. 6461 (row_offset < active_region[0] -> !=): split SYSTEM row overshoots active_region[0]=5 to 6.
+        overshoot_regions = [
+            {"type": "NARRATOR", "text": "Bob nodded."},
+            {"type": "SYSTEM", "text": "go— ''em'. now.", "source_label": "Quest"},
+            {"type": "NARRATOR", "text": "Later on."},
+        ]
+        overshoot_rows = [
+            _seg("Bob nodded."),
+            _seg("go—", "SYSTEM", source_label="Quest"),
+            _seg("''em'. now. extra", "SYSTEM", source_label="Quest"),
+            _seg("Later on.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertEqual(
+            3,
+            pq._get_source_label_mismatch(overshoot_rows, overshoot_regions, model_system=True)[0],
+        )
+
+        # 4. 8156 ("entry_number": label_mismatch + 1 -> label_mismatch << 1): row 0 mismatch must report entry_number=1.
+        idx0_chunk = "“Move now!” she called."
+        idx0_rows = [_seg("Move now!", "SPOKEN", source_label="Rin"), _seg("she called.")]
+        idx0_qa = pq.analyze_outer_quote_regions(idx0_chunk, auto_quote_roles=False)
+        idx0_rep = pq.validate_segment_quality(idx0_chunk, idx0_rows, idx0_qa, auto_quote_roles=False)
+        self.assertFalse(idx0_rep["passed"])
+        self.assertEqual(
+            [1],
+            [f["entry_number"] for f in idx0_rep["findings"] if f["code"] == "quote_region_misclassified"],
+        )
+
+        # 5. 5889 (dropping "text": source in fallback region dict): empty system_analysis regions=[] must not KeyError.
+        self.assertIsNone(
+            pq._get_ordinary_checkpoint_end(
+                [_seg("Hello.", "NARRATOR", source_label="Rin")],
+                0,
+                "Hello.",
+                system_analysis={"regions": []},
+            )
+        )
+
 
 class QuoteGateLetterLeadsTests3482(unittest.TestCase):
     """#3482: Quoted letters after reading/writing leads accept both SPOKEN and NARRATOR in both modes."""
@@ -754,7 +816,7 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
 
         # S11: _get_reopened_letter_ranges returns exact (start, end + 1) span ending at the closing quote.
         adjacent = 'The note read:\n\n"First line.\n\n"Second line." x'
-        adj_ranges, _ = pq._get_reopened_letter_ranges(adjacent)
+        adj_ranges = pq._get_reopened_letter_ranges(adjacent)
         self.assertEqual([(16, adjacent.rindex('"') + 1)], adj_ranges)
         qa_adj = pq.analyze_outer_quote_regions(adjacent, auto_quote_roles=False)
         bad_adj = [
@@ -804,15 +866,116 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
             pq.validate_segment_quality(inline_bare, [_seg(inline_bare)], qa_inline_bare, auto_quote_roles=True)["passed"]
         )
 
-        # 4912 / 4914 / 4915: exact slice boundaries in _get_narrator_outside_with_letters (quote at 0, middle, and end).
+        # R2-F1 (#3482): _get_narrator_outside_with_letters merges only NARRATOR + letter-SPOKEN regions from source_analysis.
         self.assertEqual(
-            [" mid "],
-            pq._get_narrator_outside_with_letters('"Wait!" mid "Go!"', ((0, 6), (12, 16))),
+            ["mid"],
+            pq._get_narrator_outside_with_letters(
+                '"Wait!" mid "Go!"',
+                [
+                    {"type": "SPOKEN", "text": "Wait!"},
+                    {"type": "NARRATOR", "text": "mid"},
+                    {"type": "SPOKEN", "text": "Go!"},
+                ],
+                [],
+            ),
+        )
+        letter_src = '"Wait!" she said. The note read:\n\n"First."'
+        self.assertEqual(
+            ["she said. The note read: First."],
+            pq._get_narrator_outside_with_letters(
+                letter_src,
+                [
+                    {"type": "SPOKEN", "text": "Wait!"},
+                    {"type": "NARRATOR", "text": "she said. The note read:"},
+                    {"type": "SPOKEN", "text": "First."},
+                ],
+                pq._get_reopened_letter_ranges(letter_src),
+            ),
+        )
+        # M11 / M12: exact inclusive letter_ranges bounds and run flush across non-letter SPOKEN.
+        self.assertEqual(
+            ["First."],
+            pq._get_narrator_outside_with_letters(
+                "First.",
+                [{"type": "SPOKEN", "text": "First."}],
+                [(0, 6)],
+            ),
         )
         self.assertEqual(
-            [' she said. The note read:\n\n"First."'],
-            pq._get_narrator_outside_with_letters('"Wait!" she said. The note read:\n\n"First."', ((0, 6),)),
+            ["Before.", "After."],
+            pq._get_narrator_outside_with_letters(
+                'Before. "Wait!" After.',
+                [
+                    {"type": "NARRATOR", "text": "Before."},
+                    {"type": "SPOKEN", "text": "Wait!"},
+                    {"type": "NARRATOR", "text": "After."},
+                ],
+                [],
+            ),
         )
+
+        # R2-F1 (#3482): adopted single-quoted speech beside a quoted letter must NOT leak into narrator_outside.
+        adopted_letter = "‘Don't say “yes” to him!’ she cried.\n\nThe note read:\n\n“First line.\n\n“Second line.”"
+        for letter_role in ("SPOKEN", "NARRATOR"):
+            bad_prefix_rows = [
+                _seg("Don't say", "NARRATOR"),
+                _seg("yes to him!", "SPOKEN"),
+                _seg("she cried.\n\nThe note read:", "NARRATOR"),
+                _seg("First line.", letter_role),
+                _seg("Second line.", letter_role),
+            ]
+            bad_tail_rows = [
+                _seg("Don't say yes", "SPOKEN"),
+                _seg("to him!", "NARRATOR"),
+                _seg("she cried.\n\nThe note read:", "NARRATOR"),
+                _seg("First line.", letter_role),
+                _seg("Second line.", letter_role),
+            ]
+            good_rows = [
+                _seg("Don't say “yes” to him!", "SPOKEN"),
+                _seg("she cried.\n\nThe note read:", "NARRATOR"),
+                _seg("First line.", letter_role),
+                _seg("Second line.", letter_role),
+            ]
+            for auto in (False, True):
+                with self.subTest(letter_role=letter_role, auto=auto):
+                    qa_al = pq.analyze_outer_quote_regions(adopted_letter, auto_quote_roles=auto)
+                    self.assertTrue(
+                        pq.validate_segment_quality(adopted_letter, good_rows, qa_al, auto_quote_roles=auto)["passed"]
+                    )
+                    rep_pref = pq.validate_segment_quality(adopted_letter, bad_prefix_rows, qa_al, auto_quote_roles=auto)
+                    self.assertFalse(rep_pref["passed"], f"prefix leak passed: {rep_pref}")
+                    self.assertIn("quote_region_misclassified", [f["code"] for f in rep_pref["findings"]])
+                    rep_tail = pq.validate_segment_quality(adopted_letter, bad_tail_rows, qa_al, auto_quote_roles=auto)
+                    self.assertFalse(rep_tail["passed"], f"tail leak passed: {rep_tail}")
+                    self.assertIn("quote_region_misclassified", [f["code"] for f in rep_tail["findings"]])
+
+        # R2-F1 (#3482): lexical quote and dash speech beside a quoted letter stay strictly governed by source_analysis.
+        lex_letter = 'He called it "magic". The note read:\n\n"First line.\n\n"Second line."'
+        qa_lex_auto = pq.analyze_outer_quote_regions(lex_letter, auto_quote_roles=True)
+        self.assertTrue(
+            pq.validate_segment_quality(lex_letter, [_seg(lex_letter)], qa_lex_auto, auto_quote_roles=True)["passed"]
+        )
+        qa_lex_non = pq.analyze_outer_quote_regions(lex_letter, auto_quote_roles=False)
+        self.assertFalse(
+            pq.validate_segment_quality(
+                lex_letter,
+                [_seg("He called it"), _seg("magic", "NARRATOR"), _seg(". The note read:\n\nFirst line.\n\nSecond line.")],
+                qa_lex_non,
+                auto_quote_roles=False,
+            )["passed"]
+        )
+        dash_letter = '— Run away! she said.\n\nThe note read:\n\n"First line.\n\n"Second line."'
+        qa_dash = pq.analyze_outer_quote_regions(dash_letter, auto_quote_roles=False)
+        if qa_dash.get("regions") and any(r["type"] == "SPOKEN" and "Run away" in r["text"] for r in qa_dash["regions"]):
+            self.assertFalse(
+                pq.validate_segment_quality(
+                    dash_letter,
+                    [_seg("Run away! she said."), _seg("The note read:\n\nFirst line.\n\nSecond line.")],
+                    qa_dash,
+                    auto_quote_roles=False,
+                )["passed"]
+            )
 
 
 class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
@@ -840,6 +1003,12 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             # N3 (#3483): simple prepositional phrase between written noun and verb.
             ("Signs along the fence repeated the words", "Keep Out", "for a mile."),
             ("Posters on every wall repeated the phrase", "Buy Now", "all week."),
+            # R2-F2 (#3483): inanimate written-surface controls with determiners/adjectives/plurals.
+            ("The sign repeated the words", "Keep Out", "along the fence."),
+            ("Posters along the fence repeated the phrase", "Buy Now", "all week."),
+            ("Signs on every wall repeated the words", "No Entry", "by the gate."),
+            ("A large banner repeated the phrase", "Victory!", "over the square."),
+            ("The old noticeboard repeated the words", "Closed", "in the hall."),
         )
         for lead, quoted, tail in cases:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -869,6 +1038,34 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             ("Tom Card echoed the words", "Never!", "bitterly."),
             ("The board repeated the words", "No!", "in unison."),
             ("Lady Banner repeated the phrase", "Stop!", "angrily."),
+            # R2-F2 (#3483): prepositional/participial human subjects and bare singular/title/initial surnames.
+            ("John with the banner repeated the phrase", "Forward!", "loudly."),
+            ("Workers with the posters repeated the phrase", "Buy now!", "all day."),
+            ("John waving a banner repeated the phrase", "Victory!", "loudly."),
+            ("Alice behind the wall repeated the words", "Help!", "quietly."),
+            ("Alice at the wall repeated the words", "Help!", "quietly."),
+            ("Alice by the sign repeated the words", "Wait!", "loudly."),
+            ("Alice on the screen repeated the words", "Hello!", "clearly."),
+            ("Guards on the wall repeated the words", "Halt!", "loudly."),
+            ("Soldiers near the banner repeated the phrase", "Charge!", "together."),
+            ("Men by the signs repeated the words", "Move!", "sharply."),
+            ("He behind the wall repeated the words", "Stop!", "softly."),
+            ("Someone behind the screen repeated the words", "Leave!", "coldly."),
+            ("Voices behind the wall repeated the phrase", "Come in!", "softly."),
+            ("Tom holding a card repeated the words", "Check!", "quickly."),
+            ("Mary reading the notice repeated the words", "Closed!", "aloud."),
+            ("The guard on the wall repeated the words", "Halt!", "loudly."),
+            ("The man behind walls repeated the words", "Wait!", "loudly."),
+            ("The man holding signs repeated the phrase", "Buy now!", "all day."),
+            ("Capt. Wall repeated the words", "Hold on!", "sharply."),
+            ("Sgt. Banner repeated the phrase", "Forward!", "loudly."),
+            ("Lt. Card repeated the words", "Stop!", "firmly."),
+            ("Gen. Sign repeated the phrase", "Attack!", "loudly."),
+            ("Col. Wall repeated the words", "Stand down!", "calmly."),
+            ("A. Wall repeated the words", "Hold on!", "sharply."),
+            ("J. Card repeated the words", "Never!", "bitterly."),
+            ("Capt. Walls repeated the words", "Hold on!", "sharply."),
+            ("A. Signs repeated the words", "Wait!", "loudly."),
         ):
             for opener, closer in (('"', '"'), ("“", "”")):
                 text = f"{lead} {opener}{quoted}{closer} {tail}"
@@ -884,6 +1081,17 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
         prefix, body, suffix = "Posters repeated the phrase ", "Buy Now", " on every wall."
         self.assertEqual("LEXICAL_QUOTE", pq._get_quote_role(prefix, body, suffix, allow_ambiguous=True))
         self.assertIsNone(pq._get_quote_role(prefix, body, suffix, allow_ambiguous=False))
+        # R2-F2 (#3483): post-comma bare singular surname `"Wait," Wall repeated...` must NOT be LEXICAL_QUOTE.
+        post_comma = '"Wait," Wall repeated the words "Hold on!" sharply.'
+        qa_pc = pq.analyze_outer_quote_regions(post_comma, auto_quote_roles=True)
+        self.assertTrue(
+            pq.validate_segment_quality(
+                post_comma,
+                [_seg("Wait,", "SPOKEN"), _seg("Wall repeated the words"), _seg("Hold on!", "SPOKEN"), _seg("sharply.")],
+                qa_pc,
+                auto_quote_roles=True,
+            )["passed"]
+        )
 
 
 class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
@@ -996,7 +1204,12 @@ class KoreanAttestationSuffixTests3466(unittest.TestCase):
                 )
 
     def test_name_inside_longer_unrelated_hangul_word_stays_unattested(self):
-        for unrelated in ("여학생인물", "여학생회장", "여학생인척", "여학생기숙사", "여학생인도", "여학생인은", "여학생인만"):
+        for unrelated in (
+            "여학생인물", "여학생회장", "여학생인척", "여학생기숙사",
+            "여학생인도", "여학생인은", "여학생인만",
+            # R2-N1 (#3466): 이시 must not combine with [은는도만].
+            "여학생님이시도", "여학생이시도",
+        ):
             with self.subTest(unrelated=unrelated):
                 self.assertEqual(
                     pq.NAME_ATTESTATION_UNATTESTED,

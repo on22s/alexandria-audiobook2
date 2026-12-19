@@ -2939,13 +2939,39 @@ _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
 _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
 _PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
-_WRITTEN_MIMIC_NOUN = (
-    r"(?:posters?|signs?|banners?|headlines?|placards?|notices?|"
-    r"billboards?|signboards?|noticeboards?|boards|"
-    r"leaflets?|flyers?|pamphlets?|captions?|labels?|plaques?|"
-    r"pages|(?:each|front|title)\s+page|screens?|"
-    r"walls?|cards?|tickets?|badges?|stickers?|newspapers?|articles?|"
-    r"inscriptions?|murals?)"
+_WRITTEN_MIMIC_PLURAL_NOUN = (
+    r"(?:posters|signs|banners|headlines|placards|notices|"
+    r"billboards|signboards|noticeboards|boards|"
+    r"leaflets|flyers|pamphlets|captions|labels|plaques|"
+    r"pages|screens|"
+    r"walls|cards|tickets|badges|stickers|newspapers|articles|"
+    r"inscriptions|murals)"
+)
+_WRITTEN_MIMIC_SINGULAR_NOUN = (
+    r"(?:poster|sign|banner|headline|placard|notice|"
+    r"billboard|signboard|noticeboard|"
+    r"leaflet|flyer|pamphlet|caption|label|plaque|"
+    r"(?:front|title)\s+page|screen|"
+    r"wall|card|ticket|badge|sticker|newspaper|article|"
+    r"inscription|mural)"
+)
+_WRITTEN_MIMIC_DET = (
+    r"(?i:the|a|an|this|that|these|those|each|every|its|their|our|one|another|"
+    r"several|many|some|all|both|few|numerous|countless|various|other)"
+)
+_WRITTEN_MIMIC_ADJ = (
+    r"(?!(?:in|on|at|by|with|near|behind|beside|under|over|from|of|for|"
+    r"along|across|around|inside|outside|before|after|beneath|above|between|"
+    r"through|against|into|onto|upon|towards?|"
+    r"the|a|an|this|that|these|those|each|every|its|their|his|her|my|your|our)\b)"
+    r"(?![a-z’'-]+ing\b)"
+    r"[a-z’'-]+\s+"
+)
+_WRITTEN_MIMIC_BOUNDARY = (
+    r"(?:^|[!?;,:\n]|"
+    r"(?<!\b[A-Z])(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bProf)(?<!\bRev)"
+    r"(?<!\bCapt)(?<!\bSgt)(?<!\bLt)(?<!\bGen)(?<!\bCol)(?<!\bMaj)(?<!\bCpl)(?<!\bPvt)"
+    r"(?<!\bCmdr)(?<!\bAdm)(?<!\bSen)(?<!\bRep)(?<!\bGov)(?<!\bHon)\.)"
 )
 _WRITTEN_PREP_PHRASE = (
     r"(?:\s+(?:along|on|by|in|at|over|near|above|across|around|outside|inside|beside|behind|beneath|under|from|of|for)"
@@ -2961,9 +2987,12 @@ _MIMICRY_NAMED_PREFIX = re.compile(
     rf"(?:^|[.!?;,:\n])\s*(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _WRITTEN_MIMIC_PREFIX = re.compile(
-    rf"(?:^|(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bProf)(?<!\bRev)[.!?;,:\n])\s*"
-    rf"(?:(?i:{_WRITTEN_MIMIC_NOUN})|(?:[A-Z][a-z’'-]*\s+)?(?:[a-z’'-]+\s+){{0,2}}{_WRITTEN_MIMIC_NOUN})"
-    rf"{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
+    rf"{_WRITTEN_MIMIC_BOUNDARY}\s*"
+    rf"(?:(?i:{_WRITTEN_MIMIC_PLURAL_NOUN})|"
+    rf"(?i:each)\s+page|"
+    rf"{_WRITTEN_MIMIC_DET}\s+(?:{_WRITTEN_MIMIC_ADJ}){{0,2}}"
+    rf"(?:{_WRITTEN_MIMIC_PLURAL_NOUN}|{_WRITTEN_MIMIC_SINGULAR_NOUN}))"
+    rf"\b{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
 )
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
@@ -4892,29 +4921,47 @@ def _get_reopened_letter_ranges(source_text):
     continuations = []
     paired = _paired_quote_intervals(source_text, 0, len(source_text), continuations)
     if not paired:
-        return [], ()
+        return []
     cont_set = set(continuations)
-    ranges = []
-    other_paired = []
-    for start, end in paired:
-        if _is_quoted_letter_span(source_text, start, end, cont_set):
-            ranges.append((start, end + 1))
-        else:
-            other_paired.append((start, end))
-    return ranges, tuple(other_paired)
+    return [
+        (start, end + 1)
+        for start, end in paired
+        if _is_quoted_letter_span(source_text, start, end, cont_set)
+    ]
 
 
-def _get_narrator_outside_with_letters(source_text, other_paired):
-    """Return narration slices of `source_text` keeping reopened letters inside narration."""
-    slices = []
-    pos = 0
-    for start, end in other_paired:
-        if start > pos:
-            slices.append(source_text[pos:start])
-        pos = end + 1
-    if pos < len(source_text):
-        slices.append(source_text[pos:])
-    return slices
+def _get_narrator_outside_with_letters(source_text, source_regions, letter_ranges):
+    """Return narration runs merging `NARRATOR` regions with `SPOKEN` regions inside `letter_ranges`."""
+    merged = []
+    run = []
+    cursor = 0
+    for region in source_regions:
+        text = str(region.get("text") or "")
+        placed = _place_row(source_text, text, cursor)
+        region_span = None
+        if placed is not None:
+            end = placed[1]
+            if "\n" in text and end - placed[0] < len(text.strip()):
+                tail = text.splitlines()[-1].strip()
+                tail_placed = _place_row(source_text, tail, end) if tail else None
+                if tail_placed is not None:
+                    end = tail_placed[1]
+            cursor = end
+            region_span = (placed[0], end)
+        is_allowed = region.get("type") == "NARRATOR" or (
+            region.get("type") == "SPOKEN"
+            and region_span is not None
+            and any(l_start <= region_span[0] and region_span[1] <= l_end for l_start, l_end in letter_ranges)
+        )
+        if is_allowed:
+            if text:
+                run.append(text)
+        elif run:
+            merged.append(" ".join(run))
+            run = []
+    if run:
+        merged.append(" ".join(run))
+    return merged
 
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,
@@ -5064,8 +5111,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                     # establish speech in the next plain paragraph (#2901).
                     if word and not _BLANK_LINE.search(source_text, start, word.start()):
                         speech_starts.add(word.start())
-    letter_ranges, non_letter_paired = (
-        _get_reopened_letter_ranges(source_text) if quoted_must_be_spoken else ([], ())
+    letter_ranges = (
+        _get_reopened_letter_ranges(source_text) if quoted_must_be_spoken else []
     )
     if letter_ranges:
         unverified_ranges = [*unverified_ranges, *letter_ranges]
@@ -5081,7 +5128,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     spoken_ranges = content_ranges
     narrator_ranges = [*content_ranges, *letter_ranges] if letter_ranges else content_ranges
     narrator_outside = (
-        [*outside, *_get_narrator_outside_with_letters(source_text, non_letter_paired)]
+        [*outside, *_get_narrator_outside_with_letters(source_text, source_analysis["regions"], letter_ranges)]
         if letter_ranges else outside
     )
     inner_terms = source_analysis.get("inner_quote_terms")
@@ -8627,8 +8674,8 @@ _HEBREW_PREFIX_RE = re.compile(r"(?:[וש]?[בלכמה]|[וש])$")
 # Korean honorifics and postpositional particles attached without a space.
 _KOREAN_SUFFIX_RE = re.compile(
     r"(?:씨|님|군|양)?"
-    r"(?:(?:이신|인)|"
-    r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이시다|이셨다|이셔서|이시며|이시고|이시라|이시|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
+    r"(?:(?:이시다|이셨다|이셔서|이시며|이시고|이시라|이신|이시|인)|"
+    r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
     r"[은는도만]?)"
 )
 # A consonant-final given name can insert 이 before a particle.
