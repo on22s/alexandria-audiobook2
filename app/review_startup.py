@@ -781,8 +781,15 @@ def _find_token_spans(folded_text, search_text, search_tokens):
     num_states = len(goto)
     fail = [0] * num_states
     dict_link = [0] * num_states
-    order = list(goto[0].values())
-    for state in order:
+    order = [0] * num_states
+    head = 0
+    tail = 0
+    for nxt in goto[0].values():
+        order[tail] = nxt
+        tail += 1
+    while head < tail:
+        state = order[head]
+        head += 1
         for ch, nxt in goto[state].items():
             f = fail[state]
             while f and ch not in goto[f]:
@@ -790,7 +797,8 @@ def _find_token_spans(folded_text, search_text, search_tokens):
             f = goto[f].get(ch, 0)
             fail[nxt] = f
             dict_link[nxt] = f if out_len[f] else dict_link[f]
-            order.append(nxt)
+            order[tail] = nxt
+            tail += 1
     spans = []
     state = 0
     for end, ch in enumerate(search_text, 1):
@@ -805,10 +813,10 @@ def _find_token_spans(folded_text, search_text, search_tokens):
             while hit:
                 tok_len = out_len[hit]
                 start = end - tok_len
+                hit = dict_link[hit]
                 if start == 0 or not _is_token_edge(folded_text[start - 1]):
                     spans.append((start, end, tok_len))
-                    break
-                hit = dict_link[hit]
+                    hit = 0
     if not spans:
         return []
     spans.sort()

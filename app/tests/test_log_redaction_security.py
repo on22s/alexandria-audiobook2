@@ -111,6 +111,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection closed by <redacted> a.b = 1'),
             ('Connection closed by user alice @atlas.lan; retry atlas.lan',
              'Connection closed by user <redacted> <redacted>; retry <redacted>'),
+            ('Connection closed by user alice error: denied',
+             'Connection closed by <redacted> alice error: denied'),
+            ('Connection closed by user alice 10.0.0.1; Connection closed by user bob 10.0.0.2',
+             'Connection closed by user <redacted> <redacted>; Connection closed by user <redacted> <redacted>'),
             ('Connection closed by user.',
              'Connection closed by user.'),
             ('Connection closed by user n\u00f6de2 host: 2001:db8::7',
@@ -191,6 +195,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connecting to <redacted> version (1.2.3.4)'),
             ("Connecting to '2' workers (1.2.3.4)",
              'Connecting to <redacted> workers (1.2.3.4)'),
+            ('Connecting to 2: workers (1.2.3.4)',
+             'Connecting to <redacted>: workers (1.2.3.4)'),
+            ('Connecting to 2. workers (1.2.3.4)',
+             'Connecting to <redacted>. workers (1.2.3.4)'),
         ]
         for line, expected in cases:
             with self.subTest(line=line):
@@ -337,6 +345,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
             'a bb a a bb a bb a bb a a bb a',
             redact_known_tokens('longtoken', ['longtoken', 'bb', 'a'], 'a bb a'),
         )
+        self.assertEqual(
+            'bb x bb bb x bb c x bb x bb bb x bb c bb x bb c',
+            redact_known_tokens('longtoken', ['longtoken', 'bb', 'c'], 'bb x bb c'),
+        )
         # Overlapping merge preserves max(prev_len, tok_len) when a later overlapping token is longer.
         self.assertEqual(
             'abcd z z',
@@ -359,6 +371,14 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual(
             'zx.<redacted>',
             redact_known_tokens('zx.a', ['x.a', 'a']),
+        )
+        self.assertEqual(
+            '<redacted>.b',
+            redact_known_tokens('c.d.b', ['a.b', 'c.d']),
+        )
+        self.assertEqual(
+            '.b',
+            redact_known_tokens('.b', ['a.b']),
         )
 
         # Subprocess check across multiple PYTHONHASHSEED values.
