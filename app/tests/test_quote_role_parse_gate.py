@@ -1985,7 +1985,17 @@ class ParseGatePolicyTests(unittest.TestCase):
                 with self.subTest(label, **gates):
                     records, calls = chunk(text, size, context, **gates)
                     self.assertEqual(0, calls)
-                    self.assertEqual(auto_records, records)
+                    if label == "bounded":
+                        # With either quote gate off, Pass 2 forecasting cannot split
+                        # unresolved chunks on quote marks, so binary sizing may need
+                        # smaller chunks than the both-gates layout to fit Pass 2.
+                        self.assertGreaterEqual(len(records), len(auto_records))
+                        self.assertEqual(
+                            "\n\n".join(r["text"] for r in auto_records),
+                            "\n\n".join(r["text"] for r in records),
+                        )
+                    else:
+                        self.assertEqual(auto_records, records)
 
 
     def test_native_checkpoint_upgrade_keeps_its_inert_parser_field(self):
