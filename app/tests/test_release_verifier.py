@@ -813,6 +813,8 @@ class ReleaseVerifierTests(unittest.TestCase):
             self.assertIn("timed out", stderr.getvalue().lower())
             self.assertTrue(child_pid_file.exists(), "hanging child never started")
             self.assertTrue(grandchild_pid_file.exists(), "hanging grandchild never started")
+            self.assertTrue(ready_file.exists(), "hanging grandchild never became ready before timeout")
+            self.assertEqual("ready", ready_file.read_text(encoding="utf-8"))
             self.assertFalse(finished_file.exists(), "hanging child tree ran to completion instead of being killed")
             for pid_file in (child_pid_file, grandchild_pid_file):
                 pid = int(pid_file.read_text(encoding="utf-8"))
@@ -835,6 +837,35 @@ class ReleaseVerifierTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, r"noisy shard 4/6.*timed out"):
                 verify_release.run_command("noisy shard 4/6", noisy, ".", timeout=0.3)
         self.assertLess(time.monotonic() - started, 8.0)
+
+    def test_run_command_timeout_applies_to_post_loop_wait_after_stdout_closes(self):
+        # The owner wrapper keeps stdout open until its child exits on Linux,
+        # so use a stand-in whose stdout hits EOF immediately to reach the
+        # post-loop `process.wait(timeout=...)` branch (#2441).
+        class _PostLoopHangingProcess:
+            def __init__(self):
+                self.stdout = io.StringIO("")
+                self.returncode = None
+                self.wait_timeouts = []
+
+            def wait(self, timeout=None):
+                self.wait_timeouts.append(timeout)
+                if timeout is not None:
+                    raise subprocess.TimeoutExpired(["stand-in"], timeout)
+                time.sleep(0.05)
+                self.returncode = 0
+                return 0
+
+        process = _PostLoopHangingProcess()
+        with patch.object(verify_release, "start_owned_subprocess", return_value=process), \
+             patch.object(verify_release, "stop_process_group") as stop_mock:
+            with self.assertRaisesRegex(TimeoutError, r"post-loop shard 2/6.*timed out"):
+                verify_release.run_command("post-loop shard 2/6", ["stand-in"], ".", timeout=0.5)
+        self.assertEqual(1, len(process.wait_timeouts))
+        self.assertIsNotNone(process.wait_timeouts[0])
+        self.assertGreater(process.wait_timeouts[0], 0.0)
+        self.assertLessEqual(process.wait_timeouts[0], 0.5)
+        stop_mock.assert_called_once_with(process)
 
 
 
