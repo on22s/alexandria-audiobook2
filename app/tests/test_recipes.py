@@ -29,13 +29,30 @@ _ROW = re.compile(r"^\|(?P<cells>.*)\|\s*$")
 _LR = re.compile(r"lr\s+([0-9.]+e-?[0-9]+|[0-9.]+)")
 
 
+def _split_markdown_row(cells_text):
+    """Split GFM table row text on unescaped ``|`` delimiters."""
+    cells = []
+    start = 0
+    backslashes = 0
+    for i, ch in enumerate(cells_text):
+        if ch == "\\":
+            backslashes += 1
+            continue
+        if ch == "|" and backslashes % 2 == 0:
+            cells.append(cells_text[start:i].strip())
+            start = i + 1
+        backslashes = 0
+    cells.append(cells_text[start:].strip())
+    return cells
+
+
 def working_learning_rates(text):
     rates = set()
     for line in text.splitlines():
         m = _ROW.match(line)
         if not m:
             continue
-        cells = [c.strip() for c in m.group("cells").split("|")]
+        cells = _split_markdown_row(m.group("cells"))
         if len(cells) < 3 or cells[2] != "works":
             continue
         for lr in _LR.findall(cells[1]):
@@ -76,6 +93,22 @@ class RecipesFileTest(unittest.TestCase):
                 "| b | lr 5e-6 | runs away | y |\n"
                 "| c | lr 3e-6 | **collapses** | z |\n")
         self.assertEqual({1e-6}, working_learning_rates(text))
+
+    def test_the_parser_respects_gfm_escaped_pipes(self):
+        """Escaped pipes stay inside their cell while even backslashes leave `|` active."""
+        text = (
+            "| use | recipe | status | evidence |\n"
+            "|---|---|---|---|\n"
+            "| plain | lr 1e-6 | works | ev |\n"
+            "| three-col | lr 8e-6 | works |\n"
+            "| esc-col1 \\| detail | lr 2e-6 | works | ev |\n"
+            "| esc-col2 | `foo\\|bar` lr 3e-6 | works | ev |\n"
+            "| triple-bs | `foo\\\\\\|bar` lr 4e-6 | works | ev |\n"
+            "| even-bs-delim | lr 6e-6 \\\\| works | ev |\n"
+            "| fake-works | lr 5e-6 \\| works | runs away | ev |\n"
+            "| even-bs-nonworks | lr 7e-6 \\\\| runs away | works |\n"
+        )
+        self.assertEqual({1e-6, 2e-6, 3e-6, 4e-6, 6e-6, 8e-6}, working_learning_rates(text))
 
 
 class ChainsUseWorkingRatesTest(unittest.TestCase):
