@@ -3623,7 +3623,7 @@ def _repair_leaf_toc_spans(toc):
             _promote(node, target_href)
 
 
-def _repair_toc_list(toc, *, repair_leaf_spans=True):
+def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
     """Fold wrappers and lists from the leaves up, keeping labels in source order."""
     if not _needs_toc_list_repair(toc):
         return False
@@ -3722,7 +3722,9 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True):
             toc.text = None
             if lists and ordered is None:
                 non_lists = [el for el in parts if el not in lists]
-                if any(_local(el.tag) == 'a' for el in non_lists):
+                if not keep_empty_list and any(
+                        _local(desc.tag) == 'a' and _has_toc_label_content(desc)
+                        for el in non_lists for desc in el.iter()):
                     # With only empty lists, keep the original list-free links.
                     toc[:] = non_lists
                 else:
@@ -4583,7 +4585,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         except MissingNavTarget:
                             pass  # The NCX list replaces this link below.
                 if any(len(group) for group in toc.iter() if _local(group.tag) in ('ol', 'ul')):
-                    _repair_toc_list(toc, repair_leaf_spans=False)
+                    _repair_toc_list(toc, repair_leaf_spans=False, keep_empty_list=True)
                 _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)

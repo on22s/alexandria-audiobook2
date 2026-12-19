@@ -2343,6 +2343,17 @@ class EpubStructureTests(unittest.TestCase):
             ob_el = ob_root.find(f'.//{{{X}}}{outside_body}')
             self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
             self.assertEqual(f'{{{X}}}title', ob_el[0][0].tag)
+        # Lowercase <body> inside <head> also keeps skip_titles=False during mixed-flow wrapping.
+        in_head_lc_doc = (
+            f'<html xmlns="{X}"><head><title>T</title>'
+            '<body><title>Keep</title>Loose.<p>Real.</p></body></head></html>')
+        in_head_lc_raw = make_epub('', media_type='text/html', raw_document=in_head_lc_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+        ihl_path = get_spine_documents(in_head_lc_raw)[4][0]['path']
+        ihl_root, ihl_segs, _ = get_xhtml_segments(in_head_lc_raw, ihl_path)
+        self.assertEqual(['KeepLoose.', 'Real.'], [s['text'] for s in ihl_segs])
+        ihl_body = ihl_root.find(f'.//{{{X}}}body')
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ihl_body])
+        self.assertEqual(f'{{{X}}}title', ihl_body[0][0].tag)
         # Textless SVG containing <title> inside folded BODY emits <title> as an atom,
         # and an empty <g><title/></g> between SVG <text> runs does not insert a label space.
         svg_title_inline = (
@@ -2479,6 +2490,21 @@ class EpubStructureTests(unittest.TestCase):
         nh_path = get_spine_documents(non_html_raw)[4][0]['path']
         _nh_root, nh_segs, _ = get_xhtml_segments(non_html_raw, nh_path, legacy_bodyless_root=True)
         self.assertEqual(['Loose.', 'One.'], [s['text'] for s in nh_segs])
+        # Uppercase <HTML> root folds for loose-flow wrapping, and a direct <title> child
+        # beside <body> keeps _get_loose_flow_root's default skip_titles=False.
+        upper_html = f'<HTML xmlns="{X}"><HEAD><TITLE>T</TITLE></HEAD>Loose.<BODY><p>Body.</p></BODY></HTML>'
+        upper_html_raw = make_epub('', media_type='text/html', raw_document=upper_html, toc_links=[('ch1.xhtml', 'Zq')])
+        uh_path = get_spine_documents(upper_html_raw)[4][0]['path']
+        uh_root, uh_segs, _ = get_xhtml_segments(upper_html_raw, uh_path)
+        self.assertEqual(['Loose.', 'Body.'], [s['text'] for s in uh_segs])
+        self.assertEqual([f'{{{X}}}HEAD', f'{{{X}}}p', f'{{{X}}}BODY'], [child.tag for child in uh_root])
+        direct_html_title = f'<html xmlns="{X}"><title>Keep</title>Loose.<body><p>Body.</p></body></html>'
+        dht_raw = make_epub('', media_type='text/html', raw_document=direct_html_title, toc_links=[('ch1.xhtml', 'Zq')])
+        dht_path = get_spine_documents(dht_raw)[4][0]['path']
+        dht_root, dht_segs, _ = get_xhtml_segments(dht_raw, dht_path)
+        self.assertEqual(['KeepLoose.', 'Body.'], [s['text'] for s in dht_segs])
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in dht_root])
+        self.assertEqual(f'{{{X}}}title', dht_root[0][0].tag)
 
     def test_svg_beside_text_is_written_once_in_aligned_export(self):
         # #3301: an SVG sitting next to prose must not be duplicated across sentence spans,
@@ -2699,6 +2725,52 @@ class EpubStructureTests(unittest.TestCase):
         self.assertTrue(_repair_toc_list(drop_nav))
         self.assertIsNone(drop_nav.find(f'{{{X}}}ol'))
         self.assertEqual('one.xhtml', drop_nav.find(f'{{{X}}}a').get('href'))
+        # Labelled links inside headings or wrappers beside an empty/emptied <ol> preserve
+        # the list-free TOC without NCX fallback, while NCX fallback and unlabelled heading
+        # links keep the <ol id="...">.
+        ncx_links = [('one.xhtml', 'A Cold Morning'), ('two.xhtml', 'The Bridge')]
+        for body, ncx, expected_ol_id, expected_links in (
+                ('<h2><a href="one.xhtml">One</a></h2><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml">One</a></h2><ol id="keep-me"><li><a href="gone.xhtml"></a></li></ol>',
+                 False, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml">One</a> text</h2><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<span><a href="one.xhtml">One</a> text</span><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<div><em><a href="one.xhtml">One</a></em></div><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml">One</a></h2><ol id="keep-me"></ol>', True, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml">One</a></h2><ol id="keep-me"><li><a href="gone.xhtml"></a></li></ol>',
+                 True, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="one.xhtml"><img src="x.png" alt="One"/></a></h2><ol id="keep-me"></ol>',
+                 False, None, [('one.xhtml', '')]),
+                ('<p><a href="one.xhtml">One</a></p><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<em><a href="one.xhtml">One</a></em><ol id="keep-me"></ol>', False, None, [('one.xhtml', 'One')]),
+                ('<h2><a href="gone.xhtml">Gone</a></h2><ol id="keep-me"><li><a href="gone2.xhtml"></a></li></ol>',
+                 True, 'keep-me', ncx_links),
+                ('<h2><a href="gone.xhtml">Gone</a></h2><ol id="keep-me"><li><a href="gone2.xhtml"></a></li></ol>',
+                 False, None, [('one.xhtml', 'Story begins.'), ('two.xhtml', 'Story ends.')]),
+                ('<h2><a href="one.xhtml"></a></h2><ol id="keep-me"></ol>', True, 'keep-me', ncx_links),
+                ('<h2><a href="one.xhtml"></a></h2><ol id="keep-me"><li><a href="gone2.xhtml"></a></li></ol>',
+                 True, 'keep-me', ncx_links)):
+            with self.subTest(empty_ol_body=body, include_ncx=ncx):
+                book = self._toc_book(body, include_ncx=ncx)
+                nav = self._export_nav(book, extract_epub_text('test.epub', archive_bytes=book), False).find('.//{*}nav')
+                ol = nav.find(f'{{{X}}}ol')
+                self.assertEqual(expected_ol_id, ol.get('id') if ol is not None else None)
+                self.assertEqual(expected_links, [(a.get('href'), ''.join(a.itertext())) for a in nav.iter(f'{{{X}}}a')])
+        unlabelled_h2 = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+                                      '<h2><a href="one.xhtml"></a></h2><ol id="keep-me"></ol></nav>')
+        self.assertTrue(_repair_toc_list(unlabelled_h2))
+        self.assertIsNotNone(unlabelled_h2.find(f'{{{X}}}ol'))
+        self.assertEqual('keep-me', unlabelled_h2.find(f'{{{X}}}ol').get('id'))
+        heading_only_ol = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+                                        '<h2>Contents</h2><ol id="keep-me"></ol></nav>')
+        self.assertTrue(_repair_toc_list(heading_only_ol))
+        self.assertIsNotNone(heading_only_ol.find(f'{{{X}}}ol'))
+        self.assertEqual('keep-me', heading_only_ol.find(f'{{{X}}}ol').get('id'))
+        keep_h2 = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+                                '<h2><a href="one.xhtml">One</a></h2><ol id="keep-me"></ol></nav>')
+        self.assertTrue(_repair_toc_list(keep_h2, keep_empty_list=True))
+        self.assertIsNotNone(keep_h2.find(f'{{{X}}}ol'))
+        self.assertEqual('keep-me', keep_h2.find(f'{{{X}}}ol').get('id'))
         # Single-pass _repair_toc_list drops empty direct headings while keeping all links,
         # converts direct non-heading <p> to <span>, and wraps img labels in exact <span>.
         p_single = ET.fromstring(
