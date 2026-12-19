@@ -267,11 +267,20 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
         err_msg = "Permission denied"
         wrapped_perm = ValueError("Qwen runtime probe failed.")
         wrapped_perm.__cause__ = PermissionError(errno.EACCES, err_msg, leaked_path)
+        runtime_unavail = (
+            "EPUB read-aloud timing runtime is unavailable; no build started. "
+            "Check the server log and verify the timing settings before retrying."
+        )
+        runtime_invalid = (
+            "EPUB read-aloud timing runtime is invalid; no build started. "
+            "Check the server log and verify the timing settings before retrying."
+        )
         cases = [
             (
                 "direct_oserror",
                 PermissionError(errno.EACCES, err_msg, leaked_path),
                 "error.epub.timing_runtime_start_unavailable",
+                runtime_unavail,
                 "EPUB read-aloud timing runtime is unavailable",
                 (leaked_path, err_msg),
             ),
@@ -279,6 +288,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "direct_timeout",
                 subprocess.TimeoutExpired([leaked_path, "-c", "pass"], 5),
                 "error.epub.timing_runtime_start_unavailable",
+                runtime_unavail,
                 "EPUB read-aloud timing runtime is unavailable",
                 (leaked_path,),
             ),
@@ -286,6 +296,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "valueerror_from_oserror",
                 wrapped_perm,
                 "error.epub.timing_runtime_start_unavailable",
+                runtime_unavail,
                 "EPUB read-aloud timing runtime is unavailable",
                 (leaked_path, err_msg),
             ),
@@ -293,6 +304,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "plain_valueerror",
                 ValueError("Runtime identity metadata is malformed."),
                 "error.epub.timing_runtime_start_invalid",
+                runtime_invalid,
                 "EPUB read-aloud timing runtime check failed",
                 ("Runtime identity metadata is malformed.",),
             ),
@@ -309,7 +321,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                     patch.object(core, "is_task_running", return_value=False), \
                     patch.object(qwen_runtime, "get_qwen_capability", return_value=cap), \
                     TestClient(app, raise_server_exceptions=False) as client:
-                for label, exc, expected_key, expected_log, forbidden in cases:
+                for label, exc, expected_key, expected_detail, expected_log, forbidden in cases:
                     with self.subTest(case=label):
                         with patch.object(qwen_runtime, "get_qwen_runtime_identity", side_effect=exc), \
                                 self.assertLogs("AlexandriaUI", level="WARNING") as captured:
@@ -320,6 +332,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                         self.assertEqual(400, resp.status_code, resp.text)
                         body = resp.json()
                         self.assertEqual(expected_key, body.get("message_key"), body)
+                        self.assertEqual(expected_detail, body.get("detail"), body)
                         self._assert_no_path_leak(resp, str(root), *forbidden)
                         self.assertTrue(
                             any(r.getMessage() == expected_log and r.exc_info for r in captured.records),
@@ -331,11 +344,20 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
         err_msg = "Permission denied"
         wrapped_perm = ValueError("Qwen provider hash failed.")
         wrapped_perm.__cause__ = PermissionError(errno.EACCES, err_msg, leaked_path)
+        provider_unavail = (
+            "EPUB read-aloud timing provider could not be verified; no build started. "
+            "Check the server log and verify the timing settings before retrying."
+        )
+        provider_invalid = (
+            "EPUB read-aloud timing provider is invalid; no build started. "
+            "Check the server log and verify the timing settings before retrying."
+        )
         cases = [
             (
                 "direct_oserror",
                 PermissionError(errno.EACCES, err_msg, leaked_path),
                 "error.epub.timing_provider_start_unavailable",
+                provider_unavail,
                 "EPUB read-aloud timing provider check failed",
                 (leaked_path, err_msg),
             ),
@@ -343,6 +365,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "direct_timeout",
                 subprocess.TimeoutExpired([leaked_path], 5),
                 "error.epub.timing_provider_start_unavailable",
+                provider_unavail,
                 "EPUB read-aloud timing provider check failed",
                 (leaked_path,),
             ),
@@ -350,6 +373,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "valueerror_from_oserror",
                 wrapped_perm,
                 "error.epub.timing_provider_start_unavailable",
+                provider_unavail,
                 "EPUB read-aloud timing provider check failed",
                 (leaked_path, err_msg),
             ),
@@ -357,6 +381,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 "plain_valueerror",
                 ValueError("qwen-asr version metadata is unknown."),
                 "error.epub.timing_provider_start_invalid",
+                provider_invalid,
                 "EPUB read-aloud timing provider check rejected",
                 ("qwen-asr version metadata is unknown.",),
             ),
@@ -373,7 +398,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                     patch.object(core, "is_task_running", return_value=False), \
                     patch.object(qwen_runtime, "get_qwen_capability", return_value=cap), \
                     TestClient(app, raise_server_exceptions=False) as client:
-                for label, exc, expected_key, expected_log, forbidden in cases:
+                for label, exc, expected_key, expected_detail, expected_log, forbidden in cases:
                     with self.subTest(case=label):
                         with patch.object(qwen_runtime, "get_qwen_provider_digest", side_effect=exc), \
                                 self.assertLogs("AlexandriaUI", level="WARNING") as captured:
@@ -384,6 +409,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                         self.assertEqual(400, resp.status_code, resp.text)
                         body = resp.json()
                         self.assertEqual(expected_key, body.get("message_key"), body)
+                        self.assertEqual(expected_detail, body.get("detail"), body)
                         self._assert_no_path_leak(resp, str(root), *forbidden)
                         self.assertTrue(
                             any(r.getMessage() == expected_log and r.exc_info for r in captured.records),
@@ -542,9 +568,18 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                     resp = client.get("/api/runs", params={"limit": good_limit})
                     self.assertEqual(200, resp.status_code, resp.text)
                     self.assertEqual({"runs": []}, resp.json())
-                default_resp = client.get("/api/runs")
+                real_list_runs = system.list_runs
+                seen_limits = []
+
+                def spy_list_runs(history_dir, limit=100):
+                    seen_limits.append(limit)
+                    return real_list_runs(history_dir, limit=limit)
+
+                with patch.object(system, "list_runs", side_effect=spy_list_runs):
+                    default_resp = client.get("/api/runs")
                 self.assertEqual(200, default_resp.status_code, default_resp.text)
                 self.assertEqual({"runs": []}, default_resp.json())
+                self.assertEqual([100], seen_limits)
 
     # ------------------------------------------------------------------
     # #3506: zh-CN setup messages match saved server button label
