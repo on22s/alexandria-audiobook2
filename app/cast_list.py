@@ -44,6 +44,12 @@ CAST_LISTS_DIRNAME = "cast_lists"
 _FROM_MAPPING_KEY = "_from_mapping"
 _ATTESTATION_TOKEN_RE = re.compile(r"[^\W_]+")
 _ATTESTATION_TOKEN_CACHE = {}
+_PROMOTION_REFUSED_PRONOUN_KEYS = frozenset({
+    "i", "me", "my", "myself", "we", "us", "our", "ourselves",
+    "you", "your", "yourself", "he", "him", "his", "himself",
+    "she", "her", "hers", "herself", "it", "its", "itself",
+    "they", "them", "their", "themselves",
+})
 
 
 def _get_cast_object(pairs):
@@ -185,10 +191,6 @@ def _is_private_dropped_alias_reason(reason):
             or reason == "its character's name is not attested")
 
 
-def _has_cased_letters(text):
-    return any(unicodedata.category(ch) in ("Lu", "Ll", "Lt") for ch in text)
-
-
 def _get_attestation_tokens(source_text):
     """Return (cleaned_text, [(key, start, end)], {key: [indices]}) for whole-word lookup."""
     hit = _ATTESTATION_TOKEN_CACHE.get(id(source_text))
@@ -220,6 +222,9 @@ def _is_single_word_attested_by_mid_sentence_capital(text, spans):
 
     A single-word label attests outside Pass 2 only when at least one occurrence
     starts with a capital directly after a letter, digit, comma or semicolon.
+    Line breaks (``\\n``) do not count as mid-sentence whitespace (only spaces,
+    tabs and ``\\r`` are stripped before checking the preceding character), so
+    capitals at the start of wrapped or verse lines are refused.
     """
     for start, _ in spans:
         if not text[start:start + 1].isupper():
@@ -232,7 +237,8 @@ def _is_single_word_attested_by_mid_sentence_capital(text, spans):
 
 def get_cast_label_attestation(label, source_text):
     """True when ``label`` is attested in ``source_text`` for the cast list (#3446)."""
-    from pass_quality import NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict
+    from pass_quality import (NAME_ATTESTATION_UNATTESTED, _has_cased_letter,
+                              get_name_attestation_verdict)
     cleaned_label = remove_silent_word_characters(unicodedata.normalize("NFC", (label or "").strip()))
     if not cleaned_label or not source_text:
         return False
@@ -241,7 +247,7 @@ def get_cast_label_attestation(label, source_text):
         return False
     if get_name_attestation_verdict(cleaned_label.upper(), cleaned_text, 1) != NAME_ATTESTATION_UNATTESTED:
         return True
-    if not _has_cased_letters(cleaned_label):
+    if not _has_cased_letter(cleaned_label):
         return False
     label_keys = [key for key in (get_speaker_identity_key(tok)
                                   for tok in _ATTESTATION_TOKEN_RE.findall(cleaned_label)) if key]
@@ -259,6 +265,35 @@ def get_cast_label_attestation(label, source_text):
     return _is_single_word_attested_by_mid_sentence_capital(cleaned_text, spans)
 
 
+def _is_mapping_row_attested(row, source_text, prior_set):
+    """True when a mapping-form cast row's key is an attested character, not a group heading."""
+    from speaker_identity import is_group_speaker_label
+    name = row["name"]
+    name_key = get_speaker_identity_key(name)
+    if name_key and name_key in prior_set:
+        return True
+    if not get_cast_label_attestation(name, source_text):
+        return False
+    distinct_alias_keys = {
+        alias_key for alias in row.get("aliases") or ()
+        for alias_key in (get_speaker_identity_key(alias),)
+        if alias_key and alias_key != name_key
+    }
+    if len(distinct_alias_keys) >= 2:
+        if is_group_speaker_label(name):
+            return False
+        cleaned_label = remove_silent_word_characters(unicodedata.normalize("NFC", (name or "").strip()))
+        label_keys = [key for key in (get_speaker_identity_key(tok)
+                                      for tok in _ATTESTATION_TOKEN_RE.findall(cleaned_label)) if key]
+        if len(label_keys) >= 2:
+            cleaned_text, tokens, index = _get_attestation_tokens(source_text)
+            spans = list(_iter_label_occurrences(label_keys, tokens, index))
+            if not any(any(word[:1].isupper() for word in _ATTESTATION_TOKEN_RE.findall(cleaned_text[s:e])[1:])
+                       for s, e in spans):
+                return False
+    return True
+
+
 def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=()):
     """Filter cast rows to names and aliases attested in ``source_text`` (#3446).
 
@@ -266,9 +301,11 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     in an earlier incremental window) are kept without re-requiring their
     occurrence in the current window. Unattested names are refused and
     recorded; a row may promote an alias as its new name (with no aliases) only
-    when exactly one distinct alias key is attested and no other row, earlier
-    window or contest claims that alias.
+    when exactly one distinct alias key is attested, is not a pronoun or
+    protected/group label, and no other row, earlier window or contest claims
+    that alias.
     """
+    from three_pass_generate import is_cast_alias_allowed
     prior_set = set(prior_keys)
     contested_set = set(contested)
     normalized_rows = []
@@ -295,23 +332,23 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
         if not name_ok:
             refused_names.append((name, "not attested in source text"))
             good = [(alias, alias_key) for alias, alias_key in aliases
-                    if get_cast_label_attestation(alias, source_text)]
+                    if is_cast_alias_allowed(alias, "CHARACTER")
+                    and get_cast_label_attestation(alias, source_text)]
             good_keys = {alias_key for _, alias_key in good}
             if len(good_keys) == 1:
-                promoted_key = next(iter(good_keys))
+                promoted_alias, promoted_key = good[0]
                 if (promoted_key not in prior_set
                         and promoted_key not in contested_set
+                        and promoted_key not in _PROMOTION_REFUSED_PRONOUN_KEYS
                         and claims.get(promoted_key) == {idx}):
-                    kept_cast.append({**item, "name": good[0][0], "aliases": []})
+                    kept_cast.append({**item, "name": promoted_alias, "aliases": []})
                     continue
             for alias, _ in aliases:
                 dropped_aliases.append((alias, name, "its character's name is not attested"))
             continue
         kept_aliases = []
         for alias, alias_key in aliases:
-            if alias_key in contested_set:
-                dropped_aliases.append((alias, name, "contested in an earlier window"))
-            elif alias_key in prior_set or get_cast_label_attestation(alias, source_text):
+            if alias_key in prior_set or get_cast_label_attestation(alias, source_text):
                 kept_aliases.append(alias)
             else:
                 dropped_aliases.append((alias, name, "not attested in source text"))
@@ -420,7 +457,8 @@ def _get_provider_errors():
 
 
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
-                      require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None):
+                      require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None,
+                      prior_keys=()):
     """(cast, response, attempts) from one prompt, including retries.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -446,6 +484,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
     window_label = f"Cast window {window}/{windows}"
     if max_attempts < 1:
         raise ValueError("A cast request needs at least one attempt")
+    prior_set = set(prior_keys)
     retry_detail = None
     for attempt in range(1, max_attempts + 1):
         attempt_request = base_request
@@ -508,7 +547,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         else:
             try:
                 parsed = parse_cast_list(content, _mark_mapping_rows=True)
-                if any(row.get(_FROM_MAPPING_KEY) and not get_cast_label_attestation(row["name"], text)
+                if any(row.get(_FROM_MAPPING_KEY) and not _is_mapping_row_attested(row, text, prior_set)
                        for row in parsed):
                     raise ValueError(
                         "ambiguous cast wrapper: a name-to-aliases mapping whose keys are not all names in the text")
@@ -766,10 +805,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                f"{max_tokens} output tokens requested")
         discarded = []
         index = len(windows) + 1
+        prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
+            get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
         try:
             contribution, response, attempts = request_cast_list(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
-                window=index, windows=count, on_discard=discarded.append)
+                window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.
@@ -791,8 +832,6 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if terminal:
                 break
             continue
-        prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
-            get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             contribution, part, prior_keys=prior_keys, contested=contested)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
