@@ -742,16 +742,23 @@ Object.defineProperty(field,'disabled',{get(){return this.hasAttribute('disabled
 const note=body.appendChild(new Element('small',{id:'chunk-delivery-note-0',class:'chunk-delivery-note'}));
 const row=body.appendChild(new Element('tr',{class:'chunk-row','data-clone-ignores-delivery':'true'}));
 row.querySelector=selector=>selector==='.chunk-instruct'?field:selector==='.chunk-delivery-note'?note:null;
-context.API = {get(){ return Promise.resolve({mode: 'supported'}); }};
-context.setTtsSavedMode('external');
-await context.loadTtsExternalCloneDeliveryState();
-assert.equal(context.getTtsExternalCloneDeliveryMode(), 'supported');
-assert.equal(note.innerHTML, '');
-context.API = {get(){ return Promise.reject(new Error('synthetic outage')); }};
-await context.loadTtsExternalCloneDeliveryState();
-assert.equal(context.getTtsExternalCloneDeliveryMode(), 'unchecked');
-assert.equal(field.disabled, false);
-assert.match(note.innerHTML, /The saved server has not been checked yet\. Use Check saved server in Setup/);
+for (const startMode of ['supported', 'unsupported']) {
+    context.API = {get(){ return Promise.resolve({mode: startMode}); }};
+    context.setTtsSavedMode('external');
+    await context.loadTtsExternalCloneDeliveryState();
+    assert.equal(context.getTtsExternalCloneDeliveryMode(), startMode);
+    assert.equal(field.disabled, startMode === 'unsupported');
+    if (startMode === 'unsupported') {
+        assert.match(note.innerHTML, /The saved server does not accept clone delivery instructions\./);
+    } else {
+        assert.equal(note.innerHTML, '');
+    }
+    context.API = {get(){ return Promise.reject(new Error('synthetic outage')); }};
+    await context.loadTtsExternalCloneDeliveryState();
+    assert.equal(context.getTtsExternalCloneDeliveryMode(), 'unchecked');
+    assert.equal(field.disabled, false);
+    assert.match(note.innerHTML, /The saved server has not been checked yet\. Use Check saved server in Setup/);
+}
 """
         self.run_external_capabilities_case(script_body)
 

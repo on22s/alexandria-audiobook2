@@ -21,8 +21,6 @@ import external_tts_client
 import tts
 
 FAKE_SDK = """
-import contextlib
-import io
 import json, os, wave
 from pathlib import Path
 ROOT = Path(__file__).parent

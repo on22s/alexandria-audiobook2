@@ -117,7 +117,115 @@ list.querySelector('button').fire('click'); await tick();
 assert.strictEqual(gets, beforeGets + 1);
 assert.strictEqual(toasts.length, 1);
 assert.strictEqual(toasts[0][1], 'warning');
-assert(toasts[0][0].includes('changed') && toasts[0][0].includes('no longer active'));
+assert(toasts[0][0].includes('changed'));
+assert(toasts[0][0].includes('cleared'));
+assert(toasts[0][0].includes('unavailable'));
+assert(toasts[0][0].includes('no longer active'));
+assert(toasts[0][0].includes('Refresh Editor'));
+assert(!toasts[0][0].includes('refreshed warnings'));
+''')
+
+    def test_refused_pronunciation_dismissal_handles_stale_cleared_and_unavailable_refreshes(self):
+        for case in ('book-changed-409', 'script-republished', 'cleared', 'unavailable'):
+            with self.subTest(case=case):
+                self.run_js(r'''
+const testCase = ''' + repr(case) + r''';
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+const status = document.getElementById('editor-quality-status');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = '3'.repeat(64);
+let refused = false, gets = 0;
+context.API.get = async () => {
+    gets++;
+    if (!refused) { return snapshot; }
+    if (testCase === 'book-changed-409') {
+        throw Object.assign(new Error('Book changed'), {status: 409});
+    }
+    if (testCase === 'script-republished') {
+        return {...snapshot, revision: '9'.repeat(64)};
+    }
+    if (testCase === 'cleared') {
+        return {...snapshot, pronunciation_rule_losses: [], pronunciation_losses_revision: null};
+    }
+    return {...snapshot, pronunciation_rule_losses: [{reason: 'unavailable'}], pronunciation_losses_revision: null};
+};
+context.API.post = async () => { refused = true; return {dismissed:false}; };
+await context.refreshEditorReview();
+const beforeGets = gets;
+context.showConfirm = async () => true;
+list.querySelector('button').fire('click'); await tick();
+assert.strictEqual(gets, beforeGets + 1);
+assert.strictEqual(toasts.length, 1);
+assert.strictEqual(toasts[0][1], 'warning');
+assert(toasts[0][0].includes('changed') && toasts[0][0].includes('cleared') && toasts[0][0].includes('unavailable') && toasts[0][0].includes('no longer active'));
+assert(!toasts[0][0].includes('refreshed warnings'));
+if (testCase === 'book-changed-409' || testCase === 'script-republished') {
+    assert(status.textContent.includes('unavailable or out of date'));
+    assert(list.querySelector('button').disabled);
+} else if (testCase === 'cleared') {
+    assert.strictEqual(list.querySelectorAll('button').length, 0);
+    assert(list.textContent.includes('No saved findings'));
+} else {
+    assert.strictEqual(list.querySelectorAll('button').length, 0);
+    assert.strictEqual(list.children.length, 1);
+    assert(list.children[0].textContent.includes('unavailable'));
+}
+''')
+
+    def test_refused_pronunciation_dismissal_drops_toast_after_in_flight_book_switch(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = '3'.repeat(64);
+let gets = 0, release;
+context.API.get = async () => {
+    gets++;
+    return context.chunkSnapshotBookToken === snapshot.book_token
+        ? snapshot
+        : {...facts(), rows: facts().rows.map(row => ({...row, issues: [], speech: 'no_content_candidate'}))};
+};
+context.API.post = async () => new Promise(resolve => { release = resolve; });
+await context.refreshEditorReview();
+context.showConfirm = async () => true;
+list.querySelector('button').fire('click'); await tick();
+context.chunkSnapshotBookToken = 'e'.repeat(64);
+await context.refreshEditorReview();
+const getsAfterSwitch = gets;
+release({dismissed: false}); await tick();
+assert.strictEqual(toasts.length, 0);
+assert.strictEqual(gets, getsAfterSwitch);
+''')
+
+    def test_review_action_error_toast_checks_in_flight_book_token(self):
+        self.run_js(r'''
+const list = document.getElementById('editor-quality-list');
+const makeSnapshot = () => {
+    const snapshot = facts();
+    for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+    snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+    snapshot.pronunciation_losses_revision = '5'.repeat(64);
+    return snapshot;
+};
+let gets = 0, rejectPost;
+context.API.get = async () => { gets++; return makeSnapshot(); };
+context.API.post = async () => new Promise((_resolve, reject) => { rejectPost = reject; });
+context.showConfirm = async () => true;
+await context.refreshEditorReview();
+const beforeSameBookGets = gets;
+list.querySelector('button').fire('click'); await tick();
+rejectPost(Object.assign(new Error('synthetic failure'), {status: 500})); await tick();
+assert.strictEqual(errors.length, 1);
+assert.strictEqual(gets, beforeSameBookGets + 1);
+errors.length = 0;
+list.querySelector('button').fire('click'); await tick();
+context.chunkSnapshotBookToken = 'e'.repeat(64);
+await context.refreshEditorReview();
+const getsAfterSwitch = gets;
+rejectPost(Object.assign(new Error('synthetic failure'), {status: 500})); await tick();
+assert.strictEqual(errors.length, 0);
+assert.strictEqual(gets, getsAfterSwitch);
 ''')
 
     def test_damaged_pronunciation_report_without_revision_has_no_dismiss_button(self):

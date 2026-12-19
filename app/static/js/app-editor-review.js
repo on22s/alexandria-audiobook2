@@ -499,8 +499,10 @@ function createReviewAction(review, key, label, message, post, failure) {
         try {
             await post();
         } catch (error) {
-            showActionError(failure, error,
-                t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+            if (review.book_token === chunkSnapshotBookToken) {
+                showActionError(failure, error,
+                    t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+            }
         } finally {
             pendingReviewActions.delete(button.value);
             if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
@@ -520,9 +522,9 @@ function renderPronunciationDismissal(list, review) {
             const result = await API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
                 expected_book_token: review.book_token, expected_revision: revision
             });
-            if (result?.dismissed !== true) {
+            if (result?.dismissed !== true && review.book_token === chunkSnapshotBookToken) {
                 showToast(t('editor.review.queue.pronunciation-refused',
-                    'Pronunciation warnings could not be dismissed because the warnings changed or this book is no longer active. Review the refreshed warnings before trying again.'), 'warning');
+                    'Pronunciation warnings were not dismissed because they changed, are already cleared or unavailable, or this book is no longer active. Refresh Editor if needed and check the current warnings.'), 'warning');
             }
         }, t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
 }

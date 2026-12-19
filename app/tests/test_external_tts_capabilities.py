@@ -898,7 +898,7 @@ class Round5MainParityTests(unittest.TestCase):
         pad_len = 1 + (capabilities.MAX_PROTOCOL_RESPONSE_BYTES - written_bytes(base_report))
         exact_metadata = make_metadata(pad_len)
         # Check the uncompacted extended report exceeds the limit so the second check decides.
-        main_exact, internals_exact = capabilities._build_main_capability_report("http://fixture", exact_metadata)
+        main_exact, _ = capabilities._build_main_capability_report("http://fixture", exact_metadata)
         design_row, _ = capabilities._design_analyze_operation(capabilities._design_endpoints(exact_metadata))
         uncompacted_design = {"fingerprint": main_exact["fingerprint"], "operations": {**main_exact["operations"], "design": design_row}}
         self.assertGreater(written_bytes(uncompacted_design), capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
