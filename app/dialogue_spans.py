@@ -2220,7 +2220,7 @@ def _is_capitalized_name(token):
     nfc = unicodedata.normalize("NFC", token)
     if not nfc or not nfc[0].isupper() or not any(ch.islower() for ch in nfc):
         return False
-    if any(a.isupper() and b.isupper() for a, b in zip(nfc, nfc[1:])):
+    if any(a.isupper() and b.isupper() for a, b in zip(nfc, nfc[1:], strict=False)):
         return False
     if len(nfc) >= 2 and nfc[-2].isupper() and nfc[-1] == "s":
         return False
