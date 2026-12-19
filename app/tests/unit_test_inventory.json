@@ -13602,6 +13602,18 @@
     , "tests.test_pause_scoring.PauseScoringTest.test_the_old_rule_fails_that_case"
     , "tests.test_pause_scoring.PauseScoringTest.test_two_internal_gaps_are_both_counted"
   ]
+  , "test_pc98_theme_css": [
+    "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_all_pc98_contrast_pairs_pass_on_parsed_tokens"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_all_pc98_selectors_are_strictly_scoped"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_contrast_validator_rejects_low_contrast_mutations"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_every_font_face_url_is_recorded_in_provenance"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_font_provenance_validator_rejects_untracked_or_remote_fonts"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_literal_colour_validator_rejects_hardcoded_colours"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_palette_validator_rejects_17th_colour_and_non_12bit_hex"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_pc98_stylesheet_has_no_literal_colours_outside_svg_or_masks"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_scope_validator_rejects_unscoped_rules"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_token_blocks_stay_within_16_12bit_colours"
+  ]
   , "test_pcm_mux_worker": [
     "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_diagnostic_reader_failure_stops_real_native_child_without_hanging"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_native_packets_full_pcm_and_gapless_metadata_match_for_raw_and_mastered"

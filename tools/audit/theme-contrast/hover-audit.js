@@ -5,7 +5,7 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
-const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'];
+const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
 

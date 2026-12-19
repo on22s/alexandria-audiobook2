@@ -6006,6 +6006,8 @@
   "shell.theme.cyberpunk": "赛博朋克",
   "shell.theme.bread": "面包",
   "shell.theme.leek": "韭葱",
+  "shell.theme.pc98": "PC-98 浅色",
+  "shell.theme.pc98-dark": "PC-98 深色",
   "shell.theme.current-label": "主题：{theme}",
   "shell.theme.action": "当前主题：{current}。切换到{next}。",
   "workspace.evidence.chunk-files": "{total} 个音频片段中有 {present} 个文件存在；{failed} 个失败，{missing} 个已完成条目缺少音频。",

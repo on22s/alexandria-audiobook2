@@ -81,6 +81,7 @@ class TexturedProgressCssTests(unittest.TestCase):
         accents = {
             'light': '#0d6efd', 'night': '#6ea8fe', 'super-night': '#8ab4f8',
             'cyberpunk': '#00f0ff', 'bread': '#aa294d', 'leek': '#39c5bb',
+            'pc98': '#0000cc', 'pc98-dark': '#66eeff',
         }
         for theme, accent in accents.items():
             with self.subTest(theme=theme):
