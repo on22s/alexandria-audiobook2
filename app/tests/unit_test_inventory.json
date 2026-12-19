@@ -10841,7 +10841,9 @@
     , "tests.test_judge_reason_log.JudgeReasonLogTests.test_native_concurrent_processes_preserve_complete_batch_rows"
   ]
   , "test_label_graphify_opencode": [
-    "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_failed_batch_leaves_existing_labels_and_sig_untouched"
+    "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_bidirectional_calls_both_survive_degree_count_and_labeling"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_directed_build_guidance_replaces_extract_in_script_and_ignore_file"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_failed_batch_leaves_existing_labels_and_sig_untouched"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_find_duplicate_labels_flags_collisions"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_parse_label_response_extracts_wrapped_json_and_rejects_bad_answers"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_fails_loudly_when_graphify_replaces_labels"
@@ -15097,6 +15099,9 @@
     , "tests.test_queue_chain_lib.LibraryTest.test_it_can_wait_for_a_chain_that_has_not_started"
     , "tests.test_queue_chain_lib.LibraryTest.test_it_excludes_itself_from_its_own_process_match"
     , "tests.test_queue_chain_lib.LibraryTest.test_the_interpreter_resolver_lives_here_only"
+    , "tests.test_queue_chain_lib.OvernightCpuArmCheckTests.test_script_parses_and_excludes_self_pids"
+    , "tests.test_queue_chain_lib.OvernightCpuArmCheckTests.test_self_match_pids_do_not_block_arm_scoring"
+    , "tests.test_queue_chain_lib.OvernightCpuArmCheckTests.test_unrelated_running_pid_keeps_arm_pending"
     , "tests.test_queue_chain_lib.PredecessorWaitTests.test_actual_caller_loops_refuse_inspection_errors_before_following_stage"
     , "tests.test_queue_chain_lib.PredecessorWaitTests.test_running_predecessor_finishes_and_seven_second_grace_keeps_exact_delays"
   ]
@@ -16766,7 +16771,11 @@
     , "tests.test_residency_task_admission.ResidencyTaskAdmissionTests.test_sync_failure_preserves_resident_and_releases_claim"
   ]
   , "test_resolve_generated": [
-    "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_prose_is_refused"
+    "tests.test_resolve_generated.ResolveGeneratedTest.test_generated_file_with_remaining_conflict_marker_is_refused"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_from_head_merge_still_resolves_cleanly"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_non_head_labels_is_refused"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_prose_is_refused"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_stray_marker_is_refused"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_refuses_a_conflict_in_real_code"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_refuses_when_a_real_file_conflicts_alongside_generated_ones"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_reports_when_nothing_is_conflicted"
@@ -19676,6 +19685,7 @@
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_full_scale_resampled_source_clips_overshoot_and_is_not_refused"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_integer_wav_and_flac_preserve_exact_samples_and_geometry"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_mp3_matches_independent_single_read_without_block_boundary_corruption"
+    , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_non_wav_sources_do_not_force_wav_container_hint"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_nonfinite_or_overrange_float_sources_are_refused"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_nonfinite_resampler_output_is_refused"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_ogg_and_mp3_preserve_stereo_rate_and_full_length"
@@ -19683,7 +19693,10 @@
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_resampled_48k_source_records_its_resampler_and_target_clock"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_resampler_choice_follows_the_ffmpeg_build"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_source_change_after_decode_refuses_success_and_retains_recovery_bytes"
+    , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_swr3_fallback_pads_short_cues_and_preserves_projected_length"
+    , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_swr3_fallback_preserves_normal_length_cue"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_truncated_wav_is_refused_before_starting_a_decoder"
+    , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_wav_passes_explicit_container_hint_to_ffprobe_and_ffmpeg"
   ]
   , "test_sound_design_delivery": [
     "tests.test_sound_design_delivery.SoundDeliveryStageTests.test_copy_is_exact_and_allowance_charges_retained_candidate_and_raw"
@@ -22827,7 +22840,10 @@
   , "test_two_stage_hosted_client": [
     "tests.test_two_stage_hosted_client.HostedClientTests.test_a_hosted_endpoint_skips_the_guard_and_uses_the_key"
     , "tests.test_two_stage_hosted_client.HostedClientTests.test_a_local_endpoint_still_takes_the_gpu_guard"
+    , "tests.test_two_stage_hosted_client.HostedClientTests.test_ordinary_500_is_retried"
+    , "tests.test_two_stage_hosted_client.HostedClientTests.test_reasoning_help_lists_off"
     , "tests.test_two_stage_hosted_client.HostedClientTests.test_the_provider_body_is_merged_into_each_request"
+    , "tests.test_two_stage_hosted_client.HostedClientTests.test_thinking_conflict_500_sends_one_request"
   ]
   , "test_two_stage_narrators_order": [
     "tests.test_two_stage_narrators_order.NarratorOrderingTests.test_narrators_is_assigned_before_every_read"

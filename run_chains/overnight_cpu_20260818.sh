@@ -31,6 +31,20 @@ note() { echo "[$(date -u +%FT%TZ)] $*"; }
 #
 # Each arm is scored the moment its artifact appears rather than at the end,
 # so a crash at 3am still leaves the arms that finished.
+arm_running() {
+    local arm="$1" pidfile pid found=1
+    pidfile=$(mktemp) || return 0
+    pgrep -f "[e]-spelling $arm " > "$pidfile" 2>/dev/null || true
+    while IFS= read -r pid; do
+        [ -n "$pid" ] || continue
+        [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ] || [ "$pid" = "${BASHPID:-}" ] && continue
+        found=0
+        break
+    done < "$pidfile"
+    rm -f "$pidfile"
+    return "$found"
+}
+
 score_arms() {
     local deadline=$((SECONDS + 14400))
     local pending="e ay ei"
@@ -38,7 +52,7 @@ score_arms() {
         local still=""
         for arm in $pending; do
             local art="$runtime/experiments/respelling_e_row__${arm}.json"
-            if [ -f "$art" ] && ! pgrep -f "e-spelling $arm " >/dev/null 2>&1; then
+            if [ -f "$art" ] && ! arm_running "$arm"; then
                 note "scoring arm $arm"
                 "$python" "$REPO/app/experiments/pair_e_row.py" "$art" \
                     >> "$OUT/e_row_paired.txt" 2>&1 \

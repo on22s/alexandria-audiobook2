@@ -139,6 +139,62 @@ class LabelGraphifyOpenCodeTests(unittest.TestCase):
         dups = mod.find_duplicate_labels({"0": "Audio Export", "1": "GPU Locks", "2": "Audio Export"})
         self.assertEqual(dups, {"Audio Export": ["0", "2"]})
 
+    def test_directed_build_guidance_replaces_extract_in_script_and_ignore_file(self):
+        script_text = _SCRIPT_PATH.read_text(encoding="utf-8")
+        ignore_text = (_SCRIPT_PATH.parents[1] / ".graphifyignore").read_text(encoding="utf-8")
+        for text in (script_text, ignore_text):
+            self.assertNotIn("graphify extract . --code-only", text)
+            self.assertIn("graphify update .", text)
+            self.assertIn("g['directed']=True", text)
+            self.assertIn("rm graphify-out/.graphify_build_state.json", text)
+            self.assertIn("graphify update . --force", text)
+            self.assertIn("first list of callers", text)
+            self.assertIn("grep", text.lower())
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(FileNotFoundError, r"graphify update \. --force") as ctx:
+                mod.run_labeling(Path(tmp))
+            self.assertNotIn("graphify extract", str(ctx.exception))
+
+    def test_bidirectional_calls_both_survive_degree_count_and_labeling(self):
+        graph = {
+            "directed": True,
+            "nodes": [
+                {"id": "a", "label": "alpha()", "source_file": "a.py"},
+                {"id": "b", "label": "beta()", "source_file": "b.py"},
+            ],
+            "links": [
+                {"source": "a", "target": "b", "relation": "calls"},
+                {"source": "b", "target": "a", "relation": "calls"},
+            ],
+        }
+        degrees = mod.compute_node_degrees(graph)
+        self.assertEqual(2, degrees["a"])
+        self.assertEqual(2, degrees["b"])
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            out_dir = repo / "graphify-out"
+            out_dir.mkdir()
+            graph_path = out_dir / "graph.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            (out_dir / ".graphify_analysis.json").write_text(
+                json.dumps({"communities": {"0": ["a", "b"]}}), encoding="utf-8"
+            )
+            seen = {}
+
+            def fake_cluster_only(repo_root: Path) -> None:
+                seen["graph"] = json.loads((repo_root / "graphify-out" / "graph.json").read_text(encoding="utf-8"))
+
+            mod.run_labeling(
+                repo,
+                batch_runner=lambda _prompt: '{"0": "Mutual Call Pair"}',
+                cluster_only_runner=fake_cluster_only,
+            )
+            self.assertTrue(seen["graph"]["directed"])
+            self.assertEqual(
+                {("a", "b"), ("b", "a")},
+                {(e["source"], e["target"]) for e in seen["graph"]["links"]},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

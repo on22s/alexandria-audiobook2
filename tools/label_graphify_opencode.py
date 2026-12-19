@@ -13,8 +13,14 @@ Graphify itself regenerates GRAPH_REPORT.md and graph.json afterwards
 signature rules stay the single source of truth.
 
 Usage:
-    graphify extract . --code-only
+    graphify update .
+    python3 -c "import json,os;p='graphify-out/graph.json';g=json.load(open(p));g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)"
+    rm graphify-out/.graphify_build_state.json
+    graphify update . --force
     python3 tools/label_graphify_opencode.py
+
+Note: Graph output is a first list of callers. Confirm with grep before
+relying on completeness, especially in tests that import inside functions.
 """
 
 from __future__ import annotations
@@ -36,6 +42,15 @@ DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free"
 DEFAULT_BATCH_SIZE = 90
 DEFAULT_TIMEOUT_SECONDS = 180
 _PLACEHOLDER_RE = re.compile(r"^community\s+\d+$", re.IGNORECASE)
+
+
+_DIRECTED_BUILD_GUIDE = (
+    "graphify update . && "
+    "python3 -c \"import json,os;p='graphify-out/graph.json';g=json.load(open(p));"
+    "g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)\" && "
+    "rm graphify-out/.graphify_build_state.json && "
+    "graphify update . --force"
+)
 
 
 def is_placeholder_label(label: str | None) -> bool:
@@ -262,7 +277,8 @@ def run_labeling(
     labels_path = out_dir / ".graphify_labels.json"
     if not graph_path.is_file() or not analysis_path.is_file():
         raise FileNotFoundError(
-            f"Missing graphify outputs under {out_dir}; run `graphify extract . --code-only` first."
+            f"Missing graphify outputs under {out_dir}; build a directed graph first with: "
+            f"`{_DIRECTED_BUILD_GUIDE}`"
         )
 
     graph_data = json.loads(graph_path.read_text(encoding="utf-8"))

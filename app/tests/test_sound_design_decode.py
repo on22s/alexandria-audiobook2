@@ -92,8 +92,12 @@ class SoundDesignDecodeTests(unittest.TestCase):
         return fake, calls
 
     def test_each_resampler_runs_its_pinned_filter(self):
-        filters = {'soxr': 'aresample=24000:resampler=soxr:precision=28',
-                   'swr3': 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14'}
+        filters = {
+            'soxr': 'aresample=24000:resampler=soxr:precision=28',
+            'swr3': ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
+                     'aresample=24000:resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14,'
+                     'atrim=end_sample=24000'),
+        }
         for resampler, expected in filters.items():
             with self.subTest(resampler=resampler), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
@@ -141,16 +145,6 @@ class SoundDesignDecodeTests(unittest.TestCase):
                         patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
                     root = Path(directory).resolve()
                     sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), rate, subtype='PCM_32')
-                    if rate == 192000 and resampler == 'swr3':
-                        # swr's final flush depends on the filter and FFmpeg build.
-                        # Measure the uncapped output independently. With 0.96 on
-                        # FFmpeg 9, 192003 yields 24001 and 192004 yields 24000.
-                        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(root/'source.wav'),
-                            '-af', 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.96:kaiser_beta=14',
-                            '-threads', '1', '-f', 'f64le', 'pipe:1'], check=True,
-                            capture_output=True, timeout=10).stdout
-                        self.assertIn(len(raw), (24000 * 8, 24001 * 8))
-                        stored = 24000 if len(raw) == 24000 * 8 else None
                     if stored is None:
                         with self.assertRaisesRegex(ValueError, 'allowance'):
                             self.decode(root, 'source.wav', pcm_limit=pcm_limit)
@@ -339,3 +333,90 @@ class SoundDesignDecodeTests(unittest.TestCase):
             self.assertEqual(original, (root/'source.wav').read_bytes())
             self.assertTrue((root/'asset.pcm').exists())
             self.assertEqual(0, (root/'asset.pcm').stat().st_size)
+
+    def test_wav_passes_explicit_container_hint_to_ffprobe_and_ffmpeg(self):
+        t = np.arange(48000) / 48000
+        signal = sum(0.2 * np.sin(2 * np.pi * f * t) for f in (4000, 11000, 15000, 22000))
+        for name in ('loud.wav', 'loud.source'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                sf.write(root/name, signal, 48000, format='WAV', subtype='PCM_32')
+                run, commands = decoder._run_owned_check, []
+                def record(command, *args, _commands=commands, _run=run, **kwargs):
+                    _commands.append(command)
+                    return _run(command, *args, **kwargs)
+                with patch.object(decoder, '_run_owned_check', side_effect=record):
+                    result = self.decode(root, name)
+                self.assertEqual((24000, 24000, 'wav'),
+                                 (result['frames'], result['frame_rate'], result['format']))
+                probe_cmds = [c for c in commands if c[0] == 'ffprobe']
+                ffmpeg_cmds = [c for c in commands if c[0] == 'ffmpeg' and '-i' in c]
+                self.assertEqual(1, len(probe_cmds))
+                self.assertEqual(['-f', 'wav'], probe_cmds[0][probe_cmds[0].index('-v') + 2:probe_cmds[0].index('-select_streams')])
+                self.assertEqual(2, len(ffmpeg_cmds))
+                for cmd in ffmpeg_cmds:
+                    idx = cmd.index('-i')
+                    self.assertEqual(['-f', 'wav'], cmd[idx - 2:idx])
+
+    def test_non_wav_sources_do_not_force_wav_container_hint(self):
+        for name, fmt, subtype in (
+            ('clip.flac', 'FLAC', 'PCM_24'),
+            ('clip.mp3', 'MP3', 'MPEG_LAYER_III'),
+            ('clip.ogg', 'OGG', 'VORBIS'),
+        ):
+            with self.subTest(format=fmt), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                signal = 0.1 * np.sin(np.arange(24000) * 2 * np.pi * 440 / 24000)
+                sf.write(root/name, signal, 24000, format=fmt, subtype=subtype)
+                run, commands = decoder._run_owned_check, []
+                def record(command, *args, _commands=commands, _run=run, **kwargs):
+                    _commands.append(command)
+                    return _run(command, *args, **kwargs)
+                with patch.object(decoder, '_run_owned_check', side_effect=record):
+                    result = self.decode(root, name)
+                self.assertEqual(fmt.lower(), result['format'])
+                probe_cmds = [c for c in commands if c[0] == 'ffprobe']
+                ffmpeg_cmds = [c for c in commands if c[0] == 'ffmpeg' and '-i' in c]
+                self.assertEqual(1, len(probe_cmds))
+                self.assertNotIn('-f', probe_cmds[0])
+                self.assertEqual(1, len(ffmpeg_cmds))
+                self.assertNotIn('-f', ffmpeg_cmds[0][:ffmpeg_cmds[0].index('-i')])
+
+    def test_swr3_fallback_pads_short_cues_and_preserves_projected_length(self):
+        cases = [
+            (44100, 3, 2),
+            (44100, 50, 27),
+            (44100, 200, 109),
+            (44100, 400, 218),
+            (48000, 2, 1),
+            (48000, 3, 2),
+            (48000, 7, 4),
+        ]
+        for rate, count, expected_frames in cases:
+            with self.subTest(rate=rate, frames=count), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                values = (np.arange(count, dtype=np.int64) * 1000).astype('<i4')
+                sf.write(root/'short.wav', values, rate, subtype='PCM_32')
+                with patch.object(decoder, 'get_sound_design_resampler', return_value='swr3'):
+                    result = self.decode(root, 'short.wav')
+                self.assertEqual((expected_frames, 24000), (result['frames'], result['frame_rate']))
+                self.assertEqual(f'{decoder.CONVERSION}:swr3', result['conversion'])
+                self.assertEqual(expected_frames * 4, (root/'asset.pcm').stat().st_size)
+                if decoder.get_sound_design_resampler() == 'soxr':
+                    swr_pcm = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4') / 2147483648
+                    soxr_result = self.decode(root, 'short.wav', 'soxr.pcm')
+                    soxr_pcm = np.frombuffer((root/'soxr.pcm').read_bytes(), dtype='<i4') / 2147483648
+                    self.assertEqual(soxr_result['frames'], result['frames'])
+                    np.testing.assert_allclose(swr_pcm, soxr_pcm, rtol=0, atol=1e-5)
+
+    def test_swr3_fallback_preserves_normal_length_cue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            signal = 0.2 * np.sin(np.arange(44100) * 2 * np.pi * 440 / 44100)
+            sf.write(root/'normal.wav', signal, 44100, subtype='PCM_32')
+            with patch.object(decoder, 'get_sound_design_resampler', return_value='swr3'):
+                result = self.decode(root, 'normal.wav')
+            self.assertEqual((24000, 24000), (result['frames'], result['frame_rate']))
+            actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4') / 2147483648
+            expected = 0.2 * np.sin(np.arange(24000) * 2 * np.pi * 440 / 24000)
+            np.testing.assert_allclose(actual[100:-100], expected[100:-100], rtol=0, atol=1e-3)
