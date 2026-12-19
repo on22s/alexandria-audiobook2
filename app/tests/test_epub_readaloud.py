@@ -1199,8 +1199,13 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
         legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
-        doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
-               + nav.replace(b'<ol>', b'<p>' + legacy + b'</p>' + element + b'<ol>'))
+        if element.startswith((b'<h1', b'<h2', b'<h3', b'<h4', b'<h5', b'<h6')):
+            doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                   + nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>')
+                        .replace(b'<ol>', element + b'<ol>'))
+        else:
+            doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                   + nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>' + element))
         return _put_member(source, 'OEBPS/nav.xhtml', doc.replace(b'Chapter One', title))
 
     def test_navigation_checks_later_mixed_runs_even_when_legacy_bytes_win_overall(self):
@@ -1330,7 +1335,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     f'<h2>{phrase}</h2><p title="{phrase}" data-note="{phrase}"/>').encode(name)
             info = (f'<docAuthor><text>{legacy * 3}</text></docAuthor>'
                     f'<navInfo><text>{phrase}</text></navInfo>').encode(name)
-            for member, page in (('OEBPS/nav.xhtml', nav.replace(b'<ol>', body + b'<ol>')),
+            for member, page in (('OEBPS/nav.xhtml', nav.replace(b'<body>', b'<body>' + body)),
                                  ('OEBPS/toc.ncx', _NCX.replace(b'<navMap>', info + b'<navMap>'))):
                 with self.subTest(phrase=phrase, member=member):
                     doc = declaration + page
@@ -1717,7 +1722,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
         legacy = b'Un \xe9t\xe9 \xe0 la plage o\xf9 on d\xeene ' * 3
-        nav = nav.replace(b'<ol>', b'<p>' + legacy + b'</p><ol>')
+        nav = nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>')
         label = 'Café Noël'.encode()
         link = b'<a href="ch2.xhtml">Intro</a>'
         for name, tag, body in (
@@ -1849,9 +1854,10 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 (legacy, bad, b'Chapter Two', [None]),
                 (legacy, b'<span>Start</span>' + link, bad, [3])):
             with self.subTest(prefix=prefix, heading=heading):
-                section = prefix + b'<h3>' + heading + b'</h3><ol>'
                 doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
-                       + nav.replace(b'<ol>', section, 1).replace(b'Chapter Two', later))
+                       + nav.replace(b'<body>', b'<body>' + prefix, 1)
+                            .replace(b'<ol>', b'<h3>' + heading + b'</h3><ol>', 1)
+                            .replace(b'Chapter Two', later))
                 raw = _put_member(source, member, doc)
                 text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))

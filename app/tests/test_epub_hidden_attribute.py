@@ -4947,8 +4947,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'prefixed span inside a body title': (self._narrated_doc(
                 body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
                 html_read_aloud),
-            'title in a body inside the head': (head_body.format(
-                x=xhtml, inner='<title>表紙</title>', after=''), html_read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
                 head='<x:title xmlns:x="urn:x">表紙</x:title>'),
                 {'text/html extraction', 'text/html load_epub'}),
@@ -5059,6 +5057,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      ' b.</p>'),
             'prefixed span inside a head TITLE': self._narrated_doc(
                 head=f'<TITLE><h:span xmlns:h="{xhtml}">表紙</h:span></TITLE>'),
+            # #3582: read-aloud now skips <title> inside a head-nested body in
+            # text/html to match extract_epub_text and load_epub; refusal stays
+            # conservative to keep get_epub_markup_refusal unchanged.
+            'title in a body inside the head': (
+                head_body.format(x=xhtml, inner='<title>表紙</title>', after='')),
             'title in a body inside the head, before the real body': (
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),

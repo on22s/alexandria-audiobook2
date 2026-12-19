@@ -16,7 +16,7 @@ from epub_readaloud import (_read_archive_member_bounded, get_epub_language_from
                             get_spine_documents, get_xhtml_segments, validate_epub_readaloud)
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _export, _make_epub_to, _report_rows
-from tests.test_epub_hidden_attribute import make_epub
+from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
@@ -132,8 +132,9 @@ class EpubStructureTests(unittest.TestCase):
                         targets.append((first, second))
                     self.assertEqual(targets[0], targets[1])
 
-    def test_html_two_bodies_in_head_refuse_partial_coverage(self):
-        # Only the first nested body gets a target. The second must not lose its audio silently.
+    def test_html_two_bodies_in_head_exports_both_in_html_and_refuses_in_xhtml(self):
+        # #3581: text/html narrates every visible body inside head in document order,
+        # while application/xhtml+xml still maps only the first head-nested body.
         for head in ('head', 'HEAD', 'Head'):
             doc = (f'<html xmlns="{X}"><{head}><title>T</title><body><p>Para one.</p></body>'
                    f'<body><p>Para two.</p></body></{head}></html>')
@@ -142,8 +143,18 @@ class EpubStructureTests(unittest.TestCase):
             self.assertEqual(['Zq', 'Para one.', 'Para two.'], chunks)
             for aligned in (False, True):
                 with self.subTest(head=head, aligned=aligned):
-                    with self.assertRaisesRegex(ValueError, r'Script entries outside spine coverage .*mapped of 2'):
-                        _build(raw, chunks[1:], qwen=aligned)
+                    built, _ = _build(raw, chunks[1:], qwen=aligned)
+                    rows, _ = _clips(built)
+                    self.assertEqual([('p', 'Para one.'), ('p', 'Para two.')],
+                                     [(tag.lower(), text) for tag, text, _, _ in rows])
+        xhtml_doc = (f'<html xmlns="{X}"><head><title>T</title><body><p>Para one.</p></body>'
+                     '<body><p>Para two.</p></body></head></html>')
+        xhtml_raw = make_epub('', media_type='application/xhtml+xml', raw_document=xhtml_doc,
+                              toc_links=[('ch1.xhtml', 'Zq')])
+        for aligned in (False, True):
+            with self.subTest(media='xhtml', aligned=aligned):
+                with self.assertRaisesRegex(ValueError, r'Script entries outside spine coverage .*mapped of 2'):
+                    _build(xhtml_raw, ['Para one.', 'Para two.'], qwen=aligned)
 
     def test_html_block_inside_body_head_refuses_missing_text(self):
         # Import keeps this paragraph. Treating it as metadata leaves its audio without a target.
@@ -358,12 +369,11 @@ class EpubStructureTests(unittest.TestCase):
                                 self.assertIn(f'<html xmlns="{X}"'.encode(), output_nav)
                                 toc = ET.fromstring(output_nav).find(f'.//{{{X}}}nav')
                                 self.assertEqual(1, len(toc.findall(f'{{{X}}}ol')))
-                                self.assertEqual(1, len(list(toc.iter(f'{{{X}}}ol'))))
+                                self.assertEqual(2 if name == 'text' else 1, len(list(toc.iter(f'{{{X}}}ol'))))
                                 self.assertIsNone(toc.find(f'.//{{{X}}}ul'))
+                                self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
                                 if name == 'text':
-                                    self.assertEqual('Contents', toc.findtext(f'{{{X}}}div'))
-                                else:
-                                    self.assertEqual([f'{{{X}}}ol'], [child.tag for child in toc])
+                                    self.assertEqual('Contents', toc.findtext(f'{{{X}}}ol/{{{X}}}li/{{{X}}}span'))
                                 expected_links = ['Part', 'Chapter One'] if name == 'unordered' else ['Chapter One']
                                 self.assertEqual(expected_links, [a.text for a in toc.iter(f'{{{X}}}a')])
                                 if book is unlabeled:
@@ -1767,7 +1777,7 @@ class EpubStructureTests(unittest.TestCase):
                          [(a.title, a.href) for a in alignment.read_epub_book(io.BytesIO(book)).toc])
         for qwen in (False, True):
             root = self._export_nav(book, text, qwen)
-            self.assertEqual([['', 'one.xhtml'], ['two.xhtml'], ['two.xhtml']],
+            self.assertEqual([['one.xhtml', 'one.xhtml'], ['two.xhtml'], ['two.xhtml']],
                              [[a.get('href') for a in n.iter(f'{{{X}}}a')] for n in root.findall('.//{*}nav')])
 
     def test_extra_toc_cannot_publish_a_missing_target(self):
@@ -2343,17 +2353,16 @@ class EpubStructureTests(unittest.TestCase):
             ob_el = ob_root.find(f'.//{{{X}}}{outside_body}')
             self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
             self.assertEqual(f'{{{X}}}title', ob_el[0][0].tag)
-        # Lowercase <body> inside <head> also keeps skip_titles=False during mixed-flow wrapping.
+        # #3582: lowercase <body> inside <head> also skips <title> during mixed-flow wrapping.
         in_head_lc_doc = (
             f'<html xmlns="{X}"><head><title>T</title>'
             '<body><title>Keep</title>Loose.<p>Real.</p></body></head></html>')
         in_head_lc_raw = make_epub('', media_type='text/html', raw_document=in_head_lc_doc, toc_links=[('ch1.xhtml', 'Ch1')])
         ihl_path = get_spine_documents(in_head_lc_raw)[4][0]['path']
         ihl_root, ihl_segs, _ = get_xhtml_segments(in_head_lc_raw, ihl_path)
-        self.assertEqual(['KeepLoose.', 'Real.'], [s['text'] for s in ihl_segs])
+        self.assertEqual(['Loose.', 'Real.'], [s['text'] for s in ihl_segs])
         ihl_body = ihl_root.find(f'.//{{{X}}}body')
-        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ihl_body])
-        self.assertEqual(f'{{{X}}}title', ihl_body[0][0].tag)
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ihl_body])
         # Textless SVG containing <title> inside folded BODY emits <title> as an atom,
         # and an empty <g><title/></g> between SVG <text> runs does not insert a label space.
         svg_title_inline = (
@@ -2502,9 +2511,8 @@ class EpubStructureTests(unittest.TestCase):
         dht_raw = make_epub('', media_type='text/html', raw_document=direct_html_title, toc_links=[('ch1.xhtml', 'Zq')])
         dht_path = get_spine_documents(dht_raw)[4][0]['path']
         dht_root, dht_segs, _ = get_xhtml_segments(dht_raw, dht_path)
-        self.assertEqual(['KeepLoose.', 'Body.'], [s['text'] for s in dht_segs])
-        self.assertEqual([f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in dht_root])
-        self.assertEqual(f'{{{X}}}title', dht_root[0][0].tag)
+        self.assertEqual(['Loose.', 'Body.'], [s['text'] for s in dht_segs])
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in dht_root])
 
     def test_svg_beside_text_is_written_once_in_aligned_export(self):
         # #3301: an SVG sitting next to prose must not be duplicated across sentence spans,
@@ -2849,3 +2857,331 @@ class EpubStructureTests(unittest.TestCase):
                         if li.find('{*}span') is not None:
                             self.assertEqual(2, len(li))
                             self.assertEqual(f'{{{X}}}ol', li[1].tag)
+
+    def test_html_head_body_with_outside_content_exports_in_both_modes(self):
+        # #3581: text/html chapters with body/BODY inside head alongside outside
+        # body or loose text narrate both parts in document order and export cleanly.
+        cases = (
+            (f'<html xmlns="{X}"><head><title>T</title><BODY><p>InHead.</p></BODY></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['InHead.', 'Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><BODY><p>InHead.</p></BODY></head>Loose.</html>',
+             ['InHead.', 'Loose.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['InHead.', 'Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>Loose.</html>',
+             ['InHead.', 'Loose.']),
+            (f'<html xmlns="{X}"><HEAD><TITLE>T</TITLE><Body><p>InHead.</p></Body></HEAD>'
+             '<BODY><p>Outside.</p></BODY></html>',
+             ['InHead.', 'Outside.']),
+            (f'<html xmlns="{X}">Lead.<head><title>T</title><BODY><p>InHead.</p></BODY></head>Trail.</html>',
+             ['Lead.', 'InHead.', 'Trail.']),
+            (f'<html xmlns="{X}"><head><title>T</title><BODY><p>One.</p></BODY>'
+             '<Body><p>Two.</p></Body></head><body><p>Three.</p></body></html>',
+             ['One.', 'Two.', 'Three.']),
+            (f'<html xmlns="{X}"><head><title>T</title><BODY><p>Outer.</p>'
+             '<body><p>Inner.</p></body></BODY></head><body><p>After.</p></body></html>',
+             ['Outer.', 'Inner.', 'After.']),
+            (f'<html xmlns="{X}"><head><title>T</title><div><BODY><p>Wrapped.</p></BODY></div></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Wrapped.', 'Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><BODY aria-hidden="true"><p>Hidden.</p></BODY></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Outside.']),
+            (f'<html xmlns="{X}"><head aria-hidden="true"><title>T</title><BODY><p>Hidden.</p></BODY></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><div aria-hidden="true"><BODY><p>Hidden.</p></BODY></div></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><BODY><title>Only</title></BODY></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Outside.']),
+            (f'<html xmlns="{X}"><head><title>T</title><script><BODY><p>No.</p></BODY></script>'
+             '<title><BODY><p>No2.</p></BODY></title><BODY><p>Yes.</p></BODY></head>'
+             '<body><p>Outside.</p></body></html>',
+             ['Yes.', 'Outside.']),
+        )
+        for doc, expected in cases:
+            with self.subTest(doc=doc):
+                raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+                chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                self.assertEqual(['Zq', *expected], chunks)
+                self.assertEqual(' '.join(expected), ' '.join(_load_bytes(raw).split()))
+                path = get_spine_documents(raw)[4][0]['path']
+                for legacy in (False, True):
+                    _, segs, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=legacy)
+                    self.assertEqual(expected, [s['text'] for s in segs])
+                for aligned in (False, True):
+                    built, _ = _build(raw, expected, qwen=aligned)
+                    rows, _ = _clips(built)
+                    self.assertEqual(expected, [row[1] for row in rows])
+        # XHTML control: head is omitted when outside body exists.
+        xhtml_doc = (f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>'
+                     '<body><p>Outside.</p></body></html>')
+        xhtml_raw = make_epub('', media_type='application/xhtml+xml', raw_document=xhtml_doc,
+                              toc_links=[('ch1.xhtml', 'Zq')])
+        self.assertEqual(['Zq', 'Outside.'], extract_epub_text('test.epub', archive_bytes=xhtml_raw).split('\n\n'))
+        xhtml_path = get_spine_documents(xhtml_raw)[4][0]['path']
+        self.assertEqual(['Outside.'], [s['text'] for s in get_xhtml_segments(xhtml_raw, xhtml_path)[1]])
+
+    def test_html_title_outside_folded_body_is_skipped_in_both_modes(self):
+        # #3582: text/html skips <title> inside any head-nested body (any case)
+        # and directly under <html> alongside loose text and <body>.
+        cases = (
+            (f'<html xmlns="{X}"><head><title>T</title><body><title>Keep</title><p>Lower.</p></body></head></html>',
+             ['Lower.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><TITLE>Keep</TITLE><p>Lower.</p></body></head></html>',
+             ['Lower.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><title>Keep</title>Loose.<p>Lower.</p></body></head></html>',
+             ['Loose.', 'Lower.']),
+            (f'<html xmlns="{X}"><head><title>T</title><Body><title>Keep</title><p>Mixed.</p></Body></head></html>',
+             ['Mixed.']),
+            (f'<html xmlns="{X}"><title>Keep</title>Loose.<body><p>Body.</p></body></html>',
+             ['Loose.', 'Body.']),
+            (f'<html xmlns="{X}"><TITLE>Keep</TITLE>Loose.<BODY><p>Body.</p></BODY></html>',
+             ['Loose.', 'Body.']),
+            (f'<html xmlns="{X}"><title hidden="">Keep</title>Loose.<body><p>Body.</p></body></html>',
+             ['Loose.', 'Body.']),
+            (f'<html xmlns="{X}"><title>Keep</title><body><p>Body.</p></body></html>',
+             ['Body.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><p><ruby><title>No</title>山<rt>やま</rt></ruby> path.</p></body></head></html>',
+             ['やま path.']),
+            (f'<html xmlns="{X}"><head><title>T</title><body><p><ruby><title>No</title>山</ruby> path.</p></body></head></html>',
+             ['山 path.']),
+            (f'<html xmlns="{X}"><title><p>No.</p></title><body><p>Body.</p></body></html>',
+             ['Body.']),
+        )
+        for doc, expected in cases:
+            with self.subTest(doc=doc):
+                raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+                chunks = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                self.assertEqual(['Zq', *expected], chunks)
+                self.assertEqual(' '.join(expected), ' '.join(_load_bytes(raw).split()))
+                path = get_spine_documents(raw)[4][0]['path']
+                for legacy in (False, True):
+                    _, segs, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=legacy)
+                    if legacy:
+                        self.assertEqual(' '.join(expected), ' '.join(s['text'] for s in segs))
+                    else:
+                        self.assertEqual(expected, [s['text'] for s in segs])
+                    self.assertNotIn('No', ' '.join(s['text'] for s in segs))
+                    self.assertNotIn('Keep', ' '.join(s['text'] for s in segs))
+                for aligned in (False, True):
+                    built, _ = _build(raw, expected, qwen=aligned)
+                    rows, _ = _clips(built)
+                    self.assertTrue(rows)
+        # Bodyless html with direct <title> and loose text skips <title> in both modes.
+        bodyless = f'<html xmlns="{X}"><title>Keep</title>First sentence. Second sentence.</html>'
+        raw_b = make_epub('', media_type='text/html', raw_document=bodyless, toc_links=[('ch1.xhtml', 'Zq')])
+        path_b = get_spine_documents(raw_b)[4][0]['path']
+        self.assertEqual(['First sentence. Second sentence.'], [s['text'] for s in get_xhtml_segments(raw_b, path_b)[1]])
+        self.assertEqual('Zq\n\nFirst sentence. Second sentence.', extract_epub_text('test.epub', archive_bytes=raw_b))
+        self.assertEqual('First sentence. Second sentence.', ' '.join(_load_bytes(raw_b).split()))
+        for aligned in (False, True):
+            built_b, _ = _build(raw_b, ['First sentence. Second sentence.'], qwen=aligned)
+            self.assertTrue(_clips(built_b)[0])
+        # Direct <title> before <body> with no loose text does not trigger html loose-flow wrapping.
+        title_only = f'<html xmlns="{X}"><title>Keep</title><body><p>Body.</p></body></html>'
+        raw_to = make_epub('', media_type='text/html', raw_document=title_only, toc_links=[('ch1.xhtml', 'Zq')])
+        path_to = get_spine_documents(raw_to)[4][0]['path']
+        root_to, segs_to, _ = get_xhtml_segments(raw_to, path_to, legacy_bodyless_root=True)
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}body'], [c.tag for c in root_to])
+        self.assertEqual(['Body.'], [s['text'] for s in segs_to])
+        self.assertEqual(f'{{{X}}}p', segs_to[0]['element'].tag)
+        # Loose text on <html> before <body><title>Keep</title></body> resets outside_body on <body>.
+        from epub_readaloud import _EXCLUDE_METADATA, _visible_text
+        reset_root = ET.fromstring(f'<html xmlns="{X}">Loose.<body><title>Keep</title></body></html>')
+        self.assertEqual('Loose. Keep', _visible_text(reset_root, _EXCLUDE_METADATA))
+
+    def test_three_way_html_xhtml_differential_parity_matrix(self):
+        # >= 40 synthetic text/html and application/xhtml+xml edge shapes verifying
+        # 3-way word parity across extract_epub_text, load_epub, and get_xhtml_segments.
+        from epub_readaloud import get_normalized_words
+        svg = 'http://www.w3.org/2000/svg'
+        matrix = [
+            # text/html: #3581 head-nested bodies + outside content
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><BODY><p>InHead.</p></BODY></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><BODY><p>InHead.</p></BODY></head>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}"><HEAD><TITLE>T</TITLE><Body><p>A.</p></Body></HEAD><BODY><p>B.</p></BODY></html>'),
+            ('text/html', f'<html xmlns="{X}"><HEAD><Body><p>A.</p></Body><BODY><p>B.</p></BODY></HEAD></html>'),
+            ('text/html', f'<html xmlns="{X}">Pre.<head><BODY><p>Mid.</p></BODY></head>Post.</html>'),
+            ('text/html', f'<html xmlns="{X}"><body><p>First.</p></body><head><BODY><p>Second.</p></BODY></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY>LooseIn.<p>BlockIn.</p></BODY></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY><p>Outer.</p><body><p>Inner.</p></body></BODY></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><div><BODY><p>Deep.</p></BODY></div></head>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY/></head><body><p>Only.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><body/></head>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY aria-hidden="true"><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head aria-hidden="true"><BODY><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY hidden=""><p>Visible.</p></BODY></head><body><p>Out.</p></body></html>'),
+            # text/html: #3582 title elements in various positions
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><title>Keep</title><p>Lower.</p></body></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><BODY><TITLE>Keep</TITLE><p>Upper.</p></BODY></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><Body><Title>Keep</Title>Loose.<p>Mix.</p></Body></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><title>Keep</title>Loose.<body><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><TITLE>Keep</TITLE>Loose.<BODY><p>Body.</p></BODY></html>'),
+            ('text/html', f'<html xmlns="{X}"><title>Keep</title><body><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><title>Keep</title>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}">Pre.<title>Keep</title>Mid.<body><p>End.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><title hidden="">Keep</title>Loose.<body><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><title aria-hidden="true">Keep</title>Loose.<body><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p><title>Skip</title></body></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><svg xmlns="{svg}"><title>No</title><text>Yes</text></svg></body></head></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><svg xmlns="{svg}"><title>Chart</title><text>Label</text></svg><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p>Normal.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head>Loose.<body><p>Body.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p>Body.</p></body>Loose.</html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><BODY><P>One.</P><P>Two.</P></BODY></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p hidden="">Shown.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p aria-hidden="true">Hidden.</p><p>Shown.</p></body></html>'),
+            # application/xhtml+xml variants
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><p>One.</p><p>Two.</p></body></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><p hidden="">Hide.</p><p>Show.</p></body></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><p aria-hidden="true">Hide.</p><p>Show.</p></body></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title><body><p>OnlyHeadBody.</p></body></head></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><div>Loose.<p>Body.</p></div></body></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><svg xmlns="{svg}"><title>Chart</title><text>Label</text></svg><p>Body.</p></body></html>'),
+            ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><p><ruby>山<rt>やま</rt></ruby> path.</p></body></html>'),
+        ]
+        self.assertGreaterEqual(len(matrix), 40)
+        for idx, (media_type, doc) in enumerate(matrix):
+            with self.subTest(idx=idx, media_type=media_type, doc=doc):
+                raw = make_epub('', media_type=media_type, raw_document=doc, toc_links=[])
+                ext_words = get_normalized_words(extract_epub_text('test.epub', archive_bytes=raw))
+                load_words = get_normalized_words(_load_bytes(raw))
+                path = get_spine_documents(raw)[4][0]['path']
+                for legacy in (False, True):
+                    _, _, seg_full = get_xhtml_segments(raw, path, legacy_bodyless_root=legacy)
+                    seg_words = get_normalized_words(seg_full)
+                    self.assertEqual(ext_words, seg_words)
+                    self.assertEqual(load_words, seg_words)
+
+    def test_toc_validator_and_repair_reject_non_heading_siblings_and_empty_hrefs(self):
+        # #3583: EPUB 3 allows only an optional single heading (h1-h6) before <ol>
+        # inside <nav epub:type="toc">, and requires <a> entries to carry a non-empty href.
+        from epub_readaloud import _get_toc_list_error, _repair_toc_list
+        ops = 'http://www.idpf.org/2007/ops'
+        valid_book = self._toc_book('<ol><li><a href="one.xhtml">One</a></li></ol>')
+        valid_built, _ = _build(valid_book, extract_epub_text('test.epub', archive_bytes=valid_book).split('\n\n'))
+        with zipfile.ZipFile(io.BytesIO(valid_built)) as archive:
+            good_nav = archive.read('nav.xhtml')
+        good_toc = b'<ol><li><a href="one.xhtml">One</a></li></ol>'
+
+        # 1. validate_epub_readaloud directly refuses all malformed TOC shapes.
+        bad_shapes = (
+            (b'<p>Intro</p><ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<div>Note</div><ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<span>Text</span><ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<h1>A</h1><h2>B</h2><ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<ol><li><a href="one.xhtml">One</a></li></ol><p>After</p>', 'ordered list'),
+            (b'<ol><li><a href="one.xhtml">One</a></li></ol><h1>After</h1>', 'ordered list'),
+            (b'Lead<ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<ol><li><a href="one.xhtml">One</a></li></ol>Trail', 'ordered list'),
+            (b'<h1>Contents</h1>Trail<ol><li><a href="one.xhtml">One</a></li></ol>', 'ordered list'),
+            (b'<ol><li><a href="">NoHref</a></li><li><a href="one.xhtml">One</a></li></ol>', 'empty href'),
+            (b'<ol><li><a href="   ">SpaceHref</a></li><li><a href="one.xhtml">One</a></li></ol>', 'empty href'),
+            (b'<ol><li><a>MissingHref</a></li><li><a href="one.xhtml">One</a></li></ol>', 'empty href'),
+            (b'<h2><a href="">EmptyHeadLink</a></h2><ol><li><a href="one.xhtml">One</a></li></ol>', 'empty href'),
+            (b'<a href="">ListFreeEmpty</a><a href="one.xhtml">One</a>', 'empty href'),
+            (b'<a href="   ">ListFreeSpace</a><a href="one.xhtml">One</a>', 'empty href'),
+        )
+        for bad_toc, pattern in bad_shapes:
+            with self.subTest(bad_toc=bad_toc):
+                tampered = _put_member(valid_built, 'nav.xhtml', good_nav.replace(good_toc, bad_toc))
+                with self.assertRaisesRegex(ValueError, pattern):
+                    validate_epub_readaloud(tampered)
+
+        # 2. Valid EPUB 3 shapes remain accepted by validate_epub_readaloud.
+        valid_shapes = (
+            b'<h1>Contents</h1><ol><li><a href="one.xhtml">One</a></li></ol>',
+            b'<h6>Contents</h6><ol><li><a href="one.xhtml#ch1">One</a></li></ol>',
+            b'<h1></h1><ol><li><a href="one.xhtml">One</a></li></ol>',
+            b'<h2>   </h2><ol><li><a href="one.xhtml">One</a></li></ol>',
+            b'<ol><li><span>Part</span><ol><li><a href="one.xhtml">One</a></li></ol></li></ol>',
+        )
+        for ok_toc in valid_shapes:
+            with self.subTest(ok_toc=ok_toc):
+                ok_epub = _put_member(valid_built, 'nav.xhtml', good_nav.replace(good_toc, ok_toc))
+                validate_epub_readaloud(ok_epub)
+
+        # 3. End-to-end read-along export repairs malformed TOC shapes into conforming EPUB 3.
+        repair_cases = (
+            ('<p>Intro</p><ol><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'One')], 'Intro'),
+            ('<div>Note</div><ol><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'One')], 'Note'),
+            ('<span>Text</span><ol><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'One')], 'Text'),
+            ('<h1>A</h1><h2>B</h2><ol><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'A'), ('one.xhtml', 'One')], 'B'),
+            ('<ol><li><a href="one.xhtml">One</a></li></ol><p>After</p>',
+             [('one.xhtml', 'One'), ('one.xhtml', 'After')], None),
+            ('<ol><li><a href="">NoHref</a></li><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'NoHref'), ('one.xhtml', 'One')], None),
+            ('<ol><li><a>MissingHref</a></li><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'MissingHref'), ('one.xhtml', 'One')], None),
+            ('<ol><li><a href="">Part</a><ol><li><a href="one.xhtml">One</a></li></ol></li></ol>',
+             [('one.xhtml', 'One')], 'Part'),
+            ('<ol><li><a href=""></a></li><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'One')], None),
+            ('<h2><a href="">Title</a></h2><ol><li><a href="one.xhtml">One</a></li></ol>',
+             [('one.xhtml', 'One')], None),
+        )
+        for body, expected_links, expected_span in repair_cases:
+            with self.subTest(repair_body=body):
+                book = self._toc_book(body)
+                text = extract_epub_text('test.epub', archive_bytes=book)
+                for qwen in (False, True):
+                    toc = self._export_nav(book, text, qwen).find('.//{*}nav')
+                    self.assertIsNone(_get_toc_list_error(toc))
+                    self.assertEqual(expected_links,
+                                     [(a.get('href'), ''.join(a.itertext())) for a in toc.iter(f'{{{X}}}a')])
+                    for a in toc.iter(f'{{{X}}}a'):
+                        self.assertTrue((a.get('href') or '').strip())
+                    if expected_span is not None:
+                        spans = [s.text for s in toc.iter(f'{{{X}}}span')]
+                        self.assertIn(expected_span, spans)
+
+        # Whitespace-only href is refused cleanly at export (raw URI check).
+        space_book = self._toc_book('<ol><li><a href="   ">SpaceHref</a></li><li><a href="one.xhtml">One</a></li></ol>')
+        space_text = extract_epub_text('test.epub', archive_bytes=space_book)
+        for qwen in (False, True):
+            with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
+                self._export_nav(space_book, space_text, qwen)
+
+        # List-free nav with empty-href <a> converts labelled empty-href to <span> and drops unlabelled.
+        for lf_body, lf_span in (('<a href="">NoHref</a><a href="one.xhtml">One</a>', 'NoHref'),
+                                 ('<a href=""></a><a href="one.xhtml">One</a>', None)):
+            lf_book = self._toc_book(lf_body)
+            lf_text = extract_epub_text('test.epub', archive_bytes=lf_book)
+            lf_toc = self._export_nav(lf_book, lf_text, False).find('.//{*}nav')
+            self.assertEqual([('one.xhtml', 'One')],
+                             [(a.get('href'), ''.join(a.itertext())) for a in lf_toc.iter(f'{{{X}}}a')])
+            if lf_span is not None:
+                self.assertEqual(lf_span, lf_toc.findtext(f'{{{X}}}span'))
+            else:
+                self.assertIsNone(lf_toc.find(f'{{{X}}}span'))
+
+        # 4. Direct _repair_toc_list handles empty-href anchors (in li, wrapper, heading, and empty-ol).
+        for snippet in (
+                '<ol><li><a href="">NoHref</a></li><li><a href="one.xhtml">One</a></li></ol>',
+                '<ol><li><a href="   ">Space</a></li><li><a href="one.xhtml">One</a></li></ol>',
+                '<div><a href="">Wrapped</a></div><ol><li><a href="one.xhtml">One</a></li></ol>',
+                '<h2><a href="">HeadLink</a></h2><ol><li><a href="one.xhtml">One</a></li></ol>',
+                '<h1><a href="">H1Link</a></h1><h2>H2</h2><ol><li><a href="one.xhtml">One</a></li></ol>'):
+            with self.subTest(direct_repair=snippet):
+                node = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{snippet}</nav>')
+                self.assertIsNotNone(_get_toc_list_error(node))
+                self.assertTrue(_repair_toc_list(node))
+                self.assertIsNone(_get_toc_list_error(node))
+        # Empty-href anchor inside heading beside empty <ol id="keep-me"> keeps <ol id> for NCX fallback.
+        keep_empty_href = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<h2><a href="">Blank</a></h2><ol id="keep-me"></ol></nav>')
+        self.assertTrue(_repair_toc_list(keep_empty_href))
+        self.assertIsNotNone(keep_empty_href.find(f'{{{X}}}ol'))
+        self.assertEqual('keep-me', keep_empty_href.find(f'{{{X}}}ol').get('id'))
