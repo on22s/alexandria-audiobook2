@@ -4,15 +4,24 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "tools" / "label_graphify_opencode.py"
 _SPEC = importlib.util.spec_from_file_location("label_graphify_opencode", _SCRIPT_PATH)
 assert _SPEC and _SPEC.loader
 mod = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(mod)
+
+
+def _live_graphify_bin():
+    graphify_bin = shutil.which("graphify")
+    if graphify_bin and os.name == "posix":
+        return graphify_bin
+    return None
 
 
 def _make_repo(tmp: str) -> Path:
@@ -187,7 +196,7 @@ class LabelGraphifyOpenCodeTests(unittest.TestCase):
             message = str(ctx.exception)
             self.assertNotIn("graphify extract", message)
             self._assert_directed_build_steps_in_order(message)
-        graphify_bin = shutil.which("graphify")
+        graphify_bin = _live_graphify_bin()
         if graphify_bin:
             with tempfile.TemporaryDirectory() as tmp:
                 repo = Path(tmp)
@@ -211,6 +220,48 @@ class LabelGraphifyOpenCodeTests(unittest.TestCase):
                 edges = {(e["source"], e["target"]) for e in graph.get("links", []) if e.get("relation") == "calls"}
                 self.assertTrue({("a_alpha", "b_beta"), ("b_beta", "a_alpha")}.issubset(edges), edges)
                 self.assertEqual({}, mod.run_labeling(repo, dry_run=True))
+
+    def test_live_graphify_shell_check_is_guarded_to_posix(self):
+        with patch.object(shutil, "which", return_value="/fake/graphify"):
+            with patch.object(os, "name", "nt"):
+                self.assertIsNone(_live_graphify_bin())
+            with patch.object(os, "name", "posix"):
+                self.assertEqual("/fake/graphify", _live_graphify_bin())
+        with patch.object(shutil, "which", return_value=None):
+            with patch.object(os, "name", "posix"):
+                self.assertIsNone(_live_graphify_bin())
+
+        with patch.object(sys.modules[__name__], "_live_graphify_bin", return_value=None), \
+                patch.object(subprocess, "run") as mock_run:
+            self.test_missing_analysis_file_reports_directed_build_steps_and_cluster_only_layout()
+            mock_run.assert_not_called()
+
+        def fake_run(cmd, cwd, env, capture_output, text, timeout):
+            self.assertEqual(["bash", "-c", mod._DIRECTED_BUILD_GUIDE], cmd)
+            out_dir = Path(cwd) / "graphify-out"
+            out_dir.mkdir()
+            (out_dir / ".graphify_analysis.json").write_text("{}", encoding="utf-8")
+            (out_dir / "graph.json").write_text(
+                json.dumps(
+                    {
+                        "directed": True,
+                        "nodes": [],
+                        "links": [
+                            {"source": "a_alpha", "target": "b_beta", "relation": "calls"},
+                            {"source": "b_beta", "target": "a_alpha", "relation": "calls"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with patch.object(sys.modules[__name__], "_live_graphify_bin", return_value="/fake/graphify"), \
+                patch.object(subprocess, "run", side_effect=fake_run) as mock_run, \
+                patch.object(mod, "run_labeling", wraps=mod.run_labeling) as mock_label:
+            self.test_missing_analysis_file_reports_directed_build_steps_and_cluster_only_layout()
+            self.assertEqual(1, mock_run.call_count)
+            self.assertEqual(2, mock_label.call_count)
 
     def test_bidirectional_calls_both_survive_degree_count_and_labeling(self):
         graph = {

@@ -183,6 +183,10 @@ def _param_names(args):
     return names
 
 
+def _is_empty_dict(node):
+    return isinstance(node, ast.Dict) and not node.keys
+
+
 def _single_section(node):
     """The one section a value expression denotes, if it is exactly one."""
     if isinstance(node, ast.Subscript):
@@ -196,6 +200,16 @@ def _single_section(node):
         return _section_string(key)
     if isinstance(node, ast.Name) and node.id in NAME_SECTION:
         return NAME_SECTION[node.id]
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        sections = set()
+        for value in node.values:
+            if _is_empty_dict(value):
+                continue
+            section = _single_section(value)
+            if section is None:
+                return None
+            sections.add(section)
+        return next(iter(sections)) if len(sections) == 1 else None
     return None
 
 
@@ -382,15 +396,42 @@ def collect_aliases(tree):
 
 
 def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
-                violations, seen_exceptions, *, initial_cancelled=(),
-                is_comprehension=False, is_class=False):
+                violations, seen_exceptions, *, module_aliases=None,
+                initial_cancelled=(), is_comprehension=False, is_class=False):
+    if module_aliases is None:
+        module_aliases = {}
+    local_globals = (
+        set() if is_comprehension else _declared_names(root_nodes, ast.Global)
+    )
     bindings = _collect_scope_bindings(
         root_nodes,
         initial_cancelled=initial_cancelled,
         include_comp_walrus=not is_comprehension,
     )
-    aliases = _resolve_aliases(outer_aliases, bindings)
-    next_enclosing = enclosing_aliases if is_class else aliases
+    # `global` declarations bypass enclosing locals and resolve against module
+    # aliases; `module_aliases` already cancels names rebound via `global`.
+    local_bindings = {
+        name: sections for name, sections in bindings.items()
+        if name not in local_globals
+    }
+    aliases = _resolve_aliases(outer_aliases, local_bindings)
+    for name in local_globals:
+        if name in module_aliases:
+            aliases[name] = module_aliases[name]
+        else:
+            aliases.pop(name, None)
+    # Nested functions/classes do not inherit `global` declarations from here.
+    next_enclosing = (
+        enclosing_aliases if is_class else _resolve_aliases(outer_aliases, local_bindings)
+    )
+    comp_enclosing = next_enclosing
+    if local_globals:
+        comp_enclosing = dict(next_enclosing)
+        for name in local_globals:
+            if name in module_aliases:
+                comp_enclosing[name] = module_aliases[name]
+            else:
+                comp_enclosing.pop(name, None)
 
     def record(node, active_aliases):
         for section, key in read_sections(node, active_aliases):
@@ -412,8 +453,9 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                 ]
                 first_iter = [node.generators[0].iter]
                 _scan_scope(first_iter, aliases, next_enclosing, filename,
-                            violations, seen_exceptions, is_comprehension=False,
-                            is_class=is_class)
+                            violations, seen_exceptions,
+                            module_aliases=module_aliases,
+                            is_comprehension=False, is_class=is_class)
                 rest = []
                 for idx, gen in enumerate(node.generators):
                     if idx > 0:
@@ -423,22 +465,25 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                     rest.extend([node.key, node.value])
                 else:
                     rest.append(node.elt)
-                _scan_scope(rest, next_enclosing, next_enclosing, filename,
+                _scan_scope(rest, comp_enclosing, comp_enclosing, filename,
                             violations, seen_exceptions,
+                            module_aliases=module_aliases,
                             initial_cancelled=comp_targets, is_comprehension=True)
             elif isinstance(node, ast.ClassDef):
                 headers = _header_nodes(node)
                 if headers:
                     _scan_scope(headers, aliases, next_enclosing, filename,
-                                violations, seen_exceptions, is_class=is_class)
-                _scan_scope(node.body, aliases, next_enclosing, filename,
+                                violations, seen_exceptions,
+                                module_aliases=module_aliases, is_class=is_class)
+                _scan_scope(node.body, next_enclosing, next_enclosing, filename,
                             violations, seen_exceptions,
-                            is_class=True)
+                            module_aliases=module_aliases, is_class=True)
             else:
                 headers = _header_nodes(node)
                 if headers:
                     _scan_scope(headers, aliases, next_enclosing, filename,
-                                violations, seen_exceptions, is_class=is_class)
+                                violations, seen_exceptions,
+                                module_aliases=module_aliases, is_class=is_class)
                 body = [node.body] if isinstance(node, ast.Lambda) else node.body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     cancelled = [
@@ -449,6 +494,7 @@ def _scan_scope(root_nodes, outer_aliases, enclosing_aliases, filename,
                     cancelled = _param_names(node.args)
                 _scan_scope(body, next_enclosing, next_enclosing, filename,
                             violations, seen_exceptions,
+                            module_aliases=module_aliases,
                             initial_cancelled=cancelled)
             continue
         record(node, aliases)
@@ -474,9 +520,15 @@ def scan_source(source, filename="<synthetic>"):
     """Return (undeclared reads, exception keys seen) for one Python source."""
     tree = ast.parse(source, filename=filename)
     violations, seen_exceptions = set(), set()
+    global_rebindings = _collect_global_rebindings(tree.body)
+    module_aliases = _resolve_aliases(
+        {},
+        _collect_scope_bindings(tree.body, initial_cancelled=global_rebindings),
+    )
     _scan_scope(
         tree.body, {}, {}, filename, violations, seen_exceptions,
-        initial_cancelled=_collect_global_rebindings(tree.body),
+        module_aliases=module_aliases,
+        initial_cancelled=global_rebindings,
     )
     return sorted(violations), seen_exceptions
 
@@ -919,6 +971,129 @@ class ConfigReadCoverageTests(unittest.TestCase):
         )
         self.assertEqual(["synthetic.py:2: undeclared llm.not_a_declared_setting"],
                          self._violations(source))
+
+    def test_bool_or_wrapped_section_aliases(self):
+        # Positive: empty-dict fallback and same-section alternatives unwrap.
+        for expr, section in (
+            ("config.get('generation') or {}", "generation"),
+            ("{} or config.get('generation')", "generation"),
+            ("llm_config or profile", "llm"),
+        ):
+            with self.subTest(expr=expr):
+                source = (
+                    "def read_setting(config, llm_config, profile):\n"
+                    f"    section = {expr}\n"
+                    "    return section.get('not_a_declared_setting')\n"
+                )
+                self.assertEqual(
+                    [f"synthetic.py:3: undeclared {section}.not_a_declared_setting"],
+                    self._violations(source),
+                )
+        # Negative: mixed sections, non-empty fallback, unknown fallback,
+        # non-section subscript, empty dicts only, and `and` stay unaliased.
+        for expr in (
+            "config.get('generation') or config.get('tts')",
+            "config.get('generation') or {'default': 1}",
+            "config.get('generation') or other",
+            "config.get('generation') or profile['model_name']",
+            "{} or {}",
+            "config.get('generation') and {}",
+        ):
+            with self.subTest(expr=expr):
+                source = (
+                    "def read_setting(config, profile, other):\n"
+                    f"    section = {expr}\n"
+                    "    return section.get('not_a_declared_setting')\n"
+                )
+                self.assertEqual([], self._violations(source))
+
+    def test_nested_class_does_not_inherit_outer_class_alias(self):
+        leak_source = (
+            "class Outer:\n"
+            "    g = config['generation']\n"
+            "    class Inner:\n"
+            "        x = g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual([], self._violations(leak_source))
+
+        shadow_source = (
+            "g = config['generation']\n"
+            "class Outer:\n"
+            "    g = {'other': 1}\n"
+            "    class Inner:\n"
+            "        x = g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual(
+            ["synthetic.py:5: undeclared generation.not_a_declared_setting"],
+            self._violations(shadow_source),
+        )
+
+    def test_nested_global_resolves_against_module_aliases(self):
+        # Module non-section shadows enclosing function's generation alias.
+        fn_shadow = (
+            "g = {'other': 1}\n"
+            "def outer(config):\n"
+            "    g = config['generation']\n"
+            "    def inner():\n"
+            "        global g\n"
+            "        return g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual([], self._violations(fn_shadow))
+
+        # Module generation alias bypasses enclosing function's non-section.
+        fn_expose = (
+            "g = config['generation']\n"
+            "def outer(config):\n"
+            "    g = {'other': 1}\n"
+            "    def inner():\n"
+            "        global g\n"
+            "        return g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual(
+            ["synthetic.py:6: undeclared generation.not_a_declared_setting"],
+            self._violations(fn_expose),
+        )
+
+        # Same rules for a nested class body declaring `global`.
+        cls_shadow = (
+            "g = {'other': 1}\n"
+            "def outer(config):\n"
+            "    g = config['generation']\n"
+            "    class Inner:\n"
+            "        global g\n"
+            "        x = g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual([], self._violations(cls_shadow))
+
+        cls_expose = (
+            "g = config['generation']\n"
+            "def outer(config):\n"
+            "    g = {'other': 1}\n"
+            "    class Inner:\n"
+            "        global g\n"
+            "        x = g.get('not_a_declared_setting')\n"
+        )
+        self.assertEqual(
+            ["synthetic.py:6: undeclared generation.not_a_declared_setting"],
+            self._violations(cls_expose),
+        )
+
+        # `global` in inner does not leak into a deeper nested def, while a
+        # comprehension inside inner does see the global.
+        deeper_def = (
+            "g = {'other': 1}\n"
+            "def outer(config):\n"
+            "    g = config['generation']\n"
+            "    def inner():\n"
+            "        global g\n"
+            "        def deep():\n"
+            "            return g.get('not_a_declared_setting')\n"
+            "        return [g.get('not_a_declared_setting') for _ in (1,)]\n"
+        )
+        self.assertEqual(
+            ["synthetic.py:7: undeclared generation.not_a_declared_setting"],
+            self._violations(deeper_def),
+        )
 
     def test_every_read_config_key_is_declared(self):
         violations, seen_exceptions = scan_app()

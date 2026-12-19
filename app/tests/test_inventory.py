@@ -122,13 +122,38 @@ def _assignment_target_names(target):
         yield from _assignment_target_names(target.value)
 
 
+def _expr_is_func(value, defined_functions):
+    return (
+        isinstance(value, ast.Lambda)
+        or (isinstance(value, ast.Name) and value.id in defined_functions)
+    )
+
+
+def _iter_assignment_name_values(target, value):
+    """Yield ``(name, expr_or_None)`` pairs for an assignment target and RHS."""
+    if isinstance(target, ast.Name):
+        yield target.id, value
+    elif (
+        isinstance(target, (ast.Tuple, ast.List))
+        and isinstance(value, (ast.Tuple, ast.List))
+        and not any(isinstance(elt, ast.Starred) for elt in (*target.elts, *value.elts))
+        and len(target.elts) == len(value.elts)
+    ):
+        for sub_target, sub_value in zip(target.elts, value.elts, strict=True):
+            yield from _iter_assignment_name_values(sub_target, sub_value)
+    else:
+        for name in _assignment_target_names(target):
+            yield name, None
+
+
 def _module_level_test_aliases(body, module, defined_functions):
     """Yield module-level ``test*`` assignments bound to functions or lambdas.
 
     Non-callable constants (``test_data = [1]``, ``test_results = []``) are
     ignored. A name is flagged when assigned a ``lambda``, assigned a module-
-    level function name (even under ``if __name__ == "__main__":``), or bound
-    to a Python function object in the imported module namespace.
+    level function name (even under ``if __name__ == "__main__":``, including
+    tuple/list unpacking), or bound to a Python function object in the imported
+    module namespace.
     """
     module_vars = vars(module)
     for node in _iter_module_statements(body):
@@ -140,15 +165,14 @@ def _module_level_test_aliases(body, module, defined_functions):
             value = node.value
         else:
             continue
-        rhs_is_func = (
-            isinstance(value, ast.Lambda)
-            or (isinstance(value, ast.Name) and value.id in defined_functions)
-        )
         for target in targets:
-            for name in _assignment_target_names(target):
+            for name, bound_value in _iter_assignment_name_values(target, value):
                 if not name.startswith("test"):
                     continue
-                if rhs_is_func or (
+                if (
+                    bound_value is not None
+                    and _expr_is_func(bound_value, defined_functions)
+                ) or (
                     name in module_vars and inspect.isfunction(module_vars[name])
                 ):
                     yield name
@@ -326,6 +350,9 @@ def get_unit_test_inventory(test_directory=None, *, module_names=None):
         for _, value in inspect.getmembers(module, inspect.isclass):
             if value.__module__ == module.__name__ and issubclass(value, unittest.TestCase):
                 exempt_classes.update(value.__mro__)
+        for test in collected:
+            if isinstance(test, unittest.TestCase):
+                exempt_classes.update(type(test).__mro__)
         loaded.append((module_name, qualified, module, collected))
     for module_name, qualified, module, collected in loaded:
         test_ids = sorted(test.id() for test in collected)
@@ -1397,6 +1424,96 @@ class UncollectedTestGuardTests(unittest.TestCase):
             result = self.run_discovery(
                 "test_zz_guard_excluded", "def test_script_style():\n    pass\n")
         self.assertEqual({}, result)
+
+    def _run_multi_discovery(self, files):
+        import tests as tests_package
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, body in files.items():
+                (root / name).write_text(body, encoding="utf-8")
+            original = tests_package.__path__
+            tests_package.__path__ = [str(root)]
+            ceiling = str(root.resolve().parent)
+            original_git_env = get_isolated_git_environment
+            try:
+                with patch.object(
+                    sys.modules[__name__],
+                    "get_isolated_git_environment",
+                    side_effect=lambda extra=None: {
+                        **original_git_env(extra),
+                        "GIT_CEILING_DIRECTORIES": ceiling,
+                    },
+                ):
+                    try:
+                        return get_unit_test_inventory(root)
+                    except InventoryUnavailable as error:
+                        return error
+            finally:
+                tests_package.__path__ = original
+                for name in files:
+                    sys.modules.pop(f"tests.{Path(name).stem}", None)
+
+    def test_tuple_and_list_unpacked_aliases_in_unexecuted_branch(self):
+        result = self.run_discovery(
+            "test_zz_guard_unpack_branch",
+            "import unittest\n\n\n"
+            "def _impl():\n    pass\n\n\n"
+            "if __name__ == '__main__':\n"
+            "    test_a, test_b = _impl, 1\n"
+            "    [test_c, (test_d, test_e)] = [lambda: None, (_impl, 2)]\n\n\n"
+            "class Real(unittest.TestCase):\n"
+            "    def test_ok(self):\n        pass\n",
+        )
+        reason = self.failure_reason("test_zz_guard_unpack_branch", result)
+        for flagged in ("test_a", "test_c", "test_d"):
+            self.assertIn(flagged, reason)
+        for ignored in ("test_b", "test_e"):
+            self.assertNotIn(ignored, reason)
+
+    def test_tuple_unpacked_non_functions_in_unexecuted_branch_pass(self):
+        result = self.run_discovery(
+            "test_zz_guard_unpack_data",
+            "import unittest\n\n\n"
+            "if __name__ == '__main__':\n"
+            "    test_x, test_y = 1, 2\n\n\n"
+            "class Real(unittest.TestCase):\n"
+            "    def test_ok(self):\n        pass\n",
+        )
+        self.assertEqual(
+            {"test_zz_guard_unpack_data": ["tests.test_zz_guard_unpack_data.Real.test_ok"]},
+            result,
+        )
+
+    def test_cross_module_mixin_reexported_via_helper_is_accepted_when_collected(self):
+        base_files = {
+            "test_zz_guard_mixin_a.py": (
+                "import unittest\n\n\n"
+                "class TestMixin:\n"
+                "    def test_m(self):\n        pass\n\n\n"
+                "class RealA(unittest.TestCase):\n"
+                "    def test_a(self):\n        pass\n"
+            ),
+            "zz_guard_mixin_helper.py": (
+                "import unittest\n"
+                "from tests.test_zz_guard_mixin_a import TestMixin\n\n\n"
+                "class Consumer(TestMixin, unittest.TestCase):\n"
+                "    pass\n"
+            ),
+        }
+        accepted = self._run_multi_discovery({
+            **base_files,
+            "test_zz_guard_mixin_b.py": "from tests.zz_guard_mixin_helper import Consumer\n",
+        })
+        self.assertEqual(
+            {
+                "test_zz_guard_mixin_a": ["tests.test_zz_guard_mixin_a.RealA.test_a"],
+                "test_zz_guard_mixin_b": ["tests.zz_guard_mixin_helper.Consumer.test_m"],
+            },
+            accepted,
+        )
+        rejected = self._run_multi_discovery(base_files)
+        reason = self.failure_reason("test_zz_guard_mixin_a", rejected)
+        self.assertIn("TestMixin (test_m)", reason)
 
     def test_update_check_fails_on_a_bare_function_readded_to_a_real_module(self):
         """The end-to-end mutation: a real module gaining a bare test fails."""
