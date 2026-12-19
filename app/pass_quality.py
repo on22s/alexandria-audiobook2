@@ -3137,8 +3137,7 @@ _AUTO_PROPER_RECIPIENT = (
     rf"(?:{_AUTO_PROPER_HONORIFIC}\s+)?{_AUTO_PROPER_NAME_WORD}(?:\s+{_AUTO_PROPER_NAME_WORD}){{0,2}}"
 )
 _AUTO_GROUNDED_SUBJECT = (
-    rf"(?:(?:and|then|so)\s+(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_HONORIFIC_NAME}|{_AUTO_PROPER_NAME_WORD})"
-    rf"|{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_HONORIFIC_NAME})"
+    rf"(?:(?:and|then|so)\s+)?(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_HONORIFIC_NAME})"
 )
 _AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_COMMON_WORD}\s+){{0,1}}{_AUTO_COMMON_WORD}"
 _AUTO_DOC_SUBJECT_PREFIX = (
@@ -3148,10 +3147,7 @@ _AUTO_DOC_PREP_PHRASE = (
     rf"(?:(?:from|to)\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT})|"
     rf"of\s+(?:{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
 )
-_AUTO_LETTER_SENTENCE_BREAK = re.compile(
-    r"(?:\b(?!(?:etc|vs|cf|al|ed|vol|pp)\.)[a-z]{2,}\.|(?<![.…!?])[!?]+)[\"”’']?\s+(?=[A-Z])"
-)
-_AUTO_DOC_MODIFIER = rf"(?![\w’'-]+ing\b){_AUTO_COMMON_WORD}"
+_AUTO_DOC_MODIFIER = rf"(?![\w’'-]+(?:ing|ed)\b){_AUTO_COMMON_WORD}"
 _AUTO_READ_DOC_NOUN = rf"(?:{_AUTO_WRITTEN_DOCUMENT}|decree|note|scroll|paper|message)"
 _AUTO_READ_LEAD = re.compile(
     rf"(?:{_AUTO_GROUNDED_SUBJECT}|"
@@ -3185,11 +3181,7 @@ def _get_last_auto_sentence(prefix):
     stripped = prefix.rstrip()
     if not stripped.endswith(":"):
         return ""
-    body = " ".join(_BLANK_LINE.split(stripped)[-1][:-1].split())
-    last = 0
-    for match in _AUTO_LETTER_SENTENCE_BREAK.finditer(body):
-        last = match.end()
-    return body[last:]
+    return " ".join(_BLANK_LINE.split(stripped)[-1][:-1].split())
 
 
 def _is_auto_letter_lead(prefix):

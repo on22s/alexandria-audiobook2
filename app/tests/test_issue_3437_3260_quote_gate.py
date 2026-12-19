@@ -353,9 +353,9 @@ class QuoteGate3260Tests(unittest.TestCase):
             "He read thus:",
             "And he read as follows:",
             "Then she read thus:",
-            "So Tom read, as follows:",
             "The decree reads thus:",
             "The old decree reads thus:",
+            "The royal decree reads thus:",
             "The letter reads as follows:",
             "The note read as follows:",
             "The ancient scroll read thus:",
@@ -363,15 +363,10 @@ class QuoteGate3260Tests(unittest.TestCase):
             "The message read as follows:",
             "Mr. Hale's letter read as follows:",
             "Mr. John Hale read as follows:",
-            "Before dawn, he paused. He read as follows:",
-            "Before dawn, Mr. and Mrs. Hale paused. He read as follows:",
             "Before dawn\n\nHe read as follows:",
-            "Wait! He read as follows:",
-            "Wait?! He read as follows:",
-            "Wait? He wrote to her:",
             "Chapter 1\n\nHe wrote to her:",
             "Note\n\nThe letter ran thus:",
-            "She spoke to him. The letter ran thus:",
+            "The letter\nran thus:",
             "And this was what Dick read in Mr. Hobbs's letter:",
             "This is what Mr. Hobbs read in Dick's letter:",
             "That was what he read in the epistle:",
@@ -379,7 +374,6 @@ class QuoteGate3260Tests(unittest.TestCase):
             "Then she read in the diary:",
             "So he read in the journal:",
             "Mr. Hale read in the diary:",
-            "Mr. Hale paused. She read in the diary:",
             "She wrote me:",
             "She wrote him:",
             "I wrote you:",
@@ -392,12 +386,12 @@ class QuoteGate3260Tests(unittest.TestCase):
             "He wrote to O'Connor:",
             "He wrote to O’Connor:",
             "He wrote to Jean-Luc:",
-            "Then José wrote to María:",
-            "Then Elizabeth wrote to Jane:",
+            "He wrote to René-Luc:",
+            "He wrote to José:",
+            "He wrote to María:",
             "Then Mr. Hale wrote to her:",
             "Mr. Hale wrote to Jane:",
             "Her brother, who was abroad, wrote to her:",
-            "The man who had waited all morning paused. He wrote to Jane:",
             "She wrote to Captain John Smith:",
             "The letter ran thus:",
             "The old letter ran thus:",
@@ -744,6 +738,32 @@ class QuoteGate3260Tests(unittest.TestCase):
             "Then SHOUTED read as follows:",
             "The shouting decree reads thus:",
             "Elizabeth wrote to Jane:",
+            # Round 10 M9-A: mid-paragraph sentence splitting deleted; multi-sentence leads stay SPOKEN-only.
+            "Before dawn, he paused. He read as follows:",
+            "Wait! He read as follows:",
+            "He asked why, esp. Mr. Hale read as follows:",
+            "She asked why after 5 min. I read as follows:",
+            "She shouted why, alas! I read as follows:",
+            "She asked why... ! He wrote to her:",
+            "She shouted why\u2014! He wrote to her:",
+            "He read as follows::",
+            # Round 10 L9-A: connector + bare proper name dropped; -ed speech participles blocked in _AUTO_DOC_MODIFIER.
+            "Then John wrote to Mary:",
+            "So Tom read, as follows:",
+            "Then Wait wrote to her:",
+            "And Never read as follows:",
+            "The shouted decree reads thus:",
+            "The whispered note read as follows:",
+            "The screamed message reads thus:",
+            # Round 10 L9-B: hand-mutant boundary witnesses (S9_03, S9_07, S9_08, S9_12, ALL-CAPS/contraction in name).
+            "He wrote to A:",
+            "Mr.Hale read as follows:",
+            "Mr. John Henry Hale read as follows:",
+            "Mr. SHOUTED read as follows:",
+            "Mr. Don't read thus:",
+            "Mr. Who'll read as follows:",
+            "AndHe read as follows:",
+            "ThenMr. Hale read as follows:",
         )
         for lead in speech_leads:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -919,22 +939,31 @@ class QuoteGate3260Tests(unittest.TestCase):
             with self.subTest(inline_lead=inline_lead):
                 qa_inline = pq.analyze_outer_quote_regions(inline_text, auto_quote_roles=True)
                 spans = qa_inline.get("auto_quote_spans") or ()
-                self.assertTrue(spans)
+                assert spans
                 self.assertEqual("SPOKEN", spans[-1][2])
 
-        # Round 8/9 M8-A: closing quote after terminal punctuation still splits before a document lead.
+        # Round 10 M9-A: mid-paragraph leads after closing quotes stay SPOKEN-only under precision-first.
         for quoted_lead in (
             '“Wait!” He read as follows:',
             '"Stop!" The letter ran thus:',
             "She yelled, 'Wait!' He wrote to her:",
             "She yelled, ‘Wait!’ He wrote to her:",
+            'He mocked the song "Help!" I wrote to her:',
+            'She shouted about "Oklahoma!" Mr. Hale read as follows:',
         ):
             quoted_text = f'{quoted_lead}\n\n"Paragraph 1.\n\n"Paragraph 2."'
             with self.subTest(quoted_lead=quoted_lead):
                 qa_quoted = pq.analyze_outer_quote_regions(quoted_text, auto_quote_roles=True)
                 spans = qa_quoted.get("auto_quote_spans") or ()
-                self.assertTrue(spans)
-                self.assertEqual((len(quoted_lead) + 2, len(quoted_text) - 1, None), spans[-1])
+                if spans:
+                    self.assertEqual("SPOKEN", spans[-1][2])
+                self.assertNotEqual(
+                    "auto_quote_role_undecided",
+                    tp.quote_regions_decision("auto", quoted_text, qa_quoted, with_reason=True)[2],
+                )
+                self.assertFalse(
+                    pq.validate_segment_quality(quoted_text, [_seg(quoted_text)], qa_quoted, auto_quote_roles=True)["passed"]
+                )
 
 
 if __name__ == "__main__":
