@@ -451,6 +451,24 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertNotIn("Dropped alias", printed)
             self.assertIn("Refused 1 unattested cast name(s).", printed)
             self.assertIn("Dropped 1 unattested cast alias(es).", printed)
+        # Also verify a public dropped alias on a KEPT row is NOT miscounted as private (kills line 1145 True).
+        reply_mixed = [
+            {"name": "ALICE", "aliases": ["NARRATOR"]},
+            {"name": "MR. SMITH", "aliases": ["UNKNOWN"]},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(source_text, encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client([reply_mixed]), "--no-incremental", output=stdout)
+            self.assertEqual(0, code)
+            printed = stdout.getvalue()
+            self.assertNotIn("MR. SMITH", printed)
+            self.assertIn("Dropped alias NARRATOR from ALICE:", printed)
+            self.assertIn("Dropped 1 unattested cast alias(es).", printed)
 
     def test_mapping_keys_are_checked_against_window_text_not_prompt(self):
         # M1.6 (S7): PROMPT mentions "THE STRANGER" and "THE LANDLADY", which are absent from text.
@@ -533,6 +551,16 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertIn("ambiguous cast wrapper", retry_prompt)
             self.assertNotIn("THE FAMILY", retry_prompt)
             self.assertNotIn("THE SERVANTS", retry_prompt)
+        # 3-word group key with 3 people is also refused (kills >=2 -> ==2 on lines 282 and 288).
+        three_text = "The whole old family sat down. Alice spoke to Bob and Carol. The servants left. Dora smiled."
+        three_bad = {"THE WHOLE OLD FAMILY": ["ALICE", "BOB", "CAROL"], "THE SERVANTS": ["DORA"]}
+        with tempfile.TemporaryDirectory() as directory:
+            client = Client([(json.dumps(three_bad), "stop"), good_fallback])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                cast, _, attempts = cast_list.request_cast_list(client, "fixture", three_text, 1000)
+            self.assertEqual(good_fallback, cast)
+            self.assertEqual(2, attempts)
         # Capitalised group label with 2+ people is also refused.
         twins_text = "The Twins spoke. Fred and George smiled. Alice waved."
         with tempfile.TemporaryDirectory() as directory:
