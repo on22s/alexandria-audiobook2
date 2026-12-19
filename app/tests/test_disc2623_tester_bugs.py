@@ -239,13 +239,31 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             )
 
     def test_non_done_stage_with_complete_manifest_still_refuses_with_409(self):
+        # "annotate" sorts before "done" and "segment" after it, so an
+        # ordering comparison cannot stand in for the exact stage match.
+        for stage in ("annotate", "segment"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
+                root, uploads, script_path, book_b = self._make_fixture(
+                    tmp,
+                    checkpoint={"stage": stage, "failed": None, "segmented": [], "named": [], "annotated": []},
+                    manifest={"status": "complete", "diagnostic_failures": []},
+                )
+                self._assert_start_refuses_409(root, uploads, script_path, book_b)
+
+    def test_non_dict_state_is_never_a_completed_other_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root, uploads, script_path, book_b = self._make_fixture(
+            root, _uploads, script_path, book_b = self._make_fixture(
                 tmp,
-                checkpoint={"stage": "annotate", "failed": None, "segmented": [], "named": [], "annotated": []},
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
                 manifest={"status": "complete", "diagnostic_failures": []},
             )
-            self._assert_start_refuses_409(root, uploads, script_path, book_b)
+            state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+            with patch.object(script_router, "DATA_DIR", str(root)), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+                 patch.object(script_router, "get_script_recovery_manifest", return_value=None):
+                # Control: the same checkpoint with a dict state is discardable.
+                self.assertTrue(script_router._is_completed_other_selection_checkpoint(state, str(book_b)))
+                self.assertFalse(script_router._is_completed_other_selection_checkpoint([state], str(book_b)))
 
     def test_same_book_completed_checkpoint_is_not_discarded(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -769,6 +787,31 @@ vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelS
   assert.strictEqual(posts.length, 0,
     'applyStableVoiceSeeds must not accept a banner revision from another book token');
   assert.strictEqual(toasts.at(-1).kind, 'error');
+
+  // 4. A refused click must not re-render book A's banner from book B's snapshot (#3502).
+  bannerHtml = '<div data-voice-seed-repair="1">BOOK_A_CHAR</div>';
+  vm.runInContext(`
+    _voiceCardsBookToken = '${tokA}';
+    _voiceCardsRevision = '${r1}';
+    _voiceSeedRepairBannerBookToken = null;
+    _voiceSeedRepairBannerRevision = null;
+    _voiceSaveSnapshot = {book_token: '${tokB}', revision: '${r1}', seed_changes: ${JSON.stringify(seedsB)}};
+  `, ctx);
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.length, 0);
+  assert.ok(bannerHtml.includes('BOOK_A_CHAR') && !bannerHtml.includes('BOOK_B_CHAR'),
+    'banner for book A must not show book B seeds: ' + bannerHtml);
+
+  // 5. A refused click must not insert a banner where none was shown.
+  bannerHtml = '';
+  vm.runInContext(`
+    _voiceCardsBookToken = '${tokB}';
+    _voiceCardsRevision = '${r3}';
+    _voiceSaveSnapshot = {book_token: '${tokB}', revision: '${r1}', seed_changes: ${JSON.stringify(seedsB)}};
+  `, ctx);
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(posts.length, 0);
+  assert.strictEqual(bannerHtml, '', 'refused click must not insert a banner');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)

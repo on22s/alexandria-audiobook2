@@ -7251,7 +7251,7 @@
                 showActionError(t('voice.seed_failed', 'Stable seed repair failed'), e, t('safety.voice.seed_failed_recovery', 'Reload Voices and review the current seed suggestions before applying again; the book or voice settings may have changed.'));
             } finally {
                 _voiceSeedRepairPending = false;
-                if (typeof document !== 'undefined' && _voiceSaveSnapshot) {
+                if (_voiceSaveSnapshot && _voiceSaveSnapshot.book_token === _voiceCardsBookToken) {
                     const container = document.getElementById('voices-list');
                     if (container && typeof container.querySelector === 'function'
                             && container.querySelector('[data-voice-seed-repair="1"]')) {
