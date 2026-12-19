@@ -3105,20 +3105,6 @@ _AUTO_DISPLAY_LEAD = re.compile(
 _AUTO_DISPLAY_TAIL = re.compile(
     rf"^\s*[,]?\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
 _AUTO_BARE_READ = re.compile(r"\breads?\s*[:,]?\s*$", re.I)
-_AUTO_WRITTEN_DOCUMENT = (
-    r"(?:letter|note|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript|inventory)"
-)
-_AUTO_LETTER_LEAD = re.compile(
-    rf"(?:\bwrote(?:\s+(?:to\s+)?(?:(?!(?:and|but|or|then)\b)[\w’'.-]+\s+){{0,3}})?(?:,?\s*(?:as\s+follows|thus))?\s*[:,]|"
-    rf"\breads?,?\s+(?:as\s+follows|thus)\s*[:,]|"
-    rf"(?:^|[.!?;,\n])\s*{_AUTO_DISPLAY_DETERMINER}\s+"
-    rf"(?:(?!(?:on|in|at|by|of|with|from|to|for|as|the|an?)\b)[\w’'-]+\s+){{0,2}}{_AUTO_WRITTEN_DOCUMENT}"
-    rf"(?:\s+(?:from|to|of)\s+(?:(?:the|an?|his|her|their)\s+)?[\w’'-]+)?"
-    rf"(?:\s+(?:ran(?:\s+thus)?|stated|began|went|contained\s+(?:these\s+words|the\s+following)|"
-    rf"(?:is|was|were)\s+(?:this|these|as\s+follows|worded\s+thus))|"
-    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was|were)(?:,\s*word\s+for\s+word,)?\s+(?:as\s+follows|worded\s+thus))?\s*:)\s*$",
-    re.I,
-)
 _AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
 _AUTO_TERM_PREDICATE = re.compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
 
@@ -3130,6 +3116,45 @@ _AUTO_ADVERBS = rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}"
 _AUTO_LOCATION_PREP = r"(?:on|at|in|by|near|beside|above|over|under|behind|inside|outside|from)"
 _AUTO_NP_WORD = rf"(?!(?i:{_AUTO_LOCATION_PREP}|of|with|through|across|towards?|and|the|an?)\b)[\w’'-]+"
 _AUTO_NOMINAL = rf"(?:{_AUTO_NP_WORD}\s+){{0,3}}?{_AUTO_NP_WORD}"
+_AUTO_WRITTEN_DOCUMENT = (
+    r"(?:letter|note|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript|inventory)"
+)
+_AUTO_RECIPIENT_PRONOUN = r"(?:me|him|her|us|them|you)"
+_AUTO_PROPER_RECIPIENT = r"(?-i:[A-Z])[\w’'.-]*(?:\s+(?-i:[A-Z])[\w’'.-]*){0,2}"
+_AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}{_AUTO_NP_WORD}"
+_AUTO_DOC_PREP_PHRASE = (
+    rf"(?:(?:from|to)\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT})|"
+    rf"of\s+(?:{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
+)
+_AUTO_WROTE_RECIPIENT = (
+    rf"(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT}|"
+    rf"to\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
+)
+_AUTO_WROTE_LEAD = re.compile(
+    rf"\bwrote(?:\s+{_AUTO_WROTE_RECIPIENT})?(?:,?\s*(?:as\s+follows|thus))?\s*[:,]\s*$",
+    re.I,
+)
+_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)\s*[:,]\s*$", re.I)
+_AUTO_RESTRICTIVE_RELATIVE = re.compile(r"\S+\s+(?:who|whom|whose|that|which)\b", re.I)
+_AUTO_LETTER_DOC_LEAD = re.compile(
+    rf"(?:^|[.!?;,\n])\s*(?:{_AUTO_DISPLAY_DETERMINER}|(?:(?-i:[A-Z])[\w’'.-]*\s+){{1,2}}[\w’'-]+[’']s)\s+"
+    rf"(?:(?!(?:on|in|at|by|of|with|from|to|for|as|the|an?)\b)[\w’'-]+\s+){{0,2}}{_AUTO_WRITTEN_DOCUMENT}"
+    rf"(?:\s+{_AUTO_DOC_PREP_PHRASE})?"
+    rf"(?:\s+(?:ran(?:\s+thus)?|stated|began|went|contained\s+(?:these\s+words|the\s+following)|"
+    rf"(?:is|was|were)\s+(?:this|these|as\s+follows|worded\s+thus))|"
+    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was|were)(?:,\s*word\s+for\s+word,)?\s+(?:as\s+follows|worded\s+thus))?\s*:\s*$",
+    re.I,
+)
+
+
+def _is_auto_letter_lead(prefix):
+    if _AUTO_READ_LEAD.search(prefix) or _AUTO_LETTER_DOC_LEAD.search(prefix):
+        return True
+    wrote = _AUTO_WROTE_LEAD.search(prefix)
+    if not wrote:
+        return False
+    clause_before = re.split(r"[.!?;,\n]", prefix[:wrote.start()])[-1]
+    return not _AUTO_RESTRICTIVE_RELATIVE.search(clause_before)
 
 
 def _get_auto_location_pattern(nominal, prepositions):
@@ -3257,7 +3282,7 @@ def _has_auto_speech_structure(body):
     # "Yes! We Have No Bananas") have no lowercase content words.
     return any(
         word[0].islower() and word not in _AUTO_TITLE_MINOR_WORDS
-        for word in re.findall(r"[A-Za-z]+", body)
+        for word in re.findall(r"[^\W\d_]+", body)
     )
 
 
@@ -3358,7 +3383,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     if quote_role == "AMBIGUOUS":
         if (attached and _LEXICAL_USAGE_CONTEXT.search(prefix) and _AUTO_NOUN_HEAD.match(suffix)
                 and not _AUTO_FINITE_PREDICATE.match(suffix)
-                and (_AUTO_MODIFIED_NOUN[policy].match(suffix) or _AUTO_OBJECT_END.match(suffix))):
+                and (_AUTO_MODIFIED_NOUN[policy].match(suffix) or _AUTO_POSSESSIVE_OBJECT.match(suffix))):
             return "NARRATOR"
         return "AMBIGUOUS"
     if quote_role:
@@ -4055,7 +4080,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             elif (role is None and not (attached and (_AUTO_ARTICLE.search(prefix) or _AUTO_ORIGIN_PREDICATE.match(suffix)))
                   and not ((_AUTO_BARE_READ.search(prefix)
                             or (bool(cont_set) and any(start < offset < end for offset in cont_set)
-                                and _AUTO_LETTER_LEAD.search(prefix)))
+                                and _is_auto_letter_lead(prefix)))
                            and not _contains_paired_quote(
                                "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
                                if cont_set else body))):
@@ -8826,7 +8851,12 @@ _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
+_AUTO_OBJECT_PHRASE = rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?"
+_AUTO_OBJECT_END = re.compile(rf"{_AUTO_OBJECT_PHRASE}(?=\s*[,.;!?]|\s*$)", re.I)
+_AUTO_POSSESSIVE_OBJECT = re.compile(
+    rf"{_AUTO_OBJECT_PHRASE}(?=\s*(?:[,.;!?]|\b(?:and|or)\b)|\s*$)",
+    re.I,
+)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
 # A second predicate needs a clause boundary or a complement. Otherwise a
 # participle inside the location ("in the newly painted hall") looks finite.

@@ -29,6 +29,11 @@ class QuoteGate3437Tests(unittest.TestCase):
                  _seg("which had been spoken before.")],
             ),
             (
+                'And the "Indeed, miss, we cannot wait," which she whispered, startled him.',
+                [_seg("And the"), _seg("Indeed, miss, we cannot wait,", "SPOKEN"),
+                 _seg("which she whispered, startled him.")],
+            ),
+            (
                 'And the "Oh! What a surprise this is!" being all she could say, she left.',
                 [_seg("And the"), _seg("Oh! What a surprise this is!", "SPOKEN"),
                  _seg("being all she could say, she left.")],
@@ -76,6 +81,8 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("He hummed the", "Yes, Sir", "that played on the radio."),
             ("They sang the", "Yes! We Have No Bananas", "which was popular then."),
             ("She read the", "Goodbye, Mr. Chips", "that lay on her desk."),
+            ("She read the", "Écoute! Être Ou Ne Pas", "which hung in the hall."),
+            ("She read the", "Oh! the Pity of It", "which hung in the hall."),
             ("He printed the", "Wait! do not go!", "sign on the wall."),
         )
         for lead, quoted, tail in controls:
@@ -98,6 +105,7 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("In vain was her", "Please, sir, stop; please, Mr. Vale,", "repeated twice over."),
             ("They listened to his", "Turn the valve! Let the steam out!", "and ran."),
             ("They heard her", "Wait… do not go yet!", "from the hall."),
+            ("Her", "Wait! Come back!", "surprised him."),
         )
         for lead, speech, tail in spoken_cases:
             text = f'{lead} "{speech}" {tail}'
@@ -133,6 +141,8 @@ class QuoteGate3437Tests(unittest.TestCase):
             ('He allowed him to write to her "as a friend," and send notes.', "as a friend,"),
             ('She could use "light" magic easily.', "light"),
             ('She lost her "Oh! Calcutta!" tickets on the train.', "Oh! Calcutta!"),
+            ('She lost her "Oh! Calcutta!" tickets and his coat.', "Oh! Calcutta!"),
+            ('She lost her "Oh! Calcutta!" tickets or the other train pass.', "Oh! Calcutta!"),
             ('He played their "Yes! We Have No Bananas" record all night.', "Yes! We Have No Bananas"),
             ('Her "Oh! Calcutta!" tickets were sold to a friend at the gate.', "Oh! Calcutta!"),
         )
@@ -205,6 +215,8 @@ class QuoteGate3437Tests(unittest.TestCase):
         # L2: capitalized non-pronoun mimicry subjects with !/? accept either role (never newly refuse NARRATOR).
         for lead, quoted, tail in (
             ("Marianne mimicked the term", "Unworthy?", "in a sharp tone."),
+            ("Marianne mimicked the term", "Unworthy？", "in a sharp tone."),
+            ("Anne echoed the word", "Never!", "twice."),
             ("Banners echoed the word", "Victory!", "in red letters."),
             ("Reuters echoed the term", "recession!", "in every report."),
         ):
@@ -286,13 +298,21 @@ class QuoteGate3260Tests(unittest.TestCase):
             "He read as follows:",
             "She read, as follows:",
             "She wrote:",
+            "She wrote thus:",
+            "He wrote to his mother:",
+            "He wrote to the old squire as follows:",
             "He sat down and wrote as follows:",
             "I sat down and wrote Mr. Hale as follows:",
             "The letter ran thus:",
             "The old letter ran thus:",
+            "Old Jolyon's letter ran thus:",
             "Her letter was as follows:",
             "The notice stated:",
+            "The notice is as follows:",
             "The note from his brother:",
+            "My note to him was this:",
+            "The note of Mr. Hale ran thus:",
+            "The letter of the Duke was as follows:",
             "This inventory I afterwards translated, and is, word for word, as follows:",
         )
         for lead in leads:
@@ -425,12 +445,24 @@ class QuoteGate3260Tests(unittest.TestCase):
             "His message to the crowd was simple:",
             "He cleared his throat. His message was this:",
             "He opened the letter, then spoke to the room:",
+            "He who once wrote poems spoke thus:",
+            "The man who wrote the book replied as follows:",
+            "The author who wrote it answered thus:",
+            "The man who wrote to his mother spoke thus:",
+            "She wrote and then spoke thus:",
+            "His note of warning was this:",
+            "Her note of triumph ran thus:",
+            "His note of anger was as follows:",
         )
         for lead in speech_leads:
             for opener, closer in (('"', '"'), ("“", "”")):
-                for para_count in (2, 3, 4, 5):
+                for para_count in (1, 2, 3, 4, 5):
                     paras = [f"Part {i} of the speech." for i in range(1, para_count + 1)]
-                    quoted = "\n\n".join(f"{opener}{p}" for p in paras[:-1]) + f"\n\n{opener}{paras[-1]}{closer}"
+                    quoted = (
+                        f"{opener}{paras[0]}{closer}"
+                        if para_count == 1
+                        else "\n\n".join(f"{opener}{p}" for p in paras[:-1]) + f"\n\n{opener}{paras[-1]}{closer}"
+                    )
                     text = f"{lead}\n\n{quoted}"
                     with self.subTest(lead=lead, opener=opener, para_count=para_count):
                         qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
