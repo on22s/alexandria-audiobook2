@@ -19178,6 +19178,17 @@
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_parallel_admissions_cannot_both_consume_the_same_free_bytes"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_unsupported_extensions_store_no_files"
   ]
+  , "test_sec_editor_med": [
+    "tests.test_sec_editor_med.SecEditorMedTests.test_3411_api_runs_rejects_non_positive_limit_with_422"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3506_zh_cn_setup_messages_match_check_saved_server_button_label"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3585_new_i18n_keys_present_in_all_four_catalogs"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3585_readaloud_epub_phase_b_provider_digest_errors_return_localized_400"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3585_readaloud_epub_phase_b_runtime_identity_errors_return_localized_400"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3586_get_model_issues_shard_index_no_double_period_and_logs_oserror_valueerror"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_action_after_script_load_with_absent_chunks_does_not_leak_path"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_action_succeeds_when_chunks_absent_and_snapshot_exists"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_routes_oserror_returns_keyed_book_fault_without_leaking_path"
+  ]
   , "test_sec_err_2": [
     "tests.test_sec_err_2.SecErr2Tests.test_abs_send_reports_damaged_legacy_and_busy_journals"
     , "tests.test_sec_err_2.SecErr2Tests.test_download_routes_report_damaged_legacy_and_pending_journals_without_recovery"

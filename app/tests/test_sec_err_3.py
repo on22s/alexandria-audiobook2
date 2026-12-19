@@ -968,7 +968,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                         patch.object(qwen_runtime, "_open_regular_file", side_effect=fail_index), \
                         self.assertLogs("AlexandriaUI", level="WARNING") as captured:
                     issues, _langs = qwen_runtime.get_model_issues(str(shard_model))
-                self.assertIn("model shard index is unreadable.", issues)
+                self.assertIn("model shard index is unreadable", issues)
                 self.assertNotIn(leaked_model, " ".join(issues))
                 self.assertTrue(any(
                     record.getMessage() == "Qwen model shard index check failed" and record.exc_info
