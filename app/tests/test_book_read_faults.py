@@ -224,10 +224,13 @@ class BookReadFaultTests(unittest.TestCase):
                 for name, call in download_calls:
                     with self.subTest(route=name, fault="valid_pending"):
                         response = call(client)
-                        # Pins main's generic 500 for valid pending journals until leftover #3487 is fixed.
-                        self.assertEqual(500, response.status_code)
-                        if not name.startswith("HEAD "):
-                            self.assertNotEqual(books.BookTransactionError.DETAIL, response.text)
+                        if name.startswith("HEAD "):
+                            self.assertEqual(409, response.status_code)
+                        else:
+                            self._assert_fault(
+                                response, root, 409,
+                                "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
+                                "error.book.chunk_snapshot_unreadable")
                         self.assertEqual(pending_bytes, journal.read_bytes())
                 recover.assert_not_called()
 

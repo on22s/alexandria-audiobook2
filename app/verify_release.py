@@ -280,10 +280,10 @@ MINIMUM_UNIT_TESTS = 500
 
 
 def get_unit_test_floor(shard_count=1):
-    """Return the fewest tests one discovery run may report: ceil(500 / N) for one of N shards.
+    """Return the fewest tests one discovery run may report: ceil(MINIMUM_UNIT_TESTS / N) for one of N shards.
 
-    One shard holds about 1/N of the suite, so a fixed 500 refused a small
-    shard whose tests all passed (#2667). Unsharded (N = 1) keeps exactly 500.
+    One shard holds about 1/N of the suite, so a fixed MINIMUM_UNIT_TESTS refused a small
+    shard whose tests all passed (#2667). Unsharded (N = 1) keeps exactly MINIMUM_UNIT_TESTS.
     The local isolated runner applies this to its aggregate total, so it uses N = 1.
     """
     if type(shard_count) is not int or shard_count < 1:
