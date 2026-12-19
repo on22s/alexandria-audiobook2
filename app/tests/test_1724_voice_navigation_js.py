@@ -37,7 +37,7 @@ const rosterSlice=core.slice(core.indexOf('const emptyVoiceRoster'),core.indexOf
 const metaSlice=core.slice(core.indexOf('function getTraitBadgeHtml('),core.indexOf('function getStateVoiceCardsMarkup('));
 const cardsSlice=core.slice(core.indexOf('function getStateVoiceCardsMarkup('),core.indexOf('function getSavedAdapterOption('));
 const collectSlice=core.slice(core.indexOf('function collectVoiceConfig('),core.indexOf('function onVoiceReadyChange('));
-const voiceStateSlice=core.slice(core.indexOf('let _voiceResourcesRefreshedAt'),core.indexOf('function getVoiceSeedRepairMarkup('));
+const voiceStateSlice=core.slice(core.indexOf('let _voiceResourcesRefreshedAt'),core.indexOf('window.applyStableVoiceSeeds ='));
 const loadVoicesSlice=core.slice(core.indexOf('async function loadVoices('),core.indexOf('window.selectVoiceVersion'));
 const navSlice=core.slice(core.indexOf('function getTabLink('),core.indexOf('function restoreTab('));
 function makeElement(id){return {id,setAttribute(){},getAttribute(){return null;},removeAttribute(){},children:[],checked:false,value:'',textContent:'',innerHTML:'',listeners:{},dataset:{},style:{},disabled:false,
