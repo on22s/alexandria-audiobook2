@@ -6022,6 +6022,8 @@
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_region_repairs_stay_linear"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_repeated_curly_reopenings_need_no_second_walk"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_reply_release_keeps_main_at_both_ends_without_a_tabled_attribution"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_reply_release_near_misses_keep_main_at_reply_end"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_reply_release_near_misses_keep_main_at_report_end"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_reply_release_with_a_tabled_pronoun_and_verb"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round2_findings_controls_and_mutant_guards"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_frozen_case_folding_and_mutant_guards"

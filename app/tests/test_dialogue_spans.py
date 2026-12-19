@@ -7331,9 +7331,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             self.assertEqual([end, end + 1], [c for c in cuts if c in (end, end + 1)])
 
     def test_reply_release_keeps_main_at_both_ends_without_a_tabled_attribution(self):
-        near = self._near_misses()
-        self.assertGreaterEqual(len(near), 150)
-        for tail in self._SCORE13_WITNESSES + self._CLOSED_LIST_KEEPS + near:
+        for tail in self._SCORE13_WITNESSES + self._CLOSED_LIST_KEEPS:
             for quote in ('"Hold the line!"', '"Hold the line,"'):
                 with self.subTest(end="reply", tail=tail, quote=quote):
                     self._assert_keeps_main("they asked.", f"{quote} {tail}")
@@ -7351,6 +7349,21 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         for separator in ("\n", "\t", "  ", "\u00a0"):
             with self.subTest(end="report", separator=separator):
                 self._assert_keeps_main("she said.", '"Steady!" she said.', separator)
+
+    def test_reply_release_near_misses_keep_main_at_report_end(self):
+        near = self._near_misses()
+        self.assertGreaterEqual(len(near), 150)
+        for tail in near:
+            with self.subTest(end="report", tail=tail):
+                self._assert_keeps_main(tail, '"Steady!" she said.')
+
+    def test_reply_release_near_misses_keep_main_at_reply_end(self):
+        near = self._near_misses()
+        self.assertGreaterEqual(len(near), 150)
+        for tail in near:
+            for quote in ('"Hold the line!"', '"Hold the line,"'):
+                with self.subTest(end="reply", tail=tail, quote=quote):
+                    self._assert_keeps_main("they asked.", f"{quote} {tail}")
 
     def test_reply_release_with_a_tabled_pronoun_and_verb(self):
         for report, reply in (("they asked.", '"Steady!" she said.'), ("they asked.", '"Steady!" they asked.'),
