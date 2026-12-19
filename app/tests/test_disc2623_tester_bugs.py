@@ -1,4 +1,6 @@
 """Regression tests for Discussion #2623 tester-reported bugs 1 through 6."""
+import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -10,7 +12,7 @@ import wave
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -370,6 +372,74 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             self.assertNotIn(RECOVERY_CAST_INVALIDATED, updated_state)
 
 
+    def _start_and_wait(self, root, uploads, script_path, book_b, *, start_over):
+        started_event = threading.Event()
+
+        def fake_run_process(*_args, **_kwargs):
+            started_event.set()
+            return 0
+
+        with patch.object(script_router, "DATA_DIR", str(root)), \
+             patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+             patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
+             patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
+             patch.object(core, "DATA_DIR", str(root)), \
+             patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
+             patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
+             patch.object(script_router, "three_pass_refusal", return_value=None), \
+             patch.object(script_router, "run_process", side_effect=fake_run_process):
+            # Start over runs its worker in a thread; a plain start queues it
+            # on the request's background tasks, so run those here.
+            background = BackgroundTasks()
+            result = script_router.start_script_generation(
+                background_tasks=background,
+                input_file=str(book_b),
+                request=script_router.GenerateScriptRequest(start_over=start_over),
+            )
+            asyncio.run(background())
+            self.assertTrue(started_event.wait(timeout=5))
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and (
+                core.is_task_running("script", core.process_state) or "script" in core._task_claims
+            ):
+                time.sleep(0.01)
+        return result
+
+    def test_start_without_checkpoint_clears_recovery_cast_invalidated_flag(self):
+        # No checkpoint and no explicit discard: a fresh run still sets a new
+        # cast baseline, so the stale-recovery flag must go.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            os.remove(three_pass_checkpoint_path(str(script_path)))
+            state_path = root / "state.json"
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state[RECOVERY_CAST_INVALIDATED] = True
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            result = self._start_and_wait(root, uploads, script_path, book_b, start_over=False)
+            self.assertEqual(result.get("status"), "started")
+            self.assertNotIn(RECOVERY_CAST_INVALIDATED, json.loads(state_path.read_text(encoding="utf-8")))
+
+    def test_start_over_ignores_changed_script_base_of_discarded_checkpoint(self):
+        # Start over discards the checkpoint, so a script edited since that
+        # checkpoint began must not refuse the new run.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "annotate", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "incomplete", "diagnostic_failures": []},
+            )
+            state_path = root / "state.json"
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["script_generation_base_sha256"] = "0" * 64
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            result = self._start_and_wait(root, uploads, script_path, book_b, start_over=True)
+            self.assertEqual(result.get("status"), "started")
+
+
 class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
     """Bug 2: Auto-saving default voice configs on Voices load must keep
     _voiceCardsRevision and the seed-repair banner in sync so Apply stable seeds succeeds."""
@@ -402,6 +472,9 @@ class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
                 self.assertIn("seed_changes", body)
                 names = {c["name"] for c in body["seed_changes"]}
                 self.assertEqual(names, {"OLD_CHAR", "NARRATOR"})
+                # The JS treats a reply without the token as an unconfirmed save.
+                self.assertEqual(body["status"], "saved")
+                self.assertEqual(body["book_token"], snap["book_token"])
 
     def test_apply_stable_seeds_succeeds_after_autosave_advances_revision_js(self):
         js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
@@ -560,6 +633,7 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
                 body = resp.json()
                 self.assertIn("seed_changes", body)
                 self.assertEqual({c["name"] for c in body["seed_changes"]}, {"OTHER_TAB_NEW", "NARRATOR"})
+                self.assertEqual(body["status"], "saved")
 
     def test_narrator_strategy_seed_banner_safeguard_and_reload_reset_js(self):
         js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
@@ -821,6 +895,14 @@ vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelS
 class Bug3VoiceLibraryCreateCastExistOkTests(unittest.TestCase):
     """Bug 3: keepCurrentVoicesIfAsked must not trigger a routine 409 when the cast exists."""
 
+    def test_library_publish_never_falls_back_to_a_non_atomic_write(self):
+        with patch.object(vl_router, "_lock_voice_library", return_value=contextlib.nullcontext()), \
+             patch.object(vl_router, "_load_voice_library", return_value={}), \
+             patch.object(vl_router, "atomic_json_write") as write:
+            self.assertEqual(vl_router._mutate_voice_library(lambda lib: "done"), "done")
+        write.assert_called_once()
+        self.assertIs(write.call_args.kwargs.get("allow_nonatomic_fallback"), False)
+
     def test_create_cast_exist_ok_returns_200_without_409(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib_path = Path(tmp) / "voice_library.json"
@@ -995,6 +1077,7 @@ class Bugs456ExternalPersonaDesignTests(unittest.TestCase):
                 ["type", "description", "ref_text", "persona_status"],
             )
             self.assertEqual(voice_config["ALICE"]["type"], "design")
+            self.assertEqual(voice_config["ALICE"]["persona_status"], "generated")
 
     def test_is_external_design_engine_shared_helper(self):
         from external_tts_design import is_external_design_engine
