@@ -2910,6 +2910,27 @@ def get_review_speaker_bound_entry(entry, original_entries, reference_entries, b
 
 
 _BRACKET_NARRATION_LABELS = frozenset({'narrator', 'narration', 'narrative'})
+_BRACKET_SYSTEM_DISALLOWED_FIELDS = ('speaker_gender', 'speaker_age_group', 'speaker_ageless')
+
+
+def _get_filtered_bracket_role_annotations(annotations, role, *, rejected):
+    """Return the annotation subset a bracket_role row may receive (#2989)."""
+    if rejected:
+        return {}
+    filtered = dict(annotations)
+    if role == 'system':
+        if filtered.get('type') == 'SPOKEN':
+            filtered.pop('type', None)
+        if filtered.get('spoken') is True:
+            filtered.pop('spoken', None)
+        for field in _BRACKET_SYSTEM_DISALLOWED_FIELDS:
+            filtered.pop(field, None)
+        return filtered
+    if filtered.get('type') == 'NARRATOR':
+        filtered.pop('type', None)
+    if filtered.get('spoken') is False:
+        filtered.pop('spoken', None)
+    return filtered
 
 
 def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annotations=None):
@@ -2936,28 +2957,18 @@ def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annota
     result = dict(entry)
     result[BRACKET_ROLE_FIELD] = role
 
+    rejected = False
+    warning = None
     if role == 'system':
-        if annotations.get('type') == 'SPOKEN':
-            annotations.pop('type', None)
-        if annotations.get('spoken') is True:
-            annotations.pop('spoken', None)
         result['speaker'] = SYSTEM_SPEAKER
         if get_case_folded(proposed) != get_case_folded(SYSTEM_SPEAKER):
-            for field in REVIEW_SPEAKER_FIELDS:
-                annotations.pop(field, None)
-            return result, annotations, {
+            rejected = True
+            warning = {
                 'code': 'review_bracket_role_preserved',
                 'message': (f"Bracket system row kept speaker {SYSTEM_SPEAKER} "
                             f"(ignored proposed speaker '{proposed}')."),
             }
-        return result, annotations, None
-
-    # role == 'speech'
-    if annotations.get('type') == 'NARRATOR':
-        annotations.pop('type', None)
-    if annotations.get('spoken') is False:
-        annotations.pop('spoken', None)
-    if get_case_folded(proposed) in _BRACKET_NARRATION_LABELS:
+    elif get_case_folded(proposed) in _BRACKET_NARRATION_LABELS:
         original_speaker = next(
             (str(original.get('speaker', '')).strip() for original in original_entries
              if isinstance(original, dict)
@@ -2967,14 +2978,14 @@ def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annota
         )
         if original_speaker:
             result['speaker'] = original_speaker
-            for field in REVIEW_SPEAKER_FIELDS:
-                annotations.pop(field, None)
-            return result, annotations, {
+            rejected = True
+            warning = {
                 'code': 'review_bracket_role_preserved',
                 'message': (f"Bracket speech row kept speaker {original_speaker} "
                             f"(ignored proposed speaker '{proposed}')."),
             }
-    return result, annotations, None
+    annotations = _get_filtered_bracket_role_annotations(annotations, role, rejected=rejected)
+    return result, annotations, warning
 
 
 def get_review_labelled_entries(batch_entries, ordered):
