@@ -706,6 +706,142 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(res2.returncode, 2, res2.stdout + res2.stderr)
             self.assertIn("not the pinned", res2.stderr)
 
+    def test_column_mapping_mutant_regressions(self):
+        # #3475: kill N7 (prose pipe), N11 (indented resync > 1), N10 (multi-char entity), N5 (escaped dash).
+        cases = [
+            # N7: unescaped pipe in prose must not be treated as an escaped table pipe.
+            (["Use `a|b` then x - y here."], {1}, [(1, 18, "Unslop.Dashes")]),
+            # N11: indented continuation line resyncs more than 1 position past the newline.
+            (["First line", "    second - line."], {2}, [(2, 12, "Unslop.Dashes")]),
+            (["- First line", "    second - line."], {2}, [(2, 12, "Unslop.Dashes")]),
+            # N10: &NotEqualTilde; decodes to 2 code points; advance by len(unescaped), not 1.
+            (['See [x](https://a.b "&NotEqualTilde; B - title") now.'], {1}, [(1, 40, "Unslop.Dashes")]),
+            (['[x](https://a.b "&NotEqualTilde; B - title")'], {1}, [(1, 36, "Unslop.Dashes")]),
+            # N5: escaped dash maps to the dash column, not the backslash column.
+            (["A \\- b here."], {1}, [(1, 4, "Unslop.Dashes")]),
+        ]
+        for lines, wanted, expected in cases:
+            alerts = tool.scan_lines(lines, wanted)
+            self.assertEqual([(a[0], a[1], a[2]) for a in alerts], expected, lines)
+
+    def test_unmapped_title_line_raises_check_error(self):
+        # #3476: a link title line that fails column mapping must raise CheckError, never skip silently.
+        source = 'See [x](https://a.b "B - title") now.'
+        line_col = [(0, i + 1) for i in range(len(source))]
+        with mock.patch.object(tool, "_map_decoded_chars", return_value=([("B", (0, 22))], 25)):
+            with self.assertRaisesRegex(tool.CheckError, "could not map link title line"):
+                tool._split_title_lines(source, 21, "B - title", line_col)
+        with mock.patch.object(tool, "_map_decoded_chars",
+                               return_value=([("B", (0, 22)), ("x", None)], 25)):
+            with self.assertRaisesRegex(tool.CheckError, "could not map link title line"):
+                tool._split_title_lines(source, 21, "Bx", line_col)
+        with mock.patch.object(tool, "_map_decoded_chars",
+                               return_value=([("B", (0, 22)), ("x", (0, 23)), ("y", (0, 24))], 25)):
+            with self.assertRaisesRegex(tool.CheckError, "could not map link title line"):
+                tool._split_title_lines(source, 21, "Bx", line_col)
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines('See [x](https://a.b "a\nb")', 21, "a\nb", line_col[:23])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines('See [x](https://a.b "a\n  x")', 21, "a\nb", line_col[:23])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines(source, 21, "B - title", line_col[:21])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines(source, 21, "B - title", line_col[:20])
+        # End-to-end via main(): exits 2 with a message on stderr.
+        real_map = tool._map_decoded_chars
+
+        def _short_title_map(decoded, src, pos, lc):
+            if decoded == "B - title":
+                return [("B", (0, 22))], 25
+            return real_map(decoded, src, pos, lc)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            body = Path(scratch) / "body.md"
+            body.write_text(source + "\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with mock.patch.object(tool, "get_vale_binary", return_value=Path("vale")), \
+                    mock.patch.object(tool, "_map_decoded_chars", side_effect=_short_title_map), \
+                    redirect_stderr(stderr):
+                rc = tool.main(["--text", str(body)])
+            self.assertEqual(rc, 2)
+            self.assertIn("could not map link title line", stderr.getvalue())
+
+    def test_get_markdown_parser_restores_sys_path(self):
+        # #3478: wheel paths must not remain on sys.path after load, on success or error,
+        # while repeated calls return the same working parser and keep pre-existing entries.
+        vale_home = str(tool.get_vale_home())
+        check_path = str(REPO / "tools" / "vale" / "check.py")
+        env = dict(os.environ, AA2_VALE_HOME=vale_home)
+        env.pop("ARGV0", None)
+        probe_clean = (
+            "import importlib.util, json, sys; "
+            f"spec = importlib.util.spec_from_file_location('chk', {check_path!r}); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+            "wheels = list(m.get_markdown_wheels()); "
+            "before = list(sys.path); "
+            "p1 = m.get_markdown_parser(); "
+            "after1 = list(sys.path); "
+            "p2 = m.get_markdown_parser(); "
+            "after2 = list(sys.path); "
+            "tokens = p2.parse('A - B'); "
+            "print(json.dumps({'same_after1': after1 == before, 'same_after2': after2 == before, "
+            "'wheels_present': [w for w in wheels if w in after1], "
+            "'same_parser': p1 is p2, 'has_tokens': bool(tokens)}))"
+        )
+        res = subprocess.run([sys.executable, "-c", probe_clean], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        import json
+        data = json.loads(res.stdout)
+        self.assertTrue(data["same_after1"], data)
+        self.assertTrue(data["same_after2"], data)
+        self.assertEqual(data["wheels_present"], [], data)
+        self.assertTrue(data["same_parser"], data)
+        self.assertTrue(data["has_tokens"], data)
+
+        # Pre-existing wheel entry stays on sys.path while the newly inserted wheel is removed.
+        probe_preexisting = (
+            "import importlib.util, json, sys; "
+            f"spec = importlib.util.spec_from_file_location('chk', {check_path!r}); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+            "wheels = list(m.get_markdown_wheels()); "
+            "sys.path.insert(0, wheels[1]); "
+            "before = list(sys.path); "
+            "m.get_markdown_parser(); "
+            "print(json.dumps({'same': sys.path == before, 'has_w0': wheels[0] in sys.path, "
+            "'has_w1': wheels[1] in sys.path}))"
+        )
+        res_pre = subprocess.run([sys.executable, "-c", probe_preexisting], env=env, capture_output=True, text=True)
+        self.assertEqual(res_pre.returncode, 0, res_pre.stderr)
+        pre_data = json.loads(res_pre.stdout)
+        self.assertTrue(pre_data["same"], pre_data)
+        self.assertFalse(pre_data["has_w0"], pre_data)
+        self.assertTrue(pre_data["has_w1"], pre_data)
+
+        # Error path (preloaded wrong markdown_it) also restores sys.path.
+        with tempfile.TemporaryDirectory() as scratch:
+            fake_site = Path(scratch) / "fake_site"
+            (fake_site / "markdown_it").mkdir(parents=True)
+            (fake_site / "markdown_it" / "__init__.py").write_text('__version__ = "4.2.0"\n', encoding="utf-8")
+            err_env = dict(env, PYTHONPATH=f"{fake_site}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+            probe_err = (
+                "import importlib.util, json, sys, markdown_it; "
+                f"spec = importlib.util.spec_from_file_location('chk', {check_path!r}); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "wheels = list(m.get_markdown_wheels()); "
+                "before = list(sys.path); "
+                "raised = False\n"
+                "try:\n    m.get_markdown_parser()\n"
+                "except m.CheckError:\n    raised = True\n"
+                "print(json.dumps({'raised': raised, 'same': sys.path == before, "
+                "'wheels_present': [w for w in wheels if w in sys.path]}))"
+            )
+            res_err = subprocess.run([sys.executable, "-c", probe_err], env=err_env, capture_output=True, text=True)
+            self.assertEqual(res_err.returncode, 0, res_err.stderr)
+            err_data = json.loads(res_err.stdout)
+            self.assertTrue(err_data["raised"], err_data)
+            self.assertTrue(err_data["same"], err_data)
+            self.assertEqual(err_data["wheels_present"], [], err_data)
+
 
 # The spaced-hyphen and "--" allowlist: (entry, text it passes, nearest prose
 # shape it flags). Everything else is a dash by default.
@@ -796,6 +932,101 @@ class MergeTests(unittest.TestCase):
     def test_unscanned_rules_pass_through(self):
         vale = [(1, 1, "Unslop.AIWords", "unslop 7: x.")]
         self.assertEqual(tool.merge_alerts(vale, []), vale)
+
+    def test_col1_vale_fallback_uses_scanner_column_for_entity(self):
+        # #3477: replace Vale's col-1 fallback (plus footnote shift) only when source has an entity.
+        vale = [(1, 1, "Unslop.Dashes", self.DASH)]
+        scan = [(1, 3, "Unslop.Dashes", self.DASH)]
+        self.assertEqual(tool.merge_alerts(vale, scan, ["A &mdash; B here."]), scan)
+        # Without source lines, do not rewrite col 1.
+        self.assertEqual(tool.merge_alerts(vale, scan), vale)
+        # Non-entity scanner alert at col 3 leaves Vale's col 1 alone.
+        self.assertEqual(tool.merge_alerts(vale, scan, ["A — B here."]), vale)
+        # Literal entity text that html.unescape does not decode is not treated as an entity.
+        self.assertEqual(tool.merge_alerts(vale, scan, ["A &zzzzz; B."]), vale)
+        # Footnote continuation shift (shift=4): Vale reports col 5 (1+4).
+        self.assertEqual(
+            tool.merge_alerts([(1, 5, "Unslop.Dashes", self.DASH)],
+                              [(1, 7, "Unslop.Dashes", self.DASH)],
+                              ["    A &mdash; B."], [4]),
+            [(1, 7, "Unslop.Dashes", self.DASH)],
+        )
+        # When Vale returns two alerts and scanner has one entity, do not mark the matched one [Vale only].
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH), (1, 12, "Unslop.Dashes", self.DASH)],
+                              [(1, 3, "Unslop.Dashes", self.DASH)],
+                              ["A &mdash; B here."]),
+            [(1, 3, "Unslop.Dashes", self.DASH), (1, 12, "Unslop.Dashes", self.DASH + " [Vale only]")],
+        )
+        # Multiple entities where Vale emits only one col-1 alert: first moves, second stays [scanner only].
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH)],
+                              [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH)],
+                              ["A &mdash; B and C &mdash; D."]),
+            [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH + " [scanner only]")],
+        )
+        # When Vale's col-1 alert genuinely agrees with scanner's col-1 alert, leave it untouched.
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH)],
+                              [(1, 1, "Unslop.Dashes", self.DASH), (1, 11, "Unslop.Dashes", self.DASH)],
+                              ["— A and B &mdash; C."]),
+            [(1, 1, "Unslop.Dashes", self.DASH), (1, 11, "Unslop.Dashes", self.DASH + " [scanner only]")],
+        )
+        # Two col-1 Vale fallbacks consume distinct unmatched entity alerts in order.
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH), (1, 1, "Unslop.Dashes", self.DASH)],
+                              [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH)],
+                              ["A &mdash; B and C &mdash; D."]),
+            [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH)],
+        )
+        # Line 2 of 3, even entity column (col 4), and tab footnote shift=1 kill boundary/bit-op mutants.
+        self.assertEqual(
+            tool.merge_alerts([(2, 1, "Unslop.Dashes", self.DASH)],
+                              [(2, 4, "Unslop.Dashes", self.DASH)],
+                              ["intro", "AB &mdash; C", "outro"], [0, 0, 0]),
+            [(2, 4, "Unslop.Dashes", self.DASH)],
+        )
+        self.assertEqual(
+            tool.merge_alerts([(2, 2, "Unslop.Dashes", self.DASH)],
+                              [(2, 4, "Unslop.Dashes", self.DASH)],
+                              ["[^1]: first", "\tA &mdash; B", "outro"], [0, 1, 0]),
+            [(2, 4, "Unslop.Dashes", self.DASH)],
+        )
+        # Line 2 agreeing col-1 alert stays untouched even when another entity sits later on the line.
+        self.assertEqual(
+            tool.merge_alerts([(2, 1, "Unslop.Dashes", self.DASH)],
+                              [(2, 1, "Unslop.Dashes", self.DASH), (2, 11, "Unslop.Dashes", self.DASH)],
+                              ["intro", "— A and B &mdash; C.", "outro"]),
+            [(2, 1, "Unslop.Dashes", self.DASH), (2, 11, "Unslop.Dashes", self.DASH + " [scanner only]")],
+        )
+        # A Vale alert past col 1 is never rewritten to an unmatched entity.
+        self.assertEqual(
+            tool.merge_alerts([(2, 5, "Unslop.Dashes", self.DASH)],
+                              [(2, 11, "Unslop.Dashes", self.DASH)],
+                              ["intro", "A B C D E &mdash; F.", "outro"]),
+            [(2, 5, "Unslop.Dashes", self.DASH)],
+        )
+        # Already-matched entity column is excluded from unmatched_entities.
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH), (1, 2, "Unslop.Dashes", self.DASH)],
+                              [(1, 2, "Unslop.Dashes", self.DASH), (1, 11, "Unslop.Dashes", self.DASH)],
+                              ["A&mdash;B &mdash; C."]),
+            [(1, 2, "Unslop.Dashes", self.DASH), (1, 11, "Unslop.Dashes", self.DASH)],
+        )
+        # Fewer Vale alerts than scanner alerts does not mark an unmatched non-col-1 Vale alert [Vale only].
+        self.assertEqual(
+            tool.merge_alerts([(1, 5, "Unslop.Dashes", self.DASH)],
+                              [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH)],
+                              ["A B C D E F."]),
+            [(1, 3, "Unslop.Dashes", self.DASH + " [scanner only]"), (1, 5, "Unslop.Dashes", self.DASH)],
+        )
+        # Unsorted scanned_alerts still rewrite Vale's col-1 fallback to the earliest entity column.
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH)],
+                              [(1, 19, "Unslop.Dashes", self.DASH), (1, 3, "Unslop.Dashes", self.DASH)],
+                              ["A &mdash; B and C &mdash; D."]),
+            [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH + " [scanner only]")],
+        )
 
 
 @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
@@ -1792,6 +2023,45 @@ class ValeCanaryTests(unittest.TestCase):
             body.write_text("A body — with a dash.\n", encoding="utf-8")
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(tool.main(["--text", str(body)]), 1)
+
+    def test_entity_dashes_and_arrows_report_exact_columns(self):
+        # #3477: Vale reports col 1 for entity dashes/arrows in body text; merge_alerts uses scanner col.
+        for text, expected in (
+            ("A &mdash; B here.\n", [(1, 3, "Unslop.Dashes", False)]),
+            ("A &#8212; B here.\n", [(1, 3, "Unslop.Dashes", False)]),
+            ("A &#x2014; B here.\n", [(1, 3, "Unslop.Dashes", False)]),
+            ("A &ndash; B here.\n", [(1, 3, "Unslop.Dashes", False)]),
+            ("A &rarr; B here.\n", [(1, 3, "Unslop.Arrows", False)]),
+            ("A &mdash; B and C - D here.\n", [(1, 3, "Unslop.Dashes", False), (1, 19, "Unslop.Dashes", False)]),
+            ("A &mdash; B and C &mdash; D here.\n", [(1, 3, "Unslop.Dashes", False), (1, 19, "Unslop.Dashes", True)]),
+            ("[^1]: first para.\n\n    A &mdash; B here.\n", [(3, 7, "Unslop.Dashes", False)]),
+        ):
+            lines = tool.split_lines(text)
+            alerts = self._lint(text, set(range(1, len(lines) + 1)))
+            got = [(a[1], a[2], a[3], "only]" in a[4]) for a in alerts]
+            self.assertEqual(got, expected, text)
+
+    def test_n10_multi_char_entity_title_reports_exact_column(self):
+        # #3475 N10: full lint path reports 1:40 Unslop.Dashes (not silent drop).
+        alerts = self._lint('See [x](https://a.b "&NotEqualTilde; B - title") now.\n', {1})
+        self.assertEqual([(a[1], a[2], a[3]) for a in alerts], [(1, 40, "Unslop.Dashes")])
+        self.assertNotIn("only]", alerts[0][4])
+
+    def test_symlinked_vale_home_runs_check_sh(self):
+        # #3475 N12: symlinked AA2_VALE_HOME must resolve via realpath and exit 1 (not 2).
+        real_home = tool.get_vale_home()
+        check_sh = REPO / "tools" / "vale" / "check.sh"
+        with tempfile.TemporaryDirectory() as scratch:
+            link_home = Path(scratch) / "vale-link"
+            os.symlink(str(real_home), link_home)
+            body = Path(scratch) / "body.md"
+            body.write_text("A - B here.\n", encoding="utf-8")
+            env = dict(os.environ, AA2_VALE_HOME=str(link_home))
+            env.pop("ARGV0", None)
+            runner = [shutil.which("bash"), str(check_sh)] if os.name == "nt" else [str(check_sh)]
+            res = subprocess.run([*runner, "--text", str(body)], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn(":1:3: Unslop.Dashes", res.stdout)
 
 
 if __name__ == "__main__":

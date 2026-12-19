@@ -70,6 +70,8 @@ const cases = [
  ['bread',     true,  'bread'],
  ['light',     true,  'light'],
  ['super-night', false, 'super-night'],
+ ['pc98',      true,  'pc98'],
+ ['pc98-dark', false, 'pc98-dark'],
  ['bogus',     true,  'night'],
  ['bogus',     false, 'light'],
 ];
@@ -159,7 +161,7 @@ assert.strictEqual(document.documentElement.getAttribute('data-theme') || 'light
         # Derive the expected key list from THEMES so adding a theme cannot leave
         # the two copies quietly out of step.
         keys = re.findall(r"\{ key: '([^']+)'", self.helpers())
-        self.assertEqual(6, len(keys))
+        self.assertEqual(8, len(keys))
         self.assertIn('[' + ', '.join("'" + k + "'" for k in keys) + ']', snippet)
         self.assertIn("(prefers-color-scheme: dark)", snippet)
         self.assertIn("t = dark ? 'night' : 'light';", snippet)
@@ -177,7 +179,7 @@ assert.strictEqual(document.documentElement.getAttribute('data-theme') || 'light
         tokens = TOKENS.read_text(encoding='utf-8')
         for token in ('--nav-link:', '--nav-control:', '--nav-control-border:'):
             self.assertIn(token, tokens)
-        for theme in ('night', 'super-night', 'cyberpunk', 'bread', 'leek'):
+        for theme in ('night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'):
             self.assertIn('html[data-theme="' + theme + '"]', tokens)
 
 
