@@ -1425,6 +1425,14 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual([("ALICE", ("THEMEN",))], _rows_summary(merged_r3f3))
         self.assertEqual([("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_r3f3)
 
+        # Punctuation-only / empty aliases with empty identity key are skipped cleanly (kills :979 bool-operand-drop).
+        merged_empty_key, dropped_empty_key, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": []}],
+            [{"name": "ALICE", "aliases": ["...", ""]}],
+        )
+        self.assertEqual([("ALICE", ())], _rows_summary(merged_empty_key))
+        self.assertEqual([], dropped_empty_key)
+
         # R2-F2 end-to-end: singular prepositional / "other" rows pass; definite & possessive plurals refuse.
         r2_f2_refuse_cases = [
             ("the_three_musketeers", "The three musketeers, Athos and Porthos, drew swords.",
