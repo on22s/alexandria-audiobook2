@@ -143,6 +143,9 @@ class CastingApiTests(unittest.TestCase):
                 self.assertNotIn(str(self.marks.parent), response.text)
                 self.assertNotIn(str(self.marks), response.text)
                 joined = '\n'.join(captured.output)
+                self.assertTrue(
+                    any(record.getMessage() == 'Casting marks are unreadable or corrupt' for record in captured.records),
+                    joined)
                 self.assertIn('casting marks are unreadable', joined)
                 self.assertIn('Permission denied', joined)
 
@@ -159,7 +162,11 @@ class CastingApiTests(unittest.TestCase):
         self.assertEqual('error.voice.casting_marks_corrupt', body['message_key'])
         self.assertNotIn(str(self.marks.parent), response.text)
         self.assertNotIn(str(self.marks), response.text)
-        self.assertIn('Permission denied', '\n'.join(captured.output))
+        joined = '\n'.join(captured.output)
+        self.assertTrue(
+            any(record.getMessage() == 'Casting marks are unreadable or corrupt' for record in captured.records),
+            joined)
+        self.assertIn('Permission denied', joined)
 
     def test_collection_saves_clone_and_applies_through_existing_book_fence(self):
         created = self.client.post('/api/voice_library/casts', json={'name': 'Collection'})

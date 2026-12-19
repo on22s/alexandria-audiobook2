@@ -87,6 +87,14 @@ class SecErr2Tests(unittest.TestCase):
                         self.assertNotIn(leaked_path, response.text)
                         self.assertNotIn(err_msg, response.text)
                         joined = "\n".join(captured.output)
+                        expected_log = (
+                            "EPUB read-aloud receipt is invalid"
+                            if key == "error.epub.receipt_invalid"
+                            else "EPUB read-aloud is invalid"
+                        )
+                        self.assertTrue(
+                            any(record.getMessage() == expected_log for record in captured.records),
+                            joined)
                         self.assertIn(err_msg, joined)
                         self.assertIn(leaked_path, joined)
 
