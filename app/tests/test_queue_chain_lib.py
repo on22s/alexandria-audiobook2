@@ -132,5 +132,74 @@ wait_for_chain fixture.sh 7
         self.assertEqual(["5", "5", "2"], re.findall(r"SLEEP=(\d+)",result.stdout))
 
 
+class OvernightCpuArmCheckTests(unittest.TestCase):
+    SCRIPT = REPO / "run_chains" / "overnight_cpu_20260818.sh"
+
+    def _run_score_arms(self, pgrep_body):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "ab_test_runtime"
+            (runtime / "experiments").mkdir(parents=True)
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            (runtime / "experiments" / "respelling_e_row__e.json").write_text("{}", encoding="utf-8")
+            script = self.SCRIPT.read_text(encoding="utf-8")
+            start = script.index("arm_running() {") if "arm_running() {" in script else script.index("score_arms() {")
+            end = script.index("\nnote \"CPU OVERNIGHT START\"", start)
+            body = f"""set -uo pipefail
+runtime="{runtime.as_posix()}"
+REPO="{Path(tmp).as_posix()}"
+OUT="{out_dir.as_posix()}"
+python=fake_py
+note() {{ echo "NOTE: $*"; }}
+sleep() {{ exit 0; }}
+fake_py() {{ printf '%s\\n' "$2" >> "$OUT/scored.txt"; }}
+pgrep() {{ {pgrep_body}; }}
+{script[start:end]}
+score_arms
+"""
+            res = run_bash_fixture(["-c", body], capture_output=True, text=True, timeout=10)
+            scored = (out_dir / "scored.txt").read_text(encoding="utf-8").splitlines() if (out_dir / "scored.txt").exists() else []
+            return res, scored
+
+    def test_script_parses_and_excludes_self_pids(self):
+        out = run_bash_fixture(["-n", str(self.SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(0, out.returncode, out.stderr)
+        src = self.SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("arm_running", src)
+        for owner in ("$$", "$PPID", "${BASHPID:-}"):
+            self.assertIn(owner, src)
+
+    def test_self_match_pids_do_not_block_arm_scoring(self):
+        for expr in ('echo "$$"', 'echo "$PPID"', 'echo "$BASHPID"', 'return 1'):
+            with self.subTest(expr=expr):
+                res, scored = self._run_score_arms(expr)
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                self.assertEqual(1, len(scored), f"expected arm e to be scored for {expr}: {res.stdout}")
+                self.assertTrue(scored[0].endswith("respelling_e_row__e.json"))
+
+    def test_unrelated_running_pid_keeps_arm_pending(self):
+        res, scored = self._run_score_arms('echo "999999"')
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertEqual([], scored)
+
+    def test_arm_running_cleans_up_pidfile_when_interrupted_during_pgrep(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "arm.pid"
+            script = self.SCRIPT.read_text(encoding="utf-8")
+            start = script.index("arm_running() {")
+            end = script.index("\nscore_arms() {", start)
+            body = f"""set -uo pipefail
+mktemp() {{ : > "{pidfile.as_posix()}"; printf '%s\\n' "{pidfile.as_posix()}"; }}
+pgrep() {{ kill -TERM "${{BASHPID:-$$}}"; }}
+{script[start:end]}
+arm_running e
+"""
+            res = run_bash_fixture(["-c", body], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(0, res.returncode)
+            self.assertFalse(pidfile.exists(), "pidfile leaked after SIGTERM during pgrep")
+
+
 if __name__ == "__main__":
     unittest.main()
