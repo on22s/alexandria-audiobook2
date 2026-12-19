@@ -9,33 +9,28 @@ import book_state_transaction as books
 from fastapi import HTTPException
 
 from tests import test_review15_regressions as prior
-from tests.test_recovery_validation_matrix import _content_spec_digest
+from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
+from tests.test_recovery_validation_matrix import _content_spec_digest, _prompt_batch
 from tests.test_support import intercept_book_publications
 from utils import atomic_json_write
 
 gap = prior.gap
 CHECKPOINT_BINDING = 'run_spec_binding_sha256'
 
-_WINDOW_WORKER = gap._WORKER.replace(
-    "with ExitStack() as stack:",
-    """
-def choose_by_window(tag, payloads, fail, calls, text=''):
-    response = pick(tag, payloads, fail, calls, text)
-    if tag == 'attribute' and len(fixtures._prompt_batch(text)) < 4:
-        for row in response:
-            row['speaker'] = {'MIRA': 'DANA', 'DANA': 'MIRA'}.get(row['speaker'], row['speaker'])
-    return response
 
-fixtures._pick = choose_by_window
-
-with ExitStack() as stack:""").replace(
-    "args[2] == failure + '_failed'", "args[2] == 'instruct'")
+def _choose_by_window(orig_pick):
+    def choose(tag, payloads, fail, calls, text=''):
+        response = orig_pick(tag, payloads, fail, calls, text)
+        if tag == 'attribute' and len(_prompt_batch(text)) < 4:
+            for row in response:
+                row['speaker'] = {'MIRA': 'DANA', 'DANA': 'MIRA'}.get(row['speaker'], row['speaker'])
+        return response
+    return choose
 
 
 class Review17Regressions(unittest.TestCase):
     def _case(self, source=gap.fixtures.SOURCE):
-        case = prior.Review15Regressions()
-        case._harness(source)
+        case = make_fast_review15_case(source)
         self.addCleanup(case.doCleanups)
         return case
 
@@ -46,8 +41,13 @@ class Review17Regressions(unittest.TestCase):
         donor = gap.fixtures._Harness({'case': 'foreign-spec'}, config=config)
         try:
             command, _, _, receipt = donor.admit()
-            child = gap.prior.Review12Regressions()._child(
-                donor, _WINDOW_WORKER, ['', 'before-manifest', *command[3:]])
+            child = run_worker_in_process(
+                donor,
+                command[3:],
+                boundary='before-manifest',
+                exit_on=lambda *args, **kwargs: args[2] == 'instruct',
+                pick_override=_choose_by_window,
+            )
             self.assertEqual(87, child.returncode, child.stdout + child.stderr)
             header = Path(donor.artifact_paths()['checkpoint'])
             shards = list(donor.root.glob(header.name + '.parts-*'))
@@ -83,8 +83,7 @@ class Review17Regressions(unittest.TestCase):
 
                 # The worker checks the spec itself even if a substituted
                 # header appears after an otherwise valid HTTP admission.
-                worker = gap.prior.Review12Regressions()._child(
-                    case.h, gap._WORKER, ['', 'settled', *case.dispatched.call_args.args[0][3:]])
+                worker = run_worker_in_process(case.h, case.dispatched.call_args.args[0][3:])
                 self.assertEqual(1, worker.returncode, worker.stdout + worker.stderr)
                 self.assertIn('cannot be verified against the admitted run spec', worker.stdout + worker.stderr)
                 self.assertEqual(before, case.native._snapshot())

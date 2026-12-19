@@ -10,39 +10,21 @@ from uuid import uuid4
 
 import book_state_transaction as books
 
-from tests import test_review15_regressions as recovery_fixture
 from tests import test_review20_regressions as prior
+from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
 from utils import atomic_json_write
 
 gap = prior.gap
 
-_CONTEXT_WORKER = gap._WORKER.replace(
-    'failure, boundary = sys.argv[1:3]', 'context = int(sys.argv.pop(1))\nfailure, boundary = sys.argv[1:3]'
-).replace(
-    "return_value=(None, {}, 'offline')", "return_value=(None, {'context_length': context}, 'offline')"
-).replace(
-    "if args[2] == failure + '_failed':\n        os._exit(87)",
-    "global saved_prefix\n    if args[2] == 'segment' and args[4] == 1:\n        saved_prefix = True"
-).replace(
-    'pick = fixtures._pick', 'pick = fixtures._pick\nsaved_prefix = False'
-).replace(
-    "'DANA walked' in text.split('SOURCE TEXT:')[-1]", 'saved_prefix'
-)
 
-_STALE_WORKER = gap._WORKER.replace(
-    "args[2] == failure + '_failed'", "args[2] == 'instruct' and len(args[6]) > 0"
-).replace(
-    'with ExitStack() as stack:', """
-def earlier(tag, payloads, fail, calls, text=''):
-    rows = pick(tag, payloads, fail, calls, text)
-    if tag == 'instruct':
-        for row in rows:
-            row['instruct'] = 'Quiet and wary.'
-    return rows
-
-fixtures._pick = earlier
-with ExitStack() as stack:"""
-)
+def _earlier_instruct(orig_pick):
+    def earlier(tag, payloads, fail, calls, text=''):
+        rows = orig_pick(tag, payloads, fail, calls, text)
+        if tag == 'instruct':
+            for row in rows:
+                row['instruct'] = 'Quiet and wary.'
+        return rows
+    return earlier
 
 
 class Review21Regressions(unittest.TestCase):
@@ -51,8 +33,8 @@ class Review21Regressions(unittest.TestCase):
         self.addCleanup(suite.doCleanups)
         return suite, suite._case()
 
-    def _child(self, case, source, arguments, expected):
-        child = gap.prior.Review12Regressions()._child(case.h, source, arguments)
+    def _run(self, case, command_args, expected, **kwargs):
+        child = run_worker_in_process(case.h, command_args, **kwargs)
         logs = child.stderr + child.stdout
         self.assertEqual(expected, child.returncode, logs)
         return logs
@@ -61,16 +43,32 @@ class Review21Regressions(unittest.TestCase):
         source_text = (gap.MULTI_SOURCE + '\n\n') * 24
 
         def start_context_case():
-            case = recovery_fixture.Review15Regressions()
+            case = make_fast_review15_case(source_text)
             self.addCleanup(case.doCleanups)
-            case._harness(source_text)
             case.h.config['generation']['three_pass_chunk_size'] = 40000
             case.h.config['llm']['context_length'] = 32768
             atomic_json_write(case.h.config, case.h.root / 'config.json')
             return case
 
         def child(case, command, params, expected):
-            return self._child(case, _CONTEXT_WORKER, [*params, *command[3:]], expected)
+            context_str, failure, boundary = params
+            saved_prefix = [False]
+
+            def record_prefix(*args, **kwargs):
+                if args[2] == 'segment' and args[4] == 1:
+                    saved_prefix[0] = True
+                return False
+
+            return self._run(
+                case,
+                command[3:],
+                expected,
+                failure=failure,
+                boundary=boundary,
+                exit_on=record_prefix if boundary != 'settled' else None,
+                ensure_ideal_settings_rv=(None, {'context_length': int(context_str)}, 'offline'),
+                fail_second_pred=lambda _text: saved_prefix[0],
+            )
 
         for route in ('control', '', 'retry'):
             with self.subTest(route=route or 'generate'):
@@ -177,7 +175,7 @@ class Review21Regressions(unittest.TestCase):
         config_path = case.h.root / 'config.json'
         atomic_json_write(config, config_path)
         command = case._start_over()
-        self._child(case, prior.wire._RUN_WORKER, ['segment', *command[3:]], 87)
+        self._run(case, command[3:], 87, sdk_wire=True, sdk_mode='segment')
         self.assertEqual([('matrix-primary', 512, True)], requests)
 
         drift_cases = [copy.deepcopy(config), copy.deepcopy(config)]
@@ -195,7 +193,7 @@ class Review21Regressions(unittest.TestCase):
             atomic_json_write(changed, config_path)
             before = case.native._snapshot()
             process = copy.deepcopy(gap.core.process_state)
-            logs = self._child(case, prior.wire._RUN_WORKER, ['finish', *command[3:]], 1)
+            logs = self._run(case, command[3:], 1, sdk_wire=True, sdk_mode='finish')
             self.assertIn('Provider request settings changed after admission', logs)
             self.assertEqual(1, len(requests))
             self.assertEqual(before, case.native._snapshot())
@@ -204,7 +202,7 @@ class Review21Regressions(unittest.TestCase):
             for value in (*routing.values(), authorization, drifted_header):
                 self.assertNotIn(value, logs)
         atomic_json_write(config, config_path)
-        self._child(case, prior.wire._RUN_WORKER, ['finish', *command[3:]], 0)
+        self._run(case, command[3:], 0, sdk_wire=True, sdk_mode='finish')
         model = config[profile]['model_name']
         expected = [512] * 3 + [2048] + [1024] * 4
         self.assertEqual([(model, cap, True) for cap in expected],
@@ -221,7 +219,14 @@ class Review21Regressions(unittest.TestCase):
     def test_start_over_rejects_genuine_older_shards_and_retry_keeps_current_progress(self):
         suite, (oracle, case) = self._case()
         original = case._start_over()
-        self._child(case, _STALE_WORKER, ['', 'before-manifest', *original[3:]], 87)
+        self._run(
+            case,
+            original[3:],
+            87,
+            boundary='before-manifest',
+            exit_on=lambda *args, **kwargs: args[2] == 'instruct' and len(args[6]) > 0,
+            pick_override=_earlier_instruct,
+        )
         old_receipt = gap.script.run_spec_receipt.load_receipt(case.h.root)
         old_progress = gap.script.get_current_generation_checkpoint()
         checkpoint_path = Path(case.h.artifact_paths()['checkpoint'])
@@ -260,7 +265,7 @@ class Review21Regressions(unittest.TestCase):
         suite._assert_http_refused(case)
         before = case.native._snapshot()
         state = copy.deepcopy(gap.core.process_state)
-        logs = self._child(case, gap._WORKER, ['', 'settled', *replacement[3:]], 1)
+        logs = self._run(case, replacement[3:], 1)
         self.assertIn('Saved progress cannot be verified against the admitted run spec', logs)
         self.assertNotIn('asking the model', logs)
         self.assertEqual(before, case.native._snapshot())

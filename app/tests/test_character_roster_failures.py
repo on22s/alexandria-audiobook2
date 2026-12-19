@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -81,6 +82,55 @@ def hold_foreign_owner(root, mode, ready):
             ready.write_text('owned'); sys.stdin.readline()
 
 
+_FOREIGN_OWNER_CHILD = """
+from pathlib import Path
+import sys
+
+root, mode, ready = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+if mode == 'task':
+    from task_ownership import acquire_task_lease
+    guard = acquire_task_lease(root, 'fixture', set())
+    try:
+        ready.write_text('owned')
+        sys.stdin.readline()
+    finally:
+        guard.close()
+elif mode == 'cast':
+    from cast_list import get_cast_list_path
+    from utils import file_lock
+    with file_lock(get_cast_list_path(str(root / 'source.txt'), str(root)), timeout=0):
+        ready.write_text('owned')
+        sys.stdin.readline()
+else:
+    from book_state_transaction import ensure_book_state
+    with ensure_book_state(root, timeout=0):
+        ready.write_text('owned')
+        sys.stdin.readline()
+"""
+
+
+def _run_crash_in_child(root, mode, boundary):
+    if hasattr(os, 'fork') and threading.active_count() == 1:
+        pid = os.fork()
+        if pid == 0:
+            try:
+                run_crash_child(root, mode, boundary)
+            finally:
+                os._exit(99)
+        _, status = os.waitpid(pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+        return code, ''
+    command = [
+        sys.executable, '-c',
+        'from pathlib import Path; import sys; from tests.test_character_roster_failures import run_crash_child; '
+        'run_crash_child(Path(sys.argv[1]),sys.argv[2],sys.argv[3])',
+        str(root), mode, boundary,
+    ]
+    child = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
+                           capture_output=True, text=True, timeout=15)
+    return child.returncode, child.stdout + child.stderr
+
+
 class CharacterRosterFailureTests(unittest.TestCase):
     def mutation_points(self, mode):
         """How many post-journal mutations this protocol's publication makes."""
@@ -101,12 +151,8 @@ class CharacterRosterFailureTests(unittest.TestCase):
                     with admission(root):
                         if mode == 'undo': apply_operation(root, 'apply')
                         before = get_bytes(root)
-                    command = [sys.executable, '-c',
-                        'from pathlib import Path; import sys; from tests.test_character_roster_failures import run_crash_child; '
-                        'run_crash_child(Path(sys.argv[1]),sys.argv[2],sys.argv[3])', str(root), mode, boundary]
-                    child = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
-                                           capture_output=True, text=True, timeout=15)
-                    self.assertEqual(73, child.returncode, child.stdout + child.stderr)
+                    returncode, output = _run_crash_in_child(root, mode, boundary)
+                    self.assertEqual(73, returncode, output)
                     self.assertTrue((root / transaction.JOURNAL).exists())
                     published = get_bytes(root)
                     if boundary == 'committed':
@@ -140,9 +186,7 @@ class CharacterRosterFailureTests(unittest.TestCase):
                     preview = client.post('/api/character_roster/preview', json=request)
                     self.assertEqual(200, preview.status_code, preview.text)
                     request['expected_revision'] = preview.json()['revision']
-                    code = ('from pathlib import Path; import sys; from tests.test_character_roster_failures import hold_foreign_owner; '
-                            'hold_foreign_owner(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]))')
-                    child = subprocess.Popen([sys.executable, '-c', code, str(root), mode, str(ready)],
+                    child = subprocess.Popen([sys.executable, '-c', _FOREIGN_OWNER_CHILD, str(root), mode, str(ready)],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                         cwd=Path(__file__).resolve().parents[1])
                     try:

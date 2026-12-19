@@ -6,6 +6,7 @@ import shutil
 import unittest
 
 from tests import test_review15_regressions as prior
+from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
 from utils import atomic_json_write
 
 gap = prior.gap
@@ -14,8 +15,7 @@ RECOVERY_READS = ('recovery', 'recovery?include_detail=true', 'recovery/detail')
 
 class Review16Regressions(unittest.TestCase):
     def _case(self, *, cast=False):
-        case = prior.Review15Regressions()
-        case._harness(gap.MULTI_SOURCE)
+        case = make_fast_review15_case(gap.MULTI_SOURCE)
         if cast:
             path = Path(gap.script.get_cast_list_path(str(case.h.source), str(case.h.root)))
             path.parent.mkdir(exist_ok=True)
@@ -30,11 +30,12 @@ class Review16Regressions(unittest.TestCase):
                                       config=config, source_text=gap.MULTI_SOURCE)
         try:
             command, _, _, receipt = donor.admit()
-            code = gap._WORKER
-            if stop_at_instruct:
-                code = code.replace("args[2] == failure + '_failed'", "args[2] == 'instruct'")
-            child = gap.prior.Review12Regressions()._child(
-                donor, code, ['', 'before-manifest' if stop_at_instruct else 'settled', *command[3:]])
+            child = run_worker_in_process(
+                donor,
+                command[3:],
+                boundary='before-manifest' if stop_at_instruct else 'settled',
+                exit_on=(lambda *args, **kwargs: args[2] == 'instruct') if stop_at_instruct else None,
+            )
             self.assertEqual(87 if stop_at_instruct else 0, child.returncode, child.stderr + child.stdout)
             return donor, receipt
         except BaseException:
