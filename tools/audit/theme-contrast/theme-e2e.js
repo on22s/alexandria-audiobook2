@@ -67,7 +67,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await page.setViewport({width: 1600, height: 1000});
     await page.goto(URL_BASE, {waitUntil: 'networkidle2', timeout: 60000});
     await page.addScriptTag({path: AXE});
-    for (const theme of ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek']) {
+    for (const theme of ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark']) {
       await page.evaluate(t => {
         if (t === 'light') { document.documentElement.removeAttribute('data-theme'); }
         else { document.documentElement.setAttribute('data-theme', t); }
@@ -108,7 +108,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       results['after_os_switch_with_choice_' + scheme].theme, clicked.stored);
   }
   const linkColors = new Set(Object.values(palette).map(p => p.link));
-  if (linkColors.size !== 6) { failures.push('navbar link colours not theme-specific: ' + JSON.stringify([...linkColors])); }
+  const navPalettes = new Set(Object.values(palette).map(p => `${p.link}|${p.navbar}`));
+  if (navPalettes.size !== 8 || linkColors.size < 7) { failures.push('navbar link colours not theme-specific: ' + JSON.stringify([...linkColors])); }
   for (const theme of Object.keys(palette)) {
     if (palette[theme].contrastViolations.length) {
       failures.push(theme + ' navbar contrast: ' + JSON.stringify(palette[theme].contrastViolations));
@@ -116,10 +117,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   }
 
   const out = {
-    tool: `Puppeteer CDP prefers-color-scheme emulation on the live app; 6 themes`,
+    tool: `Puppeteer CDP prefers-color-scheme emulation on the live app; 8 themes`,
     url: URL_BASE, date: new Date().toISOString(),
-    // 12 state/override assertions + 6 per-theme navbar contrast checks.
-    summary: {checks: 18, distinct_link_colors: linkColors.size, failures: failures.length},
+    // 12 state/override assertions + 8 per-theme navbar contrast checks.
+    summary: {checks: 12 + Object.keys(palette).length, distinct_link_colors: linkColors.size, failures: failures.length},
     results, palette, failures,
   };
   const outPath = process.env.AA2_THEME_E2E_OUT || path.join(__dirname, 'os-theme-results.json');

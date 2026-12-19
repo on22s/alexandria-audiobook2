@@ -48,9 +48,11 @@ def render_layer_cases():
     source = re.sub(r"<link\b[^>]*>", "", source, flags=re.I)
     vendor = STATIC / "vendor/bootstrap-5.3.0"
     css = (vendor / "bootstrap.min.css").read_text(encoding="utf-8")
+    pc98 = (STATIC / "css/pc98-theme.css").read_text(encoding="utf-8")
     bootstrap = (vendor / "bootstrap.bundle.min.js").read_text(encoding="utf-8")
     checks = FIXTURE.read_text(encoding="utf-8")
     source = source.replace("<style>", "<style>" + css + "</style><style>", 1)
+    source = source.replace("</head>", "<style>" + pc98 + "</style></head>", 1)
     source = source.replace("</body>", "<script>" + bootstrap + "</script><script>" + checks + "</script></body>")
     rows = []
     with tempfile.TemporaryDirectory(prefix="aa2-dropdown-layers-") as directory:
@@ -78,8 +80,8 @@ def render_layer_cases():
             if data.get("error"):
                 raise RuntimeError(data["error"])
             cases = data.get("rows", [])
-            if len(cases) != 6:
-                raise RuntimeError(f"Browser returned {len(cases)} theme cases instead of six")
+            if len(cases) != 8:
+                raise RuntimeError(f"Browser returned {len(cases)} theme cases instead of eight")
             if any(case["width"] != width for case in cases):
                 raise RuntimeError(f"Browser did not render the requested {width}px viewport")
             rows.extend(cases)
@@ -103,7 +105,7 @@ class DropdownLayerTests(unittest.TestCase):
 
     def test_mobile_navigation_uses_nonoverlapping_layout(self):
         mobile = [case for case in self.cases if case["width"] < 992]
-        self.assertEqual(len(mobile), 6)
+        self.assertEqual(len(mobile), 8)
         for case in mobile:
             with self.subTest(theme=case["theme"]):
                 self.assertTrue(case["navMenuOpen"], f"Mobile menu did not open: {case}")
