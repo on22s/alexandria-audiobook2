@@ -449,6 +449,70 @@ class ExternalTtsIndentedRequestSizeTests(unittest.TestCase):
                 tts_client._resources.process = None
                 tts_client._resources.directory = None
 
+    def test_postcheck_exact_boundary_allows_equal_and_rejects_one_byte_over(self):
+        """Exact MAX_REQUEST_BYTES after copy_external_inputs writes request.json; +1 byte rejects."""
+        tts_client = client_mod.ExternalTTSClient("http://127.0.0.1:7860", timeout=5.0)
+        args = ["hello"]
+        expanded_args = ["x" for _ in range(40)]
+        expanded_request = {
+            "version": client_mod.PROTOCOL_VERSION,
+            "id": "0" * 32,
+            "url": "http://127.0.0.1:7860",
+            "operation": "predict",
+            "args": expanded_args,
+            "kwargs": {},
+        }
+        exact_bytes = capabilities.get_protocol_document_bytes(expanded_request)
+
+        with tempfile.TemporaryDirectory() as folder:
+            class _FakeDir:
+                name = folder
+
+            class _FakeProcess:
+                pid = None
+
+                def poll(self):
+                    return 0
+
+            class _StopAtWrite(RuntimeError):
+                pass
+
+            tts_client._resources.directory = _FakeDir()
+            tts_client._resources.process = _FakeProcess()
+            try:
+                # At exact_bytes: post-check MUST pass and reach atomic_json_write.
+                write_called = False
+
+                def record_write(data, path, **kwargs):
+                    nonlocal write_called
+                    write_called = True
+                    self.assertEqual(exact_bytes, capabilities.get_protocol_document_bytes(data))
+                    raise _StopAtWrite("reached atomic_json_write")
+
+                with patch.object(client_mod, "MAX_REQUEST_BYTES", exact_bytes), \
+                     patch.object(tts_client, "_start", return_value=None), \
+                     patch.object(tts_client._resources, "stop", return_value=None), \
+                     patch.object(client_mod, "copy_external_inputs",
+                                  return_value={"args": expanded_args, "kwargs": {}}), \
+                     patch.object(client_mod, "atomic_json_write", side_effect=record_write):
+                    with self.assertRaises(_StopAtWrite):
+                        tts_client._dispatch("predict", args, {}, retire_worker=False)
+                self.assertTrue(write_called, "exact MAX_REQUEST_BYTES post-copy must pass post-check")
+
+                # At exact_bytes - 1: post-check MUST reject before atomic_json_write.
+                with patch.object(client_mod, "MAX_REQUEST_BYTES", exact_bytes - 1), \
+                     patch.object(tts_client, "_start", return_value=None), \
+                     patch.object(tts_client._resources, "stop", return_value=None), \
+                     patch.object(client_mod, "copy_external_inputs",
+                                  return_value={"args": expanded_args, "kwargs": {}}), \
+                     patch.object(client_mod, "atomic_json_write",
+                                  side_effect=AssertionError("must not write oversized request")):
+                    with self.assertRaisesRegex(ValueError, "byte limit"):
+                        tts_client._dispatch("predict", args, {}, retire_worker=False)
+            finally:
+                tts_client._resources.process = None
+                tts_client._resources.directory = None
+
 
 class WorkingDesignCompactRowTests(unittest.TestCase):
     """#3379: Setup shows a working external design endpoint when its full row does not fit."""
