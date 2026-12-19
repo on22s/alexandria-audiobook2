@@ -228,6 +228,90 @@ assert.strictEqual(errors.length, 0);
 assert.strictEqual(gets, getsAfterSwitch);
 ''')
 
+    def test_review_action_suppresses_toasts_and_refresh_during_book_switch_before_load_chunks(self):
+        self.run_js(r'''
+const list = document.getElementById('editor-quality-list');
+const makeSnapshot = (rev) => {
+    const snapshot = facts();
+    for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+    snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+    snapshot.pronunciation_losses_revision = rev;
+    return snapshot;
+};
+let gets = 0, resolvePost, rejectPost;
+context.API.get = async () => { gets++; return makeSnapshot('6'.repeat(64)); };
+context.showConfirm = async () => true;
+
+// 1. Refused dismissal arrives after applyCurrentBookFilename changed currentBookFilename,
+//    BEFORE loadChunks() has updated chunkSnapshotBookToken or chunkSnapshotBook.
+await context.refreshEditorReview();
+context.API.post = async () => new Promise(resolve => { resolvePost = resolve; });
+list.querySelector('button').fire('click'); await tick();
+const getsBeforeSwitch = gets;
+context.currentBookFilename = 'Book B';
+resolvePost({dismissed: false}); await tick();
+assert.strictEqual(toasts.length, 0, 'stale refusal toast must not show on Book B');
+assert.strictEqual(errors.length, 0);
+assert.strictEqual(gets, getsBeforeSwitch, 'stale finally must not refresh review on Book B');
+
+// 2. Rejected action (catch) arrives in the same window before loadChunks() updates token.
+context.currentBookFilename = 'Book A';
+await context.refreshEditorReview();
+context.API.post = async () => new Promise((_resolve, reject) => { rejectPost = reject; });
+list.querySelector('button').fire('click'); await tick();
+const getsBeforeReject = gets;
+context.currentBookFilename = 'Book B';
+rejectPost(Object.assign(new Error('previous book failure'), {status: 500})); await tick();
+assert.strictEqual(errors.length, 0, 'stale error toast must not show on Book B');
+assert.strictEqual(toasts.length, 0);
+assert.strictEqual(gets, getsBeforeReject, 'stale finally must not refresh review after catch on Book B');
+
+// 3. Successful action arrives in the same window: finally skips refresh on Book B.
+context.currentBookFilename = 'Book A';
+await context.refreshEditorReview();
+context.API.post = async () => new Promise(resolve => { resolvePost = resolve; });
+list.querySelector('button').fire('click'); await tick();
+const getsBeforeSuccess = gets;
+context.currentBookFilename = 'Book B';
+resolvePost({dismissed: true}); await tick();
+assert.strictEqual(toasts.length, 0);
+assert.strictEqual(errors.length, 0);
+assert.strictEqual(gets, getsBeforeSuccess, 'stale finally must not refresh review after success on Book B');
+
+// 4. editorReviewData book_token diverges while chunkSnapshotBookToken still matches.
+context.currentBookFilename = 'Book A';
+await context.refreshEditorReview();
+context.API.post = async () => new Promise(resolve => { resolvePost = resolve; });
+list.querySelector('button').fire('click'); await tick();
+const getsBeforeDataDiverge = gets;
+vm.runInContext('editorReviewData = {...editorReviewData, book_token: "c".repeat(64)};', context);
+resolvePost({dismissed: false}); await tick();
+assert.strictEqual(toasts.length, 0, 'stale refusal toast must not show when editorReviewData belongs to another book');
+assert.strictEqual(gets, getsBeforeDataDiverge);
+
+// 4b. chunkSnapshotBookToken diverges while editorReviewData.book_token and currentBookFilename still match.
+context.currentBookFilename = 'Book A';
+await context.refreshEditorReview();
+context.API.post = async () => new Promise(resolve => { resolvePost = resolve; });
+list.querySelector('button').fire('click'); await tick();
+const getsBeforeTokenDiverge = gets;
+const savedToken = context.chunkSnapshotBookToken;
+context.chunkSnapshotBookToken = 'd'.repeat(64);
+resolvePost({dismissed: false}); await tick();
+assert.strictEqual(toasts.length, 0, 'stale refusal toast must not show when chunkSnapshotBookToken diverges');
+assert.strictEqual(gets, getsBeforeTokenDiverge);
+context.chunkSnapshotBookToken = savedToken;
+
+// 5. Same-book action (no switch) still shows refusal toast and refreshes review normally.
+context.currentBookFilename = 'Book A';
+await context.refreshEditorReview();
+context.API.post = async () => ({dismissed: false});
+const getsBeforeInBook = gets;
+list.querySelector('button').fire('click'); await tick();
+assert.strictEqual(toasts.length, 1, 'same-book refusal must still toast');
+assert.strictEqual(gets, getsBeforeInBook + 1, 'same-book action must still refresh review');
+''')
+
     def test_damaged_pronunciation_report_without_revision_has_no_dismiss_button(self):
         self.run_js(r'''
 const snapshot = facts(), list = document.getElementById('editor-quality-list');

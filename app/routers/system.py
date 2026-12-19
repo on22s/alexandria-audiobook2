@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
 from starlette.requests import ClientDisconnect
@@ -517,7 +517,7 @@ def _restore_redacted_secrets(config: AppConfig, existing: dict) -> AppConfig:
 
 
 @router.get("/api/runs")
-async def get_run_history(limit: int = 100):
+async def get_run_history(limit: int = Query(default=100, ge=1)):
     return {"runs": await asyncio.to_thread(list_runs, RUN_HISTORY_DIR, limit=limit)}
 
 

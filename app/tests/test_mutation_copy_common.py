@@ -149,3 +149,147 @@ class MutationCopyHelperBehaviorTests(unittest.TestCase):
                 os.chmod(locked, 0o755)
             self.assertEqual(9, res.returncode, res.stderr)
             self.assertIn("FAIL_PROBE: cannot copy tracked file: app/locked/tracked.txt", res.stderr)
+
+    def test_copy_named_github_and_runtime_refuses_untracked_traversal_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "src"
+            dst = base / "dst"
+            outside = base / "outside_secret.txt"
+            outside.write_text("EXTERNAL_SECRET\n", encoding="utf-8")
+            dst.mkdir()
+            self._make_git_repo(root)
+            env = get_isolated_git_environment()
+
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ".claude").mkdir(parents=True)
+            (root / ".claude" / "secret.txt").write_text("CLAUDE_SECRET\n", encoding="utf-8")
+            (root / ".github" / "workflows" / "ci.yml").write_text("name: ci\n", encoding="utf-8")
+            exec_script = root / ".github" / "workflows" / "run.sh"
+            exec_script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            exec_script.chmod(0o755)
+            (root / ".github" / "workflows" / "a..b.yml").write_text("dots: ok\n", encoding="utf-8")
+            (root / ".github" / "workflows" / "unused.yml").write_text("unused\n", encoding="utf-8")
+            os.symlink(str(outside), root / ".github" / "workflows" / "evil_link.yml")
+            os.symlink(str(outside), root / "ab_test_runtime" / "fixtures" / "evil_link.json")
+            # Materialised 120000 index entry (regular file on disk, symlink mode in Git index).
+            mat_path = root / ".github" / "workflows" / "mat_link.yml"
+            mat_path.write_text("outside_secret.txt", encoding="utf-8")
+            blob = subprocess.run(
+                ["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+                input="outside_secret.txt", capture_output=True, text=True, check=True, env=env,
+            ).stdout.strip()
+            subprocess.run(
+                ["git", "-C", str(root), "update-index", "--add", "--cacheinfo",
+                 f"120000,{blob},.github/workflows/mat_link.yml"],
+                check=True, env=env,
+            )
+            # Tracked file replaced by symlink in working tree.
+            (root / ".github" / "workflows" / "swapped.yml").write_text("orig\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "-C", str(root), "add", "-f",
+                 ".claude/secret.txt",
+                 ".github/workflows/ci.yml",
+                 ".github/workflows/run.sh",
+                 ".github/workflows/a..b.yml",
+                 ".github/workflows/unused.yml",
+                 ".github/workflows/evil_link.yml",
+                 ".github/workflows/swapped.yml",
+                 "ab_test_runtime/fixtures/evil_link.json"],
+                check=True, env=env,
+            )
+            # Tracked file under a directory swapped to a symlink in the working tree.
+            sym_parent = root / ".github" / "dirswap"
+            sym_parent.mkdir(parents=True)
+            (sym_parent / "file.yml").write_text("orig\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "-f", ".github/dirswap/file.yml"], check=True, env=env)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "github fixtures"], check=True, env=env)
+
+            # Working-tree mutations: swap tracked regular file and directory to symlinks, add untracked files.
+            (root / ".github" / "workflows" / "swapped.yml").unlink()
+            os.symlink(str(outside), root / ".github" / "workflows" / "swapped.yml")
+            (sym_parent / "file.yml").unlink()
+            sym_parent.rmdir()
+            os.symlink(str(root / ".claude"), sym_parent)
+            (root / ".github" / "workflows" / "untracked.yml").write_text("untracked\n", encoding="utf-8")
+            (root / "ab_test_runtime" / "fixtures" / "untracked.json").write_text("{}\n", encoding="utf-8")
+            # Symlinked destination parent directory must not be written through.
+            (dst / ".github").mkdir(parents=True)
+            os.symlink(str(base / "dst_escape"), dst / ".github" / "escaped")
+            (base / "dst_escape").mkdir()
+            (root / ".github" / "escaped").mkdir(parents=True)
+            (root / ".github" / "escaped" / "ok.yml").write_text("safe\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "-f", ".github/escaped/ok.yml"], check=True, env=env)
+
+            (root / "app" / "tests" / "test_github_probe.py").write_text(
+                "\n".join([
+                    "A = '.github/workflows/ci.yml'",
+                    "B = '.github/workflows/run.sh'",
+                    "C = '.github/workflows/a..b.yml'",
+                    "D = '.github/workflows/untracked.yml'",
+                    "E = '.github/workflows/evil_link.yml'",
+                    "F = '.github/workflows/mat_link.yml'",
+                    "G = '.github/workflows/swapped.yml'",
+                    "H = '.github/dirswap/file.yml'",
+                    "I = '.github/workflows/../../app/env/secret.py'",
+                    "J = '.github/../.claude/secret.txt'",
+                    "K = '.github/./workflows/unused.yml'",
+                    "L = '.github//workflows/unused.yml'",
+                    "M = '.github/escaped/ok.yml'",
+                    "N = 'ab_test_runtime/fixtures/needed.json'",
+                    "O = 'ab_test_runtime/fixtures/untracked.json'",
+                    "P = 'ab_test_runtime/fixtures/evil_link.json'",
+                    "Q = 'ab_test_runtime/../.claude/secret.txt'",
+                    "R = 'ab_test_runtime/fixtures/../../app/env/secret.py'",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            script = (
+                f'source "{COMMON_HELPER}"\n'
+                'copy_named_github_files "$1" "$2" tests.test_github_probe\n'
+                'copy_named_ab_test_runtime_files "$1" "$2" tests.test_github_probe\n'
+            )
+            res = self._run_helper(script, str(root), str(dst))
+            self.assertEqual(0, res.returncode, res.stderr)
+
+            for allowed, expected in (
+                (".github/workflows/ci.yml", "name: ci\n"),
+                (".github/workflows/run.sh", "#!/bin/sh\necho ok\n"),
+                (".github/workflows/a..b.yml", "dots: ok\n"),
+                ("ab_test_runtime/fixtures/needed.json", "{}\n"),
+            ):
+                self.assertEqual(expected, (dst / allowed).read_text(encoding="utf-8"), allowed)
+
+            for forbidden in (
+                "app/env/secret.py",
+                ".claude/secret.txt",
+                ".github/workflows/unused.yml",
+                ".github/workflows/untracked.yml",
+                ".github/workflows/evil_link.yml",
+                ".github/workflows/mat_link.yml",
+                ".github/workflows/swapped.yml",
+                ".github/dirswap/file.yml",
+                "ab_test_runtime/fixtures/untracked.json",
+                "ab_test_runtime/fixtures/evil_link.json",
+            ):
+                self.assertFalse((dst / forbidden).exists() or (dst / forbidden).is_symlink(),
+                                 f"{forbidden} must not be copied")
+            self.assertFalse((base / "dst_escape" / "ok.yml").exists())
+
+    def test_is_safe_repo_rel_path_and_is_tracked_regular_file_edge_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "src"
+            self._make_git_repo(root)
+            script = (
+                f'source "{COMMON_HELPER}"\n'
+                'for bad in "" "/app/mod.py" "-flag.py" "app/" "app\\\\mod.py" '
+                '"app/../app/mod.py" "app/./mod.py" "app//mod.py" "app/.."; do\n'
+                '  ! is_safe_repo_rel_path "$bad" || { echo "ACCEPTED_BAD:$bad"; exit 1; }\n'
+                'done\n'
+                'is_safe_repo_rel_path "app/a..b.py"\n'
+                'is_tracked_regular_file "$1" "app/mod.py"\n'
+                '! is_tracked_regular_file "$1" "app/.env"\n'
+                '! is_tracked_regular_file "$1" "app/dangling"\n'
+            )
+            res = self._run_helper(script, str(root))
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
