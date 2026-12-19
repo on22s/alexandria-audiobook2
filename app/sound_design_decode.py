@@ -97,6 +97,10 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
     output = _ensure_plain_path(root / output_name, root)
     with _open_regular(source, root, source_limit)[0] as stream:
         validate_wav_container(stream, 'Sound asset', cancel_check=cancel_check)
+        head = stream.read(12)
+        input_format = (['-f', 'wav']
+                        if len(head) == 12 and head[:4] == b'RIFF' and head[8:] == b'WAVE'
+                        else [])
     # One deadline covers every media process of this import.
     deadline = time.monotonic() + timeout
 
@@ -107,7 +111,7 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
         return left if cap is None else min(left, cap)
 
     command = [
-        'ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+        'ffprobe', '-v', 'error', *input_format, '-select_streams', 'a:0', '-show_entries',
         'stream=sample_rate,channels,codec_name:format=format_name',
         '-of', 'json', str(source)]
     raw = _run_owned_check(command, cancel_check, remaining(command, 60), output_limit=65536)
@@ -170,7 +174,7 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
             digest.update(canonical)
         command = [
             'ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
-            '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn', *filters,
+            *input_format, '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn', *filters,
             '-threads', '1', '-c:a', 'pcm_f64le', '-f', 'f64le', 'pipe:1']
         _run_owned_check(command, cancel_check, remaining(command),
                          output_limit=limit * channels * 8, consume_output=consume)
@@ -185,8 +189,19 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
         # soxr and swr3 once past the filter delay), so a source that fits
         # after resampling has at most this many frames. The resampling pass
         # below enforces the exact allowance on the stored frames.
-        run_decoder([], min(rate * MAX_SECONDS, (maximum_frames + 1) * rate // TARGET_RATE), None)
-    filters = [] if resampler == 'none' else ['-af', get_sound_design_filter(resampler, TARGET_RATE)]
+        source_frames = run_decoder(
+            [], min(rate * MAX_SECONDS, (maximum_frames + 1) * rate // TARGET_RATE), None)
+    if resampler == 'none':
+        filters = []
+    elif resampler == 'swr3':
+        # Without padding, swr3 drops short cues or truncates their tail flush.
+        # Match the mix path's pad-and-trim, rounding half up to match soxr.
+        projected = max(1, (source_frames * TARGET_RATE * 2 + rate) // (2 * rate))
+        filters = ['-af', ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
+                           + get_sound_design_filter(resampler, TARGET_RATE)
+                           + f',atrim=end_sample={projected}')]
+    else:
+        filters = ['-af', get_sound_design_filter(resampler, TARGET_RATE)]
     with output.open('xb') as destination:
         frames = run_decoder(filters, maximum_frames, destination)
         check()

@@ -1,5 +1,6 @@
 """Casting library routes (#1532). Casting itself goes through the voice candidate routes."""
 import asyncio
+import logging
 import re
 
 from fastapi import APIRouter, HTTPException, Query
@@ -10,9 +11,10 @@ from casting_catalog import (CastingMarkConflict, CastingMarkNotFound, CastingMa
                              get_casting_activity, get_casting_catalog, get_casting_marks, get_catalog_voice,
                              get_casting_marks_path, get_voice_clone_config, get_voice_lifecycle,
                              save_casting_lifecycle_batch, save_casting_mark, save_casting_mark_batch)
-from core import DESIGNED_VOICES_DIR, VOICE_LIBRARY_PATH
+from core import AppError, DESIGNED_VOICES_DIR, VOICE_LIBRARY_PATH
 
 router = APIRouter()
+logger = logging.getLogger("AlexandriaUI")
 CASTING_MARKS_PATH = get_casting_marks_path(VOICE_LIBRARY_PATH)
 VOICE_ID_PATTERN = r"^(persona/[^/\\]+/[^/\\]+|designer/[A-Za-z0-9_.-]+)$"
 MAX_BATCH_VOICES = 1000
@@ -55,13 +57,26 @@ class CastingLifecycleBatchRequest(BaseModel):
     changes: List[CastingLifecycleChange] = Field(min_length=1, max_length=MAX_BATCH_VOICES)
 
 
+def _raise_casting_marks_corrupt(error):
+    logger.warning("Casting marks are unreadable or corrupt", exc_info=error)
+    raise AppError(
+        500,
+        "Casting marks are unreadable or corrupt. Check the server log and repair the marks file.",
+        key="error.voice.casting_marks_corrupt",
+    ) from error
+
+
 def get_casting_library():
     catalog = get_casting_catalog(DESIGNED_VOICES_DIR)
-    marks = get_casting_marks(CASTING_MARKS_PATH)
-    voices = [voice for voice in catalog["voices"] if get_voice_lifecycle(marks, voice["id"]) != "deleted"]
+    try:
+        marks = get_casting_marks(CASTING_MARKS_PATH)
+        voices = [voice for voice in catalog["voices"] if get_voice_lifecycle(marks, voice["id"]) != "deleted"]
+        activity = get_casting_activity(CASTING_MARKS_PATH)
+    except CastingMarksCorrupt as error:
+        _raise_casting_marks_corrupt(error)
     return {**catalog, "voices": voices,
             "marks": {v["id"]: marks[v["id"]] for v in voices if v["id"] in marks},
-            "activity": get_casting_activity(CASTING_MARKS_PATH)}
+            "activity": activity}
 
 
 def apply_casting_mark(request):
@@ -74,7 +89,7 @@ def apply_casting_mark(request):
     except CastingMarkConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except CastingMarksCorrupt as error:
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        _raise_casting_marks_corrupt(error)
     except TimeoutError as error:
         raise HTTPException(status_code=503, detail="Casting marks are busy; try again.") from error
     except ValueError as error:
@@ -93,7 +108,7 @@ def apply_casting_mark_batch(request):
     except CastingMarkNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except CastingMarksCorrupt as error:
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        _raise_casting_marks_corrupt(error)
     except TimeoutError as error:
         raise HTTPException(status_code=503, detail="Casting marks are busy; try again.") from error
     except ValueError as error:
@@ -114,7 +129,7 @@ def apply_casting_lifecycle_batch(request):
     except CastingMarkNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except CastingMarksCorrupt as error:
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        _raise_casting_marks_corrupt(error)
     except TimeoutError as error:
         raise HTTPException(status_code=503, detail="Casting marks are busy; try again.") from error
     except ValueError as error:
@@ -131,7 +146,7 @@ def get_casting_clone_config(voice_id, speaker):
     try:
         lifecycle = get_voice_lifecycle(get_casting_marks(CASTING_MARKS_PATH), voice_id)
     except CastingMarksCorrupt as error:
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        _raise_casting_marks_corrupt(error)
     if lifecycle == "deleted":
         raise HTTPException(status_code=404, detail="Voice not found in the casting library; reload it")
     if lifecycle == "trashed":

@@ -370,12 +370,18 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
         from fastapi import HTTPException
         editor, _artifact, _receipt = self._published_read_fixture()
         with patch.object(audio_source_io, 'read_bounded_audio_hash',
-                          side_effect=OSError('controlled descriptor read failure')) as read:
+                          side_effect=OSError('controlled descriptor read failure')) as read, \
+                self.assertLogs('AlexandriaUI', level='WARNING') as captured:
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()
         read.assert_called_once()
         self.assertEqual(409, caught.exception.status_code)
-        self.assertIn('controlled descriptor read failure', caught.exception.detail)
+        self.assertEqual(
+            'EPUB read-aloud is invalid. Check the server log and rebuild the EPUB read-aloud.',
+            caught.exception.detail)
+        self.assertEqual('error.epub.invalid', getattr(caught.exception, 'message_key', None))
+        self.assertNotIn('controlled descriptor read failure', caught.exception.detail)
+        self.assertIn('controlled descriptor read failure', '\n'.join(captured.output))
 
     def test_wrong_published_hash_refuses_before_full_buffering(self):
         import audio_source_io
