@@ -40,22 +40,88 @@ sys.exit(1)
     done < "$tracked_list"
 }
 
+# is_safe_repo_rel_path <rel>
+# Return 0 only for canonical relative paths without traversal or control chars.
+is_safe_repo_rel_path() {
+    local ref=$1
+    [ -n "$ref" ] || return 1
+    case "$ref" in
+        /*|-*|*/|*\\*|*$'\n'*|*$'\r'*|*$'\t'*) return 1 ;;
+    esac
+    case "/$ref/" in
+        */../*|*/./*|*//*) return 1 ;;
+    esac
+    return 0
+}
+
+# path_has_symlink_component <root> <rel>
+# Return 0 if any path component of <rel> beneath <root> is a symlink, else 1.
+path_has_symlink_component() {
+    local cur=$1 rest=$2 part
+    while [ -n "$rest" ]; do
+        case "$rest" in
+            */*) part=${rest%%/*}; rest=${rest#*/} ;;
+            *) part=$rest; rest="" ;;
+        esac
+        cur=$cur/$part
+        if [ -L "$cur" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# is_tracked_regular_file <src_root> <rel>
+# Return 0 only when <rel> is a canonical relative path to a regular file
+# tracked at mode 100644/100755 (stage 0) with no symlink at the path or any
+# parent directory beneath <src_root>.
+is_tracked_regular_file() {
+    local src_root=$1 ref=$2 entry
+    is_safe_repo_rel_path "$ref" || return 1
+    ! path_has_symlink_component "$src_root" "$ref" || return 1
+    [ -f "$src_root/$ref" ] || return 1
+    entry=$(git -C "$src_root" --literal-pathspecs ls-files -s -- "$ref" 2>/dev/null) || return 1
+    case "$entry" in
+        *$'\n'*) return 1 ;;
+        100644\ *" 0"$'\t'"$ref"|100755\ *" 0"$'\t'"$ref") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# _copy_named_tracked_files <src_root> <dst_repo> <prefix_regex> <test_module>...
+# Copy small tracked files matching <prefix_regex> named literally by the
+# selected test modules.
+_copy_named_tracked_files() {
+    local src_root=$1 dst_repo=$2 pattern=$3
+    shift 3
+    local t test_file ref dir
+    for t in "$@"; do
+        test_file=$src_root/app/tests/${t#tests.}.py
+        [ -f "$test_file" ] || continue
+        while IFS= read -r ref; do
+            is_tracked_regular_file "$src_root" "$ref" || continue
+            ! path_has_symlink_component "$dst_repo" "$ref" || continue
+            dir=$(dirname "$ref")
+            [ "$dir" = . ] || mkdir -p "$dst_repo/$dir"
+            cp -p "$src_root/$ref" "$dst_repo/$ref"
+        done < <(grep -oE "$pattern" "$test_file" | sort -u)
+    done
+}
+
 # copy_named_ab_test_runtime_files <src_root> <dst_repo> <test_module>...
 # Copy small tracked ab_test_runtime/ data files named literally by the
 # selected test modules, without copying the full ~1 GB ab_test_runtime tree.
 copy_named_ab_test_runtime_files() {
     local src_root=$1 dst_repo=$2
     shift 2
-    local t test_file ref dir
-    for t in "$@"; do
-        test_file=$src_root/app/tests/${t#tests.}.py
-        [ -f "$test_file" ] || continue
-        while IFS= read -r ref; do
-            [ -f "$src_root/$ref" ] || continue
-            git -C "$src_root" ls-files --error-unmatch -- "$ref" >/dev/null 2>&1 || continue
-            dir=$(dirname "$ref")
-            [ "$dir" = . ] || mkdir -p "$dst_repo/$dir"
-            cp -p "$src_root/$ref" "$dst_repo/$ref"
-        done < <(grep -oE 'ab_test_runtime/[A-Za-z0-9_./-]+' "$test_file" | sort -u)
-    done
+    _copy_named_tracked_files "$src_root" "$dst_repo" 'ab_test_runtime/[A-Za-z0-9_./-]+' "$@"
+}
+
+# copy_named_github_files <src_root> <dst_repo> <test_module>...
+# Copy small tracked .github/ files named literally by the selected test
+# modules (for example workflow YAML checked by tools/ unit tests).
+copy_named_github_files() {
+    local src_root=$1 dst_repo=$2
+    shift 2
+    _copy_named_tracked_files "$src_root" "$dst_repo" '\.github/[A-Za-z0-9_./-]+' "$@"
 }
