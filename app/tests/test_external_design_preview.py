@@ -1191,9 +1191,21 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 raise error
             return _writer
 
+        real_makedirs = os.makedirs
+
+        def fail_previews_makedirs(error):
+            # Only intercept the preview directory itself so lazy imports
+            # (such as librosa/numba cache setup) stay unaffected by test order.
+            target_dir = os.path.normpath(str(self.previews))
+            def _makedirs(path, *args, **kwargs):
+                if os.path.normpath(os.fspath(path)) == target_dir:
+                    raise error
+                return real_makedirs(path, *args, **kwargs)
+            return _makedirs
+
         local_cases = (
             ("makedirs-eacces", "external_tts_design.os.makedirs",
-             PermissionError(errno.EACCES, "denied", secret_dir)),
+             fail_previews_makedirs(PermissionError(errno.EACCES, "denied", secret_dir))),
             ("sf-write-eacces", "soundfile.write",
              write_partial_then_raise(PermissionError(errno.EACCES, "denied", secret_file))),
             ("sf-write-eio", "soundfile.write",
@@ -1226,14 +1238,15 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                         _write_design_preview(np.zeros(240, dtype=np.float32), str(self.previews))
 
         # ENOSPC on every local staging step still maps to 507 error.voice.disk_full.
-        for label, target in (
-            ("makedirs-enospc", "external_tts_design.os.makedirs"),
-            ("sf-write-enospc", "soundfile.write"),
-            ("replace-enospc", "external_tts_design.os.replace"),
+        for label, target, side_effect in (
+            ("makedirs-enospc", "external_tts_design.os.makedirs",
+             fail_previews_makedirs(OSError(errno.ENOSPC, "fixture disk full"))),
+            ("sf-write-enospc", "soundfile.write", OSError(errno.ENOSPC, "fixture disk full")),
+            ("replace-enospc", "external_tts_design.os.replace", OSError(errno.ENOSPC, "fixture disk full")),
         ):
             with self.subTest(case=label):
                 client = FakeClient(make_report(), str(self.audio_source))
-                with patch(target, side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                with patch(target, side_effect=side_effect):
                     response = self._post(FakeExternalEngine(client), "/api/voice_design/preview", self._payload())
                 self.assertEqual(507, response.status_code, response.text)
                 self.assertEqual("error.voice.disk_full", response.json()["message_key"])

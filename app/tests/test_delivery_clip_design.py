@@ -415,15 +415,30 @@ class PreviewAdmissionTests(unittest.TestCase):
             audio_src = book.root / "src.wav"
             write_tone(audio_src, "Synthetic tone", 7)
             secret_path = str(book.root / "private-delivery.wav")
+            real_makedirs = os.makedirs
+            previews_dir = os.path.normpath(str(book.designed / "previews"))
+
+            def fail_previews_makedirs(error):
+                def _makedirs(path, *args, **kwargs):
+                    if os.path.normpath(os.fspath(path)) == previews_dir:
+                        raise error
+                    return real_makedirs(path, *args, **kwargs)
+                return _makedirs
+
             for label, target in (
                 ("makedirs", "external_tts_design.os.makedirs"),
                 ("sf-write", "soundfile.write"),
                 ("os-replace", "external_tts_design.os.replace"),
             ):
+                eacces = PermissionError(errno.EACCES, "denied", secret_path)
+                enospc = OSError(errno.ENOSPC, "fixture disk full")
+                if label == "makedirs":
+                    eacces = fail_previews_makedirs(eacces)
+                    enospc = fail_previews_makedirs(enospc)
                 with self.subTest(case=label):
                     engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
                     with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
-                            patch(target, side_effect=PermissionError(errno.EACCES, "denied", secret_path)):
+                            patch(target, side_effect=eacces):
                         response = book.preview()
                     self.assertEqual(500, response.status_code, response.text)
                     body = response.json()
@@ -435,7 +450,7 @@ class PreviewAdmissionTests(unittest.TestCase):
                 with self.subTest(case=label + "-enospc"):
                     engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
                     with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
-                            patch(target, side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                            patch(target, side_effect=enospc):
                         response = book.preview()
                     self.assertEqual(507, response.status_code, response.text)
                     self.assertEqual("error.voice.disk_full", response.json()["message_key"])
