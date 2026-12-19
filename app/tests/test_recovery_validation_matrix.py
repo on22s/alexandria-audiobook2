@@ -3024,7 +3024,7 @@ class ReviewRegressionTests(unittest.TestCase):
             def create(**kwargs):
                 seen['cast_models'].append(kwargs['model'])
                 return SimpleNamespace(choices=[SimpleNamespace(finish_reason='stop', message=SimpleNamespace(
-                    content='[{"name":"Nell","aliases":[]}]'))], usage=None)
+                    content='[{"name":"MIRA","aliases":[]}]'))], usage=None)
             transport = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
             import cast_list
             import llm_provider

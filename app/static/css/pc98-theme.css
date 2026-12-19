@@ -1,0 +1,1213 @@
+/* PC-98 Light and PC-98 Dark themes (#3490).
+ *
+ * Scoped strictly under html[data-theme^="pc98"] (or one variant's exact
+ * selector) so switching to any other theme leaves zero style leftovers.
+ * Colour values live in the token blocks in index.html; this file references
+ * tokens only, except the pixel SVG data URIs.
+ */
+
+/* ── Fonts ──────────────────────────────────────────────────────────────── */
+@font-face {
+    font-family: "PC98 Dot";
+    src: url("/static/vendor/dotgothic16-1.100/DotGothic16-Regular.ttf") format("truetype");
+    font-display: swap;
+}
+@font-face {
+    font-family: "PC98 Dot Latin";
+    src: url("/static/vendor/dotgothic16-1.100/DotGothic16-Regular.ttf") format("truetype");
+    unicode-range: U+0000-02FF, U+2000-206F, U+20AC, U+2122;
+    font-display: swap;
+}
+@font-face {
+    font-family: "PC98 Han";
+    src: url("/static/vendor/unifont-18.0.02/unifont-han.woff2") format("woff2");
+    unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+FF00-FFEF, U+2212, U+2248, U+2264-2265;
+    font-display: swap;
+}
+
+/* ── Shared and per-variant non-colour chrome tokens ────────────────────── */
+html[data-theme^="pc98"] {
+    --pc98-font: "PC98 Dot", "PC98 Han", "Noto Sans JP", "Source Han Sans JP", "Yu Gothic UI", "Hiragino Sans", monospace;
+    --bs-font-sans-serif: var(--pc98-font);
+    --bs-body-font-family: var(--pc98-font);
+    --bs-font-monospace: var(--pc98-font);
+    --bs-body-font-size: 1rem;
+    --bs-body-line-height: 1.5;
+    --pc98-bevel-out: inset 1px 1px 0 var(--pc98-hi), inset -1px -1px 0 var(--pc98-lo);
+    --pc98-bevel-in: inset 1px 1px 0 var(--pc98-lo), inset -1px -1px 0 var(--pc98-hi);
+    --pc98-sunken: inset 1px 1px 0 var(--pc98-lo);
+    --radius-sm: 0;
+    --radius-md: 0;
+    --motion-fast: 0s;
+    --theme-transition: none;
+    --card-elevation: var(--pc98-window-shadow);
+    --bs-border-radius: 0;
+    --bs-border-radius-sm: 0;
+    --bs-border-radius-lg: 0;
+    --bs-border-radius-xl: 0;
+    --bs-border-radius-xxl: 0;
+    --bs-border-radius-pill: 0;
+    --bs-box-shadow: var(--pc98-popup-shadow);
+    --bs-box-shadow-sm: var(--pc98-popup-shadow);
+    --bs-box-shadow-lg: var(--pc98-popup-shadow);
+    --bs-info: var(--accent-strong);
+    --bs-purple: var(--accent-fill);
+    --bs-success-bg-subtle: var(--pc98-tint-success);
+    --bs-success-border-subtle: var(--success);
+    --bs-success-text-emphasis: var(--text-primary);
+    --bs-danger-bg-subtle: var(--pc98-tint-danger);
+    --bs-danger-border-subtle: var(--danger);
+    --bs-danger-text-emphasis: var(--text-primary);
+    --bs-warning-bg-subtle: var(--pc98-tint-warning);
+    --bs-warning-border-subtle: var(--warning);
+    --bs-warning-text-emphasis: var(--text-primary);
+    --bs-info-bg-subtle: var(--pc98-tint-info);
+    --bs-info-border-subtle: var(--accent-strong);
+    --bs-info-text-emphasis: var(--text-primary);
+    --bs-primary-bg-subtle: var(--pc98-tint-info);
+    --bs-primary-border-subtle: var(--accent-strong);
+    --bs-primary-text-emphasis: var(--text-primary);
+    --bs-secondary-bg-subtle: var(--pc98-row-striped);
+    --bs-secondary-border-subtle: var(--border-color);
+    --bs-secondary-text-emphasis: var(--text-primary);
+    --bs-light-bg-subtle: var(--pc98-row-striped);
+    --bs-light-border-subtle: var(--border-color);
+    --bs-light-text-emphasis: var(--text-primary);
+}
+html[data-theme^="pc98"]:lang(zh) {
+    --pc98-font: "PC98 Dot Latin", "PC98 Han", "PC98 Dot", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", monospace;
+}
+
+html[data-theme="pc98"] {
+    color-scheme: light;
+    --pc98-window-border: 1px solid var(--pc98-frame);
+    --pc98-window-shadow: 2px 2px 0 var(--pc98-frame);
+    --pc98-title-rule: 1px solid var(--pc98-frame);
+    --pc98-popup-shadow: 2px 2px 0 var(--pc98-frame);
+    --pc98-etch: 1px 1px 0 var(--pc98-hi);
+    --pc98-desktop-image: repeating-conic-gradient(var(--pc98-dither-b) 0 25%, var(--pc98-dither-a) 0 50%) 0 0 / 2px 2px;
+    --pc98-check-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M9 2h2v2H9zM8 4h2v2H8zM7 6h2v2H7zM1 5h2v2H1zM2 7h2v2H2zM3 8h2v2H3zM5 7h3v2H5z'/%3E%3C/svg%3E");
+    --pc98-check-img-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M9 2h2v2H9zM8 4h2v2H8zM7 6h2v2H7zM1 5h2v2H1zM2 7h2v2H2zM3 8h2v2H3zM5 7h3v2H5z'/%3E%3C/svg%3E");
+    --pc98-radio-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M4 3h4v1H4zM3 4h6v4H3zM4 8h4v1H4z'/%3E%3C/svg%3E");
+    --pc98-select-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h10v1H0zM1 1h8v1H1zM2 2h6v1H2zM3 3h4v1H3zM4 4h2v1H4z'/%3E%3C/svg%3E");
+    --pc98-select-img-sel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M0 0h10v1H0zM1 1h8v1H1zM2 2h6v1H2zM3 3h4v1H3zM4 4h2v1H4z'/%3E%3C/svg%3E");
+    --pc98-close-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M1 1h2v2H1zM7 1h2v2H7zM3 3h4v4H3zM1 7h2v2H1zM7 7h2v2H7z'/%3E%3C/svg%3E");
+}
+
+html[data-theme="pc98-dark"] {
+    color-scheme: dark;
+    --pc98-window-border: 3px double var(--border-color);
+    --pc98-window-shadow: 6px 6px 0 var(--pc98-frame);
+    --pc98-title-rule: 3px double var(--border-color);
+    --pc98-popup-shadow: 4px 4px 0 var(--pc98-frame);
+    --pc98-etch: none;
+    --pc98-desktop-image: none;
+    --pc98-check-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M9 2h2v2H9zM8 4h2v2H8zM7 6h2v2H7zM1 5h2v2H1zM2 7h2v2H2zM3 8h2v2H3zM5 7h3v2H5z'/%3E%3C/svg%3E");
+    --pc98-radio-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M4 3h4v1H4zM3 4h6v4H3zM4 8h4v1H4z'/%3E%3C/svg%3E");
+    --pc98-select-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23ddd' d='M0 0h10v1H0zM1 1h8v1H1zM2 2h6v1H2zM3 3h4v1H3zM4 4h2v1H4z'/%3E%3C/svg%3E");
+    --pc98-select-img-sel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h10v1H0zM1 1h8v1H1zM2 2h6v1H2zM3 3h4v1H3zM4 4h2v1H4z'/%3E%3C/svg%3E");
+    --pc98-close-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath fill='%23ddd' d='M1 1h2v2H1zM7 1h2v2H7zM3 3h4v4H3zM1 7h2v2H1zM7 7h2v2H7z'/%3E%3C/svg%3E");
+}
+
+/* ── Typography and global rules ────────────────────────────────────────── */
+/* Beats html:lang(zh|ja) body { font-family; line-height: 1.7 } in index.html. */
+html[data-theme^="pc98"] body,
+html[data-theme^="pc98"]:lang(zh) body,
+html[data-theme^="pc98"]:lang(ja) body {
+    font-family: var(--pc98-font);
+    line-height: 1.5;
+    -webkit-font-smoothing: none;
+    font-smooth: never;
+    background: var(--pc98-desktop-image), var(--bg-page);
+}
+
+html[data-theme^="pc98"] :is(.log-window, code, pre, kbd, samp, .font-monospace),
+html[data-theme^="pc98"] .status-pill span {
+    font-family: var(--pc98-font) !important;
+}
+
+html[data-theme^="pc98"] body :where(:not(h1, h2, .h1, .h2, [class*="display-"], i, svg, [class*="fa-"])) {
+    font-size: 16px !important;
+}
+html[data-theme^="pc98"] :is(h1, h2, .h1, .h2) {
+    font-size: 32px;
+    line-height: 40px;
+    font-weight: normal;
+}
+html[data-theme^="pc98"] :is(h3, h4, h5, h6, .h3, .h4, .h5, .h6) {
+    line-height: 24px;
+    font-weight: bold;
+}
+html[data-theme^="pc98"] .tp-sm :is(.tp-fill, .tp-label) {
+    line-height: 18px;
+}
+html[data-theme^="pc98"] #series-cast-card > summary::after {
+    font-size: 16px;
+}
+
+html[data-theme^="pc98"] *,
+html[data-theme^="pc98"] *::before,
+html[data-theme^="pc98"] *::after {
+    border-radius: 0 !important;
+    transition: none !important;
+}
+html[data-theme^="pc98"] :is(input[type="radio"], .spinner-border, .step-indicator) {
+    border-radius: 50% !important;
+}
+html[data-theme^="pc98"] ::selection {
+    background: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] :is(.shadow, .shadow-sm, .shadow-lg) {
+    box-shadow: var(--pc98-popup-shadow) !important;
+}
+
+/* ── Focus ring ─────────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid var(--pc98-focus);
+    outline-offset: 2px;
+}
+
+/* ── Title-bar rescope (PC-98 Light only) ───────────────────────────────── */
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) {
+    --text-primary: var(--pc98-title-ink);
+    --text-heading: var(--pc98-title-heading);
+    --text-muted: var(--pc98-title-muted);
+    --accent: var(--pc98-title-accent);
+    --accent-strong: var(--pc98-title-accent);
+    --focus-ring: var(--pc98-title-accent);
+    --pc98-focus: var(--pc98-title-accent);
+    --border-input: var(--pc98-title-muted);
+    --success: var(--pc98-title-success);
+    --warning: var(--pc98-title-warning);
+    --danger: var(--pc98-title-danger);
+    background-color: var(--pc98-title-bg);
+    color: var(--pc98-title-ink);
+}
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) :is(.btn:not(.btn-link), .dropdown-menu, .form-control, .form-select, .form-check-input, .input-group-text, .list-group, .badge, .alert) {
+    --text-primary: var(--pc98-win-text);
+    --text-heading: var(--pc98-win-heading);
+    --text-muted: var(--pc98-win-muted);
+    --accent: var(--pc98-win-accent);
+    --accent-strong: var(--pc98-win-accent);
+    --border-input: var(--pc98-win-border-input);
+    --success: var(--pc98-win-success);
+    --warning: var(--pc98-win-warning);
+    --danger: var(--pc98-win-danger);
+}
+
+/* ── Windows: cards, modals, drawers, toasts ────────────────────────────── */
+html[data-theme^="pc98"] :is(.card, .modal-content, .editor-drawer, .toast) {
+    background-color: var(--bg-card);
+    border: var(--pc98-window-border);
+    box-shadow: var(--pc98-window-shadow);
+}
+html[data-theme^="pc98"] .toast.border-0 {
+    border: var(--pc98-window-border) !important;
+}
+html[data-theme^="pc98"] .card :is(.card, .list-group, .accordion),
+html[data-theme^="pc98"] :is(.list-group, .accordion) {
+    border: 1px solid var(--border-color);
+    box-shadow: none;
+}
+html[data-theme^="pc98"] .tab-content > .advanced-intro {
+    border: var(--pc98-window-border);
+    box-shadow: var(--pc98-window-shadow);
+}
+html[data-theme^="pc98"] .card .advanced-intro {
+    border: 1px solid var(--border-color);
+    box-shadow: none;
+}
+html[data-theme^="pc98"] .modal-content {
+    background-color: var(--bg-modal);
+}
+html[data-theme^="pc98"] :is(.card-header, .modal-header, .toast-header) {
+    background-color: var(--pc98-title-bg);
+    color: var(--pc98-title-ink);
+    border-bottom: var(--pc98-title-rule);
+    min-height: 28px;
+    padding: 2px 8px;
+}
+html[data-theme^="pc98"] :is(.card-header, .modal-header) :is(h1, h2, h3, h4, h5, h6, .h4, .h5, .h6) {
+    color: var(--text-heading);
+    margin: 0;
+}
+html[data-theme^="pc98"] .modal-footer {
+    border-top: 1px solid var(--hr-color);
+}
+html[data-theme^="pc98"] #editor-tab .editor-toolbar {
+    background-color: var(--pc98-title-bg);
+    color: var(--pc98-title-ink);
+    border: 0;
+    border-bottom: var(--pc98-title-rule);
+    box-shadow: none;
+}
+html[data-theme^="pc98"] .editor-drawer {
+    box-shadow: -4px 0 0 var(--pc98-frame);
+}
+html[data-theme^="pc98"] :is(.modal-backdrop, .editor-drawer-scrim) {
+    background: repeating-conic-gradient(var(--pc98-frame) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+    opacity: 1 !important;
+    backdrop-filter: none;
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] .btn:where(:not(.btn-link, .btn-close)) {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--pc98-btn-ink);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--pc98-btn-ink-hover);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--pc98-btn-ink);
+    --bs-btn-active-border-color: var(--pc98-frame);
+    --bs-btn-disabled-bg: var(--pc98-face);
+    --bs-btn-disabled-color: var(--pc98-disabled-ink);
+    --bs-btn-disabled-border-color: var(--pc98-frame);
+    --bs-btn-disabled-opacity: 1;
+    --bs-btn-focus-box-shadow: var(--pc98-bevel-out);
+    --bs-btn-padding-y: 1px;
+    --bs-btn-padding-x: 12px;
+    box-shadow: var(--pc98-bevel-out);
+    min-height: 28px;
+    filter: none !important;
+}
+html[data-theme^="pc98"] .btn-primary {
+    --bs-btn-bg: var(--pc98-sel-bg);
+    --bs-btn-color: var(--pc98-sel-ink);
+    --bs-btn-hover-bg: var(--pc98-sel-bg);
+    --bs-btn-hover-color: var(--pc98-sel-ink);
+    --bs-btn-active-bg: var(--pc98-sel-bg);
+    --bs-btn-active-color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] .btn-success {
+    --bs-btn-bg: var(--success);
+    --bs-btn-color: var(--pc98-fill-ink);
+    --bs-btn-hover-bg: var(--success);
+    --bs-btn-hover-color: var(--pc98-fill-ink);
+    --bs-btn-active-bg: var(--success);
+    --bs-btn-active-color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] .btn-danger {
+    --bs-btn-bg: var(--danger);
+    --bs-btn-color: var(--pc98-fill-ink);
+    --bs-btn-hover-bg: var(--danger);
+    --bs-btn-hover-color: var(--pc98-fill-ink);
+    --bs-btn-active-bg: var(--danger);
+    --bs-btn-active-color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] .btn-warning {
+    --bs-btn-bg: var(--pc98-warning-fill);
+    --bs-btn-color: var(--pc98-warning-fill-ink);
+    --bs-btn-hover-bg: var(--pc98-warning-fill);
+    --bs-btn-hover-color: var(--pc98-warning-fill-ink);
+    --bs-btn-active-bg: var(--pc98-warning-fill);
+    --bs-btn-active-color: var(--pc98-warning-fill-ink);
+}
+html[data-theme^="pc98"] .btn-info {
+    --bs-btn-bg: var(--pc98-info-fill);
+    --bs-btn-color: var(--pc98-info-fill-ink);
+    --bs-btn-hover-bg: var(--pc98-info-fill);
+    --bs-btn-hover-color: var(--pc98-info-fill-ink);
+    --bs-btn-active-bg: var(--pc98-info-fill);
+    --bs-btn-active-color: var(--pc98-info-fill-ink);
+}
+html[data-theme^="pc98"] :is(.btn-secondary, .btn-light, .btn-dark, .btn-outline-secondary, .btn-outline-light, .btn-outline-dark) {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--pc98-btn-ink);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--pc98-btn-ink-hover);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--pc98-btn-ink);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] :is(.btn-outline-primary, .btn-outline-info) {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--accent-strong);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--accent-strong);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--accent-strong);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .btn-outline-success {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--success);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--success);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--success);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .btn-outline-danger {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--danger);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--danger);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--danger);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .btn-outline-warning {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--warning);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--warning);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--warning);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .btn-link {
+    --bs-btn-bg: transparent;
+    --bs-btn-color: var(--accent-strong);
+    --bs-btn-border-color: transparent;
+    --bs-btn-hover-bg: transparent;
+    --bs-btn-hover-color: var(--accent-strong);
+    --bs-btn-hover-border-color: transparent;
+    --bs-btn-active-bg: transparent;
+    --bs-btn-active-color: var(--accent-strong);
+    --bs-btn-active-border-color: transparent;
+    --bs-btn-disabled-bg: transparent;
+    --bs-btn-disabled-color: var(--pc98-disabled-ink);
+    --bs-btn-disabled-border-color: transparent;
+    --bs-btn-disabled-opacity: 1;
+    --bs-btn-focus-box-shadow: none;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--accent-strong);
+    text-decoration: underline;
+    filter: none !important;
+}
+html[data-theme^="pc98"] .btn-link:is(:disabled, .disabled) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--pc98-disabled-ink) !important;
+    text-shadow: none;
+    opacity: 1;
+}
+html[data-theme^="pc98"] .btn-close {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--pc98-frame);
+    background-color: var(--pc98-face);
+    box-shadow: var(--pc98-bevel-out);
+    --bs-btn-close-bg: var(--pc98-close-img);
+    --bs-btn-close-opacity: 1;
+    --bs-btn-close-hover-opacity: 1;
+    --bs-btn-close-focus-shadow: var(--pc98-bevel-out);
+    background-size: 10px 10px;
+    opacity: 1;
+    filter: none;
+}
+html[data-theme^="pc98"] .btn-close:hover {
+    background-color: var(--pc98-face-hover);
+}
+html[data-theme^="pc98"] .btn-close:active {
+    box-shadow: var(--pc98-bevel-in);
+    transform: translate(1px, 1px);
+}
+
+/* Pressed: Bootstrap's own active list, plus aria-pressed. */
+html[data-theme^="pc98"] :is(.btn-check:checked + .btn, .btn.active, .btn:first-child:active, :not(.btn-check) + .btn:active, .btn[aria-pressed="true"]):not(.btn-link, .btn-close) {
+    box-shadow: var(--pc98-bevel-in);
+    transform: translate(1px, 1px);
+}
+html[data-theme^="pc98"] :is(.btn[aria-pressed="true"], .btn-check:checked + .btn):not(.btn-link, .btn-close) {
+    --bs-btn-active-bg: var(--pc98-sel-bg);
+    --bs-btn-active-color: var(--pc98-sel-ink);
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] :is(.btn:disabled, .btn.disabled):not(.btn-link) {
+    box-shadow: var(--pc98-bevel-out);
+    transform: none;
+    text-shadow: var(--pc98-etch);
+    opacity: 1;
+}
+html[data-theme^="pc98"] .btn:focus-visible,
+html[data-theme^="pc98"] .btn-close:focus-visible {
+    outline: 3px solid var(--pc98-focus);
+    outline-offset: 2px;
+}
+
+/* App-specific buttons */
+html[data-theme^="pc98"] body #theme-toggle {
+    background-color: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+    min-height: 28px;
+    padding: 1px 10px;
+}
+html[data-theme^="pc98"] body #theme-toggle:hover {
+    background-color: var(--pc98-face-hover);
+    color: var(--pc98-btn-ink-hover);
+    border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] body #theme-toggle:active {
+    box-shadow: var(--pc98-bevel-in);
+    transform: translate(1px, 1px);
+}
+html[data-theme^="pc98"] .script-ingest-steps-list .btn {
+    background-color: var(--pc98-face);
+    color: var(--accent-strong);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+    padding: 1px 8px;
+    text-decoration: none;
+}
+html[data-theme^="pc98"] .script-ingest-steps-list .btn:hover {
+    background-color: var(--pc98-face-hover);
+}
+html[data-theme^="pc98"] .chunk-action-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+}
+html[data-theme^="pc98"] .chunk-action-btn:hover {
+    border-color: var(--pc98-frame);
+    color: var(--text-primary);
+}
+html[data-theme^="pc98"] .editor-drawer-tabs .btn {
+    background-color: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+    padding: 1px 8px;
+}
+html[data-theme^="pc98"] .editor-drawer-tabs .btn:hover {
+    background-color: var(--pc98-face-hover);
+    color: var(--pc98-btn-ink-hover);
+}
+html[data-theme^="pc98"] .editor-drawer-tabs .btn[aria-pressed="true"] {
+    background-color: var(--pc98-sel-bg);
+    border-color: var(--pc98-frame);
+    color: var(--pc98-sel-ink);
+    box-shadow: var(--pc98-bevel-in);
+}
+html[data-theme^="pc98"] #voices-tab .voice-section-control {
+    --bs-btn-bg: var(--pc98-face);
+    --bs-btn-color: var(--accent-strong);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-face-hover);
+    --bs-btn-hover-color: var(--accent-strong);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-face);
+    --bs-btn-active-color: var(--accent-strong);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme="pc98"] #voices-tab .card-header :is(.voice-section-control, #voices-open-casting) {
+    --bs-btn-bg: var(--pc98-sel-bg);
+    --bs-btn-color: var(--pc98-sel-ink);
+    --bs-btn-border-color: var(--pc98-frame);
+    --bs-btn-hover-bg: var(--pc98-sel-bg);
+    --bs-btn-hover-color: var(--pc98-sel-ink);
+    --bs-btn-hover-border-color: var(--pc98-frame);
+    --bs-btn-active-bg: var(--pc98-sel-bg);
+    --bs-btn-active-color: var(--pc98-sel-ink);
+    --bs-btn-active-border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .casting-mark[data-color="purple"] {
+    --casting-mark-color: var(--accent-strong);
+}
+html[data-theme^="pc98"] .casting-tag-purple {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] .voice-review-actions .voice-review-button {
+    background-color: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .voice-review-actions .voice-review-button:hover {
+    background-color: var(--pc98-face-hover);
+    color: var(--pc98-btn-ink-hover);
+}
+html[data-theme^="pc98"] .voice-review-actions .voice-review-button[aria-pressed="true"],
+html[data-theme^="pc98"] .casting-mark[aria-pressed="true"] {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+    border-color: var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-in);
+}
+html[data-theme^="pc98"] .casting-mark[aria-pressed="true"] i {
+    color: var(--pc98-sel-ink);
+}
+
+/* Navbar focus overrides (beat index.html's #fff rules and keep >=3:1 on both
+   the control surface and the menu bar with a hard zero-blur frame collar). */
+html[data-theme^="pc98"] .navbar .nav-link:focus-visible {
+    box-shadow: none;
+}
+html[data-theme^="pc98"] #theme-toggle:focus-visible {
+    outline: 3px solid var(--pc98-bar-focus);
+    outline-offset: 2px;
+}
+html[data-theme="pc98-dark"] #theme-toggle:focus-visible {
+    outline: 3px solid var(--pc98-title-heading);
+    outline-offset: 2px;
+    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-frame);
+}
+html[data-theme^="pc98"] #navbarNav .nav-link.nav-pipeline.active:focus-visible {
+    outline: 3px solid var(--pc98-bar-focus);
+    outline-offset: 2px;
+}
+html[data-theme="pc98"] #navbarNav .nav-link.nav-pipeline.active:focus-visible,
+html[data-theme="pc98"] .navbar .nav-link:is(.active, [aria-current="page"]):not(.dropdown-item):focus-visible {
+    outline: 3px solid var(--pc98-title-accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px var(--pc98-frame);
+}
+html[data-theme="pc98-dark"] #navbarNav .nav-link.nav-pipeline.active:focus-visible,
+html[data-theme="pc98-dark"] .navbar .nav-link:is(.active, [aria-current="page"]):not(.dropdown-item):focus-visible {
+    outline: 3px solid var(--pc98-title-heading);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px var(--pc98-frame);
+}
+html[data-theme="pc98"] #skip-main-link:focus-visible {
+    outline: 3px solid var(--pc98-title-accent);
+    outline-offset: 2px;
+    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-frame);
+}
+html[data-theme="pc98-dark"] #skip-main-link:focus-visible {
+    outline: 3px solid var(--pc98-bar-focus);
+    outline-offset: 2px;
+    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-title-heading);
+}
+
+/* ── Fields ─────────────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] :is(.form-control, .form-select, textarea) {
+    background-color: var(--pc98-field);
+    color: var(--pc98-field-ink);
+    border: 1px solid var(--border-input);
+    box-shadow: var(--pc98-sunken);
+    min-height: 28px;
+    padding: 1px 6px;
+}
+html[data-theme^="pc98"] :is(.form-control, .form-select, textarea)::placeholder {
+    color: var(--pc98-field-muted);
+    opacity: 1;
+}
+html[data-theme^="pc98"] :is(.form-control, .form-select, textarea):focus {
+    outline: 3px solid var(--pc98-focus);
+    outline-offset: 1px;
+    border-color: var(--border-input);
+    box-shadow: var(--pc98-sunken);
+}
+html[data-theme^="pc98"] :is(.form-control, .form-select, textarea):disabled,
+html[data-theme^="pc98"] .form-control[readonly] {
+    background-color: var(--pc98-face);
+    color: var(--pc98-disabled-ink);
+}
+html[data-theme^="pc98"] .form-select {
+    --bs-form-select-bg-img: var(--pc98-select-img);
+    background-size: 10px 6px;
+    background-position: right 8px center;
+    padding-right: 28px;
+}
+html[data-theme^="pc98"] select option {
+    background-color: var(--pc98-field);
+    color: var(--pc98-field-ink);
+}
+html[data-theme^="pc98"] .input-group-text {
+    background: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .form-check-input {
+    background-color: var(--pc98-field);
+    border: 1px solid var(--border-input);
+    box-shadow: var(--pc98-sunken);
+}
+html[data-theme^="pc98"] .form-check-input:checked {
+    background-color: var(--pc98-sel-bg);
+    border-color: var(--pc98-frame);
+    --bs-form-check-bg-image: var(--pc98-check-img);
+}
+html[data-theme^="pc98"] .form-check-input[type="radio"]:checked {
+    --bs-form-check-bg-image: var(--pc98-radio-img);
+}
+html[data-theme^="pc98"] .form-switch .form-check-input {
+    --bs-form-switch-bg: linear-gradient(var(--border-input), var(--border-input));
+    background-size: 10px 10px;
+    background-position: 2px center;
+    background-repeat: no-repeat;
+}
+html[data-theme^="pc98"] .form-switch .form-check-input:checked {
+    --bs-form-switch-bg: linear-gradient(var(--pc98-sel-ink), var(--pc98-sel-ink));
+    background-position: calc(100% - 2px) center;
+}
+html[data-theme^="pc98"] .form-check-input:focus {
+    outline: 3px solid var(--pc98-focus);
+    outline-offset: 2px;
+    box-shadow: var(--pc98-sunken);
+}
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) .form-check-input {
+    border-color: var(--pc98-frame);
+}
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) .form-check-input:checked {
+    border-color: var(--pc98-title-ink);
+}
+html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)) {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    vertical-align: middle;
+    background-color: var(--pc98-field);
+    border: 1px solid var(--border-input);
+    box-shadow: var(--pc98-sunken);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 12px 12px;
+    cursor: pointer;
+}
+html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):checked {
+    background-color: var(--pc98-sel-bg);
+    border-color: var(--pc98-frame);
+    background-image: var(--pc98-check-img);
+}
+html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):disabled {
+    background-color: var(--pc98-face);
+    cursor: not-allowed;
+}
+html[data-theme^="pc98"] .voice-review-toggle input[type="checkbox"] {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    background-size: 24px 24px;
+    accent-color: auto;
+}
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) .voice-review-toggle input:checked {
+    background-color: var(--pc98-title-accent);
+    border-color: var(--pc98-frame);
+    background-image: var(--pc98-check-img-ink);
+}
+html[data-theme^="pc98"] .form-range::-webkit-slider-thumb {
+    background: var(--pc98-face);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .form-range::-moz-range-thumb {
+    background: var(--pc98-face);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .form-range::-webkit-slider-runnable-track {
+    background: var(--pc98-field);
+    border: 1px solid var(--pc98-frame);
+}
+html[data-theme^="pc98"] input[type="file"]::file-selector-button,
+html[data-theme^="pc98"] input[type="file"]::-webkit-file-upload-button {
+    background: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+
+/* ── Menu bar (navbar) ──────────────────────────────────────────────────── */
+html[data-theme^="pc98"] .navbar {
+    --bs-navbar-color: var(--pc98-bar-ink);
+    --bs-navbar-hover-color: var(--pc98-bar-ink);
+    --bs-navbar-active-color: var(--pc98-title-heading);
+    --bs-navbar-brand-color: var(--pc98-bar-ink);
+    --bs-navbar-brand-hover-color: var(--pc98-bar-ink);
+    --bs-navbar-toggler-border-color: var(--pc98-frame);
+    --bs-navbar-toggler-icon-bg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' shape-rendering='crispEdges'%3E%3Cpath stroke='%23000' stroke-width='2' d='M4 8h22M4 15h22M4 22h22'/%3E%3C/svg%3E");
+    border-bottom: 1px solid var(--pc98-frame);
+    box-shadow: inset 0 1px 0 var(--pc98-hi), inset 0 -1px 0 var(--pc98-lo);
+}
+html[data-theme^="pc98"] .navbar.bg-dark {
+    background-color: var(--pc98-bar-bg) !important;
+}
+html[data-theme^="pc98"] .navbar .navbar-toggler {
+    background-color: var(--pc98-bar-bg);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .navbar .nav-link:not(.dropdown-item) {
+    color: var(--pc98-bar-ink);
+    padding: 2px 8px;
+}
+html[data-theme^="pc98"] .navbar .nav-link:not(.dropdown-item):hover {
+    background-color: var(--pc98-bar-hover);
+    color: var(--pc98-bar-ink);
+}
+html[data-theme^="pc98"] .navbar .nav-link:is(.active, [aria-current="page"]):not(.dropdown-item),
+html[data-theme^="pc98"] .navbar .nav-link.nav-pipeline.active,
+html[data-theme^="pc98"] .navbar .nav-link.nav-advanced.active:not(.dropdown-item) {
+    background-color: var(--pc98-title-bg);
+    color: var(--pc98-title-heading);
+}
+html[data-theme^="pc98"] .navbar :focus-visible:not(.dropdown-item) {
+    outline: 3px solid var(--pc98-bar-focus);
+    outline-offset: 2px;
+}
+html[data-theme^="pc98"] .nav-section-label {
+    color: var(--pc98-bar-muted);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+@media (min-width: 992px) {
+    html[data-theme^="pc98"] #navbarNav {
+        flex-wrap: wrap;
+    }
+    html[data-theme^="pc98"] #navbarNav > .navbar-nav.ms-auto {
+        flex-basis: 100%;
+        justify-content: space-between;
+        margin-left: 0 !important;
+        padding-top: 4px;
+        border-top: 1px solid var(--pc98-lo);
+        box-shadow: inset 0 1px 0 var(--pc98-hi);
+    }
+    html[data-theme^="pc98"] #theme-label {
+        display: inline;
+    }
+}
+
+/* Status readings as a sunken field */
+html[data-theme^="pc98"] .status-cluster {
+    border: 0;
+    background: transparent;
+    padding: 0;
+}
+html[data-theme^="pc98"] .status-pill {
+    background-color: var(--pc98-field);
+    color: var(--pc98-field-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-sunken);
+    gap: 0;
+    padding: 0 4px;
+    max-width: none;
+}
+html[data-theme^="pc98"] .status-pill > span {
+    border: 0;
+    background: transparent;
+    padding: 0 8px;
+}
+html[data-theme^="pc98"] .status-pill > span + span {
+    border-left: 1px solid var(--pc98-lo);
+}
+html[data-theme^="pc98"] .status-cluster .text-light {
+    color: var(--pc98-field-ink) !important;
+}
+html[data-theme^="pc98"] .status-cluster .text-secondary {
+    color: var(--pc98-field-muted) !important;
+}
+html[data-theme^="pc98"] .status-cluster .text-danger {
+    color: var(--danger) !important;
+}
+html[data-theme^="pc98"] #sys-status-error:not(:empty) {
+    background-color: var(--pc98-field);
+    color: var(--warning) !important;
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-sunken);
+    padding: 0 6px;
+}
+
+/* ── Drop-down menus ────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] .dropdown-menu,
+html[data-theme^="pc98"] .navbar .dropdown-menu {
+    --bs-dropdown-bg: var(--bg-card);
+    --bs-dropdown-color: var(--text-primary);
+    --bs-dropdown-border-color: var(--pc98-frame);
+    --bs-dropdown-border-width: 1px;
+    --bs-dropdown-link-color: var(--text-primary);
+    --bs-dropdown-link-hover-bg: var(--pc98-sel-bg);
+    --bs-dropdown-link-hover-color: var(--pc98-sel-ink);
+    --bs-dropdown-link-active-bg: var(--pc98-sel-bg);
+    --bs-dropdown-link-active-color: var(--pc98-sel-ink);
+    --bs-dropdown-divider-bg: var(--hr-color);
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+    border: var(--pc98-window-border);
+    box-shadow: var(--pc98-popup-shadow) !important;
+    padding: 2px;
+}
+html[data-theme^="pc98"] .navbar .dropdown-item:hover,
+html[data-theme^="pc98"] .navbar .dropdown-item:focus,
+html[data-theme^="pc98"] .navbar .dropdown-item.active {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+
+/* ── Progress bars ──────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] .tp {
+    background-color: var(--pc98-field);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-sunken);
+}
+html[data-theme^="pc98"] .tp > .tp-label {
+    inset: 3px auto 3px 3px;
+    padding: 0 6px;
+    background: var(--pc98-field);
+    border: 1px solid var(--pc98-lo);
+    color: var(--text-heading);
+}
+
+/* ── Tables ─────────────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] .table {
+    --bs-table-bg: var(--bg-card);
+    --bs-table-color: var(--text-primary);
+    --bs-table-striped-bg: var(--pc98-row-striped);
+    --bs-table-striped-color: var(--text-primary);
+    --bs-table-hover-bg: var(--pc98-row-hover);
+    --bs-table-hover-color: var(--text-primary);
+    --bs-table-active-bg: var(--pc98-row-active);
+    --bs-table-active-color: var(--text-primary);
+    --bs-table-border-color: var(--border-color);
+}
+html[data-theme^="pc98"] .table :is(th, td) {
+    border: 1px solid var(--border-color);
+}
+html[data-theme^="pc98"] .table thead th {
+    background-color: var(--bg-card-header);
+    color: var(--text-heading);
+}
+html[data-theme^="pc98"] .table-danger {
+    --bs-table-bg: var(--pc98-tint-danger);
+    --bs-table-color: var(--text-primary);
+}
+html[data-theme^="pc98"] .table-success {
+    --bs-table-bg: var(--pc98-tint-success);
+    --bs-table-color: var(--text-primary);
+}
+html[data-theme^="pc98"] .table-warning {
+    --bs-table-bg: var(--pc98-tint-warning);
+    --bs-table-color: var(--text-primary);
+}
+html[data-theme^="pc98"] :is(.table-info, .table-primary) {
+    --bs-table-bg: var(--pc98-tint-info);
+    --bs-table-color: var(--text-primary);
+}
+html[data-theme^="pc98"] #chunks-table-body tr[data-render-state="rendered"] > td:first-child {
+    border-left-color: var(--success);
+}
+html[data-theme^="pc98"] #chunks-table-body tr[data-render-state="flagged"] > td:first-child {
+    border-left-color: var(--warning);
+}
+html[data-theme^="pc98"] #chunks-table-body tr[data-render-state="failed"] > td:first-child {
+    border-left-color: var(--danger);
+}
+html[data-theme^="pc98"] .chunk-action-btn .fa-trash {
+    color: var(--danger) !important;
+}
+html[data-theme^="pc98"] .report-list-item.active {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] .report-list-item.active .text-muted {
+    color: var(--pc98-sel-ink) !important;
+}
+
+/* ── Alerts, badges, tooltips and utilities ─────────────────────────────── */
+html[data-theme^="pc98"] .alert {
+    border-width: 1px;
+    border-left-width: 6px;
+    color: var(--text-primary);
+}
+html[data-theme^="pc98"] .badge {
+    border: 1px solid var(--pc98-frame);
+}
+html[data-theme^="pc98"] .badge.border-0 {
+    border: 1px solid var(--pc98-frame) !important;
+}
+html[data-theme^="pc98"] #voices-list .badge {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+}
+html[data-theme^="pc98"] .tooltip {
+    --bs-tooltip-bg: var(--pc98-warning-fill);
+    --bs-tooltip-color: var(--pc98-warning-fill-ink);
+    --bs-tooltip-opacity: 1;
+}
+html[data-theme^="pc98"] .tooltip-inner {
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-popup-shadow);
+}
+
+html[data-theme^="pc98"] .bg-white {
+    background-color: var(--bg-card) !important;
+}
+html[data-theme^="pc98"] .bg-light {
+    background-color: var(--bg-card-header) !important;
+}
+html[data-theme^="pc98"] .bg-light.text-dark {
+    color: var(--text-primary) !important;
+}
+html[data-theme^="pc98"] .bg-body {
+    background-color: var(--bg-page) !important;
+}
+html[data-theme^="pc98"] .bg-dark {
+    background-color: var(--log-bg) !important;
+}
+html[data-theme^="pc98"] .bg-primary:not(.bg-opacity-10) {
+    background-color: var(--pc98-sel-bg) !important;
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] .bg-success:not(.bg-opacity-10) {
+    background-color: var(--success) !important;
+    color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] .bg-danger:not(.bg-opacity-10) {
+    background-color: var(--danger) !important;
+    color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] .bg-warning:not(.bg-opacity-10) {
+    background-color: var(--pc98-warning-fill) !important;
+    color: var(--pc98-warning-fill-ink);
+}
+html[data-theme^="pc98"] .bg-info:not(.bg-opacity-10) {
+    background-color: var(--pc98-info-fill) !important;
+    color: var(--pc98-info-fill-ink);
+}
+html[data-theme^="pc98"] .bg-secondary:not(.bg-opacity-10) {
+    background-color: var(--text-muted) !important;
+    color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] :is(.bg-primary, .bg-success, .bg-danger, .bg-secondary).text-white,
+html[data-theme^="pc98"] :is(.bg-primary, .bg-success, .bg-danger, .bg-secondary) .text-white {
+    color: var(--pc98-fill-ink) !important;
+}
+html[data-theme^="pc98"] :is(.bg-warning, .bg-info).text-white,
+html[data-theme^="pc98"] :is(.bg-warning, .bg-info) .text-white {
+    color: var(--pc98-warning-fill-ink) !important;
+}
+html[data-theme^="pc98"] .bg-success.bg-opacity-10 {
+    background-color: var(--pc98-tint-success) !important;
+    color: var(--text-primary) !important;
+}
+html[data-theme^="pc98"] .bg-danger.bg-opacity-10 {
+    background-color: var(--pc98-tint-danger) !important;
+    color: var(--text-primary) !important;
+}
+html[data-theme^="pc98"] .bg-warning.bg-opacity-10 {
+    background-color: var(--pc98-tint-warning) !important;
+    color: var(--text-primary) !important;
+}
+html[data-theme^="pc98"] :is(.bg-info, .bg-primary).bg-opacity-10 {
+    background-color: var(--pc98-tint-info) !important;
+    color: var(--text-primary) !important;
+}
+html[data-theme^="pc98"] :is(.text-primary, .text-info) {
+    color: var(--accent-strong) !important;
+}
+html[data-theme^="pc98"] .text-success {
+    color: var(--success) !important;
+}
+html[data-theme^="pc98"] .text-danger {
+    color: var(--danger) !important;
+}
+html[data-theme^="pc98"] .text-warning {
+    color: var(--warning) !important;
+}
+html[data-theme^="pc98"] :is(.text-muted, .text-secondary, .text-body-secondary) {
+    color: var(--text-muted) !important;
+}
+html[data-theme="pc98"] .text-dark {
+    color: var(--text-primary) !important;
+}
+html[data-theme="pc98-dark"] .text-dark:not(:is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary) .text-dark, :is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary).text-dark) {
+    color: var(--text-primary) !important;
+}
+
+/* ── Lists, accordions, details ─────────────────────────────────────────── */
+html[data-theme^="pc98"] .list-group-item {
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+    border-color: var(--border-color);
+}
+html[data-theme^="pc98"] .list-group-item.active {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+    border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .accordion {
+    --bs-accordion-bg: var(--bg-card);
+    --bs-accordion-color: var(--text-primary);
+    --bs-accordion-border-color: var(--border-color);
+    --bs-accordion-btn-bg: var(--pc98-face);
+    --bs-accordion-btn-color: var(--pc98-btn-ink);
+    --bs-accordion-active-bg: var(--pc98-sel-bg);
+    --bs-accordion-active-color: var(--pc98-sel-ink);
+    --bs-accordion-btn-icon: var(--pc98-select-img);
+    --bs-accordion-btn-active-icon: var(--pc98-select-img-sel);
+    --bs-accordion-btn-icon-width: 10px;
+    --bs-accordion-btn-focus-box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .accordion-button,
+html[data-theme^="pc98"] #app-main .accordion-button {
+    background-color: var(--pc98-face);
+    color: var(--pc98-btn-ink);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] .accordion-button:hover,
+html[data-theme^="pc98"] #app-main .accordion-button:hover {
+    background-color: var(--pc98-face-hover);
+    color: var(--pc98-btn-ink-hover);
+}
+html[data-theme^="pc98"] .accordion-button:not(.collapsed),
+html[data-theme^="pc98"] #app-main .accordion-button:not(.collapsed) {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+    box-shadow: var(--pc98-bevel-in);
+}
+html[data-theme^="pc98"] .accordion-button::after {
+    background-position: center;
+    background-size: 10px 6px;
+}
+html[data-theme^="pc98"] .accordion-button:focus-visible {
+    outline: 3px solid var(--pc98-focus);
+    outline-offset: 2px;
+}
+html[data-theme^="pc98"] details > summary {
+    list-style: none;
+}
+html[data-theme^="pc98"] details > summary::-webkit-details-marker {
+    display: none;
+}
+html[data-theme^="pc98"] details > summary::before {
+    content: "\25B6\00A0";
+}
+html[data-theme^="pc98"] details[open] > summary::before {
+    content: "\25BC\00A0";
+}
+
+/* ── Steps, pills, settings sidebar, logs ───────────────────────────────── */
+html[data-theme^="pc98"] .step-indicator {
+    border: 1px solid var(--pc98-frame);
+}
+html[data-theme^="pc98"] .step-active {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+}
+html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) .step-indicator.step-active {
+    background-color: var(--pc98-title-ink);
+    color: var(--pc98-title-bg);
+}
+html[data-theme^="pc98"] .step-done {
+    background-color: var(--success);
+    color: var(--pc98-fill-ink);
+}
+html[data-theme^="pc98"] .script-ingest-steps-list > li::before {
+    border: 1px solid var(--pc98-frame);
+    font-size: 16px;
+    width: 24px;
+    height: 24px;
+}
+html[data-theme^="pc98"] .llm-test-pill {
+    border: 1px solid var(--pc98-frame);
+    background-color: var(--pc98-field);
+    color: var(--pc98-field-ink);
+}
+html[data-theme^="pc98"] .llm-test-pill.is-ok {
+    border-color: var(--success);
+    background-color: var(--pc98-tint-success);
+    color: var(--text-primary);
+}
+html[data-theme^="pc98"] .llm-test-pill.is-warn {
+    border-color: var(--warning);
+    background-color: var(--pc98-tint-warning);
+    color: var(--text-primary);
+}
+html[data-theme^="pc98"] .llm-test-pill.is-bad {
+    border-color: var(--danger);
+    background-color: var(--pc98-tint-danger);
+    color: var(--text-primary);
+}
+html[data-theme^="pc98"] .settings-category[aria-current="true"] {
+    background-color: var(--pc98-sel-bg);
+    color: var(--pc98-sel-ink);
+    border-color: var(--pc98-frame);
+}
+html[data-theme^="pc98"] .settings-category[aria-current="true"] :is(i, small) {
+    color: var(--pc98-sel-ink);
+}
+html[data-theme^="pc98"] .log-window {
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-sunken);
+}
+
+/* ── Scrollbars ─────────────────────────────────────────────────────────── */
+html[data-theme^="pc98"] ::-webkit-scrollbar {
+    width: 16px;
+    height: 16px;
+}
+html[data-theme^="pc98"] ::-webkit-scrollbar-track {
+    background: repeating-conic-gradient(var(--pc98-dither-b) 0 25%, var(--pc98-dither-a) 0 50%) 0 0 / 2px 2px;
+}
+html[data-theme^="pc98"] ::-webkit-scrollbar-thumb {
+    background: var(--pc98-face);
+    border: 1px solid var(--pc98-frame);
+    box-shadow: var(--pc98-bevel-out);
+}
+html[data-theme^="pc98"] ::-webkit-scrollbar-corner {
+    background: var(--pc98-face);
+}
+@supports not selector(::-webkit-scrollbar) {
+    html[data-theme^="pc98"] * {
+        scrollbar-color: var(--pc98-face) var(--pc98-dither-b);
+    }
+}
+
+/* ── High contrast and forced colours ───────────────────────────────────── */
+@media (prefers-contrast: more) {
+    html[data-theme^="pc98"] {
+        --text-muted: var(--text-primary);
+        --pc98-field-muted: var(--pc98-field-ink);
+    }
+    html[data-theme="pc98"] {
+        --pc98-desktop-image: none;
+        --border-input: var(--pc98-frame);
+    }
+    html[data-theme="pc98-dark"] {
+        --border-input: var(--text-primary);
+    }
+    html[data-theme^="pc98"] :is(.modal-backdrop, .editor-drawer-scrim) {
+        background: var(--pc98-frame);
+    }
+}
+
+@media (forced-colors: active) {
+    html[data-theme^="pc98"] *,
+    html[data-theme^="pc98"] :is(.card, .modal-content, .editor-drawer, .toast, .btn, .form-control, .form-select, .navbar, .status-pill, .tp) {
+        box-shadow: none !important;
+    }
+    html[data-theme^="pc98"] body,
+    html[data-theme^="pc98"] :is(.modal-backdrop, .editor-drawer-scrim),
+    html[data-theme^="pc98"] .tp::before {
+        background-image: none !important;
+    }
+    html[data-theme^="pc98"] .tp-fill {
+        background-color: Highlight;
+        forced-color-adjust: none;
+    }
+    html[data-theme^="pc98"] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+        outline-color: Highlight;
+    }
+    html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) {
+        appearance: auto;
+        -webkit-appearance: auto;
+    }
+}
