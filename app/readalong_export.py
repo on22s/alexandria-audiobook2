@@ -83,7 +83,9 @@ def _open_retained_epub(path, cancel_check=None):
                 raise ValueError("retained upload changed during read")
     except EpubSizeLimitError:
         raise
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        raise ValueError("Retained EPUB is unavailable or outside its regular-file bound.") from error
+    except ValueError as error:
         raise ValueError("Retained EPUB is unavailable or outside its regular-file bound: %s" % error) from error
 
 

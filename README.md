@@ -57,9 +57,9 @@ numbers, the failures and the recipes are all in this repository.
 
 **Key documents**
 
-- **[GOALS.md](GOALS.md)** — what "good" means for each goal, with the current measurement
-- **[RECIPES.md](RECIPES.md)** — the training and serving settings that worked, each with the look-alike setting that failed
-- **[RESULTS_INDEX.md](RESULTS_INDEX.md)** — every experiment artifact
+- **[GOALS.md](GOALS.md)**: what "good" means for each goal, with the current measurement
+- **[RECIPES.md](RECIPES.md)**: the training and serving settings that worked, each with the look-alike setting that failed
+- **[RESULTS_INDEX.md](RESULTS_INDEX.md)**: every experiment artifact
 - **[Adapters on Hugging Face](https://huggingface.co/Om22s/alexandria-qwen3-attribution)**, and **[HF_MODEL_GUIDE.md](HF_MODEL_GUIDE.md)** for how they are released
 
 ---
@@ -69,7 +69,7 @@ numbers, the failures and the recipes are all in this repository.
 - **[Pinokio](https://pinokio.computer/)**, or Docker / Google Colab (see [Installation](#installation)).
 - **A language-model (LLM) server** the app can reach through an OpenAI-compatible API.
   The app does not include one. Any of these works:
-  - [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` — every number in
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`: every number in
     this README was measured with it. It supports `--lora` for the attribution adapters
     and `--reasoning-budget` for reasoning models.
   - [LM Studio](https://lmstudio.ai/) or [Ollama](https://ollama.ai/).
@@ -180,7 +180,7 @@ batches, review windows or custom prompts may need more; see
 Attribution adapters are optional and must match their training prompt; leave them out of
 the first run, then follow [Adapters](#adapters).
 
-**Reasoning ("thinking") models work well — better, in fact.** Set **Reasoning effort**
+**Reasoning ("thinking") models work well, better in fact.** Set **Reasoning effort**
 to *low* and let the server cap the budget. Do not add `<think>` to the banned tokens.
 Click **Test** in Setup to confirm the connection and see what the model answers.
 
@@ -199,22 +199,22 @@ The model has to load, and if **Compile Codec** is on, `torch.compile` takes ano
 
 Speech needs about 3.4 GB plus room for batches, and an LLM on the same card needs its
 own space. The GPU lock therefore refuses to start audio while script generation is using
-the card — *unless* the active LLM profile is marked as not on this GPU (a hosted API or
+the card, *unless* the active LLM profile is marked as not on this GPU (a hosted API or
 a second machine). Then annotation and rendering can run together.
 
 ### 5. Where to look when something goes wrong
 
 - The **activity line** under the Script tab's Generate button: what the run is waiting
   on, which attempt it is on, and how much time is left.
-- `logs/api/<task>-latest.log` — the full log of every background task.
-- `logs/llm_responses.log` and `logs/review_responses.log` — every LLM reply during script
+- `logs/api/<task>-latest.log`: the full log of every background task.
+- `logs/llm_responses.log` and `logs/review_responses.log`: every LLM reply during script
   generation and review, with the finish reason, token counts and time taken. The
   `*.requests.log` beside each holds the exact request behind every reply (matched by its
   `request=` id), so a bad reply can be replayed.
 - `GET /api/status/eta` and `GET /api/status/<task>` for anything that is running.
 - The **Reports** tab: run history with artifacts, and review checkpoints.
 
-For a bug report, open **Setup → Speech engine → TTS timing, loaded models and
+For a bug report, open **Setup**, then **Speech engine**, then **TTS timing, loaded models and
 support report**, then **Download failure log**. The same download is available
 at GET /api/logs/diagnostics?download=true. It includes the latest bounded
 failure records and one rotated predecessor (logs/api/diagnostics-latest.log
@@ -233,7 +233,7 @@ the app does not automatically submit a bug report or upload these files.
 
 ## Your first audiobook
 
-Follow **Setup → Script → Voices → Editor → Result**. The screenshots show the existing
+Follow **Setup, Script, Voices, Editor, and Result** in order. The screenshots show the existing
 interface; labels may vary by build. First success means downloading an MP3 and listening
 for missing lines and incorrect speakers.
 
@@ -248,7 +248,7 @@ for missing lines and incorrect speakers.
 - Time for the first model download and warm-up. Runtime depends on text length, model,
   hardware and settings; the Script tab estimates remaining time after it has made progress.
 
-### Step 1 — Setup
+### Step 1: Setup
 
 The Setup sidebar has a **Interface language** selector above the setting
 finder. The whole interface is translated into Simplified Chinese (`zh-CN`),
@@ -282,7 +282,7 @@ local support-report JSON before download. Nothing uploads automatically. See
    measured default; model-specific exceptions are in the results below.
 7. Click **Save Configuration**.
 
-### Step 2 — Script
+### Step 2: Script
 
 ![Script screen: upload text and generate an annotated script](docs/screenshots/script.png)
 
@@ -290,8 +290,8 @@ local support-report JSON before download. Nothing uploads automatically. See
 2. If the novel is told in the first person, type that character's exact name.
 3. Click **Test this book with the LLM** to sample the book first. A pass does not guarantee
    every later chunk will work. Then click **Generate Annotated Script**. The activity line shows the three steps as they
-   run — *Step 1 (split) · unit 3 of 41 — asking the model*, then *Step 2 (speakers)*,
-   then *Step 3 (delivery)* — with retries and, once it knows its speed, the time left.
+   run: *Step 1 (split) · unit 3 of 41, asking the model*, then *Step 2 (speakers)*,
+   then *Step 3 (delivery)*, with retries and, once it knows its speed, the time left.
    - You can **Pause**, **Save snapshot** (keep the finished part as a script),
      **Start over**, or later **Resume failed run**.
 4. When it finishes, you can optionally:
@@ -299,7 +299,7 @@ local support-report JSON before download. Nothing uploads automatically. See
    - run **Find Nicknames** and **Edit aliases**, so "Betty" and "BEATRICE" share a voice;
    - click **Save Current** to keep the script in your library.
 
-### Step 3 — Voices
+### Step 3: Voices
 
 ![Voices screen: assign a voice to each speaker](docs/screenshots/voices.png)
 
@@ -309,7 +309,7 @@ or a trained adapter. Once that works, try the other options below.
 
 For each character, either:
 
-- choose a voice type yourself — **CustomVoice** (fastest), **Clone**, **LoRA**, or
+- choose a voice type yourself: **CustomVoice** (fastest), **Clone**, **LoRA**, or
   **Voice Design**; or
 - click **Generate Personas**: the model describes each character, renders a reference
   voice, and assigns it as a clone voice.
@@ -323,7 +323,7 @@ Other tools on this tab:
   the time skip"), while the identity anchor keeps it recognisably the same person.
 - **Save to cast** and **Apply cast** carry a cast of voices across a series.
 
-### Step 4 — Editor
+### Step 4: Editor
 
 ![Editor screen: listen, correct and render chunks](docs/screenshots/editor.png)
 
@@ -334,7 +334,7 @@ Other tools on this tab:
    whose audio drifted away from their speaker's voice.
 4. Click **Merge All**.
 
-### Step 5 — Result
+### Step 5: Result
 
 - Play the audiobook and download the MP3.
 - **Export chapters** with a filename template.
@@ -359,7 +359,7 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 
 ### 1 · Setup
 
-**LLM Settings** — two profiles, *Local* and *Remote*, each remembered separately:
+**LLM Settings**: two profiles, *Local* and *Remote*, each remembered separately:
 
 - **Base URL**, **API Key** (or `env:NAME`), **Model Name** (refresh lists the server's
   models). **Test Connection** shows the model's reply.
@@ -369,13 +369,13 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 - **Custom headers** and **Custom request body** (JSON) for providers that need them.
 - **How requests are sent**: `http`, or `manual`. In manual mode the app writes each
   request to `manual_llm/pending.json`, and the Script tab shows a panel where you copy
-  the prompt and paste the reply — you act as the model.
-- **Runs on this machine's GPU?** — select **No** under **Provider request options**; then script generation and audio rendering may
+  the prompt and paste the reply. You act as the model.
+- **Runs on this machine's GPU?** Select **No** under **Provider request options**; then script generation and audio rendering may
   run at the same time.
-- **Reasoning effort** — none / low / medium / high, sent to every LLM call in the format
+- **Reasoning effort**: none / low / medium / high, sent to every LLM call in the format
   each provider expects.
 - **Fail over to the other profile when this one gives up**.
-- **Remote SSH host alias** — for a remote LM Studio that the app can inspect and
+- **Remote SSH host alias**: for a remote LM Studio that the app can inspect and
   optimise over SSH.
 
 **TTS Settings**:
@@ -397,7 +397,7 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
   - **Step 1: dialogue detection** (Auto / Quote marks only / Model only);
   - **Segment output ratio**;
   - **Step 2: lines per request** (default 25);
-  - **Step 2: extra text around each request** (default 2,000 — the `michel2_full`
+  - **Step 2: extra text around each request** (default 2,000, the `michel2_full`
     surrounding block; 0 reproduces the scores from before 2026-09-19);
   - per-pass **temperatures**, **Context rescue windows** and **Rescue retries per window**.
 - **Step 2 prompt preset (speaker attribution)** dropdown (each option starts with the variant name used in
@@ -407,7 +407,7 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
   - **What the model will see** shows the exact messages pass 2 would send.
   - **Reset to Defaults** reloads the `default_prompts_*.txt` files without a restart.
 - **Review System Prompt** and **Review User Prompt Template**.
-- **Optimize LM Studio settings** — pins the context length and parallel slots.
+- **Optimize LM Studio settings**: pins the context length and parallel slots.
 
 ### 2 · Script
 
@@ -424,13 +424,13 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
   DOCX files for filenames, bytes, partial groups, storage location and offline
   backup/remove guidance; inspection is metadata-only, with no deletion API.
   See [DOCX import scope](docs/docx-preview-design.md).
-- **Select Book/Novel** (TXT, MD, EPUB or supported DOCX — EPUB is converted on upload), or **reuse an
+- **Select Book/Novel** (TXT, MD, EPUB or supported DOCX; EPUB is converted on upload), or **reuse an
   existing upload**.
 - **EPUB import snapshot** (optional): inspect source/text hashes, spine order and
   extraction decisions without changing imported text. See the
   [EPUB extraction report guide](docs/epub-extraction-report.md).
 - **First-person narrator**.
-- **Batch Mode** for several files: sort A→Z / Z→A / 1→10 / 10→1 / reverse, and choose
+- **Batch Mode** for several files: sort A to Z / Z to A / 1 to 10 / 10 to 1 / reverse, and choose
   what happens **When a saved script already exists**.
 - **Generate Annotated Script**, **Start over**, **Pause**, **Save snapshot**, **Cancel**,
   **Resume failed run**.
@@ -442,12 +442,12 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
   **Find Nicknames** and **Edit aliases**.
   - Batch review offers **Discover nicknames first** and **Two-pass (forward +
     backward)**, then **Start Batch Review**.
-- **Saved Scripts** — **Save Current**, load, preview repairs for content and speakers,
+- **Saved Scripts**: **Save Current**, load, preview repairs for content and speakers,
   delete.
-- **Speaker-label review** — preview saved-reference disagreements without model calls;
+- **Speaker-label review**: preview saved-reference disagreements without model calls;
   explicitly review bounded suggestions and manually save guarded aliases.
   See [speaker-label review](docs/speaker-label-review.md) for limitations.
-- The manual-transport panel — **Copy prompt**, paste the reply, **Submit reply**.
+- The manual-transport panel: **Copy prompt**, paste the reply, **Submit reply**.
 
 ### 3 · Voices
 
@@ -460,9 +460,9 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 - **Suggest LoRA Voices**; the candidates can be accepted with **Apply all** or rejected
   with **Dismiss**.
 - **Validate & save** / **Validate & resume** for a paused persona run.
-- **Style timeline** per speaker — change points from a given line, each with a new
+- **Style timeline** per speaker: change points from a given line, each with a new
   character style, on top of the constant identity anchor.
-- **Series Cast** — **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
+- **Series Cast**: **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
 
 ### 4 · Editor
 
@@ -527,7 +527,7 @@ Turns an audiobook into aligned (audio, text) pairs for training a voice.
 - **Source Text** (EPUB/TXT), **Source Threshold**, **Keep unaligned chunks**,
   **Source Start Word / Text**, **Disable auto-anchor**.
 - **Chunk Size**, **Min Chunk Duration**, **Resume from dataset_temp/**.
-- **LLM enrichment** — speaker attribution, narration style and emotional tone, using an
+- **LLM enrichment**: speaker attribution, narration style and emotional tone, using an
   **Enrichment LLM Model Path**.
 - **Language**, **Confidence**, **Min SNR**, **Speaker Diarization** (needs a **Hugging
   Face Token**).
@@ -554,21 +554,21 @@ The whole-library pipeline:
 
 - **Input folder** (one subfolder per narrator) and **EPUB search folders**.
 - Stages:
-  - **Quality** — a warning-only audit of clip health and duplicates;
-  - **Train** — one LoRA per deduplicated voice, with **Target loss**, **Max epochs**
+  - **Quality**: a warning-only audit of clip health and duplicates;
+  - **Train**: one LoRA per deduplicated voice, with **Target loss**, **Max epochs**
     and **LoRA rank**;
-  - **Profile** — acoustic and LLM voice descriptions, with a **Profiler model**;
-  - **Name** — a descriptive slug, with a dry-run preview before renaming.
+  - **Profile**: acoustic and LLM voice descriptions, with a **Profiler model**;
+  - **Name**: a descriptive slug, with a dry-run preview before renaming.
 - **Inspect**, **Run Pipeline**, **Pause**, **Cancel**, and copy/download of diagnostics.
 
 See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BATCH_PROCESSOR_GUIDE.md).
 
 ### Reports
 
-- **Runs** — history with artifacts.
+- **Runs**: history with artifacts.
 - **Review Checkpoints**.
-- **Reports** — rendered views.
-- **Benchmark** — **Preflight** / **Start** / **Cancel** a manifest (`stage`, `targets`,
+- **Reports**: rendered views.
+- **Benchmark**: **Preflight** / **Start** / **Cancel** a manifest (`stage`, `targets`,
   `fixtures`, `settings`) for the environment, LLM, TTS and training benchmarks.
 
 </details>
@@ -586,7 +586,7 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
 
 ### Understanding the book (script intelligence)
 
-- **Any OpenAI-compatible LLM** — llama.cpp (the measured setup), LM Studio, Ollama, or
+- **Any OpenAI-compatible LLM**: llama.cpp (the measured setup), LM Studio, Ollama, or
   DeepSeek/OpenAI-style APIs, with two saved profiles and automatic failover between them.
 - **Three passes over the text**:
   1. split the text into narration and spoken lines (by quote marks or by the model);
@@ -594,13 +594,13 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
   3. write a delivery instruction for every line.
 
   Each pass has its own temperature and request size.
-- **Measured prompt variants** — choose the attribution prompt in Setup. The dropdown uses
+- **Measured prompt variants**: choose the attribution prompt in Setup. The dropdown uses
   the same names as RECIPES, and the text is editable. `michel2_full` is the default. The
   newer `michel2_spoken` asks the model about the spoken lines only; on Qwen3-14B without an
   adapter it scored 6.5 points higher with about 3× less step-2 time
   ([details](docs/features/spoken-only-attribution.md)). Other models are not measured yet,
   and an attribution adapter should keep the prompt it was trained on.
-- **Review pass** — a second LLM pass that:
+- **Review pass**: a second LLM pass that:
   - removes attribution tags ("she said") from dialogue;
   - splits narration that was wrongly given to a character;
   - merges narrator lines that were split too finely;
@@ -611,34 +611,34 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
   returns only speakers and delivery notes and never retypes the text, so a changed comma
   cannot throw away a batch's speaker fixes; it cannot split or merge lines
   ([details](docs/features/labels-only-review.md)).
-- **Consistent characters** — merges duplicate character names, remembers every alias a
+- **Consistent characters**: merges duplicate character names, remembers every alias a
   character has been called, handles first-person narrators, strips translators' front
   matter, and repairs garbled text encodings.
-- **Recovery** — a checkpoint after every pass, resume after a power cut, pause instead of
+- **Recovery**: a checkpoint after every pass, resume after a power cut, pause instead of
   failing when API retries run out, save the finished part as a snapshot, and start over
   without losing your settings.
 
 ### Voices
 
-- **Built-in Qwen3-TTS** — no separate server needed; a pool of external Gradio servers
+- **Built-in Qwen3-TTS**: no separate server needed; a pool of external Gradio servers
   is also supported for CustomVoice and Clone. Voice Design and LoRA require
   local TTS mode; external mode reports an unsupported-voice error before model loading.
 - **Four voice types**:
-  - **CustomVoice** — 9 presets that follow delivery instructions;
-  - **Clone** — from a 5–15 second reference, with its rights recorded on import;
-  - **Voice Design** — from a text description;
-  - **LoRA** — trained voices, with presets included.
-- **Identity anchor and style timeline** — a fixed description per speaker that delivery
+  - **CustomVoice**: 9 presets that follow delivery instructions;
+  - **Clone**: from a 5–15 second reference, with its rights recorded on import;
+  - **Voice Design**: from a text description;
+  - **LoRA**: trained voices, with presets included.
+- **Identity anchor and style timeline**: a fixed description per speaker that delivery
   instructions cannot override, plus change points where a character should sound
   different from a given line onward.
-- **Persona generation** — the LLM describes each character, Voice Design renders a
+- **Persona generation**: the LLM describes each character, Voice Design renders a
   reference, and a clone voice is assigned. By default it only fills in missing voices.
-- **Batch rendering** — sub-batches grouped by length, scheduling that respects GPU
+- **Batch rendering**: sub-batches grouped by length, scheduling that respects GPU
   memory, and optional `torch.compile` for the codec. 3–6× faster than real time on a
   mid-range card.
-- **Drift check** — rendered chunks are compared with their speaker's reference and
+- **Drift check**: rendered chunks are compared with their speaker's reference and
   flagged if they wandered.
-- **Ten languages** — English, Chinese, French, German, Italian, Japanese, Korean,
+- **Ten languages**: English, Chinese, French, German, Italian, Japanese, Korean,
   Portuguese, Russian, Spanish, or auto-detect.
 
 ### Editing and export
@@ -652,12 +652,12 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
 
 ### Voice Lab and tools
 
-- **Preparer** — an audiobook plus its EPUB/TXT become aligned (audio, text) pairs, with
+- **Preparer**: an audiobook plus its EPUB/TXT become aligned (audio, text) pairs, with
   optional LLM enrichment (speaker, narration style, emotional tone).
 - **Dataset Builder** and **LoRA Training** tabs for one voice; batch training,
   deduplication, profiling and naming for a whole library.
-- **Blind evaluation** of voice adapters — compare, promote, and roll back with a receipt.
-- **Reports** — run history, review checkpoints and benchmark manifests.
+- **Blind evaluation** of voice adapters: compare, promote, and roll back with a receipt.
+- **Reports**: run history, review checkpoints and benchmark manifests.
 
 ### What this fork adds to upstream Alexandria
 
@@ -676,7 +676,7 @@ In the order you meet them in the app:
   - the retry limit follows the configured token budget.
 
   You no longer need to ban `<think>`.
-- **LLM profiles** — a local and a remote profile, each with its own URL, key (or
+- **LLM profiles**: a local and a remote profile, each with its own URL, key (or
   `env:NAME`), model, timeouts, retry/backoff policy, custom headers and request body.
   - Failover to the other profile when one gives up.
   - A flag for whether the LLM uses this machine's GPU, so audio can render while a
@@ -700,8 +700,8 @@ In the order you meet them in the app:
   dead air is trimmed when chunks are joined.
 - **Export**: 128 kbps MP3, chapter-by-chapter export with filename templates, an
   Audacity package, and chaptered M4B.
-- **Voice Lab**: an audiobook in, a named LoRA voice out — Preparer (alignment plus
-  optional LLM enrichment) → dedup → batch LoRA training → profiling → naming, every
+- **Voice Lab**: an audiobook in, a named LoRA voice out. It runs Preparer (alignment plus
+  optional LLM enrichment), then dedup, batch LoRA training, profiling, and naming, every
   stage inside the app's own environment.
 - **Reports tab**: run history, review checkpoints, and the benchmark harness
   (environment · LLM · TTS · training) with a manifest.
@@ -719,9 +719,9 @@ The strip along the top is the path a book takes:
 
 1. upload and repair the source;
 2. preflight checks and normalisation;
-3. **pass 1 — split** into narration and dialogue;
-4. **pass 2 — attribute** each line to a speaker;
-5. **pass 3 — add delivery instructions**;
+3. **pass 1: split** into narration and dialogue;
+4. **pass 2: attribute** each line to a speaker;
+5. **pass 3: add delivery instructions**;
 6. quality gates and recovery;
 7. review, and keeping each character's identity stable;
 8. assign a cast and voice candidates;
@@ -741,13 +741,13 @@ earlier tables is in [docs/results/attribution-history.md](docs/results/attribut
 
 The two test sets used most:
 
-- **Four-book fixture** — 768 dialogue lines from four translated Japanese light novels,
+- **Four-book fixture**: 768 dialogue lines from four translated Japanese light novels,
   each labelled with its speaker, scored through the app's own three-pass pipeline at
   temperature 0 with a JSON schema.
-- **Nine-novel PDNC panel** — 2,655 lines from nine public-domain English novels in the
+- **Nine-novel PDNC panel**: 2,655 lines from nine public-domain English novels in the
   Project Dialogism Novel Corpus, 40 windows per novel.
 
-### Who says which line — attribution accuracy
+### Who says which line: attribution accuracy
 
 The shape of the prompt is the biggest single improvement this project found. The
 `michel2_full` variant (after Michel et al.; it adds a block of about 2,000 characters of
@@ -756,8 +756,8 @@ reasoning low, four-book fixture (RECIPES §"Prompt variants × bases", 2026-09-
 
 | model | file | `default` prompt | `michel2_full` | notes |
 |---|---:|---:|---:|---|
-| DeepSeek v4-pro (API, thinking off) | — | 91.1 | **94.9** | thinking low (8k): **95.4** — the cloud ceiling; about $0.50–0.75 per run of the fixture |
-| Qwen3.8-27B UD-Q4_K_M | 16.5 GB | 82.9 | 89.8 | `michel2` **90.9** — the best local result |
+| DeepSeek v4-pro (API, thinking off) | — | 91.1 | **94.9** | thinking low (8k): **95.4**, the cloud ceiling; about $0.50–0.75 per run of the fixture |
+| Qwen3.8-27B UD-Q4_K_M | 16.5 GB | 82.9 | 89.8 | `michel2` **90.9**, the best local result |
 | Qwen3.6-35B-A3B UD-Q4_K_XL | 22.4 GB | — | **89.6** | IQ3_XXS (13.2 GB) and IQ2_XXS (10.8 GB) score 91.6 / 90.5 on the nine novels |
 | Muse-Glimmer-30B UD-Q3_K_XL | 13.4 GB | 81.5 | **90.5** | the shipped base; `michel2` 86.6; without reasoning 72.1 |
 | Qwen3-14B Q4_K_M | 9.0 GB | 66.1 | **82.0** | +16 from the prompt alone, the largest gain of any model |
@@ -766,7 +766,7 @@ reasoning low, four-book fixture (RECIPES §"Prompt variants × bases", 2026-09-
 Other reference points:
 
 - **Muse quant comparison** (nine novels, base only): **93.33%** at Q3 and **94.61%** at
-  Q4 — [full comparison](docs/results/muse-quant-baselines.md).
+  Q4. See the [full comparison](docs/results/muse-quant-baselines.md).
 - **DeepSeek v4-pro** on the nine novels: **98.0%** (96.7% before the 2026-09-28 rescore), answering every line.
 - **Nemotron 3 Ultra** (paid OpenRouter, base only, per book): 96.7% *Mansfield Park*,
   97.6% *Northanger Abbey*, 97.1% *Persuasion*, 85.3% *The Sign of the Four*, 87.3%
@@ -774,7 +774,7 @@ Other reference points:
   provider-routing caveat is in
   [RECIPES.md](RECIPES.md#september-22-follow-up-low-quant-adapter-and-nemotron-api-baselines).
 
-**Local vs cloud** (goal 4.2 — the best local model as a share of DeepSeek's score):
+**Local vs cloud** (goal 4.2: the best local model as a share of DeepSeek's score):
 
 - Four-book fixture: **97.3% / 97.5% / 94.5% / 92.9%** per book. Two books are outside
   the 5% band the goal asks for.
@@ -788,10 +788,10 @@ reasoning behind it: [Which model for your card](docs/wiki/Which-Model-For-Your-
 
 | your card | typical cards | run this | file | base accuracy | load the adapter? |
 |---|---|---|---:|---:|---|
-| 32 / 24 / 16 GB | RTX 5090, 4090, 3090, 5080, 5070 Ti, RX 9070 XT | Qwen3.8-27B UD-Q3_K_XL | 12.5 GB | **95.2%** | **yes** — +1.0 on the novels it never trained on (p=0.004) |
-| 12 GB | RTX 5070, Arc B580 | Qwen3.8-27B Q2_K_XL | 9.4 GB | **93.7%** | no — no gain at this quant |
-| 8 GB | RX 9060 XT 8 GB, RTX 5060 | Qwen3.8-27B UD-IQ2_XXS | 6.9 GB | 88.7% | **yes** — +1.3 (p=0.045) |
-| 6 GB | GTX 1660, RTX 2060, laptops | Qwen3-8B Q4_K_M | 4.7 GB | **77.0%** *(four-book)* | **yes** — +5.3 four-book, +6.2 on the nine novels |
+| 32 / 24 / 16 GB | RTX 5090, 4090, 3090, 5080, 5070 Ti, RX 9070 XT | Qwen3.8-27B UD-Q3_K_XL | 12.5 GB | **95.2%** | **yes**: +1.0 on the novels it never trained on (p=0.004) |
+| 12 GB | RTX 5070, Arc B580 | Qwen3.8-27B Q2_K_XL | 9.4 GB | **93.7%** | no: no gain at this quant |
+| 8 GB | RX 9060 XT 8 GB, RTX 5060 | Qwen3.8-27B UD-IQ2_XXS | 6.9 GB | 88.7% | **yes**: +1.3 (p=0.045) |
+| 6 GB | GTX 1660, RTX 2060, laptops | Qwen3-8B Q4_K_M | 4.7 GB | **77.0%** *(four-book)* | **yes**: +5.3 four-book, +6.2 on the nine novels |
 | no usable GPU | — | a hosted model, or the manual transport | — | **94.9–95.4%** *(four-book)* | n/a |
 
 What the measurements say about choosing:
@@ -821,23 +821,23 @@ How to load one: [ATTRIBUTION_ADAPTER_SETUP.md](docs/guides/ATTRIBUTION_ADAPTER_
 **An adapter helps most when the base model is struggling.** Measured across four model
 families:
 
-- Below about 35% base accuracy, an adapter is worth **+57 to +62 points** — it restores
+- Below about 35% base accuracy, an adapter is worth **+57 to +62 points**. It restores
   the model's ability to answer at all (Muse IQ2_XXS, on two vendors' GPUs).
 - Between 85% and 90%, it is worth **+1 to +4**, often not significant.
-- **Above about 90%, it moves by a point or two either way — measure it on its own prompt.**
+- **Above about 90%, it moves by a point or two either way. Measure it on its own prompt.**
   The A3B window25 adapter costs 2.1 at Q4_K_XL; the Muse window25b adapter gains 1.1 at Q4_K_M
   on its training prompt (the −1.1 once quoted came from serving it on older prompt text).
 
 So load one where the base is visibly failing (blank replies, malformed JSON, wrong
 numbers of entries), not to chase a few points on a model that already works.
 
-Current verdicts, nine held-out novels unless noted (after the 2026-09-28 rescore —
+Current verdicts, nine held-out novels unless noted (after the 2026-09-28 rescore,
 RECIPES §"Rescored 2026-09-28"):
 
 | adapter | where to load it | measured gain |
 |---|---|---|
 | Qwen3-8B window25 (`michel2v2`) | Q4_K_M and Q3_K_XL | **+6.2** (Q4_K_M), **+9.0** (Q3_K_XL) |
-| Qwen3.8-27B (`michel2v1`) | Q4_K_M, Q3_K_XL, IQ2_XXS — not Q2_K_XL | **+1.0 to +1.3** on the eight novels it did not train on |
+| Qwen3.8-27B (`michel2v1`) | Q4_K_M, Q3_K_XL, IQ2_XXS, not Q2_K_XL | **+1.0 to +1.3** on the eight novels it did not train on |
 | Qwen3.6-35B-A3B window25 (`michel2v2`) | **IQ1_M only** | +1.5 at IQ1_M; flat at IQ2_XXS/IQ3_XXS; **−2.1 at Q4_K_XL** |
 | Muse-Glimmer-30B window25 | IQ2_XXS, where the base cannot keep the JSON format | **+61.9** (four-book); flat at IQ3; −1.0 at Q4_K_M |
 | Qwen3-14B rights-clean (`attrv1`) | only with the `default` prompt | +8.6 four-book under `default`; no gain under `michel2_full` |
@@ -847,15 +847,15 @@ RECIPES §"Rescored 2026-09-28"):
 - Always quote the test set: the Muse window25 adapter's +4.3 on the four-book IQ3 cells
   does **not** replicate on the nine novels (+0.3, p=0.489).
 
-### Voices — measured against a human reading
+### Voices: measured against a human reading
 
 | goal | measure | result |
 |---|---|---|
 | 2.1 speaker similarity | ECAPA cosine between the generated voice and the human reading, as a % of the same narrator's own consistency | English clone 93% (LJSpeech) / 86% (a second reader); Japanese 98%; Chinese blocked until goal 2.2's anchor repair is re-measured. Target 95%. |
-| 2.8 a voice stays the same voice | semitone drift of a CustomVoice narrator over 120 lines, against an anchor of its first lines | instructions as written **3.49 st**; with a per-speaker identity anchor **2.53 st** (ECAPA 0.737 → 0.771). A full-book run is queued. |
-| 2.9 pitch-carried meaning | Japanese accent-nucleus high→low drop realised, morae aligned with CTC | human readers 72.6%, clone 74.4%, LoRA 71.2% — synthesis matches the human rate |
+| 2.8 a voice stays the same voice | semitone drift of a CustomVoice narrator over 120 lines, against an anchor of its first lines | instructions as written **3.49 st**; with a per-speaker identity anchor **2.53 st** (ECAPA 0.737 to 0.771). A full-book run is queued. |
+| 2.9 pitch-carried meaning | Japanese accent-nucleus high-to-low drop realised, morae aligned with CTC | human readers 72.6%, clone 74.4%, LoRA 71.2%. Synthesis matches the human rate |
 | dead air | leading silence on LoRA-voice lines | median 310–340 ms, 4–5% of a book; trimmed when chunks are joined (−45 dBFS, 40/80 ms kept) |
-| pass 1 dialogue detection | quote-mark splitter on all 28 PDNC novels | 99.84% span recall, 94.89% precision — no model call needed to split quoted English |
+| pass 1 dialogue detection | quote-mark splitter on all 28 PDNC novels | 99.84% span recall, 94.89% precision. No model call needed to split quoted English |
 
 Goals met and kept in place by a test (GOALS Part II): the selection gap is closed, every
 generated file is real audio, one character has one voice for Custom, Clone, LoRA and
@@ -956,7 +956,7 @@ An annotated script is a JSON array. Each entry is one line the TTS will speak:
 ### Non-verbal sounds
 
 Pass 3 writes sounds as pronounceable text ("Ahh!", "Mmm…", "Haha!") with a matching
-instruction, and the TTS speaks them. Nothing unspeakable — bare tags, pictographic kana —
+instruction, and the TTS speaks them. Nothing unspeakable, such as bare tags or pictographic kana,
 reaches the speech engine (goal 5.1).
 
 ## Output files
@@ -966,7 +966,7 @@ get_runtime_data_dir(ROOT_DIR)` in `app/core.py`. With `ALEXANDRIA_DATA_DIR` uns
 scripts, exports, render state and operational records below are written next to the
 checkout. Setting `ALEXANDRIA_DATA_DIR` relocates all of them under that directory.
 Two paths keep their historical `app/` placement only while the data root is the
-repository root — `app/config.json` and `app/uploads/` — and move under a configured
+repository root, `app/config.json` and `app/uploads/`, and move under a configured
 data root too (`app/utils.py:get_app_storage_path`).
 
 Paths below are relative to the data root unless noted:
@@ -996,20 +996,20 @@ With the default data root, that puts `scripts/`, `cloned_audiobook.mp3`, `audio
 Each of the three passes reads a prompt file in `app/`:
 
 - `default_prompts_segment.txt`, `default_prompts_attribute.txt`,
-  `default_prompts_instruct.txt` — each is a system message, then `---SEPARATOR---`,
+  `default_prompts_instruct.txt`: each is a system message, then `---SEPARATOR---`,
   then a user message with `{roster}` and `{batch}` placeholders.
 - The review pass uses `review_prompts.txt`.
 
 How to change them:
 
-- **Variants** — `app/attribution_prompt_variants.py` defines how each attribution variant
+- **Variants**: `app/attribution_prompt_variants.py` defines how each attribution variant
   reshapes the request (the `michel2_full` surrounding block, the `michel2_shot` worked
   example, and so on). The Setup dropdown selects one, and the text shown is what will be
   sent.
-- **Presets** — edit the text in Setup and click **Save as preset**. Presets are stored in
+- **Presets**: edit the text in Setup and click **Save as preset**. Presets are stored in
   `config.json` and survive restarts. **Reset to Defaults** reloads the files without a
   restart.
-- **What the model will see** — shows the exact system and user messages pass 2 would
+- **What the model will see**: shows the exact system and user messages pass 2 would
   send with the current settings (`POST /api/prompts/attribution_preview`).
 - **Changing the prompt changes the measurement.** A score in RECIPES belongs to its
   variant, and an adapter belongs to the prompt it was trained on.
@@ -1057,9 +1057,9 @@ do not need to set a port.
 Read the activity line under Generate. It names the step, the unit, the attempt, and what
 it is waiting on (the model, a rate-limit backoff, a retry).
 
-- If it has said nothing for minutes, the LLM server has stopped answering — test it
+- If it has said nothing for minutes, the LLM server has stopped answering. Test it
   from Setup.
-- A run paused by "When retries run out → pause" waits for you to click Resume.
+- A run paused by setting **When retries run out** to **pause** waits for you to click Resume.
 
 ### Pause is greyed out
 
@@ -1086,7 +1086,7 @@ try again; `download_model.py` fetches the weights outside the app.
 
 ### Speech generation fails
 
-- Check `logs/api/audio-latest.log` — the first traceback is the real one.
+- Check `logs/api/audio-latest.log`. The first traceback is the real one.
 - AMD APU: the app uses fp32 automatically; if you forced `bf16`, remove it.
 - A merged voice adapter that "stops talking" (goal 2.3) is a defect in the trained voice.
   The identity gate catches it before promotion; use a shipped preset for that character
@@ -1164,7 +1164,7 @@ the checked-in API contract in `app/api_contract/routes.json` and the route docs
 ### Authentication (optional)
 
 By default the app has **no authentication** and binds to `127.0.0.1`. If you expose it
-beyond your own machine — Docker binds `0.0.0.0`, or you use a tunnel or reverse proxy —
+beyond your own machine, such as when Docker binds `0.0.0.0` or you use a tunnel or reverse proxy,
 turn on HTTP Basic Auth:
 
 ```bash
@@ -1247,10 +1247,10 @@ await fetch(`${B}/api/generate_script`, {method: "POST", headers: {"Content-Type
 const eta = await (await fetch(`${B}/api/status/eta`)).json();
 ```
 
-`generate_script` always works on the active book — the last one uploaded, or one chosen with
+`generate_script` always works on the active book: the last one uploaded, or one chosen with
 `POST /api/uploads/select`; it takes no file name.
 
-Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequest`
+Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest`
 (`first_person_narrator`, `strip_front_matter`, `start_over`), `GeneratePersonasRequest`
 (`new_only`, …), `LibrarySaveRequest`, and so on. The OpenAPI schema is at
 `GET /openapi.json`, and interactive docs are at `/docs`.
@@ -1781,19 +1781,19 @@ alexandria-audiobook2/
 
 ## Acknowledgements
 
-- [Finrandojin](https://github.com/Finrandojin/alexandria-audiobook) — the original
+- [Finrandojin](https://github.com/Finrandojin/alexandria-audiobook): the original
   Alexandria, which this fork builds on and still shares most of its code with.
-- [Ayush Naphade](https://github.com/aayushnaphade) — persona generation, speaker alias
+- [Ayush Naphade](https://github.com/aayushnaphade): persona generation, speaker alias
   resolution and contextual review upstream, and the interface fixes reviewed from their
   fork.
-- The [buddies](https://github.com/buddies/alexandria-audiobook) fork (Xiao Zhang) — the
+- The [buddies](https://github.com/buddies/alexandria-audiobook) fork (Xiao Zhang): the
   per-line instruction lexicon ported into `instruct_lexicon.py` (MIT; notice in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
-- The [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook) fork — the
+- The [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook) fork: the
   cancellable-merge and Result-tab fixes, rebuilt in #534.
-- The [cjdell](https://github.com/cjdell/alexandria-audiobook) fork — the AMD APU fp32
+- The [cjdell](https://github.com/cjdell/alexandria-audiobook) fork: the AMD APU fp32
   fix, ported in #573.
-- The [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) fork — the OpenAI
+- The [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) fork: the OpenAI
   reasoning-model request format and `env:NAME` API keys, ported in #574, and the idea of
   an external TTS server pool (#532).
 - **Models:** Qwen3-TTS, Qwen3 and Muse-Glimmer.
@@ -1814,6 +1814,6 @@ trained on.
 
 ### Third-party licenses
 
-- [Qwen3-TTS](https://github.com/Qwen/Qwen3-TTS) — Apache License 2.0, Alibaba Qwen Team
-- [Qwen3](https://huggingface.co/Qwen) and [Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B) — Apache License 2.0
-- [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — MIT
+- [Qwen3-TTS](https://github.com/Qwen/Qwen3-TTS): Apache License 2.0, Alibaba Qwen Team
+- [Qwen3](https://huggingface.co/Qwen) and [Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B): Apache License 2.0
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp): MIT
