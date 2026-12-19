@@ -17,10 +17,12 @@ vacuously. Every test names the behaviour it verifies (Rule 12):
    pc98-theme.css (including the Light title-bar rescope).
 5. Every @font-face URL in pc98-theme.css resolves to a tracked entry in
    app/static/vendor/provenance.json.
-6. Rendered Chromium checks prove button variants, disabled fallback,
-   tooltip/popover and locale font stacks, trash-icon override, close-button
-   filter, 16 px type scale, toast frames, voices header uniformity, and
-   palette checkbox ticks match the design in both PC-98 themes.
+6. Rendered Chromium checks prove button variants (rest, hover, active,
+   disabled), .btn-link states, tooltip/popover and locale font stacks,
+   trash-icon override, close-button filter, 16 px type scale, toast frames,
+   voices header uniformity, palette checkboxes (16 px bare, 44 px review
+   toggle, forced-colors restore), checked radio dot contrast, and polish
+   chrome consistency match the design in both PC-98 themes.
 """
 import html
 import json
@@ -29,6 +31,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 from PIL import ImageColor
 
@@ -38,6 +41,7 @@ from tests.test_dropdown_layers import find_browser
 STATIC = Path(__file__).resolve().parent.parent / "static"
 INDEX_PATH = STATIC / "index.html"
 CASTING_CSS_PATH = STATIC / "css" / "casting.css"
+ADVANCED_INTROS_CSS_PATH = STATIC / "css" / "advanced-intros.css"
 NAVBAR_CSS_PATH = STATIC / "css" / "navbar-theme.css"
 PC98_CSS_PATH = STATIC / "css" / "pc98-theme.css"
 BOOTSTRAP_CSS_PATH = STATIC / "vendor" / "bootstrap-5.3.0" / "bootstrap.min.css"
@@ -49,7 +53,25 @@ ALLOWED_SCOPES = (
     'html[data-theme="pc98-dark"]',
 )
 _ALLOWED_WRAPPER_RE = re.compile(r"^@(?:media|supports)(?:\s|\()")
+_FORCED_COLORS_MEDIA_RE = re.compile(
+    r"^@media\s+(?:(?:screen|all)\s+and\s+)?\(\s*forced-colors\s*:\s*active\s*\)$",
+    re.I,
+)
 CSS_NAMED_COLOURS = frozenset(name.lower() for name in ImageColor.colormap)
+CSS_SYSTEM_COLOURS = frozenset({
+    # CSS Color Module Level 4 system colours
+    "accentcolor", "accentcolortext", "activetext", "buttonborder", "buttonface",
+    "buttontext", "canvas", "canvastext", "field", "fieldtext", "graytext",
+    "highlight", "highlighttext", "linktext", "mark", "marktext",
+    "selecteditem", "selecteditemtext", "visitedtext",
+    # Deprecated CSS2 system colours still parsed as colours by browsers
+    "activeborder", "activecaption", "appworkspace", "background",
+    "buttonhighlight", "buttonshadow", "captiontext", "inactiveborder",
+    "inactivecaption", "inactivecaptiontext", "infobackground", "infotext",
+    "menu", "menutext", "scrollbar", "threeddarkshadow", "threedface",
+    "threedhighlight", "threedlightshadow", "threedshadow", "window",
+    "windowframe", "windowtext",
+})
 
 _COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 _SVG_URI_RE = re.compile(r'url\(\s*["\']?data:image/svg\+xml[^)]*\)', re.I)
@@ -260,12 +282,13 @@ def validate_no_literal_colours(css_text):
                 continue
             errors.append(f"literal hex colour outside SVG/mask: {hexcode} in {line.strip()!r}")
 
-    def walk_named(text):
+    def walk_named(text, in_forced_colors=False):
         for prelude, body in _parse_css_blocks(text):
             if prelude == "@font-face":
                 continue
             if _ALLOWED_WRAPPER_RE.match(prelude):
-                walk_named(body)
+                forced = in_forced_colors or bool(_FORCED_COLORS_MEDIA_RE.fullmatch(prelude.strip()))
+                walk_named(body, in_forced_colors=forced)
                 continue
             for chunk in body.split(";"):
                 if ":" not in chunk:
@@ -279,8 +302,47 @@ def validate_no_literal_colours(css_text):
                             f"literal named colour outside SVG: {match.group(1)} in "
                             f"{prop.strip()}: {value.strip()!r}"
                         )
+                    elif token in CSS_SYSTEM_COLOURS and not in_forced_colors:
+                        errors.append(
+                            f"CSS system colour outside @media (forced-colors: active): "
+                            f"{match.group(1)} in {prop.strip()}: {value.strip()!r}"
+                        )
 
     walk_named(cleaned)
+    return errors
+
+
+def validate_forced_colors_checkbox_restore(css_text):
+    """Return errors if @media (forced-colors: active) does not restore native bare checkboxes."""
+    found_appearance = False
+    found_webkit_appearance = False
+    for prelude, body in _parse_css_blocks(css_text):
+        if not _FORCED_COLORS_MEDIA_RE.fullmatch(prelude.strip()):
+            continue
+        for inner_prelude, inner_body in _parse_css_blocks(body):
+            selectors = _split_top_level_commas(inner_prelude)
+            if not any(
+                sel.startswith('html[data-theme^="pc98"]')
+                and 'input[type="checkbox"]' in sel
+                and ":not(.form-check-input)" in sel
+                for sel in selectors
+            ):
+                continue
+            for chunk in inner_body.split(";"):
+                if ":" not in chunk:
+                    continue
+                prop, val = chunk.split(":", 1)
+                prop_l = prop.strip().lower()
+                val_l = val.strip().lower()
+                if prop_l == "appearance" and val_l == "auto":
+                    found_appearance = True
+                elif prop_l == "-webkit-appearance" and val_l == "auto":
+                    found_webkit_appearance = True
+    errors = []
+    if not found_appearance:
+        errors.append("@media (forced-colors: active) must restore appearance: auto on bare checkboxes")
+    if not found_webkit_appearance:
+        errors.append("@media (forced-colors: active) must restore -webkit-appearance: auto on bare checkboxes")
     return errors
 
 
@@ -551,7 +613,7 @@ class Pc98ThemeCssTests(unittest.TestCase):
         self.assertEqual([], validate_no_literal_colours(self.pc98_css))
 
     def test_literal_colour_validator_rejects_hardcoded_colours(self):
-        """Rule 21 negative cases: literal hex, rgb(), or CSS named colours fail; keywords pass."""
+        """Rule 21 negative cases: hex, rgb(), named colours, and system colours outside forced-colors fail."""
         self.assertTrue(validate_no_literal_colours('html[data-theme^="pc98"] .btn { color: #ff0000; }'))
         self.assertTrue(validate_no_literal_colours('html[data-theme^="pc98"] .btn { background: rgba(0, 0, 0, 0.5); }'))
         self.assertTrue(
@@ -563,12 +625,33 @@ class Pc98ThemeCssTests(unittest.TestCase):
         self.assertTrue(
             any("black" in err for err in validate_no_literal_colours('html[data-theme^="pc98"] .x { background: linear-gradient(black, white); }'))
         )
+        for sample, keyword in (
+            ('html[data-theme^="pc98"] .x { color: CanvasText; }', "CanvasText"),
+            ('html[data-theme^="pc98"] .x { background: Canvas; }', "Canvas"),
+            ('html[data-theme^="pc98"] .x { color: LinkText; }', "LinkText"),
+            ('html[data-theme^="pc98"] .x { background-color: ButtonFace; }', "ButtonFace"),
+            ('html[data-theme^="pc98"] .x { outline-color: Highlight; }', "Highlight"),
+            ('@media (prefers-contrast: more) { html[data-theme^="pc98"] .x { color: CanvasText; } }', "CanvasText"),
+            ('@media (forced-colors: none) { html[data-theme^="pc98"] .x { outline-color: Highlight; } }', "Highlight"),
+        ):
+            with self.subTest(system_colour=keyword, sample=sample):
+                errs = validate_no_literal_colours(sample)
+                self.assertTrue(any(keyword in err for err in errs), errs)
+        self.assertTrue(
+            any(
+                "red" in err
+                for err in validate_no_literal_colours(
+                    '@media (forced-colors: active) { html[data-theme^="pc98"] .x { color: red; } }'
+                )
+            )
+        )
         self.assertEqual(
             [],
             validate_no_literal_colours(
                 'html[data-theme^="pc98"] .x { background: transparent; color: currentColor; '
-                'border-color: inherit; outline-color: Highlight; '
-                'background-image: url("data:image/svg+xml,%3Cpath fill=\'%23fff\'/%3E"); }'
+                'border-color: inherit; '
+                'background-image: url("data:image/svg+xml,%3Cpath fill=\'%23fff\'/%3E"); }\n'
+                '@media (forced-colors: active) { html[data-theme^="pc98"] .x { outline-color: Highlight; color: CanvasText; } }'
             ),
         )
 
@@ -644,10 +727,40 @@ class Pc98ThemeCssTests(unittest.TestCase):
         self.assertEqual("none", close_filter, ".btn-close must keep filter: none (never invert the bevelled face)")
         self.assertTrue(has_16px_rule, "universal PC-98 text rule must enforce font-size: 16px !important")
 
+    def test_forced_colors_restores_native_bare_checkbox(self):
+        """@media (forced-colors: active) restores native checkbox rendering (with negative cases)."""
+        self.assertEqual([], validate_forced_colors_checkbox_restore(self.pc98_css))
+        mutated = self.pc98_css.replace(
+            '    html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) {\n        appearance: auto;',
+            '    html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) {\n        appearance: none;',
+            1,
+        )
+        self.assertNotEqual(mutated, self.pc98_css)
+        self.assertTrue(validate_forced_colors_checkbox_restore(mutated))
+        self.assertTrue(
+            validate_forced_colors_checkbox_restore(
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) { appearance: auto; -webkit-appearance: auto; }'
+            )
+        )
+
 
 def _hex_to_rgb(hex_color):
     r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
     return f"rgb({r}, {g}, {b})"
+
+
+def _extract_svg_fill_hex(bg_value):
+    """Extract and normalize the fill #RRGGBB colour from an SVG data URI."""
+    decoded = unquote(bg_value or "")
+    match = re.search(r"fill=['\"](#[0-9a-fA-F]{3,6})['\"]", decoded)
+    if not match:
+        return None
+    raw = match.group(1).lower()
+    if len(raw) == 4:
+        return "#" + "".join(ch * 2 for ch in raw[1:])
+    if len(raw) == 7:
+        return raw
+    return None
 
 
 def render_pc98_chrome_cases():
@@ -657,6 +770,7 @@ def render_pc98_chrome_cases():
     source = re.sub(r"<link\b[^>]*>", "", source, flags=re.I)
     bootstrap = BOOTSTRAP_CSS_PATH.read_text(encoding="utf-8")
     casting = CASTING_CSS_PATH.read_text(encoding="utf-8")
+    advanced_intros = ADVANCED_INTROS_CSS_PATH.read_text(encoding="utf-8")
     navbar = NAVBAR_CSS_PATH.read_text(encoding="utf-8")
     pc98 = PC98_CSS_PATH.read_text(encoding="utf-8")
     source = source.replace(
@@ -664,7 +778,11 @@ def render_pc98_chrome_cases():
         "<style>" + bootstrap + "</style><style>" + casting + "</style><style>" + navbar + "</style><style>",
         1,
     )
-    source = source.replace("</head>", "<style>" + pc98 + "</style></head>", 1)
+    source = source.replace(
+        "</head>",
+        "<style>" + advanced_intros + "</style><style>" + pc98 + "</style></head>",
+        1,
+    )
 
     probe = r"""
 (() => {
@@ -681,15 +799,30 @@ def render_pc98_chrome_cases():
     const voicesTab = document.getElementById('voices-tab');
     const editorTab = document.getElementById('editor-tab');
     const scriptTab = document.getElementById('script-tab');
-    for (const tab of [setupTab, voicesTab, editorTab, scriptTab]) {
+    const designerTab = document.getElementById('designer-tab');
+    const reportsTab = document.getElementById('reports-tab');
+    for (const tab of [setupTab, voicesTab, editorTab, scriptTab, designerTab, reportsTab]) {
         if (tab) { tab.style.display = 'block'; }
     }
+    const reportsIntro = reportsTab ? reportsTab.querySelector('[data-advanced-intro="reports"]') : null;
+    if (reportsIntro) { reportsIntro.className = 'advanced-intro'; }
+    const designerIntro = designerTab ? designerTab.querySelector('[data-advanced-intro="designer"]') : null;
+    if (designerIntro) { designerIntro.className = 'advanced-intro'; }
     const modal = document.getElementById('confirmModal');
     if (modal) { modal.style.display = 'block'; modal.classList.add('show'); }
 
     const host = document.createElement('div');
     host.id = 'pc98-probe-host';
     (setupTab.querySelector('.card-body') || document.body).appendChild(host);
+
+    const colorProbe = document.createElement('span');
+    colorProbe.style.cssText = 'position:fixed;width:0;height:0;visibility:hidden;';
+    document.body.appendChild(colorProbe);
+    const resolveCssColor = (val) => {
+        colorProbe.style.backgroundColor = '';
+        colorProbe.style.backgroundColor = (val || '').trim();
+        return getComputedStyle(colorProbe).backgroundColor;
+    };
 
     const tooltip = document.createElement('div');
     tooltip.className = 'tooltip bs-tooltip-auto fade show';
@@ -740,9 +873,53 @@ def render_pc98_chrome_cases():
                 bg: cs.backgroundColor,
                 color: cs.color,
                 decoration: cs.textDecorationLine,
+                hoverBg: resolveCssColor(cs.getPropertyValue('--bs-btn-hover-bg')),
+                hoverColor: resolveCssColor(cs.getPropertyValue('--bs-btn-hover-color')),
+                activeBg: resolveCssColor(cs.getPropertyValue('--bs-btn-active-bg')),
+                activeColor: resolveCssColor(cs.getPropertyValue('--bs-btn-active-color')),
             };
             btn.remove();
         }
+        const disabledLink = document.createElement('button');
+        disabledLink.type = 'button';
+        disabledLink.className = 'btn btn-link';
+        disabledLink.disabled = true;
+        disabledLink.textContent = 'Disabled link';
+        host.appendChild(disabledLink);
+        const dlCs = getComputedStyle(disabledLink);
+        row.btnLinkBodyDisabled = {
+            bg: dlCs.backgroundColor,
+            color: dlCs.color,
+            boxShadow: dlCs.boxShadow,
+            textShadow: dlCs.textShadow,
+            opacity: dlCs.opacity,
+            decoration: dlCs.textDecorationLine,
+        };
+        disabledLink.remove();
+
+        const setupHeader = setupTab.querySelector('.card-header');
+        const headerLink = document.createElement('button');
+        headerLink.type = 'button';
+        headerLink.className = 'btn btn-sm btn-link';
+        headerLink.textContent = 'Title link';
+        setupHeader.appendChild(headerLink);
+        const hlCs = getComputedStyle(headerLink);
+        row.btnLinkTitleRest = {
+            bg: hlCs.backgroundColor,
+            color: hlCs.color,
+            boxShadow: hlCs.boxShadow,
+            decoration: hlCs.textDecorationLine,
+        };
+        headerLink.disabled = true;
+        const hldCs = getComputedStyle(headerLink);
+        row.btnLinkTitleDisabled = {
+            bg: hldCs.backgroundColor,
+            color: hldCs.color,
+            boxShadow: hldCs.boxShadow,
+            textShadow: hldCs.textShadow,
+            opacity: hldCs.opacity,
+        };
+        headerLink.remove();
         for (const cls of solidVariants) {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -759,7 +936,14 @@ def render_pc98_chrome_cases():
             btn.remove();
         }
         const okStyle = getComputedStyle(confirmOk);
-        row.confirmModalDanger = { bg: okStyle.backgroundColor, color: okStyle.color };
+        row.confirmModalDanger = {
+            bg: okStyle.backgroundColor,
+            color: okStyle.color,
+            hoverBg: resolveCssColor(okStyle.getPropertyValue('--bs-btn-hover-bg')),
+            hoverColor: resolveCssColor(okStyle.getPropertyValue('--bs-btn-hover-color')),
+            activeBg: resolveCssColor(okStyle.getPropertyValue('--bs-btn-active-bg')),
+            activeColor: resolveCssColor(okStyle.getPropertyValue('--bs-btn-active-color')),
+        };
 
         for (const lang of ['en', 'ja', 'zh-CN']) {
             document.documentElement.lang = lang;
@@ -818,12 +1002,31 @@ def render_pc98_chrome_cases():
             height: checkStyle.height,
         };
 
+        const bareCheck = document.createElement('input');
+        bareCheck.type = 'checkbox';
+        bareCheck.checked = true;
+        host.appendChild(bareCheck);
+        const bareStyle = getComputedStyle(bareCheck);
+        const bareRect = bareCheck.getBoundingClientRect();
+        row.bareCheckbox = {
+            appearance: bareStyle.appearance,
+            width: bareStyle.width,
+            height: bareStyle.height,
+            rectWidth: Math.round(bareRect.width),
+            rectHeight: Math.round(bareRect.height),
+            bg: bareStyle.backgroundColor,
+            bgImage: bareStyle.backgroundImage,
+        };
+        bareCheck.remove();
+
         const radio = document.createElement('input');
         radio.type = 'radio';
         radio.className = 'form-check-input';
         radio.checked = true;
         host.appendChild(radio);
-        row.checkedRadioBgVar = getComputedStyle(radio).getPropertyValue('--bs-form-check-bg-image').trim();
+        const radioStyle = getComputedStyle(radio);
+        row.checkedRadioBgVar = radioStyle.getPropertyValue('--bs-form-check-bg-image').trim();
+        row.checkedRadioBgColor = radioStyle.backgroundColor;
         radio.remove();
 
         const voiceBadge = document.createElement('span');
@@ -832,6 +1035,52 @@ def render_pc98_chrome_cases():
         document.getElementById('voices-list').appendChild(voiceBadge);
         row.voiceBadgeWhiteSpace = getComputedStyle(voiceBadge).whiteSpace;
         voiceBadge.remove();
+
+        const setupStep = setupHeader.querySelector('.step-indicator.step-active');
+        const setupStepCs = setupStep ? getComputedStyle(setupStep) : null;
+        const batchSwitch = document.getElementById('script-batch-mode');
+        const batchSwitchCs = batchSwitch ? getComputedStyle(batchSwitch) : null;
+        const shortcutsBadge = document.getElementById('btn-editor-shortcuts');
+        const shortcutsCs = shortcutsBadge ? getComputedStyle(shortcutsBadge) : null;
+        const ingestBtn = scriptTab ? scriptTab.querySelector('.script-ingest-steps-list .btn') : null;
+        const ingestBtnCs = ingestBtn ? getComputedStyle(ingestBtn) : null;
+        const editorToolbar = editorTab ? editorTab.querySelector('.editor-toolbar') : null;
+        const editorToolbarCs = editorToolbar ? getComputedStyle(editorToolbar) : null;
+        const reportsIntroCs = reportsIntro ? getComputedStyle(reportsIntro) : null;
+        const designerIntroCs = designerIntro ? getComputedStyle(designerIntro) : null;
+        row.polish = {
+            stepActive: setupStepCs ? { bg: setupStepCs.backgroundColor, color: setupStepCs.color } : null,
+            scriptBatchSwitchBorderInput: batchSwitchCs
+                ? resolveCssColor(batchSwitchCs.getPropertyValue('--border-input'))
+                : null,
+            shortcutsBadgeBorder: shortcutsCs
+                ? { width: shortcutsCs.borderTopWidth, style: shortcutsCs.borderTopStyle, color: shortcutsCs.borderTopColor }
+                : null,
+            ingestBtnDecoration: ingestBtnCs ? ingestBtnCs.textDecorationLine : null,
+            editorToolbarBorder: editorToolbarCs
+                ? {
+                    top: editorToolbarCs.borderTopWidth,
+                    left: editorToolbarCs.borderLeftWidth,
+                    right: editorToolbarCs.borderRightWidth,
+                    bottomWidth: editorToolbarCs.borderBottomWidth,
+                    bottomStyle: editorToolbarCs.borderBottomStyle,
+                }
+                : null,
+            reportsIntro: reportsIntroCs
+                ? {
+                    borderWidth: reportsIntroCs.borderTopWidth,
+                    borderStyle: reportsIntroCs.borderTopStyle,
+                    boxShadow: reportsIntroCs.boxShadow,
+                }
+                : null,
+            designerIntro: designerIntroCs
+                ? {
+                    borderWidth: designerIntroCs.borderTopWidth,
+                    borderStyle: designerIntroCs.borderTopStyle,
+                    boxShadow: designerIntroCs.boxShadow,
+                }
+                : null,
+        };
 
         out[theme] = row;
     }
@@ -924,6 +1173,51 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 confirm = row["confirmModalDanger"]
                 self.assertEqual(_hex_to_rgb(toks["--danger"]), confirm["bg"])
                 self.assertEqual(_hex_to_rgb(toks["--pc98-fill-ink"]), confirm["color"])
+                self.assertEqual(_hex_to_rgb(toks["--danger"]), confirm["hoverBg"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-fill-ink"]), confirm["hoverColor"])
+                self.assertEqual(_hex_to_rgb(toks["--danger"]), confirm["activeBg"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-fill-ink"]), confirm["activeColor"])
+            for solid_cls, (bg_tok, ink_tok) in (
+                ("btn-primary", ("--pc98-sel-bg", "--pc98-sel-ink")),
+                ("btn-success", ("--success", "--pc98-fill-ink")),
+                ("btn-danger", ("--danger", "--pc98-fill-ink")),
+                ("btn-warning", ("--pc98-warning-fill", "--pc98-warning-fill-ink")),
+                ("btn-info", ("--pc98-info-fill", "--pc98-info-fill-ink")),
+            ):
+                with self.subTest(theme=theme, solid_hover_active=solid_cls):
+                    got = row["variants"][solid_cls]
+                    self.assertEqual(_hex_to_rgb(toks[bg_tok]), got["hoverBg"], f"{theme} .{solid_cls} hover bg")
+                    self.assertEqual(_hex_to_rgb(toks[ink_tok]), got["hoverColor"], f"{theme} .{solid_cls} hover ink")
+                    self.assertEqual(_hex_to_rgb(toks[bg_tok]), got["activeBg"], f"{theme} .{solid_cls} active bg")
+                    self.assertEqual(_hex_to_rgb(toks[ink_tok]), got["activeColor"], f"{theme} .{solid_cls} active ink")
+
+    def test_btn_link_disabled_and_title_bar_states(self):
+        """Disabled .btn-link drops bevel/etch with disabled ink; Light title-bar .btn-link uses title accent."""
+        for theme in ("pc98", "pc98-dark"):
+            toks = self.tokens[theme]
+            row = self.rendered[theme]
+            with self.subTest(theme=theme, check="btn-link-disabled-body"):
+                got = row["btnLinkBodyDisabled"]
+                self.assertEqual("rgba(0, 0, 0, 0)", got["bg"])
+                self.assertEqual("none", got["boxShadow"])
+                self.assertEqual("none", got["textShadow"])
+                self.assertEqual("1", got["opacity"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-disabled-ink"]), got["color"])
+            with self.subTest(theme=theme, check="btn-link-title-rest"):
+                got = row["btnLinkTitleRest"]
+                self.assertEqual("rgba(0, 0, 0, 0)", got["bg"])
+                self.assertEqual("none", got["boxShadow"])
+                self.assertEqual("underline", got["decoration"])
+                want_tok = "--pc98-title-accent" if theme == "pc98" else "--accent-strong"
+                self.assertEqual(_hex_to_rgb(toks[want_tok]), got["color"])
+                self.assertGreaterEqual(contrast_ratio(toks[want_tok], toks["--pc98-title-bg"]), 4.5)
+            with self.subTest(theme=theme, check="btn-link-title-disabled"):
+                got = row["btnLinkTitleDisabled"]
+                self.assertEqual("rgba(0, 0, 0, 0)", got["bg"])
+                self.assertEqual("none", got["boxShadow"])
+                self.assertEqual("none", got["textShadow"])
+                self.assertEqual("1", got["opacity"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-disabled-ink"]), got["color"])
 
     def test_disabled_solid_buttons_fall_back_to_plain_face_and_disabled_ink(self):
         """Disabled solid variants revert to --pc98-face and --pc98-disabled-ink at full opacity."""
@@ -990,9 +1284,78 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 self.assertEqual("44px", chk["height"])
                 want_bg = _hex_to_rgb(toks["--pc98-title-accent"] if theme == "pc98" else toks["--pc98-sel-bg"])
                 self.assertEqual(want_bg, chk["bg"])
+            with self.subTest(theme=theme, check="bare-checkbox-16px"):
+                bare = row["bareCheckbox"]
+                self.assertEqual("none", bare["appearance"])
+                self.assertEqual("16px", bare["width"])
+                self.assertEqual("16px", bare["height"])
+                self.assertEqual(16, bare["rectWidth"])
+                self.assertEqual(16, bare["rectHeight"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-sel-bg"]), bare["bg"])
+                self.assertIn("data:image/svg+xml", bare["bgImage"])
             with self.subTest(theme=theme, check="radio-dot-and-voice-badge"):
                 self.assertIn("M4 3h4v1H4z", row["checkedRadioBgVar"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-sel-bg"]), row["checkedRadioBgColor"])
+                dot_hex = _extract_svg_fill_hex(row["checkedRadioBgVar"])
+                self.assertIsNotNone(dot_hex, f"{theme} checked radio SVG missing fill hex")
+                self.assertEqual(toks["--pc98-sel-ink"], dot_hex)
+                self.assertGreaterEqual(
+                    contrast_ratio(dot_hex, toks["--pc98-sel-bg"]),
+                    3.0,
+                    f"{theme} radio dot {dot_hex} on {toks['--pc98-sel-bg']} below 3:1",
+                )
                 self.assertEqual("normal", row["voiceBadgeWhiteSpace"])
+
+    def test_polish_pass_chrome_consistency(self):
+        """Rendered polish checks pin step discs, Light header switch knob, shortcut badge frame, ingest buttons, editor toolbar, and top-level intros."""
+        for theme in ("pc98", "pc98-dark"):
+            toks = self.tokens[theme]
+            polish = self.rendered[theme]["polish"]
+            with self.subTest(theme=theme, check="P1-step-indicator"):
+                step = polish["stepActive"]
+                if theme == "pc98":
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-title-ink"]), step["bg"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-title-bg"]), step["color"])
+                else:
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-sel-bg"]), step["bg"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-sel-ink"]), step["color"])
+            if theme == "pc98":
+                with self.subTest(theme=theme, check="P2-header-switch-knob"):
+                    self.assertEqual(
+                        _hex_to_rgb(toks["--pc98-win-border-input"]),
+                        polish["scriptBatchSwitchBorderInput"],
+                    )
+            with self.subTest(theme=theme, check="P3-shortcuts-badge-frame"):
+                border = polish["shortcutsBadgeBorder"]
+                self.assertEqual("1px", border["width"])
+                self.assertEqual("solid", border["style"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-frame"]), border["color"])
+            with self.subTest(theme=theme, check="P4-ingest-step-button-no-underline"):
+                self.assertEqual("none", polish["ingestBtnDecoration"])
+            with self.subTest(theme=theme, check="P5-editor-toolbar-no-nested-frame"):
+                tb = polish["editorToolbarBorder"]
+                self.assertEqual("0px", tb["top"])
+                self.assertEqual("0px", tb["left"])
+                self.assertEqual("0px", tb["right"])
+                if theme == "pc98":
+                    self.assertEqual("1px", tb["bottomWidth"])
+                    self.assertEqual("solid", tb["bottomStyle"])
+                else:
+                    self.assertEqual("3px", tb["bottomWidth"])
+                    self.assertEqual("double", tb["bottomStyle"])
+            with self.subTest(theme=theme, check="P6-advanced-intro-window-framing"):
+                top_intro = polish["reportsIntro"]
+                nested_intro = polish["designerIntro"]
+                if theme == "pc98":
+                    self.assertEqual("1px", top_intro["borderWidth"])
+                    self.assertEqual("solid", top_intro["borderStyle"])
+                else:
+                    self.assertEqual("3px", top_intro["borderWidth"])
+                    self.assertEqual("double", top_intro["borderStyle"])
+                self.assertNotEqual("none", top_intro["boxShadow"])
+                self.assertEqual("1px", nested_intro["borderWidth"])
+                self.assertEqual("solid", nested_intro["borderStyle"])
+                self.assertEqual("none", nested_intro["boxShadow"])
 
 
 if __name__ == "__main__":

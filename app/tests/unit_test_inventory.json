@@ -13604,8 +13604,10 @@
   ]
   , "test_pc98_theme_css": [
     "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_body_tooltips_and_popovers_use_pc98_font_stacks_per_locale"
+    , "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_btn_link_disabled_and_title_bar_states"
     , "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_disabled_solid_buttons_fall_back_to_plain_face_and_disabled_ink"
     , "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_every_button_variant_matches_design_table_in_both_themes"
+    , "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_polish_pass_chrome_consistency"
     , "tests.test_pc98_theme_css.Pc98RenderedChromeTests.test_trash_icon_close_button_type_scale_toasts_voices_header_and_checkbox"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_all_pc98_contrast_pairs_pass_on_parsed_tokens"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_all_pc98_selectors_are_strictly_scoped"
@@ -13614,6 +13616,7 @@
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_every_font_face_url_is_recorded_in_provenance"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_font_provenance_validator_rejects_untracked_or_remote_fonts"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_font_stacks_and_bootstrap_sans_serif_are_declared"
+    , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_forced_colors_restores_native_bare_checkbox"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_literal_colour_validator_rejects_hardcoded_colours"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_palette_validator_rejects_17th_colour_and_non_12bit_hex"
     , "tests.test_pc98_theme_css.Pc98ThemeCssTests.test_pc98_stylesheet_has_no_literal_colours_outside_svg_or_masks"
