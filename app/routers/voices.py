@@ -391,7 +391,9 @@ class _TimelineMutation:
 def _require_book_token(root, book_token):
     """The one voice-write book check; the caller holds ensure_book_state(root)."""
     if book_token is not None:
-        snapshot = get_book_snapshot(root, include_voices=False)
+        snapshot = get_book_snapshot(root, allow_missing_script=True, include_voices=False)
+        if snapshot["script_bytes"] is None:
+            _refuse_no_active_script()
         if get_book_snapshot_token(snapshot) != book_token:
             raise AppError(409, 'Active book changed; reload voices before saving', key='safety.voice.book_changed_before_save')
 
@@ -643,10 +645,14 @@ def get_script_narrator_speaker(*, script=None):
     raise HTTPException(status_code=404, detail="Narrator is not present in the active script")
 
 
+def _refuse_no_active_script():
+    raise HTTPException(status_code=422, detail="Generate or open an active script first")
+
+
 def _require_script_speaker(speaker, *, script=None):
     if script is None:
         if not os.path.isfile(SCRIPT_PATH):
-            raise HTTPException(status_code=422, detail="Generate or open an active script first")
+            _refuse_no_active_script()
         if speaker is not None:
             script = safe_load_json(SCRIPT_PATH, default=[])
     if speaker is None:
