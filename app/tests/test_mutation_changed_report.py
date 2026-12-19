@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 
 def _load_writer():
@@ -406,6 +407,108 @@ class ReportTests(unittest.TestCase):
                                     "--cosmic-ray-first-kills", str(self.dir / "absent.json"))
         self.assertEqual(rc, 0)
         self.assertNotIn("kill recheck", text)
+
+
+class RepoRelativePathTests(unittest.TestCase):
+    """Cover _repo_rel, read_fermut, read_cosmic_ray, and header lines for tools/ and app/."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.repo = self.dir / "repo"
+        (self.repo / "app" / "pkg").mkdir(parents=True)
+        (self.repo / "tools" / "audit").mkdir(parents=True)
+        (self.repo / "app" / "pkg" / "calc.py").write_text(SOURCE, encoding="utf-8")
+        (self.repo / "tools" / "helper.py").write_text(SOURCE, encoding="utf-8")
+        (self.repo / "tools" / "audit" / "check.py").write_text(SOURCE, encoding="utf-8")
+        self.db = self.dir / "s.sqlite"
+        self.fermut_json = self.dir / "fermut.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_repo_rel_normalizes_app_tools_dot_slash_and_bare_paths(self):
+        cases = [
+            ("tools/helper.py", "tools/helper.py"),
+            ("./tools/helper.py", "tools/helper.py"),
+            ("tools/audit/check.py", "tools/audit/check.py"),
+            ("./tools/audit/check.py", "tools/audit/check.py"),
+            ("app/pkg/calc.py", "app/pkg/calc.py"),
+            ("./app/pkg/calc.py", "app/pkg/calc.py"),
+            ("./pkg/calc.py", "app/pkg/calc.py"),
+            ("pkg/calc.py", "app/pkg/calc.py"),
+            ("calc.py", "app/calc.py"),
+            ("tools_helper.py", "app/tools_helper.py"),
+            ("app_helper.py", "app/app_helper.py"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(report._repo_rel(raw), expected)
+
+    def test_read_fermut_and_cosmic_ray_keep_tools_repo_relative(self):
+        tool_file = str(self.repo / "tools" / "helper.py")
+        nested_file = str(self.repo / "tools" / "audit" / "check.py")
+        self.fermut_json.write_text(json.dumps({"outcomes": [
+            _fermut_outcome("skipped", tool_file, filter="diff-only"),
+            _fermut_outcome("skipped", nested_file, filter="coverage"),
+            _fermut_outcome("survived", tool_file, line=4, span=_span_of(SOURCE, "+")),
+        ]}), encoding="utf-8")
+        fermut = report.read_fermut(self.fermut_json, self.repo, ["./tools/helper.py", "tools/audit/check.py"])
+        self.assertEqual(fermut["skipped_on_named_modules"], {"diff-only": 1, "coverage": 1})
+        self.assertEqual(fermut["survivors"][0]["file"], "tools/helper.py")
+
+        db = sqlite3.connect(self.db)
+        db.execute("create table mutation_specs (job_id text, module_path text, operator_name text, "
+                   "occurrence integer, start_pos_row integer)")
+        db.execute("create table work_results (job_id text, worker_outcome text, test_outcome text, "
+                   "output text, diff text)")
+        db.execute("insert into mutation_specs values ('j0', 'tools/helper.py', 'core/Add', 0, 4)")
+        db.execute("insert into work_results values ('j0', 'NORMAL', 'SURVIVED', '', 'diff')")
+        db.commit()
+        db.close()
+        cr = report.read_cosmic_ray(self.db)
+        self.assertEqual(cr["survivors"][0]["file"], "tools/helper.py")
+
+    def test_main_header_lists_multiple_modules_without_app_tools_leak(self):
+        app_file = str(self.repo / "app" / "pkg" / "calc.py")
+        tool_file = str(self.repo / "tools" / "helper.py")
+        self.fermut_json.write_text(json.dumps({"outcomes": [
+            _fermut_outcome("killed", app_file),
+            _fermut_outcome("survived", tool_file, line=4, span=_span_of(SOURCE, "+")),
+        ]}), encoding="utf-8")
+        db = sqlite3.connect(self.db)
+        db.execute("create table mutation_specs (job_id text, module_path text, operator_name text, "
+                   "occurrence integer, start_pos_row integer)")
+        db.execute("create table work_results (job_id text, worker_outcome text, test_outcome text, "
+                   "output text, diff text)")
+        db.execute("insert into mutation_specs values ('j0', 'tools/helper.py', 'core/Add', 0, 4)")
+        db.execute("insert into work_results values ('j0', 'NORMAL', 'SURVIVED', '', 'diff')")
+        db.commit()
+        db.close()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = report.main([
+                "--repo", str(self.repo), "--fermut-json", str(self.fermut_json), "--cosmic-ray-db", str(self.db),
+                "--base-ref", "b", "--merge-base", "m", "--head", "h", "--tests", "tests.t",
+                "--fermut-version", "0.9.3", "--cosmic-ray-version", "8.9.0", "--times", "t",
+                "--out", str(self.dir / "report.txt"), "--json-out", str(self.dir / "survivors.json"),
+                "./app/pkg/calc.py", "./tools/helper.py"])
+        text = (self.dir / "report.txt").read_text(encoding="utf-8")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("modules:    app/pkg/calc.py tools/helper.py", text.splitlines())
+        self.assertNotIn("app/tools/", text)
+        self.assertIn("tools/helper.py:4 | op ''->'' | core/Add", text)
+
+    def test_cli_help_describes_app_and_tools_paths(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            with self.assertRaises(SystemExit) as caught:
+                report.main(["--help"])
+        self.assertEqual(caught.exception.code, 0)
+        self.assertRegex(
+            " ".join(out.getvalue().split()),
+            r"modules module paths under app/ or tools/ \(bare paths are relative to app/\) options:",
+        )
 
 
 if __name__ == "__main__":

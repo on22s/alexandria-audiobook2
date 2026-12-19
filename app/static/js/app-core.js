@@ -3922,9 +3922,13 @@
             onSuccess,
             errorMessage = (e) => getActionErrorMessage(t('core.cancel.not-confirmed', 'Cancellation was not confirmed'), e, t('core.cancel.recovery', 'Check the current task state before cancelling again; work may still be running.')),
             toastType = 'warning',
+            timeoutMs = null,
+            timeoutMessage = null,
         } = {}) {
             try {
-                const result = await API.post(url, {});
+                const result = timeoutMs !== null
+                    ? await API.post(url, {}, {timeoutMs, ...(timeoutMessage ? {timeoutMessage} : {})})
+                    : await API.post(url, {});
                 if (onSuccess) { onSuccess(result); }
                 return true;
             } catch (e) {
@@ -3948,11 +3952,14 @@
             const button = document.getElementById(buttonId);
             const hint = document.getElementById('script-cancellation-status');
             const operation = { button, hint, pending: true };
+            const unconfirmedMessage = t('safety.script.cancel_unconfirmed', 'Cancellation of {task} was not confirmed. Check the task activity before trying again; work may still be running.', {task: label});
             scriptCancellationRequests.set(taskName, operation);
             button.disabled = true;
             hint.hidden = false;
             hint.textContent = t('script.cancel.requesting', 'Requesting cancellation of {task}…', {task: label});
             const accepted = await cancelTask(url, {
+                timeoutMs: 10000,
+                timeoutMessage: unconfirmedMessage,
                 onSuccess: (result) => {
                     if (scriptCancellationRequests.get(taskName) !== operation) { return; }
                     _resetPauseBtn(pauseId);
@@ -3964,7 +3971,7 @@
             if (!accepted && scriptCancellationRequests.get(taskName) === operation) {
                 operation.pending = false;
                 button.disabled = false;
-                hint.textContent = t('safety.script.cancel_unconfirmed', 'Cancellation of {task} was not confirmed. Check the task activity before trying again; work may still be running.', {task: label});
+                hint.textContent = unconfirmedMessage;
                 window.updateEtaStatus?.();
             }
             return accepted;

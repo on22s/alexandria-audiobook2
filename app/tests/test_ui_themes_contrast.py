@@ -1,0 +1,806 @@
+"""Rendered browser contracts for UI theme layout, switching, and WCAG contrast fixes.
+
+Covers:
+- #3523: Audio Editor speaker <select> width at 1280 px and #voices-keep-in-library
+  staying square at 390 px across all 8 themes.
+- #3522: Switching away from `leek` (and across all 8 themes) with closed <details>
+  updates the five #setup-tab LLM provider fields immediately with no stale colours.
+- #3521: All five pre-existing WCAG AA / non-text UI contrast surfaces across the
+  six existing themes (#sys-gpu-val, .navbar-brand focus ring, .report-list-item:hover,
+  #advancedNavDropdown focus ring in night, light Use candidate button, and cyberpunk
+  voice.seed_apply alert button).
+- #3524: PC-98 Light #voices-tab header disclosure buttons paint with standard
+  button faces rather than navy selection colours.
+"""
+import html
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+from tests.test_dropdown_layers import find_browser
+from tests.test_table_themes import extract_function
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+
+
+def _inline_stylesheets(source):
+    """Inline local <link rel=stylesheet> tags so headless Chrome exposes cssRules."""
+    def repl(match):
+        tag = match.group(0)
+        if "stylesheet" not in tag.lower():
+            return tag
+        href = re.search(r'href=["\'](/static/[^"\'?]+)', tag)
+        if not href:
+            return ""
+        rel = href.group(1)[len("/static/"):]
+        css_path = STATIC / rel
+        if not css_path.is_file():
+            return ""
+        return "<style>" + css_path.read_text(encoding="utf-8") + "</style>"
+    return re.sub(r"<link\b[^>]*>", repl, source, flags=re.I)
+
+
+def _load_rendered_fixture():
+    source = (STATIC / "index.html").read_text(encoding="utf-8")
+    source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
+    source = _inline_stylesheets(source)
+    source = source.replace("/static/", STATIC.as_uri() + "/")
+    core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
+    theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
+    if not theme_list:
+        raise RuntimeError("Could not extract THEMES from app-core.js")
+    i18n = (STATIC / "js/app-i18n.js").read_text(encoding="utf-8")
+    theme_js = theme_list.group(0) + "\n" + "\n".join(
+        extract_function(core, name)
+        for name in ("applyTheme", "getThemeLabel", "renderThemeControl")
+    )
+    probe = r"""
+(() => {
+    const parseRgba = (color) => {
+        const match = String(color || '').match(/rgba?\(([^)]+)\)/);
+        if (!match) {
+            return null;
+        }
+        const parts = match[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) {
+            return null;
+        }
+        return [parts[0], parts[1], parts[2], parts.length > 3 && !Number.isNaN(parts[3]) ? parts[3] : 1];
+    };
+    const composite = (fg, bg) => {
+        const a = fg[3];
+        return [
+            fg[0] * a + bg[0] * (1 - a),
+            fg[1] * a + bg[1] * (1 - a),
+            fg[2] * a + bg[2] * (1 - a),
+            1,
+        ];
+    };
+    const effectiveBg = (el) => {
+        const layers = [];
+        let node = el;
+        while (node && node.nodeType === 1) {
+            const rgba = parseRgba(getComputedStyle(node).backgroundColor);
+            if (rgba && rgba[3] > 0) {
+                layers.push(rgba);
+                if (rgba[3] >= 0.999) {
+                    break;
+                }
+            }
+            node = node.parentElement;
+        }
+        let acc = [255, 255, 255, 1];
+        for (let i = layers.length - 1; i >= 0; i--) {
+            acc = composite(layers[i], acc);
+        }
+        return acc;
+    };
+    const lum = (rgba) => {
+        const ch = rgba.slice(0, 3).map((v) => {
+            const s = v / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const contrast = (c1, c2) => {
+        const l1 = lum(c1);
+        const l2 = lum(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const resolveVar = (prop) => {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:fixed;width:0;height:0;visibility:hidden;';
+        probe.style.color = `var(${prop})`;
+        document.body.appendChild(probe);
+        const val = getComputedStyle(probe).color;
+        probe.remove();
+        return val;
+    };
+    const out = { switch3522: {}, layout3523: {}, contrast3521: {}, voices3524: {} };
+    const existingThemes = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'];
+    const allThemes = THEMES.map((t) => t.key);
+    const llmIds = [
+        'llm-provider-headers',
+        'llm-transport',
+        'llm-on-this-gpu',
+        'llm-reasoning-effort',
+        'llm-provider-extra-body',
+    ];
+
+    // #3522: ensure closed <details> LLM fields (and nested descendants) match target tokens immediately on switch.
+    const details = document.getElementById('llm-transport').closest('details');
+    details.open = false;
+    const nestedWrap = document.createElement('div');
+    nestedWrap.innerHTML = '<input id="probe-nested-details-input" type="text" class="form-control">';
+    details.appendChild(nestedWrap);
+    const allSwitchIds = [...llmIds, 'probe-nested-details-input'];
+    const expectedByTheme = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        expectedByTheme[theme] = {
+            color: resolveVar('--text-primary'),
+            bg: resolveVar('--bg-input'),
+            border: resolveVar('--border-input'),
+        };
+    }
+    for (const target of allThemes) {
+        applyTheme('light', false);
+        applyTheme('leek', false);
+        applyTheme(target, false);
+        const fields = {};
+        for (const id of allSwitchIds) {
+            const el = document.getElementById(id);
+            const cs = getComputedStyle(el);
+            fields[id] = {
+                color: cs.color,
+                bg: cs.backgroundColor,
+                border: cs.borderTopColor,
+            };
+        }
+        details.open = true;
+        const afterOpen = {};
+        for (const id of allSwitchIds) {
+            const el = document.getElementById(id);
+            const cs = getComputedStyle(el);
+            afterOpen[id] = {
+                color: cs.color,
+                bg: cs.backgroundColor,
+                border: cs.borderTopColor,
+            };
+        }
+        details.open = false;
+        out.switch3522[target] = { expected: expectedByTheme[target], fields, afterOpen };
+    }
+    nestedWrap.remove();
+
+    // #3523 (1280 px): Audio Editor speaker <select> width with medium speaker names.
+    document.querySelectorAll('.tab-content').forEach((tab) => {
+        tab.style.display = tab.id === 'editor-tab' ? 'block' : 'none';
+    });
+    const tbody = document.getElementById('chunks-table-body');
+    const sampleNames = ['Narrator', 'Captain Vane', 'UNKNOWN'];
+    tbody.innerHTML = sampleNames.map((name, i) => `
+        <tr class="chunk-row">
+            <td></td>
+            <td><select class="form-select form-select-sm" data-voice-roster="speaker"><option selected>${name}</option></select></td>
+            <td><textarea class="form-control form-control-sm">Line ${i + 1}</textarea></td>
+            <td><textarea class="form-control form-control-sm">steady</textarea></td>
+            <td><span class="badge bg-success">Done</span></td>
+            <td><div class="chunk-actions"></div></td>
+        </tr>
+    `).join('');
+    for (const theme of ['light', 'night', 'pc98', 'pc98-dark']) {
+        applyTheme(theme, false);
+        const tbl = document.querySelector('#editor-tab .editor-review-main table');
+        const sels = Array.from(tbody.querySelectorAll('select[data-voice-roster="speaker"]')).map((sel) => {
+            const cs = getComputedStyle(sel);
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.font = cs.font;
+            const textW = ctx.measureText(sel.selectedOptions[0].text).width;
+            const availW = sel.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            return {
+                name: sel.selectedOptions[0].text,
+                rectW: sel.getBoundingClientRect().width,
+                availW,
+                textW,
+            };
+        });
+        out.layout3523[theme] = {
+            docOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+            speakerThW: tbl.querySelector('thead th:nth-child(2)').getBoundingClientRect().width,
+            sels,
+        };
+    }
+
+    // #3521: measure all 5 WCAG contrast surfaces.
+    const sysGpu = document.getElementById('sys-gpu');
+    const sysGpuVal = document.getElementById('sys-gpu-val');
+    sysGpu.classList.add('text-danger');
+    sysGpu.classList.remove('text-light');
+    sysGpuVal.textContent = 'CPU fallback!';
+
+    const reportList = document.getElementById('reports-list');
+    const reportItem = document.createElement('a');
+    reportItem.href = '#';
+    reportItem.className = 'list-group-item list-group-item-action report-list-item';
+    reportItem.innerHTML = '<span>Report</span><small class="text-muted d-block">Meta</small>';
+    reportList.appendChild(reportItem);
+
+    const voicesList = document.getElementById('voices-list');
+    const candBtn = document.createElement('button');
+    candBtn.type = 'button';
+    candBtn.className = 'btn btn-sm btn-outline-success py-0';
+    candBtn.textContent = 'Use';
+    const seedAlert = document.createElement('div');
+    seedAlert.className = 'alert alert-warning';
+    seedAlert.innerHTML = '<button type="button" class="btn btn-sm btn-outline-warning"><span data-i18n="voice.seed_apply">Apply stable seeds</span></button>';
+    const candCard = document.createElement('div');
+    candCard.className = 'card-header';
+    candCard.appendChild(candBtn);
+    voicesList.appendChild(candCard);
+    voicesList.appendChild(seedAlert);
+
+    const splitTopLevelCommas = (sel) => {
+        const parts = [];
+        let depth = 0;
+        let start = 0;
+        let quote = '';
+        for (let i = 0; i < sel.length; i++) {
+            const ch = sel[i];
+            if (quote) {
+                if (ch === '\\') {
+                    i++;
+                } else if (ch === quote) {
+                    quote = '';
+                }
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                quote = ch;
+            } else if (ch === '(') {
+                depth++;
+            } else if (ch === ')' && depth > 0) {
+                depth--;
+            } else if (ch === ',' && depth === 0) {
+                parts.push(sel.slice(start, i));
+                start = i + 1;
+            }
+        }
+        parts.push(sel.slice(start));
+        return parts;
+    };
+    const resolveColorOn = (el, rawVal) => {
+        if (!rawVal) {
+            return '';
+        }
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:fixed;width:0;height:0;visibility:hidden;';
+        probe.style.color = rawVal;
+        el.appendChild(probe);
+        const val = getComputedStyle(probe).color;
+        probe.remove();
+        return val;
+    };
+    const compareSpec = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+    const selectorSpecificity = (selector) => {
+        let ids = 0;
+        let classes = 0;
+        let types = 0;
+        let i = 0;
+        const n = selector.length;
+        while (i < n) {
+            const ch = selector[i];
+            if (ch === '"' || ch === "'") {
+                const quote = ch;
+                i++;
+                while (i < n && selector[i] !== quote) {
+                    if (selector[i] === '\\') {
+                        i++;
+                    }
+                    i++;
+                }
+                i++;
+            } else if (ch === '[') {
+                classes++;
+                i++;
+                while (i < n && selector[i] !== ']') {
+                    if (selector[i] === '"' || selector[i] === "'") {
+                        const quote = selector[i];
+                        i++;
+                        while (i < n && selector[i] !== quote) {
+                            if (selector[i] === '\\') {
+                                i++;
+                            }
+                            i++;
+                        }
+                    }
+                    i++;
+                }
+                i++;
+            } else if (ch === ':') {
+                if (selector[i + 1] === ':') {
+                    types++;
+                    i += 2;
+                    while (i < n && /[\w-]/.test(selector[i])) {
+                        i++;
+                    }
+                } else {
+                    i++;
+                    const start = i;
+                    while (i < n && /[\w-]/.test(selector[i])) {
+                        i++;
+                    }
+                    const pseudo = selector.slice(start, i).toLowerCase();
+                    if (i < n && selector[i] === '(') {
+                        let depth = 1;
+                        const argStart = i + 1;
+                        i++;
+                        while (i < n && depth > 0) {
+                            if (selector[i] === '(') {
+                                depth++;
+                            } else if (selector[i] === ')') {
+                                depth--;
+                            }
+                            i++;
+                        }
+                        const arg = selector.slice(argStart, i - 1);
+                        if (pseudo === 'where') {
+                            continue;
+                        }
+                        if (pseudo === 'is' || pseudo === 'not' || pseudo === 'has') {
+                            let best = [0, 0, 0];
+                            for (const sub of splitTopLevelCommas(arg)) {
+                                const cand = selectorSpecificity(sub.trim());
+                                if (compareSpec(cand, best) > 0) {
+                                    best = cand;
+                                }
+                            }
+                            ids += best[0];
+                            classes += best[1];
+                            types += best[2];
+                        } else {
+                            classes++;
+                        }
+                    } else {
+                        classes++;
+                    }
+                }
+            } else if (ch === '#') {
+                ids++;
+                i++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else if (ch === '.') {
+                classes++;
+                i++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else if (/[a-zA-Z_]/.test(ch)) {
+                types++;
+                while (i < n && /[\w-]/.test(selector[i])) {
+                    i++;
+                }
+            } else {
+                i++;
+            }
+        }
+        return [ids, classes, types];
+    };
+    const isHigherCascade = (cand, win) => {
+        if (!win) {
+            return true;
+        }
+        if (cand.imp !== win.imp) {
+            return cand.imp > win.imp;
+        }
+        const specCmp = compareSpec(cand.spec, win.spec);
+        if (specCmp !== 0) {
+            return specCmp > 0;
+        }
+        return cand.order > win.order;
+    };
+    const matchingHoverDecl = (element) => {
+        let colorWin = null;
+        let bgWin = null;
+        let order = 0;
+        for (const sheet of document.styleSheets) {
+            let rules;
+            try {
+                rules = sheet.cssRules;
+            } catch (err) {
+                continue;
+            }
+            for (const rule of rules) {
+                if (!rule.selectorText || !rule.style) {
+                    continue;
+                }
+                const rawColor = rule.style.color;
+                const rawBg = rule.style.backgroundColor;
+                if (!rawColor && !rawBg) {
+                    continue;
+                }
+                let bestSpec = null;
+                for (const part of splitTopLevelCommas(rule.selectorText)) {
+                    const trimmed = part.trim();
+                    if (!/:hover\b/i.test(trimmed)) {
+                        continue;
+                    }
+                    const baseSel = trimmed
+                        .replace(/:is\(\s*(?::(?:hover|focus)(?:\s*,\s*)?)+\s*\)/gi, '')
+                        .replace(/:(?:hover|focus)\b/gi, '')
+                        .trim();
+                    try {
+                        if (baseSel && element.matches(baseSel)) {
+                            const spec = selectorSpecificity(trimmed);
+                            if (!bestSpec || compareSpec(spec, bestSpec) > 0) {
+                                bestSpec = spec;
+                            }
+                        }
+                    } catch (err) {
+                        continue;
+                    }
+                }
+                if (!bestSpec) {
+                    continue;
+                }
+                order++;
+                if (rawColor) {
+                    const cand = {
+                        imp: rule.style.getPropertyPriority('color') === 'important' ? 1 : 0,
+                        spec: bestSpec,
+                        order,
+                        value: rawColor,
+                    };
+                    if (isHigherCascade(cand, colorWin)) {
+                        colorWin = cand;
+                    }
+                }
+                if (rawBg) {
+                    const cand = {
+                        imp: rule.style.getPropertyPriority('background-color') === 'important' ? 1 : 0,
+                        spec: bestSpec,
+                        order,
+                        value: rawBg,
+                    };
+                    if (isHigherCascade(cand, bgWin)) {
+                        bgWin = cand;
+                    }
+                }
+            }
+        }
+        return {
+            colorRaw: colorWin ? colorWin.value : '',
+            bgRaw: bgWin ? bgWin.value : '',
+        };
+    };
+    const matchingOutlineColor = (element, pseudoFragment) => {
+        let color = '';
+        for (const sheet of document.styleSheets) {
+            let rules;
+            try {
+                rules = sheet.cssRules;
+            } catch (err) {
+                continue;
+            }
+            for (const rule of rules) {
+                if (!rule.selectorText || !rule.style || !rule.style.outlineColor) {
+                    continue;
+                }
+                for (const part of rule.selectorText.split(',')) {
+                    const trimmed = part.trim();
+                    if (!trimmed.includes(pseudoFragment)) {
+                        continue;
+                    }
+                    const baseSel = trimmed.replace(/:focus-visible/g, '').trim();
+                    try {
+                        if (baseSel && element.matches(baseSel)) {
+                            color = rule.style.outlineColor;
+                        }
+                    } catch (err) {
+                        continue;
+                    }
+                }
+            }
+        }
+        return color;
+    };
+
+    const navBrand = document.querySelector('.navbar .navbar-brand');
+    const advNav = document.getElementById('advancedNavDropdown');
+    const navBgEl = document.querySelector('.navbar');
+    const seedSpan = seedAlert.querySelector('span[data-i18n="voice.seed_apply"]');
+    const reportMuted = reportItem.querySelector('.text-muted');
+
+    document.querySelectorAll('.tab-content').forEach((tab) => {
+        tab.style.display = tab.id === 'voices-tab' ? 'block' : 'none';
+    });
+
+    for (const theme of existingThemes) {
+        applyTheme(theme, false);
+        const gpuFg = parseRgba(getComputedStyle(sysGpuVal).color);
+        const gpuBg = effectiveBg(sysGpuVal);
+        const brandOutlineRaw = matchingOutlineColor(navBrand, '.navbar-brand:focus-visible');
+        const advOutlineRaw = matchingOutlineColor(advNav, '#advancedNavDropdown:focus-visible');
+        const row = {
+            gpuRatio: contrast(gpuFg, gpuBg),
+            gpuFg: getComputedStyle(sysGpuVal).color,
+            navBg: getComputedStyle(navBgEl).backgroundColor,
+            brandOutlineRaw,
+            advOutlineRaw,
+        };
+        if (theme === 'light') {
+            const btnCs = getComputedStyle(candBtn);
+            const hoverFg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-hover-color').trim());
+            const hoverBg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-hover-bg').trim());
+            const activeFg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-active-color').trim());
+            const activeBg = resolveColorOn(candBtn, btnCs.getPropertyValue('--bs-btn-active-bg').trim());
+            row.useCandRatio = contrast(parseRgba(btnCs.color), effectiveBg(candBtn));
+            row.useCandColor = btnCs.color;
+            row.useCandHoverBg = hoverBg;
+            row.useCandHoverRatio = contrast(parseRgba(hoverFg), parseRgba(hoverBg));
+            row.useCandActiveRatio = contrast(parseRgba(activeFg), parseRgba(activeBg));
+        }
+        if (theme === 'cyberpunk') {
+            row.seedRatio = contrast(parseRgba(getComputedStyle(seedSpan).color), effectiveBg(seedSpan));
+            row.seedColor = getComputedStyle(seedSpan).color;
+            row.seedBg = getComputedStyle(seedAlert).backgroundColor;
+            row.seedAlertColor = getComputedStyle(seedAlert).color;
+            row.expectedTextPrimary = resolveVar('--text-primary');
+            row.seedAlertRatio = contrast(parseRgba(row.seedAlertColor), effectiveBg(seedAlert));
+        }
+        if (['night', 'super-night', 'cyberpunk', 'leek'].includes(theme)) {
+            const hoverDecl = matchingHoverDecl(reportItem);
+            const hoverColor = resolveColorOn(reportItem, hoverDecl.colorRaw) || getComputedStyle(reportItem).color;
+            const hoverBg = resolveColorOn(reportItem, hoverDecl.bgRaw);
+            const hoverBgRgba = parseRgba(hoverBg);
+            const effectiveHoverBg = hoverBgRgba
+                ? composite(hoverBgRgba, effectiveBg(reportItem.parentElement))
+                : effectiveBg(reportItem);
+            row.reportHoverColorRaw = hoverDecl.colorRaw;
+            row.reportHoverBgRaw = hoverDecl.bgRaw;
+            row.reportHoverColor = hoverColor;
+            row.reportHoverBg = hoverBg;
+            row.reportHoverRatio = contrast(
+                composite(parseRgba(hoverColor), effectiveHoverBg),
+                effectiveHoverBg
+            );
+            row.reportMutedHoverRatio = contrast(
+                composite(parseRgba(getComputedStyle(reportMuted).color), effectiveHoverBg),
+                effectiveHoverBg
+            );
+        }
+        out.contrast3521[theme] = row;
+    }
+
+    // #3521 PC-98 guard: navbar status-pill danger override must not leak onto PC-98 themes
+    // (tested both on #sys-gpu-val inside .status-cluster and on a standalone .navbar .status-pill).
+    out.pc98Gpu = {};
+    const unscopedPill = document.createElement('span');
+    unscopedPill.className = 'status-pill';
+    unscopedPill.innerHTML = '<span class="text-danger">Probe</span>';
+    navBgEl.appendChild(unscopedPill);
+    const unscopedDanger = unscopedPill.querySelector('.text-danger');
+    for (const theme of ['pc98', 'pc98-dark']) {
+        applyTheme(theme, false);
+        const gpuFg = getComputedStyle(sysGpuVal).color;
+        out.pc98Gpu[theme] = {
+            gpuFg,
+            unscopedFg: getComputedStyle(unscopedDanger).color,
+            expectedDanger: resolveVar('--danger'),
+            gpuRatio: contrast(parseRgba(gpuFg), effectiveBg(sysGpuVal)),
+        };
+    }
+    unscopedPill.remove();
+
+    // #3524: PC-98 Light voices header controls use standard face and accent ink.
+    applyTheme('pc98', false);
+    out.voices3524.pc98 = ['voices-expand-sections', 'voices-collapse-sections', 'voices-open-casting'].map((id) => {
+        const el = document.getElementById(id);
+        const cs = getComputedStyle(el);
+        return { id, bg: cs.backgroundColor, color: cs.color };
+    });
+    out.voices3524.pc98Face = resolveVar('--pc98-face');
+    out.voices3524.pc98Accent = resolveVar('--accent-strong');
+
+    const pre = document.createElement('pre');
+    pre.id = 'ui-themes-results';
+    pre.textContent = JSON.stringify(out);
+    document.body.appendChild(pre);
+})();
+"""
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    with tempfile.TemporaryDirectory(prefix="aa2-ui-themes-") as directory:
+        fixture = Path(directory) / "fixture.html"
+        fixture.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [
+                find_browser(),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-background-networking",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--user-data-dir=" + str(Path(directory) / "profile"),
+                "--window-size=1280,900",
+                "--virtual-time-budget=3000",
+                "--dump-dom",
+                fixture.as_uri(),
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45,
+        )
+    if result.returncode:
+        raise RuntimeError(f"Browser failed ({result.returncode}): {result.stderr[-2000:]}")
+    match = re.search(r'<pre id="ui-themes-results">(.*?)</pre>', result.stdout, re.S)
+    if not match:
+        raise RuntimeError(f"Theme probe did not finish: {result.stderr[-2000:]}")
+    return json.loads(html.unescape(match.group(1)))
+
+
+def _load_390_checkbox_fixture():
+    source = (STATIC / "index.html").read_text(encoding="utf-8")
+    source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
+    source = _inline_stylesheets(source)
+    source = source.replace("/static/", STATIC.as_uri() + "/")
+    core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
+    theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
+    if not theme_list:
+        raise RuntimeError("Could not extract THEMES from app-core.js")
+    i18n = (STATIC / "js/app-i18n.js").read_text(encoding="utf-8")
+    theme_js = theme_list.group(0) + "\n" + "\n".join(
+        extract_function(core, name)
+        for name in ("applyTheme", "getThemeLabel", "renderThemeControl")
+    )
+    probe = r"""
+(() => {
+    document.querySelectorAll('.tab-content').forEach((tab) => {
+        tab.style.display = tab.id === 'voices-tab' ? 'block' : 'none';
+    });
+    const wrap = document.getElementById('voices-keep-wrap');
+    wrap.style.display = '';
+    const cast = document.getElementById('voices-keep-cast');
+    cast.textContent = 'Narrator, Mira, Oren, Captain Vane';
+    const box = document.getElementById('voices-keep-in-library');
+    const out = { width: window.innerWidth, themes: {} };
+    for (const theme of THEMES) {
+        applyTheme(theme.key, false);
+        const cs = getComputedStyle(box);
+        const rect = box.getBoundingClientRect();
+        out.themes[theme.key] = {
+            w: rect.width,
+            h: rect.height,
+            flexShrink: cs.flexShrink,
+        };
+    }
+    const resultDoc = window.parent.document;
+    const pre = resultDoc.createElement('pre');
+    pre.id = 'checkbox-390-results';
+    pre.textContent = JSON.stringify(out);
+    resultDoc.body.appendChild(pre);
+})();
+"""
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    # Wrap in a 390 px srcdoc iframe so Chromium does not clamp the viewport wider on Windows.
+    wrapper = (
+        '<html><body style="margin:0"><iframe style="border:0;width:390px;height:844px" '
+        + 'srcdoc="' + html.escape(source, quote=True) + '"></iframe></body></html>'
+    )
+    with tempfile.TemporaryDirectory(prefix="aa2-ui-chk390-") as directory:
+        fixture = Path(directory) / "fixture.html"
+        fixture.write_text(wrapper, encoding="utf-8")
+        result = subprocess.run(
+            [
+                find_browser(),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-background-networking",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--user-data-dir=" + str(Path(directory) / "profile"),
+                "--window-size=1400,900",
+                "--virtual-time-budget=3000",
+                "--dump-dom",
+                fixture.as_uri(),
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45,
+        )
+    if result.returncode:
+        raise RuntimeError(f"Browser failed ({result.returncode}): {result.stderr[-2000:]}")
+    match = re.search(r'<pre id="checkbox-390-results">(.*?)</pre>', result.stdout, re.S)
+    if not match:
+        raise RuntimeError(f"Checkbox probe did not finish: {result.stderr[-2000:]}")
+    return json.loads(html.unescape(match.group(1)))
+
+
+class UiThemesContrastTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = _load_rendered_fixture()
+        cls.chk390 = _load_390_checkbox_fixture()
+
+    def test_leek_switch_updates_closed_details_llm_fields_immediately(self):
+        """#3522: switching from leek to every theme paints target tokens on all 5 LLM fields."""
+        for target, row in self.data["switch3522"].items():
+            expected = row["expected"]
+            for field_id, got in row["fields"].items():
+                with self.subTest(target=target, field=field_id, phase="closed"):
+                    self.assertEqual(expected, got)
+            for field_id, got in row["afterOpen"].items():
+                with self.subTest(target=target, field=field_id, phase="after-open"):
+                    self.assertEqual(expected, got)
+
+    def test_editor_speaker_select_fits_medium_names_at_1280px(self):
+        """#3523: speaker select column fits Captain Vane and UNKNOWN without overflow."""
+        for theme, row in self.data["layout3523"].items():
+            with self.subTest(theme=theme):
+                self.assertEqual(0, row["docOverflow"])
+                for sel in row["sels"]:
+                    self.assertGreaterEqual(
+                        sel["availW"],
+                        sel["textW"],
+                        f"{theme} truncated {sel['name']}: avail={sel['availW']:.1f} < text={sel['textW']:.1f}",
+                    )
+
+    def test_voices_keep_in_library_stays_square_at_390px(self):
+        """#3523: #voices-keep-in-library keeps flex-shrink: 0 and square dimensions at 390 px."""
+        self.assertEqual(390, self.chk390["width"])
+        for theme, row in self.chk390["themes"].items():
+            with self.subTest(theme=theme):
+                self.assertEqual("0", row["flexShrink"])
+                self.assertAlmostEqual(row["w"], row["h"], places=1)
+                self.assertGreaterEqual(row["w"], 14.0)
+
+    def test_wcag_contrast_fixes_across_existing_themes(self):
+        """#3521: navbar status, outline rings, report hover, Use candidate, and seed_apply pass."""
+        for theme, row in self.data["contrast3521"].items():
+            with self.subTest(theme=theme, surface="sys-gpu-val"):
+                self.assertGreaterEqual(row["gpuRatio"], 4.5, f"{theme}: {row['gpuRatio']:.2f} ({row['gpuFg']})")
+            with self.subTest(theme=theme, surface="navbar-brand-focus"):
+                self.assertEqual("rgb(255, 255, 255)", row["brandOutlineRaw"])
+        for theme, row in self.data["pc98Gpu"].items():
+            with self.subTest(theme=theme, surface="sys-gpu-val-pc98"):
+                self.assertEqual(row["expectedDanger"], row["gpuFg"])
+                self.assertEqual(row["expectedDanger"], row["unscopedFg"])
+                self.assertGreaterEqual(row["gpuRatio"], 4.5, f"{theme}: {row['gpuRatio']:.2f} ({row['gpuFg']})")
+        self.assertEqual("rgb(255, 255, 255)", self.data["contrast3521"]["night"]["advOutlineRaw"])
+        light_row = self.data["contrast3521"]["light"]
+        self.assertGreaterEqual(light_row["useCandRatio"], 4.5)
+        self.assertGreaterEqual(light_row["useCandHoverRatio"], 4.5, light_row["useCandHoverBg"])
+        self.assertGreaterEqual(light_row["useCandActiveRatio"], 4.5)
+        cyber_row = self.data["contrast3521"]["cyberpunk"]
+        self.assertGreaterEqual(cyber_row["seedRatio"], 4.5)
+        self.assertEqual(cyber_row["expectedTextPrimary"], cyber_row["seedAlertColor"])
+        self.assertGreaterEqual(cyber_row["seedAlertRatio"], 4.5)
+        for theme in ("night", "super-night", "cyberpunk", "leek"):
+            hover_row = self.data["contrast3521"][theme]
+            with self.subTest(theme=theme, surface="report-list-item-hover"):
+                self.assertTrue(hover_row["reportHoverBgRaw"], f"{theme}: no hover background rule matched")
+                self.assertGreaterEqual(hover_row["reportHoverRatio"], 4.5, f"{theme}: {hover_row}")
+                self.assertGreaterEqual(hover_row["reportMutedHoverRatio"], 4.5, f"{theme}: {hover_row}")
+
+    def test_pc98_light_voices_header_uses_standard_face(self):
+        """#3524: PC-98 Light #voices-tab header buttons match --pc98-face / --accent-strong."""
+        row = self.data["voices3524"]
+        for btn in row["pc98"]:
+            with self.subTest(id=btn["id"]):
+                self.assertEqual(row["pc98Face"], btn["bg"])
+                self.assertEqual(row["pc98Accent"], btn["color"])
+
+
+if __name__ == "__main__":
+    unittest.main()
