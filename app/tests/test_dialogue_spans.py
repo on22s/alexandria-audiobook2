@@ -7725,7 +7725,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def test_round3_hf_mutation_survivor_guards(self):
         # Targeted tests killing survivors on the remaining precision-first code:
-        # _is_corroborated_reply_role explicit 'a <role>' and 'an <role>' forms.
+        # 1. _is_corroborated_reply_role explicit 'a <role>' and 'an <role>' forms.
         for tail, names in (("answered a sailor.", ("A SAILOR",)),
                             ("replied an officer.", ("AN OFFICER",))):
             with self.subTest(role_art=tail):
@@ -7735,6 +7735,35 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 after, _ = apply_source_narration(
                     mark_entries(rows, src, "paired_quotes", speaker_names=names))
                 self.assertEqual("NARRATOR", after[1]["speaker"])
+
+        # 2. L2353 / L2315: corroborated bare name and role on the reply end.
+        for tail, names in (("Noor said.", ("Noor",)),
+                            ("answered the deckhand.", ("THE DECKHAND",))):
+            with self.subTest(reply_end_corrob=tail):
+                src = f'{self._REPLY_LEAD} they asked.\n\n"West Pier!" {tail}'
+                rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
+                        ("The “padlock", "they asked.", "West Pier!", tail)]
+                after_no, _ = apply_source_narration(
+                    mark_entries(rows, src, "paired_quotes"))
+                self.assertEqual("MIKA", after_no[1]["speaker"])
+                after_yes, _ = apply_source_narration(
+                    mark_entries(rows, src, "paired_quotes", speaker_names=names))
+                self.assertEqual("NARRATOR", after_yes[1]["speaker"])
+
+        # 3. L2345: single-paragraph quote with stray curly mark (no paragraph reopen)
+        # must not split via _is_mixed_reprise_close.
+        single_para_src = '"The “padlock" she said.\n\n"Steady!" she said.'
+        self.assertEqual(['The “padlock" she said.\n\n"Steady!'], _spoken_texts(single_para_src))
+
+        # 4. L3593 / L3595 / L3599: printed speaker label on a non-first line
+        # (and with guillemets) must still advance past the label prefix (#3384 i2).
+        for prefix in ('Intro.\n\nIVO: "A pebble."\n\n', 'Intro.\n\nIVO: «A pebble.»\n\n'):
+            with self.subTest(label_prefix=prefix):
+                src = prefix + '「I can help.\n\nWe can wait.\n\nYou must stay.」'
+                rows = [dict(text=t, speaker="ELI", type="SPOKEN")
+                        for t in ("I can help.", "We can wait.", "You must stay.")]
+                after, _ = apply_source_narration(mark_entries(rows, src, "paired_quotes"))
+                self.assertEqual(["ELI", "ELI", "ELI"], [r["speaker"] for r in after])
 
     def test_round4_frozen_score3_f1_to_f4_controls(self):
         # Frozen score3 F1-F4 reproductions asserting origin/main's answer.
