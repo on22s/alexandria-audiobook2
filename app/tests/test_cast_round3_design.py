@@ -1,0 +1,940 @@
+"""Frozen design tests and mutant-killing regressions for cast-list round 3 (#3446, #3419, #3420)."""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cast_list
+from speaker_identity import get_speaker_identity_key as K
+from tests import test_incremental_cast as inc_fixtures
+from tests.test_incremental_cast import Client
+
+
+KAPPA_TEXT = "「行こう」と僕は言った。僕は笑った。「はい」と田中が言った。"
+
+FROZEN_ATTESTATION_CASES = [
+    (True, "THE DETECTIVE", '"Late," said the detective. The detective left.', "score2 N1 / main fixture"),
+    (True, "THE OLD MAN", "The road was empty. the old man said nothing. Then the old man laughed.", "LitBank shape"),
+    (True, "A GIRL", '"Wait!" cried a girl from the window.', "LitBank shape"),
+    (True, "MY FATHER", '"No," my father said.', "LitBank shape"),
+    (True, "A THIN.  ELDERLY GENTLEMAN", '"Sir," said a thin, elderly gentleman.', "LitBank label artifact"),
+    (True, "THE SALOON-KEEPER", '"Out," said the saloon-keeper.', "LitBank hyphen"),
+    (True, "MR WOODHOUSE", "Mr. Woodhouse sighed. Mr. Woodhouse spoke.", "honorific period"),
+    (True, "MRS BROWN", "Mrs. Brown spoke. Mrs. Brown left.", "honorific period"),
+    (True, "MRS. BROWN", "Mrs Brown spoke. Mrs Brown left.", "honorific period reverse"),
+    (True, "O'BRIEN", "O\u2019Brien nodded.", "curly apostrophe"),
+    (True, "JOSE", "José spoke. José laughed. José left.", "accent fold"),
+    (True, "JOSÉ", "Jose spoke. Jose laughed.", "accent fold reverse"),
+    (True, "JOSE LOPEZ", "José Lopez spoke.", "multi-word accent fold"),
+    (True, "BRI-CHAN", "Bri-chan waved. Bri-chan smiled.", "honorific suffix"),
+    (True, "I", "Then I said no, and I left.", "first-person alias"),
+    (True, "ALICE", "Alice spoke.", "one capitalised mention"),
+    (True, "僕", KAPPA_TEXT, "CJK 1-char with particle"),
+    (True, "田中", KAPPA_TEXT, "CJK 2-char with particle"),
+    (True, "タナカ", "「はい」とタナカが言った。", "katakana one occurrence"),
+    (True, "张三", "张三说：“好。”", "Chinese one occurrence"),
+    (True, "김 첨지", "김 첨지는 웃었다.", "Korean particle"),
+    (True, "紳士", "紳士は言った。", "Japanese kanji"),
+    (True, "АЛЕКСАНДРА", "Он видел Александру. Александра ушла.", "Russian inflection via Pass 2"),
+    (True, "NURSE", '"Hush," said Nurse, and Nurse smiled.', "address form mid-sentence capital"),
+    (False, "MRS. BROWNE", "Mrs. Brown spoke. Mrs. Brown left. Mrs. Brown sat.", "#3446 Test"),
+    (False, "MRS. BRADDLOCKS", "Mrs. Braddocks spoke to Henry Braddocks.", "#3446 / score1 H2"),
+    (False, "ANN", "Anne spoke. Anne left.", "near-miss prefix"),
+    (False, "JOHN", "Johnson spoke. Johnson left.", "near-miss prefix"),
+    (False, "OHN", "John spoke.", "near-miss suffix"),
+    (False, "BROWN", "Brownlow spoke.", "near-miss prefix"),
+    (False, "M. BROWN", "Mr. Brown spoke.", "near-miss honorific"),
+    (False, "DETECTIVE BROWN", "Mr. Brown spoke. The detective left.", "non-consecutive words"),
+    (False, "JOSÉ LOPEZ", "José Garcia spoke.", "different last names"),
+    (False, "AL", "Pasta al dente, said Bob.", "lowercase single word"),
+    (False, "HE", '"No," he said. He left.', "non-person word"),
+    (False, "MAIN", "They walked down the main road.", "lowercase single word"),
+    (False, "DANT", "Dantès spoke.", "accent fragment"),
+    (False, "MERC", "Mercédès spoke.", "accent fragment"),
+    (False, "HOWEVER", "However, it rained. However, he stayed.", "sentence-initial word"),
+    (False, "THE STRANGER", "The detective spoke.", "absent description"),
+    (False, "SPEAKERS", "Alice spoke. Bob spoke.", "absent category key"),
+    (False, "WOMEN", "The women laughed. The women left.", "lowercase-only single word"),
+    (False, "FAMILY", "Her family was poor.", "lowercase-only single word"),
+    (False, "その他", "「はい」と田中が言った。", "Japanese key absent"),
+    (False, "여학생", "여학생인 그녀는 웃었다. 여학생님이신 분.", "#3466 known Pass 2 gap"),
+]
+
+SYNTHETIC_TEXT = (
+    "Alice spoke. Bob spoke. Carol spoke. Henry spoke. "
+    "Mrs. Braddocks spoke. Dora spoke. Fred said hi. George said bye. "
+)
+
+
+def _rows_summary(rows):
+    return sorted((row["name"], tuple(row["aliases"])) for row in rows)
+
+
+class CastRound3AttestationTests(unittest.TestCase):
+    """Rule A: single cast-label attestation function."""
+
+    def test_frozen_attestation_table(self):
+        for expected, label, text, origin in FROZEN_ATTESTATION_CASES:
+            with self.subTest(label=label, origin=origin):
+                self.assertEqual(expected, cast_list.get_cast_label_attestation(label, text))
+
+    def test_quote_initial_single_word_capital_is_refused(self):
+        # Kills A6: a capital right after an opening quote mark must not attest a single word.
+        text = 'He paused. "Perhaps if we wait," he murmured. It was perhaps too late.'
+        self.assertFalse(cast_list.get_cast_label_attestation("PERHAPS", text))
+
+    def test_lowercase_only_single_word_is_refused_by_default(self):
+        # Open question default: single word written only in lowercase is refused.
+        self.assertFalse(cast_list.get_cast_label_attestation("NURSE", "The nurse waited. Then the nurse spoke."))
+        # Determiner form attests as a multi-word phrase.
+        self.assertTrue(cast_list.get_cast_label_attestation("THE NURSE", "The nurse waited."))
+
+    def test_single_word_mid_sentence_capital_clause_multi_letter_label_and_linebreak_n3(self):
+        # M1.1 + N3: exercise _is_single_word_attested_by_mid_sentence_capital with a multi-letter
+        # label (NURSE) that Pass 2 refuses because lowercase "nurse" also appears.
+        from pass_quality import NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict
+        # Lowercase occurrence before the mid-sentence capital (kills 225 start+2 and 226 break).
+        text_after_word = "The nurse came in. Later the nurse waited. Then said Nurse."
+        self.assertEqual(NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict("NURSE", text_after_word, 1))
+        self.assertTrue(cast_list.get_cast_label_attestation("NURSE", text_after_word))
+        # Capital after comma and after semicolon (kills S1 / 228 ',;' drop).
+        text_after_comma = "The nurse waited. Come here, Nurse."
+        self.assertEqual(NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict("NURSE", text_after_comma, 1))
+        self.assertTrue(cast_list.get_cast_label_attestation("NURSE", text_after_comma))
+        text_after_semi = "The nurse waited. Stay here; Nurse nodded."
+        self.assertEqual(NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict("NURSE", text_after_semi, 1))
+        self.assertTrue(cast_list.get_cast_label_attestation("NURSE", text_after_semi))
+        # N3: a capital directly after a line break (\n or \r\n) does not count.
+        self.assertFalse(cast_list.get_cast_label_attestation("NURSE", '"Hush," said\nNurse. Later the nurse left.'))
+        self.assertFalse(cast_list.get_cast_label_attestation("NURSE", '"Hush," said\r\nNurse. Later the nurse left.'))
+
+    def test_multi_word_label_whose_first_word_is_last_token_returns_false(self):
+        # M1.4: kills dropping pos + width <= len(tokens) at line 213.
+        self.assertFalse(cast_list.get_cast_label_attestation("THE STRANGER", '"Wait," said the'))
+
+    def test_prior_keys_exempt_established_labels_in_later_window(self):
+        # Kills A8: established labels stay exempt even when absent from the current window.
+        kept, dropped, refused = cast_list.get_cast_attested_in_source(
+            [{"name": "ALICE", "aliases": ["THE LADY"]}],
+            "Bob spoke alone.",
+            prior_keys={K("ALICE"), K("THE LADY")},
+        )
+        self.assertEqual([{"name": "ALICE", "aliases": ["THE LADY"]}], kept)
+        self.assertEqual([], dropped)
+        self.assertEqual([], refused)
+
+
+class CastRound3PromotionAndContestedTests(unittest.TestCase):
+    """Rules B and C: single-alias-only promotion and persistent contested aliases."""
+
+    def test_frozen_promotion_cases(self):
+        cases = [
+            ("braddocks_issue_shape",
+             [{"name": "MRS. BRADDLOCKS", "aliases": ["BRADDOCKS"]}, {"name": "BRADDOCKS", "aliases": ["HENRY"]}],
+             [("BRADDOCKS", ("HENRY",))]),
+            ("twins_group_two_members",
+             [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}],
+             []),
+            ("category_unattested_key",
+             [{"name": "SPEAKERS", "aliases": ["ALICE", "BOB"]}, {"name": "OTHERS", "aliases": ["CAROL"]}],
+             [("CAROL", ())]),
+            ("women_men",
+             [{"name": "WOMEN", "aliases": ["ALICE", "CAROL"]}, {"name": "MEN", "aliases": ["BOB", "HENRY"]}],
+             []),
+            ("single_alias_misspelt_name",
+             [{"name": "MRS. BRADDLOCKS", "aliases": ["MRS. BRADDOCKS"]}],
+             [("MRS. BRADDOCKS", ())]),
+            ("promotion_followed_by_more_rows",
+             [{"name": "MRS. BRADDLOCKS", "aliases": ["MRS. BRADDOCKS"]}, {"name": "ALICE", "aliases": []}],
+             [("ALICE", ()), ("MRS. BRADDOCKS", ())]),
+            ("twins_one_member_in_text",
+             [{"name": "THE TWINS", "aliases": ["FRED", "ZED"]}],
+             [("FRED", ())]),
+            ("single_alias_is_other_rows_alias_later",
+             [{"name": "MRS. BRADDLOCKS", "aliases": ["HENRY"]}, {"name": "BOB", "aliases": ["HENRY"]}],
+             [("BOB", ("HENRY",))]),
+            ("single_alias_is_other_rows_alias_earlier",
+             [{"name": "BOB", "aliases": ["HENRY"]}, {"name": "MRS. BRADDLOCKS", "aliases": ["HENRY"]}],
+             [("BOB", ("HENRY",))]),
+            ("promote_collides_existing",
+             [{"name": "ALICIA", "aliases": ["BOB"]}, {"name": "BOB", "aliases": []}],
+             [("BOB", ())]),
+            ("attested_rows_kept",
+             [{"name": "ALICE", "aliases": []}, {"name": "HENRY", "aliases": ["MRS. BRADDOCKS"]}],
+             [("ALICE", ()), ("HENRY", ("MRS. BRADDOCKS",))]),
+        ]
+        for tag, cast, want in cases:
+            with self.subTest(tag=tag):
+                kept, _, _ = cast_list.get_cast_attested_in_source(cast, SYNTHETIC_TEXT)
+                self.assertEqual(sorted(want), _rows_summary(kept))
+
+    def test_refused_row_aliases_are_recorded_as_dropped(self):
+        # Kills B5: dropped aliases of a refused row are recorded.
+        kept, dropped, refused = cast_list.get_cast_attested_in_source(
+            [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}], SYNTHETIC_TEXT)
+        self.assertEqual([], kept)
+        self.assertEqual([("THE TWINS", "not attested in source text")], refused)
+        self.assertEqual(
+            [("FRED", "THE TWINS", "its character's name is not attested"),
+             ("GEORGE", "THE TWINS", "its character's name is not attested")],
+            dropped)
+
+    def test_prior_window_or_contested_alias_is_never_promoted(self):
+        # Kills B4: neither prior_keys nor contested keys may be promoted.
+        text = "Ally waved. Ally ran."
+        kept_prior, _, _ = cast_list.get_cast_attested_in_source(
+            [{"name": "ROBERTA", "aliases": ["ALLY"]}], text, prior_keys={K("ALICE"), K("ALLY")})
+        self.assertEqual([], kept_prior)
+        kept_contested, dropped_contested, _ = cast_list.get_cast_attested_in_source(
+            [{"name": "ROBERTA", "aliases": ["ALLY"]}], text, contested={K("ALLY")})
+        self.assertEqual([], kept_contested)
+        self.assertEqual([("ALLY", "ROBERTA", "its character's name is not attested")], dropped_contested)
+
+    def test_self_alias_does_not_stop_row(self):
+        # Kills R20: a self-alias is skipped rather than stopping the rest of the row's aliases.
+        kept, dropped, refused = cast_list.get_cast_attested_in_source(
+            [{"name": "ALICE", "aliases": ["ALICE", "DORA"]}], SYNTHETIC_TEXT)
+        self.assertEqual([{"name": "ALICE", "aliases": ["DORA"]}], kept)
+        self.assertEqual([], dropped)
+        self.assertEqual([], refused)
+
+    def test_contested_aliases_persist_across_windows_without_mutating_input(self):
+        # Kills C1, C2, C3, C4: P_regrant across 4 windows, immutability, own-row allowed, same-owner repeat.
+        cast = []
+        contested = set()
+        log = []
+        for win in ([{"name": "ALICE", "aliases": ["ALLY"]}],
+                    [{"name": "BOB", "aliases": ["ALLY"]}],
+                    [{"name": "BOB", "aliases": ["ALLY"]}],
+                    [{"name": "ALICE", "aliases": ["ALLY"]}]):
+            snapshot = set(contested)
+            cast, dropped, next_contested = cast_list.merge_cast_window(cast, win, contested)
+            self.assertEqual(snapshot, contested)  # C4: input never mutated
+            contested = set(next_contested)
+            log.append((_rows_summary(cast), sorted({(a, w) for a, _, w in dropped})))
+        self.assertEqual([("ALICE", ()), ("BOB", ())], log[1][0])
+        self.assertEqual([("ALICE", ()), ("BOB", ())], log[2][0])
+        self.assertEqual([("ALLY", "contested in an earlier window")], log[2][1])
+        self.assertEqual([("ALICE", ()), ("BOB", ())], log[3][0])
+        self.assertEqual([("ALLY", "contested in an earlier window")], log[3][1])
+        self.assertEqual([K("ALLY")], sorted(contested))
+        # C3: contested label may be listed as its own character row.
+        cast_own, _, _ = cast_list.merge_cast_window(cast, [{"name": "ALLY", "aliases": []}], contested)
+        self.assertEqual([("ALICE", ()), ("ALLY", ()), ("BOB", ())], _rows_summary(cast_own))
+        # Same-window contested is dropped from both and carried.
+        c_same, _, k_same = cast_list.merge_cast_window(
+            [], [{"name": "ALICE", "aliases": ["ALLY"]}, {"name": "BOB", "aliases": ["ALLY"]}])
+        self.assertEqual([("ALICE", ()), ("BOB", ())], _rows_summary(c_same))
+        self.assertEqual([K("ALLY")], sorted(k_same))
+        # C2: same-owner repeat is not a contest.
+        c_rep, d_rep, k_rep = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["ALLY"]}], [{"name": "ALICE", "aliases": ["ALLY", "AL"]}])
+        self.assertEqual([("ALICE", ("ALLY", "AL"))], _rows_summary(c_rep))
+        self.assertEqual([], d_rep)
+        self.assertEqual([], sorted(k_rep))
+
+    def test_contested_alias_does_not_strip_other_aliases_of_either_claimant(self):
+        # Kills R17 and R18.
+        prev = [{"name": "ALICE", "aliases": ["ALLY", "THE PILOT"]}]
+        contrib = [{"name": "BOB", "aliases": ["ALLY", "THE COOK"]}]
+        merged, dropped, contested = cast_list.merge_cast_window(prev, contrib)
+        self.assertEqual([("ALICE", ("THE PILOT",)), ("BOB", ("THE COOK",))], _rows_summary(merged))
+        self.assertEqual([K("ALLY")], sorted(contested))
+        self.assertEqual(
+            [("ALLY", "ALICE", "more than one character claims it"),
+             ("ALLY", "BOB", "more than one character claims it")],
+            dropped)
+
+    def test_merge_cast_window_continue_branches_keep_later_aliases_and_claims(self):
+        # M1.5: kills continue->break at claimant counting (673) and canonical-name collision (704).
+        # 1. Self-alias before a contested alias must still count the contested alias for BOB.
+        merged1, dropped1, contested1 = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["ALLY"]}],
+            [{"name": "BOB", "aliases": ["BOB", "ALLY"]}],
+        )
+        self.assertEqual([("ALICE", ()), ("BOB", ())], _rows_summary(merged1))
+        self.assertEqual([K("ALLY")], sorted(contested1))
+        self.assertEqual(2, len(dropped1))
+        # 2. Another character's canonical name as an alias must not drop later valid aliases on BOB.
+        merged2, dropped2, contested2 = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": []}],
+            [{"name": "BOB", "aliases": ["ALICE", "THE COOK"]}],
+        )
+        self.assertEqual([("ALICE", ()), ("BOB", ("THE COOK",))], _rows_summary(merged2))
+        self.assertEqual([("ALICE", "BOB", "it is another character's name")], dropped2)
+        self.assertEqual(frozenset(), contested2)
+
+    def test_three_window_contested_alias_end_to_end_incremental_and_provenance(self):
+        # Real loop test: request_incremental_cast + main() provenance across 4 windows.
+        text = "Alice and Ally.\n\nBob and Ally.\n\nBob and Ally.\n\nAlice and Ally.\n\n"
+        replies = [
+            [{"name": "ALICE", "aliases": ["ALLY"]}],
+            [{"name": "BOB", "aliases": ["ALLY"]}],
+            [{"name": "BOB", "aliases": ["ALLY"]}],
+            [{"name": "ALICE", "aliases": ["ALLY"]}],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(text, encoding="utf-8")
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client(replies), "--incremental", "--source-chars", "18")
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}], saved["cast"])
+            self.assertEqual([{"key": K("ALLY"), "label": "ALLY"}], saved["provenance"]["contested_aliases"])
+            reasons = [(row["alias"], row["name"], row["reason"]) for row in saved["provenance"]["dropped_aliases"]]
+            self.assertIn(("ALLY", "BOB", "contested in an earlier window"), reasons)
+            self.assertIn(("ALLY", "ALICE", "contested in an earlier window"), reasons)
+
+    def test_incremental_passes_prior_keys_to_attestation(self):
+        # Kills R9: an established alias/name absent from window 2 stays attested via prior_keys.
+        text = "Alice, The Pilot.\n\nBob spoke.\n\n"
+        replies = [
+            [{"name": "ALICE", "aliases": ["THE PILOT"]}],
+            [{"name": "ALICE", "aliases": ["THE PILOT"]}, {"name": "BOB", "aliases": []}],
+        ]
+        reports = []
+        cast, _, dropped = cast_list.request_incremental_cast(
+            Client(replies), "fixture", text, 20, 8000, report=reports.append)
+        self.assertEqual([{"name": "ALICE", "aliases": ["THE PILOT"]}, {"name": "BOB", "aliases": []}], cast)
+        self.assertEqual([], dropped)
+        # Kills line 808 not-insertion: no refusal message when zero names are refused.
+        self.assertFalse(any("refused" in line for line in reports))
+
+    def test_incremental_loop_passes_contested_reports_refusals_and_filters_provenance(self):
+        # M1.6: kills S8 (contested passed to attestation), S11 (provenance takes only contest reasons),
+        # and line 808 (incremental refused-name report).
+        text = "Alice and Bob met Ally.\n\nNarrator and Alice watched Ally.\n\n"
+        replies = [
+            [{"name": "ALICE", "aliases": ["ALLY"]}, {"name": "BOB", "aliases": ["ALLY"]}],
+            [{"name": "BOB", "aliases": ["NARRATOR", "ALICE"]}, {"name": "ROBERTA", "aliases": ["ALLY"]}],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(text, encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client(replies), "--incremental", "--source-chars", "36", output=stdout)
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding="utf-8"))
+            # S8: ROBERTA[ALLY] must NOT promote contested ALLY into a cast row.
+            self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}], saved["cast"])
+            # S11: provenance contested_aliases must contain ONLY contested ALLY, not NARRATOR or ALICE.
+            self.assertEqual([{"key": K("ALLY"), "label": "ALLY"}], saved["provenance"]["contested_aliases"])
+            # Line 808: incremental report announces refused unattested name count without leaking ROBERTA.
+            printed = stdout.getvalue()
+            self.assertIn("Cast window 2/2: refused 1 unattested cast name(s).", printed)
+            self.assertNotIn("ROBERTA", printed)
+
+
+class CastRound3ReplyShapeTests(unittest.TestCase):
+    """Rule D: mapping reply accepted only when every key is attested in the window."""
+
+    def test_frozen_mapping_shape_table_through_request_cast_list(self):
+        good_fallback = [{"name": "ALICE", "aliases": []}]
+        refuse_cases = [
+            ("speakers_others", {"SPEAKERS": ["ALICE", "BOB"], "OTHERS": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("main_minor", {"MAIN": ["ALICE", "BOB"], "MINOR": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("family_servants", {"FAMILY": ["ALICE", "BOB"], "SERVANTS": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("women_men", {"WOMEN": ["ALICE", "CAROL"], "MEN": ["BOB", "HENRY"]}, SYNTHETIC_TEXT),
+            ("women_men_lowercase_in_text", {"WOMEN": ["ALICE"], "MEN": ["BOB"]},
+             SYNTHETIC_TEXT + "The women laughed. The men left. Men are men."),
+            ("spanish", {"PERSONAJES": ["ALICE", "BOB"], "OTROS": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("camelcase", {"MainCharacters": ["ALICE", "BOB"], "MinorCharacters": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("japanese_keys_in_english", {"登場人物": ["ALICE", "BOB"], "その他": ["CAROL"]}, SYNTHETIC_TEXT),
+            ("one_real_one_category", {"ALICE": ["ALLY"], "OTHERS": ["BOB"]}, SYNTHETIC_TEXT),
+        ]
+        for tag, reply, text in refuse_cases:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                client = Client([(json.dumps(reply, ensure_ascii=False), "stop"), good_fallback])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
+                self.assertEqual(good_fallback, cast)
+                self.assertEqual(2, attempts)
+                retry_prompt = client.requests[1]["messages"][0]["content"]
+                self.assertIn("ambiguous cast wrapper", retry_prompt)
+                # Kills D3: retry prompt must never echo mapping key text.
+                for key in reply:
+                    if key not in text:
+                        self.assertNotIn(key, retry_prompt)
+
+        accept_cases = [
+            ("real_names", {"ALICE": ["THE LADY"], "BOB": []}, SYNTHETIC_TEXT,
+             [{"name": "ALICE", "aliases": ["THE LADY"]}, {"name": "BOB", "aliases": []}]),
+            ("description_key_in_text", {"THE DETECTIVE": ["INSPECTOR"], "ALICE": []},
+             SYNTHETIC_TEXT + '"Late," said the detective.',
+             [{"name": "THE DETECTIVE", "aliases": ["INSPECTOR"]}, {"name": "ALICE", "aliases": []}]),
+            # Known gap pinned by test: uncased Japanese category keys present in Japanese text attest.
+            ("japanese_keys_in_japanese_text_KNOWN_GAP",
+             {"登場人物": ["田中"], "その他": ["僕"]},
+             "その他の人々。「はい」と田中が言った。登場人物は少ない。",
+             [{"name": "登場人物", "aliases": ["田中"]}, {"name": "その他", "aliases": ["僕"]}]),
+        ]
+        for tag, reply, text, expected in accept_cases:
+            with self.subTest(tag=tag):
+                client = Client([(json.dumps(reply, ensure_ascii=False), "stop")])
+                cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
+                self.assertEqual(expected, cast)
+                self.assertEqual(1, attempts)
+
+    def test_single_key_wrappers_still_unwrap_and_invalid_objects_raise_value_error(self):
+        # Kills D4, R23, Cosmic Ray 113.
+        for wrapper_key in ("speakers", "characters"):
+            with self.subTest(wrapper_key=wrapper_key):
+                raw = json.dumps({wrapper_key: [{"name": "ALICE", "aliases": []}]})
+                self.assertEqual([{"name": "ALICE", "aliases": []}], cast_list.parse_cast_list(raw))
+        with self.assertRaises(ValueError):
+            cast_list.parse_cast_list('{"a": "b"}')
+        with self.assertRaisesRegex(ValueError, "ambiguous cast wrapper"):
+            cast_list.parse_cast_list('{"ALICE": ["A"], "alice": ["B"]}')
+
+    def test_second_fenced_block_is_refused(self):
+        # Kills R14.
+        with self.assertRaises(ValueError):
+            cast_list.parse_cast_list('```json\n[{"name": "ALICE"}]\n```\n```json\n[{"name": "BOB"}]\n```')
+
+    def test_refused_names_and_unattested_row_aliases_never_print_to_stdout(self):
+        # Kills R6, R19, Cosmic Ray 740 and 1024.
+        source_text = "Alice spoke. Bob spoke. Fred said hi. George said bye."
+        reply = [
+            {"name": "ALICE", "aliases": ["GHOST"]},
+            {"name": "SECRET-PAIR", "aliases": ["FRED", "GEORGE"]},
+            {"name": "SECRET-SOLO", "aliases": []},
+        ]
+        for mode in ("--no-incremental", "--incremental"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                log_path = Path(directory) / "responses.log"
+                source.write_text(source_text, encoding="utf-8")
+                stdout = io.StringIO()
+                with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([reply]), mode, output=stdout)
+                self.assertEqual(0, code)
+                printed = stdout.getvalue()
+                self.assertNotIn("SECRET-PAIR", printed)
+                self.assertNotIn("SECRET-SOLO", printed)
+                self.assertNotIn("GHOST", printed)
+                self.assertNotIn("FRED", printed)
+                self.assertNotIn("GEORGE", printed)
+                self.assertIn("Refused 2 unattested cast name(s).", printed)
+                self.assertIn("Dropped 3 unattested cast alias(es).", printed)
+                logged = log_path.read_text(encoding="utf-8")
+                self.assertIn("unattested cast name", logged)
+                self.assertIn("SECRET-SOLO", logged)
+                self.assertIn("FRED (SECRET-PAIR)", logged)
+                self.assertIn("GHOST", logged)
+
+    def test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout(self):
+        # M1.2: kills lines 1106 and 1110 (row[1] in refused_name_set / name not in refused_name_set).
+        source_text = "Alice spoke. Alice smiled."
+        reply = [{"name": "ALICE", "aliases": []}, {"name": "MR. SMITH", "aliases": ["NARRATOR"]}]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(source_text, encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client([reply]), "--no-incremental", output=stdout)
+            self.assertEqual(0, code)
+            printed = stdout.getvalue()
+            self.assertNotIn("MR. SMITH", printed)
+            self.assertNotIn("NARRATOR", printed)
+            self.assertNotIn("Dropped alias", printed)
+            self.assertIn("Refused 1 unattested cast name(s).", printed)
+            self.assertIn("Dropped 1 unattested cast alias(es).", printed)
+        # Also verify a public dropped alias on a KEPT row is NOT miscounted as private (kills line 1145 True).
+        reply_mixed = [
+            {"name": "ALICE", "aliases": ["NARRATOR"]},
+            {"name": "MR. SMITH", "aliases": ["UNKNOWN"]},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(source_text, encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client([reply_mixed]), "--no-incremental", output=stdout)
+            self.assertEqual(0, code)
+            printed = stdout.getvalue()
+            self.assertNotIn("MR. SMITH", printed)
+            self.assertIn("Dropped alias NARRATOR from ALICE:", printed)
+            self.assertIn("Dropped 1 unattested cast alias(es).", printed)
+
+    def test_mapping_keys_are_checked_against_window_text_not_prompt(self):
+        # M1.6 (S7): PROMPT mentions "THE STRANGER" and "THE LANDLADY", which are absent from text.
+        text = "Alice spoke. Bob spoke."
+        bad_mapping = {"THE STRANGER": ["ALICE"], "THE LANDLADY": ["BOB"]}
+        good_fallback = [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}]
+        with tempfile.TemporaryDirectory() as directory:
+            client = Client([(json.dumps(bad_mapping), "stop"), good_fallback])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
+            self.assertEqual(good_fallback, cast)
+            self.assertEqual(2, attempts)
+
+    def test_mapping_key_check_accepts_names_established_in_earlier_windows(self):
+        # N2: in incremental mode, an established character key absent from window 2 is accepted.
+        text = "Alice spoke to Bob.\n\nCarol spoke. Bob waved.\n\n"
+        replies = [
+            [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}],
+            (json.dumps({"ALICE": [], "CAROL": []}), "stop"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(text, encoding="utf-8")
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client(replies), "--incremental", "--source-chars", "28")
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [("ALICE", ()), ("BOB", ()), ("CAROL", ())],
+                _rows_summary(saved["cast"]))
+            self.assertEqual(1, saved["provenance"]["windows"][1]["attempts"])
+
+    def test_refused_row_never_promotes_pronoun_or_protected_or_group_alias_in_either_mode(self):
+        # L1 + N-1 (O2): neither whole-book nor incremental mode may promote pronouns (modern English,
+        # archaic English, JA, ZH, DE, FR, ES) or protected/group labels.
+        cases = [
+            ("pronoun_i_from_name", '"Come," I said. Then I left the house.',
+             [{"name": "MR. SMITH", "aliases": ["I"]}]),
+            ("pronoun_i_from_the_narrator", '"Come," I said. Then I left the house.',
+             [{"name": "THE NARRATOR", "aliases": ["I"]}]),
+            ("pronoun_en_they_kills_o2", '"Wait," said They. Later, They left.',
+             [{"name": "JOHN DOE", "aliases": ["THEY"]}]),
+            ("pronoun_en_you_kills_line73", '"Wait," said You. Later, You left.',
+             [{"name": "JOHN DOE", "aliases": ["YOU"]}]),
+            ("pronoun_en_him_kills_p1", '"Wait," said Him. Later, Him left.',
+             [{"name": "JOHN DOE", "aliases": ["HIM"]}]),
+            ("pronoun_en_her_kills_line84", '"Wait," said Her. Later, Her left.',
+             [{"name": "JOHN DOE", "aliases": ["HER"]}]),
+            ("pronoun_en_my_kills_p2", '"Wait," said My. Later, My left.',
+             [{"name": "JOHN DOE", "aliases": ["MY"]}]),
+            ("pronoun_en_myself", '"Wait," said Myself. Later, Myself left.',
+             [{"name": "JOHN DOE", "aliases": ["MYSELF"]}]),
+            ("pronoun_en_mine", '"Here," said Mine. Later, Mine left, and Mine slept.',
+             [{"name": "JOHN DOE", "aliases": ["MINE"]}]),
+            ("pronoun_archaic_thou", '"Come," said Thou, and Thou didst go.',
+             [{"name": "JOHN DOE", "aliases": ["THOU"]}]),
+            ("pronoun_archaic_ye_kills_p4", '"Come," said Ye, and Ye didst go.',
+             [{"name": "JOHN DOE", "aliases": ["YE"]}]),
+            ("pronoun_ja_boku", "「行こう」と僕は言った。僕は帰った。",
+             [{"name": "田中", "aliases": ["僕"]}]),
+            ("pronoun_ja_watakushi", "「参りましょう」とわたくしは言った。わたくしは帰った。",
+             [{"name": "田中", "aliases": ["わたくし"]}]),
+            ("pronoun_zh_wo", "我说：“走吧。”我走了。王先生不在。",
+             [{"name": "李先生", "aliases": ["我"]}]),
+            ("pronoun_zh_zan", "咱说：“走吧。”咱走了。",
+             [{"name": "李先生", "aliases": ["咱"]}]),
+            ("pronoun_zh_trad_women_kills_p5", "我們說：「走吧。」我們走了。",
+             [{"name": "李先生", "aliases": ["我們"]}]),
+            ("pronoun_zh_trad_tamen_it", "它們說：「走吧。」它們走了。",
+             [{"name": "李先生", "aliases": ["它們"]}]),
+            ("pronoun_de_ich", "„Komm“, sagte Ich. Dann ging Ich nach Hause, und Ich schlief.",
+             [{"name": "DER ERZÄHLER", "aliases": ["ICH"]}]),
+            ("pronoun_de_sie_kills_p3", "„Komm“, sagte Sie. Dann ging Sie nach Hause, und Sie schlief.",
+             [{"name": "DER ERZÄHLER", "aliases": ["SIE"]}]),
+            ("pronoun_de_er", "„Komm“, sagte Er. Dann ging Er, und Er schlief.",
+             [{"name": "HERR X", "aliases": ["ER"]}]),
+            ("pronoun_fr_moi", "« Viens », dit Moi. Puis Moi partit, et Moi sourit.",
+             [{"name": "LE NARRATEUR", "aliases": ["MOI"]}]),
+            ("pronoun_fr_il", "« Allons », dit Il. Puis Il partit, et Il dormit.",
+             [{"name": "MONSIEUR X", "aliases": ["IL"]}]),
+            ("pronoun_es_yo", "«Ven», dijo Yo. Luego Yo salí, y Yo sonreí.",
+             [{"name": "EL NARRADOR", "aliases": ["YO"]}]),
+            ("pronoun_es_el", "«Vamos», dijo Él. Luego Él se fue, y Él durmió.",
+             [{"name": "DON PEDRO", "aliases": ["ÉL"]}]),
+            ("pronoun_es_ella", "«Vamos», dijo Ella. Luego Ella se fue, y Ella durmió.",
+             [{"name": "DOÑA ANA", "aliases": ["ELLA"]}]),
+            ("group_the_crowd", '"Hurrah!" shouted the crowd. The crowd cheered.',
+             [{"name": "JOHN DOE", "aliases": ["THE CROWD"]}]),
+            ("protected_narrator", "Then Narrator spoke. Then Narrator smiled.",
+             [{"name": "JOHN DOE", "aliases": ["NARRATOR"]}]),
+            ("protected_unknown", "Then Unknown spoke, and Unknown left.",
+             [{"name": "JOHN DOE", "aliases": ["UNKNOWN"]}]),
+        ]
+        for tag, source_text, reply in cases:
+            results = {}
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(tag=tag, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(source_text, encoding="utf-8")
+                    stdout = io.StringIO()
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(
+                            self, source, out, Client([reply]), mode, output=stdout)
+                    results[mode] = code
+                    self.assertEqual(1, code, f"{tag} ({mode}) must refuse instead of promoting")
+                    self.assertFalse(out.exists(), f"{tag} ({mode}) must not save a cast")
+            self.assertEqual(results["--no-incremental"], results["--incremental"])
+
+    def test_mapping_row_with_two_or_more_distinct_aliases_is_refused_in_both_modes(self):
+        # M-1: any mapping row with >=2 distinct aliases (after removing alias==key and identity-folding)
+        # is refused and retried in both whole-book and incremental modes, matching main's safety.
+        refuse_cases = [
+            ("english_the_family",
+             "The family sat down. Alice spoke to Bob. The servants left. Carol spoke to Dora.",
+             {"THE FAMILY": ["ALICE", "BOB"], "THE SERVANTS": ["CAROL", "DORA"]}),
+            ("english_three_aliases",
+             "The whole old family sat down. Alice spoke to Bob and Carol. The servants left. Dora smiled.",
+             {"THE WHOLE OLD FAMILY": ["ALICE", "BOB", "CAROL"], "THE SERVANTS": ["DORA"]}),
+            ("german_die_familie",
+             "Die Familie saß am Tisch. Alice sprach mit Bob. Die Diener gingen. Carol sprach mit Dora.",
+             {"DIE FAMILIE": ["ALICE", "BOB"], "DIE DIENER": ["CAROL", "DORA"]}),
+            ("single_word_servants_guards",
+             "Servants, Carol and Dora, came in. Then Guards, Tom and Jim, stood. Alice spoke.",
+             {"SERVANTS": ["CAROL", "DORA"], "GUARDS": ["TOM", "JIM"]}),
+            ("the_smiths_two_people",
+             "The Smiths arrived late. John Smith sat down. Mary Smith smiled. Carol waved.",
+             {"THE SMITHS": ["JOHN SMITH", "MARY SMITH"], "CAROL": []}),
+            ("proper_name_lizzy_eliza_retries_as_on_main",
+             "Elizabeth Bennet laughed. Lizzy, said Jane. Eliza, said Mr. Darcy. Fitzwilliam Darcy bowed.",
+             {"ELIZABETH BENNET": ["LIZZY", "ELIZA"], "MR. DARCY": ["FITZWILLIAM DARCY"]}),
+            ("jose_different_surnames_refused",
+             "Los hermanos comieron. José Garcia habló. José López rió. Carmen salió.",
+             {"LOS HERMANOS": ["JOSE GARCIA", "JOSÉ LÓPEZ"], "CARMEN": []}),
+        ]
+        for tag, text, bad_mapping in refuse_cases:
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(tag=tag, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    # Exhaust all 3 attempts with the multi-alias mapping -> refused (rc 1, no cast saved).
+                    replies = [(json.dumps(bad_mapping, ensure_ascii=False), "stop")] * 3
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(
+                            self, source, out, Client(replies), mode)
+                    self.assertEqual(1, code, f"{tag} ({mode}) must refuse 2+ distinct aliases")
+                    self.assertFalse(out.exists(), f"{tag} ({mode}) must not save merged cast")
+            # Also verify retry note carries no key text on request_cast_list.
+            with self.subTest(tag=tag, check="retry"), tempfile.TemporaryDirectory() as directory:
+                fallback = [{"name": "ALICE", "aliases": []}]
+                client = Client([(json.dumps(bad_mapping, ensure_ascii=False), "stop"), fallback])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
+                self.assertEqual(fallback, cast)
+                self.assertEqual(2, attempts)
+                retry_prompt = client.requests[1]["messages"][0]["content"]
+                self.assertIn("ambiguous cast wrapper", retry_prompt)
+                for key in bad_mapping:
+                    if key not in text:
+                        self.assertNotIn(key, retry_prompt)
+
+    def test_mapping_row_single_distinct_alias_after_folding_and_self_alias_stays_accepted(self):
+        # M-1 + N-1 (O8): JOSE/JOSÉ under one key folds to 1 distinct alias (owner rule), and an
+        # alias equal to the key is not counted as a distinct alias (kills O8 mutant).
+        spanish_text = "Los hermanos comieron. José habló. Jose rió. Carmen salió."
+        client_es = Client([(json.dumps({"LOS HERMANOS": ["JOSE", "JOSÉ"], "CARMEN": []},
+                                        ensure_ascii=False), "stop")])
+        cast_es, _, attempts_es = cast_list.request_cast_list(client_es, "fixture", spanish_text, 1000)
+        self.assertEqual(1, attempts_es)
+        self.assertEqual(
+            [{"name": "LOS HERMANOS", "aliases": ["JOSE", "JOSÉ"]}, {"name": "CARMEN", "aliases": []}],
+            cast_es)
+        # Kills O8: alias equal to the key (exact and accent-folded) does not count toward >=2.
+        self_alias_text = "Alice spoke to Bob. The lady smiled. José spoke to the pilot."
+        for reply in (
+            {"ALICE": ["ALICE", "THE LADY"], "BOB": []},
+            {"JOSE": ["JOSÉ", "THE PILOT"], "BOB": []},
+        ):
+            with self.subTest(reply=reply):
+                client_self = Client([(json.dumps(reply, ensure_ascii=False), "stop")])
+                cast_self, _, attempts_self = cast_list.request_cast_list(
+                    client_self, "fixture", self_alias_text, 1000)
+                self.assertEqual(1, attempts_self)
+                self.assertEqual(2, len(cast_self))
+
+    def test_incremental_mapping_group_key_gaining_second_alias_is_refused(self):
+        # M-1: in incremental mode, a key accepted in window 1 (with 1 alias or via list form)
+        # that gains a second distinct alias in window 2 is refused, matching whole-book mode.
+        w1 = "The family sat. Alice spoke. Carol waved. " * 4
+        w2 = "The family left. Alice and Bob argued. Carol sat. " * 4
+        full_text = f"{w1}\n\n{w2}"
+        window_chars = str(max(len(w1), len(w2)) + 2)
+        scenarios = [
+            ("map_1_alias_then_map_2_aliases",
+             (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+             (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")),
+            ("map_1_alias_then_map_new_2nd_alias_only",
+             (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+             (json.dumps({"THE FAMILY": ["BOB"], "CAROL": []}), "stop")),
+            ("list_0_aliases_then_map_2_aliases",
+             [{"name": "THE FAMILY", "aliases": []}, {"name": "CAROL", "aliases": []}],
+             (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")),
+        ]
+        for tag, w1_reply, w2_bad in scenarios:
+            with self.subTest(tag=tag, outcome="refused"), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
+                        "--incremental", "--source-chars", window_chars)
+                self.assertEqual(1, code, f"{tag} must refuse window 2 (rc 1)")
+                self.assertFalse(out.exists(), f"{tag} must not save merged cast to out")
+            with self.subTest(tag=tag, outcome="retried"), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([w1_reply, w2_bad, [{"name": "CAROL", "aliases": []}]]),
+                        "--incremental", "--source-chars", window_chars)
+                self.assertEqual(0, code)
+                saved = json.loads(out.read_text(encoding="utf-8"))
+                self.assertEqual(2, saved["provenance"]["windows"][1]["attempts"])
+                family_rows = [r for r in saved["cast"] if r["name"] == "THE FAMILY"]
+                self.assertEqual(1, len(family_rows))
+                self.assertNotIn("BOB", family_rows[0]["aliases"])
+        # Whole-book mode also refuses the same two-alias mapping.
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(full_text, encoding="utf-8")
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out,
+                    Client([(json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")] * 3),
+                    "--no-incremental")
+            self.assertEqual(1, code)
+            self.assertFalse(out.exists())
+
+    def test_extra_pronoun_keys_are_folded_and_disjoint_from_pass_quality(self):
+        # L-1b: every extra pronoun key is stored in folded form and overlaps none of pass_quality's pronoun sets.
+        import pass_quality
+        from speaker_identity import get_speaker_identity_key
+        extra = cast_list._PROMOTION_REFUSED_EXTRA_PRONOUN_KEYS
+        for key in extra:
+            self.assertEqual(get_speaker_identity_key(key), key, f"unfolded pronoun key: {key!r}")
+        for attr in ("_CONTINUATION_TAG_PRONOUNS", "_TAG_OBJECT_PRONOUNS", "_POSSESSIVE_PRONOUNS",
+                     "_PERSONAL_PRONOUNS", "_SUBJECT_PRONOUNS"):
+            pq_set = getattr(pass_quality, attr)
+            self.assertEqual(set(), set(extra) & set(pq_set), f"overlap with pass_quality.{attr}")
+
+    def test_mapping_near_duplicate_keys_count_aliases_per_person_in_both_modes(self):
+        # M-1b (row 5): near-duplicate mapping keys with one alias each share one identity key and must be refused.
+        text = "The family sat. Alice spoke. Bob laughed. Carol waved."
+        dup_cases = [
+            ("dupkey_punct", {"THE FAMILY": ["ALICE"], "THE FAMILY.": ["BOB"], "CAROL": []}),
+            ("dupkey_accent", {"THE FAMILY": ["ALICE"], "THE FAMÍLY": ["BOB"], "CAROL": []}),
+            ("dupkey_space", {"THE FAMILY": ["ALICE"], "THE  FAMILY": ["BOB"], "CAROL": []}),
+        ]
+        for tag, bad_mapping in dup_cases:
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(tag=tag, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    replies = [(json.dumps(bad_mapping, ensure_ascii=False), "stop")] * 3
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(
+                            self, source, out, Client(replies), mode)
+                    self.assertEqual(1, code, f"{tag} ({mode}) must refuse near-duplicate keys")
+                    self.assertFalse(out.exists())
+        # Same alias repeated across near-duplicate keys is still 1 distinct alias -> accepted.
+        same_alias_reply = {"THE FAMILY": ["ALICE"], "THE FAMILY.": ["ALICE"], "CAROL": []}
+        client = Client([(json.dumps(same_alias_reply, ensure_ascii=False), "stop")])
+        cast, _, attempts = cast_list.request_cast_list(client, "fixture", text, 1000)
+        self.assertEqual(1, attempts)
+        self.assertEqual(3, len(cast))
+
+    def test_mapping_prior_alias_as_key_and_in_reply_alias_chain_refused_in_both_modes(self):
+        # M-1b (rows 4, 4b, 4c): a mapping row keyed by a prior alias (list or mapping window 1) or an
+        # in-reply alias chain merges two people and must be refused in both modes; repeating the same alias stays ok.
+        w1 = "The family sat. Alice spoke. Carol waved. " * 4
+        w2 = "The family left. Alice and Bob argued. Carol sat. " * 4
+        full_text = f"{w1}\n\n{w2}"
+        window_chars = str(max(len(w1), len(w2)) + 2)
+        for tag, w1_reply in (
+            ("row4_list_w1_then_alias_key_w2",
+             [{"name": "THE FAMILY", "aliases": ["ALICE"]}, {"name": "CAROL", "aliases": []}]),
+            ("row4b_map_w1_then_alias_key_w2",
+             (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop")),
+        ):
+            w2_bad = (json.dumps({"ALICE": ["BOB"], "CAROL": []}), "stop")
+            with self.subTest(tag=tag, outcome="refused"), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
+                        "--incremental", "--source-chars", window_chars)
+                self.assertEqual(1, code, f"{tag} must refuse window 2 (rc 1)")
+                self.assertFalse(out.exists())
+            with self.subTest(tag=tag, outcome="retried"), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([w1_reply, w2_bad, [{"name": "CAROL", "aliases": []}]]),
+                        "--incremental", "--source-chars", window_chars)
+                self.assertEqual(0, code)
+                saved = json.loads(out.read_text(encoding="utf-8"))
+                self.assertEqual(2, saved["provenance"]["windows"][1]["attempts"])
+                family_rows = [r for r in saved["cast"] if r["name"] == "THE FAMILY"]
+                self.assertEqual([{"name": "THE FAMILY", "aliases": ["ALICE"]}], family_rows)
+        # Row 4c: whole-book mode also refuses the same chain in either key order.
+        for tag, chain in (
+            ("row4c_whole_forward", {"THE FAMILY": ["ALICE"], "ALICE": ["BOB"], "CAROL": []}),
+            ("row4c_whole_reverse", {"ALICE": ["BOB"], "THE FAMILY": ["ALICE"], "CAROL": []}),
+        ):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([(json.dumps(chain), "stop")] * 3), "--no-incremental")
+                self.assertEqual(1, code, f"{tag} must refuse alias chain")
+                self.assertFalse(out.exists())
+        # Row 6: repeating the same alias in window 2 stays accepted on attempt 1.
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(full_text, encoding="utf-8")
+            replies = [
+                (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+                (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+            ]
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(1, saved["provenance"]["windows"][1]["attempts"])
+
+    def test_mapping_incremental_edge_cases_and_q2_pinned(self):
+        # N-1b + Q2: pin later-window 1-alias acceptance, new key with alias in window 2, empty-key alias,
+        # prior alias sorting after row key, 3 combined aliases, repeated prior alias + new alias, and Q2.
+        w1 = "The family sat. Alice, Ally, Al and Zara spoke. Carol waved. " * 3
+        w2 = "The family left. Alice, Ally, Al, Bob, Robert and Dora talked. Carol sat. " * 3
+        full_text = f"{w1}\n\n{w2}"
+        window_chars = str(max(len(w1), len(w2)) + 2)
+        # 1. Later-window mapping row with one alias accepted (kills >=1 / True) + new key with alias (kills ()->None).
+        with self.subTest(case="later_window_one_alias_and_new_key"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(full_text, encoding="utf-8")
+            replies = [
+                [{"name": "ALICE", "aliases": []}, {"name": "CAROL", "aliases": []}],
+                (json.dumps({"ALICE": ["ALLY"], "BOB": ["ROBERT"], "CAROL": []}), "stop"),
+            ]
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
+            self.assertEqual(0, code)
+            saved = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(1, saved["provenance"]["windows"][1]["attempts"])
+            self.assertIn(("ALICE", ("ALLY",)), _rows_summary(saved["cast"]))
+            self.assertIn(("BOB", ("ROBERT",)), _rows_summary(saved["cast"]))
+        # 2. Alias with empty identity key ("—") does not count toward >=2 (kills dropping alias_key check).
+        with self.subTest(case="empty_identity_key_alias"):
+            client = Client([(json.dumps({"ALICE": ["—", "ALLY"], "CAROL": []}, ensure_ascii=False), "stop")])
+            cast, _, attempts = cast_list.request_cast_list(client, "fixture", w2, 1000)
+            self.assertEqual(1, attempts)
+            self.assertEqual(2, len(cast))
+        # 3. Prior alias sorting after row key ("zara" > "alice", kills < / <=), 3 combined aliases (kills == 2),
+        # and repeated prior alias + new alias (kills | -> ^).
+        for tag, w1_reply, w2_bad in (
+            ("prior_alias_sorts_after_key",
+             (json.dumps({"ALICE": ["ZARA"], "CAROL": []}), "stop"),
+             (json.dumps({"ALICE": ["BOB"], "CAROL": []}), "stop")),
+            ("three_combined_aliases",
+             (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+             (json.dumps({"THE FAMILY": ["BOB", "DORA"], "CAROL": []}), "stop")),
+            ("repeated_prior_alias_plus_new",
+             (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
+             (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")),
+            ("empty_alias_row_first_before_two_aliases",
+             [{"name": "CAROL", "aliases": []}],
+             (json.dumps({"CAROL": [], "THE FAMILY": ["ALICE", "BOB"]}), "stop")),
+            ("prior_key_starts_in_reply_alias_chain",
+             [{"name": "THE FAMILY", "aliases": []}, {"name": "CAROL", "aliases": []}],
+             (json.dumps({"THE FAMILY": ["ALICE"], "ALICE": ["BOB"], "CAROL": []}), "stop")),
+        ):
+            with self.subTest(case=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client([w1_reply, w2_bad, w2_bad, w2_bad]),
+                        "--incremental", "--source-chars", window_chars)
+                self.assertEqual(1, code, f"{tag} must refuse window 2")
+                self.assertFalse(out.exists())
+        # 4. Q2 pinned: {"ALICE": []} and self-alias {"ALICE": ["ALICE"]} accepted when ALICE already has 2 aliases
+        # from an earlier list reply (also kills dropping alias_key != name_key).
+        for q2_tag, w2_q2 in (
+            ("q2_empty_aliases_on_prior_two_alias_row", {"ALICE": [], "CAROL": []}),
+            ("q2_self_alias_only_on_prior_two_alias_row", {"ALICE": ["ALICE"], "CAROL": []}),
+        ):
+            with self.subTest(case=q2_tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(full_text, encoding="utf-8")
+                replies = [
+                    [{"name": "ALICE", "aliases": ["ALLY", "AL"]}, {"name": "CAROL", "aliases": []}],
+                    (json.dumps(w2_q2), "stop"),
+                ]
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, Client(replies), "--incremental", "--source-chars", window_chars)
+                self.assertEqual(0, code)
+                saved = json.loads(out.read_text(encoding="utf-8"))
+                self.assertEqual(1, saved["provenance"]["windows"][1]["attempts"])
+                self.assertIn(("ALICE", ("ALLY", "AL")), _rows_summary(saved["cast"]))
+
+    def test_mapping_refusal_retry_notes_distinguish_unattested_keys_from_too_many_aliases(self):
+        # N-2b: unattested-key and two-alias refusals emit distinct retry notes, neither leaking key text.
+        text = "The family sat. Alice spoke. Bob laughed. Carol waved."
+        fallback = [{"name": "ALICE", "aliases": []}]
+        with tempfile.TemporaryDirectory() as directory:
+            unattested_client = Client([
+                (json.dumps({"SPEAKERS": ["ALICE"], "OTHERS": ["BOB"]}), "stop"),
+                fallback,
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                _, _, attempts = cast_list.request_cast_list(unattested_client, "fixture", text, 1000)
+            self.assertEqual(2, attempts)
+            unattested_prompt = unattested_client.requests[1]["messages"][0]["content"]
+            self.assertIn("keys are not all names in the text", unattested_prompt)
+            self.assertNotIn("two or more distinct aliases", unattested_prompt)
+            self.assertNotIn("SPEAKERS", unattested_prompt)
+            self.assertNotIn("OTHERS", unattested_prompt)
+
+            aliases_client = Client([
+                (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop"),
+                fallback,
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                _, _, attempts = cast_list.request_cast_list(aliases_client, "fixture", text, 1000)
+            self.assertEqual(2, attempts)
+            aliases_prompt = aliases_client.requests[1]["messages"][0]["content"]
+            self.assertIn("two or more distinct aliases", aliases_prompt)
+            self.assertNotIn("keys are not all names in the text", aliases_prompt)
+            self.assertNotIn("THE FAMILY", aliases_prompt)
+            self.assertNotIn("CAROL", aliases_prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()
