@@ -183,9 +183,26 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
         # Original input dict is untouched (Rule 17).
         self.assertNotIn("THE SYSTEM", cfg)
 
-    def test_review_annotation_rule_mentions_bracket_role_contract(self):
-        self.assertIn('bracket_role "system"', rs.REVIEW_ANNOTATION_RULE)
-        self.assertIn('bracket_role "speech"', rs.REVIEW_ANNOTATION_RULE)
+    def test_review_batch_appends_bracket_role_rule_only_when_batch_has_bracket_rows(self):
+        seen_sys = []
+
+        def fake_call(_client, _model, sys_prompt, _user_prompt, _params, **_kw):
+            seen_sys.append(sys_prompt)
+            return None
+
+        plain_batch = [{"speaker": "NARRATOR", "text": "The hall was quiet.", "instruct": "calm"}]
+        bracket_batch = _synthetic_book()
+        with patch.object(rs, "call_llm_for_entries", side_effect=fake_call):
+            rs.review_batch(None, "fake", plain_batch, 1, 1, LLMGenParams())
+            rs.review_batch(None, "fake", plain_batch, 1, 1, LLMGenParams(review_labels_only=True))
+            rs.review_batch(None, "fake", bracket_batch, 1, 1, LLMGenParams())
+            rs.review_batch(None, "fake", bracket_batch, 1, 1, LLMGenParams(review_labels_only=True))
+        # Plain batches leave the default review contract and prompt unchanged.
+        self.assertNotIn(rs.REVIEW_BRACKET_ROLE_RULE, seen_sys[0])
+        self.assertNotIn(rs.REVIEW_BRACKET_ROLE_RULE, seen_sys[1])
+        # Batches with bracket_role rows append the rule in both classic and labels-only modes.
+        self.assertIn(rs.REVIEW_BRACKET_ROLE_RULE, seen_sys[2])
+        self.assertIn(rs.REVIEW_BRACKET_ROLE_RULE, seen_sys[3])
 
 
 class ExcludedBracketParagraphCountTests(unittest.TestCase):

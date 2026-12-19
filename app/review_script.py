@@ -2072,9 +2072,10 @@ REVIEW_ANNOTATION_RULE = (
     'The keys source_span, provenance and pause_after, and all other input-only '
     'metadata keys, including unrecognized extra keys, are protected: do not return '
     'or edit them; they are restored from the original entries, so omitting them '
-    'does not remove them from the saved script. Do not invent metadata keys. '
+    'does not remove them from the saved script. Do not invent metadata keys. ')
+REVIEW_BRACKET_ROLE_RULE = (
     'Entries with bracket_role "system" must keep speaker SYSTEM; entries with '
-    'bracket_role "speech" are spoken lines and must not be relabeled NARRATOR. ')
+    'bracket_role "speech" are spoken lines and must not be relabeled NARRATOR.')
 REVIEW_CLASSIC_RESPONSE_RULE = (
     'REVIEW RESPONSE CONTRACT (takes precedence over conflicting format instructions): '
     'Return a JSON array with speaker, text and instruct string fields in every entry. '
@@ -3723,6 +3724,9 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
             REVIEW_LABEL_SCHEMA, range(len(batch_entries))))
     else:
         user_prompt = usr_template.format(context=context, batch=batch_json)
+    if any(isinstance(entry, dict) and entry.get(BRACKET_ROLE_FIELD) in ('system', 'speech')
+           for entry in batch_entries):
+        sys_prompt += '\n\n' + REVIEW_BRACKET_ROLE_RULE
 
     candidate = None
     attempts = []

@@ -10436,7 +10436,7 @@
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_dedupe_renames_character_named_system_without_touching_bracket_system_row"
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_labels_only_review_keeps_system_and_speech_roles_and_blocks_conflicting_annotations"
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_remapped_voice_config_keeps_system_entry_when_preserved"
-    , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_review_annotation_rule_mentions_bracket_role_contract"
+    , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_review_batch_appends_bracket_role_rule_only_when_batch_has_bracket_rows"
     , "tests.test_issue_2989_review_bracket_roles.ReviewBracketRolePreservationTests.test_speech_bracket_row_allows_character_correction_and_keeps_bracket_role"
   ]
   , "test_issue_3214_auto_quote_gate": [
