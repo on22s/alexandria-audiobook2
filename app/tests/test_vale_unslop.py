@@ -2059,6 +2059,22 @@ class ValeCanaryTests(unittest.TestCase):
             ('See [x](https://a.b "a&#10;&#32;&#32;b - c") now.\n', {1}, [(1, 40, "Unslop.Dashes")]),
             ('See [x](https://a.b "a&#10;\n   b - c") now.\n', {1, 2}, [(2, 6, "Unslop.Dashes")]),
             ('See [x](https://a.b "a&#10;   &#10;b - c") now.\n', {1}, [(1, 38, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;&#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n\t&#10;b - c") now.\n', {1, 2}, [(2, 9, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n&#32;\nb - c"\n', {3, 4, 5}, [(5, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n    &#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n    &#32;\nb - c"\n', {3, 4, 5}, [(5, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#9;&#9;b\nc - d") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;&#10;b - c") now.\n', {1, 2}, [(2, 13, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n&#32;&#10;b - c"\n', {3, 4}, [(4, 13, "Unslop.Dashes")]),
+            (
+                'See [x](https://a.b "a\n&#32;&#32;&#32;b - c&#10;d - e") now.\n',
+                {1, 2},
+                [(2, 18, "Unslop.Dashes"), (2, 28, "Unslop.Dashes")],
+            ),
+            ('See [x](https://a.b "a\n&#9;&#9;b - c") now.\n', {1, 2}, [(2, 11, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#x20;&#x20;b - c") now.\n', {1, 2}, [(2, 15, "Unslop.Dashes")]),
             ('See [x](https://a.b "a&#10;b - c")\nand next line here.\n', {1, 2}, [(1, 30, "Unslop.Dashes")]),
             ('See [x](https://a.b "a \\"q\\"&#10;b - c") now.\n', {1}, [(1, 36, "Unslop.Dashes")]),
             ('See [x][r].\n\n[r]: https://a.b "a&#10;b - c"\n', {3}, [(3, 27, "Unslop.Dashes")]),
@@ -2081,8 +2097,11 @@ class ValeCanaryTests(unittest.TestCase):
             tool._split_title_lines('See [x](https://a.b "ab)', 21, "ab", multi_lc)
         with self.assertRaisesRegex(tool.CheckError, "source position"):
             tool._split_title_lines('See [x](https://a.b "a&#10;   b")', 21, "a\n   b", multi_lc[:27])
-        with self.assertRaisesRegex(tool.CheckError, "source position"):
-            tool._split_title_lines('See [x](https://a.b "a&#10;   ")', 21, "a\n   ", multi_lc[:27])
+        self.assertEqual(
+            tool._split_title_lines('See [x](https://a.b "a&#10;   ")', 21, "a\n   ", multi_lc[:27]),
+            [(1, 22, "a", (22,))],
+        )
+        self.assertEqual(tool._advance_title_newline('See [x](https://a.b "a\n   ")', 22, 24), 24)
         # A case-sensitive non-newline entity inside a single-line title does not break splitting.
         self.assertEqual(self._lint('See [x](https://a.b "a&newline;b, c") now.\n', {1}), [])
 

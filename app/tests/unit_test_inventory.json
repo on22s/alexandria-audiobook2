@@ -17960,7 +17960,10 @@
   ]
   , "test_review_worker_helper": [
     "tests.test_review_worker_helper.ForkWorkerServerTests.test_mid_run_exit_includes_exit_code_and_stderr_tail"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_read_startup_line_passes_remaining_deadline_to_selector"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_read_startup_line_sets_nonblocking_retries_blocking_io_and_restores_mode"
     , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_succeeds_across_delayed_partial_chunks_within_deadline"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_enforced_when_stdout_floods_without_newline"
     , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_enforced_when_stdout_stalls_without_newline"
     , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_handles_eof_after_partial_invalid_json_with_stderr"
     , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_handles_ready_false_with_stderr"

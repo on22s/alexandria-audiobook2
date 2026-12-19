@@ -762,19 +762,32 @@ def _find_title_end(source, title_start):
 
 
 def _advance_title_newline(source, pos, title_end):
-    """Advance past a literal newline or newline HTML entity inside [pos, title_end)."""
+    """Advance past a literal or entity newline and following horizontal whitespace inside [pos, title_end)."""
     if pos < title_end and source[pos] == "\n":
         pos += 1
-        while pos < title_end and source[pos] in " \t":
-            pos += 1
-        return pos, False
-    if pos < title_end and source[pos] == "&":
+    elif pos < title_end and source[pos] == "&":
         entity = HTML_ENTITY.match(source, pos, title_end)
         if entity is not None and html.unescape(entity.group(0)) == "\n":
-            return entity.end(), True
-    raise CheckError(
-        f"could not locate link title newline at source offset {pos} before title end {title_end}"
-    )
+            pos = entity.end()
+        else:
+            raise CheckError(
+                f"could not locate link title newline at source offset {pos} before title end {title_end}"
+            )
+    else:
+        raise CheckError(
+            f"could not locate link title newline at source offset {pos} before title end {title_end}"
+        )
+    while pos < title_end:
+        if source[pos] in " \t":
+            pos += 1
+            continue
+        if source[pos] == "&":
+            entity = HTML_ENTITY.match(source, pos, title_end)
+            if entity is not None and html.unescape(entity.group(0)) in (" ", "\t"):
+                pos = entity.end()
+                continue
+        break
+    return pos
 
 
 def _split_title_lines(source, title_start, title, line_col):
@@ -785,16 +798,8 @@ def _split_title_lines(source, title_start, title, line_col):
     parts = title.split("\n")
     result = []
     pos = title_start
-    after_entity_nl = False
     for idx, raw_part in enumerate(parts):
         part = raw_part.lstrip(" \t") if idx > 0 else raw_part
-        if idx > 0 and after_entity_nl and len(part) != len(raw_part):
-            if pos >= len(line_col):
-                raise CheckError(
-                    f"could not map link title line {raw_part!r}: source position {pos} past end of {len(line_col)}"
-                )
-            leading = raw_part[:len(raw_part) - len(part)]
-            _, pos = _map_decoded_chars(leading, source, pos, line_col)
         if part:
             if pos >= len(line_col):
                 raise CheckError(
@@ -809,7 +814,7 @@ def _split_title_lines(source, title_start, title, line_col):
             line_idx = mapped[0][1][0]
             result.append((line_idx + 1, cols[0], part, cols))
         if idx + 1 < len(parts):
-            pos, after_entity_nl = _advance_title_newline(source, pos, title_end)
+            pos = _advance_title_newline(source, pos, title_end)
     return result
 
 
