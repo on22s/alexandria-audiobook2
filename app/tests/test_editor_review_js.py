@@ -73,7 +73,64 @@ assert.strictEqual(posts.length, 0);
 context.showConfirm = async () => true;
 button.fire('click'); await tick();
 assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, 'f'.repeat(64)]]);
+assert.strictEqual(toasts.length, 0);
 assert(list.textContent.includes('No saved findings'));
+''')
+
+    def test_pronunciation_revision_change_updates_dismiss_button_without_changing_losses(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = '1'.repeat(64);
+context.API.get = async () => snapshot;
+const posts = [];
+context.API.post = async (url, body) => {
+    posts.push([url, body.expected_book_token, body.expected_revision]);
+    snapshot.pronunciation_rule_losses = [];
+    return {dismissed:true};
+};
+await context.refreshEditorReview();
+snapshot.pronunciation_losses_revision = '2'.repeat(64);
+await context.refreshEditorReview();
+context.showConfirm = async () => true;
+list.querySelector('button').fire('click'); await tick();
+assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, '2'.repeat(64)]]);
+''')
+
+    def test_refused_pronunciation_dismissal_explains_why_and_refreshes(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
+snapshot.pronunciation_losses_revision = '3'.repeat(64);
+let gets = 0;
+context.API.get = async () => { gets++; return snapshot; };
+context.API.post = async () => {
+    snapshot.pronunciation_losses_revision = '4'.repeat(64);
+    return {dismissed:false};
+};
+await context.refreshEditorReview();
+const beforeGets = gets;
+context.showConfirm = async () => true;
+list.querySelector('button').fire('click'); await tick();
+assert.strictEqual(gets, beforeGets + 1);
+assert.strictEqual(toasts.length, 1);
+assert.strictEqual(toasts[0][1], 'warning');
+assert(toasts[0][0].includes('changed') && toasts[0][0].includes('no longer active'));
+''')
+
+    def test_damaged_pronunciation_report_without_revision_has_no_dismiss_button(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{reason:'unavailable'}];
+snapshot.pronunciation_losses_revision = null;
+context.API.get = async () => snapshot;
+await context.refreshEditorReview();
+assert.strictEqual(list.querySelectorAll('button').length, 0);
+assert.strictEqual(list.children.length, 1);
+assert(list.children[0].textContent.includes('unavailable'));
 ''')
 
     def test_pending_clear_does_not_block_the_same_uid_for_another_speaker_or_book(self):

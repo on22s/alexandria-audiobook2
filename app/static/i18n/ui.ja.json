@@ -6755,6 +6755,7 @@
   "editor.review.queue.pronunciation-confirm": "これらの警告を閉じますか？失われた発音ルールは復元されません。",
   "editor.review.queue.pronunciation-dismiss": "発音の警告を閉じる",
   "editor.review.queue.pronunciation-failed": "発音の警告を閉じられませんでした。",
+  "editor.review.queue.pronunciation-refused": "警告が更新されたか、この本が選択されなくなったため、発音の警告を閉じられませんでした。更新後の警告を確認してからもう一度お試しください。",
   "editor.review.queue.pronunciation-unavailable": "引き継げなかった発音ルールの一覧を表示できません。新しいスクリプトの発音を確認してください。",
   "editor.review.queue.pronunciation-unbound": "旧スクリプトの行 {line}（UID {uid}）の発音ルールを引き継げませんでした。旧スクリプトがこの本のものか確認できませんでした。",
   "editor.review.queue.pronunciation-unmatched": "旧スクリプトの行 {line}（UID {uid}）の発音ルールを引き継げませんでした。対応する行を一意に特定できませんでした。",

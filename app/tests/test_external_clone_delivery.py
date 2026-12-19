@@ -7,6 +7,8 @@ paths, each only when non-empty; a v1 server receives main's positional
 request unchanged. Every clone request also records what its live schema check
 accepted, which is what the editor's delivery box reads.
 """
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,8 @@ import external_tts_client
 import tts
 
 FAKE_SDK = """
+import contextlib
+import io
 import json, os, wave
 from pathlib import Path
 ROOT = Path(__file__).parent
@@ -171,7 +175,11 @@ class ExternalCloneDeliveryTests(unittest.TestCase):
                 self.config['Riley']['character_style'] = style
                 for path in ('single', 'batch'):
                     with self.subTest(server=server, style=style, path=path):
-                        self.assertTrue(self.render(engine, path, 'Whispering.'))
+                        output = io.StringIO()
+                        with contextlib.redirect_stdout(output):
+                            self.assertTrue(self.render(engine, path, 'Whispering.'))
+                        self.assertIn('Warning: clone voice style is not text; rendering without it.',
+                                      output.getvalue())
                         calls = self.calls()
                         self.assertEqual(1, len(calls))
                         if server == 'v1':
@@ -262,6 +270,67 @@ class CloneDeliveryRecordTests(unittest.TestCase):
             client.get_capabilities()
         self.assertEqual('unchecked', external_tts_client.get_clone_delivery_state([url]))
         self.assertEqual('unchecked', external_tts_client.get_clone_delivery_state([]))
+
+    def test_a_custom_render_never_overwrites_the_saved_clone_delivery_check(self):
+        from tests.test_external_design_preview import RealWorkerClient, WorkerSdk
+        from tests.test_external_tts_capabilities import clone_parameters, schema
+        url = 'http://fixture.invalid'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / 'provider.wav'
+            audio.write_bytes(b'synthetic audio')
+            cases = (
+                ('delivery-over-unsupported', schema(clone_entries=clone_parameters(optional_clone=True)),
+                 (), 'unsupported'),
+                ('v1-over-supported', schema(), ('speaker', 'instruct'), 'supported'),
+            )
+            for name, metadata, prior, expected in cases:
+                with self.subTest(name=name):
+                    external_tts_client._save_clone_delivery_observation(url, prior)
+                    self.assertEqual(expected, external_tts_client.get_clone_delivery_state([url]))
+                    sdk = WorkerSdk(metadata=metadata, audio_path=audio)
+                    client = RealWorkerClient(sdk, root / name)
+                    self.addCleanup(client.close)
+                    with client.predict_compatible(
+                        text='Synthetic custom line.', language='English', speaker='Ryan',
+                        instruct='Quiet.', model_size='1.7B', seed=0,
+                        api_name='/generate_custom_voice',
+                    ) as prediction:
+                        self.assertIsNotNone(prediction[0])
+                    self.assertEqual(expected, external_tts_client.get_clone_delivery_state([url]))
+                    self.assertEqual(1, len(sdk.calls))
+
+    def test_capabilities_response_size_guard_drops_clone_delivery_before_the_report(self):
+        import external_tts_capabilities
+        from tests.test_external_design_preview import RealWorkerClient, WorkerSdk
+        from tests.test_external_tts_capabilities import clone_parameters, schema
+        url = 'http://fixture.invalid'
+        metadata = schema(clone_entries=clone_parameters(optional_clone=True))
+        report = external_tts_capabilities.build_capability_report(url, metadata)
+        fields = external_tts_capabilities.get_clone_delivery_fields(url, metadata)
+        envelope = {'version': external_tts_client.PROTOCOL_VERSION, 'id': '0' * 32, 'capabilities': report}
+        size_without = len(json.dumps(envelope).encode('utf-8'))
+        size_with = len(json.dumps({**envelope, 'clone_delivery': fields}).encode('utf-8'))
+        self.assertGreater(size_with, size_without)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = (
+                ('fits-with-delivery', size_with, 'supported', 'supported'),
+                ('drops-delivery-keeps-report', size_without, 'supported', 'unchecked'),
+                ('over-without-delivery-is-unknown', size_without - 1, 'unknown', 'unchecked'),
+            )
+            for name, limit, expected_status, expected_state in cases:
+                with self.subTest(name=name):
+                    external_tts_client._clone_delivery_observations.clear()
+                    client = RealWorkerClient(WorkerSdk(metadata=metadata), root / name)
+                    self.addCleanup(client.close)
+                    with patch.object(external_tts_client, 'MAX_RESPONSE_BYTES', limit):
+                        actual = client.get_capabilities()
+                    self.assertEqual(expected_status, actual['operations']['clone']['status'])
+                    self.assertEqual(expected_state, external_tts_client.get_clone_delivery_state([url]))
+                    if expected_status == 'unknown':
+                        self.assertEqual(external_tts_capabilities.MALFORMED_ERROR,
+                                         actual['operations']['clone']['error'])
 
 
 if __name__ == '__main__':

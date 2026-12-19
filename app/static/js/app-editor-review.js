@@ -516,9 +516,15 @@ function renderPronunciationDismissal(list, review) {
     list.appendChild(createReviewAction(review, [revision],
         t('editor.review.queue.pronunciation-dismiss', 'Dismiss pronunciation warnings'),
         t('editor.review.queue.pronunciation-confirm', 'Dismiss these warnings? This will not restore the lost pronunciation rules.'),
-        () => API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
-            expected_book_token: review.book_token, expected_revision: revision
-        }), t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
+        async () => {
+            const result = await API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
+                expected_book_token: review.book_token, expected_revision: revision
+            });
+            if (result?.dismissed !== true) {
+                showToast(t('editor.review.queue.pronunciation-refused',
+                    'Pronunciation warnings could not be dismissed because the warnings changed or this book is no longer active. Review the refreshed warnings before trying again.'), 'warning');
+            }
+        }, t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
 }
 
 function renderMissingDeliveryClips(list, review) {

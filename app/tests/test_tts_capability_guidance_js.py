@@ -703,6 +703,58 @@ assert.doesNotMatch(note.innerHTML,/This build cannot send/);
         for broken in ({"mode": "maybe"}, {}, None):
             self.run_clone_delivery_box_case(broken, "unchecked")
 
+    def test_out_of_order_clone_delivery_answer_is_ignored(self):
+        script_body = r"""
+const field=body.appendChild(new Element('textarea',{id:'chunk-instruct-0',class:'chunk-instruct'}));
+Object.defineProperty(field,'disabled',{get(){return this.hasAttribute('disabled');},set(value){if(value){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});
+const note=body.appendChild(new Element('small',{id:'chunk-delivery-note-0',class:'chunk-delivery-note'}));
+const row=body.appendChild(new Element('tr',{class:'chunk-row','data-clone-ignores-delivery':'true'}));
+row.querySelector=selector=>selector==='.chunk-instruct'?field:selector==='.chunk-delivery-note'?note:null;
+for (const [olderMode, newerMode] of [['supported', 'unsupported'], ['unsupported', 'supported']]) {
+    const pending = [];
+    context.API = {get(){ return new Promise(resolve => pending.push(resolve)); }};
+    context.setTtsSavedMode('external');
+    const first = context.loadTtsExternalCloneDeliveryState();
+    const second = context.loadTtsExternalCloneDeliveryState();
+    assert.strictEqual(pending.length, 3);
+    pending[2]({mode: newerMode});
+    await second;
+    assert.equal(context.getTtsExternalCloneDeliveryMode(), newerMode);
+    assert.equal(field.disabled, newerMode === 'unsupported');
+    pending[1]({mode: olderMode});
+    await first;
+    assert.equal(context.getTtsExternalCloneDeliveryMode(), newerMode);
+    assert.equal(field.disabled, newerMode === 'unsupported');
+    if (newerMode === 'unsupported') {
+        assert.match(note.innerHTML, /The saved server does not accept clone delivery instructions\./);
+    } else {
+        assert.equal(note.innerHTML, '');
+    }
+    pending[0]({mode: olderMode});
+}
+"""
+        self.run_external_capabilities_case(script_body)
+
+    def test_clone_delivery_box_shows_unchecked_when_route_call_fails(self):
+        script_body = r"""
+const field=body.appendChild(new Element('textarea',{id:'chunk-instruct-0',class:'chunk-instruct'}));
+Object.defineProperty(field,'disabled',{get(){return this.hasAttribute('disabled');},set(value){if(value){this.setAttribute('disabled','');}else{this.removeAttribute('disabled');}}});
+const note=body.appendChild(new Element('small',{id:'chunk-delivery-note-0',class:'chunk-delivery-note'}));
+const row=body.appendChild(new Element('tr',{class:'chunk-row','data-clone-ignores-delivery':'true'}));
+row.querySelector=selector=>selector==='.chunk-instruct'?field:selector==='.chunk-delivery-note'?note:null;
+context.API = {get(){ return Promise.resolve({mode: 'supported'}); }};
+context.setTtsSavedMode('external');
+await context.loadTtsExternalCloneDeliveryState();
+assert.equal(context.getTtsExternalCloneDeliveryMode(), 'supported');
+assert.equal(note.innerHTML, '');
+context.API = {get(){ return Promise.reject(new Error('synthetic outage')); }};
+await context.loadTtsExternalCloneDeliveryState();
+assert.equal(context.getTtsExternalCloneDeliveryMode(), 'unchecked');
+assert.equal(field.disabled, false);
+assert.match(note.innerHTML, /The saved server has not been checked yet\. Use Check saved server in Setup/);
+"""
+        self.run_external_capabilities_case(script_body)
+
     def load_external_capabilities_endpoint(self, config_results, client_class):
         system_path = Path(STATIC.parent / 'routers' / 'system.py')
         source_text = system_path.read_text(encoding='utf-8')

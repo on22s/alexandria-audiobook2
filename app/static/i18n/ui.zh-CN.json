@@ -6755,6 +6755,7 @@
   "editor.review.queue.pronunciation-confirm": "要关闭这些警告吗？此操作不会恢复丢失的发音规则。",
   "editor.review.queue.pronunciation-dismiss": "关闭发音警告",
   "editor.review.queue.pronunciation-failed": "无法关闭发音警告。",
+  "editor.review.queue.pronunciation-refused": "警告已变化或当前书籍已不再处于打开状态，无法关闭发音警告。请查看刷新后的警告后再试。",
   "editor.review.queue.pronunciation-unavailable": "无法查看未能沿用的发音规则列表。请检查新脚本中的发音。",
   "editor.review.queue.pronunciation-unbound": "无法沿用原第 {line} 行（UID {uid}）的发音规则。无法确认原脚本是否属于本书。",
   "editor.review.queue.pronunciation-unmatched": "无法沿用原第 {line} 行（UID {uid}）的发音规则。未找到唯一匹配的行。",

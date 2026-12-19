@@ -1522,6 +1522,7 @@
   "editor.review.queue.pronunciation-confirm": "Dismiss these warnings? This will not restore the lost pronunciation rules.",
   "editor.review.queue.pronunciation-dismiss": "Dismiss pronunciation warnings",
   "editor.review.queue.pronunciation-failed": "Could not dismiss the pronunciation warnings.",
+  "editor.review.queue.pronunciation-refused": "Pronunciation warnings could not be dismissed because the warnings changed or this book is no longer active. Review the refreshed warnings before trying again.",
   "editor.review.queue.pronunciation-unavailable": "The report of lost pronunciation rules is unavailable. Check the pronunciations in the new script.",
   "editor.review.queue.pronunciation-unbound": "Pronunciation rules for old line {line} (UID {uid}) could not move. The previous script could not be verified for this book.",
   "editor.review.queue.pronunciation-unmatched": "Pronunciation rules for old line {line} (UID {uid}) could not move. There was no unique match.",
