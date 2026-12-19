@@ -2541,11 +2541,11 @@ class MarkEntriesTest(_ScannerTestCase):
             compile(source.read_bytes(), str(source), "exec")
 
     def test_two_row_speech_keeps_the_original_map_and_raw_offsets(self):
-        # #3048: unreopened 2-paragraph speeches in CJK and English keep
-        # their character voice instead of being overwritten to NARRATOR.
-        for pair, first, last in (
-                ("「」", "最初の段落がここで終わる。", "次の段落も話が続いている。"),
-                ('""', "Check the new lock.", "Bring the brass key.")):
+        # Owner option B for #3048. The shared reader needs to distinguish
+        # a second speech paragraph from a report before we can keep both.
+        for pair, first, last, speakers in (
+                ("「」", "最初の段落がここで終わる。", "次の段落も話が続いている。", ["TARO", "NARRATOR"]),
+                ('""', "Check the new lock.", "Bring the brass key.", ["NARRATOR", "NARRATOR"])):
             for gap in ("\n\n", "\r\n\r\n", "\n\n\n\n", "\r\n \r\n"):
                 source = pair[0] + first + gap + last + pair[1]
                 with self.subTest(source=source):
@@ -2554,24 +2554,27 @@ class MarkEntriesTest(_ScannerTestCase):
                     rows = [dict(r, speaker="TARO") for r in regions]
                     marked = mark_entries(rows, source, "paired_quotes")
                     mapped, changes = apply_source_narration(marked)
-                    self.assertEqual(["TARO", "TARO"], [r["speaker"] for r in mapped])
-                    self.assertEqual([], changes)
+                    self.assertEqual(speakers, [r["speaker"] for r in mapped])
+                    reset = dict(type="source_narration", before="TARO", after="NARRATOR")
+                    self.assertEqual([reset] * speakers.count("NARRATOR"), changes)
                     for row in mapped:
                         self.assertEqual(row["text"], source[slice(*row["source_span"])])
-                        self.assertNotIn("spoken", row)
-                        self.assertEqual("other_convention", row["dialogue_ambiguity"])
+                        if row["speaker"] == "TARO":
+                            self.assertNotIn("spoken", row)
+                            self.assertEqual("other_convention", row["dialogue_ambiguity"])
+                        else:
+                            self.assertIs(row["spoken"], False)
+                            self.assertNotIn("dialogue_ambiguity", row)
                     auto = apply_dialogue_map(rows, source + '\n\n"One." "Two." "Three." "Four." "Five."')
                     self.assertEqual((mapped, changes), (auto["entries"], auto["narration_changes"]))
 
-        self._assert_continuation_map(("I can wait here.", "We can go now."), True)
+        # Even two modal clauses lack the interior row that licenses a repair.
+        self._assert_continuation_map(("I can wait here.", "We can go now."), False)
         self._assert_continuation_map(("I can wait here.", "We can stay.", "We can go now."), True)
 
     def test_splitting_a_paragraph_does_not_create_a_continuation(self):
         from generate_script import _safe_cut_points
 
-        # A two-paragraph unreopened speech keeps its character voice (#3048),
-        # while a single-paragraph unclosed quote with split rows does not
-        # become a multi-paragraph continuation.
         speech = ("I can help.", "We could stay low.", "You must wait.")
         for parts in (("Lift the pin.", "We could stay low.", "A guard bolted the door."), speech):
             first, middle, last = parts
@@ -2582,8 +2585,8 @@ class MarkEntriesTest(_ScannerTestCase):
                         rows = [dict(text=t, speaker="ELI", type="SPOKEN") for t in split]
                         marked = mark_entries(rows, source, "paired_quotes")
                         after, changes = apply_source_narration(marked)
-                        self.assertEqual(["ELI"] * len(split), [r["speaker"] for r in after])
-                        self.assertEqual([], changes)
+                        self.assertEqual(["ELI"] + ["NARRATOR"] * (len(split) - 1),
+                                         [r["speaker"] for r in after])
                         self.assertEqual(split, tuple(source[slice(*r["source_span"])] for r in after))
                         auto = apply_dialogue_map(rows, source + '\n\n"One." "Two." "Three." "Four." "Five."')
                         self.assertEqual((after, changes), (auto["entries"], auto["narration_changes"]))
@@ -2599,8 +2602,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 with self.subTest(report=report, partner=partner):
                     self._assert_continuation_map((report, middle, partner), False)
                     self._assert_continuation_map((partner, middle, report), False)
-        # Command edges are valid speech (#3384 item 9).
-        self._assert_continuation_map(("Lift the pin.", middle, "Keep the door barred."), True)
+        self._assert_continuation_map(("Lift the pin.", middle, "Keep the door barred."), False)
         self._assert_continuation_map(("I can help.", middle, "You must wait."), True)
 
     def test_only_plain_whole_paragraphs_extend_an_unreopened_speech(self):
@@ -2642,21 +2644,13 @@ class MarkEntriesTest(_ScannerTestCase):
         with patch("pass_quality.analyze_outer_quote_regions", return_value=reading):
             self.assertIs(mark_entries(rows, source, "paired_quotes")[-1].get("spoken"), False)
         for source in ('“\n\nStay here.”', '“Listen.\n\nStay here.\n\n  ”',
-                       '“Listen.\n\nStay here.」',
+                       'She began: “Listen.\n\nStay here.”', '“Listen.\n\nStay here.」',
                        '“Start.\n\n“Listen.\n\nStay here.”',
-                       '“Listen.\n\nStay here. 6\u202f”', '“Listen.\n\nStay here. 6”'):
+                       '“Listen.\n\nStay here. 6\u202f”', '“Listen.\n\nStay here. 6”', '“Listen.\n\nStay here.”…'):
             with self.subTest(source=source):
                 rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.", "6") if t in source]
                 marked = mark_entries(rows, source, "paired_quotes")
                 self.assertIs(marked[-1].get("spoken"), False)
-        # Attached opener (#3384 item 6) and trailing punctuation (#3384 item 8)
-        # keep both rows ambiguous rather than overwriting to NARRATOR.
-        for source in ('She began: “Listen.\n\nStay here.”', '“Listen.\n\nStay here.”…'):
-            with self.subTest(source=source):
-                rows = [dict(text=t, speaker="ADA") for t in ("Listen.", "Stay here.")]
-                marked = mark_entries(rows, source, "paired_quotes")
-                self.assertIsNone(marked[-1].get("spoken"))
-                self.assertEqual("other_convention", marked[-1].get("dialogue_ambiguity"))
 
     def test_unreopened_speech_requires_all_rows_to_agree(self):
         lines = ("You can wait.", "I can hear the rain.", "We must go.")
@@ -2707,23 +2701,23 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("The ramp rattled, ha respondido Rosa. We waited.", False),
                 ("Rosa ha dicho con firmeza.", False),
                 ("Bruna ha dicho con firmeza.", False),
-                ("Bruna ha dicho la verdad.", True),
+                ("Bruna ha dicho la verdad.", False),
                 ("I will hold it steady.", True),
                 ("I will hold it steady。 Ada muttered softly.", False),
                 ("We could leave. と光が叫んだ。", False),
                 ("I ragazzi esclamarono.", False),
                 ("Luca borbottò a Pia.", False),
-                ("Keep it level.", True),
-                ("Bring the key.", True),
-                ("Rain beat against the roof.", True),
-                ("He called for help twice.", True),
+                ("Keep it level.", False),
+                ("Bring the key.", False),
+                ("Rain beat against the roof.", False),
+                ("He called for help twice.", False),
                 ("répondit-elle.", False),
                 ("murmura-t-elle.", False),
                 ("demanda-t-il.", False),
                 ("The oar creaked！ répondit-elle.", False),
                 ("B. Maren said.", False),
-                ("The ramp rattled. she called Sally.", True),
-                ("The ramp rattled. I called for help twice.", True),
+                ("The ramp rattled. she called Sally.", False),
+                ("The ramp rattled. I called for help twice.", False),
                 ("艾达低声说道。", False),
                 ("と梓が応じた。", False),
                 ("The oar creaked。 ha dicho Celia.", False),
@@ -2732,15 +2726,15 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("Rosa ha dicho con firmeza. The bell rang.", False),
                 ("The bell rang. と梓が応じた。 We waited.", False),
                 ("The bell rang. 艾达低声说道。 We waited.", False),
-                ("The oar creaked。 she called Sally.", True),
+                ("The oar creaked。 she called Sally.", False),
                 # The default reader overlooks non-word objects, so the
                 # map cannot vouch for these continuations.
                 ("The oar creaked。 she called 911.", False),
                 ("The oar creaked。 she called #.", False),
-                ("とても静かな場所を選ぼう。", True),
-                ("とても風が強かった。", True)):
+                ("とても静かな場所を選ぼう。", False),
+                ("とても風が強かった。", False)):
             with self.subTest(middle=middle):
-                self._assert_continuation_map(("Watch the ramp.", middle, "It is moving."), keep)
+                self._assert_continuation_map(("Watch the ramp.", middle, "It is moving."), False)
                 parts = ("You can watch.", middle, "We must leave.")
                 source = "「" + "\n\n".join(parts) + "」" + '\n\n"One." "Two." "Three." "Four." "Five."'
                 rows = [dict(text=t, speaker="ELI") for t in parts]
@@ -2793,8 +2787,7 @@ class MarkEntriesTest(_ScannerTestCase):
         first, last = "Keep the ferry within sight.", "Meet me at the south landing."
         for tag in ("と葵は答えた。", "と葵が答えた。", "と葵も答えた。", "她轻声说。", "艾达问道。", "미나가 답했다.",
                     "と悠斗は答えた。", "许舟低声答道。", "The tiller shook。 Ada muttered softly.",
-                    "perguntou a vizinha.", "rispose la vicina.", "The guard answered quietly.",
-                    "The guard bawled his reply."):
+                    "perguntou a vizinha.", "rispose la vicina.", "The porter said a word."):
             with self.subTest(tag=tag):
                 source = f"「{first}\n\n{tag}\n\n{last}」"
                 regions = analyze_outer_quote_regions(source)["regions"]
@@ -2804,14 +2797,14 @@ class MarkEntriesTest(_ScannerTestCase):
                 rows = [dict(r, speaker="ELI") for r in regions]
                 after, _ = apply_source_narration(mark_entries(rows, intact, "paired_quotes"))
                 self.assertEqual("NARRATOR", after[1]["speaker"])
-        self._assert_continuation_map((first, "We can wait.", last), True)
+        self._assert_continuation_map((first, "We can wait.", last), False)
         self._assert_continuation_map(("You can wait.", "We can wait.", "I will stay."), True)
         for report in ("と梢はつぶやいた。", "梁辰小声说道。", "민서가 조용히 답했다.",
                        "Nils added flatly.", "murmurou o porteiro."):
             for parts in ((report, "Carry the rope down."), ("Carry the rope down.", report)):
                 with self.subTest(parts=parts):
                     self._assert_continuation_map(parts, False)
-        self._assert_continuation_map((first, last), True)
+        self._assert_continuation_map((first, last), False)
 
     def test_merging_a_report_into_an_outer_row_cannot_hide_it(self):
         first, tag, last = "Hold tight.", "と悠斗は答えた。", "Meet me there."
@@ -2821,28 +2814,23 @@ class MarkEntriesTest(_ScannerTestCase):
                 source = "「" + "\n\n".join(parts) + "」"
                 mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual("NARRATOR", mapped[-1]["speaker"])
-        self._assert_continuation_map((first, last), True)
-        self._assert_continuation_map((first, "I can wait.", last), True)
+        self._assert_continuation_map((first, last), False)
+        self._assert_continuation_map((first, "I can wait.", last), False)
         self._assert_continuation_map(("We can help.", "I can wait.", "You must stay."), True)
 
     def test_manner_phrase_still_hides_a_spanish_direct_object(self):
-        # #3384 item 1: a Spanish manner phrase before a direct object
-        # ("ha dicho con firmeza la verdad") is speech, not a reporting tag,
-        # while the manner phrase alone ("ha dicho con firmeza") stays rejected.
         first = "Escucha lo que pasó."
-        self._assert_continuation_map((first, "Bruna ha dicho con firmeza la verdad."), True)
+        self._assert_continuation_map((first, "Bruna ha dicho con firmeza la verdad."), False)
         self._assert_continuation_map((first, "Bruna ha dicho con firmeza."), False)
-        self._assert_continuation_map((first, "Bruna ha dicho la verdad."), True)
-        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho con firmeza la verdad."), True)
-        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho la verdad."), True)
+        self._assert_continuation_map((first, "Bruna ha dicho la verdad."), False)
+        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho con firmeza la verdad."), False)
+        self._assert_continuation_map((first, "We can wait.", "Bruna ha dicho la verdad."), False)
         self._assert_continuation_map(("I can help.", "We can wait.", "You must tell the truth."), True)
 
     def test_earlier_printed_label_still_blocks_a_later_continuation(self):
-        # #3384 item 2: an earlier printed speaker label no longer breaks
-        # lexical alignment for a later unreopened continuation.
         parts = ("Keep the ferry within sight.", "Meet me at the south landing.")
-        self._assert_continuation_map(parts, True, 'IVO: "A pebble."\n\n')
-        self._assert_continuation_map(parts, True, "A pebble fell.\n\n")
+        self._assert_continuation_map(parts, False, 'IVO: "A pebble."\n\n')
+        self._assert_continuation_map(parts, False, "A pebble fell.\n\n")
         parts = ("I can help.", "We can wait.", "You must stay.")
         self._assert_continuation_map(parts, True, 'IVO: "A pebble."\n\n')
         self._assert_continuation_map(parts, True, "A pebble fell.\n\n")
@@ -2853,9 +2841,7 @@ class MarkEntriesTest(_ScannerTestCase):
                        "The child lowered the bucket."):
             with self.subTest(action=action):
                 parts = (first, action, last)
-                # Inside a balanced unreopened quote, non-reporting prose is
-                # kept ambiguous; between closed quotes, it stays NARRATOR.
-                self._assert_continuation_map(parts, True)
+                self._assert_continuation_map(parts, False)
                 source = f"「{first}」\n\n{action}\n\n「{last}」" + '\n\n"One." "Two." "Three." "Four." "Five."'
                 rows = [dict(text=t, speaker="ELI") for t in parts]
                 marked = [dict(row, spoken=i != 1,
@@ -2868,14 +2854,12 @@ class MarkEntriesTest(_ScannerTestCase):
                 self.assertEqual(dict(entries=after, convention="paired_quotes", located=3, spoken=2,
                                       ambiguous=0, speaker_changes=[], narration_changes=changes),
                                  apply_dialogue_map(rows, source))
-        self._assert_continuation_map((first, "We can wait inside.", last), True)
+        self._assert_continuation_map((first, "We can wait inside.", last), False)
         self._assert_continuation_map(("You can stay.", "We can wait inside.", "I will help."), True)
-        self._assert_continuation_map((first, "The guard answered quietly.", last), False)
-        self._assert_continuation_map((first, "Rosa answered with a nod.", last), False)
         self._assert_continuation_map((first, "The guard bawled his reply.", last), False)
         self._assert_continuation_map((first, "The guard roared his reply.", last), False)
-        self._assert_continuation_map((first, "The porter said a word.", last), True)
-        self._assert_continuation_map(("Stay here.", "The porter raised a lantern.", last), True)
+        self._assert_continuation_map((first, "The porter said a word.", last), False)
+        self._assert_continuation_map(("Stay here.", "The porter raised a lantern.", last), False)
         source = "「Wait beside the door.\n\nBring the cart.」\n\nRain began to fall."
         rows = [dict(text=t, speaker="ELI") for t in
                 ("Wait beside the door.", "Bring the cart.\n\nRain began to fall.")]
@@ -2902,9 +2886,9 @@ class MarkEntriesTest(_ScannerTestCase):
             source = prefix + marks[0] + "\n\n".join(parts) + marks[1]
             rows = [dict(text=t, speaker="ADA") for t in parts]
             mapped, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
-            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in mapped])
+            self.assertEqual("NARRATOR", mapped[-1]["speaker"])
             self.assertEqual([source.index(last), len(source) - 1], mapped[-1]["source_span"])
-            self.assertEqual([], changes)
+            self.assertTrue(changes)
             parts = ("You can go.", "I can wait.", "We can meet later.")
             speech = prefix + marks[0] + "\n\n".join(parts) + marks[1]
             rows = [dict(text=t, speaker="ADA") for t in parts]
@@ -2913,11 +2897,10 @@ class MarkEntriesTest(_ScannerTestCase):
             self.assertEqual(["ADA"] * 3, [r["speaker"] for r in after])
 
     def test_plain_speech_and_damaged_or_tagged_controls(self):
-        # Damaged, inch-mark and single-row tagged controls keep NARRATOR,
-        # while plain 2-row and trailing-ellipsis continuations keep their voice (#3048, #3384).
+        # Two-row, tagged and punctuated continuations keep main's narrator resets.
         for source, part, expected in (
-                ('"Open the hatch.\n\nKeep it level"', "Keep it level", "ADA"),
-                ('"Open the hatch.\n\nKeep it level"…', "Keep it level", "ADA"),
+                ('"Open the hatch.\n\nKeep it level"', "Keep it level", "NARRATOR"),
+                ('"Open the hatch.\n\nKeep it level"…', "Keep it level", "NARRATOR"),
                 ('“Stop near the ladder.\n\nJun set a 6” wide board over the gap.',
                  "Jun set a 6” wide board over the gap.", "NARRATOR"),
                 ('"For this to work,\n\nyou must wait for the light\n\nand then turn the dial," Inés said.',
@@ -2937,20 +2920,21 @@ class MarkEntriesTest(_ScannerTestCase):
         mapped, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
         self.assertEqual(["NARRATOR", "ELI", "NARRATOR"], [r["speaker"] for r in mapped])
 
-        # Fixed #3048 / #3384 shapes vs damaged controls.
+        # Known limits on main. Use complete rows so a coverage refusal
+        # cannot hide a change to the punctuation or tag checks.
         for source, parts, speakers in (
-                ('"Go.\n\nStay."', ("Go.", "Stay."), ("ELI", "ELI")),
-                ('"Go.\n\nWe can wait.\n\nStay."', ("Go.", "We can wait.", "Stay."), ("ELI",) * 3),
+                ('"Go.\n\nStay."', ("Go.", "Stay."), ("NARRATOR", "NARRATOR")),
+                ('"Go.\n\nWe can wait.\n\nStay."', ("Go.", "We can wait.", "Stay."), ("NARRATOR",) * 3),
                 ('"I can go.\n\nWe can wait.\n\nYou can stay."', ("I can go.", "We can wait.", "You can stay."),
                  ("ELI",) * 3),
-                ('"Go.\n\nWe can wait.\n\nStay.".', ("Go.", "We can wait.", "Stay."), ("ELI",) * 3),
-                ('"Go.\n\nStay.".', ("Go.", "Stay."), ("ELI", "ELI")),
+                ('"Go.\n\nWe can wait.\n\nStay.".', ("Go.", "We can wait.", "Stay."), ("NARRATOR",) * 3),
+                ('"Go.\n\nStay.".', ("Go.", "Stay."), ("NARRATOR", "NARRATOR")),
                 ('"Open the hatch.\n\nKeep it level"…', ("Open the hatch.", "Keep it level"),
-                 ("ELI", "ELI")),
-                ('"Go (now).\n\nStay."', ("Go (now).", "Stay."), ("ELI", "ELI")),
-                ('"Go.\n\nDon’t move."', ("Go.", "Don’t move."), ("ELI", "ELI")),
-                ('「Read 『Exit』.\n\nStay.」', ("Read 『Exit』.", "Stay."), ("ELI", "ELI")),
-                ('Eli called:"Go.\n\nStay."', ("Go.", "Stay."), ("ELI", "ELI")),
+                 ("NARRATOR", "NARRATOR")),
+                ('"Go (now).\n\nStay."', ("Go (now).", "Stay."), ("NARRATOR", "NARRATOR")),
+                ('"Go.\n\nDon’t move."', ("Go.", "Don’t move."), ("NARRATOR", "NARRATOR")),
+                ('「Read 『Exit』.\n\nStay.」', ("Read 『Exit』.", "Stay."), ("ELI", "NARRATOR")),
+                ('Eli called:"Go.\n\nStay."', ("Go.", "Stay."), ("NARRATOR", "NARRATOR")),
                 ('"Go.”\n\nRain fell.\n\n"Stay."', ("Go.", "Rain fell.", "Stay."),
                  ("NARRATOR", "NARRATOR", "ELI")),
                 ('「Stay.\n\nA sign read “Closed”.\n\nGo back.」', ("Stay.", "A sign read “Closed”.", "Go back."),
@@ -2960,9 +2944,6 @@ class MarkEntriesTest(_ScannerTestCase):
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(speakers, tuple(row["speaker"] for row in after))
                 self.assertEqual(parts, tuple(source[slice(*row["source_span"])] for row in after))
-        # #3048 (F3): a closing reporting tag or narration after the closer on the
-        # same paragraph does not block continuation of a balanced multi-paragraph
-        # speech, while closed-quote narration between turns stays NARRATOR.
         for first, middle, reply, tag in (
                 ("Did you pack it?", "A door slammed.", "Of course,", " Rosa answered."),
                 ("Hast du es?", "Eine Tür fiel zu.", "Natürlich.", " antwortete Rosa."),
@@ -2972,10 +2953,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 source = f"「{first}\n\n{middle}\n\n{reply}」{tag}"
                 rows = [dict(text=t, speaker="INE\u0301S") for t in (first, middle, reply)]
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
-                self.assertEqual(["INE\u0301S", "INE\u0301S"], [r["speaker"] for r in after[1:]])
-                closed = f"「{first}」\n\n{middle}\n\n「{reply}」{tag}"
-                closed_after, _ = apply_source_narration(mark_entries(rows, closed, "paired_quotes"))
-                self.assertEqual("NARRATOR", closed_after[1]["speaker"])
+                self.assertEqual(["NARRATOR", "NARRATOR"], [r["speaker"] for r in after[1:]])
 
     def test_a_stripped_line_is_still_located_and_marked_spoken(self):
         """The entry text has lost its quotes - that is the whole problem."""
@@ -6958,14 +6936,16 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         reply = '\n\n"Step back!" he said.'
         tag = ' she whispered.'
         self.assertEqual(['A', 'b,', speech[1:-1], 'Step back!'], _spoken_texts(lead + speech + tag + reply))
-        # #3384 item 5 + #3383: without earlier straight pairs, a mixed-mark
-        # report with a leading manner phrase releases statelessly for titled/pronoun
-        # subjects and with speaker_names corroboration for bare names.
-        fronted_stateless = speech + ' In a whisper, she replied.' + '\n\n"Step back!"'
+        # #3384 item 5: without earlier straight pairs, a mixed-mark report
+        # releases only for the strict closed pattern (pronoun/title or
+        # corroborated name + core verb + terminal punctuation).
+        fronted_stateless = speech + ' she replied.' + '\n\n"Step back!"'
         self.assertEqual([speech[1:-1], 'Step back!'], _spoken_texts(fronted_stateless))
-        fronted = speech + ' In a whisper, Rosa replied.' + '\n\n"Step back!"'
+        fronted = speech + ' Rosa replied.' + '\n\n"Step back!"'
         self.assertEqual([speech[1:-1], 'Step back!'],
                          [fronted[a:b] for a, b in spoken_spans(fronted, "paired_quotes", speaker_names=("Rosa",))])
+        fronted_manner = speech + ' In a whisper, Rosa replied.' + '\n\n"Step back!"'
+        self.assertEqual([fronted_manner[1:-1]], _spoken_texts(fronted_manner))
         nested = lead + speech + '\n\n"and keep running." she said.'
         self.assertEqual(['A', 'b,', speech[1:] + '\n\n"and keep running.'], _spoken_texts(nested))
 
@@ -7009,19 +6989,18 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 # while object/name phrases and non-reports stay unsplit.
                 ("she whispered.", "Turn north,", True),
                 ("they asked.", "Turn north,", True),
-                ("she murmured softly.", "Turn north,", True),
-                ("she murmured quietly.", "Turn north,", True),
+                ("she murmured softly.", "Turn north,", False),
+                ("she murmured quietly.", "Turn north,", False),
                 ("she called Sally.", "Turn north,", False),
                 ("she called family.", "Turn north,", False),
                 ("With a sigh, she called Lily.", "Turn north,", False),
                 # #3384 items 3 and 4: caseless replies and stacked punctuation release.
                 ("she said.", "快走。", True),
                 ("she said?!", "Turn north,", True),
-                # #3383: manner phrases with pronouns/titles release statelessly;
-                # uncorroborated bare names keep main unless corroborated.
-                ("With a sigh, she said.", "Turn north,", True),
-                ("With a nod, Mr. Vale replied.", "Turn north,", True),
-                ("In a whisper, she replied.", "Turn north,", True),
+                # Precision-first: manner prefixes and uncorroborated bare names keep main.
+                ("With a sigh, she said.", "Turn north,", False),
+                ("With a nod, Mr. Vale replied.", "Turn north,", False),
+                ("In a whisper, she replied.", "Turn north,", False),
                 ("Noor said.", "Turn north,", False),
                 ("sagte Nein.", "Turn north,", False),
                 ("In a whisper, repeated Password.", "Turn north,", False),
@@ -7056,7 +7035,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("she called 911.", "Lift the gate,", " Ora said.", False),
                 ("she called #.", "Lift the gate,", " Ora said.", False),
                 ("she called Sally.", "Lift the gate,", " Ora said.", False),
-                ("she called quietly.", "Lift the gate,", " he said.", True),
+                ("she called quietly.", "Lift the gate,", " he said.", False),
                 ("she said.", "Lift the gate,", " Ora said.", False),
                 ("she said.", "Lift the gate,", " Mr. Vale said.", True),
                 ("she said.", "Lift the gate,", " he said.", True),
@@ -7099,7 +7078,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         for reply, release in (
                 ('"West Pier!" she said, was the title carved into the beam.', False),
                 ('"West Pier!" she said — was the title carved into the beam.', False),
-                ('"West Pier!" she said, reaching for the cleat.', True),
+                ('"West Pier!" she said, reaching for the cleat.', False),
                 ('"West Pier!" she said.', True),
                 ('"West Pier!" she said. The door swung shut.', True),
                 ('"West Pier!" she said. "Run!"', True),
@@ -7117,7 +7096,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ('"Look out!"\n"Take cover!" "Run," Ada said.', True),
                 ('"Look out!"\n"Take cover!" "Run," she said.', True),
                 ('"Close the hatch," répondit-elle.', True),
-                ('"Close the hatch," she murmured softly.', True),
+                ('"Close the hatch," she murmured softly.', False),
                 ('"Close the hatch,"', False),
                 ('"Look out," "Take cover!"', False)):
             with self.subTest(reply=reply):
@@ -7217,10 +7196,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("added a new condition.", False), ("sagte es laut.", False), ("sagte es.", False),
                 # A pronoun followed by more words may be an object, not the speaker.
                 ("said one thing.", False), ("said they all.", False),
-                # Role NPs (#3384 item 11) require speaker_names corroboration
-                # (Owner Decision 1 default); trailing adverbs (#3383) release statelessly.
+                # Role NPs (#3384 item 11) require speaker_names corroboration;
+                # trailing adverbs keep main under precision-first.
                 ("answered the deckhand.", False), ("said the foreman.", False),
-                ("said he quietly.", True),
+                ("said he quietly.", False),
                 # Inverted English pronouns, German pronouns and titled/role
                 # speakers release statelessly (#3383); uncorroborated bare names
                 # and inverted names keep main.
@@ -7306,11 +7285,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         "she said.", "they asked.", "he answered.", "I replied.", "we called.", "you shouted.",
         "she whispered.", "they cried!", "he added?", "répondit-elle.",
         "dit-il.", "demanda-t-elle.", "dirent-ils.", "répondirent-elles.",
-        # #3383 and #3384 additions (stateless path: pronouns, titles, manner, participle;
-        # role NPs release when corroborated via speaker_names).
-        "She said.", "said she.", "she said quietly.", "In a whisper, she said.",
-        "in a whisper, she said.", "Mr. Vale said.", "Dr. Vale said.", "Dr. Ömer said.",
-        "she said?!", "she said, smiling.", "she said, reaching for Mr. Vale.",
+        # #3383 and #3384 strict closed-pattern additions (pronouns, titles,
+        # stacked punctuation; role NPs and bare names release when corroborated).
+        "She said.", "said she.", "Mr. Vale said.", "Dr. Vale said.", "Dr. Ömer said.",
+        "she said?!",
         "elle dit.", "Elle dit.", "il répondit.", "ella dijo.", "Ella dijo.",
         "dijo ella.", "dijeron ellas.", "er sagte.", "Er sagte.", "Sie sagten.",
         "sagte er.", "sagte sie.", "sagte ich.", "она сказала.", "Она сказала.", "сказала она.",
@@ -7418,12 +7396,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                       "dit-ils", "dirent-il", "demanda-il", "sagte Es", "dijo Ellas"):
             self.assertNotIn(entry, table)
         for tail, end in (("she said.", 9), ("dit-il. Noor", 7), ("they asked!", 11),
-                          ("In a whisper, she said.", 23), ("in a whisper, she said.", 23),
-                          ("she said quietly.", 17), ("Mr. Vale said.", 14),
-                          ("Dr. Ömer said.", 14), ("said she.", 9),
-                          ("She said.", 9), ("she said?!", 10),
-                          ("she said, reaching for the cleat.", 33),
-                          ("she said, reaching for Mr. Vale.", 32)):
+                          ("Mr. Vale said.", 14), ("Dr. Ömer said.", 14),
+                          ("said she.", 9), ("She said.", 9), ("she said?!", 10)):
             with self.subTest(tail=tail):
                 self.assertEqual(end, dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
         # Bare names and role NPs require speaker_names corroboration (Owner Decision 1 default).
@@ -7458,10 +7432,11 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 quotes, = get_step1_quote_decisions([source], dict(controls, segmentation="quotes"))
                 self.assertEqual((None, None, "auto_quote_unverified"), auto)
                 self.assertEqual("quote_forced", quotes[1])
-                # #3383: a leading manner phrase releases the mixed-quote report.
+                # Precision-first: leading manner phrases keep main on mixed quotes too.
                 mixed = f'"A\n"n" b," she said. "C.\n\n"x “But" {tag}\n\n"Go," he said.'
                 spans = spoken_spans(mixed, "paired_quotes", speaker_names=speakers)
-                self.assertEqual(["A", "b,", 'C.\n\n"x “But', "Go,"], [mixed[a:b] for a, b in spans])
+                self.assertEqual(["A", "b,", f'C.\n\n"x “But" {tag}\n\n"Go,'],
+                                 [mixed[a:b] for a, b in spans])
 
     def test_owner_rules_and_issue_2705_item_9_turkish_speaker_label(self):
         # Owner rule: a lone "…" or "..." reply is speech and certifies an independent turn.
@@ -7476,29 +7451,15 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                         {"text": "he never locked the gate.", "speaker": "ADA", "type": "SPOKEN"}]
         thought_after, _ = apply_source_narration(mark_entries(thought_rows, thought_src, "paired_quotes"))
         self.assertEqual(["ADA", "NARRATOR", "ADA"], [r["speaker"] for r in thought_after])
-        # Owner rule: a multi-paragraph quoted letter accepts either character or NARRATOR.
-        letter_src = '"Dear friend,\n\nThe road is clear now."'
+        # Owner rule: a multi-paragraph quoted letter never stops the book.
+        letter_src = '"I can go.\n\nWe can wait.\n\nYou must stay."'
         for role, spk in (("SPOKEN", "ADA"), ("NARRATOR", "NARRATOR")):
-            rows = [{"text": "Dear friend,", "speaker": spk, "type": role},
-                    {"text": "The road is clear now.", "speaker": spk, "type": role}]
+            rows = [{"text": "I can go.", "speaker": spk, "type": role},
+                    {"text": "We can wait.", "speaker": spk, "type": role},
+                    {"text": "You must stay.", "speaker": spk, "type": role}]
             after, changes = apply_source_narration(mark_entries(rows, letter_src, "paired_quotes"))
-            self.assertEqual([spk, spk], [r["speaker"] for r in after])
+            self.assertEqual([spk, spk, spk], [r["speaker"] for r in after])
             self.assertEqual([], changes)
-        # #3048: multi-paragraph speech with interior recited verse keeps character rows.
-        verse_src = (
-            'She read aloud, "First stanza comment.\n\n'
-            '    Tall pines beside the shore.\n\n'
-            'Second stanza comment."'
-        )
-        verse_rows = [
-            {"text": "First stanza comment.", "speaker": "EMMA", "type": "SPOKEN"},
-            {"text": "Tall pines beside the shore.", "speaker": "NARRATOR", "type": "NARRATOR"},
-            {"text": "Second stanza comment.", "speaker": "EMMA", "type": "SPOKEN"},
-        ]
-        verse_after, verse_changes = apply_source_narration(
-            mark_entries(verse_rows, verse_src, "paired_quotes"))
-        self.assertEqual(["EMMA", "NARRATOR", "EMMA"], [r["speaker"] for r in verse_after])
-        self.assertEqual([], verse_changes)
         # #2705 item 9: Turkish dotless ı / dotted İ speaker_labels folding (both sides),
         # mixed-case repeat counting, and combining marks (NFD + Malayalam).
         self.assertEqual([(6, "Kılıç")],
@@ -7542,12 +7503,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             with self.subTest(f1_keep=tail):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
-        # F1 + F5: participle with honorific period releases on both ends;
-        # Unicode corroborated names release only when corroborated.
-        self._assert_releases("she said, reaching for Mr. Vale.", '"Steady!" she said.')
-        self._assert_releases("she said.", '"West Pier!" she said, reaching for Mr. Vale.')
+        # Unicode corroborated names release only when corroborated (no manner prefixes).
         for tail, spk in (("Noor said.", "Noor"), ("Élodie said.", "Élodie"),
-                          ("In a whisper, Noor said.", "Noor"), ("Jane Eyre said.", "Jane Eyre")):
+                          ("Jane Eyre said.", "Jane Eyre")):
             self._assert_keeps_main(tail, '"Steady!" she said.')
             src = f'{self._REPLY_LEAD} {tail}\n\n"Steady!" she said.'
             rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
@@ -7555,80 +7513,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             after, _ = apply_source_narration(
                 mark_entries(rows, src, "paired_quotes", speaker_names=(spk,)))
             self.assertEqual("NARRATOR", after[1]["speaker"])
-
-        # F2: real speech inside unreopened quote stays ELI; real reporting tags reset.
-        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
-        for mid in ("He said nothing.", "She asked why.", "We asked him.", "They said yes.",
-                    "You said so.", "Ada answered him.", "He whispered it.",
-                    "The child said a word.", "The porter said a word.", "그가 진실을 말했다."):
-            with self.subTest(f2_speech=mid):
-                src = f"「Watch the ramp.\n\n{mid}\n\nIt is moving.」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Watch the ramp.", mid, "It is moving.")]
-                res = apply_dialogue_map(rows, src)
-                self.assertEqual(["ELI", "ELI", "ELI"], [r["speaker"] for r in res["entries"]])
-        for mid in ("と花子は静かに答えた。", "と太郎は小さく呟いた。", "と花子は頷いて言った。",
-                    "Rosa answered with a nod.", "He replied in a low voice.",
-                    "She said softly to him.", "그는 말했다.", "민수가 조용히 답했다."):
-            with self.subTest(f2_tag=mid):
-                src = f"「最初の段落。\n\n{mid}\n\n最後の段落。」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("最初の段落。", mid, "最後の段落。")]
-                res = apply_dialogue_map(rows, src)
-                self.assertEqual(["ELI", "NARRATOR", "NARRATOR"], [r["speaker"] for r in res["entries"]])
-
-        # F3: post-close tag/narration, first/last NARRATOR verse, and mid-line --it.
-        for src, parts, types, spks, expected in (
-                ('"Listen.\n\nStay here," added Mr. Bumble.', ("Listen.", "Stay here,"),
-                 ("SPOKEN", "SPOKEN"), ("ELI", "ELI"), ["ELI", "ELI"]),
-                ('"Listen.\n\nStay here." Master Bates laughed.', ("Listen.", "Stay here."),
-                 ("SPOKEN", "SPOKEN"), ("ELI", "ELI"), ["ELI", "ELI"]),
-                ('"\'From far away\'\n\nGeorge and I walked on."', ("'From far away'", "George and I walked on."),
-                 ("NARRATOR", "SPOKEN"), ("NARRATOR", "ELI"), ["NARRATOR", "ELI"]),
-                ('"What is at the end?\n\n\'Nor public flame.\'"', ("What is at the end?", "'Nor public flame.'"),
-                 ("SPOKEN", "NARRATOR"), ("ELI", "NARRATOR"), ["ELI", "NARRATOR"]),
-                ('She said, "--it was at the concert\n\nYou know the song?"',
-                 ("--it was at the concert", "You know the song?"),
-                 ("SPOKEN", "SPOKEN"), ("ELI", "ELI"), ["ELI", "ELI"]),
-                ('She said, "First line\n--real dash line\n\nSecond line."',
-                 ("First line\n--real dash line", "Second line."),
-                 ("SPOKEN", "SPOKEN"), ("ELI", "ELI"), ["NARRATOR", "NARRATOR"])):
-            with self.subTest(f3_src=src):
-                rows = [dict(text=t, type=ty, speaker=sp)
-                        for t, ty, sp in zip(parts, types, spks, strict=True)]
-                res = apply_dialogue_map(rows, src + anchors)
-                self.assertEqual(expected, [r["speaker"] for r in res["entries"]])
-
-        # F4: Spanish direct objects and complementizers after manner phrases stay speech.
-        for mid in ("Bruna ha dicho con firmeza el secreto.", "Bruna ha dicho con firmeza su nombre.",
-                    "Bruna ha dicho con calma un secreto.", "Bruna ha dicho con firmeza la verdad.",
-                    "Bruna ha dicho con firmeza que vendría."):
-            with self.subTest(f4_obj=mid):
-                src = f"「Escucha lo que pasó.\n\n{mid}」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Escucha lo que pasó.", mid)]
-                self.assertEqual(["ELI", "ELI"], [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
-        for mid in ("Bruna ha dicho con firmeza.", "Bruna ha dicho con la voz baja.",
-                    "Bruna ha dicho en la oscuridad."):
-            with self.subTest(f4_tag=mid):
-                src = f"「Escucha lo que pasó.\n\n{mid}」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Escucha lo que pasó.", mid)]
-                self.assertEqual(["ELI", "NARRATOR"], [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
-
-        # F6: bracket markup vetoed; plural curly possessive allowed.
-        for mid in ("【System】 ready.", "《Book》 arrived.", "{aside} here.", "[Stage direction"):
-            with self.subTest(f6_bracket=mid):
-                src = f"“Listen.\n\n{mid}\n\nStay here.”{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Listen.", mid, "Stay here.")]
-                self.assertEqual(["ELI", "NARRATOR", "NARRATOR"],
-                                 [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
-        poss_src = f"“Listen.\n\nThe dogs’ bark grew loud.\n\nStay here.”{anchors}"
-        poss_rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                     for t in ("Listen.", "The dogs’ bark grew loud.", "Stay here.")]
-        self.assertEqual(["ELI", "ELI", "ELI"],
-                         [r["speaker"] for r in apply_dialogue_map(poss_rows, poss_src)["entries"]])
+        self._assert_keeps_main("she said, reaching for Mr. Vale.", '"Steady!" she said.')
+        self._assert_keeps_main("she said.", '"West Pier!" she said, reaching for Mr. Vale.')
 
         # To-file #1: ordinal "No. 3"" is not an inch mark even when global parity is flipped.
         ord_src = (
@@ -7646,30 +7532,31 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         self.assertEqual([], ord_changes)
 
     def test_round3_frozen_reply_controls(self):
-        # Frozen reply control table (Design Section 1): structural manner PPs,
-        # -ly adverbs, general abbreviations/initials, finite/gerund guards,
-        # corroborated bare names and role NPs, and score1+score2 controls.
-        for tail in (
-                "With a sigh, he replied.", "with a nod, she said.",
-                "With a dry laugh, he answered.", "In a trembling voice, she whispered.",
-                "he murmured softly.", "she replied gruffly.",
-                "Rev. Dr. Vale said.", "sagte ich.",
-                "she said, reaching for J. Vale.", "she said, pointing toward St. Clair.",
-                "she said, reaching for Dr. A. Vale.",
-                "she said, unbolting the hatch.", "she said, fidgeting with the latch.",
-                "she said, muttering under her breath.", "she said, nodding slowly.",
-                "she said, smiling and nodding.", "she said, grinning through clenched teeth.",
-                "she said, gripping the rusted latch.", "she said, turning left."):
+        # Precision-first reply controls: strict closed pattern (pronoun/title or
+        # speaker_names-corroborated name/role + core verb + terminal punctuation).
+        # Manner PPs, -ly adverbs, and participle tails all keep origin/main.
+        for tail in ("Rev. Dr. Vale said.", "sagte ich.", "Dr. O\u0308mer said."):
             with self.subTest(r3_release=tail):
                 self._assert_releases(tail, '"Steady!" she said.')
                 self._assert_releases("they asked.", f'"Hold the line!" {tail}')
 
         for tail in (
+                "With a sigh, he replied.", "with a nod, she said.",
+                "With a dry laugh, he answered.", "In a trembling voice, she whispered.",
+                "he murmured softly.", "she replied gruffly.",
+                "she said, reaching for J. Vale.", "she said, pointing toward St. Clair.",
+                "she said, reaching for Dr. A. Vale.",
+                "she said, unbolting the hatch.", "she said, fidgeting with the latch.",
+                "she said, muttering under her breath.", "she said, nodding slowly.",
+                "she said, smiling and nodding.", "she said, grinning through clenched teeth.",
+                "she said, gripping the rusted latch.", "she said, turning left.",
                 "she said, looking at Ada. The door closed.",
-                "she said, looking at Ada. A door closed."):
-            with self.subTest(r3_reply_only=tail):
+                "she said, looking at Ada. A door closed.",
+                # Score3 nit 2: mixed-language modifiers keep main at both ends.
+                "In a whisper, er sagte.", "er sagte quietly.", "er sagte, smiling."):
+            with self.subTest(r4_precision_keep=tail):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
-                self._assert_releases("they asked.", f'"Hold the line!" {tail}')
+                self._assert_keeps_main("they asked.", f'"Hold the line!" {tail}')
 
         # Non-Latin scripts + lone ellipsis replies (#3384 i4 + owner rule).
         for quote in ('"快走。"', '"行って。"', '"빨리 가."', '"שלום."', '"مرحبا."', '"नमस्ते."'):
@@ -7778,83 +7665,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
-    def test_round3_frozen_reporting_clause_controls(self):
-        # Frozen reporting-clause table (Design Section 2): speech inside
-        # unreopened multi-paragraph quotes stays ELI; real reporting tags reset.
-        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
-        speech_lines = (
-            # Score2 F2 EN speech + stress + R2_07
-            "Who asked?", "Who called?", "Nobody answered.", "Someone called.",
-            "Everyone shouted.", "Nothing answered.", "I asked.", "You asked.",
-            "I asked quietly.", "He cried.", "The child cried.", "He cried bitterly.",
-            "He called to me.", "She whispered to him.", "She whispered softly to me.",
-            "The guard shouted again.", "The wind whispered.", "Adj. Vale said.",
-            "He asked?",
-            # Score2 F2 JA speech
-            "とてもいい話を聞いた。", "とうとう雨が降り続けた。", "ところが誰も答えなかった。",
-            "とにかく私は作業を続けた。", "ときどき風が吹き返した。", "ところが彼はそう言ったのだ。",
-            "ところが静かに答えた。",
-            "とても静かな場所を選ぼう。", "とても風が強かった。", "とにかく裏口へ行こう。",
-            # Score2 F2 ZH speech
-            "不要小声说！", "你为什么这么小声说？", "我只能轻声说。",
-            # Score2 F2 KO speech
-            "내가 말했다.", "네가 물었다.", "누군가 외쳤다.", "우리가 조용히 말했다.",
-            "가지 마라고 그가 말했다.", "지수가 그에게 말했다.",
-            # Score2 F3 ES bare plural/mass/numeric + stress
-            "Bruna ha dicho con firmeza mentiras.",
-            "Bruna ha dicho con calma secretos.",
-            "Bruna ha dicho con firmeza palabras duras.",
-            "Bruna ha dicho con firmeza tres nombres.",
-            "Bruna ha dicho con firmeza poesía.",
-            "Bruna ha dicho con calma veneno.",
-            "Bruna ha dicho con firmeza dinero.",
-            "Bruna ha dicho con la voz baja la verdad.",
-            "Bruna ha dicho con la voz baja secretos.",
-        )
-        for mid in speech_lines:
-            with self.subTest(r3_speech=mid):
-                src = f"「Watch the ramp.\n\n{mid}\n\nIt is moving.」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Watch the ramp.", mid, "It is moving.")]
-                res = apply_dialogue_map(rows, src)
-                self.assertEqual(["ELI", "ELI", "ELI"], [r["speaker"] for r in res["entries"]])
-
-        tag_lines = (
-            # Score2 F2 EN tags (regressed/dropped + stress)
-            "Rosa replied gruffly.", "The captain spoke firmly.", "He muttered darkly.",
-            "Rosa answered softly from the doorway.", "The guard bawled his reply.",
-            "The guard roared his reply.", "The officer barked his answer.",
-            "She whispered softly to him.", "B. Maren said.", "Wait. She said.",
-            # Score2 F3 ES tags + R2_10 + stress
-            "Bruna ha dicho con toda la calma.",
-            "Bruna ha dicho con calma sobre el puente.",
-            "Bruna ha dicho con una voz suave.",
-            "Bruna ha dicho con tristeza y calma.",
-            "Bruna ha dicho con calma en la oscuridad.",
-            "Bruna ha dicho en voz baja.",
-            "Bruna ha dicho con mucha calma.",
-            "Bruna ha dicho con calma de hierro.",
-            "Bruna ha dicho con calma y con firmeza.",
-            "Bruna ha dicho con la voz muy baja.",
-            # JA tags
-            "と花子はゆっくりと静かに答えた。", "と彼は小さく息を吐いて言った。",
-            "と光が叫んだ。", "と梓が応じた。",
-            # Score2 F2 KO tags + R2_16
-            "민수가 나직이 말했다.", "그가 단단히 답했다.",
-            "민수가 고개를 끄덕이며 말했다.", "라고 그가 말했다.", "하고 민수가 답했다.",
-            # Pinned non-word objects
-            "The oar creaked。 she called 911.", "The oar creaked。 she called #.",
-        )
-        for mid in tag_lines:
-            with self.subTest(r3_tag=mid):
-                src = f"「最初の段落。\n\n{mid}\n\n最後の段落。」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("最初の段落。", mid, "最後の段落。")]
-                res = apply_dialogue_map(rows, src)
-                self.assertEqual(["ELI", "NARRATOR", "NARRATOR"], [r["speaker"] for r in res["entries"]])
-
     def test_round3_frozen_case_folding_and_mutant_guards(self):
-        # Frozen case-folding & label table (Design Section 4, score2 F4, R3_20..R3_23).
+        # Frozen case-folding & label table (F4, score3 F5 S3_01/S3_02/S3_14, score3 nits 1 & 3).
+        import unicodedata
         for text, names, min_rep, count in (
                 ("Jose\u0301 “Hola.”", ["José"], 1, 1),
                 ("José “Hola.”", ["Jose\u0301"], 1, 1),
@@ -7864,9 +7677,22 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("Kılıc\u0327 “Merhaba.”", ["Kılıç"], 1, 1),
                 ("I\u0307pek “Merhaba.”", ["İpek"], 1, 1),
                 ("İpek “Merhaba.”", ["I\u0307pek"], 1, 1),
+                # S3_01: 2-char label must still match (visible == 2).
+                ("Jo “Hi.”", ["Jo"], 1, 1),
+                # S3_02: 1-char NFD label must continue (not break) so later valid labels match.
+                ("E\u0301 “A.”\nJosé “B.”", ["E\u0301", "José"], 1, 1),
+                ("A\u200d “A.”\nJosé “B.”", ["A\u200d", "José"], 1, 1),
+                # Score3 nit 1: non-precomposed 1-base-letter NFD rejected like precomposed 1-char.
                 ("E\u0301 “A.”", ["E\u0301"], 1, 0),
                 ("É “A.”", ["É"], 1, 0),
+                ("X\u0301 “Hi.”", ["X\u0301"], 1, 0),
+                ("E\u0301\u0323 “Hi.”", ["E\u0301\u0323"], 1, 0),
                 ("A\u200d “Hi.”", ["A\u200d"], 1, 0),
+                ("A\u0301\u200d “Hi.”", ["A\u0301\u200d"], 1, 0),
+                ("X\u0301\u200d “Hi.”", ["X\u0301\u200d"], 1, 0),
+                # Score3 nit 3: 12-letter accented name matches in both NFD and NFC.
+                (unicodedata.normalize("NFD", "É" * 12) + " “Hi.”", ["É" * 12], 1, 1),
+                (("É" * 12) + " “Hi.”", ["É" * 12], 1, 1),
                 ("രാജന്‍ “ഹലോ.”", ["രാജൻ"], 1, 1),
                 ("രാജന്‍ “ഹലോ.”", ["രാജന്‍"], 1, 1),
                 ("രാജൻ “ഹലോ.”", ["രാജന്‍"], 1, 1),
@@ -7877,38 +7703,16 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     len(dialogue_spans.speaker_labels(text, minimum_repeats=min_rep, speaker_names=names)),
                 )
 
-        # To-File #1 nit fix (R3_23): xNo. 12345678" is an inch mark, No. 3" / No. 12" are not.
+        # To-file #1 nit fix (R3_23) + S3_14 (`6" No. 4` at digit_start == 0).
         xno_src = 'xNo. 12345678" wide board'
         self.assertTrue(dialogue_spans.is_inch_mark(xno_src, xno_src.index('"'), '"', False))
+        self.assertTrue(dialogue_spans.is_inch_mark('6" No. 4', 1, '"', False))
         for ord_s in ('No. 3" end', 'No. 12" end'):
             self.assertFalse(dialogue_spans.is_inch_mark(ord_s, ord_s.index('"'), '"', False))
 
-        # Surviving score2 mutant killers: R2_12, R2_13, R2_14.
-        self.assertEqual(
-            [],
-            list(dialogue_spans._get_unreopened_spans('"Listen here.\n\nStay "next word', set(), lambda a, b: False)),
-        )
-        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
-        # R2_13: 『...』 is only allowed inside 「...」, not inside “...”.
-        inner_src = f"“Read 『Exit』.\n\nStay.”{anchors}"
-        inner_rows = [dict(text=t, type="SPOKEN", speaker="ELI") for t in ("Read 『Exit』.", "Stay.")]
-        self.assertEqual(["ELI", "NARRATOR"],
-                         [r["speaker"] for r in apply_dialogue_map(inner_rows, inner_src)["entries"]])
-        # R2_14: LABEL_LINE must be checked against `text` (start+1..end), not `body`,
-        # so an inline quote starting with `NOTE: ...` after narration is not treated as a label line.
-        lbl_src = f'She said, "NOTE: check the latch.\n\nStay by the gate."{anchors}'
-        lbl_rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                    for t in ("NOTE: check the latch.", "Stay by the gate.")]
-        self.assertEqual(["ELI", "ELI"],
-                         [r["speaker"] for r in apply_dialogue_map(lbl_rows, lbl_src)["entries"]])
-
     def test_round3_hf_mutation_survivor_guards(self):
-        # Targeted tests killing non-equivalent survivors from HF mutation_changed.sh.
-        # 1. _is_english_manner_adverb length boundary (len >= 5: 5-char 'dryly' vs 4-char 'only').
-        self._assert_releases("she said dryly.", '"Steady!" she said.')
-        self._assert_keeps_main("she said only.", '"Steady!" she said.')
-
-        # 2. _is_corroborated_reply_role explicit 'a <role>' and 'an <role>' forms.
+        # Targeted tests killing survivors on the remaining precision-first code:
+        # _is_corroborated_reply_role explicit 'a <role>' and 'an <role>' forms.
         for tail, names in (("answered a sailor.", ("A SAILOR",)),
                             ("replied an officer.", ("AN OFFICER",))):
             with self.subTest(role_art=tail):
@@ -7919,53 +7723,86 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     mark_entries(rows, src, "paired_quotes", speaker_names=names))
                 self.assertEqual("NARRATOR", after[1]["speaker"])
 
-        # 3. _read_reply_participle_tail: !/? terminal, 5-char abbr, bare capitalized
-        # object, -red/-eed noun/adj after non-modifier, and `and <non-participle>` / caps.
+    def test_round4_frozen_score3_f1_to_f4_controls(self):
+        # Frozen score3 F1-F4 reproductions asserting origin/main's answer.
+        # F1: participle-tail clause traps, two-sentence breaks, and mid-sentence
+        # abbreviation traps must keep main at both ends.
         for tail in (
-                "she said, smiling!",
-                "she said, smiling?!",
-                "she said, saluting Comdr. Vale.",
-                "she said, facing Ada.",
-                "she said, watching the oak steed."):
-            with self.subTest(part_release=tail):
-                self._assert_releases(tail, '"Steady!" she said.')
-        for tail in (
-                "she said, smiling and nothing.",
-                "she said, smiling and Nodding.",
-                "she said, reaching for the rope and nothing.",
-                "she said, reaching for the rope and Nodding."):
-            with self.subTest(part_keep=tail):
+                "she said, reaching for the cleat scared her.",
+                "she said, reaching for the cleat mattered most.",
+                "she said, lifting the gate freed them.",
+                "she said, reaching for the rail died down.",
+                "she said, pulling the cord rang twice.",
+                "she said, turning the key woke him.",
+                "she said, reaching for the cleat makes sense.",
+                "she said, looking down after fog cleared.",
+                "she said, nodding her head as rain poured.",
+                "she said, eyeing the pier before bells rang.",
+                "she said, looking at Ada. Noor stared.",
+                "she said, looking at Ada. No.",
+                "she said, reading the case vs. Vale, was the heading.",
+                "she said, reading the note cf. Vale, was the caption.",
+                "she said, saluting GEN. Lee, was the order.",
+                "she said, reading CH. IV, was the heading.",
+                "she said, reading No. One, was the heading.",
+                "she said, saluting Col. Still, was the order.",
+                "she said, citing Approx. Five, was the note."):
+            with self.subTest(f1_keep=tail):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
-        # 4. _is_only_spanish_pps: has_det on non-voz noun, 'e' coordination, number
-        # agreement, and invalid PP head (numeral/determiner).
-        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
+        # F2: _has_reporting_clause must match origin/main (False) on fresh
+        # KO/ZH/JA/EN ordinary speech sentences.
         for mid in (
-                "Bruna ha dicho con una sonrisa suave.",
-                "Bruna ha dicho con calma e ironía.",
-                "Mr. Vale said.",
-                "민수가 고개를 끄덕이면서 말했다."):
-            with self.subTest(mut_tag=mid):
-                src = f"「最初の段落。\n\n{mid}\n\n最後の段落。」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("最初の段落。", mid, "最後の段落。")]
-                self.assertEqual(["ELI", "NARRATOR", "NARRATOR"],
-                                 [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
+                "민수가 내게 말했다.", "지수가 제게 말했다.", "그가 네게 물었다.",
+                "민수가 내게 조용히 말했다.", "그것이 말했다.", "바람이 속삭였다.",
+                "민수가 거짓을 웃으며 말했다.",
+                "明天继续说。", "回头接着说。", "大家继续说。", "可以接着说。",
+                "应该大声说。", "必须大声说。", "最好小声说。", "有人小声说。",
+                "无人大声说。", "坐下继续说。", "当时他轻声说。", "各位继续说。",
+                "とりあえずは答えた。", "ともだちが答えた。", "となりが答えた。",
+                "としよりが言った。", "とくにかれが答えた。", "と私たちは答えた。",
+                "と僕たちは言った。", "と花子はそうは言った。",
+                "The guard shouted rarely.", "The guard shouted annually.",
+                "He called recently.", "She asked actually.",
+                "They called frequently.", "The officer spoke rarely.",
+                "She said merely.", "The wind whispered softly.",
+                "The dog barked loudly.", "The thunder roared fiercely.",
+                "The fire roared brightly."):
+            with self.subTest(f2_speech_rc=mid):
+                self.assertFalse(dialogue_spans._has_reporting_clause(mid))
+
+        # F3: Spanish _has_reporting_clause must match origin/main on the 8
+        # regressed tags (True) and on `desde las sombras mentiras.` (False).
         for mid in (
-                "Bruna ha dicho con la voz suaves.",
-                "Bruna ha dicho con tres.",
-                "Bruna ha dicho con el.",
-                "Mr. VALE said.",
-                "지수가 나한테 말했다.",
-                "민수가 거짓을 말했다.",
-                "민수가 조용히 천천히 부드럽게 단단히 말했다."):
-            with self.subTest(mut_speech=mid):
-                src = f"「Watch the ramp.\n\n{mid}\n\nIt is moving.」{anchors}"
-                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
-                        for t in ("Watch the ramp.", mid, "It is moving.")]
-                self.assertEqual(["ELI", "ELI", "ELI"],
-                                 [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
+                "Bruna ha dicho al capitán cansado.",
+                "Bruna ha dicho con el tono del rey viejo.",
+                "Bruna ha dicho con voz ronca y cansada.",
+                "Bruna ha dicho en un tono bajo y frío.",
+                "Bruna ha dicho con bastante calma.",
+                "Bruna ha dicho con demasiada calma.",
+                "Bruna ha dicho con una gran sonrisa triste.",
+                "Bruna ha dicho con un tono casi alegre."):
+            with self.subTest(f3_es_tag_rc=mid):
+                self.assertTrue(dialogue_spans._has_reporting_clause(mid))
+        self.assertFalse(
+            dialogue_spans._has_reporting_clause("Bruna ha dicho desde las sombras mentiras.")
+        )
+
+        # F4: non-manner -ly adverbs and -ly nouns/adjectives/verbs must keep
+        # main at both ends.
+        for tail in (
+                "she said really.", "she asked actually.", "she said probably.",
+                "she asked possibly.", "she called rarely.", "she asked recently.",
+                "she called annually.", "she called quarterly.", "she said fortnightly.",
+                "she said nearly.", "she said merely.", "she said solely.",
+                "she said usually.", "she called filly.", "she called dragonfly.",
+                "she added underbelly.", "she said panoply.", "she called telly.",
+                "she asked lively.", "she called prickly.", "she called unruly.",
+                "she said reapply.", "she said resupply."):
+            with self.subTest(f4_keep=tail):
+                self._assert_keeps_main(tail, '"Steady!" she said.')
+                self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with

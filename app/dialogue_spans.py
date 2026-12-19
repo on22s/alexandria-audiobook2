@@ -24,6 +24,7 @@ that does not mark dialogue".
 """
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
+from itertools import pairwise
 import logging
 import re
 import unicodedata
@@ -2171,37 +2172,6 @@ def _fold_speaker_label_key(name):
     return get_case_folded(unicodedata.normalize("NFC", collapsed))
 
 
-# Closed grammatical classes shared by reply attributions and reporting clauses (Rule 15).
-# Non-adverb English words of len >= 5 ending in -ly (nouns, verbs, adjectives,
-# frequency/time words that can be direct objects or non-manner modifiers).
-_ENGLISH_NON_ADVERB_LY = frozenset(
-    "family reply apply supply imply comply multiply "
-    "belly bully folly gully holly jelly rally sally tally "
-    "assembly monopoly anomaly homily doily butterfly firefly "
-    "early daily weekly monthly yearly hourly nightly "
-    "likely unlikely lovely lonely friendly silly chilly hilly "
-    "deadly costly ghostly ghastly beastly elderly orderly "
-    "cowardly miserly timely untimely homely comely stately "
-    "sprightly unsightly curly burly surly gangly lanky "
-    "jolly dolly lolly molly polly kelly wally billy willy emily "
-    "italy sicily manly womanly bodily earthly heavenly "
-    "brotherly fatherly motherly sisterly scholarly neighborly "
-    "masterly leisurely".split()
-)
-
-
-def _is_english_manner_adverb(word):
-    """Structural check for English -ly manner adverbs (no open-class adverb list)."""
-    return (
-        len(word) >= 5
-        and word.isascii()
-        and word.islower()
-        and word.isalpha()
-        and word.endswith("ly")
-        and word not in _ENGLISH_NON_ADVERB_LY
-    )
-
-
 _REPLY_HONORIFICS = frozenset((
     "Mr.", "Mrs.", "Ms.", "Miss", "Dr.", "Prof.", "Capt.", "Rev.",
     "Lt.", "Col.", "Insp.", "Det.", "Sen.", "Sir", "Lady", "Lord",
@@ -2211,62 +2181,6 @@ _REPLY_HONORIFICS = frozenset((
 # speaker_names corroboration. Populate this frozenset to re-enable stateless
 # role nouns without touching any other code.
 _REPLY_STATELESS_ROLE_NOUNS = frozenset()
-# Closed-class -ing prepositions, conjunctions, indefinites, and non-participle stems.
-_REPLY_NON_PARTICIPLE_ING = frozenset(
-    "during according including excluding regarding concerning notwithstanding "
-    "pending barring considering pertaining relating owing assuming providing "
-    "supposing depending belonging corresponding "
-    "nothing something anything everything thing "
-    "bring spring string sling sting swing cling fling wring "
-    "morning evening ceiling building".split()
-)
-# Closed-class English finite auxiliaries/modals/copulas and clause subordinators
-# that cannot occur inside a short participial tail.
-_REPLY_FINITE_VERBS = frozenset(
-    "is am are was were be been being has have had do does did "
-    "will would shall should can could may might must "
-    "became becomes seemed seems remained remains appeared appears".split()
-)
-_REPLY_SUBORDINATORS = frozenset(
-    "that which who whom whose when while where because although though "
-    "unless until if whether since than but or nor so yet".split()
-)
-# Closed-class English irregular finite past verbs (cannot act as a predicate
-# after a content noun inside a participial tail).
-_REPLY_IRREGULAR_PAST_VERBS = frozenset(
-    "went came made took gave got told said read stood sat fell ran left "
-    "kept felt meant grew knew saw heard found brought thought held began "
-    "broke spoke wrote drew threw blew flew wore bore shook drove rose "
-    "chose froze stole struck met led paid sold caught taught fought bought "
-    "sent spent built lost".split()
-)
-_PARTICIPLE_MODIFIER_PREFIXES = frozenset(
-    "the a an his her their my our your its this that these those "
-    "with through in on at from over under against by into onto for to "
-    "very quite more most half well ill".split()
-)
-# Closed-class grammatical starters that can immediately follow a verbal participle.
-# Static noun-locators `on`, `in`, `of` are deliberately excluded so sign/label
-# phrases (`heading on the beam`, `opening in the fence`, `setting of the stone`)
-# never pass as participial action beats.
-_PARTICIPLE_IMMEDIATE_STARTERS = frozenset(
-    "the a an his her their my our your its this that these those "
-    "him them me us it himself herself themselves myself ourselves "
-    "one both each some all another no "
-    "for at to toward towards into onto with without from against "
-    "over under through across past behind beside around upon about "
-    "up down out back away off aside forward ahead closer nearer "
-    "left right inside outside upstairs downstairs home "
-    "harder once twice".split()
-)
-# Closed-class capitalized words that begin a new English sentence rather than
-# continuing an abbreviation (`Ada. The door closed.`, `J. Vale. He stepped back.`).
-_REPLY_SENTENCE_STARTERS = frozenset(
-    "The A An He She They It We You I This That These Those There Here "
-    "Then Now But And Or So Yet When While After Before No Yes Not "
-    "Still Soon Once Only Just My His Her Our Their All Some One".split()
-)
-_REPLY_MANNER_PREFIX_RE = re.compile(r"(?:[Ii]n|[Ww]ith) an? (?:[a-z]{2,} )?[a-z]{2,}, ")
 _REPLY_PAIR_RE = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
 _REPLY_NAME_PART = rf"[^\W\d_](?:[^\W\d_]|[{_LABEL_COMBINING_MARKS}])*"
 _REPLY_NAME_TOKEN = rf"{_REPLY_NAME_PART}(?:['’-]{_REPLY_NAME_PART})*"
@@ -2284,12 +2198,7 @@ _REPLY_ROLE_SUBJECT_RE = re.compile(
 _REPLY_ROLE_INVERTED_RE = re.compile(
     rf"({_REPLY_ENGLISH_VERB_ALT}) (the|a|an) ([a-z]+(?:[- ][a-z]+)?)\b"
 )
-_REPLY_ADVERB_RE = re.compile(r" ([a-z]+)")
 _REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
-_REPLY_PARTICIPLE_START_RE = re.compile(r", ([a-z]{2,}ing)\b")
-_REPLY_PARTICIPLE_FORBIDDEN = frozenset('"“”„「」『』«»\r\n,;:…')
-_REPLY_PARTICIPLE_MAX_WORDS = 8
-_REPLY_PARTICIPLE_MAX_CHARS = 64
 
 
 def _is_capitalized_name(token):
@@ -2323,89 +2232,6 @@ def _is_corroborated_reply_role(role, corroborated_names):
     )
 
 
-def _read_reply_participle_tail(text, start, limit):
-    """-> end offset of a bounded structural participial tail with no second clause, or None."""
-    match = _REPLY_PARTICIPLE_START_RE.match(text, start, limit)
-    if match is None or match.group(1) in _REPLY_NON_PARTICIPLE_ING:
-        return None
-    scan_limit = min(limit, start + _REPLY_PARTICIPLE_MAX_CHARS)
-    pos = match.end()
-    end_pos = None
-    while pos < scan_limit:
-        char = text[pos]
-        if char in _REPLY_PARTICIPLE_FORBIDDEN:
-            return None
-        if char in "!?":
-            while pos < limit and text[pos] in "!?":
-                pos += 1
-            end_pos = pos
-            break
-        if char == ".":
-            if pos + 1 < limit and text[pos + 1] == ".":
-                return None
-            tok_start = pos
-            while tok_start > match.end() and not text[tok_start - 1].isspace():
-                tok_start -= 1
-            tok = text[tok_start:pos]
-            is_abbr = (
-                (len(tok) == 1 and tok.isupper())
-                or (2 <= len(tok) <= 5 and tok[0].isupper() and tok[1:].islower())
-            )
-            if (is_abbr and pos + 2 < limit and text[pos + 1] == " "
-                    and (text[pos + 2].isupper() or text[pos + 2].isdigit())):
-                nxt_end = pos + 2
-                while nxt_end < limit and (text[nxt_end].isalnum() or text[nxt_end] in "'’-"):
-                    nxt_end += 1
-                next_tok = text[pos + 2:nxt_end]
-                next_is_abbr = nxt_end < limit and text[nxt_end] == "."
-                if next_is_abbr or next_tok not in _REPLY_SENTENCE_STARTERS:
-                    pos += 1
-                    continue
-            end_pos = pos + 1
-            break
-        pos += 1
-    if end_pos is None or end_pos - start > _REPLY_PARTICIPLE_MAX_CHARS:
-        return None
-    rest_text = text[match.end():end_pos].rstrip(".!?").strip()
-    if not rest_text:
-        return end_pos
-    rest_tokens = rest_text.split()
-    if len(rest_tokens) >= _REPLY_PARTICIPLE_MAX_WORDS:
-        return None
-    first_raw = rest_tokens[0].rstrip(".")
-    first_low = first_raw.lower()
-    if first_low == "and":
-        if not (len(rest_tokens) >= 2 and rest_tokens[1].islower()
-                and rest_tokens[1].endswith("ing")
-                and rest_tokens[1] not in _REPLY_NON_PARTICIPLE_ING):
-            return None
-    elif not (
-        first_low in _PARTICIPLE_IMMEDIATE_STARTERS
-        or first_raw[:1].isupper()
-        or _is_english_manner_adverb(first_raw)
-    ):
-        return None
-    for idx, raw_tok in enumerate(rest_tokens):
-        low = raw_tok.rstrip(".").lower()
-        if low in _REPLY_FINITE_VERBS or low in _REPLY_SUBORDINATORS:
-            return None
-        if idx >= 1:
-            prev_low = rest_tokens[idx - 1].rstrip(".").lower()
-            if prev_low not in _PARTICIPLE_MODIFIER_PREFIXES:
-                if low in _REPLY_IRREGULAR_PAST_VERBS:
-                    return None
-                if (len(low) >= 5 and low.islower() and low.isalpha()
-                        and low.endswith("ed") and not low.endswith(("eed", "red"))):
-                    return None
-        if low == "and":
-            if not (idx + 1 < len(rest_tokens)
-                    and rest_tokens[idx + 1].islower()
-                    and rest_tokens[idx + 1].endswith("ing")
-                    and rest_tokens[idx + 1] not in _REPLY_NON_PARTICIPLE_ING):
-                return None
-    return end_pos
-
-
 def _match_reply_core(text, pos, limit, corroborated_names=None):
     """-> end offset of a closed-evidence attribution core at `pos`, or None."""
     pair = _REPLY_PAIR_RE.match(text, pos, limit)
@@ -2435,32 +2261,20 @@ def _match_reply_core(text, pos, limit, corroborated_names=None):
 
 
 def _read_reply_attribution(text, start, limit, corroborated_names=None):
-    """-> the end of an evidenced reporting attribution starting at `start`, or None.
+    """-> the end of a strict closed-pattern attribution starting at `start`, or None.
 
     Accepts closed-table pronoun/verb pairs (in English, French, Spanish, German,
     Russian, Italian, Portuguese, Dutch and Polish), titled English speakers,
-    and speaker-corroborated bare names or role NPs, with an optional structural
-    leading manner PP, optional trailing `-ly` manner adverb, and either terminal
-    punctuation (`.` or stacked `!`/`?`) or a bounded structural participial tail.
+    and speaker-corroborated bare names or role NPs, followed directly by
+    terminal punctuation (single `.` or stacked `!`/`?`).
     """
-    pos = start
-    manner = _REPLY_MANNER_PREFIX_RE.match(text, pos, limit)
-    if manner is not None:
-        pos = manner.end()
-    core_end = _match_reply_core(text, pos, limit, corroborated_names)
+    core_end = _match_reply_core(text, start, limit, corroborated_names)
     if core_end is None:
         return None
-    end = core_end
-    adv = _REPLY_ADVERB_RE.match(text, end, limit)
-    if adv is not None and _is_english_manner_adverb(adv.group(1)):
-        end = adv.end()
-    term = _REPLY_TERMINAL_RE.match(text, end, limit)
-    if term is not None:
-        stop = term.end()
-    else:
-        stop = _read_reply_participle_tail(text, end, limit)
-        if stop is None:
-            return None
+    term = _REPLY_TERMINAL_RE.match(text, core_end, limit)
+    if term is None:
+        return None
+    stop = term.end()
     if stop < limit and not text[stop].isspace():
         return None
     return stop
@@ -3671,416 +3485,87 @@ def _is_note_fragment(content):
                for word in words)
 
 
-# Secondary quote marks, vertical brackets, ornamental quotes, foot/inch marks
-# and markup veto unreopened continuation spans. Ordinary apostrophes inside
-# words, plural trailing curly apostrophes, parentheses, colons, straight
-# single-quoted verse and inner paired 『...』 titles inside 「...」 are allowed
-# (#3048, #3384).
+# Adjacent primary marks rule out inner primary quotes. Secondary marks,
+# vertical brackets, ornamental quotes, measurements and markup also veto.
 _SECONDARY_MARKS = "".join(op + cl for _, op, cl, _ in _OTHER_PAIRED_SPECS)
-_CONTINUATION_SECONDARY_MARKS = _SECONDARY_MARKS.replace("’", "")
 _CONTINUATION_BREAK = re.compile(
-    rf"[{re.escape(_CONTINUATION_SECONDARY_MARKS)}＇`′″‵‶<>]|&(?:lt|gt|quot);|\[[^\]\r\n]+\]|(?:\d['’]|(?<!\w)’|(?<![sS])’(?!\w))")
-def _has_quote_punctuation(text, allowed_marks=()):
-    return any(char not in allowed_marks and (
-               (unicodedata.category(char) in {"Pi", "Pf"} and char != "’")
-               or (unicodedata.category(char) in {"Ps", "Pe"} and char not in "()")
-               or ("QUOTATION MARK" in unicodedata.name(char, "") and char not in "'’"))
-               for char in text)
+    rf"['{re.escape(_SECONDARY_MARKS)}＇`′″‵‶<>:：]|&(?:lt|gt|quot);")
+
+
+def _has_quote_punctuation(text):
+    return any(unicodedata.category(char) in {"Pi", "Pf", "Ps", "Pe"}
+               or "QUOTATION MARK" in unicodedata.name(char, "") for char in text)
 
 
 def _get_unreopened_spans(text, primary_delimiters, inside_primary):
-    """Find plain unreopened multi-paragraph pairs for mark_entries (#3048, #3384)."""
+    """Find plain paragraph-bound pairs for the row check in mark_entries (#3048)."""
     guillemet_opener = get_guillemet_direction(text)[0]
-    marks = [match.start() for match in _PAIRED_MARK_RE.finditer(text)]
-    for idx, start in enumerate(marks):
-        if start in primary_delimiters or inside_primary(start, start):
-            continue
-        opener = text[start]
-        if opener in ("«", "»") and opener != guillemet_opener:
-            continue
-        closers = _closer_marks(opener)
+    marks = (match.start() for match in _PAIRED_MARK_RE.finditer(text))
+    previous = None
+    for start, end in pairwise(marks):
+        prior, previous = previous, start
         # A repeat opener belongs to the preceding damaged speech. Do not
-        # take its last paragraphs as a new, clean pair.
-        if idx > 0:
-            prior = marks[idx - 1]
-            if (prior not in primary_delimiters and text[prior] == opener
-                    and is_speech_opener_shaped(text, prior)
-                    and not is_inch_mark(text, prior, opener)):
-                continue
-        if not is_speech_opener_shaped(text, start) or is_inch_mark(text, start, opener):
+        # take its last two paragraphs as a new, clean pair.
+        if (prior is not None and prior not in primary_delimiters and text[prior] == text[start]
+                and is_speech_opener_shaped(text, prior)
+                and not is_inch_mark(text, prior, text[prior])):
             continue
-        # Advance past inner paired 『...』 primary delimiters inside 「...」,
-        # stopping at any unpaired mark or other delimiter so narration between
-        # closed quotes is never bridged.
-        allowed_inner = ("『", "』") if opener == "「" else ()
-        end = None
-        for probe in marks[idx + 1:]:
-            if probe in primary_delimiters and text[probe] in allowed_inner:
-                continue
-            end = probe
-            break
-        if end is None or end in primary_delimiters or text[end] not in closers:
+        if text[start] in ("«", "»") and text[start] != guillemet_opener:
             continue
-        if opener in closers and not _is_closer_shaped(text, end):
+        if text[end] not in _closer_marks(text[start]):
+            continue
+        if start in primary_delimiters or end in primary_delimiters or inside_primary(start, start):
             continue
         gap = BLANK_LINE.search(text, start + 1, end)
         if not gap or not _has_word_character(text, start + 1, gap.start()):
             continue
         if not _has_word_character(text, _paragraph_start(text, end), end):
             continue
+        if (text[_paragraph_start(text, start):start].strip()
+                or text[end + 1:_paragraph_end(text, end)].strip()):
+            continue
         body = text[start + 1:end]
         if text[end] in '"＂“”' and is_number_char(body.rstrip()[-1]):
             continue
-        if not (_CONTINUATION_BREAK.search(body)
-                or DASH_LINE.search(text, start + 1, end)
-                or LABEL_LINE.search(text, start + 1, end)
-                or _has_quote_punctuation(body, allowed_marks=allowed_inner)):
+        if not (_CONTINUATION_BREAK.search(body) or DASH_LINE.search(body)
+                or _has_quote_punctuation(body)):
             yield start + 1, end
-
-
-_EXTRA_REPORTING_RE = re.compile(
-    r"^(?:"
-    r"(?:erwiderte|antwortete|sagte|fragte|flüsterte)\s+(?:der|die|das)\s+[A-ZÄÖÜ][^\W\d_]+"
-    r"|(?:perguntou|respondeu|disse|murmurou|sussurrou)\s+(?:o|a)\s+[^\W\d_]+"
-    r"|(?:rispose|chiese|disse|sussurrò|mormorò)\s+(?:la|il|lo)\s+[^\W\d_]+"
-    r"|(?:I|Gli|Le)\s+[^\W\d_]+\s+(?:esclamarono|risposero|dissero|chiesero)"
-    r"|[A-Z][^\W\d_]+\s+(?:borbottò|rispose|sussurrò)\s+a\s+[A-Z][^\W\d_]+"
-    r")[.!]?$"
-)
-# Closed-class indefinite/interrogative pronouns that are never reporting subjects.
-_REPORTING_INDEFINITE_SUBJECTS = frozenset(
-    "nobody someone somebody everyone everybody anyone anybody "
-    "nothing something everything anything none neither either "
-    "who what which whom whose whoever whatever".split()
-)
-# Ambiguous intransitive English verbs that mean non-speech actions when bare.
-_REPORTING_AMBIGUOUS_BARE_VERBS = frozenset(
-    "cried cries sighed sighs gasped gasps "
-    "spoke bawled roared barked shouted shouts yelled yells screamed screams".split()
-)
-_REPORTING_WEEP_VERBS = frozenset(("cried", "cries"))
-_REPORTING_SPEECH_ACT_NOUNS = frozenset(
-    "reply answer response retort rejoinder question apology thanks".split()
-)
-_ENGLISH_MANNER_PP_RE = re.compile(
-    r"^(?:with|in|from|at|by|through|across|over|under|behind|beside) "
-    r"(?:a|an|the|his|her|their) (?:[a-z]+ ){0,2}[a-z]+\b"
-)
-_ENGLISH_RECIPIENT_PP_RE = re.compile(r"^to (?:him|her|them)\b")
-_ENGLISH_SPEECH_ACT_OBJ_RE = re.compile(
-    rf"^(?:his|her|their) (?:[a-z]+ )?(?:{'|'.join(sorted(_REPORTING_SPEECH_ACT_NOUNS))})\b"
-)
-_EN_REPORT_VERBS = _DASH_ENGLISH_FORMS | frozenset(
-    ("spoke", "rejoined", "bawled", "roared", "barked")
-)
-_EN_REPORT_VERB_ALT = "|".join(sorted(_EN_REPORT_VERBS, key=len, reverse=True))
-_EN_REPORT_SUBJECT_RE = re.compile(
-    rf"^(?:"
-    rf"(?:he|she|they|He|She|They)"
-    rf"|(?:(?:the|a|an|The|A|An) [a-z]+(?: [a-z]+)?)"
-    rf"|(?:(?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{0,2}}{_REPLY_NAME_TOKEN})"
-    rf") ({_EN_REPORT_VERB_ALT})\b"
-)
-# Spanish closed grammatical classes for structural PP parsing.
-_SPANISH_PREPOSITIONS = frozenset(
-    "a al ante bajo con contra de del desde en entre hacia hasta "
-    "para por según sin sobre tras".split()
-)
-_SPANISH_DETERMINERS = frozenset(
-    "el la los las un una unos unas mi mis tu tus su sus "
-    "nuestro nuestra nuestros nuestras vuestro vuestra vuestros vuestras "
-    "este esta estos estas ese esa esos esas aquel aquella aquellos aquellas".split()
-)
-_SPANISH_PREDETERMINERS = frozenset("todo toda todos todas".split())
-_SPANISH_MANNER_QUANTIFIERS = frozenset(
-    "mucho mucha muchos muchas poco poca pocos pocas gran grande "
-    "cierto cierta puro pura pleno plena sumo suma".split()
-)
-_SPANISH_DEGREE_WORDS = frozenset("muy más menos tan demasiado".split())
-_SPANISH_BARE_MODIFIABLE_NOUNS = frozenset("voz tono aire gesto rostro mirada".split())
-_SPANISH_NUMERALS = frozenset(
-    "uno dos tres cuatro cinco seis siete ocho nueve diez "
-    "once doce trece catorce quince veinte treinta cien ciento mil "
-    "varios varias ambos ambas".split()
-)
-# Japanese closed-class adverbs/conjunctions starting with と and non-3rd-person subjects.
-_JA_TO_NON_QUOTATIVE_PREFIXES = (
-    "とても", "とうとう", "ところが", "ところで", "とにかく", "ときどき",
-    "とつぜん", "ともかく", "ときには", "たとえば", "とりわけ", "とっさに",
-    "とはいえ", "ともあれ", "とたんに", "とうぜん", "とんでも", "とおり",
-)
-_JA_NON_REPORT_SUBJECTS = frozenset((
-    "私", "わたし", "僕", "ぼく", "俺", "おれ", "あたし", "自分",
-    "あなた", "君", "きみ", "お前", "あんた", "誰", "だれ", "何", "なに", "みんな",
-))
-_JA_REPORT_RE = re.compile(
-    r"(?:^|[\s。！？])と"
-    r"([\u4e00-\u9fff\u30a0-\u30ff][^\s。！？「」はがも]{0,5}|[\u3040-\u309f]{2,4})"
-    r"[はがも]"
-    r"([^\s。！？「」]{0,18}?)"
-    r"(言った|言っていた|言いました|答えた|答えていた|答えました"
-    r"|尋ねた|尋ねていた|尋ねました|叫んだ|叫んでいた|叫びました"
-    r"|囁いた|ささやいた|つぶやいた|呟いた|応じた|付け加えた"
-    r"|聞き返した|言い返した|問いかけた|付け足した|言い添えた)[。]?$"
-)
-# Chinese anchored 3rd-person reporting clause (no ?/!, no 1st/2nd person or negation).
-_ZH_REPORT_RE = re.compile(
-    r"^([他她][\u4e00-\u9fff]{0,2}|[\u4e00-\u9fff]{2,4})"
-    r"([\u4e00-\u9fff]{0,6}?)"
-    r"(?:说道|问道|答道|回答道|喊道|叫道|笑道|叹道|低声道|轻声道|小声道|"
-    r"沉声道|冷声道|喃喃道|轻声说|小声说|低声说|大声说|沉声说|接着说|"
-    r"继续说|补充道|追问道|反问道|回应道|回答说|解释道)[。]?$"
-)
-_ZH_FORBIDDEN_STARTERS = frozenset("我你您咱不别没莫勿休谁什怎为能会要想只就都也还再请让把被这那")
-_ZH_FORBIDDEN_INFIX = re.compile(r"[我你您咱不别没只能会要为什么怎么这么那么吗呢吧啊呀]")
-# Korean structural reporting clause: optional anchored quotative + 3rd-person subject
-# + optional morphological manner adverbs/converbs + core reporting verb (no ?/!).
-_KO_NON_REPORT_SUBJECTS = frozenset(
-    "내가 나는 난 제가 저는 전 네가 너는 넌 니가 당신이 당신은 "
-    "우리가 우리는 우린 저희가 저희는 너희가 너희는 "
-    "누가 누구는 누군가 누군가가 누구도 아무도 아무가 "
-    "모두가 모두는 다들 무엇이 무엇은 뭔가".split()
-)
-_KO_REPORT_VERBS = frozenset(
-    "답했다 말했다 물었다 외쳤다 속삭였다 대답했다 중얼거렸다 "
-    "덧붙였다 되물었다 소리쳤다".split()
-)
-
-
-def _is_only_spanish_pps(word_matches):
-    """True when `word_matches` (after a Spanish verb) parses completely as 1+ PPs."""
-    tokens = [w.group().lower() for w in word_matches]
-    if not tokens:
-        return False
-    i = 0
-    n = len(tokens)
-    while i < n:
-        if tokens[i] not in _SPANISH_PREPOSITIONS:
-            return False
-        i += 1
-        if i >= n:
-            return False
-        has_det = False
-        if (tokens[i] in _SPANISH_PREDETERMINERS
-                and i + 1 < n and tokens[i + 1] in _SPANISH_DETERMINERS):
-            i += 1
-        if tokens[i] in _SPANISH_DETERMINERS:
-            has_det = True
-            i += 1
-        elif tokens[i] in _SPANISH_MANNER_QUANTIFIERS and i + 1 < n:
-            i += 1
-        if i >= n:
-            return False
-        head = tokens[i]
-        if (head in _DASH_TAG_OBJECTS
-                or head in _DASH_TAG_COMPLEMENTIZERS
-                or head in _SPANISH_PREPOSITIONS
-                or head in _SPANISH_DETERMINERS
-                or head in _SPANISH_NUMERALS
-                or head.isdigit()):
-            return False
-        head_plural = head.endswith("s") and not head.endswith(("és", "ís", "ós", "ús"))
-        i += 1
-        if i + 1 < n and tokens[i] in ("y", "e"):
-            if tokens[i + 1] in _SPANISH_PREPOSITIONS:
-                i += 1
-                continue
-            coord = tokens[i + 1]
-            if (coord in _DASH_TAG_OBJECTS
-                    or coord in _DASH_TAG_COMPLEMENTIZERS
-                    or coord in _SPANISH_DETERMINERS
-                    or coord in _SPANISH_NUMERALS
-                    or coord.isdigit()):
-                return False
-            i += 2
-            continue
-        if (i < n and tokens[i] not in _SPANISH_PREPOSITIONS
-                and (has_det or head in _SPANISH_BARE_MODIFIABLE_NOUNS)):
-            if tokens[i] in _SPANISH_DEGREE_WORDS and i + 1 < n:
-                i += 1
-            adj = tokens[i]
-            if (adj in _DASH_TAG_OBJECTS
-                    or adj in _DASH_TAG_COMPLEMENTIZERS
-                    or adj in _SPANISH_DETERMINERS
-                    or adj in _SPANISH_NUMERALS
-                    or adj.isdigit()):
-                return False
-            adj_plural = adj.endswith("s") and not adj.endswith(("és", "ís", "ós", "ús"))
-            if adj_plural != head_plural:
-                return False
-            i += 1
-    return True
-
-
-def _is_cjk_korean_reporting_clause(clause):
-    """Structural reporting-clause check for Japanese, Chinese, and Korean."""
-    text = clause.strip()
-    if not text or text.endswith(("?", "？")):
-        return False
-    ja = _JA_REPORT_RE.search(text)
-    if ja is not None:
-        at_to = text[ja.start():].lstrip(" \t。！？")
-        if not any(at_to.startswith(prefix) for prefix in _JA_TO_NON_QUOTATIVE_PREFIXES):
-            subj, mid = ja.group(1), ja.group(2)
-            if (subj not in _JA_NON_REPORT_SUBJECTS
-                    and not mid.endswith("そう")
-                    and not ("を" in mid and "て" not in mid)):
-                return True
-    if not text.endswith(("!", "！")):
-        zh = _ZH_REPORT_RE.match(text)
-        if zh is not None:
-            subj, mid = zh.group(1), zh.group(2)
-            if (subj[0] not in _ZH_FORBIDDEN_STARTERS
-                    and not _ZH_FORBIDDEN_INFIX.search(subj)
-                    and not _ZH_FORBIDDEN_INFIX.search(mid)):
-                return True
-        body = text.rstrip(".")
-        tokens = body.split()
-        if len(tokens) >= 2 and tokens[-1] in _KO_REPORT_VERBS:
-            idx = 1 if tokens[0] in ("라고", "하고") else 0
-            if idx + 1 < len(tokens):
-                subj = tokens[idx]
-                if (re.fullmatch(r"[가-힣]{1,6}(?:은|는|이|가)", subj)
-                        and subj not in _KO_NON_REPORT_SUBJECTS):
-                    mids = tokens[idx + 1:-1]
-                    if len(mids) <= 3:
-                        ok = True
-                        for k, tok in enumerate(mids):
-                            if not re.fullmatch(r"[가-힣]+", tok):
-                                ok = False
-                                break
-                            if tok.endswith(("에게", "한테", "께")):
-                                ok = False
-                                break
-                            if tok.endswith(("을", "를")):
-                                if not (k + 1 < len(mids) and mids[k + 1].endswith(("며", "면서"))):
-                                    ok = False
-                                    break
-                            elif not tok.endswith(("히", "이", "게", "리", "시", "며", "면서")):
-                                ok = False
-                                break
-                        if ok:
-                            return True
-    return False
-
-
-def _is_english_reporting_clause(clause):
-    """True for a standalone English reporting clause with manner or speech-act modifiers."""
-    if clause.endswith(("?", "？")):
-        return False
-    match = _EN_REPORT_SUBJECT_RE.match(clause)
-    if match is None:
-        return False
-    subject = clause[:match.start(1)].strip()
-    verb = match.group(1).lower()
-    parts = subject.split()
-    is_det_role = parts[0].lower() in {"the", "a", "an"}
-    if subject.lower() not in {"he", "she", "they"} and not is_det_role:
-        if any(
-            p.lower() in _REPORTING_INDEFINITE_SUBJECTS
-            or p.lower() in _DASH_TAG_STOPWORDS
-            or p.lower() in _DASH_OTHER_PERSON
-            for p in parts
-        ):
-            return False
-        if not _is_capitalized_name(parts[-1]):
-            return False
-        if len(parts) > 1 and not all(
-            part in _REPLY_HONORIFICS
-            or (len(part) == 2 and part[0].isupper() and part[1] == ".")
-            for part in parts[:-1]
-        ):
-            return False
-    rest = clause[match.end():].rstrip(".!").strip()
-    if not rest:
-        return (not is_det_role) and (verb not in _REPORTING_AMBIGUOUS_BARE_VERBS)
-    has_manner = False
-    has_speech_obj = False
-    obj_m = _ENGLISH_SPEECH_ACT_OBJ_RE.match(rest)
-    if obj_m is not None:
-        has_speech_obj = True
-        rest = rest[obj_m.end():].strip()
-    while rest:
-        pp = _ENGLISH_MANNER_PP_RE.match(rest)
-        if pp is not None:
-            has_manner = True
-            rest = rest[pp.end():].strip()
-            continue
-        rec = _ENGLISH_RECIPIENT_PP_RE.match(rest)
-        if rec is not None:
-            if not (has_manner or has_speech_obj):
-                return False
-            rest = rest[rec.end():].strip()
-            continue
-        word, _, tail = rest.partition(" ")
-        if _is_english_manner_adverb(word):
-            has_manner = True
-            rest = tail.strip()
-            continue
-        return False
-    if verb in _REPORTING_WEEP_VERBS:
-        return has_speech_obj
-    return has_manner or has_speech_obj
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
-    if not text.strip():
-        return False
     start = 0
     while start < len(text):
         end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        # Keep a single-token Title-Case abbreviation (`Mr.`, `Dr.`, `Adj.`)
-        # attached to the following capitalized non-sentence-starter name so
-        # `_is_english_reporting_clause` validates the title against
-        # `_REPLY_HONORIFICS` instead of splitting `Adj. Vale said.` into
-        # `Adj.` + `Vale said.`, while still splitting `Wait. She said.`.
-        while (end < len(text) and text[end - 1] == "."
-               and clause.endswith(".") and " " not in clause
-               and 2 <= len(clause) - 1 <= 5
-               and clause[0].isupper() and clause[1:-1].islower()
-               and text[end:end + 1] == " "
-               and end + 1 < len(text) and text[end + 1].isupper()):
-            nxt_end = end + 1
-            while nxt_end < len(text) and (text[nxt_end].isalnum() or text[nxt_end] in "'’-"):
-                nxt_end += 1
-            if text[end + 1:nxt_end] in _REPLY_SENTENCE_STARTERS:
-                break
-            end, _ = _dash_tag_clause_end(text, end + 1, len(text), quote=True)
-            clause = text[start:end].strip()
-        if not clause or clause.endswith(("?", "？")):
-            start = end
-            continue
-        if (_is_cjk_korean_reporting_clause(clause)
-                or _EXTRA_REPORTING_RE.match(clause)
-                or _is_english_reporting_clause(clause)):
+        if is_quote_reporting_tag(clause):
             return True
+        # For a prepositional complement, check the predicate on its own
+        # too. The shared reader distinguishes "ha dicho con firmeza"
+        # from "ha dicho la verdad" when the verb leads the clause.
         words = _dash_tag_tokens(clause, 0, len(clause))
         verb = _dash_tag_verb(words)
-        blocked_by_indef_or_bare = False
-        if verb and verb[0] > 0:
-            pre_low = [w.group().lower() for w in words[:verb[0]]]
-            v_form = words[verb[0]].group().lower()
-            if any(w in _REPORTING_INDEFINITE_SUBJECTS for w in pre_low):
-                blocked_by_indef_or_bare = True
-            elif verb[1] == len(words) and v_form in _REPORTING_AMBIGUOUS_BARE_VERBS:
-                blocked_by_indef_or_bare = True
-        if not blocked_by_indef_or_bare and is_quote_reporting_tag(clause):
-            return True
-        # For a prepositional complement, parse the full Spanish PP chain so
-        # trailing direct objects (including bare plural/mass/numeric NPs) stay
-        # speech (#3384 item 1, score2 F3).
         if (verb and verb[0] and verb[1] < len(words)
-                and not blocked_by_indef_or_bare
-                and words[verb[1]].group().lower() in (_SPANISH_PREPOSITIONS | _DASH_IMPERATIVE_OBJECT_PREPOSITIONS)
+                and words[verb[1]].group().lower() in _DASH_IMPERATIVE_OBJECT_PREPOSITIONS
                 and _dash_preverb_is_subject([word.group() for word in words[:verb[0]]])
-                and _is_only_spanish_pps(words[verb[1]:])
                 and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
                 and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
         start = end
     return False
+
+
+def _is_plain_speech_row(text):
+    """Require a single clause with evidence beyond a missing reporting tag."""
+    from pass_quality import _SUBJECT_MODAL_RE
+
+    end, _ = _dash_tag_clause_end(text, 0, len(text), quote=True)
+    tokens = _dash_tag_tokens(text, 0, end)
+    if end != len(text) or len(tokens) < 3 or _dash_tag_verb(tokens):
+        return False
+    # A pronoun alone can also be an article in another language.
+    return (tokens[0].group().lower() in _DASH_OTHER_PERSON
+            and bool(_SUBJECT_MODAL_RE.match(text[tokens[1].start():])))
 
 
 def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
@@ -4142,11 +3627,11 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
     for start, end in candidates:
         first = bisect_left(located, (start,))
         stop = bisect_left(located, (end,))
-        if stop - first < 2 or (first and located[first - 1][1] > start):
+        if stop - first < 3 or (first and located[first - 1][1] > start):
             continue
         # A sentence split can add a row without adding a paragraph.
         body = text[start:end]
-        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 2:
+        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 3:
             continue
         while spoken_end <= start:
             span = next(speech, None)
@@ -4156,35 +3641,24 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
         if spoken_start > located[first][0] or spoken_end < located[stop - 1][1]:
             continue
         cursor = start
-        speaker = None
-        to_mark = []
+        speaker = marked[located[first][2]].get("speaker")
+        # All rows must match this exact label. A reserved label cannot
+        # identify a character even when every row has the same spelling.
+        if (not isinstance(speaker, str) or not get_speaker_identity_key(speaker)
+                or not is_speaker_merge_allowed(speaker, speaker)):
+            continue
         for expected, (left, right, index) in enumerate(located[first:stop], located[first][2]):
             row = marked[index]
             if (index != expected or left < cursor or right > end or _normalize(text[cursor:left])
+                    or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
                     or BLANK_LINE.search(text, left, right)
-                    or _has_reporting_clause(text[left:right])):
-                break
-            row_speaker = row.get("speaker")
-            if row_speaker == "NARRATOR" and row.get("type") == "NARRATOR":
-                # Recited-verse NARRATOR rows (at start, interior, or end of a
-                # balanced multi-paragraph speech) stay NARRATOR without
-                # vetoing the surrounding character rows (#3048).
-                pass
-            elif row.get("type") != "NARRATOR":
-                if speaker is None:
-                    if (not isinstance(row_speaker, str) or not get_speaker_identity_key(row_speaker)
-                            or not is_speaker_merge_allowed(row_speaker, row_speaker)):
-                        break
-                    speaker = row_speaker
-                elif row_speaker != speaker:
-                    break
-                to_mark.append(index)
-            else:
+                    or _has_reporting_clause(text[left:right])
+                    or not _is_plain_speech_row(text[left:right])):
                 break
             cursor = right
         else:
-            if to_mark and not _normalize(text[cursor:end]):
-                yield from to_mark
+            if not _normalize(text[cursor:end]):
+                yield from range(located[first][2], located[stop - 1][2] + 1)
 
 
 def _other_speech_spans(text, convention, weak_dash=None):
@@ -4596,13 +4070,17 @@ def apply_source_narration(entries):
 # Where that answer is printed, copying it is free and deterministic, and it
 # needs no model call at all.
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
-_LABEL_WORD_CHARS = r"\w.\'’" + _SILENT_IN_WORD + _LABEL_COMBINING_MARKS + "\u200d" + r"-"
+_LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200d" + r"-"
+_LABEL_COMB_RE = r"[" + _LABEL_COMBINING_MARKS + r"]*"
+_LABEL_TOKEN_RE = (
+    r"[^\W\d_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){1,20}"
+)
 LABEL_BEFORE_QUOTE = re.compile(
     # A label may begin with an invisible character (#2316) and include Unicode
     # combining marks (NFD Latin, Indic/Malayalam abugidas + ZWJ chillu); fold below.
-    r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*([^\W\d_][' + _LABEL_WORD_CHARS
-    + r']{1,20}(?:[ \t]+[^\W\d_][' + _LABEL_WORD_CHARS
-    + r']{1,20}){0,2})'
+    r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE
+    + r'(?:[ \t]+' + _LABEL_TOKEN_RE + r'){0,2})'
     r'[ \t]+(?=[' + QUOTE_OPENERS + '])')
 
 
@@ -4626,21 +4104,18 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
         for name in speaker_names
         if isinstance(name, str) and get_normalized_speaker_label(name)
     }
-    hits = []
+    matched = []
     for m in LABEL_BEFORE_QUOTE.finditer(text):
         name = remove_silent_word_characters(" ".join(m.group(1).split()))
         visible = sum(
             1 for ch in unicodedata.normalize("NFC", name)
-            if unicodedata.category(ch) != "Cf"
+            if unicodedata.category(ch) not in ("Cf", "Mn")
         )
         if visible < 2:
             continue
-        hits.append((m.end(), name))
-    matched = [
-        (pos, name, _fold_speaker_label_key(name))
-        for pos, name in hits
-        if _fold_speaker_label_key(name) in known
-    ]
+        folded = _fold_speaker_label_key(name)
+        if folded in known:
+            matched.append((m.end(), name, folded))
     counts = {}
     for _, _, folded in matched:
         counts[folded] = counts.get(folded, 0) + 1
