@@ -3316,7 +3316,8 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout"
   ]
   , "test_casting_api": [
-    "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
+    "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
+    , "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_unreadable_marks_logs_cause_without_leaking_path"
@@ -9950,17 +9951,21 @@
     , "tests.test_inventory.UncollectedTestGuardTests.test_bare_function_hidden_under_main_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_class_method_does_not_excuse_a_same_named_bare_function"
     , "tests.test_inventory.UncollectedTestGuardTests.test_correct_non_test_classes_are_not_flagged"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_cross_module_test_mixin_is_accepted_while_unused_class_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_excluded_module_is_not_scanned_or_inventoried"
     , "tests.test_inventory.UncollectedTestGuardTests.test_imported_test_class_belongs_to_its_own_module"
     , "tests.test_inventory.UncollectedTestGuardTests.test_inherited_test_methods_are_not_attributed_to_the_child"
     , "tests.test_inventory.UncollectedTestGuardTests.test_load_tests_that_forgets_a_bare_function_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_load_tests_wrapping_still_collects_and_is_not_flagged"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_module_level_test_aliases_and_lambdas_are_rejected"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_module_level_test_constants_and_helper_load_tests_are_accepted"
     , "tests.test_inventory.UncollectedTestGuardTests.test_module_mixing_a_class_and_bare_function_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_module_that_yields_no_tests_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_module_with_only_bare_test_functions_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_plain_class_nested_inside_a_test_case_is_out_of_scope"
     , "tests.test_inventory.UncollectedTestGuardTests.test_plain_class_not_named_test_is_not_flagged"
     , "tests.test_inventory.UncollectedTestGuardTests.test_pytest_style_class_beside_a_test_case_is_rejected"
+    , "tests.test_inventory.UncollectedTestGuardTests.test_pytest_style_class_with_staticmethod_or_classmethod_is_rejected"
     , "tests.test_inventory.UncollectedTestGuardTests.test_shared_checks_mixin_used_by_a_test_case_is_not_flagged"
     , "tests.test_inventory.UncollectedTestGuardTests.test_test_named_class_without_test_functions_is_not_flagged"
     , "tests.test_inventory.UncollectedTestGuardTests.test_test_named_enum_member_is_not_a_test_function"
@@ -10761,6 +10766,7 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_letters_of_another_script_drawn_as_marks"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_lone_and_paired_primes"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_modifier_primes_and_hebrew_quote_marks"
+    , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_refuses_whitespace_only_failed_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_rejects_multiple_apostrophes_across_the_chunk"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_rejects_pairs_even_when_both_marks_touch_letters"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_requires_letters_on_both_sides_of_an_apostrophe"
@@ -10771,9 +10777,11 @@
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_skip_translates_book_faults_at_read_and_recovery"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_a_generic_combining_mark_must_fold_into_its_letter"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_a_hyphen_is_plain_only_between_two_letters"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_blank_source_is_refused"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_rejected_character_keeps_the_refusal"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_every_script_needs_a_word_of_its_own"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_look_alikes_inside_a_run_of_their_own_script_stay_excluded"
+    , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_qualifying_word_first_satisfies_skip_script_rule"
     , "tests.test_issue_3267_plain_skip.SkipAllowListTests.test_quote_like_letters_and_marks_are_refused"
   ]
   , "test_issue_3269_retry_direction": [
@@ -12773,6 +12781,12 @@
     , "tests.test_mutation_changed_report.ReportTests.test_saved_kill_with_no_row_is_not_confirmed"
     , "tests.test_mutation_changed_report.ReportTests.test_skipped_tool_and_wrapper_notes_are_warnings"
     , "tests.test_mutation_changed_report.ReportTests.test_unexpected_recheck_outcomes_are_a_warning"
+  ]
+  , "test_mutation_copy_common": [
+    "tests.test_mutation_copy_common.MutationCopyContractTests.test_both_wrappers_source_shared_helper_without_duplicating_exclusions"
+    , "tests.test_mutation_copy_common.MutationCopyContractTests.test_changed_selftest_pins_all_four_runtime_env_vars_and_non_tmpfs_note"
+    , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_copies_tracked_edits_and_named_runtime_files_only"
+    , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_inaccessible_tracked_file_invokes_fail_callback"
   ]
   , "test_name_attestation_short_titles": [
     "tests.test_name_attestation_short_titles.NameAttestationShortTitleTests.test_exact_short_source_boundary_and_rejection_message"
@@ -16495,6 +16509,7 @@
     , "tests.test_release_verifier.ReleaseVerifierTests.test_keyboard_interrupt_stops_child_group_before_propagating"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_non_utf8_child_output_is_shown_not_fatal"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_python_compilation_includes_nonignored_untracked_files"
+    , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_capture_output_passes_unittest_shard_to_validator"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_applies_to_post_loop_wait_after_stdout_closes"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_stops_noisy_loop_and_rejects_invalid_timeout"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_shard_unit_gate_timeout_fails_with_shard_named_and_stops_process_tree"
@@ -19102,6 +19117,12 @@
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_oversized_upload_cleanup_leaves_other_requests_responsive"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_parallel_admissions_cannot_both_consume_the_same_free_bytes"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_unsupported_extensions_store_no_files"
+  ]
+  , "test_sec_err_2": [
+    "tests.test_sec_err_2.SecErr2Tests.test_abs_send_reports_damaged_legacy_and_busy_journals"
+    , "tests.test_sec_err_2.SecErr2Tests.test_download_routes_report_damaged_legacy_and_pending_journals_without_recovery"
+    , "tests.test_sec_err_2.SecErr2Tests.test_epub_readaloud_409_logs_oserror_cause_without_leaking_path"
+    , "tests.test_sec_err_2.SecErr2Tests.test_japanese_casting_marks_corrupt_uses_matching_term"
   ]
   , "test_second_english_selection": [
     "tests.test_second_english_selection.SecondEnglishSelectionTests.test_duplicate_voice_or_adapter_refuses_before_workers"
