@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+import project as project_mod
 from routers import editor
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 import voice_storage
@@ -19,7 +20,7 @@ _REGEX_PREV_KEYWORDS = frozenset({
     'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
     'new', 'instanceof', 'yield', 'await', 'else', 'do',
 })
-_REGEX_PREV_PUNCT = frozenset('(,=[!&|?{};:+-*%~^<>')
+_REGEX_PREV_PUNCT = frozenset('(,=[!&|?{};:+-*/%~^<>')
 _COND_KEYWORDS = frozenset({'if', 'for', 'while', 'with'})
 
 
@@ -62,12 +63,13 @@ def tokenize_js(source):
     prev_kind = None
     prev_val = None
     prev_closed_cond = False
+    prev_is_prop = False
 
     def _can_start_regex():
         if prev_kind is None:
             return True
         if prev_kind == 'word':
-            return prev_val in _REGEX_PREV_KEYWORDS
+            return not prev_is_prop and prev_val in _REGEX_PREV_KEYWORDS
         if prev_kind == 'punct':
             if prev_val == ')':
                 return prev_closed_cond
@@ -116,11 +118,12 @@ def tokenize_js(source):
                     break
                 i += 1
             tokens.append(('literal', quote, start_line))
-            prev_kind, prev_val, prev_closed_cond = 'literal', quote, False
+            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', quote, False, False
             continue
         if ch == '`':
             i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
                 source, i + 1, line, tokens, template_brace_stack)
+            prev_is_prop = False
             continue
         if ch == '/' and _can_start_regex():
             start_line = line
@@ -149,7 +152,7 @@ def tokenize_js(source):
                     break
                 i += 1
             tokens.append(('literal', '/', start_line))
-            prev_kind, prev_val, prev_closed_cond = 'literal', '/', False
+            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', '/', False, False
             continue
         if ch.isalpha() or ch in ('_', '$'):
             start = i
@@ -157,8 +160,9 @@ def tokenize_js(source):
             while i < n and (source[i].isalnum() or source[i] in ('_', '$')):
                 i += 1
             word = source[start:i]
+            is_prop = prev_kind == 'punct' and prev_val in ('.', '?.')
             tokens.append(('word', word, line))
-            prev_kind, prev_val, prev_closed_cond = 'word', word, False
+            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'word', word, False, is_prop
             continue
         if ch.isdigit():
             start = i
@@ -166,7 +170,7 @@ def tokenize_js(source):
             while i < n and (source[i].isalnum() or source[i] in ('_', '.')):
                 i += 1
             tokens.append(('literal', source[start:i], line))
-            prev_kind, prev_val, prev_closed_cond = 'literal', '0', False
+            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', '0', False, False
             continue
         if ch == '}' and template_brace_stack:
             if template_brace_stack[-1] == 0:
@@ -174,6 +178,7 @@ def tokenize_js(source):
                 tokens.append(('punct', '}$', line))
                 i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
                     source, i + 1, line, tokens, template_brace_stack)
+                prev_is_prop = False
                 continue
             template_brace_stack[-1] -= 1
         elif ch == '{' and template_brace_stack:
@@ -183,16 +188,16 @@ def tokenize_js(source):
         if two in ('=>', '++', '--') or (
                 two == '?.' and (i + 2 >= n or not source[i + 2].isdigit())):
             tokens.append(('punct', two, line))
-            prev_kind, prev_val, prev_closed_cond = 'punct', two, False
+            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'punct', two, False, False
             i += 2
             continue
 
         closed_cond = False
         if ch == '(':
             is_cond = (
-                (prev_kind == 'word' and prev_val in _COND_KEYWORDS)
+                (prev_kind == 'word' and not prev_is_prop and prev_val in _COND_KEYWORDS)
                 or (
-                    prev_kind == 'word' and prev_val == 'await'
+                    prev_kind == 'word' and not prev_is_prop and prev_val == 'await'
                     and len(tokens) >= 2 and tokens[-2][:2] == ('word', 'for')
                 )
             )
@@ -201,7 +206,7 @@ def tokenize_js(source):
             closed_cond = paren_stack.pop() if paren_stack else False
 
         tokens.append(('punct', ch, line))
-        prev_kind, prev_val, prev_closed_cond = 'punct', ch, closed_cond
+        prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'punct', ch, closed_cond, False
         i += 1
 
     return tokens
@@ -244,6 +249,8 @@ def find_unbraced_control_flow(source):
             if val == 'do':
                 if nxt is not None and nxt[:2] == ('punct', '{'):
                     do_brace_depths.append(brace_depth + 1)
+                elif nxt is not None:
+                    violations.append((line, 'do'))
                 expect_do_while_after_close = False
                 i += 1
                 continue
@@ -467,19 +474,22 @@ class EditorDiskFullRouteTests(unittest.TestCase):
 
     def test_post_chunk_update_enospc_and_winerror_112_return_507_without_paths(self):
         with editor_http_fixture() as (root, _, _, _):
-            book_token = 'a' * 64
-            url = f'/api/chunks/0?expected_book_token={book_token}&expected_uid=line-0'
             leaked_path = str(root / 'chunks.json')
-
             enospc = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
             win_full = _make_winerror_oserror(112, err=None, message=f'disk full at {leaked_path}')
             chained = OSError(errno.EIO, f'write failed at {leaked_path}')
             chained.__cause__ = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
 
             with self._build_client() as client:
+                init_resp = client.get('/api/chunks')
+                self.assertEqual(200, init_resp.status_code, init_resp.text)
+                uid = init_resp.json()[0]['uid']
+                book_token = editor.get_book_operation_token(str(root))
+                url = f'/api/chunks/0?expected_book_token={book_token}&expected_uid={uid}'
+
                 for label, exc in (('enospc', enospc), ('winerror_112', win_full), ('chained', chained)):
                     with self.subTest(case=label), patch.object(
-                            editor, 'apply_chunk_update', side_effect=exc):
+                            project_mod, 'atomic_json_write', side_effect=exc):
                         response = client.post(url, json={'text': 'Updated synthetic sentence.'})
                     self.assertEqual(507, response.status_code, response.text)
                     self.assertEqual(
@@ -489,10 +499,10 @@ class EditorDiskFullRouteTests(unittest.TestCase):
                     self.assertNotIn(str(root), response.text)
 
                 for label, exc in (
-                        ('eacces', OSError(errno.EACCES, 'Permission denied', leaked_path)),
+                        ('eacces', PermissionError(errno.EACCES, 'Permission denied', leaked_path)),
                         ('eio', OSError(errno.EIO, 'I/O error', leaked_path))):
                     with self.subTest(case=label), patch.object(
-                            editor, 'apply_chunk_update', side_effect=exc):
+                            project_mod, 'atomic_json_write', side_effect=exc):
                         response = client.post(url, json={'text': 'Updated synthetic sentence.'})
                     self.assertEqual(409, response.status_code, response.text)
                     body = response.json()
@@ -501,15 +511,22 @@ class EditorDiskFullRouteTests(unittest.TestCase):
 
     def test_get_chunks_enospc_returns_507_and_eio_returns_409_without_paths(self):
         with editor_http_fixture() as (root, _, _, _):
-            leaked_path = str(root / 'annotated_script.json')
+            chunks_path = root / 'chunks.json'
+            leaked_path = str(chunks_path)
             enospc = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
-            chained = OSError(errno.EIO, f'read failed at {leaked_path}')
+            win_full = _make_winerror_oserror(112, err=None, message=f'disk full at {leaked_path}')
+            chained = OSError(errno.EIO, f'write failed at {leaked_path}')
             chained.__cause__ = _make_winerror_oserror(112, err=None, message=leaked_path)
 
             with self._build_client() as client:
-                for label, exc in (('enospc', enospc), ('chained_win112', chained)):
+                for label, exc in (
+                        ('enospc', enospc),
+                        ('winerror_112', win_full),
+                        ('chained_win112', chained)):
+                    if chunks_path.exists():
+                        chunks_path.unlink()
                     with self.subTest(case=label), patch.object(
-                            editor, '_ensure_editor_chunks', side_effect=exc):
+                            project_mod, 'atomic_json_write', side_effect=exc):
                         response = client.get('/api/chunks')
                     self.assertEqual(507, response.status_code, response.text)
                     self.assertEqual(
@@ -518,13 +535,24 @@ class EditorDiskFullRouteTests(unittest.TestCase):
                     )
                     self.assertNotIn(str(root), response.text)
 
+                for label, exc in (
+                        ('eio', OSError(errno.EIO, 'I/O error', leaked_path)),
+                        ('eacces', PermissionError(errno.EACCES, 'Permission denied', leaked_path))):
+                    if chunks_path.exists():
+                        chunks_path.unlink()
+                    with self.subTest(case=label), patch.object(
+                            project_mod, 'atomic_json_write', side_effect=exc):
+                        response = client.get('/api/chunks')
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, response.json()['detail'])
+                    self.assertNotIn(str(root), response.text)
+
                 with patch.object(
-                        editor, '_ensure_editor_chunks',
-                        side_effect=OSError(errno.EIO, 'I/O error', leaked_path)):
+                        editor.project_manager, 'load_chunks',
+                        side_effect=ValueError('invalid synthetic chunks payload')):
                     response = client.get('/api/chunks')
                 self.assertEqual(409, response.status_code, response.text)
-                self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, response.json()['detail'])
-                self.assertNotIn(str(root), response.text)
+                self.assertEqual({'detail': 'invalid synthetic chunks payload'}, response.json())
 
 
 class JsRule18CurlyEnforcementTests(unittest.TestCase):
@@ -563,7 +591,21 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             ('while_after_do_while', 'do { step(); } while (a); while (b) step();', [(1, 'while')]),
             ('unbraced_in_template_expr', 'const s = `${(() => { if (x) return 1; })()}`;', [(1, 'if')]),
             ('unbraced_regex_body', 'if (x) /abc/.test(y);', [(1, 'if')]),
+            ('unbraced_regex_with_if_inside', 'if (x) /if (y) z/.test(a);', [(1, 'if')]),
             ('unbraced_else_if_tail', 'if (a) { b(); } else if (c) d();', [(1, 'if')]),
+            ('unbraced_do_at_eof', 'do step(); while (cond)', [(1, 'do')]),
+            ('same_line_paren_division_then_if', 'const n = (a + b) / 2; if (n > 1) return n;', [(1, 'if')]),
+            ('same_line_call_division_then_if', 'const x = fn(a) / 2; if (bad) fail();', [(1, 'if')]),
+            ('prop_in_division_then_if', 'const x = obj.in / 2; if (c) d();', [(1, 'if')]),
+            ('prop_return_division_then_if', 'const x = obj.return / 2; if (c) d();', [(1, 'if')]),
+            ('prop_typeof_division_then_if', 'const x = obj.typeof / 2; if (c) d();', [(1, 'if')]),
+            ('optional_prop_in_division_then_if', 'const x = obj?.in / 2; if (c) d();', [(1, 'if')]),
+            ('prop_if_call_division_then_if', 'const x = obj.if(a) / 2; if (c) d();', [(1, 'if')]),
+            (
+                'prop_division_no_multiline_quote_desync',
+                'const x = obj.in / 2; const s = "a/b";\nif (c) d();\nif (e) f();\nconst t = "ok";',
+                [(2, 'if'), (3, 'if')],
+            ),
         ]
         for label, snippet, expected in bad_cases:
             with self.subTest(case=label):
@@ -581,6 +623,7 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             ('template_literal', 'const s = `if (x) return; ${a ? 1 : 2} while (y) step();`;'),
             ('nested_template', 'const s = `outer ${`inner if (x) return;`} tail`;'),
             ('regex_literal', 'const r = /if (x) return;/g; const r2 = /[/*]/;'),
+            ('regex_after_division_slash', 'const x = 10 / /if (a) b/.source.length;'),
             ('division_not_regex', 'const n = (a + b) / 2;\nif (n > 1) { return n; }'),
             ('property_access', 'obj.if(x); obj?.for(y); obj.while(z); const e = obj.else;'),
             ('object_keys', 'const o = { if: 1, else: 2, for: 3, while: 4 };'),

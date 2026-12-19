@@ -891,6 +891,7 @@ def _ensure_editor_chunks():
         _ensure_editor_selection()
         chunks = project_manager.load_chunks()
     except (ValueError, OSError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
     seen = set()
     for position, chunk in enumerate(chunks):
