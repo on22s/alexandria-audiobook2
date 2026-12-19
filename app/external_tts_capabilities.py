@@ -874,11 +874,15 @@ def _design_size_limited_report(design_endpoints):
     declared_aliases = [alias for alias in DESIGN_ENDPOINT_ALIASES if alias in design_endpoints]
     if not declared_aliases:
         return _design_analyze_operation({})[0]
-    limited = _design_report("unsupported", None, [], [], DESIGN_REPORT_SIZE_ERROR
-                             + " Declared aliases: " + ", ".join(declared_aliases) + ".")
-    limited["declared_aliases"] = declared_aliases
-    limited["reason"] = DESIGN_REPORT_SIZE_REASON
-    return limited
+    return {
+        "status": "unsupported",
+        "endpoint": None,
+        "parameters": [],
+        "missing": [],
+        "error": DESIGN_REPORT_SIZE_ERROR,
+        "declared_aliases": declared_aliases,
+        "reason": DESIGN_REPORT_SIZE_REASON,
+    }
 
 
 def build_capability_report(url, metadata):

@@ -510,12 +510,18 @@ def get_model_issues(model_dir):
             except OSError as error:
                 logging.getLogger("AlexandriaUI").warning(
                     "Qwen model shard index check failed", exc_info=error)
-                issues.append("model shard index is unreadable.")
+                issues.append("model shard index is unreadable")
             except ValueError as error:
+                if _is_runtime_io_error(error):
+                    logging.getLogger("AlexandriaUI").warning(
+                        "Qwen model shard index check failed", exc_info=error)
                 issues.append(str(error))
     try:
         config = _get_model_json(root / "config.json")
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen model config.json check failed", exc_info=error)
         config = None
         issues.append("model config.json is unreadable.")
     if not isinstance(config, dict):
