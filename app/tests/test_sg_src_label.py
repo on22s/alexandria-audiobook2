@@ -1547,6 +1547,111 @@ class Round4MutationCoverageTests(unittest.TestCase):
             outside_n2,
         )
 
+    def test_phase2_hf_survivor_kills_multiline_ranges_types_and_combining_compaction(self):
+        # 4975 (#68 < -> is not, #95 end - placed[0] -> end >> placed[0]): >256-char region where diff == len.
+        big_word = "a" * 260
+        src_256 = f'The note read:\n\n“{big_word}\nDup!”\n\n“Dup!” she yelled.'
+        lr_256 = pq._get_reopened_letter_ranges(src_256)
+        t_256 = f"{big_word}\nDup!"
+        regs_256 = [
+            {"type": "NARRATOR", "text": "The note read:"},
+            {"type": "SPOKEN", "text": t_256},
+            {"type": "SPOKEN", "text": "Dup!"},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        self.assertEqual(
+            [f"The note read: {t_256}", "she yelled."],
+            pq._get_narrator_outside_with_letters(src_256, regs_256, lr_256),
+        )
+        # 4975 (< -> !=): end - placed[0] > len(text.strip()) when source has extra internal spaces.
+        src_gt = 'The note read:\n\n“One   two\nDup!”\n\n“Dup!” she yelled.'
+        lr_gt = pq._get_reopened_letter_ranges(src_gt)
+        regs_gt = [
+            {"type": "NARRATOR", "text": "The note read:"},
+            {"type": "SPOKEN", "text": "One two\nDup!"},
+            {"type": "SPOKEN", "text": "Dup!"},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        self.assertEqual(
+            ["The note read: One two\nDup!", "she yelled."],
+            pq._get_narrator_outside_with_letters(src_gt, regs_gt, lr_gt),
+        )
+        # 4976 (splitlines()[1:] -> [2:]): single-newline synthetic region over reopened letter (index 1 is 'Secret!').
+        src_1nl = 'The note read:\n\n“One two three four five six. Alpha.\n\n“Secret!\n\n“Alpha.”\n\n“Secret!” she yelled.'
+        lr_1nl = pq._get_reopened_letter_ranges(src_1nl)
+        regs_1nl = [
+            {"type": "NARRATOR", "text": "The note read:"},
+            {"type": "SPOKEN", "text": "One two three four five six. Alpha.\nSecret!\nAlpha."},
+            {"type": "SPOKEN", "text": "Secret!"},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        self.assertEqual(
+            ["The note read: One two three four five six. Alpha.\nSecret!\nAlpha.", "she yelled."],
+            pq._get_narrator_outside_with_letters(src_1nl, regs_1nl, lr_1nl),
+        )
+        # 4976 (splitlines()[1:] -> [0:] / [:]): line 0 repeats outside the letter (with reopened quote so diff < len).
+        src_0 = 'The note read:\n\n“One two three four five six.\n\n“End.”\n\n“One two three four five six.” she yelled.'
+        lr_0 = pq._get_reopened_letter_ranges(src_0)
+        regs_0 = [
+            {"type": "NARRATOR", "text": "The note read:"},
+            {"type": "SPOKEN", "text": "One two three four five six.\nEnd."},
+            {"type": "SPOKEN", "text": "One two three four five six."},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        self.assertEqual(
+            ["The note read: One two three four five six.\nEnd.", "she yelled."],
+            pq._get_narrator_outside_with_letters(src_0, regs_0, lr_0),
+        )
+        # 4983 & 4984 (== "NARRATOR"/"SPOKEN" -> is): non-interned type strings.
+        nar_ni = "".join(["NAR", "RATOR"])
+        spk_ni = "".join(["SPO", "KEN"])
+        self.assertIsNot(nar_ni, "NARRATOR")
+        self.assertIsNot(spk_ni, "SPOKEN")
+        regs_ni = [
+            {"type": nar_ni, "text": "The note read:"},
+            {"type": spk_ni, "text": "One two three four five six.\nEnd."},
+            {"type": spk_ni, "text": "One two three four five six."},
+            {"type": nar_ni, "text": "she yelled."},
+        ]
+        self.assertEqual(
+            ["The note read: One two three four five six.\nEnd.", "she yelled."],
+            pq._get_narrator_outside_with_letters(src_0, regs_ni, lr_0),
+        )
+        # 5193 & 5195 (== "SPOKEN" -> >= "SPOKEN" / is "SPOKEN"): SYSTEM with model_system=False and non-interned SPOKEN.
+        src_sys = 'The note read:\n\n“First line.\n\n“Second line.”'
+        qa_sys = pq.analyze_outer_quote_regions(src_sys, auto_quote_roles=False)
+        f_sys_plain, _ = pq._quote_region_findings(
+            src_sys,
+            [{"type": "SYSTEM", "text": "The note read:\n\nFirst line.\n\nSecond line."}],
+            qa_sys,
+            model_system=False,
+        )
+        self.assertEqual([], f_sys_plain)
+        f_sys_marks, _ = pq._quote_region_findings(
+            src_sys,
+            [{"type": "SYSTEM", "text": 'The note read:\n\n“First line.\n\n“Second line.”'}],
+            qa_sys,
+            model_system=False,
+        )
+        self.assertEqual([], f_sys_marks)
+        f_spk_ni, _ = pq._quote_region_findings(
+            src_sys,
+            [{"type": spk_ni, "text": 'The note read:\n\n“First line.\n\n“Second line.”'}],
+            qa_sys,
+            model_system=False,
+        )
+        self.assertIn("mixed_quote_region", [f["code"] for f in f_spk_ni])
+        # 6532 (len(bucket) > 1 -> >= 1 / > 0 / > -1 / dropped): single 0-word bucket accepts differing punctuation text.
+        m_6532, _ = pq._get_source_label_mismatch(
+            [_seg("…", "SPOKEN", source_label="Rin")],
+            [{"type": "SPOKEN", "text": "…！", "source_label": "Rin"}],
+        )
+        self.assertIsNone(m_6532)
+        # 9044 & 9051 (_build_combining_mark_chars): verify compact range merging and singleton emission.
+        self.assertTrue(pq._COMBINING_MARK_CHARS.startswith("\u0300-\u036f"))
+        self.assertNotIn("\u05bf-\u05bf", pq._COMBINING_MARK_CHARS)
+        self.assertLess(len(pq._COMBINING_MARK_CHARS), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
