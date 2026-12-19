@@ -1725,8 +1725,10 @@ class LibraryConfigShapeTests(unittest.TestCase):
                         original = config.read_bytes()
                         response = client.post('/api/voice_library/save', json={
                             'cast': 'series', 'characters': ['Hero']})
-                        self.assertEqual(200, response.status_code)
-                        self.assertEqual({'cast': [], 'shared': []}, response.json()['saved'])
+                        self.assertEqual(409, response.status_code)
+                        self.assertEqual(
+                            'Book storage could not be accessed; check the server log and retry.',
+                            response.json().get('detail'))
                         self.assertEqual(original, config.read_bytes())
                         self.assertEqual(library, json.loads(library_path.read_bytes()))
                 voice = {'type': 'custom', 'voice': 'Ryan', 'description': 'steady'}
@@ -2273,3 +2275,76 @@ class MemberSpellingListTests(unittest.TestCase):
                          core_module.get_member_spelling_list(names))
         self.assertEqual(", ".join(f'"N{i}"' for i in range(8)),
                          core_module.get_member_spelling_list(names[:8]))
+
+
+class VoiceWriteMissingScriptTokenTests(unittest.TestCase):
+    """#3410: voice-write routes with book_token refuse with 422 when no script is open."""
+
+    def test_voice_write_routes_return_422_without_active_script(self):
+        from fastapi.testclient import TestClient
+        import app as app_mod
+        import book_state_transaction as books
+        import routers.voices as vr
+
+        token = "0" * 64
+        routes = (
+            ("DELETE", f"/api/voices/0/delivery_clips/whisper?book_token={token}", None),
+            ("DELETE", f"/api/voices/0/style_timeline/0?book_token={token}", None),
+            ("DELETE", f"/api/voices/0/version_timeline?book_token={token}&expected_timeline_revision={token}", None),
+            ("DELETE", f"/api/voices/0/versions/0?book_token={token}", None),
+            ("POST", "/api/narrator/strategy", {"strategy": "global", "book_token": token}),
+            ("POST", "/api/voices/0/delivery_clips/whisper",
+             {"ref_audio": "a.wav", "ref_text": "hi", "book_token": token}),
+            ("POST", "/api/voices/0/delivery_clips/whisper/freeze",
+             {"preview_file": "p.wav", "book_token": token}),
+            ("POST", "/api/voices/0/delivery_lines",
+             {"lines": [{"from_index": 0, "clip": "whisper"}], "book_token": token}),
+            ("POST", "/api/voices/0/style_timeline",
+             {"from_index": 0, "character_style": "calm", "book_token": token}),
+            ("POST", "/api/voices/0/version_timeline", {"points": [], "book_token": token}),
+            ("POST", "/api/voices/0/versions",
+             {"version_id": "v1", "label": "v1", "type": "custom", "voice": "Ryan", "book_token": token}),
+            ("POST", "/api/voices/0/delivery_clips/whisper/preview", {"book_token": token}),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            voice_path = root / "voice_config.json"
+            script_path = root / "annotated_script.json"
+            with patch.object(vr, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch.object(vr, "SCRIPT_PATH", str(script_path)):
+                client = TestClient(app_mod.app, raise_server_exceptions=False)
+                for method, url, body in routes:
+                    with self.subTest(method=method, path=url.split("?")[0]):
+                        response = (client.request(method, url, json=body)
+                                    if body is not None else client.request(method, url))
+                        self.assertEqual(422, response.status_code, response.text)
+                        self.assertEqual({"detail": "Generate or open an active script first"},
+                                         response.json())
+                        self.assertNotIn(str(root), response.text)
+
+                # _require_book_token uses include_voices=False, so corrupt voice_config.json
+                # must not turn missing-script refusal into a JSONDecodeError 500.
+                voice_path.write_text("{corrupt", encoding="utf-8")
+                corrupt_missing = client.post("/api/narrator/strategy",
+                                              json={"strategy": "global", "book_token": token})
+                self.assertEqual(422, corrupt_missing.status_code, corrupt_missing.text)
+                self.assertEqual({"detail": "Generate or open an active script first"},
+                                 corrupt_missing.json())
+
+                # Positive & stale-token controls once an active script exists.
+                script_path.write_text(json.dumps([{"speaker": "NARRATOR", "text": "Once."}]),
+                                       encoding="utf-8")
+                voice_path.write_text(json.dumps({"NARRATOR": {"type": "custom", "voice": "Ryan"}}),
+                                      encoding="utf-8")
+                stale = client.post("/api/narrator/strategy",
+                                    json={"strategy": "global", "book_token": token})
+                self.assertEqual(409, stale.status_code, stale.text)
+                self.assertEqual("safety.voice.book_changed_before_save",
+                                 stale.json().get("message_key"))
+
+                valid_token = books.get_book_snapshot_token(
+                    books.get_book_snapshot(str(root), include_voices=False))
+                ok = client.post("/api/narrator/strategy",
+                                 json={"strategy": "global", "book_token": valid_token})
+                self.assertEqual(200, ok.status_code, ok.text)

@@ -4956,6 +4956,7 @@ def _get_admitted_chunk_records(prepared_text, spec=None):
     if spec is not None:
         params = LLMGenParams(**spec['params'])
         chunk_size = spec['chunk_size']
+        context_windows = (spec.get('context_rescue') or {}).get('context_rescue_windows')
     else:
         config = load_app_config(CONFIG_PATH)
         settings = resolve_three_pass_generation_settings(config)
@@ -4964,11 +4965,13 @@ def _get_admitted_chunk_records(prepared_text, spec=None):
         params = get_three_pass_run_params(
             config, {'context_length': llm.get('context_length')},
             get_active_reasoning_effort(), settings)
+        context_windows, _ = get_context_rescue_settings(config.get('generation') or {})
     # Without a receipt this reads live settings for a run admitted before
     # receipts, whose layout was planned with the old estimate (#3433).
     return get_segment_chunk_records(prepared_text, chunk_size, params,
                                      relocate_source_cuts=get_source_cut_plan(spec),
-                                     count_unspaced_scripts=get_layout_output_estimate(spec))
+                                     count_unspaced_scripts=get_layout_output_estimate(spec),
+                                     context_windows=context_windows)
 
 
 def _admitted_chunk_texts(prepared_text, spec=None):
