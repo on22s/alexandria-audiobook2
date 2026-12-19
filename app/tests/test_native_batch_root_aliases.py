@@ -15,6 +15,7 @@ import tts
 from speech_verification_receipt import get_validated_speech_input
 from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_occurrence_pronunciation_generation import rule
+from tests.test_support import apply_test_module_providers
 
 
 class NativeBatchRootAliasTests(unittest.TestCase):
@@ -43,7 +44,7 @@ class NativeBatchRootAliasTests(unittest.TestCase):
                     return [np.full(2400, amplitude + seed / 1000)], 24000
 
                 with pronunciation.ensure_literal_pronunciation_audition(), \
-                        patch.dict('sys.modules', {'torch': torch}), \
+                        apply_test_module_providers({'torch': torch}), \
                         patch.object(engine, '_init_local_custom',
                                      return_value=SimpleNamespace(generate_custom_voice=synth)):
                     result = engine.generate_batch([row], voices, tmp, capture_input=True)
@@ -75,7 +76,7 @@ class NativeBatchRootAliasTests(unittest.TestCase):
                 rows = [dict(speaker='Alias', text='Ann arrives.', index=0, uid='same-line', instruct='Calm.')]
                 before = copy.deepcopy((voices, rows))
                 stack.enter_context(pronunciation.ensure_pronunciation_audition({'Ann': 'Ann Ann'}))
-                stack.enter_context(patch.dict('sys.modules', {'torch': get_torch()}))
+                stack.enter_context(apply_test_module_providers({'torch': get_torch()}))
                 for method in ('_init_local_custom', '_init_local_clone', '_init_local_design'):
                     stack.enter_context(patch.object(engine, method, return_value=model))
                 stack.enter_context(patch.object(engine, '_get_clone_prompt', return_value=prompt))

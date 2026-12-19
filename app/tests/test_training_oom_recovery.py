@@ -22,6 +22,7 @@ import torch._dynamo  # Load native registrations before scoped provider module 
 from safetensors.torch import save_file,load_file
 import train_lora
 from peft import LoraConfig, PeftConfig
+from tests.test_support import apply_test_module_providers
 
 class TrainingFixture:
     """Tiny CPU model and provider replacements; train() itself is real."""
@@ -83,7 +84,7 @@ class TrainingFixture:
     @contextlib.contextmanager
     def patches(self):
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.dict(sys.modules,{'qwen_tts':SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=lambda *a,**k:SimpleNamespace(processor=object(),model=self.hf))),
+            stack.enter_context(apply_test_module_providers({'qwen_tts':SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=lambda *a,**k:SimpleNamespace(processor=object(),model=self.hf))),
                 'peft':SimpleNamespace(LoraConfig=LoraConfig,PeftConfig=PeftConfig,get_peft_model=lambda *args:self.adapter)}))
             stack.enter_context(patch.object(train_lora,'resolve_device',return_value=self.device));stack.enter_context(patch.object(train_lora,'enable_rocm_optimizations'))
             stack.enter_context(patch.object(train_lora,'load_dataset',return_value=(self.samples,str(self.ref))))
