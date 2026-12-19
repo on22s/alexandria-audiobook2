@@ -357,15 +357,20 @@ class QuoteGate3260Tests(unittest.TestCase):
             "The decree reads thus:",
             "The old decree reads thus:",
             "The letter reads as follows:",
+            "The note read as follows:",
+            "The ancient scroll read thus:",
+            "The paper read as follows:",
+            "The message read as follows:",
+            "Mr. Hale's letter read as follows:",
+            "Mr. John Hale read as follows:",
             "Before dawn, he paused. He read as follows:",
             "Before dawn, Mr. and Mrs. Hale paused. He read as follows:",
-            "Before dawn\nHe read as follows:",
-            "Note: He read as follows:",
+            "Before dawn\n\nHe read as follows:",
             "Wait! He read as follows:",
+            "Wait?! He read as follows:",
             "Wait? He wrote to her:",
-            "Chapter 1\nHe wrote to her:",
-            "He paused; he wrote to her:",
-            "Note\nThe letter ran thus:",
+            "Chapter 1\n\nHe wrote to her:",
+            "Note\n\nThe letter ran thus:",
             "She spoke to him. The letter ran thus:",
             "And this was what Dick read in Mr. Hobbs's letter:",
             "This is what Mr. Hobbs read in Dick's letter:",
@@ -373,6 +378,7 @@ class QuoteGate3260Tests(unittest.TestCase):
             "This was what she read in the letter:",
             "Then she read in the diary:",
             "So he read in the journal:",
+            "Mr. Hale read in the diary:",
             "Mr. Hale paused. She read in the diary:",
             "She wrote me:",
             "She wrote him:",
@@ -383,7 +389,13 @@ class QuoteGate3260Tests(unittest.TestCase):
             "And he wrote to her:",
             "Then she wrote to him:",
             "So he wrote to Prof. Hale:",
-            "Elizabeth wrote to Jane:",
+            "He wrote to O'Connor:",
+            "He wrote to O’Connor:",
+            "He wrote to Jean-Luc:",
+            "Then José wrote to María:",
+            "Then Elizabeth wrote to Jane:",
+            "Then Mr. Hale wrote to her:",
+            "Mr. Hale wrote to Jane:",
             "Her brother, who was abroad, wrote to her:",
             "The man who had waited all morning paused. He wrote to Jane:",
             "She wrote to Captain John Smith:",
@@ -688,6 +700,50 @@ class QuoteGate3260Tests(unittest.TestCase):
             "Listen! Why Jane read in the diary:",
             "No! Before I wrote to her:",
             "Wait! Tom I wrote to her:",
+            # Round 9 M8-A: soft-wrap single \n, unlisted capitalized abbrevs, lowercase editorial abbrevs,
+            # spaced/mixed ellipses, unspaced/double dots, and mid-clause colons/semicolons never split.
+            "She asked why\nhe wrote to her:",
+            "She shouted because\nJane wrote to her:",
+            "Before dawn\nHe read as follows:",
+            "Chapter 1\nHe wrote to her:",
+            "Note\nThe letter ran thus:",
+            "She shouted why Sen. Hale wrote to her:",
+            "He asked why Gov. Adams read as follows:",
+            "She mocked what Lieut. Hale wrote to her:",
+            "He screamed because Acme Corp. Hale read as follows:",
+            "He screamed because Acme Corp. He read as follows:",
+            "She asked why, e.g. He read as follows:",
+            "She asked why etc. He read as follows:",
+            "She asked why vs. He read as follows:",
+            "She asked why cf. He read as follows:",
+            "She asked why et al. He read as follows:",
+            "She asked why ed. He read as follows:",
+            "She asked why vol. He read as follows:",
+            "She asked why pp. He read as follows:",
+            "She asked why . . . He wrote to her:",
+            "She asked why...?! He wrote to her:",
+            "She shouted why...!? He read as follows:",
+            "She asked why\u2026! He wrote to her:",
+            "Before noon.He read as follows:",
+            "She asked why noon.. He read as follows:",
+            "He shouted why, namely: he wrote to her:",
+            "She yelled why; and he read as follows:",
+            "He said: She read as follows:",
+            # Round 9 M8-B & L8-A: bare sentence-initial words, contractions, ALL-CAPS, doc-modifier -ing guard.
+            "Wait! Never read as follows:",
+            "She cried! Don't read thus:",
+            "Then Don't read thus:",
+            "Then Who'll read as follows:",
+            "She cried! Nobody wrote to her:",
+            "She asked! Whenever Jane wrote to him:",
+            "She cried! Her Speech read as follows:",
+            "She shouted! The Words Jane wrote to her:",
+            "She cried! Not Because Jane wrote to her:",
+            "Then Not Because Jane wrote to her:",
+            "SHE SHOUTED READ AS FOLLOWS:",
+            "Then SHOUTED read as follows:",
+            "The shouting decree reads thus:",
+            "Elizabeth wrote to Jane:",
         )
         for lead in speech_leads:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -843,14 +899,42 @@ class QuoteGate3260Tests(unittest.TestCase):
         reading_unclosed = pq._get_auto_quote_reading(unclosed_after_closed, [], True, "", "")
         self.assertTrue(reading_unclosed.get("auto_quote_unverified"))
 
-        # Round 8 M7-B: closing quote after terminal punctuation still splits before a document lead.
-        quoted_lead = '“Wait!” He read as follows:'
-        quoted_text = f'{quoted_lead}\n\n"Paragraph 1.\n\n"Paragraph 2."'
-        qa_quoted = pq.analyze_outer_quote_regions(quoted_text, auto_quote_roles=True)
-        self.assertEqual(
-            [(0, 6, "SPOKEN"), (len(quoted_lead) + 2, len(quoted_text) - 1, None)],
-            qa_quoted.get("auto_quote_spans"),
-        )
+        # Round 9 L8-A: mixed German+English continuations kill app/pass_quality.py:3975
+        # (text[pos] in _SELF_PAIRED operand drop in _is_false_strict_continuation_pairing).
+        mixed_de_en = "„G1.\n\n„G2.\n\n„G3.“\n\n“E1.\n\n“E2.\n\n“E3.”"
+        qa_mixed = pq.analyze_outer_quote_regions(mixed_de_en, auto_quote_roles=True)
+        self.assertTrue(qa_mixed.get("auto_quote_unverified"))
+        reading_mixed = pq._get_auto_quote_reading(mixed_de_en, [], True, "", "")
+        self.assertTrue(reading_mixed.get("auto_quote_unverified"))
+
+        # Round 9 M8-A: inline quotes in the lead sentence stay visible (full paragraph lead, no prefix_floor truncation).
+        for inline_lead in (
+            'She asked why "at last" he read as follows:',
+            'He shouted because "my friend" Tom wrote to her:',
+            'She shouted because "once again" the letter ran thus:',
+            "She asked why 'at last' he wrote to her:",
+            "He asked why 'A.' Jane wrote to her:",
+        ):
+            inline_text = f'{inline_lead}\n\n"Paragraph 1.\n\n"Paragraph 2."'
+            with self.subTest(inline_lead=inline_lead):
+                qa_inline = pq.analyze_outer_quote_regions(inline_text, auto_quote_roles=True)
+                spans = qa_inline.get("auto_quote_spans") or ()
+                self.assertTrue(spans)
+                self.assertEqual("SPOKEN", spans[-1][2])
+
+        # Round 8/9 M8-A: closing quote after terminal punctuation still splits before a document lead.
+        for quoted_lead in (
+            '“Wait!” He read as follows:',
+            '"Stop!" The letter ran thus:',
+            "She yelled, 'Wait!' He wrote to her:",
+            "She yelled, ‘Wait!’ He wrote to her:",
+        ):
+            quoted_text = f'{quoted_lead}\n\n"Paragraph 1.\n\n"Paragraph 2."'
+            with self.subTest(quoted_lead=quoted_lead):
+                qa_quoted = pq.analyze_outer_quote_regions(quoted_text, auto_quote_roles=True)
+                spans = qa_quoted.get("auto_quote_spans") or ()
+                self.assertTrue(spans)
+                self.assertEqual((len(quoted_lead) + 2, len(quoted_text) - 1, None), spans[-1])
 
 
 if __name__ == "__main__":
