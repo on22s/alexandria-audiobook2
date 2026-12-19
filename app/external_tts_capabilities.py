@@ -192,7 +192,8 @@ def _analyze_single(operation, endpoint, parameters):
         ambiguous = True
     present = [item for item in canonical_parameters if item in mapping or (item == "model_size" and model_id_detail is not None)]
     missing = [item for item in canonical_parameters if item not in present]
-    missing.extend(item["name"] for item in extras if not item["has_default"])
+    accepted_delivery = get_clone_delivery_parameters({"extras": extras}) if operation == "clone" else {}
+    missing.extend(item["name"] for item in extras if not item["has_default"] and item["name"] not in accepted_delivery)
     if ambiguous:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
     for canonical, parameter in mapping.items():
@@ -287,9 +288,9 @@ def _model_token(value, operation):
 
 
 def _build_main_compatible_call(url, metadata, args, kwargs):
-    """Main's custom and clone call builder. A clone call also carries each non-empty
-    #3029 delivery field the server accepts (get_clone_delivery_parameters); with
-    none to send, the call is main's."""
+    """Main's custom and clone call builder. A clone call also carries each
+    accepted #3029 delivery field (get_clone_delivery_parameters): its non-empty
+    value, or "" when empty and declared without a default."""
     if not isinstance(args, (list, tuple)) or not isinstance(kwargs, dict):
         raise ValueError("External TTS submitted arguments are invalid.")
     api_name = kwargs.get("api_name")
@@ -391,14 +392,21 @@ def _build_main_compatible_call(url, metadata, args, kwargs):
     call_args = []
     has_extras = any(marker is None for _name, marker in internal["ordered"])
     accepted_delivery = get_clone_delivery_parameters(internal) if operation == "clone" else {}
+    extras_by_name = {item["name"]: item for item in internal["extras"]}
     for schema_name, marker in internal["ordered"]:
         if marker is None:
-            # An accepted delivery field gets the line's non-empty value; an
-            # empty one and every other extra keep the server's default, as on
-            # main (the design path omits unset fields the same way).
+            # An accepted delivery field gets the line's non-empty value; when
+            # empty, a field with a declared default is omitted so that default
+            # applies, while one without a default receives "" so gradio_client
+            # accepts the call (matching DESIGN_UNSET_VALUES on the design path).
+            # Every other extra is omitted to keep the server's default.
             delivery_field = accepted_delivery.get(schema_name)
-            if delivery.get(delivery_field, "") != "":
-                call_kwargs[schema_name] = delivery[delivery_field]
+            if delivery_field is not None:
+                value = delivery.get(delivery_field, "")
+                if value != "":
+                    call_kwargs[schema_name] = value
+                elif not extras_by_name[schema_name]["has_default"]:
+                    call_kwargs[schema_name] = ""
             continue
         forwarded = model_id_value if marker == "model_id" else values[marker]
         call_kwargs[schema_name] = forwarded
@@ -794,8 +802,8 @@ def get_clone_delivery_parameters(clone_internal):
     The one answer shared by the capability report (and so the editor's
     delivery box) and the clone call builder. A field counts only when the
     server declares it as free text: a string type and no choice list. (It
-    has a default, or the endpoint would not be supported.) An alias repeating
-    a field already accepted is left alone.
+    either has a default or is accepted without one under the #3029 contract.)
+    An alias repeating a field already accepted is left alone.
     """
     if clone_internal is None:
         return {}
