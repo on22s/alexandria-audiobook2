@@ -4,15 +4,11 @@
 // AA2_URL (default http://127.0.0.1:8765/).
 const fs = require('fs');
 const path = require('path');
-const puppeteer = require('puppeteer-core');
 
-const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
-const BROWSER = process.env.AA2_BROWSER ||
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.json');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
+const REQUIRED_FOCUS_SELECTORS = ['.task-guide-card', '.help-disabled-control'];
 
 function luminance(color) {
   const m = color.match(/rgba?\(([^)]+)\)/);
@@ -30,7 +26,30 @@ function ratio(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-(async () => {
+function findMissingRequiredSelectors(theme, requiredSelectors, themeRequiredChecked) {
+  const missing = [];
+  for (const selector of requiredSelectors) {
+    const count = Object.prototype.hasOwnProperty.call(themeRequiredChecked || {}, selector)
+      ? themeRequiredChecked[selector]
+      : 0;
+    if (!(count >= 1)) {
+      missing.push({
+        theme,
+        tab: null,
+        control: { tag: 'selector', id: null, selector, text: '' },
+        reason: `required selector ${selector} matched 0 visible controls`,
+      });
+    }
+  }
+  return missing;
+}
+
+async function runAudit() {
+  const puppeteer = require('puppeteer-core');
+  const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
+  const BROWSER = process.env.AA2_BROWSER ||
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+  const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.json');
   const browser = await puppeteer.launch({
     executablePath: BROWSER, headless: true, args: ['--no-sandbox', '--disable-gpu'],
   });
@@ -51,9 +70,12 @@ function ratio(a, b) {
     setTimeout(resolve, 350);
   }));
   const findings = [];
+  const requiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
+  const requiredCheckedByTheme = {};
   let checked = 0;
 
   for (const theme of THEMES) {
+    const themeRequiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
     await page.evaluate((t) => {
       const root = document.documentElement;
       if (t === 'light') root.removeAttribute('data-theme');
@@ -66,20 +88,34 @@ function ratio(a, b) {
           el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important');
         });
       }, tab);
-      const controls = await page.evaluate(() => {
+      const controls = await page.evaluate((requiredSelectors) => {
         for (const el of document.querySelectorAll('[data-focus-audit-id]')) el.removeAttribute('data-focus-audit-id');
         const found = [];
-        for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
+        const seen = new Set();
+        const add = (el, selector) => {
+          if (seen.has(el)) return;
           const rect = el.getBoundingClientRect();
           const style = getComputedStyle(el);
-          if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') continue;
-          if (found.length >= 10) break;
+          if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') return;
+          seen.add(el);
           el.setAttribute('data-focus-audit-id', String(found.length));
           found.push({ tag: el.tagName.toLowerCase(), id: el.id || null,
+            selector: selector || null,
             text: (el.textContent || '').trim().slice(0, 50) });
+        };
+        for (const selector of requiredSelectors) {
+          for (const el of document.querySelectorAll(selector)) add(el, selector);
+        }
+        let sampled = 0;
+        for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
+          if (seen.has(el)) continue;
+          if (sampled >= 10) break;
+          const before = found.length;
+          add(el, null);
+          if (found.length > before) sampled++;
         }
         return found;
-      });
+      }, REQUIRED_FOCUS_SELECTORS);
       const { root } = await cdp.send('DOM.getDocument');
       for (let i = 0; i < controls.length; i++) {
         const { nodeId } = await cdp.send('DOM.querySelector', {
@@ -98,6 +134,10 @@ function ratio(a, b) {
             outlineColor: s.outlineColor, boxShadow: s.boxShadow, bg };
         }, i);
         checked++;
+        if (controls[i].selector) {
+          requiredChecked[controls[i].selector]++;
+          themeRequiredChecked[controls[i].selector]++;
+        }
         const hasOutline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
         const hasShadow = style.boxShadow && style.boxShadow !== 'none';
         if (!hasOutline && !hasShadow) {
@@ -110,13 +150,24 @@ function ratio(a, b) {
         await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
       }
     }
+    requiredCheckedByTheme[theme] = themeRequiredChecked;
+    findings.push(...findMissingRequiredSelectors(theme, REQUIRED_FOCUS_SELECTORS, themeRequiredChecked));
   }
   await browser.close();
-  fs.writeFileSync(OUT, JSON.stringify({ tool: 'CDP forced :focus-visible on Edge, live app',
-    url: URL, date: new Date().toISOString(), checked, findings }, null, 2));
-  console.log(`checked=${checked} findings=${findings.length}; report: ${OUT}`);
+  const report = { tool: 'CDP forced :focus-visible on Edge, live app',
+    url: URL, date: new Date().toISOString(), checked, requiredSelectors: REQUIRED_FOCUS_SELECTORS,
+    requiredChecked, requiredCheckedByTheme, findings };
+  fs.writeFileSync(OUT, JSON.stringify(report, null, 2));
+  console.log(`checked=${checked} findings=${findings.length} required=${JSON.stringify(requiredChecked)}; report: ${OUT}`);
   for (const f of findings.slice(0, 20)) {
-    console.log(` ${f.theme}/${f.tab} ${f.control.tag}${f.control.id ? '#' + f.control.id : ''} :: ${f.reason}`);
+    console.log(` ${f.theme}/${f.tab || '*'} ${f.control.selector || f.control.tag}${f.control.id ? '#' + f.control.id : ''} :: ${f.reason}`);
   }
   process.exitCode = findings.length === 0 ? 0 : 1;
-})().catch((error) => { console.error(error); process.exit(1); });
+  return report;
+}
+
+if (require.main === module) {
+  runAudit().catch((error) => { console.error(error); process.exit(1); });
+}
+
+module.exports = { THEMES, REQUIRED_FOCUS_SELECTORS, findMissingRequiredSelectors, runAudit };

@@ -1818,7 +1818,8 @@ def _preview_abs_send_sync(request):
 async def send_abs_export(request: AbsSendRequest):
     if not request.right_to_share:
         raise HTTPException(status_code=400, detail='Confirm you have the right to share this export before sending.')
-    return await asyncio.to_thread(_send_abs_export_sync, request)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_send_abs_export_sync, request)
 
 
 def _send_abs_export_sync(request):
@@ -3432,6 +3433,22 @@ def _raise_epub_size_limit(error):
     raise AppError(409, "EPUB grew beyond its size limit.", key="error.epub.size_limit") from error
 
 
+def _raise_epub_readaloud_invalid(error, *, receipt=False):
+    if receipt:
+        logger.warning("EPUB read-aloud receipt is invalid", exc_info=error)
+        raise AppError(
+            409,
+            "EPUB read-aloud receipt is invalid. Check the server log and rebuild the EPUB read-aloud.",
+            key="error.epub.receipt_invalid",
+        ) from error
+    logger.warning("EPUB read-aloud is invalid", exc_info=error)
+    raise AppError(
+        409,
+        "EPUB read-aloud is invalid. Check the server log and rebuild the EPUB read-aloud.",
+        key="error.epub.invalid",
+    ) from error
+
+
 def _validated_epub_bytes():
     """Read, scope-fence and receipt-check the EPUB; return (receipt, raw)."""
     from readalong_export import (get_epub_output_path, get_epub_receipt_output_path,
@@ -3450,7 +3467,7 @@ def _validated_epub_bytes():
         receipt = get_validated_epub_receipt(_read_bounded_preference_bytes(
             receipt_path, file_description="EPUB read-aloud receipt"))
     except (ValueError, OSError) as error:
-        raise HTTPException(status_code=409, detail=f"EPUB read-aloud receipt is invalid: {error}") from error
+        _raise_epub_readaloud_invalid(error, receipt=True)
     from export_quality import ensure_export_file
     from audio_source_io import EpubSizeLimitError, read_bounded_audio_hash
     try:
@@ -3466,7 +3483,7 @@ def _validated_epub_bytes():
     except EpubSizeLimitError as error:
         _raise_epub_size_limit(error)
     except (ValueError, OSError) as error:
-        raise HTTPException(status_code=409, detail=f"EPUB read-aloud is invalid: {error}") from error
+        _raise_epub_readaloud_invalid(error)
     if hashlib.sha256(raw).hexdigest() != receipt["epub_sha256"]:
         raise HTTPException(status_code=409, detail="EPUB read-aloud does not match its receipt. Rebuild the EPUB read-aloud.")
     # Structural validation on download: rejects truncated or dangling
@@ -3474,13 +3491,13 @@ def _validated_epub_bytes():
     try:
         validate_epub_readaloud(raw)
     except (ValueError, OSError) as error:
-        raise HTTPException(status_code=409, detail=f"EPUB read-aloud is invalid: {error}") from error
+        _raise_epub_readaloud_invalid(error)
     if not os.path.isfile(AUDIOBOOK_PATH):
         raise HTTPException(status_code=409, detail="EPUB read-aloud needs its MP3; rebuild the EPUB read-aloud.")
     try:
         current_sha, _size = get_audio_file_sha256(AUDIOBOOK_PATH)
     except (ValueError, OSError) as error:
-        raise HTTPException(status_code=409, detail=f"EPUB read-aloud is invalid: {error}") from error
+        _raise_epub_readaloud_invalid(error)
     if receipt["audio_sha256"] != current_sha:
         raise HTTPException(status_code=409, detail="EPUB read-aloud does not match the current exported audio. Rebuild the EPUB read-aloud.")
     # Cheap-first (V50): the book/source/settings identity fence

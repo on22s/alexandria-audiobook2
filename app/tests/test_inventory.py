@@ -84,6 +84,21 @@ def _iter_tests(suite):
             yield test
 
 
+def _iter_module_statements(body):
+    """Yield statements at module scope, recursing into compound control flow."""
+    for node in body:
+        yield node
+        if isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
+            yield from _iter_module_statements(node.body)
+            yield from _iter_module_statements(getattr(node, "orelse", []))
+            for handler in getattr(node, "handlers", []):
+                yield from _iter_module_statements(handler.body)
+            yield from _iter_module_statements(getattr(node, "finalbody", []))
+        elif isinstance(node, ast.Match):
+            for case in node.cases:
+                yield from _iter_module_statements(case.body)
+
+
 def _module_level_functions(body):
     """Yield function definitions that are not nested in a class or function.
 
@@ -92,21 +107,54 @@ def _module_level_functions(body):
     ``finally`` arms, so a test defined under ``if __name__ == "__main__":``
     or a ``case`` body cannot hide either.
     """
-    for node in body:
+    for node in _iter_module_statements(body):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield node
-        elif isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
-            yield from _module_level_functions(node.body)
-            yield from _module_level_functions(getattr(node, "orelse", []))
-            for handler in getattr(node, "handlers", []):
-                yield from _module_level_functions(handler.body)
-            yield from _module_level_functions(getattr(node, "finalbody", []))
-        elif isinstance(node, ast.Match):
-            for case in node.cases:
-                yield from _module_level_functions(case.body)
 
 
-def _uncollected_test_classes(module):
+def _assignment_target_names(target):
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            yield from _assignment_target_names(elt)
+    elif isinstance(target, ast.Starred):
+        yield from _assignment_target_names(target.value)
+
+
+def _module_level_test_aliases(body, module, defined_functions):
+    """Yield module-level ``test*`` assignments bound to functions or lambdas.
+
+    Non-callable constants (``test_data = [1]``, ``test_results = []``) are
+    ignored. A name is flagged when assigned a ``lambda``, assigned a module-
+    level function name (even under ``if __name__ == "__main__":``), or bound
+    to a Python function object in the imported module namespace.
+    """
+    module_vars = vars(module)
+    for node in _iter_module_statements(body):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+            value = node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = (node.target,)
+            value = node.value
+        else:
+            continue
+        rhs_is_func = (
+            isinstance(value, ast.Lambda)
+            or (isinstance(value, ast.Name) and value.id in defined_functions)
+        )
+        for target in targets:
+            for name in _assignment_target_names(target):
+                if not name.startswith("test"):
+                    continue
+                if rhs_is_func or (
+                    name in module_vars and inspect.isfunction(module_vars[name])
+                ):
+                    yield name
+
+
+def _uncollected_test_classes(module, *, exempt_classes=None):
     """Classes defined here whose tests unittest will never collect.
 
     unittest only collects ``TestCase`` subclasses, so a class that follows the
@@ -117,19 +165,21 @@ def _uncollected_test_classes(module):
     * it is defined in this module - an imported class belongs to its own
       module, and there it may be a legitimate helper;
     * it is not a ``unittest.TestCase``;
-    * it does not appear in the ``__mro__`` of any ``TestCase`` defined here -
-      that is what a mixin providing shared checks looks like;
+    * it does not appear in the ``__mro__`` of any ``TestCase`` defined here or
+      in ``exempt_classes`` (cross-module ``Test*`` mixins used by another
+      discovered module's ``TestCase``);
     * its name starts with ``Test``, which is the convention that makes a plain
       class look like a test class in the first place; and
-    * it defines its own ``test*`` *functions*.
+    * it defines its own ``test*`` *functions* (unwrapping ``@staticmethod`` and
+      ``@classmethod`` descriptors via ``__func__``).
 
     ``vars(cls)`` is used rather than ``dir(cls)`` so an inherited ``test*``
     name or ``testing`` switch cannot attribute the base class's members to the
-    child. ``inspect.isfunction``/``inspect.iscoroutinefunction`` excludes a
-    non-method attribute that merely shares the prefix (``test_data = [1]``, a
-    dataclass field, an Enum member, a ``Mock``). Membership in ``TestCase`` is
-    asked of ``unittest`` itself (``issubclass``), which also handles the mixin
-    bases used throughout this suite.
+    child. ``inspect.isfunction`` (after unwrapping ``staticmethod`` and
+    ``classmethod``) excludes a non-method attribute that merely shares the
+    prefix (``test_data = [1]``, a dataclass field, an Enum member, a ``Mock``).
+    Membership in ``TestCase`` is asked of ``unittest`` itself (``issubclass``),
+    which also handles the mixin bases used throughout this suite.
 
     A plain class that holds ``test*`` helpers without being named ``Test*`` is
     not flagged: neither runner would collect it, and fakes/stubs legitimately
@@ -139,7 +189,7 @@ def _uncollected_test_classes(module):
     """
     classes = [value for _, value in inspect.getmembers(module, inspect.isclass)
                if value.__module__ == module.__name__]
-    exempt = set()
+    exempt = set(exempt_classes or ())
     for value in classes:
         if issubclass(value, unittest.TestCase):
             exempt.update(value.__mro__)
@@ -147,16 +197,21 @@ def _uncollected_test_classes(module):
     for value in classes:
         if value in exempt or not value.__name__.startswith("Test"):
             continue
-        methods = sorted(
-            name for name, member in vars(value).items()
-            if name.startswith("test")
-            and (inspect.isfunction(member) or inspect.iscoroutinefunction(member)))
+        methods = []
+        for name, member in vars(value).items():
+            if not name.startswith("test"):
+                continue
+            while isinstance(member, (staticmethod, classmethod)):
+                member = member.__func__
+            if inspect.isfunction(member):
+                methods.append(name)
+        methods.sort()
         if methods:
             names.append(value.__name__ + " (" + ", ".join(methods) + ")")
     return names
 
 
-def _discovery_failures(path, collected, module):
+def _discovery_failures(path, collected, module, *, exempt_classes=None):
     """Why a tracked test module would silently not run some of its tests.
 
     unittest collects TestCase methods, or whatever ``load_tests`` returns; it
@@ -177,19 +232,24 @@ def _discovery_failures(path, collected, module):
     """
     tree = ast.parse(Path(path).read_text(encoding="utf-8"), str(path))
     functions = list(_module_level_functions(tree.body))
+    defined_functions = {node.name for node in functions}
     collected_ids = {test.id() for test in collected}
     # FunctionTestCase.id() is the function's own name, so a function wrapped
     # by load_tests is represented here exactly; a bare test_* function is not.
     problems = []
-    uncollected = [node.name for node in functions
-                   if node.name.startswith("test")
-                   and node.name not in collected_ids]
+    uncollected = []
+    seen = set()
+    for name in [*(node.name for node in functions),
+                 *_module_level_test_aliases(tree.body, module, defined_functions)]:
+        if name.startswith("test") and name not in collected_ids and name not in seen:
+            uncollected.append(name)
+            seen.add(name)
     if uncollected:
         problems.append(
             "unittest does not collect these module-level test functions "
             "(rename a non-test helper so it does not start with 'test'): "
             + ", ".join(uncollected))
-    plain_classes = _uncollected_test_classes(module)
+    plain_classes = _uncollected_test_classes(module, exempt_classes=exempt_classes)
     if plain_classes:
         problems.append(
             "these classes follow the test naming convention but do not subclass "
@@ -252,6 +312,8 @@ def get_unit_test_inventory(test_directory=None, *, module_names=None):
         modules = [name for name in modules if name in requested]
     inventory = {}
     failures = []
+    loaded = []
+    exempt_classes = set()
     for module_name in modules:
         qualified = f"{__package__}.{module_name}"
         try:
@@ -261,9 +323,15 @@ def get_unit_test_inventory(test_directory=None, *, module_names=None):
             continue
         suite = unittest.defaultTestLoader.loadTestsFromModule(module)
         collected = list(_iter_tests(suite))
+        for _, value in inspect.getmembers(module, inspect.isclass):
+            if value.__module__ == module.__name__ and issubclass(value, unittest.TestCase):
+                exempt_classes.update(value.__mro__)
+        loaded.append((module_name, qualified, module, collected))
+    for module_name, qualified, module, collected in loaded:
         test_ids = sorted(test.id() for test in collected)
         for reason in _discovery_failures(
-                directory / f"{module_name}.py", collected, module):
+                directory / f"{module_name}.py", collected, module,
+                exempt_classes=exempt_classes):
             failures.append((qualified, reason))
         inventory[module_name] = test_ids
     if failures:
@@ -1019,6 +1087,111 @@ class UncollectedTestGuardTests(unittest.TestCase):
         reason = self.failure_reason("test_zz_guard_match", result)
         self.assertIn("test_hidden", reason)
         self.assertNotIn("test_ok", reason)
+
+    def test_pytest_style_class_with_staticmethod_or_classmethod_is_rejected(self):
+        cases = (
+            ("staticmethod", "    @staticmethod\n    def test_hidden():\n        pass\n"),
+            ("classmethod", "    @classmethod\n    def test_hidden(cls):\n        pass\n"),
+            ("async_staticmethod", "    @staticmethod\n    async def test_hidden():\n        pass\n"),
+        )
+        for label, body in cases:
+            with self.subTest(label=label):
+                name = f"test_zz_guard_{label}"
+                result = self.run_discovery(
+                    name,
+                    "import unittest\n\n\n"
+                    f"class TestDecorated:\n{body}\n\n"
+                    "class Real(unittest.TestCase):\n"
+                    "    def test_ok(self):\n        pass\n")
+                reason = self.failure_reason(name, result)
+                self.assertIn("TestDecorated (test_hidden)", reason)
+
+    def test_module_level_test_aliases_and_lambdas_are_rejected(self):
+        cases = (
+            ("alias_top", "def _impl():\n    pass\n\ntest_alias = _impl\n"),
+            ("alias_main", "def _impl():\n    pass\n\nif __name__ == '__main__':\n    test_alias = _impl\n"),
+            ("lambda_top", "test_alias = lambda: None\n"),
+            ("lambda_main", "if __name__ == '__main__':\n    test_alias = lambda: None\n"),
+            ("annotated_lambda", "test_alias: object = lambda: None\n"),
+        )
+        for label, body in cases:
+            with self.subTest(label=label):
+                name = f"test_zz_guard_{label}"
+                result = self.run_discovery(
+                    name,
+                    f"import unittest\n\n\n{body}\n\n"
+                    "class Real(unittest.TestCase):\n"
+                    "    def test_ok(self):\n        pass\n")
+                reason = self.failure_reason(name, result)
+                self.assertIn("module-level test functions", reason)
+                self.assertIn("test_alias", reason)
+
+    def test_module_level_test_constants_and_helper_load_tests_are_accepted(self):
+        result = self.run_discovery(
+            "test_zz_guard_alias_ok",
+            "import unittest\n\n\n"
+            "test_data = [1, 2]\n"
+            "test_results: list = []\n"
+            "def _wrapped():\n    pass\n\n\n"
+            "def load_tests(loader, tests, pattern):\n"
+            "    suite = unittest.TestSuite()\n"
+            "    suite.addTest(unittest.FunctionTestCase(_wrapped))\n"
+            "    return suite\n")
+        self.assertEqual({"test_zz_guard_alias_ok": ["_wrapped"]}, result)
+
+    def test_cross_module_test_mixin_is_accepted_while_unused_class_is_rejected(self):
+        import tests as tests_package
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "test_zz_xm_a.py").write_text(
+                "import unittest\n\n\n"
+                "class TestCrossMixin:\n"
+                "    def test_shared(self):\n        pass\n\n\n"
+                "class LocalA(unittest.TestCase):\n"
+                "    def test_a(self):\n        pass\n",
+                encoding="utf-8")
+            (root / "test_zz_xm_b.py").write_text(
+                "import unittest\n"
+                "from tests.test_zz_xm_a import TestCrossMixin\n\n\n"
+                "class ConsumerB(TestCrossMixin, unittest.TestCase):\n"
+                "    def test_b(self):\n        pass\n",
+                encoding="utf-8")
+            original = tests_package.__path__
+            tests_package.__path__ = [str(root)]
+            ceiling = str(root.resolve().parent)
+            original_git_env = get_isolated_git_environment
+            try:
+                with patch.object(
+                    sys.modules[__name__],
+                    "get_isolated_git_environment",
+                    side_effect=lambda extra=None: {
+                        **original_git_env(extra),
+                        "GIT_CEILING_DIRECTORIES": ceiling,
+                    },
+                ):
+                    accepted = get_unit_test_inventory(root)
+                    self.assertEqual({
+                        "test_zz_xm_a": ["tests.test_zz_xm_a.LocalA.test_a"],
+                        "test_zz_xm_b": [
+                            "tests.test_zz_xm_b.ConsumerB.test_b",
+                            "tests.test_zz_xm_b.ConsumerB.test_shared",
+                        ],
+                    }, accepted)
+                    # An unsubclassed Test* class beside the mixin is still rejected.
+                    (root / "test_zz_xm_a.py").write_text(
+                        (root / "test_zz_xm_a.py").read_text(encoding="utf-8")
+                        + "\n\nclass TestUnused:\n    def test_orphan(self):\n        pass\n",
+                        encoding="utf-8")
+                    sys.modules.pop("tests.test_zz_xm_a", None)
+                    sys.modules.pop("tests.test_zz_xm_b", None)
+                    with self.assertRaises(InventoryUnavailable) as ctx:
+                        get_unit_test_inventory(root)
+                    self.assertIn("TestUnused (test_orphan)", str(ctx.exception))
+                    self.assertNotIn("TestCrossMixin", str(ctx.exception))
+            finally:
+                tests_package.__path__ = original
+                sys.modules.pop("tests.test_zz_xm_a", None)
+                sys.modules.pop("tests.test_zz_xm_b", None)
 
     def test_pytest_style_class_beside_a_test_case_is_rejected(self):
         result = self.run_discovery(

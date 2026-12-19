@@ -219,11 +219,11 @@ function renderTranslatedEditionProposal(proposal) {
         review.appendChild(excerptNote);
     }
     const reasons = [];
-    if (proposal.counts.flagged) reasons.push(t('translation.reason.flagged', '{count} flagged for review', {count: proposal.counts.flagged}));
-    if (proposal.counts.unsupported) reasons.push(t('translation.reason.unsupported', '{count} unsupported', {count: proposal.counts.unsupported}));
-    if (proposal.counts.failed) reasons.push(t('translation.reason.failed', '{count} failed', {count: proposal.counts.failed}));
-    if (proposal.counts.skipped) reasons.push(t('translation.reason.skipped', '{count} skipped', {count: proposal.counts.skipped}));
-    if (proposal.counts.cancelled) reasons.push(t('translation.reason.cancelled', '{count} cancelled', {count: proposal.counts.cancelled}));
+    if (proposal.counts.flagged) { reasons.push(t('translation.reason.flagged', '{count} flagged for review', {count: proposal.counts.flagged})); }
+    if (proposal.counts.unsupported) { reasons.push(t('translation.reason.unsupported', '{count} unsupported', {count: proposal.counts.unsupported})); }
+    if (proposal.counts.failed) { reasons.push(t('translation.reason.failed', '{count} failed', {count: proposal.counts.failed})); }
+    if (proposal.counts.skipped) { reasons.push(t('translation.reason.skipped', '{count} skipped', {count: proposal.counts.skipped})); }
+    if (proposal.counts.cancelled) { reasons.push(t('translation.reason.cancelled', '{count} cancelled', {count: proposal.counts.cancelled})); }
     if (reasons.length) {
         const reasonNote = document.createElement('p');
         reasonNote.className = 'small';
