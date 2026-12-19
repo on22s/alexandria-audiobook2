@@ -4,12 +4,28 @@
 
 # Alexandria Audiobook2
 
-English | [中文](README_CN.md) | [日本語](README_JA.md) | [Español](README_ES.md) · [Listen to a sample](https://github.com/user-attachments/files/25276110/sample.mp3)
+[![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#requirements)
+[![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
+
+English | [中文](README_CN.md) | [日本語](README_JA.md) | [Español](README_ES.md) · [**Listen to a sample (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 turns a book into an audiobook with a different voice for
 every character. You give it a `.txt`, `.md` or `.epub` file; a language model
 works out who says each line and how it should sound; a text-to-speech model
 reads it; and you get an MP3 or a chaptered M4B.
+
+- Three-pass LLM script annotation and review with checkpoints, pause, and resume.
+- Local Qwen3-TTS for CustomVoice, Clone, Voice Design, and LoRA voices, plus external Gradio pools for CustomVoice and Clone.
+- Voice Lab tools for alignment, dataset building, LoRA training, profiling, naming, and blind evaluation.
+- Exports to combined MP3, chapter files, chaptered M4B, Audacity packages, and EPUB read-along.
+- README editions and UI locales in English, Chinese, Japanese, and Spanish, with 10 TTS languages.
+
+| Script generation | Character voices and series cast |
+| :---: | :---: |
+| <img width="100%" src="docs/screenshots/script.png" alt="Script tab showing upload, alias merging, and review options"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices tab showing persona generation, LoRA suggestions, and series casts"> |
 
 ## Where to start
 
