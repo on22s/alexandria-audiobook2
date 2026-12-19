@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from experiments import _ecapa_batch as worker
 import voice_reference
+from tests.test_support import apply_test_module_providers
 
 
 class EcapaPortableCacheTests(unittest.TestCase):
@@ -45,7 +46,7 @@ class EcapaPortableCacheTests(unittest.TestCase):
             speaker.EncoderClassifier = Encoder
             output = io.StringIO()
             with patch.object(worker, 'REPO', str(root)), \
-                    patch.dict(sys.modules, {'speechbrain.inference.speaker': speaker}), \
+                    apply_test_module_providers({'speechbrain.inference.speaker': speaker}), \
                     patch.object(sys, 'stdin', io.StringIO('[]')), \
                     patch.object(sys, 'stdout', output), \
                     patch.object(Path, 'symlink_to', side_effect=OSError('no symlink privileges')):
