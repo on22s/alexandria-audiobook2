@@ -10,6 +10,7 @@ voice library). Casting a voice uses the existing candidate routes; this module
 only builds the clone entry, in one place for both sources.
 """
 import json
+import logging
 import os
 import re
 import uuid
@@ -91,7 +92,13 @@ def _persona_voices(designed_dir, skipped):
                 continue
             try:
                 meta = _read_meta(meta_path)
-            except (OSError, ValueError, UnicodeDecodeError) as error:
+            except OSError as error:
+                logging.getLogger("AlexandriaUI").warning(
+                    'Could not read persona meta.json for %s',
+                    f'persona/{book_key}/{folder}', exc_info=error)
+                skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': 'unreadable meta.json'})
+                continue
+            except (ValueError, UnicodeDecodeError) as error:
                 skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': str(error)[:200]})
                 continue
             expected = f'designed_voices/persona/{book_key}/{folder}/preview.wav'
