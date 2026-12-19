@@ -13,6 +13,7 @@ const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.jso
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
+const REQUIRED_FOCUS_SELECTORS = ['.task-guide-card', '.help-disabled-control'];
 
 function luminance(color) {
   const m = color.match(/rgba?\(([^)]+)\)/);
@@ -51,6 +52,7 @@ function ratio(a, b) {
     setTimeout(resolve, 350);
   }));
   const findings = [];
+  const requiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
   let checked = 0;
 
   for (const theme of THEMES) {
@@ -66,20 +68,34 @@ function ratio(a, b) {
           el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important');
         });
       }, tab);
-      const controls = await page.evaluate(() => {
+      const controls = await page.evaluate((requiredSelectors) => {
         for (const el of document.querySelectorAll('[data-focus-audit-id]')) el.removeAttribute('data-focus-audit-id');
         const found = [];
-        for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
+        const seen = new Set();
+        const add = (el, selector) => {
+          if (seen.has(el)) return;
           const rect = el.getBoundingClientRect();
           const style = getComputedStyle(el);
-          if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') continue;
-          if (found.length >= 10) break;
+          if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') return;
+          seen.add(el);
           el.setAttribute('data-focus-audit-id', String(found.length));
           found.push({ tag: el.tagName.toLowerCase(), id: el.id || null,
+            selector: selector || null,
             text: (el.textContent || '').trim().slice(0, 50) });
+        };
+        for (const selector of requiredSelectors) {
+          for (const el of document.querySelectorAll(selector)) add(el, selector);
+        }
+        let sampled = 0;
+        for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
+          if (seen.has(el)) continue;
+          if (sampled >= 10) break;
+          const before = found.length;
+          add(el, null);
+          if (found.length > before) sampled++;
         }
         return found;
-      });
+      }, REQUIRED_FOCUS_SELECTORS);
       const { root } = await cdp.send('DOM.getDocument');
       for (let i = 0; i < controls.length; i++) {
         const { nodeId } = await cdp.send('DOM.querySelector', {
@@ -98,6 +114,7 @@ function ratio(a, b) {
             outlineColor: s.outlineColor, boxShadow: s.boxShadow, bg };
         }, i);
         checked++;
+        if (controls[i].selector) requiredChecked[controls[i].selector]++;
         const hasOutline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
         const hasShadow = style.boxShadow && style.boxShadow !== 'none';
         if (!hasOutline && !hasShadow) {
@@ -113,8 +130,9 @@ function ratio(a, b) {
   }
   await browser.close();
   fs.writeFileSync(OUT, JSON.stringify({ tool: 'CDP forced :focus-visible on Edge, live app',
-    url: URL, date: new Date().toISOString(), checked, findings }, null, 2));
-  console.log(`checked=${checked} findings=${findings.length}; report: ${OUT}`);
+    url: URL, date: new Date().toISOString(), checked, requiredSelectors: REQUIRED_FOCUS_SELECTORS,
+    requiredChecked, findings }, null, 2));
+  console.log(`checked=${checked} findings=${findings.length} required=${JSON.stringify(requiredChecked)}; report: ${OUT}`);
   for (const f of findings.slice(0, 20)) {
     console.log(` ${f.theme}/${f.tab} ${f.control.tag}${f.control.id ? '#' + f.control.id : ''} :: ${f.reason}`);
   }

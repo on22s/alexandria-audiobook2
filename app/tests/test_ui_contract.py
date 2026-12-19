@@ -255,6 +255,63 @@ class UIContractTests(unittest.TestCase):
         self.assertIn('#theme-toggle:focus-visible { outline-color: #fff; }', source)
         self.assertIn('#navbarNav .nav-link.nav-pipeline.active:focus-visible { outline-color: #fff; }', source)
 
+    def test_task_guide_and_help_disabled_focus_outlines_meet_contrast(self):
+        """#3495: .task-guide-card and .help-disabled-control focus outlines need >=3:1 in all themes."""
+        source = (STATIC / 'index.html').read_text(encoding='utf-8')
+
+        def luminance(color):
+            if len(color) == 4:
+                color = '#' + ''.join(part * 2 for part in color[1:])
+            channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+            linear = [value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4 for value in channels]
+            return sum(value * weight for value, weight in zip(linear, (.2126, .7152, .0722), strict=True))
+
+        def contrast(first, second):
+            bright, dark = sorted((luminance(first), luminance(second)), reverse=True)
+            return (bright + .05) / (dark + .05)
+
+        def resolve_color(value, tokens):
+            seen = set()
+            while value.startswith('var('):
+                match = re.fullmatch(r'var\(\s*(--[\w-]+)\s*\)', value)
+                self.assertIsNotNone(match, 'unresolvable outline token: ' + value)
+                name = match.group(1)
+                self.assertNotIn(name, seen, 'cyclic CSS token: ' + name)
+                seen.add(name)
+                self.assertIn(name, tokens, f'token {name} missing from theme (Bootstrap cyan --bs-info fails Light contrast)')
+                value = tokens[name]
+            self.assertRegex(value, r'^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$', 'unexpected outline color: ' + value)
+            return value
+
+        base = dict(re.findall(r'(--[\w-]+):\s*(#[0-9a-fA-F]{3,6});', re.search(r':root\s*\{([^}]+)', source)[1]))
+        rules = {
+            '.task-guide-card:focus-visible': re.search(r'\.task-guide-card:hover,\s*\.task-guide-card:focus-visible\s*\{([^}]+)\}', source),
+            '.help-disabled-control:focus-visible': re.search(r'\.help-disabled-control:focus-visible\s*\{([^}]+)\}', source),
+        }
+        themes = ('light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark')
+        for selector, rule in rules.items():
+            self.assertIsNotNone(rule, selector + ' rule not found')
+            outline = re.search(r'outline:\s*[^;]*\s(var\(--[\w-]+\)|#[0-9a-fA-F]{3,6})\s*;', rule.group(1))
+            self.assertIsNotNone(outline, selector + ' outline color not found')
+            raw_color = outline.group(1)
+            for theme in themes:
+                tokens = dict(base)
+                if theme != 'light':
+                    for block in re.finditer(r'html\[data-theme="' + theme + r'"\]\s*\{([^}]+)', source):
+                        tokens.update(re.findall(r'(--[\w-]+):\s*(#[0-9a-fA-F]{3,6});', block[1]))
+                color = resolve_color(raw_color, tokens)
+                for background in ('--bg-page', '--bg-card', '--bg-card-header', '--bg-input', '--bg-modal'):
+                    with self.subTest(selector=selector, theme=theme, background=background):
+                        self.assertGreaterEqual(contrast(color, tokens[background]), 3.0)
+
+        focus_audit = (STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js').read_text(encoding='utf-8')
+        theme_list = re.search(r'const THEMES = \[(.*?)\];', focus_audit, re.S)
+        self.assertIsNotNone(theme_list)
+        self.assertEqual(set(themes), set(re.findall(r"'([^']+)'", theme_list[1])))
+        req_list = re.search(r'const REQUIRED_FOCUS_SELECTORS = \[(.*?)\];', focus_audit, re.S)
+        self.assertIsNotNone(req_list)
+        self.assertTrue({'.task-guide-card', '.help-disabled-control'} <= set(re.findall(r"'([^']+)'", req_list[1])))
+
     def test_primary_navigation_is_keyboard_addressable(self):
         parser = _NavigationParser()
         parser.feed((STATIC / "index.html").read_text(encoding="utf-8"))
