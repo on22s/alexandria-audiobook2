@@ -410,6 +410,67 @@ class CloneDeliveryRecordTests(unittest.TestCase):
             self.assertEqual('supported', loaded['capabilities']['operations']['clone']['status'])
             self.assertNotIn('clone_delivery', loaded)
 
+    def test_worker_response_guards_handle_absent_delivery_fitting_and_other_operations(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch as mp
+        import external_tts_capabilities
+        from tests.test_external_tts_capabilities import clone_parameters, schema
+        from utils import atomic_json_write
+
+        class _Stop(BaseException):
+            pass
+
+        def run_once(root, operation, metadata, limit, *, delivery_error=False):
+            req_id = 'b' * 32
+            wroot = root / operation
+            ws = wroot / ('request-' + req_id)
+            ws.mkdir(parents=True)
+            (wroot / 'request.json').write_text(json.dumps(
+                {'version': external_tts_client.PROTOCOL_VERSION, 'id': req_id,
+                 'url': 'http://fixture.invalid', 'operation': operation, 'args': [], 'kwargs': {}}))
+            real_write = atomic_json_write
+
+            def stop_after_write(doc, path, **kw):
+                real_write(doc, path, **kw)
+                raise _Stop()
+
+            fake_sdk = SimpleNamespace(Client=lambda _u: SimpleNamespace(view_api=lambda **kw: metadata))
+            error_ctx = (mp.object(external_tts_capabilities, 'get_clone_delivery_fields', side_effect=ValueError('bad'))
+                         if delivery_error else contextlib.nullcontext())
+            with mp.dict(sys.modules, {'gradio_client': fake_sdk}), \
+                    mp.object(external_tts_client, 'MAX_RESPONSE_BYTES', limit), \
+                    mp.object(external_tts_client, 'atomic_json_write', stop_after_write), \
+                    error_ctx:
+                try:
+                    external_tts_client.run_client_worker(wroot)
+                except _Stop:
+                    pass
+            return json.loads((ws / 'response.json').read_text(encoding='utf-8'))
+
+        url = 'http://fixture.invalid'
+        meta = schema(clone_entries=clone_parameters(optional_clone=True))
+        report = external_tts_capabilities.build_capability_report(url, meta)
+        fields = external_tts_capabilities.get_clone_delivery_fields(url, meta)
+        with_written = external_tts_capabilities.get_protocol_document_bytes(
+            {'version': external_tts_client.PROTOCOL_VERSION, 'id': 'b' * 32,
+             'capabilities': report, 'clone_delivery': fields})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Strictly under the limit keeps clone_delivery.
+            kept = run_once(root / 'kept', 'capabilities', meta, with_written + 1)
+            self.assertEqual(fields, kept.get('clone_delivery'))
+            # Absent clone_delivery over the limit returns MALFORMED_ERROR instead of KeyError.
+            absent = run_once(root / 'absent', 'capabilities', meta, 10, delivery_error=True)
+            self.assertNotIn('clone_delivery', absent)
+            self.assertEqual(external_tts_capabilities.MALFORMED_ERROR,
+                             absent['capabilities']['operations']['clone']['error'])
+            # Oversized non-capabilities operations never gain a fabricated capabilities report.
+            for operation in ('design_capability', 'aaa'):
+                with self.subTest(operation=operation):
+                    other = run_once(root / operation, operation, meta, 10)
+                    self.assertNotIn('capabilities', other)
+
 
 if __name__ == '__main__':
     unittest.main()

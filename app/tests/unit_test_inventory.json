@@ -8493,6 +8493,7 @@
     , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_a_worker_answer_is_recorded_only_when_well_formed"
     , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_capabilities_response_size_guard_drops_clone_delivery_before_the_report"
     , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_capabilities_size_guard_measures_written_indented_bytes"
+    , "tests.test_external_clone_delivery.CloneDeliveryRecordTests.test_worker_response_guards_handle_absent_delivery_fitting_and_other_operations"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_a_clone_request_corrects_a_stale_record"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_clone_style_is_the_voices_active_character_style"
     , "tests.test_external_clone_delivery.ExternalCloneDeliveryTests.test_declaring_server_receives_line_delivery_on_single_and_batch_paths"

@@ -337,7 +337,10 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         engine = FakeExternalEngine(client)
         response = self._post(engine, "/api/voice_design/preview", self._payload(seed=733))
         self.assertEqual(200, response.status_code, response.text)
-        audio_url = response.json()["audio_url"]
+        body = response.json()
+        self.assertEqual("ok", body["status"])
+        self.assertEqual("English", body["language"])
+        audio_url = body["audio_url"]
         self.assertRegex(audio_url, r"^/designed_voices/previews/preview_[0-9a-f]+\.wav$")
         filename = audio_url.rsplit("/", 1)[-1]
         preview_path = self.previews / filename
@@ -1136,6 +1139,11 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         with patch("soundfile.write", side_effect=sf.LibsndfileError(1, "System error writing " + secret_path)):
             response = self._post(engine, "/api/voice_design/preview", self._payload())
         self.assertEqual(500, response.status_code, response.text)
+        # Direct encode error carries the exact local message without leaking paths.
+        from external_tts_design import ExternalDesignEncodeError, _write_design_preview
+        with patch("soundfile.write", side_effect=sf.LibsndfileError(1, "System error writing " + secret_path)):
+            with self.assertRaisesRegex(ExternalDesignEncodeError, r"^Local design preview audio encoding failed\.$"):
+                _write_design_preview(np.zeros(240, dtype=np.float32), str(self.previews))
         detail = response.json()["detail"]
         self.assertNotIn("External", detail)
         self.assertNotIn("TTS server", detail)
