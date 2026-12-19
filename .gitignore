@@ -329,5 +329,11 @@ chunagon.txt
 chunagon.txt.*
 alexandria-private-evaluation/
 
-# Graphify local knowledge graph artifacts (regenerable via `graphify extract . --code-only`)
+# Graphify local knowledge graph artifacts (regenerable via the directed
+# `graphify update .` sequence documented in `.graphifyignore`:
+#   graphify update .
+#   python3 -c "import json,os;p='graphify-out/graph.json';g=json.load(open(p));g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)"
+#   rm graphify-out/.graphify_build_state.json
+#   graphify update . --force
+#   graphify cluster-only .)
 graphify-out/
