@@ -1723,6 +1723,78 @@ class RouteRedactionTests(unittest.TestCase):
             record = json.loads(Path(tmp, 'diag.log').read_text(encoding='utf-8').strip())
             self.assertNotIn('category', record)
 
+    def test_local_optimize_failure_redacts_response_and_logs_excerpt(self):
+        cases = (
+            (settings._SettingsFailure('lms failed at /srv/Zq7/model.gguf on zq7host.invalid: Permission denied',
+                                       'lms_load_exit_1'),
+             'lms_load_exit_1', 1, 'Permission denied'),
+            (settings._SettingsFailure('lms CLI not found on PATH', 'lms_missing'),
+             'lms_missing', None, 'lms CLI not found'),
+            ('plain error at /srv/Zq7/model.gguf on zq7host.invalid',
+             'reload_failed', None, 'plain error'),
+        )
+        cfg = {
+            'llm_mode': 'local',
+            'llm_local': {'base_url': 'http://127.0.0.1:1234/v1', 'model_name': 'fixture-model'},
+        }
+        ownership = {'management_verified': True, 'management_port': 1234, 'loaded': True, 'optimized': False}
+        for failure_value, expected_category, expected_exit_code, expected_excerpt in cases:
+            with self.subTest(category=expected_category), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                root = Path(tmp, 'Zq7Root')
+                log_dir = root / 'logs' / 'api'
+                log_dir.mkdir(parents=True)
+                state = {'lmstudio_optimize': {'running': False, 'cancel': False, 'logs': []}}
+                stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
+                stack.enter_context(patch.object(core, 'API_LOG_DIR', str(log_dir)))
+                stack.enter_context(patch.object(system, 'API_LOG_DIR', str(log_dir)))
+                stack.enter_context(patch.object(system, 'load_app_config', return_value=cfg))
+                stack.enter_context(patch.object(system, 'get_active_llm_config', return_value=cfg['llm_local']))
+                stack.enter_context(patch.object(system, 'get_current_status', return_value=ownership))
+                stack.enter_context(patch.object(system, 'is_remote_llm', return_value=False))
+                stack.enter_context(patch.object(system, 'apply_lmstudio_settings',
+                                                 return_value=(False, failure_value)))
+                stack.enter_context(patch.object(system, 'reserve_background_task', return_value='claim-1'))
+                stack.enter_context(patch.object(system, 'release_gpu_task_claim'))
+                stack.enter_context(patch.object(system, '_run_owned_background_task',
+                                                 side_effect=lambda _task, _claim, fn: fn()))
+                stack.enter_context(patch.dict(core.process_state, state))
+                api = FastAPI()
+                api.add_exception_handler(core.AppError, core.handle_app_error)
+                api.include_router(system.router)
+                client = stack.enter_context(TestClient(api))
+                response = client.post('/api/lmstudio/optimize', json={'enable': True})
+
+                self.assertEqual(502, response.status_code, response.text)
+                body = response.json()
+                self.assertEqual('error.llm.local_optimize_failed', body['message_key'])
+                self.assertEqual({'category': expected_category}, body['message_values'])
+                detail = body['detail']
+                self.assertEqual(
+                    f'Could not apply local LM Studio settings ({expected_category}). See the lmstudio_optimize log.',
+                    detail)
+                for secret in ('zq7host.invalid', 'Permission denied', 'Zq7', '/srv/', 'model.gguf',
+                               'llm_optimize-latest.log', 'lmstudio_optimize-latest.log'):
+                    self.assertNotIn(secret, detail)
+
+                saved_mirror = log_dir / 'llm_optimize-latest.log'
+                self.assertTrue(saved_mirror.is_file())
+                records = [json.loads(line) for line in saved_mirror.read_text(encoding='utf-8').splitlines() if line.strip()]
+                matching = [r for r in records if r.get('stage') == 'llm_optimize_failed']
+                self.assertEqual(1, len(matching))
+                self.assertEqual(expected_category, matching[0].get('category'))
+                if expected_exit_code is not None:
+                    self.assertEqual(expected_exit_code, matching[0].get('exit_code'))
+                else:
+                    self.assertNotIn('exit_code', matching[0])
+
+                task_log = Path(core._task_log_path('lmstudio_optimize'))
+                self.assertTrue(task_log.is_file())
+                task_text = task_log.read_text(encoding='utf-8')
+                self.assertIn(f'# lmstudio_optimize failure ({expected_category})', task_text)
+                self.assertIn(expected_excerpt, task_text)
+                for secret in ('Zq7', '/srv/'):
+                    self.assertNotIn(secret, task_text)
+
     def test_preparer_batch_logs_only_file_names_and_keeps_disk_lookup(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
