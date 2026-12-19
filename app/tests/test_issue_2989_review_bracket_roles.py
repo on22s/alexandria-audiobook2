@@ -654,11 +654,12 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
 
     def test_bracket_role_bound_entry_edge_cases_mixed_roles_and_narrator_originals(self):
         # Mixed roles in original_entries must not force bracket-role binding.
+        # Use two valid roles so set iteration order cannot depend on PYTHONHASHSEED.
         mixed_orig = [
             {"speaker": "SYSTEM", "text": "【Level up】", "bracket_role": "system"},
-            {"speaker": "NARRATOR", "text": "The hall shook."},
+            {"speaker": "GOBLIN", "text": "[Hello?]", "bracket_role": "speech"},
         ]
-        mixed_entry = {"speaker": "NARRATOR", "text": "【Level up】 The hall shook.", "instruct": "calm"}
+        mixed_entry = {"speaker": "NARRATOR", "text": "【Level up】 [Hello?]", "instruct": "calm"}
         bound, ann, warn = rs.get_review_bracket_role_bound_entry(
             mixed_entry, mixed_orig, {"type": "NARRATOR"})
         self.assertEqual("NARRATOR", bound["speaker"])
@@ -900,9 +901,9 @@ class ExcludedBracketParagraphCountTests(unittest.TestCase):
         self.assertEqual(1, mixed_excluded["ornament"])
         self.assertEqual(1, mixed_excluded["total"])
 
-        # Empty comment paired with damaged HTML tag and trailing punctuation reaches per-span check
-        # and counts as html_markup, not ornament.
-        damaged_chunk = "Intro.\n\n<!-- --><div id=a id=b>.\n\nEnd."
+        # Empty comment paired with damaged HTML tag and surrounding punctuation reaches per-span check
+        # with start > 0 and counts as html_markup, not ornament.
+        damaged_chunk = "Intro.\n\n.<!-- --><div id=a id=b>.\n\nEnd."
         damaged_analysis = tp.get_segment_analysis(damaged_chunk, LLMGenParams(bracket_roles=roles))
         damaged_excluded = br.get_excluded_bracket_paragraph_counts(damaged_chunk, damaged_analysis, roles)
         self.assertEqual(1, damaged_excluded["html_markup"])
