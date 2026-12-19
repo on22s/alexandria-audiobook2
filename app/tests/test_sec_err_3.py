@@ -191,6 +191,30 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                     root=root,
                 )
 
+                # Non-interned equal label and lexicographically greater label pin exact == dispatch.
+                dynamic_sidecar_label = "".join(["Read-along", " ", "sidecar"])
+                with self.subTest(label="dynamic_sidecar"), \
+                        self.assertLogs("AlexandriaUI", level="WARNING") as captured, \
+                        self.assertRaises(core.AppError) as caught:
+                    editor._serve_bound_audio(audio_sha, "audiobook.mp3", dynamic_sidecar_label)
+                self.assertEqual(409, caught.exception.status_code)
+                self.assertEqual("error.readalong.sidecar_invalid", caught.exception.message_key)
+                self.assertTrue(
+                    any(record.getMessage() == "Read-along sidecar is invalid" and record.exc_info
+                        for record in captured.records)
+                )
+
+                with self.subTest(label="greater_than_sidecar"), \
+                        self.assertLogs("AlexandriaUI", level="WARNING") as captured, \
+                        self.assertRaises(core.AppError) as caught:
+                    editor._serve_bound_audio(audio_sha, "audiobook.mp3", "Read-along sidecar extra")
+                self.assertEqual(409, caught.exception.status_code)
+                self.assertEqual("error.epub.invalid", caught.exception.message_key)
+                self.assertTrue(
+                    any(record.getMessage() == "EPUB read-aloud is invalid" and record.exc_info
+                        for record in captured.records)
+                )
+
     def test_3554_sidecar_validation_oserror_logs_without_leaking_and_preserves_valueerror(self):
         import readalong_sidecar
 

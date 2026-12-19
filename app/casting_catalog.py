@@ -16,8 +16,6 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-logger = logging.getLogger("AlexandriaUI")
-
 from casting_tags import get_voice_tags
 from utils import atomic_json_write, character_voice_seed, file_lock, is_path_inside, safe_load_json
 
@@ -95,8 +93,9 @@ def _persona_voices(designed_dir, skipped):
             try:
                 meta = _read_meta(meta_path)
             except OSError as error:
-                logger.warning('Could not read persona meta.json for %s',
-                               f'persona/{book_key}/{folder}', exc_info=error)
+                logging.getLogger("AlexandriaUI").warning(
+                    'Could not read persona meta.json for %s',
+                    f'persona/{book_key}/{folder}', exc_info=error)
                 skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': 'unreadable meta.json'})
                 continue
             except (ValueError, UnicodeDecodeError) as error:
