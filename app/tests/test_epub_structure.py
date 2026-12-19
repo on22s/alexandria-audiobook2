@@ -3839,9 +3839,10 @@ class EpubStructureTests(unittest.TestCase):
         # so nested <html> inside <svg> never suppresses <title> in text/html.
         from epub_readaloud import (
             _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element,
-            _direct_pieces, _get_extracted_segment_texts, _get_loose_flow_root,
-            _get_title_skip_state, _get_visible_label_text, _has_mixed_flow,
-            _inline_events, _visible_pieces, _visible_text, get_normalized_words,
+            _direct_pieces, _get_extracted_segment_texts, _get_flow_segments,
+            _get_loose_flow_root, _get_title_skip_state, _get_visible_label_text,
+            _has_mixed_flow, _inline_events, _visible_pieces, _visible_text,
+            get_normalized_words,
         )
         from tests.test_epub_hidden_attribute import _load_bytes
         svg = 'http://www.w3.org/2000/svg'
@@ -3982,3 +3983,59 @@ class EpubStructureTests(unittest.TestCase):
                     ch1_out = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
                 self.assertIn('<span id="aa2-p-0001"><html><title>First sentence.</title></html></span>', ch1_out)
                 self.assertIn('id="aa2-p-0003"', ch1_out)
+
+        # 5. Phase-2 HF mutation kills (zero production changes):
+        # L465 CR #10: tag == 'svg' (not >= 'svg' on tags like 'table').
+        self.assertEqual((True, False), _get_title_skip_state('table', _EXCLUDE_METADATA, True, False))
+        # L475, L675, L969: default in_svg=False when omitted.
+        self.assertEqual('Hi.', ''.join(_visible_pieces(nested_html_el, _EXCLUDE_METADATA)))
+        self.assertEqual('山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA).get_spoken_text())
+        self.assertFalse(_has_mixed_flow(mixed_div, _EXCLUDE_METADATA))
+        # L890: bodyless root <html> _emit defaults el_outside_body=False.
+        bodyless_root = ET.fromstring(f'<html xmlns="{X}">Hi.</html>')
+        segs_bl = _get_flow_segments(bodyless_root, bodyless_root, False, False, _EXCLUDE_METADATA)
+        self.assertEqual(1, len(segs_bl))
+        self.assertFalse(segs_bl[0].get('outside_body'))
+        # L945: _process forwards in_svg across nested <html> children inside <svg>.
+        doc_l945 = (
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<html xmlns="{X}"><div><html xmlns="{X}"><title>DeepSvgTitle</title></html></div></html>'
+            '</foreignObject></svg><p>Body.</p></body></html>')
+        raw_l945 = make_epub('', media_type='text/html', raw_document=doc_l945, toc_links=[])
+        _, segs_l945, _ = get_xhtml_segments(raw_l945, get_spine_documents(raw_l945)[4][0]['path'])
+        self.assertEqual(['deepsvgtitle', 'body'], get_normalized_words(' '.join(s['text'] for s in segs_l945)))
+        # L949: _process forwards in_svg to _has_direct_text on a non-span-wrapped block (<blockquote>).
+        bq_root = ET.fromstring(
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<blockquote xmlns="{X}"><html xmlns="{X}"><title>QuoteTitle</title></html><p>P.</p></blockquote>'
+            '</foreignObject></svg></body></html>')
+        segs_l949 = _get_flow_segments(bq_root, bq_root, True, False, _EXCLUDE_METADATA)
+        self.assertEqual(1, len(segs_l949))
+        self.assertEqual(f'{{{X}}}blockquote', segs_l949[0]['element'].tag)
+        self.assertIn('QuoteTitle', segs_l949[0]['text'])
+        # L955: _process forwards el_in_svg on _BLOCK without block descendants (container child <section>).
+        sec_root = ET.fromstring(
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<p xmlns="{X}"><section><html xmlns="{X}"><title>InContainer</title></html></section></p>'
+            '</foreignObject></svg></body></html>')
+        segs_l955 = _get_flow_segments(sec_root, sec_root, True, False, _EXCLUDE_METADATA)
+        self.assertEqual(['InContainer'], [s['text'] for s in segs_l955])
+        self.assertTrue(segs_l955[0].get('in_svg'))
+        # L959: _process forwards in_svg when recursing through a block container with block descendants.
+        doc_l959 = (
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<div xmlns="{X}"><p><html xmlns="{X}"><title>InDivP</title></html></p></div>'
+            '</foreignObject></svg></body></html>')
+        raw_l959 = make_epub('', media_type='text/html', raw_document=doc_l959, toc_links=[])
+        _, segs_l959, _ = get_xhtml_segments(raw_l959, get_spine_documents(raw_l959)[4][0]['path'])
+        self.assertEqual(['indivp'], get_normalized_words(' '.join(s['text'] for s in segs_l959)))
+        # L1193 & L1201: get_xhtml_segments propagates in_svg through <foreignObject> to _has_mixed_flow.
+        doc_l1193 = (
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<div xmlns="{X}"><html xmlns="{X}"><title>MixSvgTitle</title></html><p>P.</p></div>'
+            '</foreignObject></svg></body></html>')
+        raw_l1193 = make_epub('', media_type='text/html', raw_document=doc_l1193, toc_links=[])
+        root_l1193, segs_l1193, _ = get_xhtml_segments(raw_l1193, get_spine_documents(raw_l1193)[4][0]['path'])
+        div_l1193 = root_l1193.find(f'.//{{{X}}}div')
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in div_l1193])
+        self.assertEqual(['mixsvgtitle', 'p'], get_normalized_words(' '.join(s['text'] for s in segs_l1193)))
