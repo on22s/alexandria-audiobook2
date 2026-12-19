@@ -1143,13 +1143,21 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
         for name in extra_removals:
             if name not in replacements and name not in removals:
                 removals.append(name)
-    apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+    staged_retired = None
     if retired_rows:
+        staged_retired = AudioTakeHistory(data_dir).stage_retired_takes(
+            retired_rows, token, book_label=book_label, reason='script_publication')
+    try:
+        apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+    except BaseException:
+        if staged_retired is not None:
+            staged_retired.abort()
+        raise
+    if staged_retired is not None:
         try:
-            AudioTakeHistory(data_dir).archive_retired_takes(
-                retired_rows, token, book_label=book_label, reason='script_publication')
-        except (OSError, ValueError, RecursionError):
-            logging.getLogger(__name__).warning('Unable to archive retired takes after script publication.')
+            staged_retired.commit()
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning('Unable to commit staged retired takes after script publication.')
     return {'pronunciation_rule_losses': losses}
 
 

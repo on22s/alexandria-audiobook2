@@ -913,17 +913,28 @@ def _load_script_sync(request: ScriptLoadRequest):
             removals.append(VOICE_CONFIG_PATH)
         if len(replacements['state.json']) > 4 * 1024**2:
             _refuse_inspection('Loaded book state exceeds the readable bound; existing files were preserved.')
-        apply_book_state_locked(DATA_DIR, replacements,
-                                [os.path.relpath(path, DATA_DIR) for path in removals],
-                                restore_export_receipts=prior_state_valid and _ledger_raw is not None)
+        staged_retired = None
         if prior_book_token and prior_retired_rows:
             try:
                 from audio_take_history import AudioTakeHistory
-                AudioTakeHistory(DATA_DIR).archive_retired_takes(
+                staged_retired = AudioTakeHistory(DATA_DIR).stage_retired_takes(
                     prior_retired_rows, prior_book_token,
                     book_label=prior_book_label, reason='book_load')
             except (OSError, ValueError, RecursionError):
-                logger.warning("Unable to archive retired takes after loading script '%s'.", request.name)
+                _refuse_inspection('Unable to preserve retired takes before loading the saved book; existing files were preserved.')
+        try:
+            apply_book_state_locked(DATA_DIR, replacements,
+                                    [os.path.relpath(path, DATA_DIR) for path in removals],
+                                    restore_export_receipts=prior_state_valid and _ledger_raw is not None)
+        except BaseException:
+            if staged_retired is not None:
+                staged_retired.abort()
+            raise
+        if staged_retired is not None:
+            try:
+                staged_retired.commit()
+            except (OSError, ValueError):
+                logger.warning("Unable to commit staged retired takes after loading script '%s'.", request.name)
         if discard_another_book_proposals:
             _discard_another_book_proposals()
         # Identity seam for the loading tab (DS3074): derive the response

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import time
@@ -530,7 +531,394 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                         ]).encode()},
                         None,
                     )
-            self.assertFalse((root / RETIRED_HISTORY_DIR).exists())
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            if (root / RETIRED_HISTORY_DIR).exists():
+                self.assertEqual([], [p for p in (root / RETIRED_HISTORY_DIR).iterdir() if p.name.startswith('.pending-')])
+            # Also verify script_publication sets reason='script_publication' and book_label
+            with reuse_book_state(str(root)):
+                ssb._apply_active_publication_locked(
+                    str(root),
+                    {'annotated_script.json': json.dumps([
+                        {'speaker': 'NARRATOR', 'text': 'Line B', 'instruct': 'Calm.'},
+                    ]).encode()},
+                    None,
+                )
+            pub_bundles = AudioTakeHistory(root).list_retired_bundles()
+            self.assertEqual(1, len(pub_bundles))
+            self.assertEqual('script_publication', pub_bundles[0]['reason'])
+            self.assertEqual('b1', pub_bundles[0]['book_label'])
+
+    def test_source_change_via_apply_book_input_selection_archives_retired_takes(self):
+        from book_state_transaction import apply_book_input_selection, get_book_operation_token
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            src1 = Path(tmp) / 'book1.txt'
+            src2 = Path(tmp) / 'book2.txt'
+            src1.write_text('Chapter 1.\nHello world.', encoding='utf-8')
+            src2.write_text('Chapter 1.\nCompletely different source.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'book1',
+                'book_generation': 'gen-src1',
+                'input_file_path': str(src1),
+            }), encoding='utf-8')
+            old_token = get_book_operation_token(str(root))
+            wav = root / 'audio' / 'chunk_src1.wav'
+            _write_wav(wav, freq=420.0)
+            (root / 'chunks.json').write_text(json.dumps([
+                {'id': 0, 'uid': 'uid-src1', 'status': 'done',
+                 'audio_path': 'audio/chunk_src1.wav', 'text': 'Hello world.',
+                 'speaker': 'NARRATOR', 'take': 1, 'audio_revision': 'r1'},
+            ]), encoding='utf-8')
+
+            new_token = apply_book_input_selection(str(root), str(src2), 'book2')
+            self.assertNotEqual(old_token, new_token)
+            history = AudioTakeHistory(root)
+            bundles = history.list_retired_bundles()
+            self.assertEqual(1, len(bundles))
+            self.assertEqual('source_change', bundles[0]['reason'])
+            self.assertEqual(old_token, bundles[0]['book_token'])
+            self.assertEqual('book1', bundles[0]['book_label'])
+            self.assertEqual(['uid-src1'], [r['uid'] for r in bundles[0]['records']])
+
+    def test_retired_lock_symlink_outside_root_is_refused_without_creating_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            outside = Path(tmp) / 'outside'
+            root.mkdir()
+            outside.mkdir()
+            wav = root / 'audio' / 'chunk_lock.wav'
+            _write_wav(wav, freq=430.0)
+            retired_dir = root / RETIRED_HISTORY_DIR
+            retired_dir.mkdir()
+            secret_target = outside / 'outside_secret.txt'
+            (retired_dir / '.retired_history.lock').symlink_to(secret_target)
+            history = AudioTakeHistory(root)
+            with self.assertRaises(ValueError):
+                history.archive_retired_takes(
+                    [{'uid': 'u-lock', 'status': 'done', 'audio_path': 'audio/chunk_lock.wav',
+                      'text': 'Line.', 'speaker': 'NARRATOR', 'take': 1}],
+                    'a' * 64,
+                )
+            self.assertFalse(secret_target.exists())
+            # Hardlink at .retired_history.lock must also be refused
+            (retired_dir / '.retired_history.lock').unlink()
+            other_file = root / 'other_lock_file.txt'
+            other_file.write_text('x', encoding='utf-8')
+            os.link(other_file, retired_dir / '.retired_history.lock')
+            with self.assertRaises(ValueError):
+                history.archive_retired_takes(
+                    [{'uid': 'u-lock', 'status': 'done', 'audio_path': 'audio/chunk_lock.wav',
+                      'text': 'Line.', 'speaker': 'NARRATOR', 'take': 1}],
+                    'a' * 64,
+                )
+
+    def test_oversized_or_unserializable_row_does_not_abort_valid_takes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            wav1 = root / 'audio' / 'good.wav'
+            wav2 = root / 'audio' / 'huge.wav'
+            _write_wav(wav1, freq=410.0)
+            _write_wav(wav2, freq=450.0)
+            history = AudioTakeHistory(root)
+            bundle = history.archive_retired_takes(
+                [
+                    {'uid': 'good-row', 'status': 'done', 'audio_path': 'audio/good.wav',
+                     'text': 'Short valid line.', 'speaker': 'NARRATOR', 'take': 2,
+                     'audio_revision': 'rev-good', 'instruct': 'Warm.'},
+                    {'uid': 'huge-text-row', 'status': 'done', 'audio_path': 'audio/huge.wav',
+                     'text': 'X' * 150000, 'speaker': 'S' * 1000, 'take': 'bad-take',
+                     'audio_revision': 'R' * 1000},
+                ],
+                'b' * 64,
+                book_label='mixed',
+                reason='book_load',
+            )
+            self.assertIsNotNone(bundle)
+            uids = {r['uid'] for r in bundle['records']}
+            self.assertIn('good-row', uids)
+            self.assertIn('huge-text-row', uids)
+            huge_rec = [r for r in bundle['records'] if r['uid'] == 'huge-text-row'][0]
+            self.assertLessEqual(len(huge_rec['text']), 4096)
+            self.assertLessEqual(len(huge_rec['speaker']), 256)
+            # Also verify normal take preserves get_captured_take metadata (kills M24)
+            # and fallback metadata bounds raw text/speaker in manifest.json
+            manifest = json.loads((root / RETIRED_HISTORY_DIR / bundle['bundle_id'] / 'manifest.json').read_text())
+            good_raw = [r for r in manifest['records'] if r['uid'] == 'good-row'][0]
+            self.assertNotEqual('retired book-change snapshot', good_raw['captured'].get('provenance'))
+            self.assertEqual(2, good_raw['captured'].get('take'))
+            huge_raw = [r for r in manifest['records'] if r['uid'] == 'huge-text-row'][0]
+            self.assertLessEqual(len(huge_raw['captured']['text']), 4096)
+            self.assertLessEqual(len(huge_raw['captured']['speaker']), 256)
+
+    def test_manifest_fsync_failure_does_not_double_close_fd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            wav = root / 'audio' / 'fsync.wav'
+            _write_wav(wav, freq=460.0)
+            history = AudioTakeHistory(root)
+            real_open = os.open
+            real_fsync = os.fsync
+            real_close = os.close
+            real_rmtree = shutil.rmtree
+            manifest_fds = set()
+            explicit_close_calls = []
+
+            def tracking_open(path, *args, **kwargs):
+                fd = real_open(path, *args, **kwargs)
+                if str(path).endswith('manifest.json'):
+                    manifest_fds.add(fd)
+                return fd
+
+            def failing_fsync(fd):
+                if fd in manifest_fds:
+                    raise OSError('simulated manifest fsync failure')
+                return real_fsync(fd)
+
+            def tracking_close(fd):
+                if fd in manifest_fds:
+                    explicit_close_calls.append(fd)
+                return real_close(fd)
+
+            def tracking_rmtree(*args, **kwargs):
+                manifest_fds.clear()
+                return real_rmtree(*args, **kwargs)
+
+            with patch('audio_take_history.os.open', side_effect=tracking_open), \
+                 patch('audio_take_history.os.fsync', side_effect=failing_fsync), \
+                 patch('audio_take_history.os.close', side_effect=tracking_close), \
+                 patch('audio_take_history.shutil.rmtree', side_effect=tracking_rmtree):
+                with self.assertRaises(OSError):
+                    history.archive_retired_takes(
+                        [{'uid': 'u-fsync', 'status': 'done', 'audio_path': 'audio/fsync.wav',
+                          'text': 'Hello.', 'speaker': 'NARRATOR', 'take': 1}],
+                        'c' * 64,
+                    )
+            self.assertEqual([], explicit_close_calls)
+
+    def test_staging_failure_aborts_before_deleting_chunks_and_staged_exists_before_commit(self):
+        from book_state_transaction import apply_book_input_selection, get_book_operation_token
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            scripts = Path(tmp) / 'scripts'
+            root.mkdir()
+            scripts.mkdir()
+            src1 = Path(tmp) / 'a.txt'
+            src2 = Path(tmp) / 'b.txt'
+            src1.write_text('Book A.', encoding='utf-8')
+            src2.write_text('Book B.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'bookA',
+                'book_generation': 'genA',
+                'input_file_path': str(src1),
+            }), encoding='utf-8')
+            wav = root / 'audio' / 'c0.wav'
+            _write_wav(wav, freq=470.0)
+            chunks_payload = json.dumps([
+                {'id': 0, 'uid': 'u-stage', 'status': 'done',
+                 'audio_path': 'audio/c0.wav', 'text': 'Line.', 'speaker': 'NARRATOR', 'take': 1},
+            ])
+            (root / 'chunks.json').write_text(chunks_payload, encoding='utf-8')
+            (scripts / 'bookB.json').write_text(json.dumps([
+                {'speaker': 'NARRATOR', 'text': 'New book line.', 'instruct': 'Calm.'},
+            ]), encoding='utf-8')
+
+            # 1. Staging failure during book load refuses with 409 and preserves chunks.json
+            app = FastAPI()
+            app.include_router(scripts_library.router)
+            with TestClient(app) as client, \
+                 patch.object(scripts_library, 'DATA_DIR', str(root)), \
+                 patch.object(scripts_library, 'SCRIPTS_DIR', str(scripts)), \
+                 patch.object(scripts_library, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                 patch.object(scripts_library, 'CHUNKS_PATH', str(root / 'chunks.json')), \
+                 patch.object(scripts_library, 'VOICE_CONFIG_PATH', str(root / 'voice_config.json')), \
+                 patch.object(AudioTakeHistory, 'stage_retired_takes', side_effect=OSError('disk full')):
+                resp = client.post('/api/scripts/load', json={'name': 'bookB'})
+            self.assertEqual(409, resp.status_code, resp.text)
+            self.assertTrue((root / 'chunks.json').exists())
+
+            # 2. Staging failure during apply_book_input_selection aborts before deleting chunks.json
+            with patch.object(AudioTakeHistory, 'stage_retired_takes', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):
+                    apply_book_input_selection(str(root), str(src2), 'bookB')
+            self.assertTrue((root / 'chunks.json').exists())
+
+            # 3. On normal commit, .pending-<bundle_id> with manifest.json is already on disk BEFORE apply_book_state_locked
+            seen_pending = []
+            def _check_before_pub():
+                retired_dir = root / RETIRED_HISTORY_DIR
+                pending_dirs = [p for p in retired_dir.iterdir() if p.name.startswith('.pending-')]
+                seen_pending.extend(p.name for p in pending_dirs if (p / 'manifest.json').is_file())
+            apply_book_input_selection(str(root), str(src2), 'bookB', before_publication=_check_before_pub)
+            self.assertEqual(1, len(seen_pending))
+            self.assertEqual(1, len(AudioTakeHistory(root).list_retired_bundles()))
+
+    def test_512_old_bundles_do_not_hide_newest_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            retired_dir = root / RETIRED_HISTORY_DIR
+            retired_dir.mkdir()
+            token = 'd' * 64
+            for i in range(512):
+                bid = f'{i:032x}'
+                bdir = retired_dir / bid
+                bdir.mkdir()
+                (bdir / 'manifest.json').write_text(json.dumps({
+                    'version': 1, 'bundle_id': bid, 'read_only': True,
+                    'created': 100.0 + i, 'reason': 'book_load',
+                    'book_token': token, 'book_label': f'old-{i}', 'records': [],
+                }), encoding='utf-8')
+            newest_bid = 'f' * 32
+            newest_dir = retired_dir / newest_bid
+            newest_dir.mkdir()
+            (newest_dir / 'manifest.json').write_text(json.dumps({
+                'version': 1, 'bundle_id': newest_bid, 'read_only': True,
+                'created': 9999999999.0, 'reason': 'book_load',
+                'book_token': token, 'book_label': 'newest',
+                'records': [{
+                    'version': 'e' * 32, 'bundle_id': newest_bid, 'book_token': token,
+                    'book_label': 'newest', 'uid': 'u-newest', 'sha256': '1' * 64,
+                    'bytes': 1234, 'suffix': '.wav', 'state': 'retired',
+                    'read_only': True, 'protected': True, 'created': 9999999999.0,
+                    'captured': {'text': 'Newest', 'speaker': 'N'}, 'take': 1,
+                    'audio_revision': 'r1',
+                    'shape': {'frames': 100, 'sample_rate': 24000, 'channels': 1},
+                }],
+            }), encoding='utf-8')
+            history = AudioTakeHistory(root)
+            bundles = history.list_retired_bundles()
+            self.assertTrue(any(b['bundle_id'] == newest_bid for b in bundles))
+            # Also archive a fresh real bundle and confirm monotonic timestamp prefix + visibility
+            wav = root / 'audio' / 'fresh.wav'
+            _write_wav(wav, freq=480.0)
+            created_bundle = history.archive_retired_takes(
+                [{'uid': 'u-fresh', 'status': 'done', 'audio_path': 'audio/fresh.wav',
+                  'text': 'Fresh.', 'speaker': 'N', 'take': 1}],
+                token,
+            )
+            self.assertIsNotNone(created_bundle)
+            bundles_after = history.list_retired_bundles()
+            self.assertTrue(any(b['bundle_id'] == created_bundle['bundle_id'] for b in bundles_after))
+
+    def test_list_ordering_pagination_multibook_filter_and_find_retired_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            wav = root / 'audio' / 'multi.wav'
+            _write_wav(wav, freq=490.0)
+            history = AudioTakeHistory(root)
+            token_a = 'a' * 64
+            token_b = 'b' * 64
+            # Archive 52 takes in book A (older), then 1 take in book B (newer)
+            rows_a = [
+                {'uid': f'uid-a-{i}', 'status': 'done', 'audio_path': 'audio/multi.wav',
+                 'text': f'Line {i}', 'speaker': 'NARRATOR', 'take': 1}
+                for i in range(52)
+            ]
+            with patch('audio_take_history.time.time', return_value=1700000100.0):
+                bundle_a = history.archive_retired_takes(rows_a, token_a, book_label='Book A')
+            with patch('audio_take_history.time.time', return_value=1700000200.0):
+                bundle_b = history.archive_retired_takes(
+                    [{'uid': 'uid-b-0', 'status': 'done', 'audio_path': 'audio/multi.wav',
+                      'text': 'Line B', 'speaker': 'NARRATOR', 'take': 1}],
+                    token_b, book_label='Book B',
+                )
+            # 1. Descending order across combined list (kills M20)
+            page1 = history.list()
+            self.assertEqual(53, page1['total'])
+            self.assertEqual(50, len(page1['records']))
+            self.assertEqual(50, page1['next_offset'])  # kills M21
+            self.assertEqual('uid-b-0', page1['records'][0]['uid'])
+            self.assertGreater(page1['records'][0]['created'], page1['records'][1]['created'])
+            page2 = history.list(offset=50)
+            self.assertEqual(3, len(page2['records']))
+            self.assertIsNone(page2['next_offset'])
+
+            # 2. Multi-book filter skips newer non-matching bundle B and still finds older A (kills M22)
+            only_a = history.list(book_token=token_a)
+            self.assertEqual(52, only_a['total'])
+            self.assertEqual(50, only_a['next_offset'])
+            self.assertEqual(1, len(history.list_retired_bundles(book_token=token_a)))
+            self.assertEqual(1, len(history.list_retired_bundles(uid='uid-a-0')))
+
+            # 3. _find_retired rejects malformed version / sha256
+            self.assertEqual((None, None), history._find_retired('not-hex', 'a' * 64))
+            self.assertEqual((None, None), history._find_retired('a' * 32, 'not-hex'))
+            self.assertEqual((None, None), history._find_retired(123, 'a' * 64))
+            self.assertEqual((None, None), history._find_retired('a' * 32, None))
+
+            # 4. N1: change() calls _find_retired outside self._locked()
+            rec_b = bundle_b['records'][0]
+            in_lock = [False]
+            real_locked = history._locked
+            from contextlib import contextmanager
+            @contextmanager
+            def tracking_locked(*args, **kwargs):
+                in_lock[0] = True
+                try:
+                    with real_locked(*args, **kwargs) as doc:
+                        yield doc
+                finally:
+                    in_lock[0] = False
+            real_find_retired = history._find_retired
+            lock_state_during_find = []
+            def tracking_find_retired(*args, **kwargs):
+                lock_state_during_find.append(in_lock[0])
+                return real_find_retired(*args, **kwargs)
+            with patch.object(history, '_locked', side_effect=tracking_locked), \
+                 patch.object(history, '_find_retired', side_effect=tracking_find_retired):
+                with self.assertRaisesRegex(ValueError, 'read-only'):
+                    history.change(rec_b['version'], rec_b['sha256'], 'delete', lambda _p: False)
+            self.assertEqual([False], lock_state_during_find)
+
+            # 5. N2: take_restoration._get_record reports read-only retired message for same-book retired take
+            import take_restoration
+            from types import SimpleNamespace
+            req_same = SimpleNamespace(
+                version=rec_b['version'], sha256=rec_b['sha256'],
+                source_book_token=token_b, expected_uid='uid-b-0',
+            )
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                take_restoration._get_record(history, req_same)
+            req_other = SimpleNamespace(
+                version=rec_b['version'], sha256=rec_b['sha256'],
+                source_book_token=token_a, expected_uid='uid-b-0',
+            )
+            with self.assertRaisesRegex(ValueError, 'another book'):
+                take_restoration._get_record(history, req_other)
+
+    def test_load_script_with_malformed_prior_state_does_not_crash_or_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            scripts = Path(tmp) / 'scripts'
+            root.mkdir()
+            scripts.mkdir()
+            (root / 'state.json').write_text('{not valid json', encoding='utf-8')
+            wav = root / 'audio' / 'orphan.wav'
+            _write_wav(wav, freq=500.0)
+            (root / 'chunks.json').write_text(json.dumps([
+                {'id': 0, 'uid': 'u-orphan', 'status': 'done',
+                 'audio_path': 'audio/orphan.wav', 'text': 'Line.', 'speaker': 'N', 'take': 1},
+            ]), encoding='utf-8')
+            (scripts / 'fresh.json').write_text(json.dumps([
+                {'speaker': 'NARRATOR', 'text': 'Fresh book.', 'instruct': 'Calm.'},
+            ]), encoding='utf-8')
+            app = FastAPI()
+            app.include_router(scripts_library.router)
+            patches = self._patch_library(root, scripts)
+            for p in patches:
+                p.start()
+            try:
+                with TestClient(app) as client:
+                    resp = client.post('/api/scripts/load', json={'name': 'fresh'})
+            finally:
+                for p in reversed(patches):
+                    p.stop()
+            self.assertEqual(200, resp.status_code, resp.text)
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
 
 
 class ContentRepairDeadlineTests(unittest.TestCase):
@@ -566,7 +954,63 @@ class ContentRepairDeadlineTests(unittest.TestCase):
             self.assertEqual(409, resp.status_code, resp.text)
             self.assertEqual(BOOK_STATE_BUSY_DETAIL, resp.json().get('detail'))
             self.assertGreaterEqual(elapsed, 0.9)
+            self.assertLess(elapsed, 3.0)
             self.assertEqual(original, script.read_bytes())
+
+    def test_persistent_saved_book_and_script_locks_refuse_within_one_second_deadline(self):
+        rows = [{'speaker': 'NARRATOR', 'text': 'Copyright Publisher', 'instruct': ' Neutral. '},
+                {'speaker': 'NARRATOR', 'text': 'The story began.', 'instruct': ' Calm. '}]
+        app = FastAPI()
+        app.include_router(scripts_library.router)
+        with tempfile.TemporaryDirectory() as tmp, TestClient(app) as client:
+            data_dir = Path(tmp) / 'data'
+            root = Path(tmp) / 'scripts'
+            data_dir.mkdir()
+            root.mkdir()
+            script = root / 'book.json'
+            original = json.dumps(rows).encode()
+            script.write_bytes(original)
+            body = {
+                'expected_sha256': hashlib.sha256(original).hexdigest(),
+                'direction_changes': [{'entry_number': 1, 'expected_instruct': ' Neutral. ',
+                                       'new_instruct': 'Neutral.'}],
+            }
+            with patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
+                 patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
+                # 1. Persistent saved_book_state lock refuses near 1.0 s (kills M12)
+                with scripts_library.ensure_saved_book_state(str(data_dir), str(root)):
+                    started = time.monotonic()
+                    resp_saved = client.post('/api/scripts/book/repair/content/apply', json=body)
+                    elapsed_saved = time.monotonic() - started
+                self.assertEqual(409, resp_saved.status_code, resp_saved.text)
+                self.assertGreaterEqual(elapsed_saved, 0.9)
+                self.assertLess(elapsed_saved, 3.0)
+
+                # 2. Persistent script file lock refuses near 1.0 s (kills scripts_library.py:1232 survivor)
+                with scripts_library.file_lock(str(script)):
+                    started = time.monotonic()
+                    resp_script = client.post('/api/scripts/book/repair/content/apply', json=body)
+                    elapsed_script = time.monotonic() - started
+                self.assertEqual(409, resp_script.status_code, resp_script.text)
+                self.assertIn('busy', resp_script.json().get('detail', '').lower())
+                self.assertGreaterEqual(elapsed_script, 0.9)
+                self.assertLess(elapsed_script, 3.0)
+
+                # 3. Brief saved_book_state release at 0.45 s succeeds
+                acquired = threading.Event()
+                def hold_saved_lock():
+                    with scripts_library.ensure_saved_book_state(str(data_dir), str(root)):
+                        acquired.set()
+                        time.sleep(0.45)
+                holder = threading.Thread(target=hold_saved_lock)
+                holder.start()
+                self.assertTrue(acquired.wait(5))
+                try:
+                    resp_ok = client.post('/api/scripts/book/repair/content/apply', json=body)
+                finally:
+                    holder.join(5)
+                self.assertEqual(200, resp_ok.status_code, resp_ok.text)
+                self.assertEqual('repaired', resp_ok.json().get('status'))
 
     def test_brief_script_file_lock_release_under_one_second_succeeds(self):
         rows = [{'speaker': 'NARRATOR', 'text': 'Copyright Publisher', 'instruct': ' Neutral. '},

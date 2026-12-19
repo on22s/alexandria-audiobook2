@@ -130,14 +130,16 @@ function renderEditorTakeSnapshots(result, book, identity) {
                 : t('take.evidence.historical-no-reason', 'Historical speech evidence: {label}. Not a current quality approval.', {label: speechLabel || t('take.evidence.unknown-status', 'Unknown status')}))
             : speech?.state === 'unavailable' ? t('take.evidence.invalid', 'Saved speech evidence is invalid or does not bind to this archived audio; unavailable, not clean.')
                 : t('take.evidence.none', 'No recorded speech evidence; not checked, not clean.');
-        evidence.textContent = joinUiSentences([archive, speechText, (record.has_restore_evidence
+        const isRetired = record.read_only === true || record.state === 'retired';
+        const auditionable = record.state === 'ready' || isRetired;
+        evidence.textContent = joinUiSentences([archive, speechText, (!isRetired && record.has_restore_evidence
             ? t('take.evidence.restore-present', 'Restoration metadata exists; current compatibility is checked only on explicit restore.')
             : t('take.evidence.restore-missing', 'Restoration evidence is unavailable; audition only.'))]);
-        if (record.state !== 'ready') {
+        if (!auditionable) {
             evidence.textContent = t('take.evidence.unavailable', 'Archive {version} · {state}. Not available for audition or restoration. Recorded metadata does not verify that a complete audio copy is present.', {version: record.version, state: takeStateLabel(record.state)});
         }
         item.append(evidence);
-        if (record.state === 'ready') {
+        if (auditionable) {
             const audio = document.createElement('audio');
             audio.controls = true;
             audio.className = 'w-100';
@@ -151,7 +153,7 @@ function renderEditorTakeSnapshots(result, book, identity) {
         }
         const buttons = document.createElement('div');
         buttons.className = 'd-flex flex-wrap gap-2 mt-1';
-        if (result.restore_supported && record.state === 'ready' && record.has_restore_evidence
+        if (result.restore_supported && !isRetired && record.state === 'ready' && record.has_restore_evidence
                 && !otherBook && record.uid === getEditorReviewTarget()?.chunk.uid) {
             const restore = document.createElement('button');
             restore.type = 'button'; restore.className = 'btn btn-outline-primary btn-sm';
@@ -160,11 +162,12 @@ function renderEditorTakeSnapshots(result, book, identity) {
             restore.onclick = () => restoreEditorTakeSnapshot(record, identity, book);
             buttons.append(restore);
         }
-        const actions = record.state === 'ready'
-            ? [[record.protected ? 'unprotect' : 'protect', record.protected ? t('take.action.unprotect', 'Unprotect') : t('take.action.protect', 'Protect')],
-               ...(!record.protected ? [['delete', t('take.action.delete-undo', 'Delete with undo')]] : [])]
-            : record.state === 'deleted' ? [['undo', t('take.action.undo', 'Undo deletion')], ['purge', t('take.action.purge', 'Remove permanently…')]]
-                : [['purge', t('take.action.purge-incomplete', 'Remove incomplete copy…')]];
+        const actions = isRetired ? []
+            : record.state === 'ready'
+                ? [[record.protected ? 'unprotect' : 'protect', record.protected ? t('take.action.unprotect', 'Unprotect') : t('take.action.protect', 'Protect')],
+                   ...(!record.protected ? [['delete', t('take.action.delete-undo', 'Delete with undo')]] : [])]
+                : record.state === 'deleted' ? [['undo', t('take.action.undo', 'Undo deletion')], ['purge', t('take.action.purge', 'Remove permanently…')]]
+                    : [['purge', t('take.action.purge-incomplete', 'Remove incomplete copy…')]];
         for (const [action, text] of actions) {
             const button = document.createElement('button');
             button.title = action === 'purge' ? t('take.action.purge-title', 'Permanently remove this archive copy after confirmation; this cannot be undone.') : t('take.action.change-title', 'Change only this snapshot archive record; selected line audio remains unchanged.');
