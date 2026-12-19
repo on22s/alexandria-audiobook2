@@ -38,6 +38,9 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ('Connection closed by server', 'Connection closed by server'),
             ('Connection closed by server.', 'Connection closed by server.'),
             ('Connection closed by remote host', 'Connection closed by remote host'),
+            ('Connection closed by remote host:22', 'Connection closed by remote <redacted>'),
+            ('Connection closed by remote host-2 port 22', 'Connection closed by remote host-2 port 22'),
+            ('Connection closed by remote host.lan', 'Connection closed by remote host.lan'),
         ]
         for line, expected in cases:
             with self.subTest(line=line):
@@ -62,6 +65,24 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection to host <redacted>'),
             ('host=\u201c42\u201d/sub',
              '<redacted>'),
+            ('Connection to host \u201842\u2019/',
+             'Connection to host <redacted>'),
+            ('host=\u201842\u2019/sub',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien\u2019',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien Jr\u2019',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien',
+             '<redacted>'),
+            ('host=\u2018atlas\u2019.internal',
+             '<redacted>'),
+            ('host=\u201catlas\u201d.lan',
+             '<redacted>'),
+            ('host=\u201catlas\u201dsecret',
+             '<redacted>'),
+            ('user=\u2018alice\u2019bob',
+             '<redacted>'),
             ('Closed by host: \u2018timeout\u2019',
              'Closed by <redacted>'),
             ('Closed by host: \u201ctimeout\u201d',
@@ -79,13 +100,17 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection reset by user <redacted>!; retry <redacted>'),
             ('Connection closed by user node1.lan; Connection closed by user node2.lan',
              'Connection closed by user <redacted>; Connection closed by user <redacted>'),
-            # Controls: prose after user stays readable; bare username before host: stays unchanged.
+            # Controls: prose after user stays readable; non-host labels stay unchanged.
             ('Connection closed by user during startup',
              'Connection closed by user during startup'),
-            ('Connection closed by user node.lan: denied',
-             'Connection closed by <redacted> node.lan: denied'),
+            ('Connection closed by user v1.2: ok',
+             'Connection closed by <redacted> v1.2: ok'),
             ('Connection closed by user error: denied',
              'Connection closed by <redacted> error: denied'),
+            ('Connection closed by user a.b = 1',
+             'Connection closed by <redacted> a.b = 1'),
+            ('Connection closed by user alice @atlas.lan; retry atlas.lan',
+             'Connection closed by user <redacted> <redacted>; retry <redacted>'),
             ('Connection closed by user.',
              'Connection closed by user.'),
             ('Connection closed by user n\u00f6de2 host: 2001:db8::7',
@@ -107,10 +132,14 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection closed by <redacted>,<redacted> <redacted>'),
             ('Connection closed by user)atlas; Connection closed by host1)beta',
              'Connection closed by <redacted>)<redacted>; Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)@atlas.lan; retry atlas.lan',
+             'Connection closed by <redacted>)<redacted>; retry <redacted>'),
             ('Connection closed by user',
              'Connection closed by user'),
             ('Connection closed by user)error: denied',
              'Connection closed by <redacted>)error: denied'),
+            ('Connection closed by user,port = 22',
+             'Connection closed by <redacted>,port = 22'),
             ('Connection closed by invalid user zq7,atlas7 port 22',
              'Connection closed by invalid user <redacted>,<redacted> port 22'),
             ('Connection closed by invalid user zq7,atlas7 port 22; retry atlas7',
@@ -120,6 +149,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
             # Controls: key=value or port after comma is not over-redacted.
             ('Connection closed by invalid user zq7,port=22',
              'Connection closed by invalid user <redacted>,port=22'),
+            ('Connection closed by invalid user zq7,port = 22',
+             'Connection closed by invalid user <redacted>,port = 22'),
             ('Connection closed by invalid user zq7, error: denied',
              'Connection closed by invalid user <redacted>, error: denied'),
         ]
@@ -148,6 +179,18 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'App (10.0.7.7)'),
             ('App version (1.2.3.4)',
              'App version (1.2.3.4)'),
+            ('host=atlas.lan version (1.2.3.4)\nApp 1.2.3.4 ready',
+             '<redacted> version (1.2.3.4)\nApp 1.2.3.4 ready'),
+            ('Connecting to alpha1 version (1.2.3.4)',
+             'Connecting to <redacted> version (1.2.3.4)'),
+            ('alice@atlas.lan build (1.2.3.4)',
+             '<redacted> build (1.2.3.4)'),
+            ('atlas.lan:443 release (1.2.3.4)',
+             '<redacted> release (1.2.3.4)'),
+            ('Connecting to 2 version (1.2.3.4)',
+             'Connecting to <redacted> version (1.2.3.4)'),
+            ("Connecting to '2' workers (1.2.3.4)",
+             'Connecting to <redacted> workers (1.2.3.4)'),
         ]
         for line, expected in cases:
             with self.subTest(line=line):
@@ -172,6 +215,34 @@ class LogRedactionSecurityTests(unittest.TestCase):
         # Verify URL redaction still works after digit-hyphen or dotted scheme boundaries.
         self.assertEqual('1-<redacted>', get_path_free_text('1-http://example.invalid/a'))
         self.assertEqual('<redacted>', get_path_free_text('prefix.https://example.invalid/b'))
+
+    def test_3257_periodic_dotted_hosts_stay_linear(self):
+        path_cases = [
+            ('periodic_2k_absent', 'host=' + '1.' * 2000 + 'b ' + '1.' * 10000),
+            ('periodic_3k_absent', 'host=' + '1.' * 3000 + 'b ' + '1.' * 15000),
+            ('periodic_2k_present', 'host=' + '1.' * 2000 + '1 ' + '1.' * 10000),
+        ]
+        for name, line in path_cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = get_path_free_text(line)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
+                self.assertTrue(out.startswith('<redacted> '))
+        token_cases = [
+            ('tok_absent', 'a.' * 10000, ['a.' * 2000 + 'b'], 'a.' * 10000),
+            ('tok_present', 'a.' * 10000, ['a.' * 2000 + 'a'], None),
+        ]
+        for name, text, tokens, expected in token_cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = redact_known_tokens(text, tokens)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
+                if expected is not None:
+                    self.assertEqual(expected, out)
+                else:
+                    self.assertEqual('<redacted>.', out)
 
     def test_3262_traceback_redacts_folder_containing_newline(self):
         code = compile('raise RuntimeError("boom")', '/srv/Zq7Private\nHiddenFolder/Zq7Secret.py', 'exec')
@@ -248,6 +319,46 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual(
             '\u017f x x',
             redact_known_tokens('abc', ['abc', 's'], '\u017f x'),
+        )
+        # Longest-first replacement order, non-whole-token skip, repeated hits, and multi-pass f_cur.
+        self.assertEqual(
+            'a zz a zz zz',
+            redact_known_tokens('long1234', ['long1234', 'zz', 'a'], 'a zz'),
+        )
+        self.assertEqual(
+            'redacted redacted x',
+            redact_known_tokens('longtoken', ['longtoken', 'act', 'x'], 'redacted x'),
+        )
+        self.assertEqual(
+            'a x a x a x a',
+            redact_known_tokens('longtoken', ['longtoken', 'a'], 'a x a'),
+        )
+        self.assertEqual(
+            'a bb a a bb a bb a bb a a bb a',
+            redact_known_tokens('longtoken', ['longtoken', 'bb', 'a'], 'a bb a'),
+        )
+        # Overlapping merge preserves max(prev_len, tok_len) when a later overlapping token is longer.
+        self.assertEqual(
+            'abcd z z',
+            redact_known_tokens('a.b.c.d', ['a.b', 'b.c.d', 'abcd'], 'abcd z'),
+        )
+        # Aho-Corasick: spans.sort() merges an earlier-starting longer match ending after a shorter match.
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.c', 'b']),
+        )
+        # Aho-Corasick: failure-link transition and dict_link fallback (prefix & left-edge).
+        self.assertEqual(
+            'a.<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.x', 'b.c']),
+        )
+        self.assertEqual(
+            'a.<redacted>',
+            redact_known_tokens('a.b', ['a.b.c', 'b']),
+        )
+        self.assertEqual(
+            'zx.<redacted>',
+            redact_known_tokens('zx.a', ['x.a', 'a']),
         )
 
         # Subprocess check across multiple PYTHONHASHSEED values.

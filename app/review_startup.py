@@ -487,16 +487,18 @@ def get_safe_file_name(path):
 
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
-# _LOG_TOKEN and its helper patterns below match origin/main verbatim so the
-# default redaction pass never weakens path spans, quote state, or host rules.
+# _LOG_TOKEN and its helper patterns preserve origin/main's redaction floor
+# while extending host/curly-quote matching and avoiding regex backtracking.
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
+_CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
+_CURLY_CLOSE_END = r"(?=[\s,;)}!?]|:(?!\S)|\.(?!\w)|$)"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
-    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)(?![\w:@%-]|\.\w))|Permanently added"
+    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:(?:peer|server)(?![\w:@%-]|\.\w)|remote host\b))|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
     r"|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused"
     # These phrases also introduce prose. Require an explicit host, address
@@ -510,7 +512,7 @@ _LOG_TOKEN = re.compile(
     r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
     r"""|\b(?:server_hostname|remote_host|host_name)[ \t]*[:=][ \t]*(?![^'"\s,)}]*[\\/]))"""
     rf"(?:{_STRING_PREFIX}?(?:'(?P<single>[^'\n]*(?:{_WORD_APOSTROPHE}[^'\n]*)*)(?:'|$)"
-    r'''|"(?P<double>[^"\n]*)(?:"|$))|\u2018(?P<csingle>[^\u2019\n]*)(?:\u2019(?![\\/])|$)|\u201c(?P<cdouble>[^\u201d\n]*)(?:\u201d(?![\\/])|$)|(?P<bare>[^\s,)}]+))'''
+    rf'''|"(?P<double>[^"\n]*)(?:"|$))|\u2018(?P<csingle>[^\u2019\n]*(?:{_CURLY_WORD_APOSTROPHE}[^\u2019\n]*)*)(?:\u2019{_CURLY_CLOSE_END}|$)|\u201c(?P<cdouble>[^\u201d\n]*)(?:\u201d{_CURLY_CLOSE_END}|$)|(?P<bare>[^\s,)}}]+))'''
     r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
@@ -557,6 +559,7 @@ _READABLE_COUNT_PLURAL = frozenset((
     'workers', 'conflicts', 'servers', 'hosts', 'nodes',
     'speakers', 'peers', 'chunks', 'files',
 ))
+_READABLE_COUNT_NOUNS = _READABLE_COUNT_SINGULAR | _READABLE_COUNT_PLURAL
 _PROSE_USER_FOLLOWERS = frozenset((
     'during', 'before', 'after', 'while', 'on', 'at',
     'with', 'without', 'request', 'action', 'cancel',
@@ -609,14 +612,13 @@ _SSH_CONN_TAIL_RE = re.compile(
     re.I,
 )
 _SSH_SINGLE_HOST_RE = re.compile(
-    r"(?P<space>[ \t]+)(?!port[ \t]+\d+\b)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
+    r"(?P<space>[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
 _SSH_ATTACHED_HOST_RE = re.compile(
     r"(?P<sep>[,)])(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
-_COUNT_PAREN_BETWEEN_RE = re.compile(r"^[a-z]+[ \t]*\($", re.I)
 _PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
 _BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
 _DOT_WORD_RE = re.compile(r"\.\w")
@@ -760,42 +762,53 @@ def _get_ignorecase_pattern_chars():
     return _get_ignorecase_fold_rules()[1]
 
 
-def _get_ignorecase_token_pattern(folded_token, pattern_chars):
-    if any(ch in folded_token for ch in pattern_chars):
-        escaped = ''.join(
-            pattern_chars.get(ch, re.escape(ch)) for ch in folded_token
-        )
-    else:
-        escaped = re.escape(folded_token)
-    return re.compile(r'(?<![\w-])' + escaped + r'(?![\w-])')
-
-
 def _find_token_spans(folded_text, search_text, search_tokens):
     """Return sorted, merged (start, end, max_tok_len) spans of whole-token matches."""
     text_len = len(search_text)
-    trie = {}
+    goto = [{}]
+    out_len = [0]
     for tok in search_tokens:
-        node = trie
+        state = 0
         for ch in tok:
-            node = node.setdefault(ch, {})
-        node[''] = len(tok)
-    first_chars = ''.join(re.escape(ch) for ch in sorted(trie))
-    start_re = re.compile('[' + first_chars + ']')
-    spans = []
-    for match in start_re.finditer(search_text):
-        pos = match.start()
-        if pos > 0 and _is_token_edge(folded_text[pos - 1]):
-            continue
-        node = trie
-        for idx in range(pos, text_len):
-            nxt = node.get(search_text[idx])
+            nxt = goto[state].get(ch)
             if nxt is None:
-                break
-            node = nxt
-            end = idx + 1
-            tok_len = node.get('')
-            if tok_len is not None and (end == text_len or not _is_token_edge(folded_text[end])):
-                spans.append((pos, end, tok_len))
+                nxt = len(goto)
+                goto[state][ch] = nxt
+                goto.append({})
+                out_len.append(0)
+            state = nxt
+        out_len[state] = len(tok)
+    num_states = len(goto)
+    fail = [0] * num_states
+    dict_link = [0] * num_states
+    order = list(goto[0].values())
+    for state in order:
+        for ch, nxt in goto[state].items():
+            f = fail[state]
+            while f and ch not in goto[f]:
+                f = fail[f]
+            f = goto[f].get(ch, 0)
+            fail[nxt] = f
+            dict_link[nxt] = f if out_len[f] else dict_link[f]
+            order.append(nxt)
+    spans = []
+    state = 0
+    for end, ch in enumerate(search_text, 1):
+        nxt = goto[state].get(ch)
+        while nxt is None and state:
+            state = fail[state]
+            nxt = goto[state].get(ch)
+        if nxt is not None:
+            state = nxt
+        hit = state if out_len[state] else dict_link[state]
+        if hit and (end == text_len or not _is_token_edge(folded_text[end])):
+            while hit:
+                tok_len = out_len[hit]
+                start = end - tok_len
+                if start == 0 or not _is_token_edge(folded_text[start - 1]):
+                    spans.append((start, end, tok_len))
+                    break
+                hit = dict_link[hit]
     if not spans:
         return []
     spans.sort()
@@ -827,7 +840,7 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
     folded_replacement = replacement.translate(table)
     search_replacement = folded_replacement.translate(search_table)
     rep_len = len(search_replacement)
-    rep_hits = [tok for tok in search_tokens if len(tok) <= rep_len and tok in search_replacement]
+    rep_hits = [tok for tok in search_tokens if len(tok) < rep_len and tok in search_replacement]
     rep_cache = {}
 
     def _effective_replacement(max_tok_len):
@@ -1145,6 +1158,20 @@ def _get_host_status_restorable_slots(lines, slots, slot_re):
     return restorable
 
 
+def _is_count_slot(ssh_prefix, value, *, is_bare, had_colon, suffix):
+    """Return True if a token is a bare small decimal count after a count prefix."""
+    return (
+        is_bare
+        and not had_colon
+        and not suffix
+        and bool(ssh_prefix)
+        and _COUNT_PREFIX_RE.match(ssh_prefix) is not None
+        and value.isascii()
+        and value.isdecimal()
+        and len(value) <= 6
+    )
+
+
 def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots,
                               host_status_restorable_slots):
     """Restore only closed-set readable words or counts in anchored readable shapes."""
@@ -1190,10 +1217,13 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
             return '<redacted>'
 
         # Shape 3: Connecting/Connection to / Connection refused by / Failed to resolve <N> <noun> (#3158, H3).
-        if (not slot['had_colon'] and not slot['suffix']
-                and _COUNT_PREFIX_RE.match(ssh_prefix)
-                and slot['raw_value'].isascii() and slot['raw_value'].isdecimal()
-                and len(slot['raw_value']) <= 6):
+        if _is_count_slot(
+            ssh_prefix,
+            slot['raw_value'],
+            is_bare=slot['is_bare'],
+            had_colon=slot['had_colon'],
+            suffix=slot['suffix'],
+        ):
             noun_match = _COUNT_NOUN_FOLLOW.match(line, after_pos)
             if noun_match is not None:
                 noun = noun_match[1].lower()
@@ -1264,6 +1294,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         quote = None
         word = end = 0
         host_end = None
+        host_is_count = False
         escaped = False
         for match in _LOG_TOKEN.finditer(line):
             gap = line[end:match.start()]
@@ -1278,9 +1309,14 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
             elif match['address']:
                 parenthesized = line[match.start() - 1] == '('
                 between = line[host_end:match.start()].strip() if host_end is not None else ''
+                count_paren = (
+                    host_is_count
+                    and between.endswith('(')
+                    and between[:-1].strip().lower() in _READABLE_COUNT_NOUNS
+                )
                 if (not parenthesized
                         or (host_end is not None
-                            and (between == '(' or _COUNT_PAREN_BETWEEN_RE.match(between) is not None))):
+                            and (between == '(' or count_paren))):
                     try:
                         address = match['address'].rstrip('.')
                         ipaddress.ip_address(address)
@@ -1314,6 +1350,13 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     implicit = match['implicit'] is not None and bool(match['bare'])
                     hosts.update(_get_host_repeats(value.rsplit('@', 1)[-1], implicit))
                     host_end = end
+                    host_is_count = _is_count_slot(
+                        match['ssh'],
+                        value,
+                        is_bare=bool(match['bare']),
+                        had_colon=bool(colon),
+                        suffix=suffix,
+                    )
                 escaped_quote = ''
                 if match['single'] is not None and token.endswith("'") and _has_odd_trailing_backslashes(token[:-1]):
                     escaped_quote = "'"

@@ -11898,6 +11898,7 @@
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_parenthesized_address_after_count_is_redacted"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_peer_and_server_prefixed_hosts_are_redacted"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3257_long_adversarial_lines_stay_fast_and_linear"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3257_periodic_dotted_hosts_stay_linear"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3262_traceback_redacts_filename_with_newline_and_preserves_source"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3262_traceback_redacts_folder_containing_newline"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3266_overlapping_equal_length_hosts_do_not_leak_and_are_deterministic"
