@@ -1640,15 +1640,23 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_resume(chunks, [1, 2], rows, True)
             split.assert_not_called()
 
-    def test_invented_speaker_beside_a_pause_still_survives_counted_recovery(self):
-        # #3367. Both trees currently keep a cue the source never printed.
+    def test_invented_speaker_beside_a_pause_is_refused_live_and_in_recovery(self):
+        # #3367. Live gate, exact recovery, and counted recovery must refuse an invented source_label.
         chunks = ["‘\u2009！…\u2009’\n\n(The surveyor sighed.) “Hold, hold!” she called from the quay.", "Rain fell."]
         turn = {"type": "SPOKEN", "text": "Hold, hold!", "source_label": "Rin"}
         rows = [{"type": "SPOKEN", "text": "！…"}, *narrated("(The surveyor sighed.)"),
                 turn, *narrated("she called from the quay.")]
-        saved = self.assert_worker_prefix(chunks, rows, system=True, exact=False)
-        self.assertEqual(saved, rows)
-        self.assertEqual(worker.get_deterministic_named_entry(saved[2])["speaker"], "RIN")
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[0]
+        self.params.model_system = True
+        report = worker.validate_segment_for_params(chunks[0], rows, self.params, analysis)
+        self.assertFalse(report["passed"], report["findings"])
+        self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
+        self.assertFalse(pq._matches_exact_completed_prefix(rows, chunks, 1, auto_quote_roles=True, model_system=True))
+        self.assertFalse(pq._matches_accepted_completed_prefix(rows, chunks, 1, auto_quote_roles=True, model_system=True))
+        # Without the invented label, the same rows pass live and recover cleanly.
+        clean = [{"type": "SPOKEN", "text": "！…"}, *narrated("(The surveyor sighed.)"),
+                 {"type": "SPOKEN", "text": "Hold, hold!"}, *narrated("she called from the quay.")]
+        self.assertTrue(worker.validate_segment_for_params(chunks[0], clean, self.params, analysis)["passed"])
 
     def test_pause_after_a_guillemet_cut_still_allows_narration(self):
         # #3368. The unresolved guillemet cut hides the complete pause.

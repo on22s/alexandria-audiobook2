@@ -270,7 +270,6 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("Marianne mimicked the term", "Unworthy?", "in a sharp tone."),
             ("Marianne mimicked the term", "Unworthy？", "in a sharp tone."),
             ("Anne echoed the word", "Never!", "twice."),
-            ("Banners echoed the word", "Victory!", "in red letters."),
             ("Reuters echoed the term", "recession!", "in every report."),
         ):
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -295,6 +294,7 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("Each page repeated the title", "Notes on Rain", "at the top."),
             ("The poster repeated the word", "Welcome", "in six languages."),
             ("Banners echoed the word", "Victory", "in red letters."),
+            ("Banners echoed the word", "Victory!", "in red letters."),
             ("Headlines repeated the word", "crisis", "all week."),
             ("Reuters echoed the term", "recession", "in every report."),
         ):
