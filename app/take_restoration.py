@@ -52,13 +52,25 @@ def _get_target(manager, index, request, expected=None):
 
 def _get_record(history, request):
     with history._locked() as document:
-        if document['version'] != 2:
-            raise ValueError('This archive has no supported restoration evidence.')
-        row = history._find(document, request.version, request.sha256,
-                            request.source_book_token, request.expected_uid)
-        if row['state'] != 'ready':
-            raise ValueError('Only a complete, undeleted snapshot can be restored.')
-        return copy.deepcopy(row)
+        if document['version'] == 2:
+            try:
+                row = history._find(document, request.version, request.sha256,
+                                    request.source_book_token, request.expected_uid)
+            except ValueError:
+                row = None
+            if row is not None:
+                if row['state'] != 'ready':
+                    raise ValueError('Only a complete, undeleted snapshot can be restored.')
+                return copy.deepcopy(row)
+        version_supported = document['version'] == 2
+    _bundle_dir, retired_row = history._find_retired(request.version, request.sha256)
+    if retired_row is not None:
+        if retired_row['book_token'] != request.source_book_token:
+            raise ValueError('Retired take belongs to another book and cannot be restored here.')
+        raise ValueError('Retired take is read-only and remains available for audition.')
+    if not version_supported:
+        raise ValueError('This archive has no supported restoration evidence.')
+    raise ValueError('Saved snapshot changed or no longer exists. Refresh history.')
 
 
 def _get_candidate(current, record):

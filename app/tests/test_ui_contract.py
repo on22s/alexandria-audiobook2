@@ -327,14 +327,18 @@ const path = require('path');
 const auditPath = process.env.FOCUS_AUDIT_PATH;
 const outDir = process.env.FOCUS_OUT_DIR;
 
-function makeElement(tag, id) {
+function makeElement(tag, id, options) {
   const attrs = new Map();
+  const opts = options || {};
+  const rect = { width: 24, height: 24, ...(opts.rect || {}) };
+  const style = { visibility: 'visible', display: 'block', ...(opts.style || {}) };
   return {
     tagName: tag.toUpperCase(),
     id: id || '',
     textContent: id || tag,
     parentElement: null,
-    getBoundingClientRect: () => ({ width: 24, height: 24 }),
+    _computedStyle: style,
+    getBoundingClientRect: () => rect,
     removeAttribute: (k) => attrs.delete(k),
     setAttribute: (k, v) => attrs.set(k, v),
     getAttribute: (k) => attrs.get(k) || null,
@@ -391,7 +395,7 @@ async function runScenario(name, scenario) {
                     return scenario.elements(currentTheme, currentTab, sel);
                   },
                 };
-                global.getComputedStyle = () => ({ visibility: 'visible', display: 'block' });
+                global.getComputedStyle = (el) => (el && el._computedStyle) || { visibility: 'visible', display: 'block' };
                 lastFound = fn(arg);
                 return lastFound;
               }
@@ -480,6 +484,33 @@ async function runScenario(name, scenario) {
       assert.strictEqual(allPresent.report.requiredCheckedByTheme[theme][sel], 1);
     }
   }
+
+  for (const [name, options] of [
+    ['hidden_display_none', { style: { display: 'none' } }],
+    ['hidden_visibility_hidden', { style: { visibility: 'hidden' } }],
+    ['hidden_zero_width', { rect: { width: 0, height: 24 } }],
+    ['hidden_zero_height', { rect: { width: 24, height: 0 } }],
+  ]) {
+    const hidden = await runScenario(name, {
+      elements: (_theme, tab, sel) => {
+        if (tab !== 'home') return [];
+        if (sel === '.task-guide-card' || sel === '.help-disabled-control') {
+          return [makeElement('div', sel, options)];
+        }
+        return [];
+      },
+    });
+    assert.strictEqual(hidden.exitCode, 1, name + ' must fail non-zero');
+    assert.strictEqual(
+      hidden.report.findings.length,
+      hidden.audit.THEMES.length * hidden.audit.REQUIRED_FOCUS_SELECTORS.length,
+      name + ' must report every hidden required selector'
+    );
+    for (const sel of hidden.audit.REQUIRED_FOCUS_SELECTORS) {
+      assert.strictEqual(hidden.report.requiredChecked[sel], 0, name + ' checked hidden ' + sel);
+    }
+  }
+  process.exitCode = 0;
 })().catch((err) => { console.error(err); process.exit(1); });
 """
         focus_audit_path = STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js'

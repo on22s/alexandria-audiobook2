@@ -143,14 +143,17 @@ def _raise_publication_book_fault(error):
     raise error
 
 
+CONTENT_REPAIR_LOCK_TIMEOUT = 1.0
+
+
 @contextlib.contextmanager
-def _saved_mutation_admission():
+def _saved_mutation_admission(timeout=0.25):
     """Book locks then the task mutex: never wait on a journal under the GPU lock."""
     with contextlib.ExitStack() as admission:
         try:
             with translate_voice_storage_errors(book=True):
-                admission.enter_context(ensure_book_state(DATA_DIR, timeout=0.25))
-                admission.enter_context(ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, timeout=0.25))
+                admission.enter_context(ensure_book_state(DATA_DIR, timeout=timeout))
+                admission.enter_context(ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, timeout=timeout))
                 admission.enter_context(_gpu_lock)
         except (ValueError, OSError, RecursionError) as error:
             raise_book_fault(error)
@@ -811,6 +814,21 @@ def _load_script_sync(request: ScriptLoadRequest):
         # Refuse corrupt active metadata before replacing it, retaining recovery
         # files. Valid old-book metadata may be replaced by the selected snapshot.
         _capture_sound_companions(DATA_DIR, ACTIVE_CUES, ACTIVE_RENDITIONS, state.get('active_book_id'))
+        prior_book_token = None
+        prior_book_label = ''
+        prior_retired_rows = []
+        if prior_state_valid and (os.path.exists(CHUNKS_PATH)
+                                  or os.path.exists(get_chunk_status_journal_path(CHUNKS_PATH))):
+            try:
+                from book_state_transaction import get_book_operation_identity
+                from project import ProjectManager
+                prior_book_token = get_book_operation_token(DATA_DIR, state=state)
+                prior_book_label = get_book_operation_identity(DATA_DIR, state=state)[1] or ''
+                prior_retired_rows = ProjectManager(
+                    DATA_DIR, create_audio_dir=False)._get_saved_chunks_locked()
+            except (OSError, ValueError, RecursionError):
+                prior_book_token = None
+                prior_retired_rows = []
         state.update(active_book_id=book_id, input_file_path=src,
                      book_generation=uuid.uuid4().hex)
         receipts, _ledger_raw = read_publication_receipts(DATA_DIR, include_bytes=True)
@@ -895,9 +913,28 @@ def _load_script_sync(request: ScriptLoadRequest):
             removals.append(VOICE_CONFIG_PATH)
         if len(replacements['state.json']) > 4 * 1024**2:
             _refuse_inspection('Loaded book state exceeds the readable bound; existing files were preserved.')
-        apply_book_state_locked(DATA_DIR, replacements,
-                                [os.path.relpath(path, DATA_DIR) for path in removals],
-                                restore_export_receipts=prior_state_valid and _ledger_raw is not None)
+        staged_retired = None
+        if prior_book_token and prior_retired_rows:
+            try:
+                from audio_take_history import AudioTakeHistory
+                staged_retired = AudioTakeHistory(DATA_DIR).stage_retired_takes(
+                    prior_retired_rows, prior_book_token,
+                    book_label=prior_book_label, reason='book_load')
+            except (OSError, ValueError, RecursionError):
+                _refuse_inspection('Unable to preserve retired takes before loading the saved book; existing files were preserved.')
+        try:
+            apply_book_state_locked(DATA_DIR, replacements,
+                                    [os.path.relpath(path, DATA_DIR) for path in removals],
+                                    restore_export_receipts=prior_state_valid and _ledger_raw is not None)
+        except BaseException:
+            if staged_retired is not None:
+                staged_retired.abort()
+            raise
+        if staged_retired is not None:
+            try:
+                staged_retired.commit()
+            except (OSError, ValueError):
+                logger.warning("Unable to commit staged retired takes after loading script '%s'.", request.name)
         if discard_another_book_proposals:
             _discard_another_book_proposals()
         # Identity seam for the loading tab (DS3074): derive the response
@@ -1198,12 +1235,12 @@ async def apply_content_repair(name: str, request: ContentRepairRequest):
 
 
 def _apply_content_repair_sync(name: str, request: ContentRepairRequest):
-    with _saved_mutation_admission():
+    with _saved_mutation_admission(timeout=CONTENT_REPAIR_LOCK_TIMEOUT):
         _require_saved_book_idle()
         safe_name = _require_saved_book_name(name)
         path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
         try:
-            with file_lock(path, timeout=0.25):
+            with file_lock(path, timeout=CONTENT_REPAIR_LOCK_TIMEOUT):
                 if not os.path.exists(path):
                     raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
                 _script_bytes, sha256, entries = get_repair_script_snapshot(path)
