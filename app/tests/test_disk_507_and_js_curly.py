@@ -1,5 +1,6 @@
 """Tests for #3442 (HTTP 507 on disk-full book faults) and #3422 (Rule 18 JS braces)."""
 import errno
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,13 +16,21 @@ from tests.test_chunk_lock_journal_safety import editor_http_fixture
 import voice_storage
 
 JS_DIR = Path(__file__).resolve().parent.parent / 'static' / 'js'
+INDEX_HTML = Path(__file__).resolve().parent.parent / 'static' / 'index.html'
 
 _REGEX_PREV_KEYWORDS = frozenset({
-    'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
-    'new', 'instanceof', 'yield', 'await', 'else', 'do',
+    'return', 'case', 'throw', 'in', 'typeof', 'void', 'delete',
+    'new', 'instanceof', 'yield', 'else', 'do',
 })
-_REGEX_PREV_PUNCT = frozenset('(,=[!&|?{};:+-*/%~^<>')
+_REGEX_PREV_PUNCT = frozenset(list('(,=[!&|?{};:+-*/%~^<>') + ['...', '=>'])
+_EXPR_PREV_PUNCT = frozenset(list('(,=[!&|?:+-*/%~^<>') + ['...', '=>'])
+_EXPR_PREV_KEYWORDS = frozenset({
+    'return', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
+    'new', 'instanceof', 'yield', 'await',
+})
 _COND_KEYWORDS = frozenset({'if', 'for', 'while', 'with'})
+_MEMBER_MODIFIERS = frozenset({'get', 'set', 'async', 'static'})
+_INLINE_SCRIPT_RE = re.compile(r'<script\b[^>]*>(.*?)</script>', re.IGNORECASE | re.DOTALL)
 
 
 def _scan_template_tail(source, start, line, tokens, template_brace_stack):
@@ -42,40 +51,69 @@ def _scan_template_tail(source, start, line, tokens, template_brace_stack):
             continue
         if c == '`':
             i += 1
-            tokens.append(('literal', '`', start_line))
+            tokens.append(('literal', '`', start_line, None))
             return i, line, ('literal', '`', False)
         if c == '$' and i + 1 < n and source[i + 1] == '{':
-            tokens.append(('punct', '${', line))
+            tokens.append(('punct', '${', line, None))
             template_brace_stack.append(0)
             return i + 2, line, ('punct', '{', False)
         i += 1
     return i, line, ('literal', '`', False)
 
 
-def tokenize_js(source):
-    """Tokenize JS source into (kind, value, line) tuples, ignoring comments and literal bodies."""
+def _tokenize_js_with_meta(source):
+    """Tokenize JS source into (kind, value, line, brace_kind) tuples."""
     tokens = []
     n = len(source)
     i = 0
     line = 1
     template_brace_stack = []
     paren_stack = []
+    brace_stack = []
     prev_kind = None
     prev_val = None
     prev_closed_cond = False
+    prev_closed_expr_brace = False
     prev_is_prop = False
+    pending_brace = None
+    pending_async = False
+    pending_async_in_expr = False
+    in_case_label = False
+
+    def _in_expr_position():
+        if prev_kind == 'punct':
+            if prev_val == ':':
+                if in_case_label:
+                    return False
+                return bool(brace_stack and brace_stack[-1][0] == 'obj') or any(
+                    tok[0] == 'punct' and tok[1] == '?' for tok in tokens[-24:]
+                )
+            return prev_val in _EXPR_PREV_PUNCT
+        if prev_kind == 'word' and not prev_is_prop:
+            if prev_val == 'async':
+                return pending_async_in_expr
+            return prev_val in _EXPR_PREV_KEYWORDS
+        return False
 
     def _can_start_regex():
         if prev_kind is None:
             return True
         if prev_kind == 'word':
-            return not prev_is_prop and prev_val in _REGEX_PREV_KEYWORDS
+            if prev_is_prop:
+                return False
+            if prev_val == 'of':
+                return bool(paren_stack and paren_stack[-1] == 'for')
+            if prev_val == 'await':
+                return any(is_async for _, is_async in brace_stack)
+            return prev_val in _REGEX_PREV_KEYWORDS
         if prev_kind == 'punct':
             if prev_val == ')':
                 return prev_closed_cond
+            if prev_val == '}':
+                return not prev_closed_expr_brace
             if prev_val in ('++', '--'):
                 return False
-            return prev_val in _REGEX_PREV_PUNCT or prev_val == '=>'
+            return prev_val in _REGEX_PREV_PUNCT
         return False
 
     while i < n:
@@ -117,12 +155,15 @@ def tokenize_js(source):
                     i += 1
                     break
                 i += 1
-            tokens.append(('literal', quote, start_line))
-            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', quote, False, False
+            tokens.append(('literal', quote, start_line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'literal', quote, False, False, False,
+            )
             continue
         if ch == '`':
             i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
                 source, i + 1, line, tokens, template_brace_stack)
+            prev_closed_expr_brace = False
             prev_is_prop = False
             continue
         if ch == '/' and _can_start_regex():
@@ -151,8 +192,10 @@ def tokenize_js(source):
                     line += 1
                     break
                 i += 1
-            tokens.append(('literal', '/', start_line))
-            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', '/', False, False
+            tokens.append(('literal', '/', start_line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'literal', '/', False, False, False,
+            )
             continue
         if ch.isalpha() or ch in ('_', '$'):
             start = i
@@ -160,75 +203,167 @@ def tokenize_js(source):
             while i < n and (source[i].isalnum() or source[i] in ('_', '$')):
                 i += 1
             word = source[start:i]
-            is_prop = prev_kind == 'punct' and prev_val in ('.', '?.')
-            tokens.append(('word', word, line))
-            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'word', word, False, is_prop
+            is_prop = prev_kind == 'punct' and prev_val in ('.', '?.', '#')
+            if not is_prop:
+                if word == 'case':
+                    in_case_label = True
+                elif word == 'async':
+                    pending_async = True
+                    pending_async_in_expr = _in_expr_position()
+                elif word == 'function':
+                    pending_brace = 'fn_expr' if _in_expr_position() else 'fn_stmt'
+                elif word == 'class':
+                    pending_brace = 'class_expr' if _in_expr_position() else 'class_stmt'
+                    pending_async = False
+            tokens.append(('word', word, line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'word', word, False, False, is_prop,
+            )
             continue
         if ch.isdigit():
             start = i
             i += 1
             while i < n and (source[i].isalnum() or source[i] in ('_', '.')):
                 i += 1
-            tokens.append(('literal', source[start:i], line))
-            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'literal', '0', False, False
+            tokens.append(('literal', source[start:i], line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'literal', '0', False, False, False,
+            )
             continue
         if ch == '}' and template_brace_stack:
             if template_brace_stack[-1] == 0:
                 template_brace_stack.pop()
-                tokens.append(('punct', '}$', line))
+                tokens.append(('punct', '}$', line, None))
                 i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
                     source, i + 1, line, tokens, template_brace_stack)
+                prev_closed_expr_brace = False
                 prev_is_prop = False
                 continue
             template_brace_stack[-1] -= 1
         elif ch == '{' and template_brace_stack:
             template_brace_stack[-1] += 1
 
+        if source[i:i + 3] == '...':
+            tokens.append(('punct', '...', line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'punct', '...', False, False, False,
+            )
+            i += 3
+            continue
+
         two = source[i:i + 2]
         if two in ('=>', '++', '--') or (
                 two == '?.' and (i + 2 >= n or not source[i + 2].isdigit())):
-            tokens.append(('punct', two, line))
-            prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'punct', two, False, False
+            tokens.append(('punct', two, line, None))
+            prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+                'punct', two, False, False, False,
+            )
             i += 2
             continue
 
         closed_cond = False
+        closed_expr_brace = False
+        brace_kind = None
         if ch == '(':
-            is_cond = (
-                (prev_kind == 'word' and not prev_is_prop and prev_val in _COND_KEYWORDS)
-                or (
-                    prev_kind == 'word' and not prev_is_prop and prev_val == 'await'
-                    and len(tokens) >= 2 and tokens[-2][:2] == ('word', 'for')
-                )
-            )
-            paren_stack.append(is_cond)
+            if prev_kind == 'word' and not prev_is_prop and prev_val == 'for':
+                paren_kind = 'for'
+            elif (
+                prev_kind == 'word' and not prev_is_prop and prev_val == 'await'
+                and len(tokens) >= 2 and tokens[-2][:2] == ('word', 'for')
+            ):
+                paren_kind = 'for'
+            elif prev_kind == 'word' and not prev_is_prop and prev_val in _COND_KEYWORDS:
+                paren_kind = 'cond'
+            else:
+                paren_kind = 'expr'
+            paren_stack.append(paren_kind)
         elif ch == ')':
-            closed_cond = paren_stack.pop() if paren_stack else False
+            closed = paren_stack.pop() if paren_stack else 'expr'
+            closed_cond = closed in ('for', 'cond')
+        elif ch == '{':
+            if pending_brace is not None:
+                brace_kind = pending_brace
+                is_async_scope = pending_async and brace_kind in ('fn_expr', 'fn_stmt')
+                pending_brace = None
+                pending_async = False
+            elif prev_kind == 'punct' and prev_val == '=>':
+                brace_kind = 'block'
+                is_async_scope = pending_async
+                pending_async = False
+            elif prev_kind == 'punct' and prev_val == ')' and not prev_closed_cond and (
+                brace_stack and brace_stack[-1][0] in ('obj', 'class_expr', 'class_stmt')
+            ):
+                brace_kind = 'block'
+                is_async_scope = pending_async
+                pending_async = False
+            elif _in_expr_position():
+                brace_kind = 'obj'
+                is_async_scope = False
+            else:
+                brace_kind = 'block'
+                is_async_scope = False
+            brace_stack.append((brace_kind, is_async_scope))
+            in_case_label = False
+        elif ch == '}':
+            closed_kind, _ = brace_stack.pop() if brace_stack else ('block', False)
+            closed_expr_brace = closed_kind in ('obj', 'fn_expr', 'class_expr')
+            pending_brace = None
+            pending_async = False
+        elif ch == ';':
+            pending_brace = None
+            pending_async = False
+            in_case_label = False
+        elif ch == ':':
+            in_case_label = False
 
-        tokens.append(('punct', ch, line))
-        prev_kind, prev_val, prev_closed_cond, prev_is_prop = 'punct', ch, closed_cond, False
+        tokens.append(('punct', ch, line, brace_kind))
+        prev_kind, prev_val, prev_closed_cond, prev_closed_expr_brace, prev_is_prop = (
+            'punct', ch, closed_cond, closed_expr_brace, False,
+        )
         i += 1
 
     return tokens
 
 
+def tokenize_js(source):
+    """Tokenize JS source into (kind, value, line) tuples, ignoring comments and literal bodies."""
+    return [(kind, val, line) for kind, val, line, _ in _tokenize_js_with_meta(source)]
+
+
 def find_unbraced_control_flow(source):
-    """Return [(line, keyword), ...] for unbraced if/else/for/while bodies (Rule 18)."""
-    tokens = tokenize_js(source)
+    """Return [(line, keyword), ...] for unbraced if/else/for/while/do bodies (Rule 18)."""
+    tokens = _tokenize_js_with_meta(source)
     violations = []
     n = len(tokens)
     brace_depth = 0
+    scope_stack = []
     do_brace_depths = []
+    unbraced_do_depths = []
     expect_do_while_after_close = False
+
+    def _skip_paren_group(start_idx):
+        j = start_idx
+        if j >= n or tokens[j][:2] != ('punct', '('):
+            return start_idx
+        depth = 1
+        j += 1
+        while j < n and depth > 0:
+            if tokens[j][:2] == ('punct', '('):
+                depth += 1
+            elif tokens[j][:2] == ('punct', ')'):
+                depth -= 1
+            j += 1
+        return j
 
     i = 0
     while i < n:
-        kind, val, line = tokens[i]
+        kind, val, line, brace_kind = tokens[i]
         prev = tokens[i - 1] if i > 0 else None
         nxt = tokens[i + 1] if i + 1 < n else None
 
         if kind == 'punct' and val == '{':
             brace_depth += 1
+            scope_stack.append(brace_kind or 'block')
             expect_do_while_after_close = False
             i += 1
             continue
@@ -238,26 +373,45 @@ def find_unbraced_control_flow(source):
                 expect_do_while_after_close = True
             else:
                 expect_do_while_after_close = False
+            if scope_stack:
+                scope_stack.pop()
             brace_depth = max(0, brace_depth - 1)
             i += 1
             continue
 
-        is_prop = prev is not None and prev[0] == 'punct' and prev[1] in ('.', '?.')
+        is_prop = prev is not None and prev[0] == 'punct' and prev[1] in ('.', '?.', '#')
         is_key = nxt is not None and nxt[0] == 'punct' and nxt[1] == ':'
+        in_member_scope = bool(scope_stack and scope_stack[-1] in ('obj', 'class_expr', 'class_stmt'))
+        is_method_name = in_member_scope and (
+            (nxt is not None and nxt[:2] == ('punct', '('))
+            or (prev is not None and prev[0] == 'word' and prev[1] in _MEMBER_MODIFIERS)
+        )
 
-        if kind == 'word' and not is_prop and not is_key:
+        if kind == 'word' and not is_prop and not is_key and not is_method_name:
             if val == 'do':
                 if nxt is not None and nxt[:2] == ('punct', '{'):
                     do_brace_depths.append(brace_depth + 1)
                 elif nxt is not None:
                     violations.append((line, 'do'))
+                    unbraced_do_depths.append(brace_depth)
                 expect_do_while_after_close = False
                 i += 1
                 continue
 
             if val == 'while' and expect_do_while_after_close:
                 expect_do_while_after_close = False
-                i += 1
+                i = _skip_paren_group(i + 1)
+                continue
+
+            if (
+                val == 'while'
+                and unbraced_do_depths
+                and unbraced_do_depths[-1] == brace_depth
+                and (prev is None or prev[:2] != ('word', 'do'))
+            ):
+                unbraced_do_depths.pop()
+                expect_do_while_after_close = False
+                i = _skip_paren_group(i + 1)
                 continue
 
             expect_do_while_after_close = False
@@ -273,15 +427,8 @@ def find_unbraced_control_flow(source):
                 if val == 'for' and j < n and tokens[j][:2] == ('word', 'await'):
                     j += 1
                 if j < n and tokens[j][:2] == ('punct', '('):
-                    depth = 1
-                    j += 1
-                    while j < n and depth > 0:
-                        if tokens[j][:2] == ('punct', '('):
-                            depth += 1
-                        elif tokens[j][:2] == ('punct', ')'):
-                            depth -= 1
-                        j += 1
-                    if j < n and tokens[j][:2] != ('punct', '{'):
+                    after_cond = _skip_paren_group(j)
+                    if after_cond < n and tokens[after_cond][:2] != ('punct', '{'):
                         violations.append((line, val))
                 i += 1
                 continue
@@ -574,6 +721,13 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             source = path.read_text(encoding='utf-8')
             for line, keyword in find_unbraced_control_flow(source):
                 violations.append(f'{path.name}:{line} ({keyword})')
+        html = INDEX_HTML.read_text(encoding='utf-8')
+        for idx, match in enumerate(_INLINE_SCRIPT_RE.finditer(html), start=1):
+            body = match.group(1)
+            if not body.strip():
+                continue
+            for line, keyword in find_unbraced_control_flow(body):
+                violations.append(f'index.html#<script {idx}>:{line} ({keyword})')
         self.assertEqual(
             [],
             violations,
@@ -593,7 +747,11 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             ('unbraced_regex_body', 'if (x) /abc/.test(y);', [(1, 'if')]),
             ('unbraced_regex_with_if_inside', 'if (x) /if (y) z/.test(a);', [(1, 'if')]),
             ('unbraced_else_if_tail', 'if (a) { b(); } else if (c) d();', [(1, 'if')]),
+            ('unbraced_do_semicolon', 'do step(); while (cond);', [(1, 'do')]),
             ('unbraced_do_at_eof', 'do step(); while (cond)', [(1, 'do')]),
+            ('unbraced_do_before_block', 'do foo(); while (cond)\n{ bar(); }', [(1, 'do')]),
+            ('nested_unbraced_do', 'do do step(); while (a); while (b);', [(1, 'do'), (1, 'do')]),
+            ('unbraced_do_then_while', 'do step(); while (a)\nwhile (b) step();', [(1, 'do'), (2, 'while')]),
             ('same_line_paren_division_then_if', 'const n = (a + b) / 2; if (n > 1) return n;', [(1, 'if')]),
             ('same_line_call_division_then_if', 'const x = fn(a) / 2; if (bad) fail();', [(1, 'if')]),
             ('prop_in_division_then_if', 'const x = obj.in / 2; if (c) d();', [(1, 'if')]),
@@ -601,6 +759,12 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             ('prop_typeof_division_then_if', 'const x = obj.typeof / 2; if (c) d();', [(1, 'if')]),
             ('optional_prop_in_division_then_if', 'const x = obj?.in / 2; if (c) d();', [(1, 'if')]),
             ('prop_if_call_division_then_if', 'const x = obj.if(a) / 2; if (c) d();', [(1, 'if')]),
+            ('private_prop_division_then_if', 'class C { #return = 1; f() { const n = this.#return / 2; if (n) d(); } }', [(1, 'if')]),
+            ('object_expr_division_then_for', 'const a = {n: 1} / 2; for (const b of c) d(b);', [(1, 'for')]),
+            ('fn_expr_division_then_if', 'const x = function() { return 4; } / 2; if (c) d();', [(1, 'if')]),
+            ('class_expr_division_then_if', 'const a = class {} / 2; const s = "a/b";\nif (x) y();\nconst t = "a";', [(2, 'if')]),
+            ('contextual_of_division_then_if', 'const of = 10; const x = of / 2; if (c) d();', [(1, 'if')]),
+            ('contextual_await_division_then_while', 'const await = 6; const a = await / 2; while (c) d();', [(1, 'while')]),
             (
                 'prop_division_no_multiline_quote_desync',
                 'const x = obj.in / 2; const s = "a/b";\nif (c) d();\nif (e) f();\nconst t = "ok";',
@@ -624,9 +788,14 @@ class JsRule18CurlyEnforcementTests(unittest.TestCase):
             ('nested_template', 'const s = `outer ${`inner if (x) return;`} tail`;'),
             ('regex_literal', 'const r = /if (x) return;/g; const r2 = /[/*]/;'),
             ('regex_after_division_slash', 'const x = 10 / /if (a) b/.source.length;'),
+            ('regex_after_arrow', 'const match = value => /if (x) y/.test(value);'),
+            ('regex_after_spread', 'const items = [.../if (x) y/.source];'),
+            ('regex_in_for_of', 'for (const n of /if (x) y/.source) { f(n); }'),
+            ('regex_after_async_await', 'async function f() { return await /if (x) y/.source; }'),
             ('division_not_regex', 'const n = (a + b) / 2;\nif (n > 1) { return n; }'),
             ('property_access', 'obj.if(x); obj?.for(y); obj.while(z); const e = obj.else;'),
-            ('object_keys', 'const o = { if: 1, else: 2, for: 3, while: 4 };'),
+            ('object_keys', 'const o = { if: 1, else: 2, for: 3, while: 4, do: 5 };'),
+            ('object_and_class_methods', 'const a = { do() { return 1; }, else() { return 2; } }; class C { do() {} else() {} get else() { return 1; } #if(x) {} f() { this.#if(1); } }'),
             ('braced_for_await', 'async function g(b) { for await (const a of b) { f(a); } }'),
         ]
         for label, snippet in good_cases:
