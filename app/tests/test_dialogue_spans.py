@@ -7902,7 +7902,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Mr. Vale’s Notice said.", "Dr. Smith's Report said.", "Lady Grey's Book said.",
                 "Mr. Vale's Friend said.", "Mr. Vale's called.", "Mr. Vale's said.",
                 "Dr. Smith's asked.", "Mr. Vale'S said.", "Mr. Vale’S said.",
-                "Mr. A'a said.", "Mr. A-a said.",
+                "Mr. A'a said.", "Mr. A-a said.", "Mr. Smith-a-Jones said.",
+                "Mr. vale said.", "Mr. Is said.",
                 "Mr. PhDs said.", "Dr. MDs said.", "Mr. URLs said.",
                 "Mr. VALEs said.", "Mr. OKs said.", "Mr. ABCde said.",
                 "Mr. Sir Vale said.", "Miss Mr. Vale said.", "Mr. Mr. Vale said.",
@@ -7914,22 +7915,31 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
+        self.assertFalse(dialogue_spans._is_capitalized_name(""))
         # Keep genuine titled shapes, mixed-case surnames, and valid stacked titles working.
         for tail in (
                 "Mr. O'Brien said.", "Mrs. Smith-Jones said.", "Msgr. Vale asked.",
                 "Comdr. Vale replied.", "Mme. Vale murmured.", "M. Vale muttered.",
                 "Sra. Vale whispered.", "Hr. Vale shouted.",
                 "Mr. McDonald said.", "Mr. DeVries said.", "Mr. D'Arcy said.",
+                "Mr. Jo said.", "Mr. Ty said.",
                 "Rev. Dr. Vale said.", "Lt. Col. Vale said.", "Det. Insp. Vale asked."):
             with self.subTest(f2_accept=tail):
                 self.assertEqual(len(tail), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
 
-        # F3: article-prefixed reserved labels never enter corroborated_names.
+        # F3: article-prefixed reserved labels never enter corroborated_names,
+        # and skipping invalid/reserved entries never stops processing later names.
         self.assertEqual(
             frozenset(),
             dialogue_spans._get_corroborated_names((
                 "THE NARRATOR", "THE UNKNOWN", "THE NARRATION", "THE NARRATIVE",
                 "A NARRATOR", "AN UNKNOWN",
+            )),
+        )
+        self.assertEqual(
+            frozenset({"the foreman", "noor"}),
+            dialogue_spans._get_corroborated_names((
+                None, "", "   ", "NARRATOR", "THE NARRATOR", "THE FOREMAN", "NOOR",
             )),
         )
         for tail, names in (
