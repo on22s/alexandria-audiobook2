@@ -1096,21 +1096,39 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         # Direct unit pins for _is_cast_group_or_plural_label boundaries.
         for non_group in (
             "", None, "...", "OF THE MEN", "MR. FRIENDS", "DR. JOHN FRIENDS", "THE DR. FRIENDS",
-            "THE MR. JONES", "THE DR. ADAMS", "TWO YES", "BENNETS", "JOHN BENNETS",
-            "JOHN TWO CATS", "CATS TWO", "TWO PRINCESS", "TWO MARQUIS",
+            "THE MR. JONES", "THE DR. ADAMS", "MR. O'CONNOR", "O'CONNOR",
+            "TWO YES", "BENNETS", "JOHN BENNETS", "JOHN TWO CATS", "CATS TWO",
+            "TWO PRINCESS", "TWO MARQUIS", "THE MARQUIS", "THE PRINCESS",
             "SOME NEWS", "ALL CORPS", "OTHER SERIES", "SOME SPECIES", "OTHER LENS",
-            "SOME AT HOME", "SOME ON BOARD", "THE OLD CHARLES", "THE YOUNG JAMES", "THE LITTLE AGNES",
+            "THE CORPS", "THE NEWS", "SOME AT HOME", "SOME ON BOARD",
+            "THE OLD CHARLES", "THE YOUNG JAMES", "THE LITTLE AGNES",
+            "THE OLD GILES", "THE YOUNG MILES", "THE OLD JULES", "THE YOUNG FRANCES",
+            "THE OLD MOSES", "THE OLD JACQUES", "THE OLD GEORGES", "THE YOUNG HANS",
+            "THE OLD LARS", "THE YOUNG NIELS", "THE OLD JENS", "THE YOUNG ANDERS",
             "OUR JAMES", "THEIR CHARLES", "THE QUEEN OF HEARTS", "THE CAPTAIN OF THE GUARDS",
             "THE HEAD OF THE FAMILY", "THE LEADER OF THE GANG", "THE MAN IN GLASSES",
             "THE GIRL WITH BLUE EYES", "THE OLDEST OF THE COLTS", "THE YOUNGEST OF THE GANG",
+            "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE TWINS' MOTHER",
+            "THE OTHER OF THE BROTHERS", "THE OTHER OF THE TWO", "THE OTHER MAN",
+            "THE MOST FAMOUS DETECTIVE", "THE CAPTAIN'S WIFE", "THE BOYS' MOTHER",
+            "THE KING'S MESSENGER", "THE BOYS' OF ENGLAND", "THE CAPTAIN'S MR. FRIENDS",
         ):
             self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
         for is_group in (
-            "TWO CATS", "THESE YOUNG BENNETS", "THE CHORUS", "THE WOMEN",
+            "/", "&", "TWO CATS", "THESE YOUNG BENNETS", "THE CHORUS", "THE WOMEN",
             "THE COURT", "THE CLERGY", "THE POLICE", "PRIESTS", "BANDITS",
             "TWO OF THE MEN", "THREE OF THE SOLDIERS", "BOTH OF THEM", "SEVERAL OF THEM",
             "ALL OF US", "SOME OF THE GUARDS", "MANY OF THE VILLAGERS",
             "MOST OF THE CREW", "FEW OF THE SAILORS", "THE GUARDS OF THE CASTLE",
+            "THE TWINS OF VERONA", "THE CROWD IN THE SQUARE", "MR. AND MRS. BENNET", "ALICE/BOB",
+            "THE TWO OF US", "THE OTHERS OF THE GROUP",
+            "THE THREE MUSKETEERS", "THE TWO PIRATES", "THE FOUR HORSEMEN", "THE OTHER KNIGHTS",
+            "THE TWO DETECTIVES", "THE FEW SURVIVORS", "THE MANY TRAVELERS", "THE SEVERAL AGENTS",
+            "THE PIRATES", "THE BENNETS", "THE CATS", "THE YOUNG BENNETS",
+            "THE BOERS", "THE LILLIPUTIANS",
+            "CAPTAIN HOOK'S CREW", "MR. BENNET\u2019S DAUGHTERS", "LORD VANE'S GUARDS",
+            "LADY CATHERINE'S MAIDS", "THE CAPTAIN'S MEN", "FATHER'S FRIENDS",
+            "THE BOYS' CREW", "THE BOYS\u2019 CREW", "THE KING'S CAPTAIN'S CREW",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
 
@@ -1255,6 +1273,171 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 cast_list._GROUP_TOO_MANY_ALIASES_REASON,
                 cast_list._get_group_rows_refusal_reason(rows_pair, text_punct, set()),
                 pair_tag)
+
+        # Direct _resolve_person_combined_aliases accepts both str and iterable prior_labels (R2-F1).
+        str_resolved = cast_list._resolve_person_combined_aliases(
+            [("ALICE", "alice", {"carol"})],
+            {"alice": ("alice", frozenset({"thewomen"}), "ALICE")},
+        )
+        self.assertEqual((frozenset({"ALICE"}), {"thewomen", "carol"}), str_resolved["alice"])
+        set_resolved = cast_list._resolve_person_combined_aliases(
+            [("ALICE", "alice", {"carol"})],
+            {"alice": ("alice", frozenset({"thewomen"}), frozenset({"ALICE", "THE WOMEN"}))},
+        )
+        self.assertEqual((frozenset({"ALICE", "THE WOMEN"}), {"thewomen", "carol"}), set_resolved["alice"])
+
+        # R2-F1 NEW01: W1 ALICE -> [THE WOMEN]; W2 keyed by ALICE -> [CAROL] must refuse.
+        w1_n1 = "Alice stood with the women.\n\n"
+        w2_n1 = "Alice spoke with Carol.\n"
+        with self.subTest(case="r2_f1_new01_incremental"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_n1 + w2_n1, encoding="utf-8")
+            client = Client([
+                [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+                [{"name": "ALICE", "aliases": ["CAROL"]}],
+                [{"name": "ALICE", "aliases": ["CAROL"]}],
+                [{"name": "ALICE", "aliases": ["CAROL"]}],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_n1)))
+            self.assertEqual(1, code)
+            self.assertEqual(4, len(client.requests))
+            self.assertFalse(out.exists())
+
+        # R2-F1 NEW03: 3-window chain ALICE->[THE WOMEN], ALICE->[BOB], BOB->[CAROL] refuses in W2.
+        w1_n3 = "Alice stood with the women.\n\n"
+        w2_n3 = "Alice spoke with Bob.\n\n"
+        w3_n3 = "Bob spoke with Carol.\n"
+        with self.subTest(case="r2_f1_new03_three_window_chain"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_n3 + w2_n3 + w3_n3, encoding="utf-8")
+            client = Client([
+                [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+                [{"name": "ALICE", "aliases": ["BOB"]}],
+                [{"name": "ALICE", "aliases": ["BOB"]}],
+                [{"name": "ALICE", "aliases": ["BOB"]}],
+                [{"name": "BOB", "aliases": ["CAROL"]}],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_n3)))
+            self.assertEqual(1, code)
+            self.assertEqual(5, len(client.requests))
+            self.assertFalse(out.exists())
+
+        # R2-F1 NEW04: W1 ALICE->[THE GUARDS], W2 ALICE->[BOB, CAROL] refuses.
+        w1_n4 = "Alice stood with the guards.\n\n"
+        w2_n4 = "Alice met Bob and Carol.\n"
+        with self.subTest(case="r2_f1_new04_guards_plus_two"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_n4 + w2_n4, encoding="utf-8")
+            client = Client([
+                [{"name": "ALICE", "aliases": ["THE GUARDS"]}],
+                [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
+                [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
+                [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_n4)))
+            self.assertEqual(1, code)
+            self.assertEqual(4, len(client.requests))
+            self.assertFalse(out.exists())
+
+        # R2-F1 NEW17: W1 ALICE->[THE WOMEN], W2 multi-row CAROL->[ALICE] + ALICE->[DAVE] refuses.
+        w1_n17 = "Alice stood with the women today.\n\n"
+        w2_n17 = "Carol greeted Alice and Dave.\n"
+        with self.subTest(case="r2_f1_new17_multi_row_w2"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_n17 + w2_n17, encoding="utf-8")
+            w2_rows = [{"name": "CAROL", "aliases": ["ALICE"]}, {"name": "ALICE", "aliases": ["DAVE"]}]
+            client = Client([[{"name": "ALICE", "aliases": ["THE WOMEN"]}], w2_rows, w2_rows, w2_rows])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_n17)))
+            self.assertEqual(1, code)
+            self.assertEqual(4, len(client.requests))
+            self.assertFalse(out.exists())
+
+        # R2-F1 direct merge_cast_window: NEW01, NEW02 (repeat prior group alias), NEW14 (contested prior group stripped).
+        merged_n1, dropped_n1, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+            [{"name": "ALICE", "aliases": ["CAROL"]}],
+        )
+        self.assertEqual([("ALICE", ("THE WOMEN",))], _rows_summary(merged_n1))
+        self.assertEqual([("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_n1)
+
+        merged_n2, dropped_n2, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+            [{"name": "ALICE", "aliases": ["THE WOMEN", "CAROL"]}],
+        )
+        self.assertEqual([("ALICE", ("THE WOMEN",))], _rows_summary(merged_n2))
+        self.assertEqual([("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_n2)
+
+        merged_n14, dropped_n14, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["THE WOMEN"]}, {"name": "BOB", "aliases": []}],
+            [{"name": "BOB", "aliases": ["THE WOMEN"]}, {"name": "ALICE", "aliases": ["CAROL", "DAVE"]}],
+        )
+        self.assertEqual([("ALICE", ("CAROL", "DAVE")), ("BOB", ())], _rows_summary(merged_n14))
+        self.assertEqual(2, len(dropped_n14))
+
+        # Direct merge_cast_window cross-window punctuation variant (ALICE BOB + ALICE/BOB) checks raw_label.
+        merged_n15, dropped_n15, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE BOB", "aliases": ["CAROL"]}],
+            [{"name": "ALICE/BOB", "aliases": ["DAVE"]}],
+        )
+        self.assertEqual([("ALICE BOB", ("CAROL",))], _rows_summary(merged_n15))
+        self.assertEqual([("DAVE", "ALICE BOB", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_n15)
+
+        # R2-F2 end-to-end: singular prepositional / "other" rows pass; definite & possessive plurals refuse.
+        r2_f2_refuse_cases = [
+            ("the_three_musketeers", "The three musketeers, Athos and Porthos, drew swords.",
+             [{"name": "THE THREE MUSKETEERS", "aliases": ["ATHOS", "PORTHOS"]}]),
+            ("the_pirates", "The pirates, Flint and Silver, laughed loudly.",
+             [{"name": "THE PIRATES", "aliases": ["FLINT", "SILVER"]}]),
+            ("captain_hooks_crew", "Captain Hook's crew, Smee and Starkey, cheered.",
+             [{"name": "CAPTAIN HOOK'S CREW", "aliases": ["SMEE", "STARKEY"]}]),
+            ("mr_bennets_daughters", "Mr. Bennet's daughters, Jane and Lizzy, smiled.",
+             [{"name": "MR. BENNET'S DAUGHTERS", "aliases": ["JANE", "LIZZY"]}]),
+        ]
+        for tag, case_text, bad_rows in r2_f2_refuse_cases:
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(tag=tag, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(case_text, encoding="utf-8")
+                    client = Client([bad_rows, bad_rows, bad_rows])
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    self.assertEqual(1, code)
+                    self.assertEqual(3, len(client.requests))
+                    self.assertFalse(out.exists())
+
+        r2_f2_accept_cases = [
+            ("mother_of_the_twins", "The mother of the twins, Mrs. Smith, called Clara, spoke gently.",
+             [{"name": "THE MOTHER OF THE TWINS", "aliases": ["MRS. SMITH", "CLARA"]}]),
+            ("man_in_the_crowd", "A man in the crowd, called Tom and the tinker, shouted.",
+             [{"name": "A MAN IN THE CROWD", "aliases": ["TOM", "THE TINKER"]}]),
+            ("other_of_the_brothers", "The other of the brothers, John, called Jack, nodded.",
+             [{"name": "THE OTHER OF THE BROTHERS", "aliases": ["JOHN", "JACK"]}]),
+        ]
+        for tag, case_text, ok_rows in r2_f2_accept_cases:
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(tag=tag, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(case_text, encoding="utf-8")
+                    client = Client([ok_rows])
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    self.assertEqual(0, code)
+                    self.assertEqual(1, len(client.requests))
+                    self.assertTrue(out.exists())
 
         # Direct merge_cast_window defense-in-depth for #3481 (2 aliases, 3 aliases, bypass B, split rows).
         merged, dropped, _ = cast_list.merge_cast_window(

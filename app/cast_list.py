@@ -104,8 +104,13 @@ _GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
     "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
     "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
 })
+_GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
 _GROUP_SINGULAR_S_ENDINGS = ("ss", "us", "is", "os", "as")
 _GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens"})
+_GROUP_SINGULAR_S_NAMES = frozenset({
+    "charles", "james", "agnes", "giles", "miles", "jules", "frances",
+    "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
+})
 
 
 def _is_utf8_encodable(text):
@@ -123,25 +128,35 @@ def _is_cast_group_or_plural_label(name):
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
-    if is_group_speaker_label(cleaned):
-        return True
-    tokens = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(cleaned)]
-    if not tokens:
-        return False
+    matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
+    if not matches:
+        return is_group_speaker_label(cleaned)
+    tokens = [match.group(0).lower() for match in matches]
     prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
-    if prep_index == 0:
+    head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
+    possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
+    if possessives:
+        head_text = head_text[possessives[-1].end():]
+    if is_group_speaker_label(head_text):
+        return True
+    phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
+    if not phrase:
         return False
-    phrase = tokens[:prep_index]
     if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
         return False
     head = phrase[-1]
-    if prep_index < len(tokens) and tokens[prep_index] == "of" and head in _GROUP_PLURAL_DETERMINERS:
+    if (prep_index < len(tokens) and tokens[prep_index] == "of"
+            and head in (_GROUP_PLURAL_DETERMINERS - {"other"})):
         return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    return (phrase[0] in _GROUP_PLURAL_DETERMINERS
+    if (phrase[0] == "the"
+            and any(tok in (_GROUP_PLURAL_DETERMINERS - {"other", "most"}) for tok in phrase[1:-1])):
+        return True
+    return ((phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS)
             and len(head) >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
+            and head not in _GROUP_SINGULAR_S_NAMES
             and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
 
 
@@ -422,7 +437,11 @@ def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
         labels = person_labels.setdefault(canonical_key, set())
         labels.add(name)
         if canonical_key in prior_map:
-            labels.add(prior_map[canonical_key][2])
+            prior_labels = prior_map[canonical_key][2]
+            if isinstance(prior_labels, str):
+                labels.add(prior_labels)
+            else:
+                labels.update(prior_labels)
         if alias_keys:
             person_new_aliases.setdefault(canonical_key, set()).update(alias_keys)
 
@@ -931,7 +950,9 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
     accepted_by_name = {}
     existing_keys_by_name = {}
     for name, raw_label, aliases in resolved_rows:
-        if _is_cast_group_or_plural_label(name) or _is_cast_group_or_plural_label(raw_label):
+        if (_is_cast_group_or_plural_label(name)
+                or _is_cast_group_or_plural_label(raw_label)
+                or any(_is_cast_group_or_plural_label(a) for a in by_name[name]["aliases"])):
             group_names.add(name)
         name_key = get_speaker_identity_key(name)
         existing_alias_keys = existing_keys_by_name.setdefault(
@@ -1033,7 +1054,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     for alias_key in (get_speaker_identity_key(alias),)
                     if alias_key and alias_key != row_key
                 )
-                person = (row_key, alias_keys, row["name"])
+                prior_labels = frozenset((row["name"], *row["aliases"]))
+                person = (row_key, alias_keys, prior_labels)
                 prior_persons[row_key] = person
                 for alias_key in alias_keys:
                     prior_persons[alias_key] = person
