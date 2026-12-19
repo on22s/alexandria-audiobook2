@@ -2,6 +2,8 @@
 import errno
 import hashlib
 import json
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -222,10 +224,13 @@ class BookReadFaultTests(unittest.TestCase):
                 for name, call in download_calls:
                     with self.subTest(route=name, fault="valid_pending"):
                         response = call(client)
-                        # Pins main's generic 500 for valid pending journals until leftover #3487 is fixed.
-                        self.assertEqual(500, response.status_code)
-                        if not name.startswith("HEAD "):
-                            self.assertNotEqual(books.BookTransactionError.DETAIL, response.text)
+                        if name.startswith("HEAD "):
+                            self.assertEqual(409, response.status_code)
+                        else:
+                            self._assert_fault(
+                                response, root, 409,
+                                "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
+                                "error.book.chunk_snapshot_unreadable")
                         self.assertEqual(pending_bytes, journal.read_bytes())
                 recover.assert_not_called()
 
@@ -255,6 +260,57 @@ class BookReadFaultTests(unittest.TestCase):
                 with exports.export_reader_admission(root):
                     raise books.BookTransactionError("body fault")
             self.assertEqual("body fault", str(caught.exception))
+
+    def test_audiobook_download_returns_409_immediately_under_book_lock_contention(self):
+        import project_scope_exports as exports
+
+        with editor_http_fixture() as (root, _, _, _):
+            mp3 = root / "cloned_audiobook.mp3"
+            mp3.write_bytes(b"synthetic")
+            exports.record_export_publication(root, mp3)
+            app = FastAPI()
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            app.include_router(editor.router)
+
+            held = threading.Event()
+            release = threading.Event()
+            holder_acquired = False
+
+            def hold_book_lock():
+                nonlocal holder_acquired
+                try:
+                    with books.ensure_book_state(root):
+                        holder_acquired = True
+                        held.set()
+                        release.wait(1.5)
+                finally:
+                    held.set()
+
+            holder = threading.Thread(target=hold_book_lock, daemon=True)
+            holder.start()
+            try:
+                self.assertTrue(held.wait(2.0), "background thread never reached book lock")
+                self.assertTrue(holder_acquired, "background thread never acquired book lock")
+                with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                        patch.object(books, "ensure_book_state",
+                                     wraps=books.ensure_book_state) as ensure_spy, \
+                        TestClient(app, raise_server_exceptions=False) as client:
+                    started = time.monotonic()
+                    response = client.get("/api/audiobook")
+                    elapsed = time.monotonic() - started
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertEqual("Book metadata is busy; retry the download.",
+                                 response.json()["detail"])
+                self.assertNotIn(str(root), response.text)
+                self.assertLess(elapsed, 0.5, f"download waited {elapsed:.3f}s on contended book lock")
+                self.assertGreaterEqual(ensure_spy.call_count, 1)
+                for call in ensure_spy.call_args_list:
+                    self.assertIs(int, type(call.kwargs.get("timeout")), call)
+                    self.assertEqual(0, call.kwargs.get("timeout"), call)
+                    self.assertIs(False, call.kwargs.get("recover"), call)
+            finally:
+                release.set()
+                holder.join(timeout=5.0)
 
     def test_readaloud_epub_routes_translate_mid_download_book_faults(self):
         import epub_readaloud
