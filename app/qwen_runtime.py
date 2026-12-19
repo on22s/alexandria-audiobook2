@@ -9,6 +9,7 @@ inference, and never downloads anything (unknown stays not-ready).
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -506,7 +507,11 @@ def get_model_issues(model_dir):
                 for shard in weight_map.values():
                     if not isinstance(shard, str) or shard not in inventory:
                         raise ValueError("model shard index references a missing or unsafe file")
-            except (OSError, ValueError) as error:
+            except OSError as error:
+                logging.getLogger("AlexandriaUI").warning(
+                    "Qwen model shard index check failed", exc_info=error)
+                issues.append("model shard index is unreadable.")
+            except ValueError as error:
                 issues.append(str(error))
     try:
         config = _get_model_json(root / "config.json")
@@ -566,6 +571,11 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
     try:
         issues, languages = get_model_issues(model_dir)
     except (OSError, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen model installation check failed", exc_info=error)
+            return _not_ready("Qwen model installation is incomplete.", python, model_dir,
+                              runtime_os_error=True)
         return _not_ready("Qwen model installation is incomplete: %s." % error,
                           python, model_dir)
     if issues:
@@ -576,6 +586,11 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
     try:
         _get_qwen_code_inventory()
     except (OSError, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen worker code check failed", exc_info=error)
+            return _not_ready("Qwen worker code is unavailable.", python, model_dir,
+                              runtime_os_error=True)
         return _not_ready(str(error), python, model_dir)
     command = probe_command if probe_command is not None else [python, "-c", _PROBE_SOURCE]
     try:
@@ -586,6 +601,11 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
     except subprocess.TimeoutExpired:
         return _not_ready("Qwen capability probe timed out.", python, model_dir)
     except (OSError, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen capability probe failed", exc_info=error)
+            return _not_ready("Qwen capability probe failed.", python, model_dir,
+                              runtime_os_error=True)
         return _not_ready("Qwen capability probe failed: %s" % error, python, model_dir)
     if completed.returncode != 0:
         return _not_ready("Qwen capability probe failed with exit code %s."
@@ -664,7 +684,13 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
                               "device": device_choice, "dtype": dtype,
                               "identity": identity},
             cancel_check=cancel_check, _model_digest=model_digest)
-    except (ValueError, OSError) as error:
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen provider identity capture failed", exc_info=error)
+            return _not_ready(
+                "Qwen provider identity is unavailable.", python, model_dir,
+                runtime_os_error=True)
         return _not_ready(
             "Qwen provider identity is unavailable: %s" % error, python, model_dir)
     supported = set(languages) if isinstance(languages, list) else set()
@@ -682,11 +708,22 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
             "reason": probe_reason}
 
 
-def _not_ready(reason, python, model_dir):
-    return {"available": False, "python": python, "model_dir": model_dir,
-            "devices": [], "languages": [], "qwen_asr_version": None,
-            "cpu_fallback": False, "provider_digest": None,
-            "runtime_identity": None, "reason": reason}
+_RUNTIME_IO_ERRORS = (OSError, subprocess.TimeoutExpired)
+
+
+def _is_runtime_io_error(error):
+    return isinstance(error, _RUNTIME_IO_ERRORS) or isinstance(
+        error.__cause__, _RUNTIME_IO_ERRORS)
+
+
+def _not_ready(reason, python, model_dir, *, runtime_os_error=False):
+    result = {"available": False, "python": python, "model_dir": model_dir,
+              "devices": [], "languages": [], "qwen_asr_version": None,
+              "cpu_fallback": False, "provider_digest": None,
+              "runtime_identity": None, "reason": reason}
+    if runtime_os_error:
+        result["runtime_os_error"] = True
+    return result
 
 
 MIN_FREE_VRAM_BYTES = int(2.5 * 1024**3)
@@ -744,6 +781,10 @@ def get_qwen_runtime_identity(python_path, cancel_check=None, timeout=60):
     except WindowsOwnerCleanupError:
         raise
     except (subprocess.TimeoutExpired, OSError, ValueError) as error:
+        if _is_runtime_io_error(error):
+            logging.getLogger("AlexandriaUI").warning(
+                "Qwen runtime identity capture failed", exc_info=error)
+            raise ValueError("Qwen runtime identity capture failed.") from error
         raise ValueError("Qwen runtime identity capture failed: %s" % error) from error
     if completed.returncode != 0:
         raise ValueError("Qwen runtime identity capture failed with exit code %s."
