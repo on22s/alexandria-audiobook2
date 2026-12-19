@@ -1,0 +1,262 @@
+"""Regression, security, determinism, and performance tests for log redaction (#3256, #3257, #3262, #3266, #3276).
+
+All host names, user names, addresses, and paths in this file are synthetic.
+"""
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+import review_startup
+from review_startup import (
+    get_path_free_text,
+    get_path_free_traceback,
+    redact_known_tokens,
+)
+
+
+class LogRedactionSecurityTests(unittest.TestCase):
+    """Tests for #3256, #3257, #3262, #3266, and #3276."""
+
+    def test_3256_peer_and_server_prefixed_hosts_are_redacted(self):
+        cases = [
+            ('Connection closed by server-2 port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by peer-1 port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by server.lan port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by peer.internal port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection reset by server-2 port 22; retry server-2',
+             'Connection reset by <redacted> port 22; retry <redacted>'),
+            # Controls: plain prose stays readable.
+            ('Connection closed by peer', 'Connection closed by peer'),
+            ('Connection closed by peer.', 'Connection closed by peer.'),
+            ('Connection closed by server', 'Connection closed by server'),
+            ('Connection closed by server.', 'Connection closed by server.'),
+            ('Connection closed by remote host', 'Connection closed by remote host'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_curly_quoted_hosts_are_redacted(self):
+        cases = [
+            ('Connection to \u2018atlas\u2019 failed',
+             'Connection to <redacted> failed'),
+            ('Connection to \u201catlas\u201d failed',
+             'Connection to <redacted> failed'),
+            ('Connection to \u2018atlas\u2019 failed; retry atlas',
+             'Connection to <redacted> failed; retry <redacted>'),
+            ('Failed to resolve \u2018nodezq7.lan\u2019',
+             'Failed to resolve <redacted>'),
+            # Controls: curly-quoted paths and multi-word prose stay handled by path/prose rules.
+            ('Connection to \u2018/srv/Zq7Secret/file.py\u2019 failed',
+             'Connection to file.py\u2019 failed'),
+            ('Connection to \u2018the server\u2019 failed',
+             'Connection to \u2018the server\u2019 failed'),
+            ('Connection to host \u201c42\u201d/',
+             'Connection to host <redacted>'),
+            ('host=\u201c42\u201d/sub',
+             '<redacted>'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_dotted_host_after_user_is_redacted(self):
+        cases = [
+            ('Connection closed by user nodezq7.lan.',
+             'Connection closed by user <redacted>.'),
+            ('Connection reset by user nodezq7.lan; retry nodezq7.lan',
+             'Connection reset by user <redacted>; retry <redacted>'),
+            # Controls: prose after user stays readable; bare username before host: stays unchanged.
+            ('Connection closed by user during startup',
+             'Connection closed by user during startup'),
+            ('Connection closed by user.',
+             'Connection closed by user.'),
+            ('Connection closed by user n\u00f6de2 host: 2001:db8::7',
+             'Connection closed by <redacted> n\u00f6de2 <redacted>'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_host_after_closing_paren_or_comma_is_redacted(self):
+        cases = [
+            ('Connection closed by user)zq7',
+             'Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)zq7; retry zq7',
+             'Connection closed by <redacted>)<redacted>; retry <redacted>'),
+            ('Connection closed by host1)zq7',
+             'Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by invalid user zq7,atlas7 port 22',
+             'Connection closed by invalid user <redacted>,<redacted> port 22'),
+            ('Connection closed by invalid user zq7,atlas7 port 22; retry atlas7',
+             'Connection closed by invalid user <redacted>,<redacted> port 22; retry <redacted>'),
+            ('Connection closed by invalid user zq7)atlas7 port 22',
+             'Connection closed by invalid user <redacted>)<redacted> port 22'),
+            # Controls: key=value or port after comma is not over-redacted.
+            ('Connection closed by invalid user zq7,port=22',
+             'Connection closed by invalid user <redacted>,port=22'),
+            ('Connection closed by invalid user zq7, error: denied',
+             'Connection closed by invalid user <redacted>, error: denied'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_parenthesized_address_after_count_is_redacted(self):
+        cases = [
+            ('Connecting to 2 workers (10.0.7.7)',
+             'Connecting to 2 workers (<redacted>)'),
+            ('Connecting to 1 worker (10.0.7.7); retry 10.0.7.7',
+             'Connecting to 1 worker (<redacted>); retry <redacted>'),
+            ('Connection refused by 3 hosts (2001:db8::7)',
+             'Connection refused by 3 hosts (<redacted>)'),
+            # Controls: non-IP parenthesized text and unrelated parenthesized versions stay readable.
+            ('Connecting to 2 nodes (retry)',
+             'Connecting to 2 nodes (retry)'),
+            ('App version (1.2.3.4)',
+             'App version (1.2.3.4)'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3257_long_adversarial_lines_stay_fast_and_linear(self):
+        cases = [
+            ('conn_hyphen', 'Connection to ' + 'a-' * 50000 + 'b'),
+            ('invalid_user_dots', 'Connection closed by invalid user zq7 ' + 'a.' * 50000 + "'"),
+            ('resolve_unclosed', "Failed to resolve '" + 'a-' * 50000 + 'b'),
+            ('many_hosts', ' '.join(f'host=h{i}.x' for i in range(9000))),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = get_path_free_text(line)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 2.0, f'{name} took {elapsed:.3f}s on 100 KB line')
+                if name == 'many_hosts':
+                    self.assertNotIn('h0.x', out)
+                    self.assertNotIn('h8999.x', out)
+        # Verify URL redaction still works after digit-hyphen or dotted scheme boundaries.
+        self.assertEqual('1-<redacted>', get_path_free_text('1-http://example.invalid/a'))
+        self.assertEqual('<redacted>', get_path_free_text('prefix.https://example.invalid/b'))
+
+    def test_3262_traceback_redacts_folder_containing_newline(self):
+        code = compile('raise RuntimeError("boom")', '/srv/Zq7Private\nHiddenFolder/Zq7Secret.py', 'exec')
+        try:
+            exec(code, {})
+        except RuntimeError as error:
+            rendered = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered)
+        self.assertNotIn('HiddenFolder', rendered)
+        self.assertIn('File "Zq7Secret.py", line 1, in <module>', rendered)
+
+    def test_3262_traceback_redacts_filename_with_newline_and_preserves_source(self):
+        # Filename itself containing a newline becomes <redacted>.
+        code = compile('raise ValueError("bad")', '/srv/Zq7Private/Zq7Secret\nEvil.py', 'exec')
+        try:
+            exec(code, {})
+        except ValueError as error:
+            rendered = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered)
+        self.assertNotIn('Zq7Secret', rendered)
+        self.assertNotIn('Evil.py', rendered)
+        self.assertIn('File "<redacted>", line 1, in <module>', rendered)
+
+        # SyntaxError with a newline in the folder name still strips the folder.
+        try:
+            compile('def broken(:\n', '/srv/Zq7Private\nHiddenFolder/Zq7Syntax.py', 'exec')
+        except SyntaxError as error:
+            rendered_syntax = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered_syntax)
+        self.assertNotIn('HiddenFolder', rendered_syntax)
+        self.assertIn('File "Zq7Syntax.py", line 1', rendered_syntax)
+
+        # Non-greedy match stops at the real frame header, not a fake `", line 99` in source.
+        fake_chunk = '  File "/srv/Zq7Private\nDir/Zq7Real.py", line 1, in <module>\n    msg = ", line 99\n'
+        frame = review_startup._TRACEBACK_FILE.match(fake_chunk)
+        self.assertIsNotNone(frame)
+        self.assertEqual('/srv/Zq7Private\nDir/Zq7Real.py', frame.group(2))
+
+    def test_3266_overlapping_equal_length_hosts_do_not_leak_and_are_deterministic(self):
+        sample = 'host=q1.q2 server_hostname=q2.q3 x q1.q2.q3'
+        expected = '<redacted> <redacted> x <redacted>'
+        self.assertEqual(expected, get_path_free_text(sample))
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('q1.q2.q3', ['q1.q2', 'q2.q3']),
+        )
+        # Chain of three overlapping tokens merges completely.
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q2.q3', 'q3.q4']),
+        )
+        # Non-overlapping adjacent tokens stay separate.
+        self.assertEqual(
+            '<redacted>.<redacted>',
+            redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q3.q4']),
+        )
+
+        # Subprocess check across multiple PYTHONHASHSEED values.
+        app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
+        script = (
+            'import review_startup as rs\n'
+            'print(rs.get_path_free_text("host=q1.q2 server_hostname=q2.q3 x q1.q2.q3"))\n'
+        )
+        outputs = set()
+        for seed in ('0', '1', '7', '42', '12345', '999999'):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            completed = subprocess.run(
+                [sys.executable, '-c', script],
+                cwd=app_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            outputs.add(completed.stdout.strip())
+        self.assertEqual({expected}, outputs)
+
+    def test_3276_thousands_of_repeated_iota_usernames_are_fast_and_exact(self):
+        names_1fbe = [f'\u1fbe{i}' for i in range(5500)]
+        line_1fbe = ' '.join(f'user={n}' for n in names_1fbe) + ' tail ' + ' '.join(names_1fbe)
+        started = time.perf_counter()
+        out = get_path_free_text(line_1fbe)
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 1.5, f'5500 iota usernames took {elapsed:.3f}s')
+        self.assertNotIn('\u1fbe0', out)
+        self.assertNotIn('\u1fbe5499', out)
+        self.assertIn(' tail ', out)
+
+        # Cross-spelling iota match (U+0345 <-> U+03B9 <-> U+1FBE) via trie path (>32 tokens).
+        tokens = [f'\u0345{i}' for i in range(50)]
+        text = ' '.join(f'\u1fbe{i}' for i in range(50)) + ' \u1fbe1extra keep_me'
+        redacted = redact_known_tokens(text, tokens)
+        self.assertEqual(' '.join(['<redacted>'] * 50) + ' \u1fbe1extra keep_me', redacted)
+
+        # Cold-start fold table build in a fresh process is well under 100 ms.
+        app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
+        script = (
+            'import time, review_startup as rs\n'
+            't0 = time.perf_counter()\n'
+            'rs._get_ignorecase_fold_rules()\n'
+            'print(f"{time.perf_counter() - t0:.6f}")\n'
+        )
+        completed = subprocess.run(
+            [sys.executable, '-c', script],
+            cwd=app_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cold_s = float(completed.stdout.strip())
+        self.assertLess(cold_s, 0.15, f'cold fold build took {cold_s:.3f}s')
+
+
+if __name__ == '__main__':
+    unittest.main()

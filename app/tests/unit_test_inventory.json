@@ -11880,6 +11880,18 @@
     , "tests.test_log_privacy_followups.WorkerLogs.test_stream_cleanup_failure_keeps_frames_and_raises_original_error"
     , "tests.test_log_privacy_followups.WorkerLogs.test_unreadable_and_unbound_saved_metadata"
   ]
+  , "test_log_redaction_security": [
+    "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_curly_quoted_hosts_are_redacted"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_dotted_host_after_user_is_redacted"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_host_after_closing_paren_or_comma_is_redacted"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_parenthesized_address_after_count_is_redacted"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3256_peer_and_server_prefixed_hosts_are_redacted"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3257_long_adversarial_lines_stay_fast_and_linear"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3262_traceback_redacts_filename_with_newline_and_preserves_source"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3262_traceback_redacts_folder_containing_newline"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3266_overlapping_equal_length_hosts_do_not_leak_and_are_deterministic"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3276_thousands_of_repeated_iota_usernames_are_fast_and_exact"
+  ]
   , "test_lora_adapter_dir_leak_2110": [
     "tests.test_lora_adapter_dir_leak_2110.LoraAdapterDirLeak2110Tests.test_claim_failure_400_removes_reserved_adapter_dir"
     , "tests.test_lora_adapter_dir_leak_2110.LoraAdapterDirLeak2110Tests.test_claim_failure_409_removes_reserved_adapter_dir"
