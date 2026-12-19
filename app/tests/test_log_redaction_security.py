@@ -571,6 +571,70 @@ class LogRedactionSecurityTests(unittest.TestCase):
             get_path_free_text('Connection closed by user alice [2001:db8::1]'),
         )
 
+    def test_round3_hf_mutation_survivor_guards(self):
+        # L821: _find_token_spans returns [] (not None) when no token matches.
+        self.assertEqual([], review_startup._find_token_spans('abc', 'abc', ['zzz']))
+
+        # L869: unmatched shorter token in _effective_replacement must continue, not break.
+        self.assertEqual(
+            'b.aaaa.b.aaaa.b.aaaa.b',
+            redact_known_tokens('long12345', ['long12345', 'zzzzz', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+
+        # L1027: attached host right before another redacted marker stops at end_limit.
+        self.assertEqual(
+            'Connection closed by <redacted>)<redacted><redacted>',
+            get_path_free_text('Connection closed by user)[2001:db8::1]http://atlas.lan'),
+        )
+
+        # L1097: empty/invalid brackets that fail _BRACKET_HOST_RE must not over-redact.
+        self.assertEqual(
+            'Connection closed by <redacted> alice []',
+            get_path_free_text('Connection closed by user alice []'),
+        )
+
+        # L1098: Shape B host detection recognizes `:@%` without digits/dots and rejects plain `MAX`.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice fe::ab'),
+        )
+        self.assertEqual(
+            'Connection closed by <redacted> alice MAX',
+            get_path_free_text('Connection closed by user alice MAX'),
+        )
+
+        # L1103: Shape B rstrip must not strip trailing letters like `X`.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice host2X'),
+        )
+
+        # L1106: Shape B port-anchored plain-word host must track repeats with implicit=False.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted> port 22; retry <redacted>',
+            get_path_free_text('Connection closed by user alice alpha port 22; retry alpha'),
+        )
+
+        # L1171: _is_count_slot keeps its keyword-only boolean/suffix parameters.
+        with self.assertRaises(TypeError):
+            review_startup._is_count_slot('Connecting to ', '2', True, False, '')
+
+        # L1178: non-count SSH prefix (`SSH to`) must not restore `2` or treat following IP as count-paren.
+        self.assertEqual(
+            'SSH to <redacted> workers (10.0.7.7)',
+            get_path_free_text('SSH to 2 workers (10.0.7.7)'),
+        )
+
+        # L1234 & L1235: count restoration requires had_colon=False and suffix=''.
+        self.assertEqual(
+            'Connecting to <redacted>: workers',
+            get_path_free_text('Connecting to 2: workers'),
+        )
+        self.assertEqual(
+            'Connecting to <redacted>. workers',
+            get_path_free_text('Connecting to 2. workers'),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

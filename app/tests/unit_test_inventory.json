@@ -11967,6 +11967,7 @@
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3266_overlapping_equal_length_hosts_do_not_leak_and_are_deterministic"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3276_thousands_of_repeated_iota_usernames_are_fast_and_exact"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_curly_close_end_glued_tails_and_clean_controls"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_hf_mutation_survivor_guards"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_mutant_guards_aho_corasick_count_paren_and_ssh_shapes"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_redact_known_tokens_custom_replacement_cascade"
   ]
