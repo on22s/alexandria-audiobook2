@@ -24,7 +24,6 @@ that does not mark dialogue".
 """
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
-from itertools import pairwise
 import logging
 import re
 import unicodedata
@@ -2077,36 +2076,197 @@ def _get_low_high_pairs(text, closes, inches):
 
 # The only attributions the #3092 release trusts (Rule 15: one table). Each
 # is a subject pronoun and a reporting verb that agree, written subject first
-# ("she said") or in the French verb-hyphen-pronoun form ("dit-il"). Names,
-# titles, inverted English, other languages and every other shape keep main.
+# Reply attribution shapes for mixed-mark reprise release (#3092, #3383, #3384).
 _REPLY_ENGLISH_VERBS = ("said", "asked", "answered", "replied", "called", "shouted",
-                        "whispered", "cried", "added")
+                        "whispered", "cried", "added", "murmured", "muttered")
+_REPLY_ENGLISH_VERB_SET = frozenset(_REPLY_ENGLISH_VERBS)
 _REPLY_FRENCH_VERBS = {
     # 3rd person singular takes il/elle; a vowel ending needs the -t- link.
     "singular": ("dit", "répondit", "reprit", "demanda-t", "cria-t", "ajouta-t",
                  "murmura-t", "répliqua-t"),
+    "singular_plain": ("dit", "répondit", "reprit", "demanda", "cria", "ajouta",
+                       "murmura", "répliqua"),
     "plural": ("dirent", "répondirent", "reprirent", "demandèrent", "crièrent",
                "ajoutèrent", "murmurèrent", "répliquèrent"),
 }
+_REPLY_OTHER_LANG_PAIRS = (
+    # Spanish (number-agreed, both orders)
+    [f"{p} {v}" for p in ("él", "ella")
+     for v in ("dijo", "preguntó", "respondió", "contestó", "susurró", "gritó", "añadió", "murmuró")]
+    + [f"{v} {p}" for p in ("él", "ella")
+       for v in ("dijo", "preguntó", "respondió", "contestó", "susurró", "gritó", "añadió", "murmuró")]
+    + [f"{p} {v}" for p in ("ellos", "ellas")
+       for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
+    + [f"{v} {p}" for p in ("ellos", "ellas")
+       for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
+    # German (number-agreed, both orders)
+    + [f"{p} {v}" for p in ("er", "sie")
+       for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
+    + [f"{v} {p}" for p in ("er", "sie")
+       for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
+    + [f"{p} {v}" for p in ("wir", "sie")
+       for v in ("sagten", "fragten", "antworteten", "riefen", "flüsterten", "erwiderten", "murmelten")]
+    + [f"{v} {p}" for p in ("wir", "sie")
+       for v in ("sagten", "fragten", "antworteten", "riefen", "flüsterten", "erwiderten", "murmelten")]
+    # Russian (gender/number-agreed, both orders)
+    + [f"он {v}" for v in ("сказал", "спросил", "ответил", "прошептал", "крикнул", "добавил", "пробормотал")]
+    + [f"{v} он" for v in ("сказал", "спросил", "ответил", "прошептал", "крикнул", "добавил", "пробормотал")]
+    + [f"она {v}" for v in ("сказала", "спросила", "ответила", "прошептала", "крикнула", "добавила", "пробормотала")]
+    + [f"{v} она" for v in ("сказала", "спросила", "ответила", "прошептала", "крикнула", "добавила", "пробормотала")]
+    + [f"они {v}" for v in ("сказали", "спросили", "ответили", "прошептали", "крикнули", "добавили", "пробормотали")]
+    + [f"{v} они" for v in ("сказали", "спросили", "ответили", "прошептали", "крикнули", "добавили", "пробормотали")]
+    # Italian (both orders)
+    + [f"{p} {v}" for p in ("lui", "lei", "ella")
+       for v in ("disse", "chiese", "rispose", "sussurrò", "mormorò", "gridò", "aggiunse")]
+    + [f"{v} {p}" for p in ("lui", "lei", "ella")
+       for v in ("disse", "chiese", "rispose", "sussurrò", "mormorò", "gridò", "aggiunse")]
+    # Portuguese (both orders)
+    + [f"{p} {v}" for p in ("ele", "ela")
+       for v in ("disse", "perguntou", "respondeu", "sussurrou", "murmurou", "gritou", "acrescentou")]
+    + [f"{v} {p}" for p in ("ele", "ela")
+       for v in ("disse", "perguntou", "respondeu", "sussurrou", "murmurou", "gritou", "acrescentou")]
+    # Dutch (both orders)
+    + [f"{p} {v}" for p in ("hij", "zij", "ze")
+       for v in ("zei", "vroeg", "antwoordde", "fluisterde", "riep", "mompelde")]
+    + [f"{v} {p}" for p in ("hij", "zij", "ze")
+       for v in ("zei", "vroeg", "antwoordde", "fluisterde", "riep", "mompelde")]
+    # Polish (gender-agreed, both orders)
+    + [f"on {v}" for v in ("powiedział", "zapytał", "odpowiedział", "szepnął", "krzyknął", "dodał")]
+    + [f"{v} on" for v in ("powiedział", "zapytał", "odpowiedział", "szepnął", "krzyknął", "dodał")]
+    + [f"ona {v}" for v in ("powiedziała", "zapytała", "odpowiedziała", "szepnęła", "krzyknęła", "dodała")]
+    + [f"{v} ona" for v in ("powiedziała", "zapytała", "odpowiedziała", "szepnęła", "krzyknęła", "dodała")]
+)
 _REPLY_ATTRIBUTIONS = frozenset(
-    [f"{pronoun} {verb}" for pronoun in ("he", "she", "they", "I", "we", "you")
+    [f"{pronoun} {verb}" for pronoun in ("he", "she", "they", "I", "we", "you",
+                                         "He", "She", "They", "We", "You")
      for verb in _REPLY_ENGLISH_VERBS]
+    + [f"{verb} {pronoun}" for pronoun in ("he", "she", "they", "I", "we", "you")
+       for verb in _REPLY_ENGLISH_VERBS]
     + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["singular"] for pronoun in ("il", "elle")]
-    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["plural"] for pronoun in ("ils", "elles")])
-_REPLY_ATTRIBUTION = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+[.!?]")
+    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["plural"] for pronoun in ("ils", "elles")]
+    + [f"{pronoun} {verb}" for pronoun in ("il", "elle") for verb in _REPLY_FRENCH_VERBS["singular_plain"]]
+    + [f"{pronoun} {verb}" for pronoun in ("ils", "elles") for verb in _REPLY_FRENCH_VERBS["plural"]]
+    + _REPLY_OTHER_LANG_PAIRS)
+_REPLY_MANNER_PREFIXES = (
+    "In a whisper, ", "In a low voice, ", "In a soft voice, ", "In a quiet voice, ",
+    "In a hushed voice, ", "In a calm voice, ", "In a flat voice, ",
+    "With a sigh, ", "With a nod, ", "With a smile, ", "With a laugh, ",
+    "With a shrug, ", "With a frown, ", "With a gasp, ",
+)
+_REPLY_MANNER_ADVERBS = frozenset(
+    "quietly softly gently calmly firmly flatly coldly dryly drily slowly quickly "
+    "sharply loudly hoarsely breathlessly faintly absently grimly warmly lightly "
+    "gravely tersely curtly briskly evenly wearily bitterly angrily sadly happily "
+    "eagerly hesitantly doubtfully thoughtfully solemnly urgently mildly simply "
+    "again politely stiffly weakly nervously cheerfully sternly briefly bluntly "
+    "hastily".split()
+)
+_REPLY_HONORIFICS = frozenset((
+    "Mr.", "Mrs.", "Ms.", "Miss", "Dr.", "Prof.", "Capt.", "Rev.",
+    "Lt.", "Col.", "Insp.", "Det.", "Sen.", "Sir", "Lady", "Lord",
+    "Msgr.", "Comdr.", "Fr.", "Mme.", "M.", "Sra.", "Sr.", "Hr.",
+))
+_REPLY_NON_NAME_WORDS = frozenset(
+    "the a an this that these those it one nothing something everything yes no "
+    "monday tuesday wednesday thursday friday saturday sunday inc co ltd "
+    "sign exit notice delay password dispatch last call west east north south".split()
+)
+_REPLY_ROLE_NOUNS = frozenset(
+    "deckhand foreman pilot captain sailor guard porter driver keeper watchman "
+    "steward clerk doctor nurse teacher officer soldier sergeant inspector detective "
+    "conductor waiter waitress cook baker butcher smith miller farmer shepherd "
+    "hunter fisherman merchant peddler stranger traveler traveller visitor guest "
+    "host hostess neighbor neighbour servant maid butler footman coachman groom "
+    "boy girl man woman child lad lass father mother brother sister son daughter "
+    "uncle aunt cousin husband wife king queen prince princess duke duchess lord "
+    "lady knight priest monk nun judge lawyer mayor minister chief leader guide "
+    "scout messenger runner sentry warden jailer prisoner thief bandit pirate "
+    "boss manager director professor student apprentice assistant mate boatswain "
+    "helmsman skipper crewman".split()
+)
+_REPLY_NON_PARTICIPLES = frozenset(
+    "thing bring king ring sing wing string spring sling sting swing wring cling "
+    "fling anything nothing something everything morning evening ceiling building "
+    "meaning feeling wedding pudding darling sterling".split()
+)
+_REPLY_PAIR_RE = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
+_REPLY_NAMED_SUBJECT_RE = re.compile(
+    r"(?:(?:[A-Z][a-z]{0,5}\.|Miss|Sir|Lady|Lord) ){0,2}"
+    r"([A-Z][^\W\d_]*[a-z][^\W\d_]*) ([^\W\d_]+)"
+)
+_REPLY_ROLE_SUBJECT_RE = re.compile(r"(the|a|an) ([^\W\d_]+) ([^\W\d_]+)")
+_REPLY_ROLE_INVERTED_RE = re.compile(r"([^\W\d_]+) (the|a|an) ([^\W\d_]+)")
+_REPLY_ADVERB_RE = re.compile(r" ([a-z]+)")
+_REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
+_REPLY_PARTICIPLE_TAIL_RE = re.compile(
+    r", ([a-z]{2,}ing)\b[^\"“”„「」『』«»\r\n.!?…]*?(?:[!?]+|\.(?!\.))"
+)
+
+
+def _match_reply_core(text, pos, limit):
+    """-> end offset of a closed-evidence attribution core at `pos`, or None."""
+    pair = _REPLY_PAIR_RE.match(text, pos, limit)
+    if pair is not None and pair.group() in _REPLY_ATTRIBUTIONS:
+        return pair.end()
+    role_inv = _REPLY_ROLE_INVERTED_RE.match(text, pos, limit)
+    if (role_inv is not None
+            and role_inv.group(1) in _REPLY_ENGLISH_VERB_SET
+            and role_inv.group(3) in _REPLY_ROLE_NOUNS):
+        return role_inv.end()
+    role_sub = _REPLY_ROLE_SUBJECT_RE.match(text, pos, limit)
+    if (role_sub is not None
+            and role_sub.group(2) in _REPLY_ROLE_NOUNS
+            and role_sub.group(3) in _REPLY_ENGLISH_VERB_SET):
+        return role_sub.end()
+    named = _REPLY_NAMED_SUBJECT_RE.match(text, pos, limit)
+    if named is not None:
+        prefix = text[pos:named.start(1)].strip()
+        titles = prefix.split() if prefix else []
+        name, verb = named.group(1), named.group(2)
+        if (all(title in _REPLY_HONORIFICS for title in titles)
+                and name.lower() not in _REPLY_NON_NAME_WORDS
+                and verb in _REPLY_ENGLISH_VERB_SET):
+            return named.end()
+    return None
 
 
 def _read_reply_attribution(text, start, limit):
-    """-> the end of a tabled attribution starting at `start`, or None.
+    """-> the end of an evidenced reporting attribution starting at `start`, or None.
 
-    The attribution is one entry of `_REPLY_ATTRIBUTIONS` with a single
-    final `.`, `!` or `?`, followed by whitespace or `limit`.
+    Accepts closed-table pronoun/verb pairs (in English, French, Spanish, German,
+    Russian, Italian, Portuguese, Dutch and Polish), English subject-first named
+    or titled speakers, and closed human role nouns, with an optional leading
+    manner phrase, optional trailing manner adverb, and either terminal
+    punctuation (`.` or stacked `!`/`?`) or a comma-introduced participial action.
     """
-    match = _REPLY_ATTRIBUTION.match(text, start, limit)
-    if (match is None or match.group()[:-1] not in _REPLY_ATTRIBUTIONS
-            or (match.end() < limit and not text[match.end()].isspace())):
+    pos = start
+    for prefix in _REPLY_MANNER_PREFIXES:
+        if text.startswith(prefix, pos, limit):
+            pos += len(prefix)
+            break
+    core_end = _match_reply_core(text, pos, limit)
+    if core_end is None:
         return None
-    return match.end()
+    end = core_end
+    adv = _REPLY_ADVERB_RE.match(text, end, limit)
+    if adv is not None and adv.group(1) in _REPLY_MANNER_ADVERBS:
+        end = adv.end()
+    term = _REPLY_TERMINAL_RE.match(text, end, limit)
+    if term is not None:
+        stop = term.end()
+    else:
+        participle = _REPLY_PARTICIPLE_TAIL_RE.match(text, end, limit)
+        if participle is None or participle.group(1) in _REPLY_NON_PARTICIPLES:
+            return None
+        stop = participle.end()
+    if stop < limit and not text[stop].isspace():
+        return None
+    return stop
+
+
+def _is_turn_opener_char(char):
+    """True when `char` can open an independent reply (uppercase or caseless letter)."""
+    return char.isupper() or unicodedata.category(char) == "Lo"
 
 
 def _is_independent_quote_turn(text, pairs, index):
@@ -2114,7 +2274,10 @@ def _is_independent_quote_turn(text, pairs, index):
     limit = _paragraph_end(text, pairs[index][1])
     while True:
         start, end = pairs[index]
-        if not (is_speech_opener_shaped(text, start - 1) and text[start].isupper()
+        body = text[start:end].strip()
+        is_lone_ellipsis = body in ("…", "...")
+        if not (is_speech_opener_shaped(text, start - 1)
+                and (_is_turn_opener_char(text[start]) or is_lone_ellipsis)
                 and _is_closer_shaped(text, end) and end < limit):
             return False
         punctuation = text[end - 1]
@@ -2132,13 +2295,13 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
-        # Release only an attribution the table accounts for in full.
+        # Release only an attribution the closed rules account for in full.
         stop = _read_reply_attribution(text, after, limit)
         if stop is None:
             return False
         while stop < limit and text[stop].isspace():
             stop += 1
-        if stop == limit or text[stop].isupper():
+        if stop == limit or _is_turn_opener_char(text[stop]):
             # A verb cannot be an abbreviation, so its mark ends the sentence.
             return True
         if index + 1 == len(pairs) or stop != pairs[index + 1][0] - 1:
@@ -2147,30 +2310,27 @@ def _is_independent_quote_turn(text, pairs, index):
 
 
 def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
-    """Can the straight close stand despite the stray curly opener (#3092)?
+    """Can the straight close stand despite the stray curly opener (#3092, #3384)?
 
-    The first pair ends at a line start. Two more pairs follow on that
-    line. The last reopens at a paragraph break, has a curly mark inside,
-    then closes before a reporting tag and a separate turn.
+    The pair reopens at a paragraph break, has a stray mid-paragraph curly
+    opener inside, then closes before a reporting tag and a separate turn.
     """
-    if index < 2 or index + 1 == len(pairs):
+    if index + 1 == len(pairs):
         return False
-    first_end = pairs[index - 2][1]
     start, end = pairs[index]
     following, last = pairs[index + 1]
-    if not line_starts[first_end] or following - 1 not in paragraph_starts:
+    if following - 1 not in paragraph_starts:
         return False
     at = bisect_left(marks, end)
-    middle, middle_end = pairs[index - 1]
-    if (at < 6 or marks[at - 6:at - 2] != [first_end, middle - 1, middle_end, start - 1]
-            or marks[at + 1:at + 3] != [following - 1, last]):
+    if at < 2 or marks[at + 1:at + 3] != [following - 1, last]:
         return False
     reopen, curly = marks[at - 2:at]
-    # The report is one tabled attribution after a single space (#3092).
+    if not (start - 1 < reopen < curly < end):
+        return False
+    # The report is one evidenced attribution after a single space (#3092, #3383).
     report = _read_reply_attribution(text, end + 2, following - 1)
     return (text[reopen] == text[end] and reopen in paragraph_starts
             and text[curly] == "“" and curly not in paragraph_starts
-            and not _LINE_BREAK_RE.search(text, first_end + 1, start)
             and _is_closer_shaped(text, end) and text[end + 1] == " "
             and report is not None and not text[report:following - 1].strip()
             and _is_independent_quote_turn(text, pairs, index + 1))
@@ -3305,87 +3465,127 @@ def _is_note_fragment(content):
                for word in words)
 
 
-# Adjacent primary marks rule out inner primary quotes. Secondary marks,
-# vertical brackets, ornamental quotes, measurements and markup also veto.
+# Secondary quote marks, vertical brackets, ornamental quotes, foot/inch marks
+# and markup veto unreopened continuation spans. Ordinary apostrophes inside
+# words, parentheses, colons, straight single-quoted verse and different-style
+# inner primary titles (e.g. 『Exit』 inside 「...」) are allowed (#3048, #3384).
 _SECONDARY_MARKS = "".join(op + cl for _, op, cl, _ in _OTHER_PAIRED_SPECS)
+_CONTINUATION_SECONDARY_MARKS = _SECONDARY_MARKS.replace("’", "")
 _CONTINUATION_BREAK = re.compile(
-    rf"['{re.escape(_SECONDARY_MARKS)}＇`′″‵‶<>:：]|&(?:lt|gt|quot);")
+    rf"[{re.escape(_CONTINUATION_SECONDARY_MARKS)}＇`′″‵‶<>]|&(?:lt|gt|quot);|\[[^\]\r\n]+\]|(?:\d'|(?<!\w)’|’(?!\w))")
+_CJK_ORNAMENTAL_QUOTES = frozenset("﹁﹂﹃﹄〈〉❝❞")
 
 
 def _has_quote_punctuation(text):
-    return any(unicodedata.category(char) in {"Pi", "Pf", "Ps", "Pe"}
-               or "QUOTATION MARK" in unicodedata.name(char, "") for char in text)
+    return any(char in _CJK_ORNAMENTAL_QUOTES
+               or (unicodedata.category(char) in {"Pi", "Pf"} and char != "’")
+               or ("QUOTATION MARK" in unicodedata.name(char, "") and char not in "'’")
+               for char in text)
 
 
 def _get_unreopened_spans(text, primary_delimiters, inside_primary):
-    """Find plain paragraph-bound pairs for the row check in mark_entries (#3048)."""
+    """Find plain unreopened multi-paragraph pairs for mark_entries (#3048, #3384)."""
     guillemet_opener = get_guillemet_direction(text)[0]
-    marks = (match.start() for match in _PAIRED_MARK_RE.finditer(text))
-    previous = None
-    for start, end in pairwise(marks):
-        prior, previous = previous, start
+    marks = [match.start() for match in _PAIRED_MARK_RE.finditer(text)]
+    for idx, start in enumerate(marks):
+        if start in primary_delimiters or inside_primary(start, start):
+            continue
+        opener = text[start]
+        if opener in ("«", "»") and opener != guillemet_opener:
+            continue
+        closers = _closer_marks(opener)
         # A repeat opener belongs to the preceding damaged speech. Do not
-        # take its last two paragraphs as a new, clean pair.
-        if (prior is not None and prior not in primary_delimiters and text[prior] == text[start]
-                and is_speech_opener_shaped(text, prior)
-                and not is_inch_mark(text, prior, text[prior])):
+        # take its last paragraphs as a new, clean pair.
+        if idx > 0:
+            prior = marks[idx - 1]
+            if (prior not in primary_delimiters and text[prior] == opener
+                    and is_speech_opener_shaped(text, prior)
+                    and not is_inch_mark(text, prior, opener)):
+                continue
+        if not is_speech_opener_shaped(text, start) or is_inch_mark(text, start, opener):
             continue
-        if text[start] in ("«", "»") and text[start] != guillemet_opener:
-            continue
-        if text[end] not in _closer_marks(text[start]):
-            continue
-        if start in primary_delimiters or end in primary_delimiters or inside_primary(start, start):
+        # Advance past inner primary pairs of a different quote style (e.g.
+        # 『Exit』 inside 「...」), but stop at any unpaired mark or same-style
+        # delimiter so narration between closed quotes is never bridged.
+        same_marks = frozenset((opener,)) | frozenset(closers)
+        end = None
+        for probe in marks[idx + 1:]:
+            if probe in primary_delimiters and text[probe] not in same_marks:
+                continue
+            end = probe
+            break
+        if end is None or end in primary_delimiters or text[end] not in closers:
             continue
         gap = BLANK_LINE.search(text, start + 1, end)
         if not gap or not _has_word_character(text, start + 1, gap.start()):
             continue
         if not _has_word_character(text, _paragraph_start(text, end), end):
             continue
-        if (text[_paragraph_start(text, start):start].strip()
-                or text[end + 1:_paragraph_end(text, end)].strip()):
+        if _has_word_character(text, end + 1, _paragraph_end(text, end)):
             continue
         body = text[start + 1:end]
         if text[end] in '"＂“”' and is_number_char(body.rstrip()[-1]):
             continue
         if not (_CONTINUATION_BREAK.search(body) or DASH_LINE.search(body)
-                or _has_quote_punctuation(body)):
+                or LABEL_LINE.search(body) or _has_quote_punctuation(body)):
             yield start + 1, end
+
+
+_CJK_REPORTING_RE = re.compile(
+    r"(?:^|[\s。！？])と[^\s。！？「」]{1,12}[はがも]"
+    r"(?:言っ|答え|尋ね|聞い|叫ん|囁い|ささやい|つぶやい|呟い|応じ|返し|続け|付け加え)"
+    r"|"
+    r"(?:低声|轻声|小声)?(?:回答道|说道|问道|答道|喊道|叫道|轻声说|小声说|低声说)[。！？]?$"
+    r"|"
+    r"(?:답했다|말했다|물었다|외쳤다|속삭였다|대답했다|중얼거렸다)[.!?]?$"
+)
+_EXTRA_REPORTING_RE = re.compile(
+    r"^(?:"
+    r"(?:erwiderte|antwortete|sagte|fragte|flüsterte)\s+(?:der|die|das)\s+[A-ZÄÖÜ][^\W\d_]+"
+    r"|(?:perguntou|respondeu|disse|murmurou|sussurrou)\s+(?:o|a)\s+[^\W\d_]+"
+    r"|(?:rispose|chiese|disse|sussurrò|mormorò)\s+(?:la|il|lo)\s+[^\W\d_]+"
+    r"|(?:I|Gli|Le)\s+[^\W\d_]+\s+(?:esclamarono|risposero|dissero|chiesero)"
+    r"|[A-Z][^\W\d_]+\s+(?:borbottò|rispose|sussurrò)\s+a\s+[A-Z][^\W\d_]+"
+    r"|(?:[A-Z]\.\s+)?[A-Z][^\W\d_]+\s+(?:said|asked|answered|replied|added|murmured|muttered|whispered|cried|shouted)(?:\s+[a-z]+)?"
+    r"|The\s+[a-z]+\s+(?:said\s+a\s+word|bawled\s+(?:his|her|their)\s+reply)"
+    r")[.!?]?$"
+)
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
+    if _CJK_REPORTING_RE.search(text.strip()):
+        return True
     start = 0
     while start < len(text):
         end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
+        if not clause:
+            start = end
+            continue
+        if _CJK_REPORTING_RE.search(clause) or _EXTRA_REPORTING_RE.match(clause):
+            return True
+        if _read_reply_attribution(clause, 0, len(clause)) == len(clause):
+            return True
         if is_quote_reporting_tag(clause):
             return True
         # For a prepositional complement, check the predicate on its own
         # too. The shared reader distinguishes "ha dicho con firmeza"
-        # from "ha dicho la verdad" when the verb leads the clause.
+        # from "ha dicho la verdad" when the verb leads the clause, and
+        # rejects a manner phrase hiding a direct object (#3384 item 1).
         words = _dash_tag_tokens(clause, 0, len(clause))
         verb = _dash_tag_verb(words)
         if (verb and verb[0] and verb[1] < len(words)
                 and words[verb[1]].group().lower() in _DASH_IMPERATIVE_OBJECT_PREPOSITIONS
                 and _dash_preverb_is_subject([word.group() for word in words[:verb[0]]])
+                and not any(word.group().lower() in _DASH_TAG_OBJECTS
+                            or word.group().lower() in _DASH_TAG_COMPLEMENTIZERS
+                            for word in words[verb[1] + 1:])
                 and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
                 and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
         start = end
     return False
-
-
-def _is_plain_speech_row(text):
-    """Require a single clause with evidence beyond a missing reporting tag."""
-    from pass_quality import _SUBJECT_MODAL_RE
-
-    end, _ = _dash_tag_clause_end(text, 0, len(text), quote=True)
-    tokens = _dash_tag_tokens(text, 0, end)
-    if end != len(text) or len(tokens) < 3 or _dash_tag_verb(tokens):
-        return False
-    # A pronoun alone can also be an article in another language.
-    return (tokens[0].group().lower() in _DASH_OTHER_PERSON
-            and bool(_SUBJECT_MODAL_RE.match(text[tokens[1].start():])))
 
 
 def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
@@ -3405,6 +3605,23 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
             if normalized_source[cursor] == needle[0]:
                 break
             cursor += 1
+        if not normalized_source.startswith(needle, cursor):
+            # A printed speaker label (`IVO: "A pebble."`) is stripped from
+            # the lexical region text; advance past that label prefix only (#3384).
+            if cursor < len(raw_offsets):
+                raw_pos = raw_offsets[cursor]
+                line_start = text.rfind("\n", 0, raw_pos) + 1
+                label_match = LABEL_LINE.match(text, line_start)
+                if label_match and label_match.start() <= raw_pos < label_match.start(2):
+                    label_norm = _normalize(label_match.group(1) + ":")
+                    if normalized_source.startswith(label_norm, cursor):
+                        after_label = cursor + len(label_norm)
+                        while after_label < len(normalized_source) and normalized_source[after_label] in " «»":
+                            if normalized_source[after_label] == needle[0]:
+                                break
+                            after_label += 1
+                        if normalized_source.startswith(needle, after_label):
+                            cursor = after_label
         if not normalized_source.startswith(needle, cursor):
             break
         if region["type"] == "SPOKEN":
@@ -3430,11 +3647,11 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
     for start, end in candidates:
         first = bisect_left(located, (start,))
         stop = bisect_left(located, (end,))
-        if stop - first < 3 or (first and located[first - 1][1] > start):
+        if stop - first < 2 or (first and located[first - 1][1] > start):
             continue
         # A sentence split can add a row without adding a paragraph.
         body = text[start:end]
-        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 3:
+        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 2:
             continue
         while spoken_end <= start:
             span = next(speech, None)
@@ -3444,24 +3661,37 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
         if spoken_start > located[first][0] or spoken_end < located[stop - 1][1]:
             continue
         cursor = start
-        speaker = marked[located[first][2]].get("speaker")
-        # All rows must match this exact label. A reserved label cannot
-        # identify a character even when every row has the same spelling.
+        first_row = marked[located[first][2]]
+        last_row = marked[located[stop - 1][2]]
+        speaker = first_row.get("speaker")
+        # First and last rows must carry the same non-reserved character voice.
         if (not isinstance(speaker, str) or not get_speaker_identity_key(speaker)
-                or not is_speaker_merge_allowed(speaker, speaker)):
+                or not is_speaker_merge_allowed(speaker, speaker)
+                or first_row.get("type") == "NARRATOR"
+                or last_row.get("speaker") != speaker
+                or last_row.get("type") == "NARRATOR"):
             continue
+        to_mark = []
         for expected, (left, right, index) in enumerate(located[first:stop], located[first][2]):
             row = marked[index]
             if (index != expected or left < cursor or right > end or _normalize(text[cursor:left])
-                    or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
                     or BLANK_LINE.search(text, left, right)
-                    or _has_reporting_clause(text[left:right])
-                    or not _is_plain_speech_row(text[left:right])):
+                    or _has_reporting_clause(text[left:right])):
+                break
+            row_speaker = row.get("speaker")
+            if row_speaker == speaker and row.get("type") != "NARRATOR":
+                to_mark.append(index)
+            elif row_speaker == "NARRATOR" and row.get("type") == "NARRATOR":
+                # Interior NARRATOR rows (e.g. unquoted recited verse inside a
+                # multi-paragraph speech in PDNC Emma) stay NARRATOR without
+                # vetoing the surrounding character rows (#3048).
+                pass
+            else:
                 break
             cursor = right
         else:
             if not _normalize(text[cursor:end]):
-                yield from range(located[first][2], located[stop - 1][2] + 1)
+                yield from to_mark
 
 
 def _other_speech_spans(text, convention, weak_dash=None):
@@ -3898,14 +4128,14 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
     # Repetition establishes formatting, not identity: sentence adverbs can
     # recur before quotes too. Require a corroborated cast name rather than
     # trying to enumerate every word that could be narration.
-    from speaker_identity import get_normalized_speaker_label
-    known = {remove_silent_word_characters(' '.join(name.split())).casefold()
+    from speaker_identity import get_case_folded, get_normalized_speaker_label
+    known = {get_case_folded(remove_silent_word_characters(' '.join(name.split())))
              for name in speaker_names
              if isinstance(name, str) and get_normalized_speaker_label(name)}
     hits = [(m.end(), remove_silent_word_characters(" ".join(m.group(1).split())))
             for m in LABEL_BEFORE_QUOTE.finditer(text)]
     hits = [(pos, name) for pos, name in hits
-            if name.casefold() in known]
+            if get_case_folded(name) in known]
     counts = {}
     for _, name in hits:
         counts[name] = counts.get(name, 0) + 1

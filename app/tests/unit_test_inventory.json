@@ -6013,6 +6013,7 @@
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_follows_each_punctuated_reply_to_its_end"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_mixed_close_requires_a_report_and_an_independent_turn"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_one_table_holds_the_reply_attributions"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_owner_rules_and_issue_2705_item_9_turkish_speaker_label"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_pass_quality_reads_line_breaks_through_the_shared_pattern"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_region_repairs_stay_linear"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_repeated_curly_reopenings_need_no_second_walk"
