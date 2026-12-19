@@ -1110,6 +1110,19 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         z60 = tp.get_segment_chunk_records(zh_plain, 60000, p_llm, relocate_source_cuts=True)
         self.assertLessEqual(len(z60), len(z50))
 
+        p_8k = LLMGenParams(
+            max_tokens=4096,
+            hard_max_tokens=tp.resolve_hard_max_tokens(4096),
+            context_length=8192,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        z8_35 = tp.get_segment_chunk_records(zh_plain, 35000, p_8k, relocate_source_cuts=True)
+        z8_40 = tp.get_segment_chunk_records(zh_plain, 40000, p_8k, relocate_source_cuts=True)
+        self.assertLessEqual(len(z8_40), len(z8_35))
+
     def test_main_emulation_stops_at_first_pass1_fitting_halving(self):
         # N-d (kills S3): main emulation must stop at the first halving size that fits
         # Pass 1 (matching main's actual layout), not keep halving for Pass 2. If main's

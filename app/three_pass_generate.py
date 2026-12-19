@@ -3294,7 +3294,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 high = candidate_size
 
             if low is not None:
-                step = max(32, low // 16) if low < 4000 else max(512, low // 8)
+                step = max(32, low // 32) if low <= 4000 else max(512, low // 8)
                 source_len = len(source_text)
                 while high - low > step:
                     if math.ceil(source_len / high) >= len(best_metrics['records']):
