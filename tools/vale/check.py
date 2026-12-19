@@ -329,25 +329,31 @@ def get_markdown_parser():
     """Return the pinned markdown-it-py CommonMark+table parser after checking wheel hashes."""
     global _MARKDOWN_PARSER
     wheels = get_markdown_wheels()
-    for wheel in reversed(wheels):
-        if wheel not in sys.path:
-            sys.path.insert(0, wheel)
-    import markdown_it
-    import mdurl
-    version = getattr(markdown_it, "__version__", None)
-    if version != MARKDOWN_IT_VERSION or not _is_module_in_wheel(markdown_it, wheels[0]):
-        raise CheckError(
-            f"loaded markdown_it {version!r} from {getattr(markdown_it, '__file__', None)!r}, "
-            f"not the pinned {MARKDOWN_IT_VERSION} wheel {wheels[0]}"
-        )
-    if not _is_module_in_wheel(mdurl, wheels[1]):
-        raise CheckError(
-            f"loaded mdurl from {getattr(mdurl, '__file__', None)!r}, "
-            f"not the pinned wheel {wheels[1]}"
-        )
-    if _MARKDOWN_PARSER is None:
-        _MARKDOWN_PARSER = markdown_it.MarkdownIt("commonmark").enable("table")
-    return _MARKDOWN_PARSER
+    added = []
+    try:
+        for wheel in reversed(wheels):
+            if wheel not in sys.path:
+                sys.path.insert(0, wheel)
+                added.append(wheel)
+        import markdown_it
+        import mdurl
+        version = getattr(markdown_it, "__version__", None)
+        if version != MARKDOWN_IT_VERSION or not _is_module_in_wheel(markdown_it, wheels[0]):
+            raise CheckError(
+                f"loaded markdown_it {version!r} from {getattr(markdown_it, '__file__', None)!r}, "
+                f"not the pinned {MARKDOWN_IT_VERSION} wheel {wheels[0]}"
+            )
+        if not _is_module_in_wheel(mdurl, wheels[1]):
+            raise CheckError(
+                f"loaded mdurl from {getattr(mdurl, '__file__', None)!r}, "
+                f"not the pinned wheel {wheels[1]}"
+            )
+        if _MARKDOWN_PARSER is None:
+            _MARKDOWN_PARSER = markdown_it.MarkdownIt("commonmark").enable("table")
+        return _MARKDOWN_PARSER
+    finally:
+        for wheel in added:
+            sys.path.remove(wheel)
 
 
 def split_blocks(lines):
@@ -730,12 +736,19 @@ def _split_title_lines(source, title_start, title, line_col):
     pos = title_start
     for idx, raw_part in enumerate(parts):
         part = raw_part.lstrip(" \t") if idx > 0 else raw_part
-        if part and pos < len(line_col):
+        if part:
+            if pos >= len(line_col):
+                raise CheckError(
+                    f"could not map link title line {part!r}: source position {pos} past end of {len(line_col)}"
+                )
             mapped, pos = _map_decoded_chars(part, source, pos, line_col)
             cols = tuple(place[1] for _, place in mapped if place is not None)
-            if len(cols) == len(part):
-                line_idx = mapped[0][1][0]
-                result.append((line_idx + 1, cols[0], part, cols))
+            if len(cols) != len(part):
+                raise CheckError(
+                    f"could not map link title line {part!r}: mapped {len(cols)} of {len(part)} character(s)"
+                )
+            line_idx = mapped[0][1][0]
+            result.append((line_idx + 1, cols[0], part, cols))
         if idx + 1 < len(parts):
             nl = source.find("\n", pos)
             if nl < 0:
@@ -1212,12 +1225,22 @@ def scan_lines(lines, wanted):
     return sorted(alerts)
 
 
-def merge_alerts(vale_alerts, scanned_alerts):
+def _is_entity_at(line_text, col):
+    """Return True when a decoded HTML entity starts at 1-based col in line_text."""
+    if not line_text or col < 1 or col > len(line_text):
+        return False
+    match = HTML_ENTITY.match(line_text, col - 1)
+    return match is not None and html.unescape(match.group(0)) != match.group(0)
+
+
+def merge_alerts(vale_alerts, scanned_alerts, lines=None, shifts=None):
     """Union Vale's and the scanner's alerts, one document at a time.
 
     Both are (line, column, check, message). For the scanned checks, a line
     where the two disagree keeps every alert, and the ones only one side
-    found are marked. Vale's other checks pass through unchanged.
+    found are marked. When Vale falls back to column 1 (plus any footnote
+    shift) because a match was written as an HTML entity, the scanner's
+    column is used instead. Vale's other checks pass through unchanged.
     """
     keys = {(line, check) for line, _, check, _ in vale_alerts if check in SCANNED_CHECKS}
     keys |= {(line, check) for line, _, check, _ in scanned_alerts}
@@ -1227,11 +1250,26 @@ def merge_alerts(vale_alerts, scanned_alerts):
         from_scan = [alert for alert in scanned_alerts if alert[0] == line and alert[2] == check]
         vale_columns = {alert[1] for alert in from_vale}
         scan_columns = {alert[1] for alert in from_scan}
+        line_text = lines[line - 1] if lines is not None and 1 <= line <= len(lines) else ""
+        shift = shifts[line - 1] if shifts is not None and 1 <= line <= len(shifts) else 0
+        unmatched_entities = [
+            alert for alert in sorted(from_scan)
+            if alert[1] not in vale_columns and _is_entity_at(line_text, alert[1])
+        ]
+        entity_idx = 0
+        consumed_scan = set()
         for alert in from_vale:
-            if len(from_vale) > len(from_scan) and alert[1] not in scan_columns:
+            if (alert[1] == 1 + shift and alert[1] not in scan_columns
+                    and entity_idx < len(unmatched_entities)):
+                target_col = unmatched_entities[entity_idx][1]
+                entity_idx += 1
+                consumed_scan.add(target_col)
+                alert = (alert[0], target_col, alert[2], alert[3])
+            elif len(from_vale) > len(from_scan) and alert[1] not in scan_columns:
                 alert = alert[:3] + (alert[3] + " [Vale only]",)
             merged.append(alert)
-        extra = [alert for alert in from_scan if alert[1] not in vale_columns]
+        extra = [alert for alert in from_scan
+                 if alert[1] not in vale_columns and alert[1] not in consumed_scan]
         for alert in extra[:max(0, len(from_scan) - len(from_vale))]:
             merged.append(alert[:3] + (alert[3] + " [scanner only]",))
     return sorted(merged)
@@ -1324,8 +1362,8 @@ def lint_documents(binary, documents, scan=True):
             by_label[label].append((actual_line, actual_col, check, message))
     kept = []
     for label, vale_alerts in by_label.items():
-        lines, wanted, _ = wanted_by_label[label]
-        merged = merge_alerts(vale_alerts, scan_lines(lines, wanted)) if scan else vale_alerts
+        lines, wanted, shifts = wanted_by_label[label]
+        merged = merge_alerts(vale_alerts, scan_lines(lines, wanted), lines, shifts) if scan else vale_alerts
         kept.extend((label,) + alert for alert in merged)
     return sorted(kept)
 
