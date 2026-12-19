@@ -31,6 +31,32 @@ Alexandria runs on Linux, Windows, and macOS. Avoid platform-specific APIs witho
 - Don't remove existing tests — update them if behavior changes
 - Don't remove existing imports unless you've verified no code path uses them
 
+## Labels
+
+Open issues and pull requests use required label groups checked by [triage_label_audit.py](../tools/triage_label_audit.py):
+
+- Issues need at least one `area: *` label and one `priority: *` label.
+- Pull requests need at least one `area: *` label and one kind label (`bug`, `documentation`, or `enhancement`).
+- Test-only or CI-only pull requests can use `area: tests` in place of a kind label.
+- Pull requests do not require a `priority: *` label.
+
+Each prefix label needs non-empty text after the prefix (for example, `area: ui`, not `area: `).
+
+### Asking a maintainer to add labels
+
+Contributors without write or triage permission cannot apply labels directly on GitHub, including on pull requests opened from forks. List the labels you think fit in the issue or pull request description, or leave a comment asking a maintainer to apply them.
+
+### Advisory label audit
+
+The `label audit` workflow (`.github/workflows/label-audit.yml`) is advisory and is not a required status check:
+
+- Per-item checks run when an issue or pull request is opened, reopened, labeled, or unlabeled. They emit warning annotations, write the missing-label table to the GitHub Actions job summary, and exit `0`.
+- Full sweeps run daily at `06:17 UTC` and on demand from the Actions tab (`Run workflow`). A sweep checks every open issue and pull request, writes the missing-label table to the job summary, and exits `1` when any item is missing a required label.
+
+To see missing labels, open the `label audit` workflow run in the Actions tab (or follow its check link on the pull request) and read the **Summary** page. GitHub caps how many annotations it displays per step and job, so a large sweep can hide some warnings, while the job summary table lists every finding without truncation.
+
+To run the audit locally, execute `python tools/triage_label_audit.py --repo owner/name` with `GITHUB_TOKEN`, `GH_TOKEN`, or a signed-in `gh` CLI. When neither `GITHUB_STEP_SUMMARY` nor `GITHUB_ACTIONS` is set, the findings table prints to stdout. When either variable is set, raw titles stay out of stdout, which prints only the escaped warning annotations and the summary count line.
+
 ## Project Structure
 
 Keep app code in `app/`. New modules should go there, not at the repo root.

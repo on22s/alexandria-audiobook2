@@ -375,10 +375,85 @@ class PreviewAdmissionTests(unittest.TestCase):
     def test_a_row_without_language_lets_the_engine_choose_and_records_it(self):
         with design_book(rows=[{k: v for k, v in designed_row().items() if k != "language"}]) as book:
             book.engine._language = "Chinese"
-            preview = book.preview_file()
+            response = book.preview()
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual("Chinese", response.json()["language"])
+            preview = response.json()["preview_file"]
             self.assertIsNone(book.engine.calls[0]["language"])
             self.assertEqual(200, book.freeze(preview).status_code)
             self.assertEqual("Chinese", book.rows()[0]["delivery_clips"]["whisper"]["language"])
+
+    def test_preview_response_reports_dispatched_language_instead_of_neutral_voice_language(self):
+        cases = (
+            ("neutral-english-dispatched-spanish", "English", "Spanish"),
+            ("neutral-none-dispatched-auto", None, "Auto"),
+            ("neutral-english-dispatched-none", "English", None),
+        )
+        for label, neutral_language, dispatched_language in cases:
+            row = designed_row() if neutral_language is not None else {k: v for k, v in designed_row().items() if k != "language"}
+            if neutral_language is not None:
+                row["language"] = neutral_language
+            with self.subTest(case=label), design_book(rows=[row]) as book:
+                def fake_external(engine, *, description, sample_text, language, language_hint, seed, previews_dir,
+                                  _dispatched=dispatched_language, _previews=book.designed / "previews"):
+                    output = _previews / f"preview_{uuid.uuid4().hex[:8]}.wav"
+                    write_tone(output, description, seed)
+                    return str(output), _dispatched
+
+                with patch("external_tts_design.is_external_design_engine", return_value=True), \
+                        patch("external_tts_design.generate_external_design", side_effect=fake_external):
+                    response = book.preview()
+                self.assertEqual(200, response.status_code, response.text)
+                body = response.json()
+                self.assertEqual(dispatched_language, body["language"])
+                receipt = voice_design._load_preview_receipt(body["preview_file"])
+                self.assertEqual(dispatched_language, receipt["language"])
+
+    def test_external_preview_local_os_errors_return_local_500_without_leaking_paths(self):
+        from tests.test_external_design_preview import FakeClient, FakeExternalEngine, make_report
+        with design_book() as book:
+            audio_src = book.root / "src.wav"
+            write_tone(audio_src, "Synthetic tone", 7)
+            secret_path = str(book.root / "private-delivery.wav")
+            real_makedirs = os.makedirs
+            previews_dir = os.path.normpath(str(book.designed / "previews"))
+
+            def fail_previews_makedirs(error):
+                def _makedirs(path, *args, **kwargs):
+                    if os.path.normpath(os.fspath(path)) == previews_dir:
+                        raise error
+                    return real_makedirs(path, *args, **kwargs)
+                return _makedirs
+
+            for label, target in (
+                ("makedirs", "external_tts_design.os.makedirs"),
+                ("sf-write", "soundfile.write"),
+                ("os-replace", "external_tts_design.os.replace"),
+            ):
+                eacces = PermissionError(errno.EACCES, "denied", secret_path)
+                enospc = OSError(errno.ENOSPC, "fixture disk full")
+                if label == "makedirs":
+                    eacces = fail_previews_makedirs(eacces)
+                    enospc = fail_previews_makedirs(enospc)
+                with self.subTest(case=label):
+                    engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
+                    with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
+                            patch(target, side_effect=eacces):
+                        response = book.preview()
+                    self.assertEqual(500, response.status_code, response.text)
+                    body = response.json()
+                    self.assertNotEqual("error.voice.design.external_failed", body.get("message_key"))
+                    self.assertNotIn("External", body["detail"])
+                    self.assertNotIn("TTS server", body["detail"])
+                    self.assertNotIn("private-delivery.wav", response.text)
+                    self.assertNotIn(str(book.root), response.text)
+                with self.subTest(case=label + "-enospc"):
+                    engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
+                    with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
+                            patch(target, side_effect=enospc):
+                        response = book.preview()
+                    self.assertEqual(507, response.status_code, response.text)
+                    self.assertEqual("error.voice.disk_full", response.json()["message_key"])
 
 
 class VoiceStorageTests(unittest.TestCase):

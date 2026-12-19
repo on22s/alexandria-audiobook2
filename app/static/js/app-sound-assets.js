@@ -11,7 +11,7 @@ const SoundAssets = (() => {
         return node;
     };
     function validate(data) {
-        if (!data || !Array.isArray(data.assets) || data.assets.length > 256) throw new Error(t('sound.assets.invalid-response', 'Invalid asset library response.'));
+        if (!data || !Array.isArray(data.assets) || data.assets.length > 256) { throw new Error(t('sound.assets.invalid-response', 'Invalid asset library response.')); }
         const identities = new Set();
         for (const row of data.assets) {
             if (!row || typeof row.asset_id !== 'string' || !/^[0-9a-f]{32}$/.test(row.asset_id)
@@ -25,7 +25,7 @@ const SoundAssets = (() => {
                 || !Number.isSafeInteger(audio.frames) || audio.frames < 1
                 || !Number.isInteger(audio.frame_rate) || audio.frame_rate < 1 || audio.frame_rate > 192000
                 || audio.frames > audio.frame_rate * 86400
-                || ![1, 2].includes(audio.channels) || audio.sample_width !== 4)) throw new Error(t('sound.assets.invalid-audio', 'Invalid audio details.'));
+                || ![1, 2].includes(audio.channels) || audio.sample_width !== 4)) { throw new Error(t('sound.assets.invalid-audio', 'Invalid audio details.')); }
         }
         return data.assets;
     }
@@ -33,7 +33,7 @@ const SoundAssets = (() => {
         const list = element('sound-assets-list');
         list.querySelectorAll('audio').forEach(audio => { audio.pause(); audio.removeAttribute('src'); audio.load(); });
         list.replaceChildren();
-        if (!rows.length) list.append(make('p', t('sound.assets.empty', 'No sound assets yet.'), 'small'));
+        if (!rows.length) { list.append(make('p', t('sound.assets.empty', 'No sound assets yet.'), 'small')); }
         for (const row of rows) {
             const card = make('div', '', 'border rounded p-2 my-2');
             const name = row.display_name || t('sound.assets.unnamed', 'Sound asset');
@@ -43,7 +43,7 @@ const SoundAssets = (() => {
                 const cleanup = make('button', t('sound.assets.cleanup', 'Clean up incomplete import'), 'btn btn-sm btn-outline-danger');
                 cleanup.type = 'button'; cleanup.dataset.helpKey = 'soundAssetsCleanup';
                 cleanup.onclick = async () => {
-                    if (!window.confirm(formatUiSafetyText('safety.sound.assets.remove-incomplete', 'Remove the incomplete import “{name}”?', {name}))) return;
+                    if (!window.confirm(formatUiSafetyText('safety.sound.assets.remove-incomplete', 'Remove the incomplete import “{name}”?', {name}))) { return; }
                     cleanup.disabled = true;
                     try {
                         const response = await fetch(`/api/sound_design/assets/${row.asset_id}/purge_incomplete`, {method: 'POST'});
@@ -80,10 +80,10 @@ const SoundAssets = (() => {
                     audio.src = `/api/sound_design/assets/${row.asset_id}/audition?sha256=${facts.sha256}&start_frame=${frame}`;
                     audio.hidden = false;
                     const expected = sequence;
-                    audio.play().catch(() => { if (expected === sequence) status(t('sound.assets.play-failed', 'Could not play the audition. Refresh the library and try again.')); });
+                    audio.play().catch(() => { if (expected === sequence) { status(t('sound.assets.play-failed', 'Could not play the audition. Refresh the library and try again.')); } });
                 };
                 const rendered = sequence;
-                audio.onerror = () => { if (rendered === sequence) status(t('sound.assets.verify-failed', 'Audition could not be verified or played. Refresh the library.')); };
+                audio.onerror = () => { if (rendered === sequence) { status(t('sound.assets.verify-failed', 'Audition could not be verified or played. Refresh the library.')); } };
                 card.append(label, play, audio);
             }
             list.append(card);
@@ -95,13 +95,13 @@ const SoundAssets = (() => {
             const response = await fetch('/api/sound_design/assets');
             await API._handleError(response);
             const rows = validate(await response.json());
-            if (expected !== sequence) return;
+            if (expected !== sequence) { return; }
             render(rows);
-            if (announce) status(t('sound.assets.refreshed', 'Asset library refreshed.'));
-        } catch (error) { if (expected === sequence) status(error.message); }
+            if (announce) { status(t('sound.assets.refreshed', 'Asset library refreshed.')); }
+        } catch (error) { if (expected === sequence) { status(error.message); } }
     }
     async function importFile() {
-        if (upload) return;
+        if (upload) { return; }
         const file = element('sound-assets-file').files[0];
         if (!file) { status(t('sound.assets.file-required', 'Choose an audio file first.')); return; }
         upload = new AbortController();
