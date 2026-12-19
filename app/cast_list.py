@@ -18,6 +18,7 @@ if __name__ == '__main__':
     install_path_free_excepthook()
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -44,12 +45,35 @@ CAST_LISTS_DIRNAME = "cast_lists"
 _FROM_MAPPING_KEY = "_from_mapping"
 _ATTESTATION_TOKEN_RE = re.compile(r"[^\W_]+")
 _ATTESTATION_TOKEN_CACHE = {}
-_PROMOTION_REFUSED_PRONOUN_KEYS = frozenset({
-    "i", "me", "my", "myself", "we", "us", "our", "ourselves",
-    "you", "your", "yourself", "he", "him", "his", "himself",
-    "she", "her", "hers", "herself", "it", "its", "itself",
-    "they", "them", "their", "themselves",
+_PROMOTION_REFUSED_EXTRA_PRONOUN_KEYS = frozenset({
+    # English reflexives/possessives not in pass_quality's pronoun sets.
+    "myself", "ourselves", "yourself", "yourselves", "hers", "its", "itself", "themselves",
+    # Archaic English.
+    "thou", "thee", "thy", "thine", "thyself", "ye",
+    # Japanese.
+    "私", "僕", "俺", "わたし", "ぼく", "おれ", "あたし", "自分", "あなた", "君", "彼", "彼女",
+    # Chinese (Simplified and Traditional).
+    "我", "我们", "你", "你们", "他", "她", "他们", "她们", "您", "我們", "你們", "他們", "她們",
+    # German (1st/2nd person; formal Sie).
+    "ich", "mich", "mir", "wir", "uns", "du", "dich", "dir", "ihr", "euch", "sie",
+    # French (1st/2nd person).
+    "je", "moi", "nous", "tu", "toi", "vous",
+    # Spanish (1st/2nd person; tú folds to tu).
+    "yo", "nosotros", "nosotras", "ti", "vos", "vosotros", "vosotras", "usted", "ustedes",
 })
+
+
+@functools.lru_cache(maxsize=1)
+def _get_promotion_refused_pronoun_keys():
+    """Return identity keys of pronouns that refused-row promotion must never promote (Rule 15)."""
+    from pass_quality import (_CONTINUATION_TAG_PRONOUNS,
+                              _POSSESSIVE_PRONOUNS, _TAG_OBJECT_PRONOUNS)
+    return frozenset(
+        _CONTINUATION_TAG_PRONOUNS
+        | _TAG_OBJECT_PRONOUNS
+        | _POSSESSIVE_PRONOUNS
+        | _PROMOTION_REFUSED_EXTRA_PRONOUN_KEYS
+    )
 
 
 def _get_cast_object(pairs):
@@ -265,33 +289,27 @@ def get_cast_label_attestation(label, source_text):
     return _is_single_word_attested_by_mid_sentence_capital(cleaned_text, spans)
 
 
-def _is_mapping_row_attested(row, source_text, prior_set):
-    """True when a mapping-form cast row's key is an attested character, not a group heading."""
-    from speaker_identity import is_group_speaker_label
+def _is_mapping_row_attested(row, source_text, prior_set, prior_aliases=None):
+    """True when a mapping-form cast row is an attested key with at most one distinct alias."""
     name = row["name"]
     name_key = get_speaker_identity_key(name)
-    if name_key and name_key in prior_set:
-        return True
-    if not get_cast_label_attestation(name, source_text):
-        return False
     distinct_alias_keys = {
         alias_key for alias in row.get("aliases") or ()
         for alias_key in (get_speaker_identity_key(alias),)
         if alias_key and alias_key != name_key
     }
     if len(distinct_alias_keys) >= 2:
-        if is_group_speaker_label(name):
+        return False
+    if distinct_alias_keys and prior_aliases and name_key:
+        combined = distinct_alias_keys | {
+            alias_key for alias_key in prior_aliases.get(name_key, ())
+            if alias_key and alias_key != name_key
+        }
+        if len(combined) >= 2:
             return False
-        cleaned_label = remove_silent_word_characters(unicodedata.normalize("NFC", (name or "").strip()))
-        label_keys = [key for key in (get_speaker_identity_key(tok)
-                                      for tok in _ATTESTATION_TOKEN_RE.findall(cleaned_label)) if key]
-        if len(label_keys) >= 2:
-            cleaned_text, tokens, index = _get_attestation_tokens(source_text)
-            spans = list(_iter_label_occurrences(label_keys, tokens, index))
-            if not any(any(word[:1].isupper() for word in _ATTESTATION_TOKEN_RE.findall(cleaned_text[s:e])[1:])
-                       for s, e in spans):
-                return False
-    return True
+    if name_key and name_key in prior_set:
+        return True
+    return get_cast_label_attestation(name, source_text)
 
 
 def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=()):
@@ -303,7 +321,10 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     recorded; a row may promote an alias as its new name (with no aliases) only
     when exactly one distinct alias key is attested, is not a pronoun or
     protected/group label, and no other row, earlier window or contest claims
-    that alias.
+    that alias. Group-label filtering delegates to the shared
+    ``is_cast_alias_allowed`` / ``is_group_speaker_label`` rule, so a plural
+    noun outside that list (for example ``THE GUARDS``) may still be promoted
+    when it is the sole uncontested attested alias.
     """
     from three_pass_generate import is_cast_alias_allowed
     prior_set = set(prior_keys)
@@ -339,7 +360,7 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
                 promoted_alias, promoted_key = good[0]
                 if (promoted_key not in prior_set
                         and promoted_key not in contested_set
-                        and promoted_key not in _PROMOTION_REFUSED_PRONOUN_KEYS
+                        and promoted_key not in _get_promotion_refused_pronoun_keys()
                         and claims.get(promoted_key) == {idx}):
                     kept_cast.append({**item, "name": promoted_alias, "aliases": []})
                     continue
@@ -458,7 +479,7 @@ def _get_provider_errors():
 
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                       require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None,
-                      prior_keys=()):
+                      prior_keys=(), prior_aliases=None):
     """(cast, response, attempts) from one prompt, including retries.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -547,7 +568,8 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         else:
             try:
                 parsed = parse_cast_list(content, _mark_mapping_rows=True)
-                if any(row.get(_FROM_MAPPING_KEY) and not _is_mapping_row_attested(row, text, prior_set)
+                if any(row.get(_FROM_MAPPING_KEY)
+                       and not _is_mapping_row_attested(row, text, prior_set, prior_aliases)
                        for row in parsed):
                     raise ValueError(
                         "ambiguous cast wrapper: a name-to-aliases mapping whose keys are not all names in the text")
@@ -807,10 +829,20 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         index = len(windows) + 1
         prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
             get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
+        prior_aliases = {}
+        for row in cast:
+            row_key = get_speaker_identity_key(row["name"])
+            if row_key:
+                prior_aliases[row_key] = {
+                    alias_key for alias in row["aliases"]
+                    for alias_key in (get_speaker_identity_key(alias),)
+                    if alias_key and alias_key != row_key
+                }
         try:
             contribution, response, attempts = request_cast_list(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
-                window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys)
+                window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
+                prior_aliases=prior_aliases)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.
