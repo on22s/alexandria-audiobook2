@@ -518,6 +518,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
              [{"name": "JOHN DOE", "aliases": ["YOU"]}]),
             ("pronoun_en_him_kills_p1", '"Wait," said Him. Later, Him left.',
              [{"name": "JOHN DOE", "aliases": ["HIM"]}]),
+            ("pronoun_en_her_kills_line84", '"Wait," said Her. Later, Her left.',
+             [{"name": "JOHN DOE", "aliases": ["HER"]}]),
             ("pronoun_en_my_kills_p2", '"Wait," said My. Later, My left.',
              [{"name": "JOHN DOE", "aliases": ["MY"]}]),
             ("pronoun_en_myself", '"Wait," said Myself. Later, Myself left.',
@@ -861,6 +863,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             ("repeated_prior_alias_plus_new",
              (json.dumps({"THE FAMILY": ["ALICE"], "CAROL": []}), "stop"),
              (json.dumps({"THE FAMILY": ["ALICE", "BOB"], "CAROL": []}), "stop")),
+            ("empty_alias_row_first_before_two_aliases",
+             [{"name": "CAROL", "aliases": []}],
+             (json.dumps({"CAROL": [], "THE FAMILY": ["ALICE", "BOB"]}), "stop")),
+            ("prior_key_starts_in_reply_alias_chain",
+             [{"name": "THE FAMILY", "aliases": []}, {"name": "CAROL", "aliases": []}],
+             (json.dumps({"THE FAMILY": ["ALICE"], "ALICE": ["BOB"], "CAROL": []}), "stop")),
         ):
             with self.subTest(case=tag), tempfile.TemporaryDirectory() as directory:
                 source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
