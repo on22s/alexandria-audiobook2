@@ -275,6 +275,7 @@ class CastListTest(unittest.TestCase):
             cp_notice_stdout.flush()
         self.assertEqual(0, cp_code)
         self.assertTrue(os.path.exists(cp_out))
+        self.assertIn("Read caf\\xe9_book.txt as cp1252", cp_notice_buf.getvalue().decode("ascii"))
 
         # Non-ASCII error and report paths on strict ASCII stdout must exit 1 without UnicodeEncodeError.
         error_cases = [
@@ -316,33 +317,6 @@ class CastListTest(unittest.TestCase):
                 self.assertEqual(1, err_code, err_tag)
                 self.assertIn("Error:", err_buf.getvalue().decode("ascii"), err_tag)
 
-        # Incremental progress report callback with non-ASCII message on strict ASCII stdout (line 1220).
-        def _fake_inc_cast(client, model, text, source_chars, max_tokens, *, report, **kwargs):
-            report("進捗: 太郎")
-            return [{"name": "太郎", "aliases": []}], [], []
-
-        inc_buf = io.BytesIO()
-        inc_stdout = io.TextIOWrapper(inc_buf, encoding="ascii", errors="strict")
-        with patch("config_settings.load_app_config", return_value={}), \
-                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
-                patch("llm_provider.make_run_client", return_value=_Client()), \
-                patch("cast_list.request_incremental_cast", side_effect=_fake_inc_cast), \
-                contextlib.redirect_stdout(inc_stdout):
-            inc_code = cast_list.main([self.source, "--out", os.path.join(self.dir, "inc.json"), "--incremental"])
-            inc_stdout.flush()
-        self.assertEqual(0, inc_code)
-        self.assertIn("\\u592a\\u90ce", inc_buf.getvalue().decode("ascii"))
-
-        # Also cover _print_safe with cp1252 (preserves é while escaping 太郎), encoding=None, and flush=True.
-        cp_buf = io.BytesIO()
-        cp_stdout = io.TextIOWrapper(cp_buf, encoding="cp1252", errors="strict")
-        with contextlib.redirect_stdout(cp_stdout):
-            cast_list._print_safe("José and 太郎")
-            cp_stdout.flush()
-        cp_text = cp_buf.getvalue().decode("cp1252")
-        self.assertIn("José", cp_text)
-        self.assertIn("\\u592a\\u90ce", cp_text)
-
         class _NoEncodingAsciiStream:
             encoding = None
 
@@ -358,11 +332,42 @@ class CastListTest(unittest.TestCase):
             def flush(self):
                 self.flush_calls += 1
 
+        # Incremental progress report callback with non-ASCII message on strict ASCII stdout (line 1246).
+        inc_stream = _NoEncodingAsciiStream()
+        report_flush_delta = []
+
+        def _fake_inc_cast(client, model, text, source_chars, max_tokens, *, report, **kwargs):
+            before = inc_stream.flush_calls
+            report("進捗: 太郎")
+            report_flush_delta.append(inc_stream.flush_calls - before)
+            return [{"name": "太郎", "aliases": []}], [], []
+
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client", return_value=_Client()), \
+                patch("cast_list.request_incremental_cast", side_effect=_fake_inc_cast), \
+                contextlib.redirect_stdout(inc_stream):
+            inc_code = cast_list.main([self.source, "--out", os.path.join(self.dir, "inc.json"), "--incremental"])
+        self.assertEqual(0, inc_code)
+        self.assertIn("\\u592a\\u90ce", "".join(inc_stream.chunks))
+        self.assertEqual([1], report_flush_delta)
+
+        # Also cover _print_safe with cp1252 (preserves é while escaping 太郎), encoding=None, and flush default.
+        cp_buf = io.BytesIO()
+        cp_stdout = io.TextIOWrapper(cp_buf, encoding="cp1252", errors="strict")
+        with contextlib.redirect_stdout(cp_stdout):
+            cast_list._print_safe("José and 太郎")
+            cp_stdout.flush()
+        cp_text = cp_buf.getvalue().decode("cp1252")
+        self.assertIn("José", cp_text)
+        self.assertIn("\\u592a\\u90ce", cp_text)
+
         no_enc = _NoEncodingAsciiStream()
         with contextlib.redirect_stdout(no_enc):
             cast_list._print_safe("太郎", flush=True)
             cast_list._print_safe("ok", flush=True)
-        self.assertEqual("\\u592a\\u90ce\nok\n", "".join(no_enc.chunks))
+            cast_list._print_safe("noflush")
+        self.assertEqual("\\u592a\\u90ce\nok\nnoflush\n", "".join(no_enc.chunks))
         self.assertEqual(2, no_enc.flush_calls)
 
     def test_batch_config_sha256_accepts_match_and_refuses_mismatch(self):
