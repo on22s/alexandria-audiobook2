@@ -339,6 +339,88 @@ assert.deepEqual(deliveryGets(),[]);
 assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
 ''')
 
+    def test_generate_chunk_captures_book_and_token_before_first_await(self):
+        """#3469: generateChunk must read both book filename and token before its first await."""
+        self.run_js(r'''
+const genStart=source.indexOf('window.generateChunk =');
+run(source.slice(genStart,source.indexOf('window.cancelRender =',genStart)));
+let liveToken='token-A', posts=[], errors=[];
+Object.assign(ctx,{
+ showToast(){},
+ showActionError(a,e){errors.push([a,e?.message || String(e)]);},
+ loadChunks:async()=>{},
+ setTimeout:()=>1,
+});
+ctx.API.post=async(url)=>{posts.push(url); return {total_chunks:1,workers:1};};
+
+// Case 1: book and token switch while saveRowEdits awaits -> must abort without POSTing.
+run("currentBookFilename='A';");
+liveToken='token-A';
+posts=[]; errors=[];
+ctx._pendingSingleChunkDeliveryRefresh=null;
+ctx.captureChunkMutation=()=>{
+ const snappedBook=run('currentBookFilename');
+ const snappedToken=liveToken;
+ return {
+  query:'expected_book_token='+snappedToken,
+  bookToken:snappedToken,
+  isCurrent:()=>snappedBook===run('currentBookFilename')&&snappedToken===liveToken,
+ };
+};
+ctx.saveRowEdits=async()=>{run("currentBookFilename='B';"); liveToken='token-B';};
+await ctx.generateChunk(0);
+assert.equal(errors.length,1);
+assert.match(errors[0][1],/Active book changed/);
+assert.deepEqual(posts,[]);
+assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
+
+// Case 2: isolate book/token capture before await saveRowEdits(id) and await API.post(...).
+// Keep isCurrent() true so execution reaches API.post and _pendingSingleChunkDeliveryRefresh.
+run("currentBookFilename='A';");
+liveToken='token-A';
+posts=[]; errors=[];
+ctx._pendingSingleChunkDeliveryRefresh=null;
+ctx.captureChunkMutation=()=>{
+ const snappedToken=liveToken;
+ return {
+  query:'expected_book_token='+snappedToken,
+  bookToken:snappedToken,
+  isCurrent:()=>true,
+ };
+};
+ctx.saveRowEdits=async()=>{run("currentBookFilename='B';"); liveToken='token-B';};
+ctx.API.post=async(url)=>{
+ posts.push(url);
+ run("currentBookFilename='C';");
+ liveToken='token-C';
+ return {total_chunks:1,workers:1};
+};
+await ctx.generateChunk(0);
+assert.deepEqual(errors,[]);
+assert.deepEqual(posts,['/api/chunks/0/generate?expected_book_token=token-A']);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+
+// Case 3: realistic isCurrent() when book and token switch only during API.post.
+run("currentBookFilename='A';");
+liveToken='token-A';
+posts=[]; errors=[];
+ctx._pendingSingleChunkDeliveryRefresh=null;
+ctx.captureChunkMutation=()=>{
+ const snappedBook=run('currentBookFilename');
+ const snappedToken=liveToken;
+ return {
+  query:'expected_book_token='+snappedToken,
+  bookToken:snappedToken,
+  isCurrent:()=>snappedBook===run('currentBookFilename')&&snappedToken===liveToken,
+ };
+};
+ctx.saveRowEdits=async()=>{};
+await ctx.generateChunk(0);
+assert.deepEqual(errors,[]);
+assert.deepEqual(posts,['/api/chunks/0/generate?expected_book_token=token-A']);
+assert.deepEqual(ctx._pendingSingleChunkDeliveryRefresh,{book:'A',token:'token-A'});
+''')
+
     def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
         self.run_js(r'''
 const start = source.indexOf('function updateChunkRow(');
