@@ -115,6 +115,8 @@ class ReviewBracketSystemTraitTests(unittest.TestCase):
             "bracket_role": "system",
             "spoken": False,
             "speaker_gender": "female",
+            "alpha_flag": True,
+            "zeta_flag": True,
         }
         bound, warning = rs.get_review_speaker_bound_entry(
             entry,
@@ -124,6 +126,30 @@ class ReviewBracketSystemTraitTests(unittest.TestCase):
         )
         self.assertIsNone(warning)
         self.assertIs(False, bound.get("spoken"))
+        self.assertIs(True, bound.get("alpha_flag"))
+        self.assertIs(True, bound.get("zeta_flag"))
+        self.assertNotIn("speaker_gender", bound)
+
+        # Non-interned 'spoken' key with True is still stripped; non-bool int 1 is preserved.
+        dynamic_spoken = "".join(["spo", "ken"])
+        self.assertIsNot(dynamic_spoken, "spoken")
+        entry_dyn = {"speaker": "SYSTEM", "text": "[Saved]", "bracket_role": "system", dynamic_spoken: True}
+        bound_dyn, warn_dyn = rs.get_review_speaker_bound_entry(entry_dyn, [entry_dyn], [], [])
+        self.assertIsNone(warn_dyn)
+        self.assertNotIn("spoken", bound_dyn)
+
+        entry_int = {"speaker": "SYSTEM", "text": "[Saved]", "bracket_role": "system", "spoken": 1}
+        bound_int, warn_int = rs.get_review_speaker_bound_entry(entry_int, [entry_int], [], [])
+        self.assertIsNone(warn_int)
+        self.assertEqual(1, bound_int.get("spoken"))
+
+    def test_donor_lookup_ignores_rows_missing_speaker_key_for_speaker_named_none(self):
+        speakerless = {"text": "Silent cue.", "speaker_gender": "male"}
+        original = {"speaker": "ALICE", "text": "Hi.", "speaker_gender": "female"}
+        edited = {**original, "speaker": "None"}
+        bound, warning = rs.get_review_speaker_bound_entry(edited, [original], [speakerless], [speakerless])
+        self.assertIsNotNone(warning)
+        self.assertEqual("review_speaker_metadata_unresolved", warning["code"])
         self.assertNotIn("speaker_gender", bound)
 
     def test_labelled_entries_end_to_end_system_bracket_and_system_character(self):
@@ -244,11 +270,11 @@ class ReviewBracketSystemTraitTests(unittest.TestCase):
         for mode in ("active", "standalone"):
             with self.subTest(mode=mode, merged=0):
                 out = run_main(mode, 0)
-                self.assertIn("No duplicate character names found.", out)
+                self.assertIn("No duplicate character names found.", out.splitlines())
                 self.assertNotIn("Merged ", out)
             with self.subTest(mode=mode, merged=1):
                 out = run_main(mode, 1)
-                self.assertIn("Merged 1 alias label(s), updating 1 entries.", out)
+                self.assertIn("Merged 1 alias label(s), updating 1 entries.", out.splitlines())
                 self.assertNotIn("No duplicate character names found.", out)
 
 
@@ -320,9 +346,33 @@ class BracketHtmlDeclarationAndBrTests(unittest.TestCase):
                     self.assertEqual([], analysis["html_hints"])
                     self.assertEqual([], get_bracket_paragraphs(source, analysis, {"angle": role}))
 
-        # Void tag immediately after opening or before closing of a paired block.
+        # Void tag immediately after opening or before closing of a paired block,
+        # including non-zero even/odd indices to pin exact +/- 1 neighbour indexing.
         self.assertEqual({0: "markup", 4: "markup", 15: "markup"}, get_html_lines(["<p>\n<br>\nText.\n</p>"])[0])
         self.assertEqual({0: "markup", 10: "markup", 15: "markup"}, get_html_lines(["<p>\nText.\n<br>\n</p>"])[0])
+        self.assertEqual(
+            [{}, {0: "markup"}, {0: "markup"}, {}, {0: "markup"}],
+            get_html_lines(["Intro.", "<p>", "<br>", "Text.", "</p>"]),
+        )
+        self.assertEqual(
+            [{}, {}, {0: "markup"}, {0: "markup"}, {}, {0: "markup"}],
+            get_html_lines(["One.", "Two.", "<p>", "<br>", "Text.", "</p>"]),
+        )
+        self.assertEqual(
+            [{}, {0: "markup"}, {}, {0: "markup"}, {0: "markup"}],
+            get_html_lines(["One.", "<p>", "Text.", "<br>", "</p>"]),
+        )
+        self.assertEqual(
+            [{}, {}, {0: "markup"}, {}, {0: "markup"}, {0: "markup"}],
+            get_html_lines(["One.", "Two.", "<p>", "Text.", "<br>", "</p>"]),
+        )
+
+    def test_standalone_media_src_rule_is_preserved(self):
+        self.assertEqual([{0: "markup"}], get_html_lines(['<audio src="tone.ogg">']))
+        self.assertEqual([{0: "markup"}], get_html_lines(['<video src="clip.mp4">']))
+        self.assertEqual([{0: "story"}], get_html_lines(["<audio>"]))
+        self.assertEqual([{0: "story"}], get_html_lines(["<video>"]))
+        self.assertEqual([{0: "story"}], get_html_lines(['<img src="cover.png">']))
 
     def test_non_void_or_parent_required_tags_inside_blocks_keep_existing_classification(self):
         # Non-void <Menu> inside <p>...</p> stays borderline, not markup.
@@ -414,13 +464,15 @@ class SoundDesignSoxrShortCueTests(unittest.TestCase):
                 self.assertEqual(soxr_base, capture_filter("soxr", rate, count))
 
         swr_base = decoder.get_sound_design_filter("swr3", decoder.TARGET_RATE)
+        dynamic_swr3 = "".join(["swr", "3"])
+        self.assertIsNot(dynamic_swr3, "swr3")
         self.assertEqual(
             f"aformat=sample_fmts=dbl,apad=pad_len=4096,{swr_base},atrim=end_sample=1",
             capture_filter("swr3", 192000, 3),
         )
         self.assertEqual(
             f"aformat=sample_fmts=dbl,apad=pad_len=4096,{swr_base},atrim=end_sample=24000",
-            capture_filter("swr3", 48000, 48000),
+            capture_filter(dynamic_swr3, 48000, 48000),
         )
 
     def test_normal_rate_cues_preserve_length_and_waveform_on_both_resamplers(self):
