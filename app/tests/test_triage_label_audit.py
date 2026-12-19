@@ -169,6 +169,23 @@ class SweepPaginationTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "gh api timed out"):
                 audit.open_items("owner/name")
 
+    def test_cli_sweep_rejects_empty_and_whitespace_output(self):
+        for stdout in ("", "   \n\t  ", None):
+            with self.subTest(stdout=stdout):
+                response = mock.Mock(returncode=0, stdout=stdout, stderr="")
+                with mock.patch.dict(os.environ, {}, clear=True), \
+                        mock.patch.object(audit.subprocess, "run", return_value=response):
+                    with self.assertRaisesRegex(SystemExit, "gh api returned empty output.*owner/name"):
+                        audit.open_items("owner/name")
+
+    def test_cli_sweep_accepts_valid_empty_json_pages(self):
+        for stdout in ("[]", "[[]]"):
+            with self.subTest(stdout=stdout):
+                response = mock.Mock(returncode=0, stdout=stdout, stderr="")
+                with mock.patch.dict(os.environ, {}, clear=True), \
+                        mock.patch.object(audit.subprocess, "run", return_value=response):
+                    self.assertEqual([], audit.open_items("owner/name"))
+
 
 class RenderingTests(unittest.TestCase):
     def test_clean_sweep_says_what_was_checked(self):
@@ -197,17 +214,23 @@ class RenderingTests(unittest.TestCase):
 
 
 class CommandLineTests(unittest.TestCase):
-    def run_main(self, argv, payload=None):
+    def run_main(self, argv, payload=None, *, step_summary=True, github_actions=None):
         with tempfile.TemporaryDirectory() as tmp:
             env = {key: value for key, value in os.environ.items()
                    if key not in ("GITHUB_TOKEN", "GH_TOKEN")}
             env.pop("GITHUB_STEP_SUMMARY", None)
+            env.pop("GITHUB_ACTIONS", None)
             if payload is not None:
                 event_path = Path(tmp, "event.json")
                 event_path.write_text(json.dumps(payload), encoding="utf-8")
                 env["GITHUB_EVENT_PATH"] = str(event_path)
             summary = Path(tmp, "summary.md")
-            env["GITHUB_STEP_SUMMARY"] = str(summary)
+            if step_summary is True:
+                env["GITHUB_STEP_SUMMARY"] = str(summary)
+            elif step_summary is not None:
+                env["GITHUB_STEP_SUMMARY"] = step_summary
+            if github_actions is not None:
+                env["GITHUB_ACTIONS"] = github_actions
             out = io.StringIO()
             with mock.patch.dict(os.environ, env, clear=True), \
                     contextlib.redirect_stdout(out):
@@ -285,6 +308,94 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("::warning title=Missing labels on #15::", out)
 
+    def test_local_sweep_prints_findings_table_when_summary_unset(self):
+        items = [issue(15, "Quote | pipe", "bug"),
+                 issue(16, "Labeled", "area: ui", "priority: low")]
+        for step_summary in (None, "", "   "):
+            for github_actions in (None, "", "   "):
+                with self.subTest(step_summary=step_summary, github_actions=github_actions):
+                    with mock.patch.object(audit, "open_items", return_value=items):
+                        code, out, summary = self.run_main(
+                            ["--repo", "owner/name"],
+                            step_summary=step_summary,
+                            github_actions=github_actions,
+                        )
+                    self.assertEqual(1, code)
+                    self.assertEqual("", summary)
+                    self.assertIn("| # | type | title | missing |", out)
+                    self.assertIn("| #15 | issue | Quote \\| pipe | area: *, priority: * |", out)
+                    self.assertEqual(1, out.count("1 of 2 checked items are missing a required label."))
+
+    def test_local_clean_sweep_prints_summary_once(self):
+        items = [issue(1, "Issue", "area: ui", "priority: low"),
+                 issue(2, "Pull", "bug", "area: tts", pull_request=True)]
+        with mock.patch.object(audit, "open_items", return_value=items):
+            code, out, summary = self.run_main(
+                ["--repo", "owner/name"], step_summary=None, github_actions=None)
+        self.assertEqual(0, code)
+        self.assertEqual("", summary)
+        self.assertEqual("All 2 checked items have their required labels.\n", out)
+
+    def test_local_event_prints_full_title_table_when_summary_unset(self):
+        long_title = "Untruncated " + "a" * 90
+        code, out, summary = self.run_main(
+            ["--event"],
+            {"issue": issue(18, long_title)},
+            step_summary=None,
+            github_actions=None,
+        )
+        self.assertEqual(0, code)
+        self.assertEqual("", summary)
+        self.assertIn(f"| #18 | issue | {long_title} | area: *, priority: * |", out)
+        self.assertEqual(1, out.count("The checked item is missing a required label."))
+
+    def test_workflow_sweep_keeps_raw_titles_and_table_out_of_stdout(self):
+        raw_title = "Bad\n::error::inject\r100% | " + "x" * 70
+        items = [issue(15, raw_title, "bug"),
+                 issue(16, "Labeled", "area: ui", "priority: low")]
+        cases = (
+            (True, None, True),
+            (None, "true", False),
+            ("   ", "true", False),
+        )
+        for step_summary, github_actions, expects_file in cases:
+            with self.subTest(step_summary=step_summary, github_actions=github_actions):
+                with mock.patch.object(audit, "open_items", return_value=items):
+                    code, out, summary = self.run_main(
+                        ["--repo", "owner/name"],
+                        step_summary=step_summary,
+                        github_actions=github_actions,
+                    )
+                self.assertEqual(1, code)
+                out_lines = out.splitlines()
+                self.assertEqual(2, len(out_lines))
+                self.assertTrue(out_lines[0].startswith("::warning title=Missing labels on #15::"))
+                self.assertIn("Bad%0A::error::inject%0D100%25 | ", out_lines[0])
+                self.assertIn("\u2026'", out_lines[0])
+                self.assertEqual("1 of 2 checked items are missing a required label.", out_lines[1])
+                self.assertNotIn(raw_title, out)
+                self.assertNotIn("\n::error::inject", out)
+                self.assertNotIn("100% |", out)
+                self.assertNotIn("x" * 70, out)
+                self.assertNotIn("| # | type | title | missing |", out)
+                self.assertNotIn("| #15 |", out)
+                if expects_file:
+                    escaped_row_title = raw_title.replace("\r", "\n").replace("|", "\\|")
+                    self.assertIn(f"| #15 | issue | {escaped_row_title} | area: *, priority: * |", summary)
+                else:
+                    self.assertEqual("", summary)
+
+    def test_large_sweep_keeps_every_finding_in_job_summary(self):
+        items = [issue(number, f"Item {number}", "bug") for number in range(1, 56)]
+        with mock.patch.object(audit, "open_items", return_value=items):
+            code, out, summary = self.run_main(
+                ["--repo", "owner/name"], step_summary=True, github_actions="true")
+        self.assertEqual(1, code)
+        self.assertNotIn("| # | type |", out)
+        self.assertIn("55 of 55 checked items are missing a required label.", summary)
+        for number in range(1, 56):
+            self.assertIn(f"| #{number} | issue | Item {number} | area: *, priority: * |", summary)
+
     def test_sweep_uses_one_paginated_listing_for_issues_and_pull_requests(self):
         items = [issue(1, "Issue", "area: ui", "priority: low"),
                  issue(2, "Pull", "bug", "area: tts", pull_request=True)]
@@ -307,6 +418,67 @@ class CommandLineTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 audit.main([])
         self.assertEqual(2, raised.exception.code)
+
+
+class WorkflowConfigTests(unittest.TestCase):
+    def _load_workflow(self):
+        import yaml
+
+        path = Path(__file__).resolve().parents[2] / ".github/workflows/label-audit.yml"
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+    def test_permissions_are_minimal_and_read_only(self):
+        workflow = self._load_workflow()
+        self.assertEqual(
+            {"contents": "read", "issues": "read", "pull-requests": "read"},
+            workflow["permissions"],
+        )
+        for job_name, job in workflow["jobs"].items():
+            with self.subTest(job=job_name):
+                self.assertNotIn("permissions", job)
+
+    def test_triggers_use_pull_request_and_merge_group_without_pull_request_target(self):
+        workflow = self._load_workflow()
+        triggers = workflow["on"]
+        self.assertEqual(
+            {"issues", "pull_request", "merge_group", "schedule", "workflow_dispatch"},
+            set(triggers),
+        )
+        self.assertNotIn("pull_request_target", triggers)
+        expected_types = ["opened", "reopened", "labeled", "unlabeled"]
+        self.assertEqual(expected_types, triggers["issues"]["types"])
+        self.assertEqual(expected_types, triggers["pull_request"]["types"])
+
+    def test_checkout_avoids_credentials_and_ref_override_and_isolates_token(self):
+        # PR #2649 moved from pull_request_target + ref: default_branch to
+        # pull_request + event ref because GitHub blocks pull_request_target
+        # on public repositories and test_merge_group_workflows forbids ref:.
+        steps = self._load_workflow()["jobs"]["audit"]["steps"]
+        checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual("actions/checkout@v6", checkout["uses"])
+        checkout_with = checkout["with"]
+        self.assertEqual("false", checkout_with["persist-credentials"])
+        self.assertNotIn("ref", checkout_with)
+
+        event_step = next(step for step in steps if "--event" in step.get("run", ""))
+        self.assertEqual(
+            "github.event_name == 'issues' || github.event_name == 'pull_request'",
+            event_step["if"],
+        )
+        self.assertEqual("python tools/triage_label_audit.py --event", event_step["run"].strip())
+        self.assertNotIn("env", event_step)
+
+        sweep_step = next(
+            step for step in steps if step.get("run", "").strip() == "python tools/triage_label_audit.py"
+        )
+        self.assertEqual(
+            "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+            sweep_step["if"],
+        )
+        self.assertEqual(
+            {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
+            sweep_step["env"],
+        )
 
 
 if __name__ == "__main__":
