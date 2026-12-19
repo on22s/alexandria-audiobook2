@@ -57,16 +57,16 @@ _FORCED_COLORS_MEDIA_RE = re.compile(
     r"^@media\s+(?:(?:screen|all)\s+and\s+)?\(\s*forced-colors\s*:\s*active\s*\)$",
     re.I,
 )
-_BARE_CHECKBOX_RESTORE_SEL_RE = re.compile(
-    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
+_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.I)
+_PC98_SCOPE_PREFIX_RE = re.compile(
+    r'^(html\[data-theme\^="pc98"\]|html\[data-theme="pc98"\]|html\[data-theme="pc98-dark"\])(?:\s+|$)'
+)
+_BARE_CHECKBOX_EXACT_SUBJECT_RE = re.compile(
+    r'^input\[type=["\']checkbox["\']\]'
     r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))$'
 )
-_BARE_CHECKBOX_STATE_SEL_RE = re.compile(
-    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
-    r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))'
-    r'(?:[:.\[].*)?$'
-)
-_IMPORTANT_RE = re.compile(r"\s*!important\s*$", re.I)
+_CONDITIONAL_MEDIA_OTHER_RE = re.compile(r"^@(?:media|container|layer)\b", re.I)
+_SUPPORTS_RE = re.compile(r"^@supports\b", re.I)
 CSS_NAMED_COLOURS = frozenset(name.lower() for name in ImageColor.colormap)
 CSS_SYSTEM_COLOURS = frozenset({
     # CSS Color Module Level 4 system colours
@@ -168,9 +168,13 @@ def _split_top_level_commas(selector_text):
     return parts
 
 
-def _parse_css_items(css_text):
+def _strip_comments_spaced(css_text):
+    """Replace CSS block comments with a single space so split tokens cannot merge."""
+    return _COMMENT_RE.sub(" ", css_text)
+
+
+def _iter_css_items(cleaned):
     """Yield `(prelude, body)` for top-level blocks and `(stmt, None)` for `;` statements."""
-    cleaned = strip_comments(css_text)
     i = 0
     n = len(cleaned)
     while i < n:
@@ -233,6 +237,11 @@ def _parse_css_items(css_text):
         body = cleaned[body_start:i]
         i += 1
         yield prelude, body
+
+
+def _parse_css_items(css_text):
+    """Yield `(prelude, body)` for top-level blocks and `(stmt, None)` for `;` statements."""
+    yield from _iter_css_items(strip_comments(css_text))
 
 
 def _parse_css_blocks(css_text):
@@ -322,46 +331,336 @@ def validate_no_literal_colours(css_text):
     return errors
 
 
-def validate_forced_colors_checkbox_restore(css_text):
-    """Return errors if @media (forced-colors: active) does not restore native bare checkboxes."""
-    cleaned = strip_comments(css_text)
-    effective = {"appearance": (None, False), "-webkit-appearance": (None, False)}
-    for prelude, body in _parse_css_blocks(cleaned):
-        if not _FORCED_COLORS_MEDIA_RE.fullmatch(prelude.strip()):
-            continue
-        for inner_prelude, inner_body in _parse_css_blocks(body):
-            selectors = [sel.strip() for sel in _split_top_level_commas(inner_prelude)]
-            is_exact = any(_BARE_CHECKBOX_RESTORE_SEL_RE.fullmatch(sel) for sel in selectors)
-            is_state_subset = (not is_exact) and any(
-                _BARE_CHECKBOX_STATE_SEL_RE.fullmatch(sel) for sel in selectors
-            )
-            if not is_exact and not is_state_subset:
+def _split_top_level_subject(selector):
+    """Return `(has_combinator, subject)` split at the last top-level combinator."""
+    depth = 0
+    quote = None
+    last_comb = -1
+    i = 0
+    n = len(selector)
+    while i < n:
+        ch = selector[i]
+        if quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
                 continue
-            for chunk in inner_body.split(";"):
-                if ":" not in chunk:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch in ("(", "["):
+            depth += 1
+        elif ch in (")", "]") and depth > 0:
+            depth -= 1
+        elif depth == 0 and (ch.isspace() or ch in (">", "+", "~")):
+            last_comb = i
+        i += 1
+    if last_comb < 0:
+        return False, selector.strip()
+    return True, selector[last_comb + 1 :].strip()
+
+
+def _css_specificity(selector):
+    """Compute CSS `(ids, classes_attrs_pseudos, types)` specificity."""
+    ids = 0
+    classes = 0
+    types = 0
+    i = 0
+    n = len(selector)
+    while i < n:
+        ch = selector[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            while i < n:
+                if selector[i] == "\\" and i + 1 < n:
+                    i += 2
                     continue
-                prop, val = chunk.split(":", 1)
-                prop_l = prop.strip().lower()
-                if prop_l not in effective:
-                    continue
-                raw_val = val.strip()
-                is_imp = bool(_IMPORTANT_RE.search(raw_val))
-                val_l = _IMPORTANT_RE.sub("", raw_val).strip().lower()
-                _, cur_imp = effective[prop_l]
-                if is_exact:
-                    if is_imp or not cur_imp:
-                        effective[prop_l] = (val_l, is_imp)
-                elif is_state_subset and val_l != "auto":
-                    if is_imp or not cur_imp:
-                        effective[prop_l] = (val_l, is_imp)
+                if selector[i] == quote:
+                    i += 1
+                    break
+                i += 1
+        elif ch == "[":
+            classes += 1
+            i += 1
+            while i < n and selector[i] != "]":
+                if selector[i] in ("'", '"'):
+                    q = selector[i]
+                    i += 1
+                    while i < n:
+                        if selector[i] == "\\" and i + 1 < n:
+                            i += 2
+                            continue
+                        if selector[i] == q:
+                            i += 1
+                            break
+                        i += 1
+                else:
+                    i += 1
+            i += 1
+        elif ch == ":":
+            if i + 1 < n and selector[i + 1] == ":":
+                types += 1
+                i += 2
+                while i < n and (selector[i].isalnum() or selector[i] in ("-", "_")):
+                    i += 1
+            else:
+                i += 1
+                name_start = i
+                while i < n and (selector[i].isalnum() or selector[i] in ("-", "_")):
+                    i += 1
+                pseudo = selector[name_start:i].lower()
+                if i < n and selector[i] == "(":
+                    depth = 1
+                    arg_start = i + 1
+                    i += 1
+                    while i < n and depth > 0:
+                        if selector[i] == "(":
+                            depth += 1
+                        elif selector[i] == ")":
+                            depth -= 1
+                        i += 1
+                    arg = selector[arg_start : i - 1]
+                    if pseudo == "where":
+                        continue
+                    if pseudo in ("is", "not", "has"):
+                        best = (0, 0, 0)
+                        for part in _split_top_level_commas(arg):
+                            cand = _css_specificity(part.strip())
+                            if cand > best:
+                                best = cand
+                        ids += best[0]
+                        classes += best[1]
+                        types += best[2]
+                    else:
+                        classes += 1
+                else:
+                    classes += 1
+        elif ch == "#":
+            ids += 1
+            i += 1
+            while i < n and (selector[i].isalnum() or selector[i] in ("-", "_")):
+                i += 1
+        elif ch == ".":
+            classes += 1
+            i += 1
+            while i < n and (selector[i].isalnum() or selector[i] in ("-", "_")):
+                i += 1
+        elif ch.isalpha() or ch == "_":
+            types += 1
+            while i < n and (selector[i].isalnum() or selector[i] in ("-", "_")):
+                i += 1
+        else:
+            i += 1
+    return (ids, classes, types)
+
+
+def _strip_functional_not(compound):
+    """Remove `:not(...)` and `:where(...)` segments when checking base subject tags/classes."""
+    out = []
+    i = 0
+    n = len(compound)
+    while i < n:
+        if compound[i] == ":":
+            j = i + 1
+            while j < n and (compound[j].isalnum() or compound[j] in ("-", "_")):
+                j += 1
+            pseudo = compound[i + 1 : j].lower()
+            if pseudo in ("not", "where") and j < n and compound[j] == "(":
+                depth = 1
+                j += 1
+                while j < n and depth > 0:
+                    if compound[j] == "(":
+                        depth += 1
+                    elif compound[j] == ")":
+                        depth -= 1
+                    j += 1
+                i = j
+                continue
+        out.append(compound[i])
+        i += 1
+    return "".join(out)
+
+
+def _classify_bare_checkbox_selector(selector):
+    """Return `(themes, is_exact)` for a selector that can match bare checkboxes, else `None`."""
+    sel = " ".join(selector.strip().split())
+    if not sel:
+        return None
+    m = _PC98_SCOPE_PREFIX_RE.match(sel)
+    if m:
+        scope = m.group(1)
+        if scope == 'html[data-theme="pc98"]':
+            themes = ("pc98",)
+        elif scope == 'html[data-theme="pc98-dark"]':
+            themes = ("pc98-dark",)
+        else:
+            themes = ("pc98", "pc98-dark")
+        rest = sel[m.end() :].strip()
+    else:
+        themes = ("pc98", "pc98-dark")
+        rest = sel
+    if not rest:
+        return None
+    has_comb, subject = _split_top_level_subject(rest)
+    if not subject:
+        return None
+    # Exact restore: no extra ancestor/combinator, exact scope + input[type="checkbox"]:not(...)
+    if m and not has_comb and _BARE_CHECKBOX_EXACT_SUBJECT_RE.fullmatch(rest):
+        return (themes, scope == 'html[data-theme^="pc98"]')
+    stripped = _strip_functional_not(subject)
+    # Require the subject itself to be an input (or wildcard) that can match type="checkbox"
+    # and does not require `.form-check-input`.
+    if re.search(r"\.form-check-input\b", stripped):
+        return None
+    type_match = re.search(r'\[type\s*=\s*["\']?([a-zA-Z-]+)["\']?\]', stripped, re.I)
+    if type_match and type_match.group(1).lower() != "checkbox":
+        return None
+    lead_tag = re.match(r"^([a-zA-Z]+|\*)", stripped)
+    if lead_tag:
+        tag = lead_tag.group(1).lower()
+        if tag not in ("input", "*"):
+            return None
+    elif not type_match:
+        if stripped:
+            fn_match = re.match(r"^:(is|where)\(", stripped, re.I)
+            if fn_match:
+                depth = 1
+                j = fn_match.end()
+                while j < len(stripped) and depth > 0:
+                    if stripped[j] == "(":
+                        depth += 1
+                    elif stripped[j] == ")":
+                        depth -= 1
+                    j += 1
+                inner = stripped[fn_match.end() : j - 1] if depth == 0 else ""
+                if not any(_classify_bare_checkbox_selector(arg) is not None for arg in _split_top_level_commas(inner)):
+                    return None
+            elif not (stripped.startswith(":") and "." not in stripped and "#" not in stripped):
+                return None
+    if re.search(r':not\(\s*\[type=["\']checkbox["\']\]\s*\)', subject, re.I):
+        return None
+    return (themes, False)
+
+
+def _expand_nested_selectors(parents, child_prelude):
+    """Expand CSS nesting selectors like `&:disabled` against parent selector list."""
+    expanded = []
+    for child in _split_top_level_commas(child_prelude):
+        child = child.strip()
+        if not child:
+            continue
+        if "&" in child:
+            for parent in parents:
+                expanded.append(child.replace("&", parent))
+        else:
+            for parent in parents:
+                expanded.append(f"{parent} {child}")
+    return expanded
+
+
+def validate_forced_colors_checkbox_restore(css_text):
+    """Return errors if @media (forced-colors: active) does not unconditionally restore bare checkboxes."""
+    cleaned = _strip_comments_spaced(css_text)
+    restores = {
+        theme: {"appearance": [], "-webkit-appearance": []}
+        for theme in ("pc98", "pc98-dark")
+    }
+    overrides = {
+        theme: {"appearance": [], "-webkit-appearance": []}
+        for theme in ("pc98", "pc98-dark")
+    }
+    seq = 0
+
+    def record_decl(selectors, stmt, in_forced_colors, in_supports):
+        nonlocal seq
+        if ":" not in stmt:
+            return
+        prop, val = stmt.split(":", 1)
+        prop_l = prop.strip().lower()
+        is_all = prop_l == "all"
+        if is_all:
+            target_props = ("appearance", "-webkit-appearance")
+        elif prop_l in ("appearance", "-webkit-appearance"):
+            target_props = (prop_l,)
+        else:
+            return
+        raw_val = val.strip()
+        is_imp = bool(_IMPORTANT_RE.search(raw_val))
+        val_l = _IMPORTANT_RE.sub("", raw_val).strip().lower()
+        seq += 1
+        cur_order = seq
+        for sel in selectors:
+            classified = _classify_bare_checkbox_selector(sel)
+            if classified is None:
+                continue
+            themes, is_exact = classified
+            spec = _css_specificity(sel)
+            for theme in themes:
+                for target_prop in target_props:
+                    if not is_all and val_l == "auto":
+                        if is_exact and in_forced_colors and not in_supports:
+                            restores[theme][target_prop].append((is_imp, spec, cur_order))
+                    else:
+                        overrides[theme][target_prop].append(
+                            (is_imp, spec, cur_order, is_exact, in_forced_colors)
+                        )
+
+    def walk(text, in_forced_colors=False, in_supports=False, parent_selectors=None):
+        for prelude, body in _iter_css_items(text):
+            if body is None:
+                if parent_selectors:
+                    record_decl(parent_selectors, prelude, in_forced_colors, in_supports)
+                continue
+            if prelude.startswith("@"):
+                if _FORCED_COLORS_MEDIA_RE.fullmatch(prelude.strip()):
+                    walk(body, in_forced_colors=True, in_supports=in_supports, parent_selectors=parent_selectors)
+                elif _SUPPORTS_RE.match(prelude.strip()):
+                    walk(body, in_forced_colors=in_forced_colors, in_supports=True, parent_selectors=parent_selectors)
+                elif _CONDITIONAL_MEDIA_OTHER_RE.match(prelude.strip()):
+                    # Conditional blocks other than exact forced-colors: active cannot satisfy
+                    # the restore, but overrides inside them can still break it.
+                    walk(body, in_forced_colors=False, in_supports=True, parent_selectors=parent_selectors)
+                else:
+                    walk(body, in_forced_colors=in_forced_colors, in_supports=True, parent_selectors=parent_selectors)
+            else:
+                if parent_selectors:
+                    selectors = _expand_nested_selectors(parent_selectors, prelude)
+                else:
+                    selectors = [sel.strip() for sel in _split_top_level_commas(prelude) if sel.strip()]
+                walk(body, in_forced_colors=in_forced_colors, in_supports=in_supports, parent_selectors=selectors)
+
+    walk(cleaned)
     errors = []
-    for prop_l in ("appearance", "-webkit-appearance"):
-        final_val, _ = effective[prop_l]
-        if final_val != "auto":
-            errors.append(
-                f"@media (forced-colors: active) must keep final {prop_l}: auto on bare checkboxes "
-                f"(got {final_val or 'unset'})"
-            )
+    for theme in ("pc98", "pc98-dark"):
+        for prop_l in ("appearance", "-webkit-appearance"):
+            prop_restores = restores[theme][prop_l]
+            if not prop_restores:
+                errors.append(
+                    f"@media (forced-colors: active) must keep final {prop_l}: auto on bare checkboxes "
+                    f"for {theme} (got unset)"
+                )
+                continue
+            best_restore = max(prop_restores)
+            r_imp, r_spec, r_order = best_restore
+            for ov_imp, ov_spec, ov_order, ov_exact, ov_in_fc in overrides[theme][prop_l]:
+                if ov_exact:
+                    if (ov_imp, ov_spec, ov_order) > best_restore:
+                        errors.append(
+                            f"{theme} {prop_l}: auto restore is overridden by a later or higher-priority rule"
+                        )
+                else:
+                    if r_imp and not ov_imp:
+                        continue
+                    if ov_imp and not r_imp:
+                        errors.append(
+                            f"{theme} {prop_l}: auto restore is overridden by an !important non-auto rule"
+                        )
+                    elif ov_in_fc or ov_order > r_order or ov_spec >= r_spec:
+                        errors.append(
+                            f"{theme} {prop_l}: auto restore can be overridden by a nested, variant, "
+                            f"post-@media, or higher-specificity non-auto rule"
+                        )
     return errors
 
 
@@ -810,10 +1109,173 @@ class Pc98ThemeCssTests(unittest.TestCase):
                 'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input):disabled '
                 '{ appearance: none; } }',
             ),
+            (
+                "later-unscoped-media-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; -webkit-appearance: none; }',
+            ),
+            (
+                "nested-supports-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                '@supports (appearance: none) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } } }',
+            ),
+            (
+                "outer-supports-wrapping-restore",
+                '@supports (not-a-real-prop: 1) { '
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } }',
+            ),
+            (
+                "variant-exact-pc98-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } }',
+            ),
+            (
+                "css-nesting-disabled-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; &:disabled { appearance: none; } } }',
+            ),
+            (
+                "higher-specificity-disabled-before-auto",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input):disabled '
+                '{ appearance: none; } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "ancestor-higher-specificity-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme^="pc98"] .card input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } }',
+            ),
+            (
+                "broader-checkbox-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme^="pc98"] input[type="checkbox"] '
+                '{ appearance: none; } }',
+            ),
+            (
+                "important-none-before-normal-auto",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none !important; appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "comment-split-property-name",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appea/*x*/rance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "comment-inside-important-resets-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto !important; -webkit-appearance: auto; appearance: none !/*c*/important; } }',
+            ),
+            (
+                "where-not-beaten-by-earlier-not-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "descendant-combinator-after-checkbox",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) + label '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "post-media-variant-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; }',
+            ),
+            (
+                "pre-media-higher-specificity-override",
+                'html[data-theme^="pc98"] #app-main input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } '
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "post-media-is-input-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :is(input) { appearance: none; }',
+            ),
+            (
+                "post-media-bare-not-form-check-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :not(.form-check-input) { appearance: none; }',
+            ),
+            (
+                "post-media-pseudo-checked-only-override",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :checked { appearance: none; }',
+            ),
+            (
+                "all-unset-after-auto",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; all: unset; } }',
+            ),
         )
         for label, sample in negative_cases:
             with self.subTest(case=label):
                 self.assertTrue(validate_forced_colors_checkbox_restore(sample), label)
+        positive_cases = (
+            (
+                "important-auto-beats-normal-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto !important; -webkit-appearance: auto !important; appearance: none; } }',
+            ),
+            (
+                "earlier-lower-spec-outside-media-then-restore",
+                'html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)) '
+                '{ appearance: none; -webkit-appearance: none; } '
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "post-media-is-select-ignored",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } } '
+                'html[data-theme^="pc98"] :is(select, textarea) { appearance: none; }',
+            ),
+        )
+        for label, sample in positive_cases:
+            with self.subTest(case=label):
+                self.assertEqual([], validate_forced_colors_checkbox_restore(sample), label)
 
 
 def _hex_to_rgb(hex_color):
@@ -969,7 +1431,39 @@ def render_pc98_chrome_cases():
         };
         disabledLink.remove();
 
+        const disabledAnchor = document.createElement('a');
+        disabledAnchor.className = 'btn btn-link disabled';
+        disabledAnchor.href = '#';
+        disabledAnchor.setAttribute('aria-disabled', 'true');
+        disabledAnchor.textContent = 'Disabled anchor';
+        host.appendChild(disabledAnchor);
+        const daCs = getComputedStyle(disabledAnchor);
+        row.btnLinkAnchorBodyDisabled = {
+            bg: daCs.backgroundColor,
+            color: daCs.color,
+            boxShadow: daCs.boxShadow,
+            textShadow: daCs.textShadow,
+            opacity: daCs.opacity,
+        };
+        disabledAnchor.remove();
+
         const setupHeader = setupTab.querySelector('.card-header');
+        const headerAnchorDisabled = document.createElement('a');
+        headerAnchorDisabled.className = 'btn btn-sm btn-link disabled';
+        headerAnchorDisabled.href = '#';
+        headerAnchorDisabled.setAttribute('aria-disabled', 'true');
+        headerAnchorDisabled.textContent = 'Disabled title anchor';
+        setupHeader.appendChild(headerAnchorDisabled);
+        const hadCs = getComputedStyle(headerAnchorDisabled);
+        row.btnLinkAnchorTitleDisabled = {
+            bg: hadCs.backgroundColor,
+            color: hadCs.color,
+            boxShadow: hadCs.boxShadow,
+            textShadow: hadCs.textShadow,
+            opacity: hadCs.opacity,
+        };
+        headerAnchorDisabled.remove();
+
         const headerLink = document.createElement('button');
         headerLink.type = 'button';
         headerLink.className = 'btn btn-sm btn-link';
@@ -1141,6 +1635,45 @@ def render_pc98_chrome_cases():
         document.getElementById('voices-list').appendChild(voiceBadge);
         row.voiceBadgeWhiteSpace = getComputedStyle(voiceBadge).whiteSpace;
         voiceBadge.remove();
+
+        const warnBadge = document.createElement('span');
+        warnBadge.className = 'badge bg-warning text-dark';
+        warnBadge.textContent = 'Warning';
+        host.appendChild(warnBadge);
+        const wbCs = getComputedStyle(warnBadge);
+        row.warnBadgeDarkInk = { color: wbCs.color, bg: wbCs.backgroundColor };
+        warnBadge.remove();
+
+        const infoBadge = document.createElement('span');
+        infoBadge.className = 'badge bg-info text-dark';
+        infoBadge.textContent = 'Info';
+        host.appendChild(infoBadge);
+        const ibCs = getComputedStyle(infoBadge);
+        row.infoBadgeDarkInk = { color: ibCs.color, bg: ibCs.backgroundColor };
+        infoBadge.remove();
+
+        const nestedWarn = document.createElement('span');
+        nestedWarn.className = 'badge bg-warning';
+        nestedWarn.innerHTML = '<span class="text-dark">Nested</span>';
+        host.appendChild(nestedWarn);
+        const nwCs = getComputedStyle(nestedWarn.querySelector('.text-dark'));
+        row.nestedWarnDarkInk = { color: nwCs.color, bg: getComputedStyle(nestedWarn).backgroundColor };
+        nestedWarn.remove();
+
+        const tintedWarn = document.createElement('span');
+        tintedWarn.className = 'badge bg-warning bg-opacity-10 text-dark';
+        tintedWarn.textContent = 'Tinted';
+        host.appendChild(tintedWarn);
+        const twCs = getComputedStyle(tintedWarn);
+        row.tintedWarnInk = { color: twCs.color, bg: twCs.backgroundColor };
+        tintedWarn.remove();
+
+        const successDark = document.createElement('span');
+        successDark.className = 'badge bg-success text-dark';
+        successDark.textContent = 'Success';
+        host.appendChild(successDark);
+        row.successBadgeDarkInk = getComputedStyle(successDark).color;
+        successDark.remove();
 
         const setupStep = setupHeader.querySelector('.step-indicator.step-active');
         const setupStepCs = setupStep ? getComputedStyle(setupStep) : null;
@@ -1329,6 +1862,8 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 self.assertEqual("1", got["opacity"])
                 self.assertEqual(_hex_to_rgb(toks["--pc98-disabled-ink"]), got["color"])
             for check_name, key in (
+                ("btn-link-anchor-body-disabled", "btnLinkAnchorBodyDisabled"),
+                ("btn-link-anchor-title-disabled", "btnLinkAnchorTitleDisabled"),
                 ("btn-link-voices-body-disabled", "btnLinkVoicesBodyDisabled"),
                 ("btn-link-voices-header-disabled", "btnLinkVoicesHeaderDisabled"),
             ):
@@ -1397,6 +1932,21 @@ class Pc98RenderedChromeTests(unittest.TestCase):
             with self.subTest(theme=theme, check="voices-header-uniform"):
                 styles = {(b["bg"], b["color"]) for b in row["voicesHeaderButtons"]}
                 self.assertEqual(1, len(styles), f"{theme} voices header buttons differ: {row['voicesHeaderButtons']}")
+                self.assertEqual(
+                    (_hex_to_rgb(toks["--pc98-face"]), _hex_to_rgb(toks["--accent-strong"])),
+                    next(iter(styles)),
+                    f"{theme} voices header buttons should use standard face and accent ink",
+                )
+            if theme == "pc98-dark":
+                with self.subTest(theme=theme, check="warning-info-dark-ink-palette"):
+                    want_ink = _hex_to_rgb(toks["--pc98-warning-fill-ink"])
+                    self.assertEqual(want_ink, row["warnBadgeDarkInk"]["color"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-warning-fill"]), row["warnBadgeDarkInk"]["bg"])
+                    self.assertEqual(want_ink, row["infoBadgeDarkInk"]["color"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-info-fill"]), row["infoBadgeDarkInk"]["bg"])
+                    self.assertEqual(want_ink, row["nestedWarnDarkInk"]["color"])
+                    self.assertEqual(_hex_to_rgb(toks["--text-primary"]), row["tintedWarnInk"]["color"])
+                    self.assertNotEqual(_hex_to_rgb(toks["--text-primary"]), row["successBadgeDarkInk"])
             with self.subTest(theme=theme, check="review-checkbox-palette"):
                 chk = row["reviewCheckbox"]
                 self.assertEqual("none", chk["appearance"])
