@@ -57,6 +57,16 @@ _FORCED_COLORS_MEDIA_RE = re.compile(
     r"^@media\s+(?:(?:screen|all)\s+and\s+)?\(\s*forced-colors\s*:\s*active\s*\)$",
     re.I,
 )
+_BARE_CHECKBOX_RESTORE_SEL_RE = re.compile(
+    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
+    r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))$'
+)
+_BARE_CHECKBOX_STATE_SEL_RE = re.compile(
+    r'^html\[data-theme\^="pc98"\]\s+input\[type=["\']checkbox["\']\]'
+    r'(?::not\(\s*\.form-check-input\s*\)|:where\(\s*:not\(\s*\.form-check-input\s*\)\s*\))'
+    r'(?:[:.\[].*)?$'
+)
+_IMPORTANT_RE = re.compile(r"\s*!important\s*$", re.I)
 CSS_NAMED_COLOURS = frozenset(name.lower() for name in ImageColor.colormap)
 CSS_SYSTEM_COLOURS = frozenset({
     # CSS Color Module Level 4 system colours
@@ -314,35 +324,44 @@ def validate_no_literal_colours(css_text):
 
 def validate_forced_colors_checkbox_restore(css_text):
     """Return errors if @media (forced-colors: active) does not restore native bare checkboxes."""
-    found_appearance = False
-    found_webkit_appearance = False
-    for prelude, body in _parse_css_blocks(css_text):
+    cleaned = strip_comments(css_text)
+    effective = {"appearance": (None, False), "-webkit-appearance": (None, False)}
+    for prelude, body in _parse_css_blocks(cleaned):
         if not _FORCED_COLORS_MEDIA_RE.fullmatch(prelude.strip()):
             continue
         for inner_prelude, inner_body in _parse_css_blocks(body):
-            selectors = _split_top_level_commas(inner_prelude)
-            if not any(
-                sel.startswith('html[data-theme^="pc98"]')
-                and 'input[type="checkbox"]' in sel
-                and ":not(.form-check-input)" in sel
-                for sel in selectors
-            ):
+            selectors = [sel.strip() for sel in _split_top_level_commas(inner_prelude)]
+            is_exact = any(_BARE_CHECKBOX_RESTORE_SEL_RE.fullmatch(sel) for sel in selectors)
+            is_state_subset = (not is_exact) and any(
+                _BARE_CHECKBOX_STATE_SEL_RE.fullmatch(sel) for sel in selectors
+            )
+            if not is_exact and not is_state_subset:
                 continue
             for chunk in inner_body.split(";"):
                 if ":" not in chunk:
                     continue
                 prop, val = chunk.split(":", 1)
                 prop_l = prop.strip().lower()
-                val_l = val.strip().lower()
-                if prop_l == "appearance" and val_l == "auto":
-                    found_appearance = True
-                elif prop_l == "-webkit-appearance" and val_l == "auto":
-                    found_webkit_appearance = True
+                if prop_l not in effective:
+                    continue
+                raw_val = val.strip()
+                is_imp = bool(_IMPORTANT_RE.search(raw_val))
+                val_l = _IMPORTANT_RE.sub("", raw_val).strip().lower()
+                _, cur_imp = effective[prop_l]
+                if is_exact:
+                    if is_imp or not cur_imp:
+                        effective[prop_l] = (val_l, is_imp)
+                elif is_state_subset and val_l != "auto":
+                    if is_imp or not cur_imp:
+                        effective[prop_l] = (val_l, is_imp)
     errors = []
-    if not found_appearance:
-        errors.append("@media (forced-colors: active) must restore appearance: auto on bare checkboxes")
-    if not found_webkit_appearance:
-        errors.append("@media (forced-colors: active) must restore -webkit-appearance: auto on bare checkboxes")
+    for prop_l in ("appearance", "-webkit-appearance"):
+        final_val, _ = effective[prop_l]
+        if final_val != "auto":
+            errors.append(
+                f"@media (forced-colors: active) must keep final {prop_l}: auto on bare checkboxes "
+                f"(got {final_val or 'unset'})"
+            )
     return errors
 
 
@@ -737,11 +756,64 @@ class Pc98ThemeCssTests(unittest.TestCase):
         )
         self.assertNotEqual(mutated, self.pc98_css)
         self.assertTrue(validate_forced_colors_checkbox_restore(mutated))
-        self.assertTrue(
-            validate_forced_colors_checkbox_restore(
-                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) { appearance: auto; -webkit-appearance: auto; }'
-            )
+        negative_cases = (
+            (
+                "outside-forced-colors",
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; }',
+            ),
+            (
+                "disabled-only-selector",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input):disabled '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "checked-only-selector",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input):checked '
+                '{ appearance: auto; -webkit-appearance: auto; } }',
+            ),
+            (
+                "later-decl-resets-appearance-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; appearance: none; } }',
+            ),
+            (
+                "later-decl-resets-webkit-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; -webkit-appearance: none; } }',
+            ),
+            (
+                "later-rule-resets-appearance-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: none; } }',
+            ),
+            (
+                "later-rule-resets-webkit-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ -webkit-appearance: none; } }',
+            ),
+            (
+                "state-override-resets-to-none",
+                '@media (forced-colors: active) { '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input) '
+                '{ appearance: auto; -webkit-appearance: auto; } '
+                'html[data-theme^="pc98"] input[type="checkbox"]:not(.form-check-input):disabled '
+                '{ appearance: none; } }',
+            ),
         )
+        for label, sample in negative_cases:
+            with self.subTest(case=label):
+                self.assertTrue(validate_forced_colors_checkbox_restore(sample), label)
 
 
 def _hex_to_rgb(hex_color):
@@ -920,6 +992,40 @@ def render_pc98_chrome_cases():
             opacity: hldCs.opacity,
         };
         headerLink.remove();
+
+        const voicesBody = voicesTab.querySelector('.card-body');
+        const voicesDisabledLink = document.createElement('button');
+        voicesDisabledLink.type = 'button';
+        voicesDisabledLink.className = 'btn btn-sm btn-link';
+        voicesDisabledLink.disabled = true;
+        voicesDisabledLink.textContent = 'Disabled voices link';
+        voicesBody.appendChild(voicesDisabledLink);
+        const vdlCs = getComputedStyle(voicesDisabledLink);
+        row.btnLinkVoicesBodyDisabled = {
+            bg: vdlCs.backgroundColor,
+            color: vdlCs.color,
+            boxShadow: vdlCs.boxShadow,
+            textShadow: vdlCs.textShadow,
+            opacity: vdlCs.opacity,
+        };
+        voicesDisabledLink.remove();
+
+        const voicesHeader = voicesTab.querySelector('.card-header');
+        const voicesHeaderDisabledLink = document.createElement('button');
+        voicesHeaderDisabledLink.type = 'button';
+        voicesHeaderDisabledLink.className = 'btn btn-sm btn-link';
+        voicesHeaderDisabledLink.disabled = true;
+        voicesHeaderDisabledLink.textContent = 'Disabled voices header link';
+        voicesHeader.appendChild(voicesHeaderDisabledLink);
+        const vhdlCs = getComputedStyle(voicesHeaderDisabledLink);
+        row.btnLinkVoicesHeaderDisabled = {
+            bg: vhdlCs.backgroundColor,
+            color: vhdlCs.color,
+            boxShadow: vhdlCs.boxShadow,
+            textShadow: vhdlCs.textShadow,
+            opacity: vhdlCs.opacity,
+        };
+        voicesHeaderDisabledLink.remove();
         for (const cls of solidVariants) {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -1039,6 +1145,7 @@ def render_pc98_chrome_cases():
         const setupStep = setupHeader.querySelector('.step-indicator.step-active');
         const setupStepCs = setupStep ? getComputedStyle(setupStep) : null;
         const batchSwitch = document.getElementById('script-batch-mode');
+        if (batchSwitch) { batchSwitch.checked = false; }
         const batchSwitchCs = batchSwitch ? getComputedStyle(batchSwitch) : null;
         const shortcutsBadge = document.getElementById('btn-editor-shortcuts');
         const shortcutsCs = shortcutsBadge ? getComputedStyle(shortcutsBadge) : null;
@@ -1053,9 +1160,11 @@ def render_pc98_chrome_cases():
             scriptBatchSwitchBorderInput: batchSwitchCs
                 ? resolveCssColor(batchSwitchCs.getPropertyValue('--border-input'))
                 : null,
+            scriptBatchSwitchBorderTopColor: batchSwitchCs ? batchSwitchCs.borderTopColor : null,
             shortcutsBadgeBorder: shortcutsCs
                 ? { width: shortcutsCs.borderTopWidth, style: shortcutsCs.borderTopStyle, color: shortcutsCs.borderTopColor }
                 : null,
+            shortcutsBadgeColor: shortcutsCs ? shortcutsCs.color : null,
             ingestBtnDecoration: ingestBtnCs ? ingestBtnCs.textDecorationLine : null,
             editorToolbarBorder: editorToolbarCs
                 ? {
@@ -1064,6 +1173,7 @@ def render_pc98_chrome_cases():
                     right: editorToolbarCs.borderRightWidth,
                     bottomWidth: editorToolbarCs.borderBottomWidth,
                     bottomStyle: editorToolbarCs.borderBottomStyle,
+                    boxShadow: editorToolbarCs.boxShadow,
                 }
                 : null,
             reportsIntro: reportsIntroCs
@@ -1218,6 +1328,17 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 self.assertEqual("none", got["textShadow"])
                 self.assertEqual("1", got["opacity"])
                 self.assertEqual(_hex_to_rgb(toks["--pc98-disabled-ink"]), got["color"])
+            for check_name, key in (
+                ("btn-link-voices-body-disabled", "btnLinkVoicesBodyDisabled"),
+                ("btn-link-voices-header-disabled", "btnLinkVoicesHeaderDisabled"),
+            ):
+                with self.subTest(theme=theme, check=check_name):
+                    got = row[key]
+                    self.assertEqual("rgba(0, 0, 0, 0)", got["bg"])
+                    self.assertEqual("none", got["boxShadow"])
+                    self.assertEqual("none", got["textShadow"])
+                    self.assertEqual("1", got["opacity"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-disabled-ink"]), got["color"])
 
     def test_disabled_solid_buttons_fall_back_to_plain_face_and_disabled_ink(self):
         """Disabled solid variants revert to --pc98-face and --pc98-disabled-ink at full opacity."""
@@ -1325,11 +1446,16 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                         _hex_to_rgb(toks["--pc98-win-border-input"]),
                         polish["scriptBatchSwitchBorderInput"],
                     )
+                    self.assertEqual(
+                        _hex_to_rgb(toks["--pc98-frame"]),
+                        polish["scriptBatchSwitchBorderTopColor"],
+                    )
             with self.subTest(theme=theme, check="P3-shortcuts-badge-frame"):
                 border = polish["shortcutsBadgeBorder"]
                 self.assertEqual("1px", border["width"])
                 self.assertEqual("solid", border["style"])
                 self.assertEqual(_hex_to_rgb(toks["--pc98-frame"]), border["color"])
+                self.assertEqual(_hex_to_rgb(toks["--text-primary"]), polish["shortcutsBadgeColor"])
             with self.subTest(theme=theme, check="P4-ingest-step-button-no-underline"):
                 self.assertEqual("none", polish["ingestBtnDecoration"])
             with self.subTest(theme=theme, check="P5-editor-toolbar-no-nested-frame"):
@@ -1343,6 +1469,7 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 else:
                     self.assertEqual("3px", tb["bottomWidth"])
                     self.assertEqual("double", tb["bottomStyle"])
+                self.assertEqual("none", tb["boxShadow"])
             with self.subTest(theme=theme, check="P6-advanced-intro-window-framing"):
                 top_intro = polish["reportsIntro"]
                 nested_intro = polish["designerIntro"]

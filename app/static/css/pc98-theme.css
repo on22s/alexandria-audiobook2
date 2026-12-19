@@ -240,7 +240,7 @@ html[data-theme^="pc98"] #editor-tab .editor-toolbar {
     color: var(--pc98-title-ink);
     border: 0;
     border-bottom: var(--pc98-title-rule);
-    box-shadow: var(--pc98-window-shadow);
+    box-shadow: none;
 }
 html[data-theme^="pc98"] .editor-drawer {
     box-shadow: -4px 0 0 var(--pc98-frame);
@@ -394,7 +394,7 @@ html[data-theme^="pc98"] .btn-link:is(:disabled, .disabled) {
     background: transparent;
     border-color: transparent;
     box-shadow: none;
-    color: var(--pc98-disabled-ink);
+    color: var(--pc98-disabled-ink) !important;
     text-shadow: none;
     opacity: 1;
 }
@@ -1023,6 +1023,9 @@ html[data-theme^="pc98"] .text-warning {
 }
 html[data-theme^="pc98"] :is(.text-muted, .text-secondary, .text-body-secondary) {
     color: var(--text-muted) !important;
+}
+html[data-theme="pc98"] .text-dark {
+    color: var(--text-primary) !important;
 }
 html[data-theme="pc98-dark"] .text-dark:not(:is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary) .text-dark, :is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary).text-dark) {
     color: var(--text-primary) !important;
