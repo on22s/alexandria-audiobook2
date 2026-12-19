@@ -393,6 +393,77 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                         response.json()["detail"],
                     )
 
+                # Non-interned "chunk" + auto uses status_only=True; below-"chunk" calls full capability.
+                dynamic_chunk = "".join(["chu", "nk"])
+                pref_auto = {"timing_mode": "auto", "timing_device": "cpu", "timing_language": "English"}
+                with ExitStack() as stack:
+                    for p in _base_patches(pref_auto):
+                        stack.enter_context(p)
+                    stack.enter_context(patch.object(
+                        readalong_export, "get_epub_receipt_timing_mode", return_value=dynamic_chunk))
+                    cap_mock = stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_capability",
+                        return_value={"available": False, "reason": "not ready"}))
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_device_policy",
+                        return_value={"timing_mode": "chunk", "device": "cpu"}))
+                    with self.subTest(site="chunk_auto_status_only"):
+                        editor._require_readaloud_timing_current(receipt)
+                    cap_mock.assert_called_once_with(editor.ROOT_DIR, status_only=True)
+
+                with ExitStack() as stack:
+                    for p in _base_patches(pref_auto):
+                        stack.enter_context(p)
+                    stack.enter_context(patch.object(
+                        readalong_export, "get_epub_receipt_timing_mode", return_value="a"))
+                    cap_mock = stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_capability", return_value=capability))
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_device_policy",
+                        return_value={"timing_mode": "a", "device": "cpu"}))
+                    with self.subTest(site="below_chunk_full_capability"):
+                        editor._require_readaloud_timing_current(receipt)
+                    cap_mock.assert_called_once_with(editor.ROOT_DIR)
+
+                # Non-dict capability stays a plain 409 (no AttributeError) and passes ROOT_DIR.
+                with ExitStack() as stack:
+                    for p in _base_patches(pref_no_lang):
+                        stack.enter_context(p)
+                    cap_mock = stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_capability", return_value=None))
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_device_policy",
+                        side_effect=ValueError("Qwen alignment is not ready.")))
+                    with self.subTest(site="non_dict_capability"):
+                        response = client.get("/api/readaloud_epub")
+                    cap_mock.assert_called_once_with(editor.ROOT_DIR)
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertNotIn("message_key", response.json())
+                self.assertIn("Qwen alignment is not ready.", response.json()["detail"])
+
+                # Site 2: verify exact BytesIO payload and empty/"und" language rejection.
+                for tag_val in ("", "und"):
+                    with ExitStack() as stack:
+                        for p in _base_patches(pref_no_lang):
+                            stack.enter_context(p)
+                        lang_mock = stack.enter_context(patch.object(
+                            epub_readaloud, "get_epub_language_from_path", return_value=tag_val))
+                        with self.subTest(site="lang_missing_tag", tag=tag_val):
+                            response = client.get("/api/readaloud_epub")
+                        self.assertEqual(b"epub", lang_mock.call_args.args[0].read())
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertIn("EPUB has no usable dc:language", response.json()["detail"])
+
+                with ExitStack() as stack:
+                    for p in _base_patches(pref_no_lang):
+                        stack.enter_context(p)
+                    lang_mock = stack.enter_context(patch.object(
+                        epub_readaloud, "get_epub_language_from_path", return_value="en"))
+                    with self.subTest(site="lang_valid_bytesio"):
+                        response = client.get("/api/readaloud_epub")
+                    self.assertEqual(b"epub", lang_mock.call_args.args[0].read())
+                self.assertEqual(200, response.status_code, response.text)
+
                 # Site 2: timing language unavailable (inner and outer OSError + ValueError)
                 leaked_2_inner = "/synthetic/retained/lang.epub"
                 leaked_2_outer = "/synthetic/retained/source.epub"
@@ -776,9 +847,22 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                                 self.assertLogs("AlexandriaUI", level="WARNING") as captured:
                             cap = qwen_runtime.get_qwen_capability(str(root))
                             response = client.get("/api/readaloud_epub")
-                    self.assertFalse(cap["available"])
-                    self.assertTrue(cap.get("runtime_os_error"))
-                    self.assertEqual(expected_reason, cap["reason"])
+                    self.assertEqual(
+                        {
+                            "available": False,
+                            "python": str(fake_py),
+                            "model_dir": str(fake_model),
+                            "devices": [],
+                            "languages": [],
+                            "qwen_asr_version": None,
+                            "cpu_fallback": False,
+                            "provider_digest": None,
+                            "runtime_identity": None,
+                            "reason": expected_reason,
+                            "runtime_os_error": True,
+                        },
+                        cap,
+                    )
                     self._assert_keyed_409_no_leak(
                         response, captured,
                         key="error.epub.timing_runtime_unavailable",
@@ -889,6 +973,19 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 self.assertTrue(any(
                     record.getMessage() == "Qwen model shard index check failed" and record.exc_info
                     for record in captured.records))
+
+                with self.subTest(case="model_shard_index_valueerror"):
+                    issues, _langs = qwen_runtime.get_model_issues(str(shard_model))
+                self.assertIn("model shard index has no weight map", issues)
+
+                import inspect
+                with self.subTest(case="not_ready_signature_and_default"):
+                    param = inspect.signature(qwen_runtime._not_ready).parameters["runtime_os_error"]
+                    self.assertIs(False, param.default)
+                    self.assertIs(inspect.Parameter.KEYWORD_ONLY, param.kind)
+                    with self.assertRaises(TypeError):
+                        qwen_runtime._not_ready("r", "p", "m", True)
+                    self.assertNotIn("runtime_os_error", qwen_runtime._not_ready("r", "p", "m"))
 
                 # Capability endpoint also stays path-free on real OSError.
                 with ExitStack() as stack:
