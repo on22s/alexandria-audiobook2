@@ -2940,10 +2940,16 @@ _DIALOGUE_QUOTE_PREFIX = re.compile(
 _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
 _PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
 _WRITTEN_MIMIC_NOUN = (
-    r"(?:posters?|signs?|banners?|headlines?|placards?|notices?|billboards?|"
-    r"leaflets?|flyers?|pamphlets?|captions?|labels?|plaques?|pages?|screens?|"
-    r"boards?|walls?|cards?|tickets?|badges?|stickers?|newspapers?|articles?|"
+    r"(?:posters?|signs?|banners?|headlines?|placards?|notices?|"
+    r"billboards?|signboards?|noticeboards?|boards|"
+    r"leaflets?|flyers?|pamphlets?|captions?|labels?|plaques?|"
+    r"pages|(?:each|front|title)\s+page|screens?|"
+    r"walls?|cards?|tickets?|badges?|stickers?|newspapers?|articles?|"
     r"inscriptions?|murals?)"
+)
+_WRITTEN_PREP_PHRASE = (
+    r"(?:\s+(?:along|on|by|in|at|over|near|above|across|around|outside|inside|beside|behind|beneath|under|from|of|for)"
+    r"(?:\s+[a-z’'-]+){1,4})?"
 )
 _MIMICRY_VERB_PHRASE = (
     r"(?:\s+[\w’'-]+ly)?"
@@ -2955,8 +2961,9 @@ _MIMICRY_NAMED_PREFIX = re.compile(
     rf"(?:^|[.!?;,:\n])\s*(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _WRITTEN_MIMIC_PREFIX = re.compile(
-    rf"(?:^|[.!?;,:\n])\s*(?:[\w’'-]+\s+){{0,3}}{_WRITTEN_MIMIC_NOUN}{_MIMICRY_VERB_PHRASE}",
-    re.IGNORECASE,
+    rf"(?:^|(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bProf)(?<!\bRev)[.!?;,:\n])\s*"
+    rf"(?:(?i:{_WRITTEN_MIMIC_NOUN})|(?:[A-Z][a-z’'-]*\s+)?(?:[a-z’'-]+\s+){{0,2}}{_WRITTEN_MIMIC_NOUN})"
+    rf"{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
 )
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
@@ -4120,18 +4127,8 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 role = "AMBIGUOUS"
                 if abstention_sink is not None:
                     abstention_sink.append({"start": start, "end": end, "reason": abstention.reason})
-            has_continuations = bool(cont_set) and any(start < offset < end for offset in cont_set)
-            stripped_body = (
-                "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
-                if cont_set else body
-            )
-            paragraph_read_lead = (
-                bool(_BLANK_LINE.search(prefix[len(prefix.rstrip()):]))
-                and bool(_AUTO_BARE_READ.search(prefix))
-            )
             if (role == "NARRATOR" and _is_auto_letter_lead(text[:start])
-                    and (has_continuations or paragraph_read_lead)
-                    and not _contains_paired_quote(stripped_body)):
+                    and _is_quoted_letter_span(text, start, end, cont_set, prefix=prefix)):
                 role = None
             if role == "AMBIGUOUS":
                 role = None
@@ -4139,9 +4136,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Literal regions may voice a display or absorb the article as a speaker label.
                 changed = True
             elif (role is None and not (attached and (_AUTO_ARTICLE.search(prefix) or _AUTO_ORIGIN_PREDICATE.match(suffix)))
-                  and not ((_AUTO_BARE_READ.search(prefix)
-                            or (has_continuations and _is_auto_letter_lead(text[:start])))
-                           and not _contains_paired_quote(stripped_body))):
+                  and not _is_quoted_letter_span(text, start, end, cont_set, prefix=prefix, allow_inline_read=True)):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
@@ -4871,6 +4866,27 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
     return {**analysis, "unverified_carried_ranges": [(0, stop), *ranges[1:]]}
 
 
+def _is_quoted_letter_span(source_text, start, end, cont_set, *, prefix=None, allow_inline_read=False):
+    """True when paired quote `(start, end)` is a reopened or paragraph-read letter (#3482, Rule 15)."""
+    has_cont = bool(cont_set) and any(start < offset < end for offset in cont_set)
+    body = source_text[start + 1:end]
+    stripped_body = (
+        "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
+        if has_cont else body
+    )
+    if _contains_paired_quote(stripped_body):
+        return False
+    lead_prefix = source_text[:start] if prefix is None else prefix
+    if has_cont:
+        return bool(_AUTO_BARE_READ.search(lead_prefix) or _is_auto_letter_lead(source_text[:start]))
+    if allow_inline_read:
+        return bool(_AUTO_BARE_READ.search(lead_prefix))
+    return bool(
+        _BLANK_LINE.search(lead_prefix[len(lead_prefix.rstrip()):])
+        and _AUTO_BARE_READ.search(lead_prefix)
+    )
+
+
 def _get_reopened_letter_ranges(source_text):
     """Return [(start, end + 1), ...] for quoted letters after a reading/writing lead (#3482)."""
     continuations = []
@@ -4881,22 +4897,10 @@ def _get_reopened_letter_ranges(source_text):
     ranges = []
     other_paired = []
     for start, end in paired:
-        has_cont = bool(cont_set) and any(start < offset < end for offset in cont_set)
-        body = source_text[start + 1:end]
-        stripped_body = (
-            "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
-            if has_cont else body
-        )
-        prefix = source_text[:start]
-        if not _contains_paired_quote(stripped_body):
-            if has_cont and (_AUTO_BARE_READ.search(prefix) or _is_auto_letter_lead(prefix)):
-                ranges.append((start, end + 1))
-                continue
-            if (not has_cont and _BLANK_LINE.search(prefix[len(prefix.rstrip()):])
-                    and _AUTO_BARE_READ.search(prefix)):
-                ranges.append((start, end + 1))
-                continue
-        other_paired.append((start, end))
+        if _is_quoted_letter_span(source_text, start, end, cont_set):
+            ranges.append((start, end + 1))
+        else:
+            other_paired.append((start, end))
     return ranges, tuple(other_paired)
 
 
@@ -5077,7 +5081,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     spoken_ranges = content_ranges
     narrator_ranges = [*content_ranges, *letter_ranges] if letter_ranges else content_ranges
     narrator_outside = (
-        _get_narrator_outside_with_letters(source_text, non_letter_paired)
+        [*outside, *_get_narrator_outside_with_letters(source_text, non_letter_paired)]
         if letter_ranges else outside
     )
     inner_terms = source_analysis.get("inner_quote_terms")
@@ -5090,7 +5094,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if not isinstance(entry, dict):
             continue
         text = str(entry.get("text") or "")
-        placed = _place_row(source_text, text, cursor) if (spoken_ranges or letter_ranges) else None
+        placed = _place_row(source_text, text, cursor) if spoken_ranges else None
         if placed:
             cursor = placed[1]
         entry_type = entry.get("type")
@@ -5874,12 +5878,13 @@ def _get_system_checkpoint_end(rows, cursor, source, analysis):
     return None
 
 
-def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None):
+def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None, check_labels=True):
     """Locate the existing exact-word boundary before a role-checked chunk."""
     end = _get_checkpoint_word_end(rows, cursor, source, system_analysis is not None)
     if end is None and system_analysis is not None:
         end = _get_system_checkpoint_end(rows, cursor, source, system_analysis)
-    if end is not None and any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end]):
+    if (check_labels and end is not None
+            and any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end])):
         regions = (system_analysis or analyze_outer_quote_regions(source)).get("regions") or [
             {"type": "NARRATOR", "text": source}
         ]
@@ -6459,6 +6464,8 @@ def _get_source_label_mismatch(rows, regions, *, model_system=False):
                 return index, rows
             printed = region["source_label"]
             if label != printed:
+                if not label.replace(":", "").replace("：", "").strip():
+                    return index, rows
                 # Compare both cues on the same printed speech. Nonverbal
                 # attribution ignores the cue, so it cannot prove a match.
                 text = region["text"]
@@ -6832,28 +6839,36 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
         rows, cursor, chunk, system_analysis=analysis if model_system else None)
 
 
-def _get_saved_range_end(rows, cursor, source, final):
+def _get_saved_range_end(rows, cursor, source, final, *, check_labels=True):
     if not final:
-        return _get_ordinary_checkpoint_end(rows, cursor, source)
+        return _get_ordinary_checkpoint_end(rows, cursor, source, check_labels=check_labels)
     saved = " ".join(row.get("text", "") for row in rows[cursor:] if isinstance(row, dict))
     if any(words(saved) == target for words, target in _iter_checkpoint_word_variants(source)):
         return len(rows)
     return None
 
 
+def _check_ordinary_range_labels(rows, cursor, end, chunks, analyses):
+    """Validate `source_label` rows in `rows[cursor:end]` against per-chunk `analyses` (#3367)."""
+    if end is None or not any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end]):
+        return end
+    chunk_analyses = analyses if analyses else [analyze_outer_quote_regions(chunk) for chunk in chunks]
+    chunk_regions = [
+        region
+        for chunk, analysis in zip(chunks, chunk_analyses, strict=True)
+        for region in (analysis["regions"] or [{"type": "NARRATOR", "text": chunk}])
+    ]
+    if _get_source_label_mismatch(rows[cursor:end], chunk_regions)[0] is not None:
+        return None
+    return end
+
+
 def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     """Check complete pauses at their positions in the ordinary word comparison."""
     source = " ".join(chunks)
-    end = _get_saved_range_end(rows, cursor, source, final)
-    if end is not None and any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end]):
-        chunk_analyses = analyses if analyses else [analyze_outer_quote_regions(chunk) for chunk in chunks]
-        chunk_regions = [
-            region
-            for chunk, analysis in zip(chunks, chunk_analyses, strict=True)
-            for region in (analysis["regions"] or [{"type": "NARRATOR", "text": chunk}])
-        ]
-        if _get_source_label_mismatch(rows[cursor:end], chunk_regions)[0] is not None:
-            return None
+    end = _check_ordinary_range_labels(
+        rows, cursor, _get_saved_range_end(rows, cursor, source, final, check_labels=False), chunks, analyses
+    )
     if not any(a.get("auto_quote_pauses") for a in analyses):
         return end
     if end is None:
@@ -6864,7 +6879,12 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
             if not analysis.get("auto_quote_pauses"):
                 continue
             if start < index:
-                cursor = _get_ordinary_checkpoint_end(rows, cursor, " ".join(chunks[start:index]))
+                next_cursor = _get_ordinary_checkpoint_end(
+                    rows, cursor, " ".join(chunks[start:index]), check_labels=False
+                )
+                cursor = _check_ordinary_range_labels(
+                    rows, cursor, next_cursor, chunks[start:index], analyses[start:index]
+                )
                 if cursor is None:
                     return None
             cursor = _get_exact_chunk_end(rows, cursor, chunks[index], analysis, auto_quote_roles=True)
@@ -6873,7 +6893,8 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
             start = index + 1
         if start == len(chunks) and not final:
             return cursor
-        return _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final)
+        tail_end = _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final, check_labels=False)
+        return _check_ordinary_range_labels(rows, cursor, tail_end, chunks[start:], analyses[start:])
 
     pauses = []
     regions = []
@@ -8606,8 +8627,9 @@ _HEBREW_PREFIX_RE = re.compile(r"(?:[וש]?[בלכמה]|[וש])$")
 # Korean honorifics and postpositional particles attached without a space.
 _KOREAN_SUFFIX_RE = re.compile(
     r"(?:씨|님|군|양)?"
-    r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이신|이시다|이셨다|이셔서|이시며|이시고|이시라|이시|이다|였다|인|[이가은는을를의에도만로와과랑야아께])?"
-    r"[은는도만]?"
+    r"(?:(?:이신|인)|"
+    r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이시다|이셨다|이셔서|이시며|이시고|이시라|이시|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
+    r"[은는도만]?)"
 )
 # A consonant-final given name can insert 이 before a particle.
 # Keep this distinct from the subject particle 이 and the honorifics above.
@@ -8932,18 +8954,19 @@ def is_attested_name(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
 
 
 def _build_combining_mark_class():
-    """Return a regex character-class body for BMP Unicode combining marks (Mn/Mc/Me) (#3417)."""
+    """Return a regex character-class body for Unicode combining marks (Mn/Mc/Me) (#3417)."""
     ranges = []
     start = end = None
-    for cp in range(0x0300, 0x10000):
-        if unicodedata.category(chr(cp)) in ("Mn", "Mc", "Me"):
-            if start is None:
-                start = end = cp
-            elif cp == end + 1:
-                end = cp
-            else:
-                ranges.append((start, end))
-                start = end = cp
+    for lo, hi in ((0x0300, 0x20000), (0xE0100, 0xE01F0)):
+        for cp in range(lo, hi):
+            if unicodedata.category(chr(cp)) in ("Mn", "Mc", "Me"):
+                if start is None:
+                    start = end = cp
+                elif cp == end + 1:
+                    end = cp
+                else:
+                    ranges.append((start, end))
+                    start = end = cp
     if start is not None:
         ranges.append((start, end))
     return "".join(chr(a) if a == b else f"{chr(a)}-{chr(b)}" for a, b in ranges)
@@ -17930,7 +17953,7 @@ def _get_direct_speech_tag(tail, roster_keys):
                 return tag if tag.end("after") > title.end() else None
             # "said Gen. Vale left." ends at the roster name. Match again
             # up to its period so both proof offsets end there too.
-            if unicodedata.normalize("NFC", title[0][:-1]).casefold() in roster_keys:
+            if title[0][:-1].casefold() in roster_keys:
                 return _SOURCE_SPEECH_TAG.match(tail, 0, title.end())
             return tag
         words = name.split()
@@ -18370,7 +18393,8 @@ def _get_tag_source_index(source_text):
     # establish an undotted name. A lone letter can also name the letter
     # itself, so an initial always needs a roster match (#2918).
     undotted = {unicodedata.normalize("NFC", word[0]).casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
-                if len(word[0]) > 1 and word[0][0].isupper()
+                if sum(1 for ch in word[0] if unicodedata.category(ch) not in ("Mn", "Mc", "Me")) > 1
+                and word[0][0].isupper()
                 and not _TAG_PERIOD.match(folded, word.end())}
     return spans, span_index, folded, offsets, undotted
 

@@ -2,12 +2,29 @@
 
 import unittest
 
+from generate_script import LLMGenParams
 import pass_quality as pq
 import three_pass_generate as tp
 
 
 def _seg(text, role="NARRATOR", **extra):
     return {"type": role, "text": text, **extra}
+
+
+def _counted_controls(chunks, counts, *, auto=True, model_system=False):
+    params = LLMGenParams(
+        segmentation="auto" if auto else "standard",
+        quoted_must_be_spoken=True,
+        unquoted_must_be_narrator=True,
+        model_system=model_system,
+    )
+    decisions = [d[1] for d in tp.get_step1_quote_decisions(chunks, params)]
+    return dict(
+        segment_controls=params,
+        quote_resolutions=decisions,
+        resolutions=[d or "clean" for d in decisions],
+        segment_chunk_counts=counts,
+    )
 
 
 class SourceLabelGateTests3367(unittest.TestCase):
@@ -31,6 +48,13 @@ class SourceLabelGateTests3367(unittest.TestCase):
             for model_system in (True, False):
                 with self.subTest(auto=auto, model_system=model_system):
                     qa = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=auto)
+                    controls = _counted_controls([chunk], [len(bad_rows)], auto=auto, model_system=model_system)
+                    valid_rows = good_rows if (auto or model_system) else [
+                        _seg("‘\u2009！…\u2009’", "NARRATOR"),
+                        _seg("(The surveyor sighed.)"),
+                        _seg("Hold, hold!", "SPOKEN"),
+                        _seg("she called from the quay."),
+                    ]
                     bad = pq.validate_segment_quality(
                         chunk, bad_rows, qa, auto_quote_roles=auto, model_system=model_system
                     )
@@ -43,13 +67,28 @@ class SourceLabelGateTests3367(unittest.TestCase):
                     )
                     self.assertFalse(
                         pq._matches_accepted_completed_prefix(
-                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system
+                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
+                    self.assertFalse(
+                        pq.is_completed_prefix_matching(
+                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
                         )
                     )
                     good = pq.validate_segment_quality(
-                        chunk, good_rows, qa, auto_quote_roles=auto, model_system=model_system
+                        chunk, valid_rows, qa, auto_quote_roles=auto, model_system=model_system
                     )
                     self.assertTrue(good["passed"], good["findings"])
+                    self.assertTrue(
+                        pq._matches_accepted_completed_prefix(
+                            valid_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
+                    self.assertTrue(
+                        pq.is_completed_prefix_matching(
+                            valid_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
 
     def test_invented_source_label_on_ordinary_chunk_refused_in_all_paths(self):
         chunk = "She looked up. “Move now!”"
@@ -57,10 +96,15 @@ class SourceLabelGateTests3367(unittest.TestCase):
             _seg("She looked up."),
             _seg("Move now!", "SPOKEN", source_label="Rin"),
         ]
+        good_rows = [
+            _seg("She looked up."),
+            _seg("Move now!", "SPOKEN"),
+        ]
         for auto in (True, False):
             for model_system in (True, False):
                 with self.subTest(auto=auto, model_system=model_system):
                     qa = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=auto)
+                    controls = _counted_controls([chunk], [len(bad_rows)], auto=auto, model_system=model_system)
                     report = pq.validate_segment_quality(
                         chunk, bad_rows, qa, auto_quote_roles=auto, model_system=model_system
                     )
@@ -72,16 +116,33 @@ class SourceLabelGateTests3367(unittest.TestCase):
                     )
                     self.assertFalse(
                         pq._matches_accepted_completed_prefix(
-                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system
+                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
+                    self.assertFalse(
+                        pq.is_completed_prefix_matching(
+                            bad_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
+                    self.assertTrue(
+                        pq._matches_accepted_completed_prefix(
+                            good_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
+                        )
+                    )
+                    self.assertTrue(
+                        pq.is_completed_prefix_matching(
+                            good_rows, [chunk], 1, auto_quote_roles=auto, model_system=model_system, **controls
                         )
                     )
 
     def test_invented_source_label_on_narration_only_chunk_refused(self):
         chunk = "The rain fell steadily on the quay."
         bad_rows = [_seg(chunk, "NARRATOR", source_label="Rin")]
+        good_rows = [_seg(chunk, "NARRATOR")]
         for auto in (True, False):
             with self.subTest(auto=auto):
                 qa = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=auto)
+                controls = _counted_controls([chunk], [1], auto=auto)
                 self.assertFalse(
                     pq.validate_segment_quality(chunk, bad_rows, qa, auto_quote_roles=auto)["passed"]
                 )
@@ -89,22 +150,39 @@ class SourceLabelGateTests3367(unittest.TestCase):
                     pq._matches_exact_completed_prefix(bad_rows, [chunk], 1, auto_quote_roles=auto)
                 )
                 self.assertFalse(
-                    pq._matches_accepted_completed_prefix(bad_rows, [chunk], 1, auto_quote_roles=auto)
+                    pq._matches_accepted_completed_prefix(bad_rows, [chunk], 1, auto_quote_roles=auto, **controls)
+                )
+                self.assertFalse(
+                    pq.is_completed_prefix_matching(bad_rows, [chunk], 1, auto_quote_roles=auto, **controls)
+                )
+                self.assertTrue(
+                    pq._matches_accepted_completed_prefix(good_rows, [chunk], 1, auto_quote_roles=auto, **controls)
+                )
+                self.assertTrue(
+                    pq.is_completed_prefix_matching(good_rows, [chunk], 1, auto_quote_roles=auto, **controls)
                 )
 
     def test_genuine_source_backed_label_passes_and_non_string_or_wrong_label_refused(self):
         chunk = "Nia: “Turn it now!”\n\nShe stepped back."
         qa = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=False)
+        controls = _counted_controls([chunk], [2], auto=False)
         for valid_label in ("Nia", "NIA", "Nia:"):
             rows = [_seg("Turn it now!", "SPOKEN", source_label=valid_label), _seg("She stepped back.")]
+            exact_rows = [_seg("Nia: Turn it now!", "SPOKEN", source_label=valid_label), _seg("She stepped back.")]
             with self.subTest(valid_label=valid_label):
                 report = pq.validate_segment_quality(chunk, rows, qa, auto_quote_roles=False)
                 self.assertTrue(report["passed"], report["findings"])
                 self.assertEqual(
                     "NIA", tp.get_deterministic_named_entry(rows[0])["speaker"]
                 )
+                self.assertTrue(
+                    pq._matches_accepted_completed_prefix(exact_rows, [chunk], 1, auto_quote_roles=False, **controls)
+                )
+                self.assertTrue(
+                    pq.is_completed_prefix_matching(exact_rows, [chunk], 1, auto_quote_roles=False, **controls)
+                )
         for bad_label in ("Rin", "Bea", True, 42):
-            rows = [_seg("Turn it now!", "SPOKEN", source_label=bad_label), _seg("She stepped back.")]
+            rows = [_seg("Nia: Turn it now!", "SPOKEN", source_label=bad_label), _seg("She stepped back.")]
             with self.subTest(bad_label=bad_label):
                 report = pq.validate_segment_quality(chunk, rows, qa, auto_quote_roles=False)
                 self.assertFalse(report["passed"], report["findings"])
@@ -112,7 +190,10 @@ class SourceLabelGateTests3367(unittest.TestCase):
                     pq._matches_exact_completed_prefix(rows, [chunk], 1, auto_quote_roles=False)
                 )
                 self.assertFalse(
-                    pq._matches_accepted_completed_prefix(rows, [chunk], 1, auto_quote_roles=False)
+                    pq._matches_accepted_completed_prefix(rows, [chunk], 1, auto_quote_roles=False, **controls)
+                )
+                self.assertFalse(
+                    pq.is_completed_prefix_matching(rows, [chunk], 1, auto_quote_roles=False, **controls)
                 )
 
     def test_multi_turn_labeled_and_unlabeled_turns_refuse_invented_or_swapped_labels(self):
@@ -145,23 +226,44 @@ class SourceLabelGateTests3367(unittest.TestCase):
         # Two labeled turns: swapped labels must fail.
         both = "Nia: “Open the gate!”\n\nTala: “Lock the latch!”"
         qa_both = pq.analyze_outer_quote_regions(both, auto_quote_roles=False)
+        controls_both = dict(
+            segment_controls=LLMGenParams(
+                segmentation="standard", quoted_must_be_spoken=True, unquoted_must_be_narrator=True, model_system=False
+            ),
+            quote_resolutions=[None],
+            resolutions=["clean"],
+            segment_chunk_counts=[2],
+        )
         good_both = [
             _seg("Open the gate!", "SPOKEN", source_label="Nia"),
             _seg("Lock the latch!", "SPOKEN", source_label="Tala"),
         ]
         self.assertTrue(pq.validate_segment_quality(both, good_both, qa_both, auto_quote_roles=False)["passed"])
+        self.assertTrue(
+            pq._matches_accepted_completed_prefix(good_both, [both], 1, auto_quote_roles=False, **controls_both)
+        )
+        self.assertTrue(
+            pq.is_completed_prefix_matching(good_both, [both], 1, auto_quote_roles=False, **controls_both)
+        )
         swapped_both = [
             _seg("Open the gate!", "SPOKEN", source_label="Tala"),
             _seg("Lock the latch!", "SPOKEN", source_label="Nia"),
+        ]
+        exact_swapped_both = [
+            _seg("Nia: Open the gate!", "SPOKEN", source_label="Tala"),
+            _seg("Tala: Lock the latch!", "SPOKEN", source_label="Nia"),
         ]
         self.assertFalse(
             pq.validate_segment_quality(both, swapped_both, qa_both, auto_quote_roles=False)["passed"]
         )
         self.assertFalse(
-            pq._matches_exact_completed_prefix(swapped_both, [both], 1, auto_quote_roles=False)
+            pq._matches_exact_completed_prefix(exact_swapped_both, [both], 1, auto_quote_roles=False)
         )
         self.assertFalse(
-            pq._matches_accepted_completed_prefix(swapped_both, [both], 1, auto_quote_roles=False)
+            pq._matches_accepted_completed_prefix(swapped_both, [both], 1, auto_quote_roles=False, **controls_both)
+        )
+        self.assertFalse(
+            pq.is_completed_prefix_matching(swapped_both, [both], 1, auto_quote_roles=False, **controls_both)
         )
 
     def test_split_system_continuation_keeps_backed_label_but_refuses_mismatched_continuation(self):
@@ -286,6 +388,138 @@ class SourceLabelGateTests3367(unittest.TestCase):
         lbl_rows = [_seg("Rain fell."), _seg("Nia: Go!", "SPOKEN", source_label="Nia"), _seg("Wind blew.")]
         lbl_sys = pq.analyze_outer_quote_regions(lbl_chunk, auto_quote_roles=False)
         self.assertEqual(2, pq._get_ordinary_checkpoint_end(lbl_rows, 1, lbl_chunk, system_analysis=lbl_sys))
+
+        # S01: default model_system=False must reject split SYSTEM continuations.
+        sys_src = "Bob nodded.\n\nQuest 「go— ''em'. now, acquired.」"
+        sys_qa = pq.analyze_outer_quote_regions(sys_src, auto_quote_roles=False)
+        sys_rows = [
+            _seg("Bob nodded."),
+            _seg("go—", "SYSTEM", source_label="Quest"),
+            _seg("''em'. now, acquired.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertEqual(2, pq._get_source_label_mismatch(sys_rows, sys_qa["regions"])[0])
+        self.assertIsNone(pq._get_source_label_mismatch(sys_rows, sys_qa["regions"], model_system=True)[0])
+
+        # S02: row_offset == active_region[0] (strictly `<`, not `<=`) must reject a continuation label.
+        eq_regions = [
+            {"type": "NARRATOR", "text": "Bob nodded."},
+            {"type": "SYSTEM", "text": "go— now.", "source_label": "Quest"},
+            {"type": "NARRATOR", "text": "Wait."},
+        ]
+        eq_rows = [
+            _seg("Bob nodded."),
+            _seg("go— now.", "SYSTEM", source_label="Quest"),
+            _seg("Wait.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertEqual(2, pq._get_source_label_mismatch(eq_rows, eq_regions, model_system=True)[0])
+
+        # S03: _get_pause_mismatch must forward model_system=True to _get_source_label_mismatch.
+        pause_sys_src = "‘\u2009！…\u2009’\n\nQuest 「go— ''em'. now, acquired.」"
+        pause_sys_qa = pq.analyze_outer_quote_regions(pause_sys_src, auto_quote_roles=True)
+        pause_sys_rows = [
+            _seg("！…", "SPOKEN"),
+            _seg("go—", "SYSTEM", source_label="Quest"),
+            _seg("''em'. now, acquired.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertIsNone(
+            pq._get_pause_mismatch(
+                pause_sys_src,
+                pause_sys_rows,
+                pause_sys_qa.get("auto_quote_pauses") or [(0, 6, "SPOKEN")],
+                True,
+                pause_sys_qa["regions"],
+            )
+        )
+
+        # S04: _get_ordinary_checkpoint_end must pass model_system=True when system_analysis is given.
+        sys_cp_rows = [
+            _seg("Bob nodded."),
+            _seg("Quest go—", "SYSTEM", source_label="Quest"),
+            _seg("''em'. now, acquired.", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertEqual(3, pq._get_ordinary_checkpoint_end(sys_cp_rows, 0, sys_src, system_analysis=sys_qa))
+
+        # S05: _get_ordinary_checkpoint_end must slice rows[cursor:end], not rows[cursor:].
+        trailing_bad = [*lbl_rows[:2], _seg("Wind blew.", "NARRATOR", source_label="Rin")]
+        self.assertEqual(2, pq._get_ordinary_checkpoint_end(trailing_bad, 1, lbl_chunk, system_analysis=lbl_sys))
+
+        # S06: _check_ordinary_range_labels / _get_ordinary_range_end must slice rows[cursor:end], not rows[:end].
+        range_rows = [_seg("Earlier.", "NARRATOR", source_label="Earlier"), _seg("Nia: Go!", "SPOKEN", source_label="Nia"), _seg("Wind blew.")]
+        self.assertEqual(
+            2,
+            pq._get_ordinary_range_end(range_rows, 1, [lbl_chunk], [lbl_sys], final=False),
+        )
+
+        # S07: identical 0-word texts at the same offset must break on the first matching candidate.
+        dup_zero_regions = [
+            {"type": "SPOKEN", "text": "…？", "source_label": "Nia"},
+            {"type": "SPOKEN", "text": "…？", "source_label": "Tala"},
+        ]
+        self.assertIsNone(
+            pq._get_source_label_mismatch(
+                [_seg("…？", "SPOKEN", source_label="Nia"), _seg("…？", "SPOKEN", source_label="Tala")],
+                dup_zero_regions,
+            )[0]
+        )
+
+        # S08: non-string source_label must be refused even when equal to printed label.
+        num_regions = [{"type": "SPOKEN", "text": "Hi!", "source_label": 42}]
+        self.assertEqual(0, pq._get_source_label_mismatch([_seg("Hi!", "SPOKEN", source_label=42)], num_regions)[0])
+
+    def test_f1_trailing_ordinary_chunk_after_pause_refuses_invented_label(self):
+        # F1 (#3367): fallback tail path in _get_ordinary_range_end must validate source_label.
+        c_p = "‘\u2009！…\u2009’\n\nHe sighed."
+        c_inv = "She looked up. “Move now!”"
+        bad_2 = [
+            _seg("！…", "SPOKEN"),
+            _seg("He sighed."),
+            _seg("She looked up."),
+            _seg("Move now!", "SPOKEN", source_label="Rin"),
+        ]
+        good_2 = [
+            _seg("！…", "SPOKEN"),
+            _seg("He sighed."),
+            _seg("She looked up."),
+            _seg("Move now!", "SPOKEN"),
+        ]
+        controls_2 = _counted_controls([c_p, c_inv], [2, 2], auto=True, model_system=False)
+        self.assertFalse(pq._matches_exact_completed_prefix(bad_2, [c_p, c_inv], 2, auto_quote_roles=True, model_system=False))
+        self.assertFalse(
+            pq.is_completed_prefix_matching(bad_2, [c_p, c_inv], 2, auto_quote_roles=True, model_system=False, **controls_2)
+        )
+        self.assertTrue(
+            pq.is_completed_prefix_matching(good_2, [c_p, c_inv], 2, auto_quote_roles=True, model_system=False, **controls_2)
+        )
+        # 3-chunk variant and narration trailing chunk.
+        bad_3 = [_seg("Alice nodded."), *bad_2]
+        self.assertFalse(
+            pq._matches_exact_completed_prefix(bad_3, ["Alice nodded.", c_p, c_inv], 3, auto_quote_roles=True, model_system=False)
+        )
+        bad_narr = [_seg("！…", "SPOKEN"), _seg("He sighed."), _seg("Rain fell steadily.", "NARRATOR", source_label="Rin")]
+        self.assertFalse(
+            pq._matches_exact_completed_prefix(bad_narr, [c_p, "Rain fell steadily."], 2, auto_quote_roles=True, model_system=False)
+        )
+
+    def test_f2_multi_chunk_genuine_labeled_exact_recovery_final_false_and_n1_unknown_labels(self):
+        # F2 (#3367): multi-chunk genuine labeled exact recovery with final=False must not lose paragraph-start labels.
+        chunks = ["Alice sighed.", "Nia: “Turn it now!”", 'The sign read "Keep Out" by the gate.']
+        rows = [
+            _seg("Alice sighed."),
+            _seg("Nia: Turn it now!", "SPOKEN", source_label="Nia"),
+            _seg('The sign read "Keep Out" by the gate.'),
+        ]
+        self.assertTrue(pq._matches_exact_completed_prefix(rows, chunks, 3, auto_quote_roles=True))
+
+        # N1 (#3367): whitespace-only and colon-only labels must be rejected even on `???:`.
+        unk_chunk = "???: “Who goes there?”"
+        unk_qa = pq.analyze_outer_quote_regions(unk_chunk, auto_quote_roles=False)
+        for bad_label in ("   ", ":", "::", " : ", "\t\n"):
+            with self.subTest(bad_label=bad_label):
+                bad_rows = [_seg("Who goes there?", "SPOKEN", source_label=bad_label)]
+                self.assertEqual(0, pq._get_source_label_mismatch(bad_rows, unk_qa["regions"])[0])
+        self.assertIsNone(
+            pq._get_source_label_mismatch([_seg("Who goes there?", "SPOKEN", source_label="???")], unk_qa["regions"])[0]
+        )
 
 
 class QuoteGateLetterLeadsTests3482(unittest.TestCase):
@@ -431,6 +665,71 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
         ]
         self.assertFalse(pq.validate_segment_quality(surrounded, swallow_lead, qa_sur, auto_quote_roles=False)["passed"])
 
+        # F4 (#3482): segmentation="lexical" chunk with both a lexical quote and a quoted letter keeps NARRATOR lexical row valid.
+        lex_src = 'He called the skill "Flame" at once.\n\nThe note read:\n\n"First line.\n\n"Second line."'
+        lex_qa = pq.classify_lexical_quote_regions(lex_src, pq.analyze_outer_quote_regions(lex_src, auto_quote_roles=False))
+        for letter_role in ("SPOKEN", "NARRATOR"):
+            with self.subTest(lexical_letter_role=letter_role):
+                lex_rows = [
+                    _seg("He called the skill"),
+                    _seg("Flame"),
+                    _seg("at once.\n\nThe note read:"),
+                    _seg("First line.", letter_role),
+                    _seg("Second line.", letter_role),
+                ]
+                rep = pq.validate_segment_quality(lex_src, lex_rows, lex_qa, auto_quote_roles=False)
+                self.assertTrue(rep["passed"], rep["findings"])
+
+        # S10: two letters in one chunk (1-paragraph read: followed by a second letter) both pass as NARRATOR.
+        two_letters = 'The note read:\n\n"First note."\n\nThe letter read:\n\n"Line one.\n\n"Line two."'
+        qa_two = pq.analyze_outer_quote_regions(two_letters, auto_quote_roles=False)
+        self.assertTrue(pq.validate_segment_quality(two_letters, [_seg(two_letters)], qa_two, auto_quote_roles=False)["passed"])
+
+        # S11: _get_reopened_letter_ranges returns exact (start, end + 1) span ending at the closing quote.
+        adjacent = 'The note read:\n\n"First line.\n\n"Second line." x'
+        adj_ranges, _ = pq._get_reopened_letter_ranges(adjacent)
+        self.assertEqual([(16, adjacent.rindex('"') + 1)], adj_ranges)
+        qa_adj = pq.analyze_outer_quote_regions(adjacent, auto_quote_roles=False)
+        bad_adj = [
+            _seg('The note read:\n\n"First line.\n\n"Second line."'),
+            _seg("x", "SPOKEN"),
+        ]
+        self.assertFalse(pq.validate_segment_quality(adjacent, bad_adj, qa_adj, auto_quote_roles=False)["passed"])
+
+        # S12: identical text in an earlier non-letter quote and a later letter requires cursor placement via letter_ranges.
+        repeated_src = '"Line one." he said. The note read:\n\n"Line one."'
+        qa_rep = pq.analyze_outer_quote_regions(repeated_src, auto_quote_roles=False)
+        rep_rows = [
+            _seg("Line one.", "SPOKEN"),
+            _seg("he said. The note read:"),
+            _seg('"Line one."', "NARRATOR"),
+        ]
+        self.assertTrue(pq.validate_segment_quality(repeated_src, rep_rows, qa_rep, auto_quote_roles=False)["passed"])
+
+        # S13: SPOKEN row spanning lead + letter must get mixed_quote_region (uses spoken_ranges, not narrator_ranges).
+        one_para = 'The note read:\n\n"First line."'
+        qa_one = pq.analyze_outer_quote_regions(one_para, auto_quote_roles=False)
+        rep_s13 = pq.validate_segment_quality(one_para, [_seg(one_para, "SPOKEN")], qa_one, auto_quote_roles=False)
+        self.assertFalse(rep_s13["passed"])
+        self.assertIn("mixed_quote_region", [f["code"] for f in rep_s13["findings"]])
+
+        # S14: Auto mode must keep SPOKEN (not free to None) when a reporting tag follows a letter-lead quote (`role == "SPOKEN"`, not `"NARRATOR"`).
+        tagged_letter = 'The letter ran thus:\n\n"First line.\n\n"Second line." he said.'
+        qa_tag = pq.analyze_outer_quote_regions(tagged_letter, auto_quote_roles=True)
+        self.assertIsNone(qa_tag.get("auto_quote_spans"))
+
+        # S15: quoted_must_be_spoken=False must not populate letter_ranges into unverified_ranges for SPOKEN quote checks.
+        rep_s15 = pq.validate_segment_quality(
+            one_para,
+            [_seg("The note read:"), _seg('"First line."', "SPOKEN")],
+            qa_one,
+            quoted_must_be_spoken=False,
+            unquoted_must_be_narrator=True,
+            auto_quote_roles=False,
+        )
+        self.assertFalse(rep_s15["passed"])
+        self.assertIn("mixed_quote_region", [f["code"] for f in rep_s15["findings"]])
+
 
 class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
     """#3483: Written objects repeating words/phrases stay NARRATOR; people mimicking still accept SPOKEN."""
@@ -448,6 +747,15 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             ("Billboards repeated the words", "Sale Today", "along the highway."),
             ("The red poster repeated the phrase", "Buy Now", "on every wall."),
             ("The wooden sign repeated the words", "Keep Out", "along the fence."),
+            ("Each page repeated the words", "Keep Out", "at the top."),
+            ("The front page repeated the phrase", "Crisis!", "all week."),
+            ("The title page repeated the words", "Part One", "in bold."),
+            ("The signboard repeated the words", "No Entry", "by the gate."),
+            ("The noticeboard echoed the phrase", "Closed", "in the hall."),
+            ("The boards repeated the words", "Sale Today", "along the road."),
+            # N3 (#3483): simple prepositional phrase between written noun and verb.
+            ("Signs along the fence repeated the words", "Keep Out", "for a mile."),
+            ("Posters on every wall repeated the phrase", "Buy Now", "all week."),
         )
         for lead, quoted, tail in cases:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -469,6 +777,14 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             ("He repeated the words", "Keep Out", "twice."),
             ("Marianne repeated the phrase", "Buy Now!", "in a sharp tone."),
             ("Anne echoed the words", "Never again!", "under her breath."),
+            # F5 (#3483): human speakers with surnames, titles, or role nouns must keep SPOKEN.
+            ("Mr. Page repeated the words", "Wait!", "loudly."),
+            ("Mr. Sign repeated the words", "Wait!", "loudly."),
+            ("The young page repeated the words", "Your Grace!", "nervously."),
+            ("John Wall repeated the phrase", "Hold on!", "sharply."),
+            ("Tom Card echoed the words", "Never!", "bitterly."),
+            ("The board repeated the words", "No!", "in unison."),
+            ("Lady Banner repeated the phrase", "Stop!", "angrily."),
         ):
             for opener, closer in (('"', '"'), ("“", "”")):
                 text = f"{lead} {opener}{quoted}{closer} {tail}"
@@ -497,6 +813,11 @@ class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
             ("Jose\u0301", "Jose\u0301"),
             ("José", "Jose\u0301"),
             ("Jose\u0301", "José"),
+            # S21: U+0300 combining grave accent at start of range.
+            ("Adèle", "Ade\u0300le"),
+            # S22: Me (U+20DD) and Mc (U+0903) combining marks.
+            ("A\u20ddB", "A\u20ddB"),
+            ("A\u0903B", "A\u0903B"),
         )
         for known, tag in cases:
             with self.subTest(known=known, tag=tag):
@@ -507,12 +828,35 @@ class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
                     {},
                 )
                 self.assertEqual({0: known}, evidence)
-        # Undotted NFC attestation in source text matches NFD tag even without known_names.
-        src_undotted = "“Yes,” said Jose\u0301. José smiled. José nodded. José waved."
-        ev_undotted = pq.get_attribution_tag_evidence(
-            [_seg("Yes,", "SPOKEN")], src_undotted, set(), {}
+        # S24: NFC normalization on direct speech tag title lookup when a period separates an NFD name from a sentence.
+        self.assertEqual(
+            {0: "José"},
+            pq.get_attribution_tag_evidence(
+                [_seg("Yes,", "SPOKEN")],
+                "“Yes,” said Jose\u0301. The door closed.",
+                {"José"},
+                {},
+            ),
         )
-        self.assertEqual({0: "JOSE\u0301"}, ev_undotted)
+        # S25: genuine NFC normalization in undotted (NFD in prose, NFC in tag, and vice versa).
+        src_nfd_prose = "“Yes,” said José. Jose\u0301 smiled. Jose\u0301 nodded. Jose\u0301 waved."
+        self.assertEqual(
+            {0: "JOSÉ"},
+            pq.get_attribution_tag_evidence([_seg("Yes,", "SPOKEN")], src_nfd_prose, set(), {}),
+        )
+        src_nfc_prose = "“Yes,” said Jose\u0301. José smiled. José nodded. José waved."
+        self.assertEqual(
+            {0: "JOSE\u0301"},
+            pq.get_attribution_tag_evidence([_seg("Yes,", "SPOKEN")], src_nfc_prose, set(), {}),
+        )
+        # F6 (#3417 / #2918): NFD lone letters (precomposable and non-precomposable) must stay blocked.
+        for lone in ("A\u0301", "И\u0301", "Á"):
+            with self.subTest(lone=lone):
+                src_lone = f"“Yes,” said {lone}. {lone} smiled. {lone} nodded. {lone} waved."
+                self.assertEqual({}, pq.get_attribution_tag_evidence([_seg("Yes,", "SPOKEN")], src_lone, set(), {}))
+        # S23 & N5: combining-mark class includes final range (U+E01EF) and non-BMP SMP marks (U+101FD).
+        self.assertIn("\U000e01ef", pq._COMBINING_MARK_CHARS)
+        self.assertIn("\U000101fd", pq._COMBINING_MARK_CHARS)
 
 
 class KoreanAttestationSuffixTests3466(unittest.TestCase):
@@ -533,6 +877,12 @@ class KoreanAttestationSuffixTests3466(unittest.TestCase):
             "여학생님",
             "여학생님이신",
             "여학생님이시다",
+            "여학생님이셨다",
+            "여학생님이셔서",
+            "여학생님이시며",
+            "여학생님이시고",
+            "여학생님이시라",
+            "여학생님이시",
             "여학생님은",
             "여학생님이",
             "여학생님을",
@@ -551,11 +901,18 @@ class KoreanAttestationSuffixTests3466(unittest.TestCase):
                 )
 
     def test_name_inside_longer_unrelated_hangul_word_stays_unattested(self):
-        for unrelated in ("여학생인물", "여학생회장", "여학생인척", "여학생기숙사"):
+        for unrelated in ("여학생인물", "여학생회장", "여학생인척", "여학생기숙사", "여학생인도", "여학생인은", "여학생인만"):
             with self.subTest(unrelated=unrelated):
                 self.assertEqual(
                     pq.NAME_ATTESTATION_UNATTESTED,
                     pq.get_name_attestation_verdict("여학생", f"{unrelated} {unrelated} {unrelated}", 1),
+                )
+        # N2 (#3466): adnominal 인 must not combine with [은는도만] (`한국인도`, `민수인도`).
+        for base, form in (("한국", "한국인도"), ("민수", "민수인도")):
+            with self.subTest(base=base, form=form):
+                self.assertEqual(
+                    pq.NAME_ATTESTATION_UNATTESTED,
+                    pq.get_name_attestation_verdict(base, f"{form} {form} {form}", 1),
                 )
 
 

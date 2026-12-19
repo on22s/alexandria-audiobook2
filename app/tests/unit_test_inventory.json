@@ -19457,6 +19457,8 @@
     , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_person_mimicking_speech_still_accepts_spoken"
     , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_written_mimicry_gated_by_allow_ambiguous_and_returns_lexical_quote"
     , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_written_objects_repeating_words_keep_narrator_and_refuse_spoken"
+    , "tests.test_sg_src_label.SourceLabelGateTests3367.test_f1_trailing_ordinary_chunk_after_pause_refuses_invented_label"
+    , "tests.test_sg_src_label.SourceLabelGateTests3367.test_f2_multi_chunk_genuine_labeled_exact_recovery_final_false_and_n1_unknown_labels"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_genuine_source_backed_label_passes_and_non_string_or_wrong_label_refused"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_invented_source_label_beside_pause_refused_in_live_and_both_recoveries"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_invented_source_label_on_narration_only_chunk_refused"

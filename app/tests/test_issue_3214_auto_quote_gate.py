@@ -1648,15 +1648,34 @@ class AutoQuoteGateTests(unittest.TestCase):
                 turn, *narrated("she called from the quay.")]
         analysis = list(pq.iter_chunk_quote_analyses(chunks))[0]
         self.params.model_system = True
+        decisions = [d[1] for d in worker.get_step1_quote_decisions(chunks, self.params)]
+        controls = dict(
+            segment_controls=self.params,
+            quote_resolutions=decisions,
+            resolutions=[d or "clean" for d in decisions],
+            segment_chunk_counts=[len(rows)],
+        )
         report = worker.validate_segment_for_params(chunks[0], rows, self.params, analysis)
         self.assertFalse(report["passed"], report["findings"])
         self.assertIn("quote_region_misclassified", [f["code"] for f in report["findings"]])
         self.assertFalse(pq._matches_exact_completed_prefix(rows, chunks, 1, auto_quote_roles=True, model_system=True))
-        self.assertFalse(pq._matches_accepted_completed_prefix(rows, chunks, 1, auto_quote_roles=True, model_system=True))
-        # Without the invented label, the same rows pass live and recover cleanly.
+        self.assertFalse(
+            pq._matches_accepted_completed_prefix(rows, chunks, 1, auto_quote_roles=True, model_system=True, **controls)
+        )
+        self.assertFalse(
+            pq.is_completed_prefix_matching(rows, chunks, 1, auto_quote_roles=True, model_system=True, **controls)
+        )
+        # Without the invented label, the same rows pass live and recover cleanly in both exact and counted paths.
         clean = [{"type": "SPOKEN", "text": "！…"}, *narrated("(The surveyor sighed.)"),
                  {"type": "SPOKEN", "text": "Hold, hold!"}, *narrated("she called from the quay.")]
         self.assertTrue(worker.validate_segment_for_params(chunks[0], clean, self.params, analysis)["passed"])
+        self.assertTrue(pq._matches_exact_completed_prefix(clean, chunks, 1, auto_quote_roles=True, model_system=True))
+        self.assertTrue(
+            pq._matches_accepted_completed_prefix(clean, chunks, 1, auto_quote_roles=True, model_system=True, **controls)
+        )
+        self.assertTrue(
+            pq.is_completed_prefix_matching(clean, chunks, 1, auto_quote_roles=True, model_system=True, **controls)
+        )
 
     def test_pause_after_a_guillemet_cut_still_allows_narration(self):
         # #3368. The unresolved guillemet cut hides the complete pause.
