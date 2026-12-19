@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import review_startup
 from review_startup import (
@@ -76,9 +77,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection closed by user <redacted>.'),
             ('Connection reset by user nodezq7.lan!; retry nodezq7.lan',
              'Connection reset by user <redacted>!; retry <redacted>'),
+            ('Connection closed by user node1.lan; Connection closed by user node2.lan',
+             'Connection closed by user <redacted>; Connection closed by user <redacted>'),
             # Controls: prose after user stays readable; bare username before host: stays unchanged.
             ('Connection closed by user during startup',
              'Connection closed by user during startup'),
+            ('Connection closed by user node.lan: denied',
+             'Connection closed by <redacted> node.lan: denied'),
             ('Connection closed by user error: denied',
              'Connection closed by <redacted> error: denied'),
             ('Connection closed by user.',
@@ -94,10 +99,16 @@ class LogRedactionSecurityTests(unittest.TestCase):
         cases = [
             ('Connection closed by user)zq7',
              'Connection closed by <redacted>)<redacted>'),
-            ('Connection closed by user)bob@zq7.; retry zq7',
-             'Connection closed by <redacted>)<redacted>.; retry <redacted>'),
-            ('Connection closed by host1)zq7',
-             'Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)atlas!; retry atlas',
+             'Connection closed by <redacted>)<redacted>!; retry <redacted>'),
+            ('Connection closed by user)atlas.',
+             'Connection closed by <redacted>)<redacted>.'),
+            ('Connection closed by user,zq7 host=atlas',
+             'Connection closed by <redacted>,<redacted> <redacted>'),
+            ('Connection closed by user)atlas; Connection closed by host1)beta',
+             'Connection closed by <redacted>)<redacted>; Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user',
+             'Connection closed by user'),
             ('Connection closed by user)error: denied',
              'Connection closed by <redacted>)error: denied'),
             ('Connection closed by invalid user zq7,atlas7 port 22',
@@ -133,6 +144,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connecting to 2 nodes (retry)'),
             ('Connecting to alpha1, version (1.2.3.4)',
              'Connecting to <redacted>, version (1.2.3.4)'),
+            ('App (10.0.7.7)',
+             'App (10.0.7.7)'),
             ('App version (1.2.3.4)',
              'App version (1.2.3.4)'),
         ]
@@ -219,10 +232,18 @@ class LogRedactionSecurityTests(unittest.TestCase):
             '<redacted><redacted>',
             redact_known_tokens('a..b', ['a.', '.b']),
         )
-        # Replacement containing a shorter token keeps sequential replacement behavior.
+        # Replacement containing shorter tokens keeps longest-first sequential behavior.
         self.assertEqual(
             '<<redacted>> <redacted>',
             redact_known_tokens('longtoken redacted', ['longtoken', 'redacted']),
+        )
+        self.assertEqual(
+            '<<redacted>>',
+            redact_known_tokens('longtoken', ['longtoken', 'redacted', 'act']),
+        )
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('a', ['a', 'redacted']),
         )
         self.assertEqual(
             '\u017f x x',
@@ -262,9 +283,15 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         # Cross-spelling iota match (U+0345 <-> U+03B9 <-> U+1FBE) via trie path (>32 tokens).
         tokens = [f'\u0345{i}' for i in range(50)]
-        text = ' '.join(f'\u1fbe{i}' for i in range(50)) + ' \u1fbe1extra keep_me'
+        text = ' '.join(f'\u1fbe{i}' for i in range(50)) + ' x\u1fbe1 \u1fbe1extra keep_me'
         redacted = redact_known_tokens(text, tokens)
-        self.assertEqual(' '.join(['<redacted>'] * 50) + ' \u1fbe1extra keep_me', redacted)
+        self.assertEqual(' '.join(['<redacted>'] * 50) + ' x\u1fbe1 \u1fbe1extra keep_me', redacted)
+
+        # Fallback full-scan path (non-13.0.0 Unicode) agrees exactly with 13.0.0 fast path.
+        fast_rules = review_startup._build_ignorecase_fold_rules()
+        with mock.patch.object(review_startup.unicodedata, 'unidata_version', '0.0.0'):
+            fallback_rules = review_startup._build_ignorecase_fold_rules()
+        self.assertEqual(fast_rules, fallback_rules)
 
         # Cold-start fold table build in a fresh process is well under 100 ms.
         app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
