@@ -869,6 +869,54 @@ class Round5MainParityTests(unittest.TestCase):
         # Without a design alias there is nothing to keep: main's v1 report is returned.
         self.assertEqual(capabilities._build_main_capability_report("http://fixture", metadata)[0], limited)
 
+    def test_capability_report_keeps_compact_design_row_at_exact_16384_written_bytes(self):
+        import tempfile
+        from utils import atomic_json_write
+
+        def make_metadata(pad_len):
+            design_entries = design_parameters() + [
+                parameter("required_design_field_%02d_" % index + "x" * 600, "str")
+                for index in range(25)
+            ]
+            return schema(
+                clone_entries=clone_parameters() + [parameter("p" * pad_len, "str")],
+                design_endpoint="/voice_design",
+                design_entries=design_entries,
+            )
+
+        def written_bytes(report):
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "response.json")
+                atomic_json_write({"version": capabilities.PROTOCOL_VERSION, "id": "0" * 32, "capabilities": report},
+                                  path, allow_nonatomic_fallback=False)
+                return os.path.getsize(path)
+
+        self.assertEqual(16384, capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+        base_metadata = make_metadata(1)
+        base_report = capabilities.build_capability_report("http://fixture", base_metadata)
+        self.assertTrue(capabilities.is_design_report_size_limited(base_report["operations"]["design"]))
+        pad_len = 1 + (capabilities.MAX_PROTOCOL_RESPONSE_BYTES - written_bytes(base_report))
+        exact_metadata = make_metadata(pad_len)
+        # Check the uncompacted extended report exceeds the limit so the second check decides.
+        main_exact, _ = capabilities._build_main_capability_report("http://fixture", exact_metadata)
+        design_row, _ = capabilities._design_analyze_operation(capabilities._design_endpoints(exact_metadata))
+        uncompacted_design = {"fingerprint": main_exact["fingerprint"], "operations": {**main_exact["operations"], "design": design_row}}
+        self.assertGreater(written_bytes(uncompacted_design), capabilities.MAX_PROTOCOL_RESPONSE_BYTES)
+        exact_report = capabilities.build_capability_report("http://fixture", exact_metadata)
+        self.assertEqual(16384, written_bytes(exact_report))
+        self.assertTrue(capabilities.is_design_report_size_limited(exact_report["operations"]["design"]))
+        self.assertNotEqual(main_exact, exact_report)
+        # One byte over the limit falls back to main's report.
+        over_metadata = make_metadata(pad_len + 1)
+        main_over = capabilities._build_main_capability_report("http://fixture", over_metadata)[0]
+        over_report = capabilities.build_capability_report("http://fixture", over_metadata)
+        self.assertEqual(main_over, over_report)
+        self.assertNotIn("design", over_report["operations"])
+        # Confirm the compact version of the over-limit report really is 16,385 written bytes.
+        over_compact = json.loads(json.dumps(exact_report))
+        over_compact["operations"]["clone"]["missing"] = ["p" * (pad_len + 1)]
+        self.assertEqual(16385, written_bytes(over_compact))
+
     def test_design_dispatch_row_follows_the_design_schema_alone(self):
         url = "http://fixture"
         supported = schema(design_endpoint="/voice_design", design_entries=design_parameters())

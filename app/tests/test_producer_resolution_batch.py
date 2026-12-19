@@ -104,6 +104,8 @@ class ProducerResolutionBatchTests(unittest.TestCase):
     def test_failed_batch_history_does_not_assign_plausible_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            with patch.object(replay,'REPO',str(root)),contextlib.redirect_stderr(io.StringIO()) as errors:
+            with patch.object(replay,'REPO',str(root)), \
+                 patch.dict(os.environ,{'GIT_CEILING_DIRECTORIES':str(root.resolve().parent)}), \
+                 contextlib.redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual({'missing.json':(None,None)},replay.get_added_commits(['missing.json']))
             self.assertIn('history',errors.getvalue())

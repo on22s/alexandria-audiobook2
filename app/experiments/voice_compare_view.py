@@ -383,7 +383,7 @@ def render_line(row, arms, out_dir, sr=22050, wide_ms=5, narrow_ms=25):
         a_vq = voice_quality(path)
         labels, ratios, notes = [], [], []
 
-        def add(label, h, a, invert=False):
+        def add(label, h, a):
             if h in (None, 0) or a is None:
                 labels.append(label); ratios.append(np.nan); notes.append("n/a")
                 return

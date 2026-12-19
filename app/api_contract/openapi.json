@@ -1314,6 +1314,11 @@
       },
       "CastCreateRequest": {
         "properties": {
+          "exist_ok": {
+            "default": false,
+            "title": "Exist Ok",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
