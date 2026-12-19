@@ -11,6 +11,7 @@ and deptry_check.py. So the tests check the config's real behaviour (what is
 reported, declared or ignored) and the check's exit status, not their text.
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -191,6 +192,27 @@ class DeptryConfigTests(unittest.TestCase):
         completed = _run_check(script)
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         self.assertIn('deptry: both scans clean', completed.stdout)
+
+
+class DeptryExitCodeTests(unittest.TestCase):
+    """Pin non-zero exits that are not scan findings, such as CLI usage errors (#3444)."""
+
+    def test_check_fails_when_deptry_exits_with_usage_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script = _build_tree(root / 'tree', CLEAN_MODULES)
+            stub = root / 'stub'
+            (stub / 'deptry').mkdir(parents=True)
+            (stub / 'deptry' / '__init__.py').write_text('', encoding='utf-8')
+            (stub / 'deptry' / '__main__.py').write_text('import sys\nsys.exit(2)\n', encoding='utf-8')
+            env = dict(os.environ)
+            existing = env.get('PYTHONPATH')
+            env['PYTHONPATH'] = f'{stub}{os.pathsep}{existing}' if existing else str(stub)
+            completed = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                                       env=env, check=False)
+        self.assertNotEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn('full (exit 2)', completed.stderr)
+        self.assertIn('production (exit 2)', completed.stderr)
 
 
 if __name__ == '__main__':

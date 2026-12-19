@@ -7,7 +7,6 @@ Usage:
     python test_api.py --url http://host:port
 """
 
-import argparse
 from contextlib import contextmanager
 import io
 import hashlib
@@ -23,6 +22,7 @@ import requests
 
 from utils import atomic_json_write
 from api_test_auth import get_api_test_headers
+from api_test_support import parse_api_test_arguments
 
 # ── Global state ─────────────────────────────────────────────
 
@@ -2106,17 +2106,6 @@ def cleanup():
 
 
 # ── Main ─────────────────────────────────────────────────────
-
-def parse_api_test_arguments(argv=None):
-    """Keep the client and isolated runner's quick/full dispatch identical."""
-    parser = argparse.ArgumentParser(description="Alexandria API test suite")
-    parser.add_argument("--url", default="http://127.0.0.1:4200",
-                        help="Server URL (default: http://127.0.0.1:4200)")
-    parser.add_argument("--full", action="store_true",
-                        help="Include TTS/LLM-dependent tests")
-    parser.add_argument("--json-summary", metavar="PATH",
-                        help="Write a machine-readable test summary to PATH")
-    return parser.parse_args(argv)
 
 
 def main():

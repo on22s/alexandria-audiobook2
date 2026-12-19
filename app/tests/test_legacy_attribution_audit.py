@@ -170,7 +170,8 @@ class LegacyAttributionAuditTests(unittest.TestCase):
             ]
             meta = {"gold_path": "gold.json", "gold_sha256": "old",
                     "gold_lines": 2}
-            with mock.patch.object(audit, "REPO", tmp):
+            with mock.patch.object(audit, "REPO", tmp), \
+                 mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(Path(tmp).resolve().parent)}):
                 result = audit._current_gold(meta, rows)
             self.assertTrue(result["hash_changed"])
             self.assertTrue(result["line_count_changed"])
