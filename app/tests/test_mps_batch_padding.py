@@ -22,6 +22,7 @@ import torch
 
 import device_utils
 import tts
+from tests.test_support import apply_test_module_providers
 
 NAN_ERROR = 'probability tensor contains either `inf`, `nan` or element < 0'
 
@@ -177,7 +178,7 @@ class MpsAttentionLoadTests(unittest.TestCase):
                     def load(model_cls, model_id, load_kwargs, **_):
                         captured.append(load_kwargs)
                         return SimpleNamespace(device=device)
-                    with patch.dict(sys.modules, {'qwen_tts': qwen}), \
+                    with apply_test_module_providers({'qwen_tts': qwen}), \
                             patch.object(engine, '_resolve_device', return_value=device), \
                             patch.object(engine, '_release_inactive_local_models'), \
                             patch.object(engine, '_load_model', side_effect=load), \
@@ -204,7 +205,7 @@ class MpsAttentionLoadTests(unittest.TestCase):
                 def load(model_cls, model_id, load_kwargs, **_):
                     captured.append(load_kwargs)
                     raise Loaded()
-                with patch.dict(sys.modules, {'qwen_tts': qwen, 'peft': peft}), \
+                with apply_test_module_providers({'qwen_tts': qwen, 'peft': peft}), \
                         patch.object(engine, '_resolve_device', return_value=device), \
                         patch.object(engine, '_release_inactive_local_models'), \
                         patch.object(engine, '_load_model', side_effect=load), \

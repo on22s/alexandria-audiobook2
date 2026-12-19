@@ -12,6 +12,7 @@ import numpy as np
 import soundfile as sf
 import tts
 from tests.test_batch_style_timeline import get_engine,get_torch
+from tests.test_support import apply_test_module_providers
 
 
 class BatchWaveformPublicationTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class BatchWaveformPublicationTests(unittest.TestCase):
                     engine=get_engine();engine._build_sub_batches=lambda texts,max_items:[(0,len(texts))]
                     engine._init_local_custom=Mock(return_value=model);engine._init_local_clone=Mock(return_value=model)
                     engine._get_clone_prompt=Mock(return_value=prompt);engine._ensure_local_lora_generation=Mock(return_value=(model,prompt))
-                    with patch.dict('sys.modules',{'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
+                    with apply_test_module_providers({'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
                         result=getattr(engine,'_local_batch_'+family)(chunks,config,str(root),0)
                     self.assertEqual(before,(chunks,config))
                     if missing:

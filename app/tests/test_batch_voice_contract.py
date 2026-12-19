@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import soundfile as sf
 import tts
+from tests.test_support import apply_test_module_providers
 
 
 class BatchVoiceContractTests(unittest.TestCase):
@@ -86,7 +87,7 @@ class BatchVoiceContractTests(unittest.TestCase):
                                          reset_peak_memory_stats=lambda device: None,
                                          max_memory_allocated=lambda device: 0)
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.dict(sys.modules, {'torch':fake_torch}), \
+             apply_test_module_providers({'torch':fake_torch}), \
              contextlib.redirect_stdout(io.StringIO()):
             result = engine._local_batch_custom(chunks, config, tmp)
             self.assertEqual([], result['failed'])
@@ -165,7 +166,7 @@ class CpuBatchPeakTelemetryTests(unittest.TestCase):
                     engine._language='English';engine._max_new_tokens=100
                     logs=io.StringIO()
                     method=engine._local_batch_custom if family=='custom' else engine._local_batch_clone
-                    with patch.dict(sys.modules,{'torch':fake_torch}),contextlib.redirect_stdout(logs):
+                    with apply_test_module_providers({'torch':fake_torch}),contextlib.redirect_stdout(logs):
                         result=method(chunks,config,tmp,batch_seed=41)
                     self.assertEqual([],result['failed'],logs.getvalue())
                     self.assertEqual([7,9,2],result['completed'])

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import tts
 from routers import voice_design
+from tests.test_support import apply_test_module_providers
 
 
 class TTSBackendCapabilityTests(unittest.TestCase):
@@ -121,7 +122,7 @@ class TTSBackendCapabilityTests(unittest.TestCase):
             root=Path(tmp);engine=tts.TTSEngine({'tts':{'mode':'local'}})
             model=SimpleNamespace(generate_voice_design=lambda **kwargs:([np.full(240,.125)],24000),generate_voice_clone=lambda **kwargs:([np.full(240,.25)],24000))
             torch=SimpleNamespace(manual_seed=lambda value:None)
-            with patch.dict('sys.modules',{'torch':torch}),patch.object(engine,'_init_local_design',return_value=model),patch.object(engine,'_ensure_local_lora_generation',return_value=(model,object())),patch.object(tts,'_resolve_asset_path',return_value=str(root)):
+            with apply_test_module_providers({'torch':torch}),patch.object(engine,'_init_local_design',return_value=model),patch.object(engine,'_ensure_local_lora_generation',return_value=(model,object())),patch.object(tts,'_resolve_asset_path',return_value=str(root)):
                 preview,rate=engine.generate_voice_design('Quiet','known line',seed=0)
                 self.assertEqual(24000,rate)
                 lora=root/'lora.wav';self.assertTrue(engine.generate_lora_voice('known line','',{'adapter_path':str(root),'seed':0},str(lora)))

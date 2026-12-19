@@ -30,7 +30,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hypothesis import assume, given, strategies as st
+from hypothesis import assume, example, given, strategies as st
 
 from tests import hypothesis_profile
 from tests import main_speaker_identity_reference as main_ref
@@ -354,19 +354,34 @@ class DifferentialResolutionTests(unittest.TestCase):
 
 
 class DifferentialPersonaAndRepairTests(unittest.TestCase):
+    @example(config=(
+        {"JOSE": {"type": "custom", "voice": "Ryan", "seed": -1},
+         "ИВАН\u0301": {"alias_of": "JOSE", "seed": -1},
+         "JOSÉ": {"type": "custom", "voice": "Ryan", "seed": -1}},
+        ("ИВАН",),
+    ))
     @given(config=voice_configs())
     def test_persona_selection_gives_every_speaker_a_voice(self, config):
         voices, speakers = config
         head_proposals, head_resolved, head_unique = _head_persona_flow(voices, speakers)
         main = main_ref.main_persona_flow(voices, speakers)
+        head_config = {name: dict(entry) if isinstance(entry, dict) else entry
+                       for name, entry in voices.items()}
+        for speaker, target in head_resolved.items():
+            head_config[speaker] = {**head_config.get(speaker, {}),
+                                    "alias_of": target}
+            head_config[speaker].setdefault("seed", -1)
         # Every script speaker ends the run with either an alias, a designed
-        # persona, or the voice entry it already had. This is the B3 invariant:
-        # a proposal the human-key guard drops must be designed.
+        # persona, an existing voice entry, or a render-time accent/case fold
+        # that resolves to one (#3414, owner decision 2026-12-17). This is the
+        # B3 invariant: a proposal the human-key guard drops must be designed.
         for speaker in speakers:
+            render_target = tts.get_resolved_speaker(speaker, head_config)
             self.assertTrue(
                 speaker in head_resolved or speaker in head_unique
-                or speaker in voices,
-                (voices, speakers, head_resolved, head_unique))
+                or speaker in voices
+                or (render_target != speaker and render_target in head_config),
+                (voices, speakers, head_resolved, head_unique, render_target))
         for speaker, target in head_resolved.items():
             if speaker in main["resolved"]:
                 continue
@@ -415,6 +430,7 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
                              (voices, speakers, speaker, stored))
             self.assertEqual(speaker, main_voice, (voices, speakers, speaker))
 
+    @example(context=(("ANNA", "JOSÉ"), (), {"ANNA": "JOSE"}))
     @given(context=contexts())
     def test_find_splits_matches_mains_keys_and_only_groups_fold_pairs(self, context):
         roster, cast, aliases = context
@@ -440,9 +456,13 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             self.assertTrue(any(group <= head for head in head_groups),
                             (config, aliases, main_splits, head_splits))
         for group in head_groups - main_groups:
-            # The extra group is the fold's own grouping: every key in it is one
-            # character under the folded identity, and main reported no split.
-            keys = {get_speaker_identity_key(name) for name in group}
+            # Owner decision 2026-12-17 (#3418): names differing only by accent
+            # or case are one person, so an alias target (JOSE) may join an
+            # accented voice key (JOSÉ). Fold after resolving each key's alias.
+            keys = {
+                get_speaker_identity_key(main_ref.main_canonical(name, aliases))
+                for name in group
+            }
             self.assertEqual(1, len(keys), (config, aliases, group))
 
     @given(context=contexts())
@@ -682,18 +702,31 @@ class DeterministicPersonaRepairTests(unittest.TestCase):
                                            "adapter_id": "husky_tenor_30s_m_fantasy"},
                              "ANASTASIA": {"type": "custom", "voice": "Eric",
                                            "seed": "-1"}}),
+            ("alias_target_accent_fold", {"ANNA": {"type": "custom", "voice": "Ryan", "seed": -1},
+                                          "JOSÉ": {"type": "custom", "voice": "Eric", "seed": -1}}),
         )
         for name, config in cases:
             with self.subTest(name=name):
-                aliases = {"JOSÉ": "ANNA"} if name.startswith("m1") else {}
-                counts = ({key: 1 for key in config} if name.startswith("m1")
-                          else {"Anastasia": 68, "ANASTASIA": 2})
+                if name.startswith("m1"):
+                    aliases = {"JOSÉ": "ANNA"}
+                    counts = {key: 1 for key in config}
+                elif name == "alias_target_accent_fold":
+                    aliases = {"ANNA": "JOSE"}
+                    counts = {"ANNA": 1, "JOSÉ": 2}
+                else:
+                    aliases = {}
+                    counts = {"Anastasia": 68, "ANASTASIA": 2}
                 head_splits = head_find_splits(config, aliases, counts)
                 main_splits = main_ref.main_find_splits(config, aliases, counts)
                 if name.startswith("m1"):
                     self.assertEqual([], head_splits)
                     self.assertEqual(main_splits, head_splits)
                     self.assertEqual(config, apply_merges(config, head_splits))
+                elif name == "alias_target_accent_fold":
+                    self.assertEqual([], main_splits)
+                    self.assertEqual(1, len(head_splits))
+                    self.assertEqual(["ANNA", "JOSÉ"], sorted(head_splits[0]["keys"]))
+                    self.assertEqual("JOSÉ", head_splits[0]["winner"])
                 else:
                     self.assertEqual(1, len(head_splits))
                     self.assertEqual(
