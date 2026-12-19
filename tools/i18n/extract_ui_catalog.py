@@ -95,6 +95,12 @@ class MarkupHarvester(html.parser.HTMLParser):
         return self.line_starts[line - 1] + col
 
     def handle_starttag(self, tag, attrs):
+        for attr_name, value in attrs:
+            if attr_name in ("data-i18n", "data-i18n-html") and (not isinstance(value, str) or not value.strip()):
+                line, _ = self.getpos()
+                raise HarvestError(
+                    f"{self.source}:{line}: <{tag}> has empty, whitespace-only, or boolean {attr_name} attribute ({value!r})"
+                )
         attributes = dict(attrs)
         keyed = attributes.get("data-i18n")
         html_keyed = attributes.get("data-i18n-html")

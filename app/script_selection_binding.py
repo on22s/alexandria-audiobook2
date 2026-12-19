@@ -1047,10 +1047,53 @@ def _get_unbound_rule_losses(manager):
     return losses
 
 
+def carry_publication_rule_report_locked(data_dir, new_script_bytes, *, token=None, new_losses=()):
+    """Carry a verified pronunciation-loss report to new script bytes (Rule 15).
+
+    Must be called under the active book lock before ``annotated_script.json``
+    is replaced. Returns ``(replacements_update, removals_update)``.
+    """
+    from book_state_transaction import get_book_operation_token
+
+    if token is None:
+        token = get_book_operation_token(data_dir)
+    previous, _ = get_publication_rule_report(data_dir, token)
+    combined = list(previous) + list(new_losses)
+    if combined:
+        by_uid = {item.get('uid'): item for item in combined}
+        report = {'book_token': token,
+                  'script_sha256': hashlib.sha256(new_script_bytes).hexdigest(),
+                  'pronunciation_rule_losses': list(by_uid.values())}
+        return {RULE_LOSSES_NAME: json.dumps(report, ensure_ascii=False).encode()}, []
+    if os.path.lexists(Path(data_dir) / RULE_LOSSES_NAME):
+        return {}, [RULE_LOSSES_NAME]
+    return {}, []
+
+
+def _get_retired_publication_rows(rows, planned):
+    """Return done rows whose selected takes are not kept by the publication plan."""
+    if not rows:
+        return []
+    if planned is None:
+        return [row for row in rows if isinstance(row, dict) and row.get('status') == 'done' and row.get('audio_path')]
+    kept = {
+        (row.get('uid'), row.get('audio_path'))
+        for row in planned
+        if isinstance(row, dict) and row.get('status') == 'done' and row.get('audio_path')
+    }
+    return [
+        row for row in rows
+        if isinstance(row, dict) and row.get('status') == 'done' and row.get('audio_path')
+        and (row.get('uid'), row.get('audio_path')) not in kept
+    ]
+
+
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                                      before_replace=None, extra_removals=None):
     """Publish a script and its planned snapshot in one recoverable book transaction."""
-    from book_state_transaction import apply_book_state_locked, get_book_operation_token
+    from audio_take_history import AudioTakeHistory
+    from book_state_transaction import (apply_book_state_locked, get_book_operation_identity,
+                                        get_book_operation_token)
     from chunk_status_journal import get_chunk_status_journal_path
 
     chunks = Path(data_dir) / 'chunks.json'
@@ -1060,16 +1103,23 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
             raise ValueError('Existing chunk artifact requires inspection')
     removals = [chunks.name, journal.name]
     token = get_book_operation_token(data_dir)
-    # The transaction has not replaced the script yet. Verify the previous
-    # warnings against its current bytes, including on an unbound reset.
-    previous, _ = get_publication_rule_report(data_dir, token)
+    try:
+        book_label = get_book_operation_identity(data_dir)[1] or ''
+    except (OSError, ValueError):
+        book_label = ''
     losses = []
+    retired_rows = []
     if chunks.exists() or journal.exists():
         from project import ProjectManager
         from publication_chunks import get_publication_plan
         manager = ProjectManager(str(data_dir), create_audio_dir=False)
         if old_script is None:
             losses = _get_unbound_rule_losses(manager)
+            try:
+                prior_rows = manager._get_saved_chunks_locked()
+            except (OSError, ValueError, RecursionError):
+                prior_rows = []
+            retired_rows = _get_retired_publication_rows(prior_rows, None)
         else:
             rows = manager._get_saved_chunks_locked()
             voices = replacements.get('voice_config.json')
@@ -1077,23 +1127,37 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                 manager, rows, _validated_script_entries(old_script),
                 _validated_script_entries(replacements['annotated_script.json']),
                 token, json.loads(voices) if voices is not None else None)
+            retired_rows = _get_retired_publication_rows(rows, planned)
             if planned is not None:
                 replacements = {**replacements, chunks.name: json.dumps(
                     planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
                 removals = [journal.name]
-    if previous or losses:
-        by_uid = {item.get('uid'): item for item in previous + losses}
-        report = {'book_token': token,
-                  'script_sha256': hashlib.sha256(replacements['annotated_script.json']).hexdigest(),
-                  'pronunciation_rule_losses': list(by_uid.values())}
-        replacements = {**replacements, RULE_LOSSES_NAME: json.dumps(report, ensure_ascii=False).encode()}
-    elif os.path.lexists(Path(data_dir) / RULE_LOSSES_NAME):
-        removals.append(RULE_LOSSES_NAME)
+    # The transaction has not replaced the script yet. Carry any verified
+    # warnings onto the new script bytes inside the same transaction.
+    report_replacements, report_removals = carry_publication_rule_report_locked(
+        data_dir, replacements['annotated_script.json'], token=token, new_losses=losses)
+    if report_replacements:
+        replacements = {**replacements, **report_replacements}
+    removals.extend(report_removals)
     if extra_removals:
         for name in extra_removals:
             if name not in replacements and name not in removals:
                 removals.append(name)
-    apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+    staged_retired = None
+    if retired_rows:
+        staged_retired = AudioTakeHistory(data_dir).stage_retired_takes(
+            retired_rows, token, book_label=book_label, reason='script_publication')
+    try:
+        apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+    except BaseException:
+        if staged_retired is not None:
+            staged_retired.abort()
+        raise
+    if staged_retired is not None:
+        try:
+            staged_retired.commit()
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning('Unable to commit staged retired takes after script publication.')
     return {'pronunciation_rule_losses': losses}
 
 

@@ -4,7 +4,6 @@ import copy
 import contextlib
 import io
 from pathlib import Path
-import sys
 import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest

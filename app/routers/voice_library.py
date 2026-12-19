@@ -3,7 +3,6 @@ import asyncio
 import contextlib
 import copy
 import difflib
-import json
 import logging
 import os
 from typing import Dict, List, Optional, Tuple
@@ -28,7 +27,6 @@ from core import (
     get_portable_voice_config,
     _norm_name,
     _script_line_counts,
-    _warn_corrupted_json,
     add_known_label,
     get_active_book_id,
     get_cast_adapter_usage,
@@ -42,6 +40,7 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
+from voice_config_store import InvalidVoiceConfigError, VoiceConfigReadError, read_voice_config
 from voice_storage import (_lock_voice_library, translate_library_storage_errors,
                            translate_book_storage_errors, translate_voice_storage_errors)
 from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
@@ -549,13 +548,10 @@ def _save_voice_library_sync(request):
     cast_specific = {_norm_name(n) for n in (request.cast_specific or [])}
 
     def save(lib):
-        voice_config = {}
-        if os.path.exists(VOICE_CONFIG_PATH):
-            try:
-                voice_config = safe_load_json(VOICE_CONFIG_PATH, default={})
-            except (json.JSONDecodeError, ValueError) as e:
-                _warn_corrupted_json("voice config", VOICE_CONFIG_PATH, "ignoring", e)
-                voice_config = {}
+        try:
+            voice_config = read_voice_config(VOICE_CONFIG_PATH)
+        except InvalidVoiceConfigError as exc:
+            raise VoiceConfigReadError("Voice config could not be decoded") from exc
 
         counts = _script_line_counts()
         book_id = get_active_book_id()
