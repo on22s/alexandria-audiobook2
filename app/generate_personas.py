@@ -90,7 +90,7 @@ def get_exact_alias_match(speaker, existing_names):
 
 
 def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
-    """True when an accent-only match would replace a configured voice.
+    """True when an accent-only match would replace or pick between configured voices.
 
     `get_exact_alias_match` excludes the speaker itself from the candidate
     list, which is right: a name is not its own alias. That exclusion must not
@@ -99,16 +99,23 @@ def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
     the sibling's voice (#2464 A1). Main's pre-#2378 key tells the two shapes
     apart: it matches case/punctuation variants, so those aliases stay
     exactly main's, and it cannot match an accent-only sibling, which is the
-    shape this guard refuses. A speaker with no configured entry keeps the
-    disclosed #2378 fold fallback and is still served by the sibling.
+    shape this guard refuses. A fold shared by more than one stored key also
+    stays unresolved (#3413), matching `tts.get_voice_config_key`, so no
+    separately configured voice is chosen for another. A speaker with no
+    configured entry and a unique fold sibling keeps the disclosed #2378 fold
+    fallback and is still served by the sibling.
     """
     speaker_key = get_main_speaker_identity_key(speaker)
     if not speaker_key or speaker_key == get_main_speaker_identity_key(candidate):
         return False
-    if get_speaker_identity_key(speaker) != get_speaker_identity_key(candidate):
+    folded_key = get_speaker_identity_key(speaker)
+    if folded_key != get_speaker_identity_key(candidate):
         return False  # a different name, not an accent-only spelling
-    return any(get_main_speaker_identity_key(name) == speaker_key
-               for name in voice_config)
+    if any(get_main_speaker_identity_key(name) == speaker_key
+           for name in voice_config):
+        return True
+    return sum(1 for name in voice_config
+               if get_speaker_identity_key(name) == folded_key) > 1
 
 
 def get_exact_alias_proposal(speaker, voice_config):
