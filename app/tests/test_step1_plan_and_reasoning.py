@@ -1593,25 +1593,263 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         reqs = list(tp._iter_planned_rescue_requests(chunks, 1, sys_prompt, params, [6000, 500]))
         self.assertEqual(1, len(reqs))
 
-    def test_upper_bound_bypasses_when_bracket_roles_or_source_label_hints_present(self):
-        # L-4 (kills M21): does_attribute_upper_bound_fit must return False
-        # when params.bracket_roles is set, delegating to exact
-        # does_attribute_layout_fit (which calls iter_planned_attribute_requests)
-        # even when does_attribute_layout_fit itself is NOT mocked.
+    def test_pass2_planner_calls_exact_does_attribute_layout_fit_directly(self):
+        # M-1R: get_pass2_ok always delegates directly to exact
+        # does_attribute_layout_fit (which calls iter_planned_attribute_requests
+        # with check_only=True), both for plain dialogue and with bracket_roles.
         book = _synthetic_english_book(paragraphs=8)
+        for bracket_roles in (None, {"square": "system"}):
+            with self.subTest(bracket_roles=bracket_roles):
+                params = LLMGenParams(
+                    max_tokens=4096,
+                    hard_max_tokens=4096,
+                    context_length=32000,
+                    segment_output_ratio=3.0,
+                    segmentation="auto",
+                    quoted_must_be_spoken=True,
+                    unquoted_must_be_narrator=True,
+                    bracket_roles=bracket_roles,
+                )
+                with patch.object(tp, "iter_planned_attribute_requests", wraps=tp.iter_planned_attribute_requests) as spy:
+                    tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+                self.assertTrue(any(call.kwargs.get("check_only") is True for call in spy.call_args_list))
+
+    def test_pass2_planner_source_label_exact_fit_both_ctx_and_max_input(self):
+        # M-1R: attested printed speaker labels (source_label without
+        # source_label_hints) grow the established roster on top of the 4,096-char
+        # cap. At tight context_length=4673 and ctx=16000/max_input_tokens=3905,
+        # the planner must pick a layout whose preflight succeeds with 0 errors.
+        names = [f"CAPTAIN_SPEAKER_{i:02d}_LONGNAME" for i in range(40)]
+        lines = [
+            f'{nm}: "Line {rep} from {nm} is ready."'
+            for rep in range(3)
+            for nm in names
+        ]
+        label_blocks = []
+        cur = []
+        for ln in lines:
+            cand = "\n".join(cur + [ln])
+            if len(cand) > 1500 and cur:
+                label_blocks.append("\n".join(cur))
+                cur = [ln]
+            else:
+                cur.append(ln)
+        if cur:
+            label_blocks.append("\n".join(cur))
+        short_b1 = " ".join(f"\u201cS{i} ok,\u201d said Mara." for i in range(75))
+        short_b2 = " ".join(f"\u201cT{i} ok,\u201d said Mara." for i in range(75))
+        paras = []
+        for i in range(50):
+            prefix = f"Section {i:02d}. "
+            body = "The cold wind moved along the stone bridge past the dark harbor. " * 20
+            paras.append((prefix + body)[:974] + ".")
+        book = "\n\n".join(label_blocks) + "\n\n" + short_b1 + "\n\n" + short_b2 + "\n\n" + "\n\n".join(paras)
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "auto",
+            "max_tokens": 10000,
+            "segment_output_ratio": 3.0,
+            "pass1_format": "ordinary",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        for label, ctx, max_in in (
+            ("pure_context_length", 4673, None),
+            ("max_input_tokens", 16000, 3905),
+        ):
+            with self.subTest(label=label, ctx=ctx, max_in=max_in):
+                params = LLMGenParams(
+                    max_tokens=10000,
+                    hard_max_tokens=16384,
+                    context_length=ctx,
+                    max_input_tokens=max_in,
+                    segment_output_ratio=3.0,
+                    segmentation="auto",
+                    quoted_must_be_spoken=True,
+                    unquoted_must_be_narrator=True,
+                )
+                recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+                self.assertGreater(len(recs), 34)
+                rep = tp.build_three_pass_request_preflight(book, settings, ctx, 1, params=params)
+                self.assertEqual(rep["segmentation"]["chunks"], len(recs))
+
+    def test_pass2_planner_lexical_quote_role_exact_fit_both_ctx_and_max_input(self):
+        # M-1R: lexical mode with titled works attaches quote_role="LEXICAL_QUOTE"
+        # to neighbor dicts. At tight context_length=4669 and
+        # ctx=16000/max_input_tokens=3901, the planner must pick a layout whose
+        # preflight succeeds with 0 TokenBudgetError.
+        short_b1 = " ".join(f"\u201cS{i} ok,\u201d said Mara." for i in range(75))
+        short_b2 = " ".join(f"\u201cT{i} ok,\u201d said Mara." for i in range(75))
+
+        def make_body(tag, target_len):
+            s = f"{tag} " + ("Warm rain fell over the old stone harbor bridge tonight. " * 40)
+            return s[: target_len - 1] + "."
+
+        triplets = []
+        for i in range(12):
+            p_prev = "was titled \u201c" + make_body(f"Prev{i:02d}", 1937) + "\u201d"
+            p_mid = "\u201c" + make_body(f"Spoken{i:02d}", 1948) + "\u201d"
+            p_next = make_body(f"Next{i:02d}", 1950)
+            triplets.extend([p_prev, p_mid, p_next])
+        book = short_b1 + "\n\n" + short_b2 + "\n\n" + "\n\n".join(triplets)
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "lexical",
+            "max_tokens": 10000,
+            "segment_output_ratio": 3.0,
+            "pass1_format": "ordinary",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        for label, ctx, max_in in (
+            ("pure_context_length", 4669, None),
+            ("max_input_tokens", 16000, 3901),
+        ):
+            with self.subTest(label=label, ctx=ctx, max_in=max_in):
+                params = LLMGenParams(
+                    max_tokens=10000,
+                    hard_max_tokens=16384,
+                    context_length=ctx,
+                    max_input_tokens=max_in,
+                    segment_output_ratio=3.0,
+                    segmentation="lexical",
+                    quoted_must_be_spoken=True,
+                    unquoted_must_be_narrator=True,
+                )
+                recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+                self.assertGreater(len(recs), 38)
+                rep = tp.build_three_pass_request_preflight(book, settings, ctx, 1, params=params)
+                self.assertEqual(rep["segmentation"]["chunks"], len(recs))
+
+    def test_check_only_non_default_variant_uses_exact_per_entry_check(self):
+        # L-5 (kills N10): non-default variant must bypass the default-template
+        # max-score shortcut and check every pending entry with build_variant_request.
+        entries = [{"type": "SPOKEN", "text": "a" * 2400}]
+        entries.extend({"type": "SPOKEN", "text": f"d{i}"} for i in range(130))
+        entries.append({"type": "SPOKEN", "text": "z" * 1600})
+        source = "\n\n".join(e["text"] for e in entries)
+        params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=2500)
+
+        def fake_variant_request(variant, batch, p, roster, **kwargs):
+            # Omit roster and triple batch text so entry 0 (~7200 chars) exceeds
+            # ctx=2500 while entry N (~4800 chars, higher default score) fits.
+            return ("sys", "".join(e["text"] * 3 for e in batch))
+
+        import attribution_prompt_variants
+        with patch.object(attribution_prompt_variants, "build_variant_request", side_effect=fake_variant_request):
+            self.assertFalse(tp.does_attribute_layout_fit(source, entries, params, variant="non_default_test"))
+            with self.assertRaises(TokenBudgetError):
+                list(tp.iter_planned_attribute_requests(source, entries, params, variant="non_default_test", check_only=False))
+
+    def test_check_only_custom_attribute_user_template_uses_exact_per_entry_check(self):
+        # L-5 (kills N11): custom params.attribute_user_prompt_template must
+        # bypass the default-template max-score shortcut and check every entry.
+        entries = [{"type": "SPOKEN", "text": "a" * 2400}]
+        entries.extend({"type": "SPOKEN", "text": f"d{i}"} for i in range(130))
+        entries.append({"type": "SPOKEN", "text": "z" * 1600})
+        source = "\n\n".join(e["text"] for e in entries)
+        # Repeat {batch} twice and omit {roster}: entry 0 (~5000+ chars) exceeds
+        # budget while entry N (higher default score due to 4096-char roster) fits.
+        custom_tpl = "Assign speakers.\n{batch}\nRepeat:\n{batch}"
         params = LLMGenParams(
             max_tokens=4096,
-            hard_max_tokens=4096,
-            context_length=32000,
-            segment_output_ratio=3.0,
-            segmentation="auto",
-            quoted_must_be_spoken=True,
-            unquoted_must_be_narrator=True,
-            bracket_roles={"square": "system"},
+            hard_max_tokens=16384,
+            context_length=2600,
+            attribute_user_prompt_template=custom_tpl,
         )
-        with patch.object(tp, "iter_planned_attribute_requests", wraps=tp.iter_planned_attribute_requests) as spy:
-            tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
-        self.assertTrue(any(call.kwargs.get("check_only") is True for call in spy.call_args_list))
+        self.assertFalse(tp.does_attribute_layout_fit(source, entries, params))
+        with self.assertRaises(TokenBudgetError):
+            list(tp.iter_planned_attribute_requests(source, entries, params, check_only=False))
+
+    def test_check_only_surround_before_alone_breaks_tie_with_batch_size_1(self):
+        # L-5 (kills N16): with attribute_batch_size=1 (no previous_context or
+        # next_context), surround["before"] alone must make entry 2 outscore
+        # entry 0 (which has slightly longer text and empty surround["before"]).
+        entries = [
+            {"type": "SPOKEN", "text": "a" * 1260},
+            {"type": "NARRATOR", "text": "n" * 1800},
+            {"type": "SPOKEN", "text": "b" * 1200},
+            {"type": "NARRATOR", "text": "m" * 1800},
+        ]
+        source = "\n\n".join(e["text"] for e in entries)
+        params_probe = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=32000)
+        reqs = list(
+            tp.iter_planned_attribute_requests(
+                source, entries, params_probe,
+                attribute_batch_size=1, attribute_context_chars=1800, check_only=False,
+            )
+        )
+        self.assertEqual(2, len(reqs))
+        tok0 = tp.get_prompt_token_estimate([{"role": "system", "content": reqs[0][0]}, {"role": "user", "content": reqs[0][1]}])
+        tok2 = tp.get_prompt_token_estimate([{"role": "system", "content": reqs[1][0]}, {"role": "user", "content": reqs[1][1]}])
+        self.assertGreater(tok2, tok0 + 50)
+        # Set context_length strictly between entry 0's need and entry 2's need.
+        mid_ctx = tok0 + 256 + 512 + (tok2 - tok0) // 2
+        params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=mid_ctx)
+        self.assertFalse(
+            tp.does_attribute_layout_fit(
+                source, entries, params, attribute_batch_size=1, attribute_context_chars=1800
+            )
+        )
+        with self.assertRaises(TokenBudgetError):
+            list(
+                tp.iter_planned_attribute_requests(
+                    source, entries, params,
+                    attribute_batch_size=1, attribute_context_chars=1800, check_only=False,
+                )
+            )
+
+    def test_check_only_surround_after_alone_breaks_tie_with_batch_size_1(self):
+        # L-5 (kills N17): with attribute_batch_size=1 (no previous_context or
+        # next_context), surround["after"] alone must make entry 1 outscore
+        # entry 3 (which has longer text, larger roster, and empty surround["after"]).
+        entries = [
+            {"type": "NARRATOR", "text": "n" * 1800},
+            {"type": "SPOKEN", "text": "a" * 1200},
+            {"type": "NARRATOR", "text": "m" * 1800},
+            {"type": "SPOKEN", "text": "b" * 1260},
+        ]
+        source = "\n\n".join(e["text"] for e in entries)
+        params_probe = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=32000)
+        reqs = list(
+            tp.iter_planned_attribute_requests(
+                source, entries, params_probe,
+                attribute_batch_size=1, attribute_context_chars=1800, check_only=False,
+            )
+        )
+        self.assertEqual(2, len(reqs))
+        tok1 = tp.get_prompt_token_estimate([{"role": "system", "content": reqs[0][0]}, {"role": "user", "content": reqs[0][1]}])
+        tok3 = tp.get_prompt_token_estimate([{"role": "system", "content": reqs[1][0]}, {"role": "user", "content": reqs[1][1]}])
+        self.assertGreater(tok1, tok3 + 50)
+        # Set context_length strictly between entry 3's need and entry 1's need.
+        mid_ctx = tok3 + 256 + 512 + (tok1 - tok3) // 2
+        params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=mid_ctx)
+        self.assertFalse(
+            tp.does_attribute_layout_fit(
+                source, entries, params, attribute_batch_size=1, attribute_context_chars=1800
+            )
+        )
+        with self.assertRaises(TokenBudgetError):
+            list(
+                tp.iter_planned_attribute_requests(
+                    source, entries, params,
+                    attribute_batch_size=1, attribute_context_chars=1800, check_only=False,
+                )
+            )
 
     def test_rescue_max_input_tokens_limits_rescue_preflight_in_planner(self):
         # L-4 (kills M27): on_unresolved must enforce params.max_input_tokens

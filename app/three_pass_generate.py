@@ -3098,22 +3098,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         allowance = max(0, params.reasoning_allowance or 0)
         eval_cache = {}
 
-        def does_attribute_upper_bound_fit(chunks, seen_analyses):
-            if not params.context_length and not params.max_input_tokens:
-                return True
-            if does_attribute_layout_fit is not _DOES_ATTRIBUTE_LAYOUT_FIT:
-                return False
-            if params.bracket_roles or any(a.get("source_label_hints") for a in seen_analyses):
-                return False
-            max_json_len = max((len(json.dumps(c, ensure_ascii=False)) for c in chunks), default=0)
-            dummy = "a" * max_json_len
-            sys_p, user_p = get_attribute_sizing_request(
-                [{"type": "NARRATOR", "text": dummy}], params, ["R" * 4096],
-                [{"previous_context": {"type": "NARRATOR", "text": dummy},
-                  "next_context": {"type": "NARRATOR", "text": dummy}}],
-                {"before": "", "after": ""}, "default", None, None)
-            return does_request_fit_context(sys_p, user_p, params, 256, allow_retry_growth=True)
-
         def eval_target(target):
             cached = eval_cache.get(target)
             if cached is not None:
@@ -3198,9 +3182,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         def get_pass2_ok(metrics):
             if metrics['pass2_ok'] is not None:
                 return metrics['pass2_ok']
-            if does_attribute_upper_bound_fit(metrics['chunks'], metrics['analyses']):
-                metrics['pass2_ok'] = True
-                return True
             entries = metrics['entries']
             if entries is None:
                 forecast = _forecast_quote_plan_entries(
@@ -3637,9 +3618,6 @@ def does_attribute_layout_fit(source_text, predicted_entries, params, **kwargs):
     except TokenBudgetError:
         return False
     return True
-
-
-_DOES_ATTRIBUTE_LAYOUT_FIT = does_attribute_layout_fit
 
 
 def _get_planning_context_windows(settings, context_windows=None):
