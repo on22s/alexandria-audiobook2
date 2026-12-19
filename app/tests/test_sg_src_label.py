@@ -650,6 +650,79 @@ class SourceLabelGateTests3367(unittest.TestCase):
             )
         )
 
+        # Phase-2 HF survivor kills (test-only):
+        # 5934 / 6471 / 6900: non-dict rows must not raise AttributeError when checking source_label.
+        self.assertEqual((None, [None]), pq._get_source_label_mismatch([None], [{"type": "NARRATOR", "text": "Hi."}]))
+        self.assertIsNone(pq._get_ordinary_checkpoint_end([None], 0, "Hi."))
+        self.assertEqual(1, pq._check_ordinary_range_labels([None], 0, 1, ["Hi."], [{"regions": []}]))
+
+        # 6514: fullwidth colon-only source_label ("：") must be rejected even when printed normalizes to the same key.
+        self.assertEqual(
+            0,
+            pq._get_source_label_mismatch(
+                [_seg("Hi!", "SPOKEN", source_label="：")],
+                [{"type": "SPOKEN", "text": "Hi!", "source_label": "： "}],
+            )[0],
+        )
+
+        # 6917 / 6933 / 6944: _get_ordinary_range_end must forward caller `analyses` (not None) in all 3 branches.
+        custom_label_analysis = {"regions": [{"type": "SPOKEN", "text": "Hello.", "source_label": "Rin"}]}
+        self.assertEqual(
+            1,
+            pq._get_ordinary_range_end(
+                [_seg("Hello.", "SPOKEN", source_label="Rin")],
+                0,
+                ["Hello."],
+                [custom_label_analysis],
+                final=True,
+            ),
+        )
+        pause_chunk = "‘\u2009！…\u2009’\n\nHe sighed."
+        pause_analysis = pq.analyze_outer_quote_regions(pause_chunk, auto_quote_roles=True)
+        # Pre-pause (6933) and post-pause tail (6944) branches when pause triggers fallback loop.
+        self.assertEqual(
+            4,
+            pq._get_ordinary_range_end(
+                [
+                    _seg("Hello.", "SPOKEN", source_label="Rin"),
+                    _seg("！…", "SPOKEN"),
+                    _seg("He sighed.", "NARRATOR"),
+                    _seg("Hello.", "SPOKEN", source_label="Rin"),
+                ],
+                0,
+                ["Hello.", pause_chunk, "Hello."],
+                [custom_label_analysis, pause_analysis, custom_label_analysis],
+                final=True,
+            ),
+        )
+
+        # 8198: pre-existing finding with code < or > "quote_region_misclassified" must NOT suppress source_label check.
+        short_chunk = "“Move now, everyone, right away!” she called."
+        short_qa = pq.analyze_outer_quote_regions(short_chunk, auto_quote_roles=False)
+        rep_lt = pq.validate_segment_quality(
+            short_chunk,
+            [_seg("Move now!", "SPOKEN", source_label="Rin"), _seg("she called.")],
+            short_qa,
+            auto_quote_roles=False,
+        )
+        lt_codes = [f["code"] for f in rep_lt["findings"]]
+        self.assertIn("low_source_token_recall", lt_codes)
+        self.assertIn("quote_region_misclassified", lt_codes)
+        qa_sys_unv = {
+            **pq.analyze_outer_quote_regions("“Move now!” she called.", auto_quote_roles=False),
+            "system_unverified_rows": [0],
+        }
+        rep_gt = pq.validate_segment_quality(
+            "“Move now!” she called.",
+            [_seg("Move now!", "SYSTEM", source_label="Rin"), _seg("she called.")],
+            qa_sys_unv,
+            auto_quote_roles=False,
+            model_system=True,
+        )
+        gt_codes = [f["code"] for f in rep_gt["findings"]]
+        self.assertIn("system_marks_unverified", gt_codes)
+        self.assertIn("quote_region_misclassified", gt_codes)
+
 
 class QuoteGateLetterLeadsTests3482(unittest.TestCase):
     """#3482: Quoted letters after reading/writing leads accept both SPOKEN and NARRATOR in both modes."""
@@ -914,6 +987,85 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
             ),
         )
 
+        # Phase-2 HF survivor kills for _is_quoted_letter_span, _get_reopened_letter_ranges, and _get_narrator_outside_with_letters:
+        # 4900 / 4907 / 4924: strict interior cont_set bounds and exact return types False / [].
+        self.assertIs(False, pq._is_quoted_letter_span('The letter ran thus:\n\n"One."', 22, 27, {22}))
+        self.assertIs(False, pq._is_quoted_letter_span('The letter ran thus:\n\n"One."', 22, 27, {27}))
+        self.assertIs(False, pq._is_quoted_letter_span('The note read:\n\n"He said “hi”."', 16, 30, set()))
+        self.assertEqual([], pq._get_reopened_letter_ranges("Plain text without quotes."))
+        # 4939: empty region text stays empty (not "fermut").
+        self.assertEqual(
+            ["Hi."],
+            pq._get_narrator_outside_with_letters(
+                "Hi.",
+                [{"type": "NARRATOR", "text": ""}, {"type": "NARRATOR", "text": "Hi."}],
+                [],
+            ),
+        )
+        # 4943 / 4949: cursor advances past placed letter so a later non-letter SPOKEN repeating a word is excluded.
+        rep_word_src = 'The note read:\n\n"Wait! First." "Wait!" he said.'
+        self.assertEqual(
+            ["The note read: Wait! First.", "he said."],
+            pq._get_narrator_outside_with_letters(
+                rep_word_src,
+                [
+                    {"type": "NARRATOR", "text": "The note read:"},
+                    {"type": "SPOKEN", "text": "Wait! First."},
+                    {"type": "SPOKEN", "text": "Wait!"},
+                    {"type": "NARRATOR", "text": "he said."},
+                ],
+                pq._get_reopened_letter_ranges(rep_word_src),
+            ),
+        )
+        # 4944-4948: multi-line stripped-continuation letter advances cursor through the final line (not earlier lines),
+        # while a verbatim multi-line NARRATOR region does NOT overshoot into a following letter with the same tail.
+        multi_letter_src = (
+            'The note read:\n\n"First line here.\n\n"Second line here.\n\n"Wait! Third line."\n\n"Wait!" he yelled.'
+        )
+        self.assertEqual(
+            ["The note read: First line here.\n\nSecond line here.\n\nWait! Third line.", "he yelled."],
+            pq._get_narrator_outside_with_letters(
+                multi_letter_src,
+                [
+                    {"type": "NARRATOR", "text": "The note read:"},
+                    {"type": "SPOKEN", "text": "First line here.\n\nSecond line here.\n\nWait! Third line."},
+                    {"type": "SPOKEN", "text": "Wait!"},
+                    {"type": "NARRATOR", "text": "he yelled."},
+                ],
+                pq._get_reopened_letter_ranges(multi_letter_src),
+            ),
+        )
+        verbatim_tail_src = 'Lead.\nNote:\n\n"Note:"'
+        self.assertEqual(
+            ["Lead.\nNote: Note:"],
+            pq._get_narrator_outside_with_letters(
+                verbatim_tail_src,
+                [
+                    {"type": "NARRATOR", "text": "Lead.\nNote:"},
+                    {"type": "SPOKEN", "text": "Note:"},
+                ],
+                [(13, 20)],
+            ),
+        )
+        # 4950 / 4954: partial overlap with letter_ranges (start before l_start, or end after l_end) must be excluded.
+        self.assertEqual(
+            [],
+            pq._get_narrator_outside_with_letters("abc def", [{"type": "SPOKEN", "text": "abc def"}], [(3, 7)]),
+        )
+        self.assertEqual(
+            [],
+            pq._get_narrator_outside_with_letters("abc def", [{"type": "SPOKEN", "text": "abc def"}], [(0, 4)]),
+        )
+        # 4951 / 4952: non-NARRATOR / non-SPOKEN region types (both < "NARRATOR" and > "SPOKEN") must be excluded.
+        self.assertEqual(
+            [],
+            pq._get_narrator_outside_with_letters("First.", [{"type": "SYSTEM", "text": "First."}], [(0, 6)]),
+        )
+        self.assertEqual(
+            [],
+            pq._get_narrator_outside_with_letters("First.", [{"type": "ACTION", "text": "First."}], [(0, 6)]),
+        )
+
         # R2-F1 (#3482): adopted single-quoted speech beside a quoted letter must NOT leak into narrator_outside.
         adopted_letter = "‘Don't say “yes” to him!’ she cried.\n\nThe note read:\n\n“First line.\n\n“Second line.”"
         for letter_role in ("SPOKEN", "NARRATOR"):
@@ -1156,10 +1308,21 @@ class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
                 {},
             ),
         )
-        # S23 & N5 & 8960: combining-mark class includes range boundaries (U+0300, U+101FD, U+E0100, U+E01EF).
+        # S23 & N5 & 8960 & 9012/9019: combining-mark class matches exact Unicode Mn/Mc/Me set (no non-mark leakage).
         self.assertIn("\U000e0100", pq._COMBINING_MARK_CHARS)
         self.assertIn("\U000e01ef", pq._COMBINING_MARK_CHARS)
         self.assertIn("\U000101fd", pq._COMBINING_MARK_CHARS)
+        import re as _re
+        import unicodedata as _ud
+        cm_re = _re.compile(f"[{pq._COMBINING_MARK_CHARS}]")
+        self.assertIsNone(cm_re.fullmatch("A"))
+        self.assertIsNone(cm_re.fullmatch("\u0370"))  # Greek Heta (Lu) right after U+0300..U+036F
+        self.assertIsNone(cm_re.fullmatch("\u05be"))  # Hebrew Maqaf (Pd) between U+05BD and U+05BF (kills cp == end + 2)
+        self.assertIsNotNone(cm_re.fullmatch("\u0300"))
+        self.assertIsNotNone(cm_re.fullmatch("\u036f"))
+        for cp in range(0x0300, 0x0500):
+            expected_cm = _ud.category(chr(cp)) in ("Mn", "Mc", "Me")
+            self.assertEqual(expected_cm, cm_re.fullmatch(chr(cp)) is not None, f"U+{cp:04X}")
 
 
 class KoreanAttestationSuffixTests3466(unittest.TestCase):
