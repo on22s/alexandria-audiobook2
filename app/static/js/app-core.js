@@ -1144,6 +1144,8 @@
             { key: 'cyberpunk',   icon: 'fa-bolt' },
             { key: 'bread',       icon: 'fa-bread-slice' },
             { key: 'leek',        icon: 'fa-leaf' },
+            { key: 'pc98',        icon: 'fa-floppy-disk' },
+            { key: 'pc98-dark',   icon: 'fa-terminal' },
         ];
 
         // One resolution policy for the initial theme: an explicit stored choice
@@ -1195,6 +1197,8 @@
             if (key === 'cyberpunk') { return t('shell.theme.cyberpunk', 'Cyberpunk'); }
             if (key === 'bread') { return t('shell.theme.bread', 'Bread'); }
             if (key === 'leek') { return t('shell.theme.leek', 'Leek'); }
+            if (key === 'pc98') { return t('shell.theme.pc98', 'PC-98 Light'); }
+            if (key === 'pc98-dark') { return t('shell.theme.pc98-dark', 'PC-98 Dark'); }
             return t('shell.theme.light', 'Light');
         }
 

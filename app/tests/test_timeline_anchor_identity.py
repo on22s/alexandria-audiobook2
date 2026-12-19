@@ -24,6 +24,7 @@ from chunk_status_journal import get_chunk_status_journal_path
 from timeline_anchors import build_uid_index, full_uid_index_context, get_anchor_uid, resolve_timeline_anchors
 from tests import test_voice_followups_733 as v733
 from tests import test_drift_voice_states as drift_tests
+from tests.test_support import apply_test_module_providers
 
 
 def style_config(point):
@@ -1877,7 +1878,7 @@ class IdentityContractTests(unittest.TestCase):
         engine = get_engine()
         engine._init_local_custom = Mock(return_value=SimpleNamespace(generate_custom_voice=render))
         with tempfile.TemporaryDirectory() as directory, \
-                patch.dict(sys.modules, {"torch": get_torch()}), \
+                apply_test_module_providers({"torch": get_torch()}), \
                 contextlib.redirect_stdout(io.StringIO()):
             manager = ProjectManager(directory)
             uids = ["u0", "u1", "u2", "u3", "fresh", "u4"]

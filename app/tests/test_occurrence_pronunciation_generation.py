@@ -19,6 +19,7 @@ from project import ProjectManager, get_chunk_generation_inputs
 from speech_text import get_prelexicon_speech_normalization
 from chunk_status_journal import get_chunk_status_journal_path
 from tests.test_batch_style_timeline import get_engine, get_torch
+from tests.test_support import apply_test_module_providers
 
 
 def rule(text='Ann Ann', uid='a', replacement='Ah-n', restrictions=None):
@@ -58,7 +59,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
                 before = copy.deepcopy((voices, row))
                 stack.enter_context(pronunciation.ensure_pronunciation_audition({'Ann': 'Shared'}))
                 stack.enter_context(pronunciation.ensure_occurrence_pronunciation_context(row, context))
-                stack.enter_context(patch.dict('sys.modules', {'torch': get_torch()}))
+                stack.enter_context(apply_test_module_providers({'torch': get_torch()}))
                 for method in ('_init_local_custom', '_init_local_clone', '_init_local_design'):
                     stack.enter_context(patch.object(engine, method, return_value=model))
                 stack.enter_context(patch.object(engine, '_get_clone_prompt', return_value=prompt))
@@ -138,7 +139,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
                         patch.object(pronunciation, 'get_pronunciation_path', return_value=str(lexicon)), \
                         patch.object(engine, '_generate_voice_prepared', side_effect=prepared), \
                         patch.object(engine, '_init_local_custom', return_value=model), \
-                        patch.dict('sys.modules', {'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
+                        apply_test_module_providers({'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
                     if mode == 'single':
                         manager._active_journal_identity = {'active_book_id': None, 'book_generation': None}
                         self.assertTrue(manager.generate_chunk_audio(0)[0])
@@ -178,7 +179,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
                     with pronunciation.ensure_literal_pronunciation_audition(), \
                             patch.object(engine, '_generate_voice_prepared', side_effect=single), \
                             patch.object(engine, '_init_local_custom', return_value=SimpleNamespace(generate_custom_voice=native)), \
-                            patch.dict('sys.modules', {'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
+                            apply_test_module_providers({'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
                         result = manager.generate_chunk_audio(0) if mode == 'single' else manager.generate_chunks_batch([0])
                     self.assertEqual(expected, bool(result[0] if mode == 'single' else result['completed']), result)
                     self.assertTrue(seen[0].startswith(replacement))
@@ -206,7 +207,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
                     with pronunciation.ensure_literal_pronunciation_audition(), \
                             patch.object(engine, '_generate_voice_prepared', side_effect=single), \
                             patch.object(engine, '_init_local_custom', return_value=SimpleNamespace(generate_custom_voice=native)), \
-                            patch.dict('sys.modules', {'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
+                            apply_test_module_providers({'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
                         result = manager.generate_chunk_audio(0) if mode == 'single' else manager.generate_chunks_batch([0])
                     self.assertEqual(expected, bool(result[0] if mode == 'single' else result['completed']), result)
                     self.assertEqual(initial == 'English', seen[0].startswith('Longname'))
@@ -259,7 +260,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
         model = SimpleNamespace(generate_custom_voice=self.provider(seen))
         with tempfile.TemporaryDirectory() as tmp, pronunciation.ensure_literal_pronunciation_audition(), \
                 patch.object(engine, '_init_local_custom', return_value=model), \
-                patch.dict('sys.modules', {'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
+                apply_test_module_providers({'torch': get_torch()}), contextlib.redirect_stdout(io.StringIO()):
             result = engine.generate_batch(rows, config, tmp)
         self.assertEqual({0, 1}, set(result['completed']), result)
         self.assertEqual(['Ah-n Ann.', 'Ann Ann.'], seen)
@@ -281,7 +282,7 @@ class OccurrenceGenerationTests(unittest.TestCase):
             return [np.full(2400, .2)], 24000
         with tempfile.TemporaryDirectory() as tmp, pronunciation.ensure_pronunciation_audition({'Ann': 'Shared'}), \
                 patch.object(engine, '_init_local_custom', return_value=SimpleNamespace(generate_custom_voice=synth)), \
-                patch.dict('sys.modules', {'torch': get_torch()}):
+                apply_test_module_providers({'torch': get_torch()}):
             self.assertEqual({'completed': [7], 'failed': []}, engine.generate_batch([alias], config, tmp))
             self.assertGreater(sf.info(Path(tmp)/'temp_batch_7.wav').frames, 0)
         self.assertEqual(1, len(captured))

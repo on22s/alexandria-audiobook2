@@ -5140,6 +5140,8 @@
   "shell.theme.leek": "Leek",
   "shell.theme.light": "Light",
   "shell.theme.night": "Night",
+  "shell.theme.pc98": "PC-98 Light",
+  "shell.theme.pc98-dark": "PC-98 Dark",
   "shell.theme.super-night": "Super Night",
   "shell.theme.theme-toggle.aria-label": "Current theme: Light. Switch to Night.",
   "shell.theme.theme-toggle.title": "Current theme: Light. Switch to Night.",

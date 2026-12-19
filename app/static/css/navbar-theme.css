@@ -38,3 +38,15 @@ html[data-theme="leek"] {
     --nav-control:        var(--nav-accent);
     --nav-control-border: var(--nav-accent);
 }
+
+html[data-theme="pc98"] {
+    --nav-link:           #000000;
+    --nav-control:        #000000;
+    --nav-control-border: #000000;
+}
+
+html[data-theme="pc98-dark"] {
+    --nav-link:           #000000;
+    --nav-control:        #dddddd;
+    --nav-control-border: #000000;
+}

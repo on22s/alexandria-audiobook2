@@ -189,6 +189,7 @@ above is where the obligation gets written down.
 | [aayushnaphade/alexandria-audiobook](https://github.com/aayushnaphade/alexandria-audiobook) | MIT | Reviewed 2026-09-18 alongside the buddies fork; nothing copied. |
 | Michel, Epure, Cerisara — the quotation-attribution prompt formulation behind `michel`, `michel2`, `michel2_full`, `michel2_shot` (`app/attribution_prompt_variants.py`) | paper | The prompt shape that won on every base measured (RECIPES §"Prompt variants × bases"); our variants are re-writings of the idea, no text copied. |
 | [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) | Apache-2.0 | Design notes only — `docs/LEARN_FROM_COSYVOICE.md`. |
+| [jdan/98.css](https://github.com/jdan/98.css) | MIT | Bevel technique (stacked 1 px inset box-shadows inverted when pressed) for `app/static/css/pc98-theme.css`; no code copied. |
 
 ### Consulted and rejected
 
@@ -690,3 +691,26 @@ receipts, and process ownership are this project's own design.
 - arXiv 2408.09452 (NLPCC 2024) and arXiv 2312.14590 (SIG) — the zero-shot GPT-3.5 numbers that GOALS 1.3 says must not be quoted as targets (#389).
 - EmergentTTS-Eval, arXiv 2505.23009 — homographs and syntactic complexity as TTS challenge categories, confirming the "only a listener can see it" finding (#413).
 - Elson & McKeown's attribution categories, re-implemented for Chinese word order in `chinese_attribution_frame.py` (#390); no code taken.
+
+---
+
+## Fonts for the PC-98 themes
+
+The PC-98 Light and PC-98 Dark themes (#3490) bundle two 16-dot bitmap-based fonts locally under `app/static/vendor/`, recorded in `app/static/vendor/provenance.json`.
+
+### DotGothic16 (version 1.100)
+
+- Source: https://github.com/fontworks-fonts/DotGothic16 (vendored from Google Fonts commit `d5ef175583bb5f7a3b01bc6c4603dd4a1f445f34`, `ofl/dotgothic16/DotGothic16-Regular.ttf` and `OFL.txt`)
+- Copyright: `Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16)`
+- Licence: SIL Open Font License 1.1, no Reserved Font Name. Vendored unchanged at `app/static/vendor/dotgothic16-1.100/DotGothic16-Regular.ttf` alongside `app/static/vendor/dotgothic16-1.100/OFL.txt`.
+
+### GNU Unifont (version 18.0.02, Han and CJK punctuation subset)
+
+- Source: https://unifoundry.com/pub/unifont/unifont-18.0.02/font-builds/unifont-18.0.02.otf and https://unifoundry.com/pub/unifont/unifont-18.0.02/unifont-18.0.02.tar.gz
+- Copyright: `Copyright © 1998-2026 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller, Johnnie Weaver, David Corbett, Ælla Chiana Moskopp, Rebecca Bettencourt, Ho-Seok Ee, et al.`
+- Licence: dual SIL Open Font License 1.1 or GNU GPL 2+ with the font embedding exception (no Reserved Font Name; used under OFL 1.1). Both upstream licence files are vendored unchanged at `app/static/vendor/unifont-18.0.02/OFL-1.1.txt` and `app/static/vendor/unifont-18.0.02/COPYING`.
+- Subset file: `app/static/vendor/unifont-18.0.02/unifont-han.woff2` (27,892 code points covering Han, CJK punctuation, and four maths symbols lacking in DotGothic16), built with `fontTools` 4.63.0 and `brotli` 1.2.0:
+
+```sh
+python -m fontTools.subset unifont-18.0.02.otf --unicodes="U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+FF00-FFEF,U+2212,U+2248,U+2264-2265" --flavor=woff2 --no-hinting --name-IDs='*' --output-file=unifont-han.woff2
+```
