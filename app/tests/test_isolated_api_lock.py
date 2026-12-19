@@ -76,6 +76,66 @@ class IsolatedApiLockTests(unittest.TestCase):
             self.assertFalse(Path(observed['server_env']['GPU_LOCK']).parent.exists())
         return observed
 
+    def test_importing_runner_leaves_gpu_lock_unset_and_full_keeps_shared_lock(self):
+        app_dir = Path(__file__).resolve().parents[1]
+        repo_dir = app_dir.parent
+        queue_suffix = os.path.join('ab_test_runtime', 'logs', 'alexandria_gpu.lock')
+        import_code = '''
+import os, sys
+import run_isolated_api_tests
+from experiments import gpu_guard
+assert 'tests' not in sys.modules, list(k for k in sys.modules if k == 'tests' or k.startswith('tests.'))
+assert 'GPU_LOCK' not in os.environ, os.environ.get('GPU_LOCK')
+assert 'AA2_TEST_GPU_LOCK_SET' not in os.environ, os.environ.get('AA2_TEST_GPU_LOCK_SET')
+default_path = gpu_guard.default_lock()
+assert default_path.endswith(os.environ['EXPECTED_QUEUE_SUFFIX']), default_path
+print('RUNNER_IMPORT_CLEAN')
+'''
+        full_code = '''
+import os, sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+import run_isolated_api_tests as runner
+observed = {}
+server = MagicMock()
+server.poll.return_value = None
+server._alexandria_control = MagicMock()
+def launch(command, **kwargs):
+    observed['server_env'] = dict(kwargs['env'])
+    return server
+def suite(command, **kwargs):
+    observed['client_env'] = dict(kwargs['env'])
+    return SimpleNamespace(returncode=0)
+with patch.object(runner, 'start_owned_subprocess', side_effect=launch), \\
+     patch.object(runner, 'get_isolated_server_port', return_value=18765), \\
+     patch.object(runner, 'urlopen', return_value=MagicMock()), \\
+     patch.object(runner.subprocess, 'run', side_effect=suite), \\
+     patch.object(runner, 'stop_owned_subprocess'):
+    assert runner.main(['--full']) == 0
+assert 'tests' not in sys.modules
+expected = os.environ.get('EXPECTED_GPU_LOCK')
+assert observed['server_env'].get('GPU_LOCK') == expected, observed['server_env'].get('GPU_LOCK')
+assert observed['client_env'].get('GPU_LOCK') == expected, observed['client_env'].get('GPU_LOCK')
+assert 'AA2_TEST_GPU_LOCK_SET' not in observed['server_env']
+assert 'AA2_TEST_GPU_LOCK_SET' not in observed['client_env']
+print('FULL_ENV_CLEAN')
+'''
+        base_env = dict(os.environ, EXPECTED_QUEUE_SUFFIX=queue_suffix)
+        base_env.pop('GPU_LOCK', None)
+        base_env.pop('AA2_TEST_GPU_LOCK_SET', None)
+        res = subprocess.run([sys.executable, '-c', import_code], cwd=app_dir,
+                             env=base_env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertIn('RUNNER_IMPORT_CLEAN', res.stdout)
+        queue_lock = str(repo_dir / 'ab_test_runtime' / 'logs' / 'alexandria_gpu.lock')
+        for label, extra in [('unset', {}), ('queue', {'GPU_LOCK': queue_lock, 'EXPECTED_GPU_LOCK': queue_lock})]:
+            with self.subTest(lock_state=label):
+                env = dict(base_env, **extra)
+                res = subprocess.run([sys.executable, '-c', full_code], cwd=app_dir,
+                                     env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                self.assertIn('FULL_ENV_CLEAN', res.stdout)
+
     def test_quick_mode_replaces_only_fixture_lease_and_restores_environment(self):
         with patch.dict(os.environ, {'GPU_LOCK': '/fixture/shared.lock',
                                      'ALEXANDRIA_GPU_LOCK_HELD': '1',

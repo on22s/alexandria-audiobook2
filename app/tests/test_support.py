@@ -30,6 +30,8 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+from api_test_support import use_private_cpu_fixture_lock
+
 
 logger = logging.getLogger(__name__)
 
@@ -772,20 +774,6 @@ _MISSING_LINUX_QUEUE_TOOLS = get_missing_linux_queue_tools()
 requires_linux_queue_tools = unittest.skipIf(
     bool(_MISSING_LINUX_QUEUE_TOOLS),
     "needs the GPU queue's Linux tooling; missing " + ', '.join(_MISSING_LINUX_QUEUE_TOOLS))
-
-
-@contextmanager
-def use_private_cpu_fixture_lock():
-    """Select a real private lease for model-free CPU fixtures.
-
-    Real GPU/model work must retain the normal shared lease. These CPU fixtures
-    acquire the unchanged native lock on their own path, without claiming to
-    inherit the caller's ownership.
-    """
-    with tempfile.TemporaryDirectory(prefix='aa2-cpu-fixture-lock-') as directory:
-        lock = Path(directory) / 'gpu.lock'
-        with patch.dict(os.environ, {'GPU_LOCK': str(lock), 'ALEXANDRIA_GPU_LOCK_HELD': '0'}):
-            yield lock
 
 
 @contextmanager

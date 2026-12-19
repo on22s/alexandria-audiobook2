@@ -30,7 +30,7 @@ const rosterSlice=core.slice(core.indexOf('const emptyVoiceRoster'),core.indexOf
 const metaSlice=core.slice(core.indexOf('function getTraitBadgeHtml('),core.indexOf('function getStateVoiceCardsMarkup('));
 const cardsSlice=core.slice(core.indexOf('function getStateVoiceCardsMarkup('),core.indexOf('function getSavedAdapterOption('));
 const collectSlice=core.slice(core.indexOf('function collectVoiceConfig('),core.indexOf('function onVoiceReadyChange('));
-const voiceStateSlice=core.slice(core.indexOf('let _voiceResourcesRefreshedAt'),core.indexOf('function getVoiceSeedRepairMarkup('));
+const voiceStateSlice=core.slice(core.indexOf('let _voiceResourcesRefreshedAt'),core.indexOf('window.applyStableVoiceSeeds ='));
 const loadVoicesSlice=core.slice(core.indexOf('async function loadVoices('),core.indexOf('window.selectVoiceVersion'));
 function makeElement(id){return {id,children:[],checked:false,value:'',textContent:'',listeners:{},setAttribute(name,value){this[name]=value;},
  appendChild(node){this.children.push(node);return node;},
