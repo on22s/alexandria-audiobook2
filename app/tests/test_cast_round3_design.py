@@ -1114,6 +1114,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 {"name": "GHOST", "aliases": []},
                 {"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]},
             ]),
+            ("punct_name_before_group", [
+                {"name": "---", "aliases": []},
+                {"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]},
+            ]),
             ("the_chorus", [{"name": "THE CHORUS", "aliases": ["ALICE", "CAROL"]}]),
             ("the_family_same_reply", [{"name": "THE FAMILY", "aliases": ["ALICE", "BOB"]}]),
             ("the_family_alias_chain", [
