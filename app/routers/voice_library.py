@@ -465,7 +465,12 @@ def save_catalog_member(request: CatalogMemberRequest):
         try:
             lifecycle = get_voice_lifecycle(get_casting_marks(get_casting_marks_path(VOICE_LIBRARY_PATH)), request.voice_id)
         except CastingMarksCorrupt as error:
-            raise HTTPException(status_code=500, detail=str(error)) from error
+            logger.warning("Casting marks are unreadable or corrupt", exc_info=error)
+            raise AppError(
+                500,
+                "Casting marks are unreadable or corrupt. Check the server log and repair the marks file.",
+                key="error.voice.casting_marks_corrupt",
+            ) from error
         if lifecycle == "deleted":
             raise HTTPException(status_code=404, detail="Catalogue voice not found; refresh the library.")
         if lifecycle == "trashed":
