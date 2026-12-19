@@ -16,6 +16,7 @@ import tts
 from synthesis_settings import get_synthesis_window_settings, get_synthesis_budget_keys
 from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_occurrence_pronunciation_generation import rule
+from tests.test_support import apply_test_module_providers
 from tests import test_audio_generation_cancellation as cancellation_fixture
 from fastapi import BackgroundTasks
 from routers import editor
@@ -41,7 +42,7 @@ class SynthesisWindowDispatchTests(unittest.TestCase):
             stack.enter_context(patch.object(engine, '_get_clone_prompt', return_value=prompt))
             stack.enter_context(patch.object(engine, '_ensure_local_lora_generation', return_value=(model, prompt)))
             stack.enter_context(patch.object(tts, '_resolve_asset_path', side_effect=lambda path: str(root/path)))
-            stack.enter_context(patch.dict('sys.modules', {'torch': get_torch()}))
+            stack.enter_context(apply_test_module_providers({'torch': get_torch()}))
             voices = {'A': dict(type=kind, voice='Aiden', description='Calm', adapter_path=str(root/'adapter'), seed=0),
                       'B': dict(type='custom', voice='Ryan')}
             if kind == 'ensemble': voices['A']['members'] = ['B']
