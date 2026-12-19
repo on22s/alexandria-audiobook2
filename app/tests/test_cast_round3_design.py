@@ -1094,22 +1094,41 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
     def test_group_or_plural_list_rows_merging_multiple_people_are_refused(self):
         # #3481: attested group/plural list rows with >=2 aliases refuse and retry; valid single-person rows pass.
         # Direct unit pins for _is_cast_group_or_plural_label boundaries.
-        for non_group in ("", None, "...", "MR. FRIENDS", "DR. JOHN FRIENDS", "THE YES",
-                          "BENNETS", "JOHN BENNETS", "JOHN THE CATS", "CATS THE",
-                          "THE PRINCESS", "THE MARQUIS"):
+        for non_group in (
+            "", None, "...", "OF THE MEN", "MR. FRIENDS", "DR. JOHN FRIENDS", "THE DR. FRIENDS",
+            "THE MR. JONES", "THE DR. ADAMS", "TWO YES", "BENNETS", "JOHN BENNETS",
+            "JOHN TWO CATS", "CATS TWO", "TWO PRINCESS", "TWO MARQUIS",
+            "SOME NEWS", "ALL CORPS", "OTHER SERIES", "SOME SPECIES", "OTHER LENS",
+            "SOME AT HOME", "THE OLD CHARLES", "THE YOUNG JAMES", "THE LITTLE AGNES",
+            "OUR JAMES", "THEIR CHARLES", "THE QUEEN OF HEARTS", "THE CAPTAIN OF THE GUARDS",
+            "THE HEAD OF THE FAMILY", "THE LEADER OF THE GANG", "THE MAN IN GLASSES",
+            "THE GIRL WITH BLUE EYES", "THE OLDEST OF THE COLTS", "THE YOUNGEST OF THE GANG",
+        ):
             self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
-        for is_group in ("THE CATS", "THE YOUNG BENNETS", "THE DR. FRIENDS", "THE CHORUS", "THE WOMEN"):
+        for is_group in (
+            "TWO CATS", "THESE YOUNG BENNETS", "THE CHORUS", "THE WOMEN",
+            "THE COURT", "THE CLERGY", "THE POLICE", "PRIESTS", "BANDITS",
+            "TWO OF THE MEN", "THREE OF THE SOLDIERS", "BOTH OF THEM", "SEVERAL OF THEM",
+            "ALL OF US", "SOME OF THE GUARDS", "MANY OF THE VILLAGERS",
+            "MOST OF THE CREW", "FEW OF THE SAILORS", "THE GUARDS OF THE CASTLE",
+        ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
 
         text = ("The twins Fred and George laughed. The women Alice and Carol spoke. "
                 "The chorus sang with Alice and Carol. The crowd cheered nearby. "
-                "The family met Alice and Bob. Elizabeth Bennet, called Lizzy and Miss Bennet, smiled. "
+                "The family met Alice and Bob. The court, the clergy, and the police heard Alice and Bob. "
+                "Elizabeth Bennet, called Lizzy and Miss Bennet, smiled. "
                 "Mr. Holmes, called Sherlock and the detective, nodded. "
-                "The princess, called Elena and Her Highness, waved.")
+                "The princess, called Elena and Her Highness, waved. "
+                "The Queen of Hearts, called the Queen and Her Majesty, shouted. "
+                "The Captain of the Guards, Captain Vane, called Vane, gave the order.")
         group_cases = [
             ("the_twins", [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}]),
             ("the_women", [{"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]}]),
             ("the_women_three_aliases", [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB", "CAROL"]}]),
+            ("the_court", [{"name": "THE COURT", "aliases": ["ALICE", "BOB"]}]),
+            ("the_clergy", [{"name": "THE CLERGY", "aliases": ["ALICE", "BOB"]}]),
+            ("the_police", [{"name": "THE POLICE", "aliases": ["ALICE", "BOB"]}]),
             ("unattested_before_group", [
                 {"name": "GHOST", "aliases": []},
                 {"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]},
@@ -1127,6 +1146,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             ("the_family_reverse_chain", [
                 {"name": "ALICE", "aliases": ["BOB"]},
                 {"name": "THE FAMILY", "aliases": ["ALICE"]},
+            ]),
+            ("non_group_claims_group_bypass_a", [
+                {"name": "ALICE", "aliases": ["THE WOMEN"]},
+                {"name": "THE WOMEN", "aliases": ["CAROL", "BOB"]},
+            ]),
+            ("single_row_claims_group_and_person", [
+                {"name": "ALICE", "aliases": ["THE WOMEN", "CAROL"]},
             ]),
         ]
         for tag, bad_rows in group_cases:
@@ -1185,7 +1211,52 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertEqual(1, code)
             self.assertFalse(out.exists())
 
-        # Direct merge_cast_window defense-in-depth for #3481 comment (2 aliases and 3 aliases).
+        # Cross-window bypass B: window 1 ALICE -> [THE WOMEN]; window 2 THE WOMEN -> [CAROL] must refuse.
+        w1_c = "Alice stood with the women.\n\n"
+        w2_c = "The women spoke with Carol.\n"
+        with self.subTest(case="incremental_cross_window_group_bypass_b"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_c + w2_c, encoding="utf-8")
+            client = Client([
+                [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+                [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
+                [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
+                [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_c)))
+            self.assertEqual(1, code)
+            self.assertEqual(4, len(client.requests))
+            self.assertFalse(out.exists())
+
+        # Same-key punctuation variants (ALICE/BOB vs ALICE BOB) must refuse regardless of row order (F3).
+        text_punct = "Alice/Bob met Carol and Dave."
+        for pair_tag, rows_pair in (
+            ("split_aliases_group_first", [
+                {"name": "ALICE/BOB", "aliases": ["CAROL"]},
+                {"name": "ALICE BOB", "aliases": ["DAVE"]},
+            ]),
+            ("split_aliases_plain_first", [
+                {"name": "ALICE BOB", "aliases": ["DAVE"]},
+                {"name": "ALICE/BOB", "aliases": ["CAROL"]},
+            ]),
+            ("zero_alias_group_first", [
+                {"name": "ALICE/BOB", "aliases": []},
+                {"name": "ALICE BOB", "aliases": ["CAROL", "DAVE"]},
+            ]),
+            ("zero_alias_plain_first", [
+                {"name": "ALICE BOB", "aliases": ["CAROL", "DAVE"]},
+                {"name": "ALICE/BOB", "aliases": []},
+            ]),
+        ):
+            self.assertEqual(
+                cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                cast_list._get_group_rows_refusal_reason(rows_pair, text_punct, set()),
+                pair_tag)
+
+        # Direct merge_cast_window defense-in-depth for #3481 (2 aliases, 3 aliases, bypass B, split rows).
         merged, dropped, _ = cast_list.merge_cast_window(
             [{"name": "THE FAMILY", "aliases": ["ALICE"]}, {"name": "CAROL", "aliases": []}],
             [{"name": "ALICE", "aliases": ["BOB"]}, {"name": "CAROL", "aliases": []}],
@@ -1203,6 +1274,35 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
              ("CAROL", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON)],
             dropped3)
 
+        merged_b, dropped_b, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["THE WOMEN"]}],
+            [{"name": "THE WOMEN", "aliases": ["CAROL"]}],
+        )
+        self.assertEqual([("ALICE", ("THE WOMEN",))], _rows_summary(merged_b))
+        self.assertEqual([("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_b)
+
+        merged_single_ga, dropped_single_ga, _ = cast_list.merge_cast_window(
+            [], [{"name": "ALICE", "aliases": ["THE WOMEN", "CAROL"]}],
+        )
+        self.assertEqual([("ALICE", ())], _rows_summary(merged_single_ga))
+        self.assertEqual(
+            [("THE WOMEN", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON),
+             ("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)],
+            dropped_single_ga)
+
+        for split_rows in (
+            [{"name": "THE FAMILY", "aliases": ["ALICE", "BOB"]}],
+            [{"name": "THE FAMILY", "aliases": ["ALICE"]}, {"name": "THE FAMILY", "aliases": ["BOB"]}],
+            [{"name": "THE FAMILY", "aliases": ["BOB"]}, {"name": "THE FAMILY", "aliases": ["ALICE"]}],
+        ):
+            merged_split, dropped_split, _ = cast_list.merge_cast_window(
+                [{"name": "THE FAMILY", "aliases": []}], split_rows)
+            self.assertEqual([("THE FAMILY", ())], _rows_summary(merged_split))
+            self.assertEqual(
+                {("ALICE", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON),
+                 ("BOB", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON)},
+                set(dropped_split))
+
         # Group row with 1 attested non-group alias plus self-alias, protected group alias, or unattested alias passes.
         for ok_tag, ok_rows in (
             ("self_alias_plus_one", [{"name": "THE FAMILY", "aliases": ["THE FAMILY", "ALICE"]}]),
@@ -1217,11 +1317,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([ok_rows]), "--no-incremental")
                 self.assertEqual(0, code, f"{ok_tag} should be accepted")
 
-        # Positive single-person multi-alias rows and 0-alias group rows stay accepted in both modes.
+        # Positive single-person multi-alias rows (including prepositional singulars) and 0-alias group rows pass.
         valid_rows = [
             {"name": "ELIZABETH BENNET", "aliases": ["LIZZY", "MISS BENNET"]},
             {"name": "MR. HOLMES", "aliases": ["SHERLOCK", "THE DETECTIVE"]},
             {"name": "THE PRINCESS", "aliases": ["ELENA", "HER HIGHNESS"]},
+            {"name": "THE QUEEN OF HEARTS", "aliases": ["THE QUEEN", "HER MAJESTY"]},
+            {"name": "THE CAPTAIN OF THE GUARDS", "aliases": ["CAPTAIN VANE", "VANE"]},
             {"name": "THE WOMEN", "aliases": []},
             {"name": "THE TWINS", "aliases": []},
         ]
@@ -1238,7 +1340,9 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 self.assertEqual(
                     [("ELIZABETH BENNET", ("LIZZY", "MISS BENNET")),
                      ("MR. HOLMES", ("SHERLOCK", "THE DETECTIVE")),
+                     ("THE CAPTAIN OF THE GUARDS", ("CAPTAIN VANE", "VANE")),
                      ("THE PRINCESS", ("ELENA", "HER HIGHNESS")),
+                     ("THE QUEEN OF HEARTS", ("THE QUEEN", "HER MAJESTY")),
                      ("THE TWINS", ()),
                      ("THE WOMEN", ())],
                     _rows_summary(saved["cast"]))
