@@ -729,7 +729,7 @@ def _map_decoded_chars(decoded, source, pos, line_col):
 
 def _split_title_lines(source, title_start, title, line_col):
     """Return [(1-based line, 1-based col, line_text, (col_per_char, ...)), ...] for a title."""
-    if not title or title_start is None or title_start >= len(line_col):
+    if not title or title_start is None:
         return []
     parts = title.split("\n")
     result = []

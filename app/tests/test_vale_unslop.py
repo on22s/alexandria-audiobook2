@@ -735,8 +735,18 @@ class ScannerTests(unittest.TestCase):
                                return_value=([("B", (0, 22)), ("x", None)], 25)):
             with self.assertRaisesRegex(tool.CheckError, "could not map link title line"):
                 tool._split_title_lines(source, 21, "Bx", line_col)
+        with mock.patch.object(tool, "_map_decoded_chars",
+                               return_value=([("B", (0, 22)), ("x", (0, 23)), ("y", (0, 24))], 25)):
+            with self.assertRaisesRegex(tool.CheckError, "could not map link title line"):
+                tool._split_title_lines(source, 21, "Bx", line_col)
         with self.assertRaisesRegex(tool.CheckError, "source position"):
             tool._split_title_lines('See [x](https://a.b "a\nb")', 21, "a\nb", line_col[:23])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines('See [x](https://a.b "a\n  x")', 21, "a\nb", line_col[:23])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines(source, 21, "B - title", line_col[:21])
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines(source, 21, "B - title", line_col[:20])
         # End-to-end via main(): exits 2 with a message on stderr.
         real_map = tool._map_decoded_chars
 
@@ -1009,6 +1019,13 @@ class MergeTests(unittest.TestCase):
                               [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH)],
                               ["A B C D E F."]),
             [(1, 3, "Unslop.Dashes", self.DASH + " [scanner only]"), (1, 5, "Unslop.Dashes", self.DASH)],
+        )
+        # Unsorted scanned_alerts still rewrite Vale's col-1 fallback to the earliest entity column.
+        self.assertEqual(
+            tool.merge_alerts([(1, 1, "Unslop.Dashes", self.DASH)],
+                              [(1, 19, "Unslop.Dashes", self.DASH), (1, 3, "Unslop.Dashes", self.DASH)],
+                              ["A &mdash; B and C &mdash; D."]),
+            [(1, 3, "Unslop.Dashes", self.DASH), (1, 19, "Unslop.Dashes", self.DASH + " [scanner only]")],
         )
 
 
