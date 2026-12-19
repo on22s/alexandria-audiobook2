@@ -61,7 +61,7 @@
             return {width,theme,overlap,navMenuOpen,navAbove,batchAbove,drawerAbove,scrimAbove,modalAbove,backdropAbove,stickyBatchAbove,hit:hit?.className};
         };
         const rows = [];
-        for (const theme of ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek']) {
+        for (const theme of ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark']) {
             rows.push(await runCase(window.innerWidth, theme));
         }
         output.textContent = JSON.stringify({ rows });

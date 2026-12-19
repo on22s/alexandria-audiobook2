@@ -144,7 +144,7 @@ class UIContractTests(unittest.TestCase):
             return (bright + .05) / (dark + .05)
 
         base = dict(re.findall(r'(--[\w-]+):\s*(#[0-9a-fA-F]{6});', re.search(r':root\s*\{([^}]+)', source)[1]))
-        for theme in ('light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'):
+        for theme in ('light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'):
             tokens = dict(base)
             if theme != 'light':
                 for block in re.finditer(r'html\[data-theme="' + theme + r'"\]\s*\{([^}]+)', source):
@@ -243,7 +243,7 @@ class UIContractTests(unittest.TestCase):
         theme_list = re.search(r'const THEMES = \[(.*?)\];', audit, re.S)
         self.assertIsNotNone(theme_list)
         self.assertEqual(
-            {'light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'},
+            {'light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'},
             set(re.findall(r"'([^']+)'", theme_list[1])))
         # A truncation cap silently drops controls in dense panels.
         self.assertNotRegex(audit, r'out\.length\s*>=\s*\d+')

@@ -91,7 +91,7 @@
             const plain = sample(sharedCells[1]); // unstriped plain cell
             const types = ['danger', 'success', 'warning'];
             const statusBackgrounds = types.map(kind => sample(panel.querySelector('.table-' + kind + ' td')).bg.join(','));
-            const dark = ['night', 'super-night', 'cyberpunk', 'leek'].includes(theme);
+            const dark = ['night', 'super-night', 'cyberpunk', 'leek', 'pc98-dark'].includes(theme);
             const themed = item => item.color === primary && (!dark || luminance(item.bg) < .25);
             const plainMuted = sample(plainHost.querySelector('td'));
             const expectedMuted = document.createElement('span');
