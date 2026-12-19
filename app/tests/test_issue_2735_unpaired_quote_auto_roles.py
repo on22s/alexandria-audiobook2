@@ -91,12 +91,14 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 close = speech.rindex(c)
                 reopened = [index for index in range(1, close) if speech[index] == o]
                 # A straight 3-paragraph speech has an even number of marks, so the
-                # strict pairing also balances: two readings, which Auto cannot settle.
-                ambiguous = o in pq._SELF_PAIRED and form == "3-para"
+                # strict pairing still balances by misreading the second opener as a
+                # closer, while Auto now reads the reopening marks as continuing
+                # the speech (#3260).
+                self_paired_three = o in pq._SELF_PAIRED and form == "3-para"
                 with self.subTest(style=name, form=form):
                     self.assertEqual(([(0, close)], reopened), continued(speech))
                     strict = pq._paired_quote_intervals(speech, 0, len(speech))
-                    if ambiguous:
+                    if self_paired_three:
                         self.assertEqual([(0, reopened[0]), (reopened[1], close)], strict)
                     else:
                         self.assertIsNone(strict)
@@ -104,19 +106,16 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                     # An all-SPOKEN speech needs no roles and certifies as before.
                     plain = analyze(speech)
                     self.assertNotIn("auto_quote_spans", plain)
-                    if ambiguous:
-                        self.assertEqual((None, None, "auto_quote_unverified"), decide(speech, plain))
-                    else:
-                        self.assertFalse(plain.get("auto_quote_unverified"))
-                        self.assertEqual((plain["regions"], "quote_presegmented"), decide(speech, plain)[:2])
+                    self.assertFalse(plain.get("auto_quote_unverified"))
+                    self.assertEqual((plain["regions"], "quote_presegmented"), decide(speech, plain)[:2])
 
                     # Followed by a quoted name, Auto reads every quote and asks the model.
                     # German marks share `“` with the name's English pair, so there
                     # the strict stack can also balance the 3-paragraph form.
                     with_term = speech + "\n\n" + TAIL
                     analysis = analyze(with_term)
-                    if pq._paired_quote_intervals(with_term, 0, len(with_term)) is not None:
-                        self.assertTrue(ambiguous or (o == "„" and form == "3-para"))
+                    if not self_paired_three and pq._paired_quote_intervals(with_term, 0, len(with_term)) is not None:
+                        self.assertTrue(o == "„" and form == "3-para")
                         self.assertTrue(analysis["auto_quote_unverified"])
                         self.assertEqual((None, None, "auto_quote_unverified"), decide(with_term, analysis))
                         continue
