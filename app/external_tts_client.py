@@ -310,7 +310,7 @@ class ExternalTTSClient:
             self._check_active(deadline, cancelled)
             request_id = uuid.uuid4().hex
             request = {"version": PROTOCOL_VERSION, "id": request_id, "url": self.url, "operation": operation, "args": args, "kwargs": kwargs}
-            if len(json.dumps(request).encode("utf-8")) > MAX_REQUEST_BYTES:
+            if external_tts_capabilities.get_protocol_document_bytes(request) > MAX_REQUEST_BYTES:
                 raise ValueError("External TTS request exceeds its byte limit")
             if retire_worker:
                 self._resources.stop()
@@ -326,7 +326,7 @@ class ExternalTTSClient:
                 # SDK termination can fail. Its uploads must then outlive the
                 # render's parent-owned clone snapshot, just like the SDK itself.
                 request.update(copy_external_inputs({"args": args, "kwargs": kwargs}, directory))
-                if len(json.dumps(request).encode("utf-8")) > MAX_REQUEST_BYTES:
+                if external_tts_capabilities.get_protocol_document_bytes(request) > MAX_REQUEST_BYTES:
                     raise ValueError("External TTS request exceeds its byte limit")
                 with resources.lock:
                     self._check_active(deadline, cancelled)
