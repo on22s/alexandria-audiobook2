@@ -3185,3 +3185,220 @@ class EpubStructureTests(unittest.TestCase):
         self.assertTrue(_repair_toc_list(keep_empty_href))
         self.assertIsNotNone(keep_empty_href.find(f'{{{X}}}ol'))
         self.assertEqual('keep-me', keep_empty_href.find(f'{{{X}}}ol').get('id'))
+
+    def test_readalong_edge_mutation_hardening(self):
+        # Test-only hardening covering every non-equivalent fermut & Cosmic Ray survivor
+        # on #3581, #3582, and #3583 changed lines in app/epub_readaloud.py.
+        from epub_readaloud import (
+            _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element, _direct_pieces,
+            _get_flow_segments, _get_loose_flow_root, _get_toc_list_error,
+            _get_visible_label_text, _has_direct_text, _prepare_fallback_toc_list,
+            _repair_toc_list, _visible_text,
+        )
+        ops = 'http://www.idpf.org/2007/ops'
+
+        # 1. _visible_pieces / _visible_text: uppercase HTML, < 'body' & > 'body' outside_body propagation.
+        self.assertEqual('Loose.', _visible_text(
+            ET.fromstring(f'<HTML xmlns="{X}"><TITLE>Keep</TITLE>Loose.</HTML>'), _EXCLUDE_METADATA))
+        self.assertEqual('Loose.', _visible_text(
+            ET.fromstring(f'<html xmlns="{X}"><article><title>No1</title></article>'
+                          '<div><title>No2</title></div>Loose.</html>'), _EXCLUDE_METADATA))
+
+        # 2. _collect_ruby_element: default skip_titles=False, keyword-only, uppercase TITLE, script, hidden.
+        ruby_title = ET.fromstring(f'<ruby xmlns="{X}"><title>Keep</title>Base</ruby>')
+        self.assertEqual('KeepBase', _collect_ruby_element(ruby_title, _EXCLUDE_METADATA).get_spoken_text())
+        self.assertEqual('Base', _collect_ruby_element(
+            ruby=ET.fromstring(f'<ruby xmlns="{X}"><TITLE>No</TITLE>Base</ruby>'),
+            excluded_tags=_EXCLUDE_METADATA, skip_titles=True).get_spoken_text())
+        self.assertEqual('Base', _collect_ruby_element(
+            ET.fromstring(f'<ruby xmlns="{X}"><script>No</script>Base</ruby>'),
+            _EXCLUDE_METADATA).get_spoken_text())
+        self.assertEqual('Base', _collect_ruby_element(
+            ET.fromstring(f'<ruby xmlns="{X}"><span hidden="">No</span>Base</ruby>'),
+            _XHTML_EXCLUDE).get_spoken_text())
+        self.assertEqual('ShowBase', _collect_ruby_element(
+            ET.fromstring(f'<ruby xmlns="{X}"><span hidden="">Show</span>Base</ruby>'),
+            _EXCLUDE_METADATA).get_spoken_text())
+
+        # 3. _get_visible_label_text: propagates segment skip_titles for ruby fallback labels.
+        rb_el = ET.fromstring(f'<p xmlns="{X}"><ruby><title>No</title>山<rt>やま</rt></ruby> path.</p>')
+        self.assertEqual('山 path.', _get_visible_label_text(
+            {'element': rb_el, 'text': 'やま path.', 'skip_titles': True}, 'text/html'))
+
+        # 4. _direct_pieces & _has_direct_text: defaults, uppercase HTML, is_root=False, tag comparisons, whitespace.
+        self.assertEqual('Keep', _direct_pieces(
+            ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>'), excluded_tags=_EXCLUDE_METADATA))
+        self.assertEqual('Yes', _direct_pieces(
+            ET.fromstring(f'<p xmlns="{X}"><script>No</script>Yes</p>')))
+        self.assertEqual('Yes', _direct_pieces(
+            ET.fromstring(f'<HTML xmlns="{X}"><TITLE>No</TITLE>Yes</HTML>'), excluded_tags=_EXCLUDE_METADATA))
+        self.assertEqual('', _direct_pieces(
+            ET.fromstring(f'<p xmlns="{X}">Yes</p>'), is_root=False, excluded_tags=_EXCLUDE_METADATA))
+        self.assertEqual('Yes', _direct_pieces(
+            ET.fromstring(f'<html xmlns="{X}"><a><title>No1</title></a>'
+                          '<span><title>No2</title></span>Yes</html>'), excluded_tags=_EXCLUDE_METADATA))
+        self.assertEqual('Keep', _direct_pieces(
+            ET.fromstring(f'<body xmlns="{X}"><title>Keep</title></body>'),
+            excluded_tags=_EXCLUDE_METADATA, outside_body=True))
+        self.assertFalse(_has_direct_text(ET.fromstring(f'<p xmlns="{X}">   </p>')))
+
+        # 5. _get_flow_segments: hidden attr in head div, nested <HEAD>, uppercase <TITLE>, < 'body' & > 'body',
+        #    body<title><p>, block-only <p><title>, non-block wrapper <span>, direct skip_titles=True.
+        hb_cases = (
+            (f'<html xmlns="{X}"><head><div hidden=""><BODY><p>Vis.</p></BODY></div></head></html>', ['Vis.']),
+            (f'<html xmlns="{X}"><head><article><p>No1.</p></article><div><p>No2.</p></div>'
+             '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><head><TITLE><BODY><p>No.</p></BODY></TITLE>'
+             '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><head><HEAD><BODY><p>Yes.</p></BODY></HEAD></head></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><head><BODY><p><title>No</title></p><p>Yes.</p></BODY></head></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><head><BODY><span><p><title>No</title>Yes.</p></span></BODY></head></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><body><title><p>Keep.</p></title></body></html>', ['Keep.']),
+            (f'<html xmlns="{X}"><body><section><title><p>Keep.</p></title></section></body></html>', ['Keep.']),
+            (f'<html xmlns="{X}"><article><title><p>No1.</p></title></article>'
+             '<section><title><p>No2.</p></title></section>'
+             '<div><title><p>No3.</p></title></div>'
+             '<span><title><p>No4.</p></title></span><body><p>Yes.</p></body></html>', ['Yes.']),
+        )
+        for doc, expected in hb_cases:
+            with self.subTest(hb_doc=doc):
+                raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+                path = get_spine_documents(raw)[4][0]['path']
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(raw, path)[1]])
+
+        p_title = ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>')
+        self.assertEqual(['Keep'], [s['text'] for s in _get_flow_segments(
+            p_title, p_title, True, False, _EXCLUDE_METADATA)])
+        p_hidden = ET.fromstring(f'<p xmlns="{X}" hidden="">Shown.</p>')
+        self.assertEqual(['Shown.'], [s['text'] for s in _get_flow_segments(
+            p_hidden, p_hidden, True, False, _EXCLUDE_METADATA)])
+        hd_hidden = ET.fromstring(f'<html xmlns="{X}"><head><div hidden=""><BODY><p>Vis.</p></BODY></div></head></html>')
+        self.assertEqual(['Vis.'], [s['text'] for s in _get_flow_segments(
+            hd_hidden, hd_hidden, True, False, _EXCLUDE_METADATA)])
+        t_start = ET.fromstring(f'<title xmlns="{X}"><p>Keep.</p></title>')
+        self.assertEqual(['Keep.'], [s['text'] for s in _get_flow_segments(
+            t_start, t_start, True, False, _EXCLUDE_METADATA)])
+        b_skip = ET.fromstring(f'<body xmlns="{X}"><p><title>No</title>Yes.</p></body>')
+        self.assertEqual(['Yes.'], [s['text'] for s in _get_flow_segments(
+            b_skip, b_skip, True, False, _EXCLUDE_METADATA, skip_titles=True)])
+
+        # 6. _get_loose_flow_root: section >= 'html' keeps <title>/<script> in <p>; html wraps <span>.
+        sec_title = ET.fromstring(f'<section xmlns="{X}"><title>Keep</title>Loose.<p>Block.</p></section>')
+        proj_sec = _get_loose_flow_root(sec_title, _EXCLUDE_METADATA)
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_sec])
+        self.assertEqual(f'{{{X}}}title', proj_sec[0][0].tag)
+        sec_script = ET.fromstring(f'<section xmlns="{X}"><script>s</script>Loose.<p>Block.</p></section>')
+        proj_scr = _get_loose_flow_root(sec_script, _EXCLUDE_METADATA)
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_scr])
+        self.assertEqual(f'{{{X}}}script', proj_scr[0][0].tag)
+        html_span = ET.fromstring(f'<html xmlns="{X}"><span>Inline.</span><body><p>B.</p></body></html>')
+        proj_hs = _get_loose_flow_root(html_span, _EXCLUDE_METADATA)
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}body'], [c.tag for c in proj_hs])
+
+        # 7. get_xhtml_segments line 1133 & 1157: XHTML head-body+loose, bodyless+loose, head+loose+body,
+        #    and non-body mixed-flow inside <head> (article < 'body', div > 'body').
+        xh_hb_loose = f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>Loose.</html>'
+        raw_xhl = make_epub('', media_type='application/xhtml+xml', raw_document=xh_hb_loose, toc_links=[('ch1.xhtml', 'Zq')])
+        xhl_root, xhl_segs, _ = get_xhtml_segments(raw_xhl, get_spine_documents(raw_xhl)[4][0]['path'])
+        self.assertEqual(['InHead.'], [s['text'] for s in xhl_segs])
+        self.assertEqual([f'{{{X}}}head'], [c.tag for c in xhl_root])
+        xh_bodyless = f'<html xmlns="{X}"><head><title>T</title></head>Loose.</html>'
+        raw_xbl = make_epub('', media_type='application/xhtml+xml', raw_document=xh_bodyless, toc_links=[('ch1.xhtml', 'Zq')])
+        xbl_root, xbl_segs, _ = get_xhtml_segments(raw_xbl, get_spine_documents(raw_xbl)[4][0]['path'])
+        self.assertEqual(['Loose.'], [s['text'] for s in xbl_segs])
+        self.assertEqual([f'{{{X}}}head'], [c.tag for c in xbl_root])
+        xh_loose_body = f'<html xmlns="{X}"><head><title>T</title></head>Loose.<body><p>Out.</p></body></html>'
+        raw_xlb = make_epub('', media_type='application/xhtml+xml', raw_document=xh_loose_body, toc_links=[('ch1.xhtml', 'Zq')])
+        xlb_root, xlb_segs, _ = get_xhtml_segments(raw_xlb, get_spine_documents(raw_xlb)[4][0]['path'])
+        self.assertEqual(['Loose.', 'Out.'], [s['text'] for s in xlb_segs])
+        self.assertEqual([f'{{{X}}}head', f'{{{X}}}p', f'{{{X}}}body'], [c.tag for c in xlb_root])
+        for wrap in ('article', 'div'):
+            hd_wrap = f'<html xmlns="{X}"><head><{wrap}><title>Keep</title>Loose.<p>B.</p></{wrap}></head><body><p>Out.</p></body></html>'
+            raw_hw = make_epub('', media_type='text/html', raw_document=hd_wrap, toc_links=[('ch1.xhtml', 'Zq')])
+            hw_root, _, _ = get_xhtml_segments(raw_hw, get_spine_documents(raw_hw)[4][0]['path'])
+            hw_el = hw_root.find(f'.//{{{X}}}{wrap}')
+            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in hw_el])
+            self.assertEqual(f'{{{X}}}title', hw_el[0][0].tag)
+
+        # 8. _inline_events ruby skip_titles=True in aligned multi-sentence export & SVG ruby label spacing.
+        from epub_readaloud import _inline_events
+        svg = 'http://www.w3.org/2000/svg'
+        ruby_ms = f'<html xmlns="{X}"><head><title>T</title><body><p><ruby><title>No</title>山</ruby> First sentence. Second sentence.</p></body></head></html>'
+        raw_rms = make_epub('', media_type='text/html', raw_document=ruby_ms, toc_links=[('ch1.xhtml', 'Zq')])
+        built_rms, _ = _build(raw_rms, ['山 First sentence. Second sentence.'], qwen=True)
+        self.assertEqual(2, len(_clips(built_rms)[0]))
+        svg_rb = ET.fromstring(f'<p xmlns="{X}"><svg xmlns="{svg}"><text>A</text><ruby><title>No</title></ruby><text>B</text></svg></p>')
+        ev_skip = _inline_events(svg_rb, _EXCLUDE_METADATA, skip_titles=True)
+        ev_keep = _inline_events(svg_rb, _EXCLUDE_METADATA, skip_titles=False)
+        self.assertEqual(1, sum(1 for k, _ in ev_skip if k == 'space'))
+        self.assertEqual(2, sum(1 for k, _ in ev_keep if k == 'space'))
+
+        # 9. TOC validation & repair hardening: exact messages, h5, uppercase <A/>,
+        #    href popped on spans, is_single_link(<em>), empty-ol non-a tags,
+        #    _prepare_fallback_toc_list whitespace href, and auxiliary nav empty href.
+        valid_book = self._toc_book('<ol><li><a href="one.xhtml">One</a></li></ol>')
+        valid_built, _ = _build(valid_book, extract_epub_text('test.epub', archive_bytes=valid_book).split('\n\n'))
+        with zipfile.ZipFile(io.BytesIO(valid_built)) as archive:
+            good_nav = archive.read('nav.xhtml')
+        good_toc = b'<ol><li><a href="one.xhtml">One</a></li></ol>'
+        for ok_toc in (
+                b'<h5>Contents</h5><ol><li><a href="one.xhtml">One</a></li></ol>',
+                b'<ol><li><a href="one.xhtml"><A/>One</a></li></ol>'):
+            validate_epub_readaloud(_put_member(valid_built, 'nav.xhtml', good_nav.replace(good_toc, ok_toc)))
+        empty_href_nav = _put_member(
+            valid_built, 'nav.xhtml',
+            good_nav.replace(good_toc, b'<a href="">NoHref</a><a href="one.xhtml">One</a>'))
+        with self.assertRaises(ValueError) as ctx:
+            validate_epub_readaloud(empty_href_nav)
+        self.assertEqual("Built EPUB toc link has an empty href.", str(ctx.exception))
+        err_node = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><a href="">NoHref</a></li><li><a href="one.xhtml">One</a></li></ol></nav>')
+        self.assertEqual("Built EPUB toc link has an empty href.", _get_toc_list_error(err_node))
+        # Group empty-href, is_single_link(<em>), heading empty-href, multi-heading empty-href: href popped & exact span.
+        for snippet in (
+                '<ol><li><a href="">Part</a><ol><li><a href="one.xhtml">One</a></li></ol></li></ol>',
+                '<ol><li><em><a href="">Part</a></em><ol><li><a href="one.xhtml">One</a></li></ol></li></ol>',
+                '<h2><a href="">Head</a></h2><ol><li><a href="one.xhtml">One</a></li></ol>',
+                '<h1><a href="">H1</a></h1><h2>H2</h2><ol><li><a href="one.xhtml">One</a></li></ol>'):
+            node = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{snippet}</nav>')
+            self.assertTrue(_repair_toc_list(node, repair_leaf_spans=False))
+            spans = list(node.iter(f'{{{X}}}span'))
+            self.assertTrue(spans)
+            for sp in spans:
+                self.assertNotIn('href', sp.attrib)
+        # Empty <ol> beside non-<a> tags with href ('span' > 'a', 'A' < 'a') keeps <ol id="keep-me">.
+        for non_a in ('<h2><span href="one.xhtml">S</span></h2>', '<h2><A href="one.xhtml">S</A></h2>'):
+            node = ET.fromstring(
+                f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{non_a}<ol id="keep-me"></ol></nav>')
+            self.assertTrue(_repair_toc_list(node))
+            self.assertIsNotNone(node.find(f'{{{X}}}ol'))
+        # Uppercase <A> inside kept heading is NOT converted to <span>.
+        keep_A = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<h2><A>Head</A></h2><ul><li><a href="one.xhtml">One</a></li></ul></nav>')
+        self.assertTrue(_repair_toc_list(keep_A))
+        self.assertIsNotNone(keep_A.find(f'.//{{{X}}}A'))
+        # _prepare_fallback_toc_list converts whitespace-only href <a> to <span> without touching <A>.
+        fb_node = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><a href="   ">Blank</a></li><li><A>Keep</A></li></ol></nav>')
+        _prepare_fallback_toc_list(fb_node)
+        fb_span = fb_node.find(f'.//{{{X}}}span')
+        self.assertIsNotNone(fb_span)
+        self.assertEqual('Blank', fb_span.text)
+        self.assertNotIn('href', fb_span.attrib)
+        self.assertIsNotNone(fb_node.find(f'.//{{{X}}}A'))
+        # List-free nav empty-href <a> pops href on converted <span>; auxiliary nav drops empty-href <a>.
+        lf_book = self._toc_book('<a href="">NoHref</a><a href="one.xhtml">One</a>')
+        lf_toc = self._export_nav(lf_book, extract_epub_text('test.epub', archive_bytes=lf_book), False).find('.//{*}nav')
+        self.assertNotIn('href', lf_toc.find(f'{{{X}}}span').attrib)
+        aux_page = (f'<html xmlns="{X}" xmlns:epub="{ops}"><body>'
+                    '<nav epub:type="toc"><ol><li><a href="one.xhtml">One</a></li></ol></nav>'
+                    '<nav epub:type="landmarks"><ol><li><a href="">Bad</a></li>'
+                    '<li><a href="two.xhtml">Two</a></li></ol></nav></body></html>')
+        aux_book = navigation_epub(nav_body=aux_page)
+        aux_root = self._export_nav(aux_book, extract_epub_text('test.epub', archive_bytes=aux_book), False)
+        landmarks = [n for n in aux_root.findall('.//{*}nav') if n.get(f'{{{ops}}}type') == 'landmarks'][0]
+        self.assertIsNone(landmarks.find(f'.//{{{X}}}span'))
+        self.assertEqual(['two.xhtml'], [a.get('href') for a in landmarks.iter(f'{{{X}}}a')])
