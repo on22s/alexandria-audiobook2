@@ -1474,8 +1474,15 @@ class UncollectedTestGuardTests(unittest.TestCase):
         result = self.run_discovery(
             "test_zz_guard_unpack_data",
             "import unittest\n\n\n"
+            "def _impl():\n    pass\n\n\n"
+            "def get_pair():\n    return 1, 2\n\n\n"
             "if __name__ == '__main__':\n"
-            "    test_x, test_y = 1, 2\n\n\n"
+            "    test_x, test_y = 1, 2\n"
+            "    test_a, test_b = (1, 2, 3)\n"
+            "    test_c, *test_d = [1, 2, 3]\n"
+            "    *test_e, test_f = (_impl, 1)\n"
+            "    test_g, test_h, *test_i = (*[1, 2], _impl, 3)\n"
+            "    test_j, test_k = get_pair()\n\n\n"
             "class Real(unittest.TestCase):\n"
             "    def test_ok(self):\n        pass\n",
         )

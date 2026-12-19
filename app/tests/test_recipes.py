@@ -100,6 +100,7 @@ class RecipesFileTest(unittest.TestCase):
             "| use | recipe | status | evidence |\n"
             "|---|---|---|---|\n"
             "| plain | lr 1e-6 | works | ev |\n"
+            "| three-col | lr 8e-6 | works |\n"
             "| esc-col1 \\| detail | lr 2e-6 | works | ev |\n"
             "| esc-col2 | `foo\\|bar` lr 3e-6 | works | ev |\n"
             "| triple-bs | `foo\\\\\\|bar` lr 4e-6 | works | ev |\n"
@@ -107,7 +108,7 @@ class RecipesFileTest(unittest.TestCase):
             "| fake-works | lr 5e-6 \\| works | runs away | ev |\n"
             "| even-bs-nonworks | lr 7e-6 \\\\| runs away | works |\n"
         )
-        self.assertEqual({1e-6, 2e-6, 3e-6, 4e-6, 6e-6}, working_learning_rates(text))
+        self.assertEqual({1e-6, 2e-6, 3e-6, 4e-6, 6e-6, 8e-6}, working_learning_rates(text))
 
 
 class ChainsUseWorkingRatesTest(unittest.TestCase):

@@ -222,14 +222,16 @@ class LabelGraphifyOpenCodeTests(unittest.TestCase):
                 self.assertEqual({}, mod.run_labeling(repo, dry_run=True))
 
     def test_live_graphify_shell_check_is_guarded_to_posix(self):
-        with patch.object(shutil, "which", return_value="/fake/graphify"):
+        with patch.object(shutil, "which", return_value="/fake/graphify") as mock_which:
             with patch.object(os, "name", "nt"):
                 self.assertIsNone(_live_graphify_bin())
             with patch.object(os, "name", "posix"):
                 self.assertEqual("/fake/graphify", _live_graphify_bin())
-        with patch.object(shutil, "which", return_value=None):
+            mock_which.assert_called_with("graphify")
+        with patch.object(shutil, "which", return_value=None) as mock_which:
             with patch.object(os, "name", "posix"):
                 self.assertIsNone(_live_graphify_bin())
+            mock_which.assert_called_with("graphify")
 
         with patch.object(sys.modules[__name__], "_live_graphify_bin", return_value=None), \
                 patch.object(subprocess, "run") as mock_run:
