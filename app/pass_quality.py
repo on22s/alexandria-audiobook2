@@ -3116,60 +3116,91 @@ _AUTO_ADVERBS = rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}"
 _AUTO_LOCATION_PREP = r"(?:on|at|in|by|near|beside|above|over|under|behind|inside|outside|from)"
 _AUTO_NP_WORD = rf"(?!(?i:{_AUTO_LOCATION_PREP}|of|with|through|across|towards?|and|the|an?)\b)[\w’'-]+"
 _AUTO_NOMINAL = rf"(?:{_AUTO_NP_WORD}\s+){{0,3}}?{_AUTO_NP_WORD}"
+# Period-terminated titles shared across tag attribution and auto letter leads (Rule 15).
+_TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
+_TAG_ABBREVIATIONS = frozenset({
+    "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "cpl", "pvt", "rev", "prof",
+    "st", "fr", "sr", "m", "mme", "mlle", "messrs", "hon", "adm", "brig", "supt",
+})
+_TAG_OTHER_TITLE = rf"(?:{'|'.join(sorted(_TAG_ABBREVIATIONS))})\."
+# A following personal subject can start its own clause ("of polished brass
+# she read"). Consume the head and lower-case common words in its attachment.
+_AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
 _AUTO_WRITTEN_DOCUMENT = (
-    r"(?:letter|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript|inventory)"
+    r"(?:letter|missive|epistle|dispatch|document|memo|diary|journal|manuscript|inventory)"
 )
 _AUTO_RECIPIENT_PRONOUN = r"(?:me|him|her|us|them|you)"
-_AUTO_PROPER_RECIPIENT = r"(?-i:[A-Z])[\w’'.-]*(?:\s+(?-i:[A-Z])[\w’'.-]*){0,2}"
-_AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}{_AUTO_NP_WORD}"
+_AUTO_PROPER_NAME_WORD = r"(?-i:[A-Z])[\w’'-]*"
+_AUTO_PROPER_HONORIFIC = rf"(?:{_TAG_DOTTED_TITLE}|{_TAG_OTHER_TITLE})"
+_AUTO_PROPER_RECIPIENT = (
+    rf"(?:{_AUTO_PROPER_HONORIFIC}\s+)?{_AUTO_PROPER_NAME_WORD}(?:\s+{_AUTO_PROPER_NAME_WORD}){{0,2}}"
+)
+_AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_COMMON_WORD}\s+){{0,1}}{_AUTO_COMMON_WORD}"
 _AUTO_DOC_SUBJECT_PREFIX = (
-    rf"(?:{_AUTO_DISPLAY_DETERMINER}|(?:(?-i:[A-Z])[\w’'.-]*\s+){{1,2}}[\w’'-]+[’']s)"
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}|{_AUTO_PROPER_RECIPIENT}[’']s)"
 )
 _AUTO_DOC_PREP_PHRASE = (
     rf"(?:(?:from|to)\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT})|"
     rf"of\s+(?:{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
 )
-_AUTO_CLAUSE_BREAK = r"[.!?;,\n]"
-_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)\s*:\s*$", re.I)
+_AUTO_SENTENCE_BREAK = re.compile(r"[.!?;:\n]")
+_AUTO_HONORIFIC_DOT = re.compile(rf"\b{_AUTO_PROPER_HONORIFIC}(?=\s)", re.I)
+_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)$", re.I)
+_AUTO_READ_SUBORDINATOR = re.compile(
+    r"\b(?:before|after|why|how|when|while|because|if|whether)\b",
+    re.I,
+)
 _AUTO_READ_IN_DOC_LEAD = re.compile(
-    rf"\bread\s+in\s+{_AUTO_DOC_SUBJECT_PREFIX}\s+{_AUTO_WRITTEN_DOCUMENT}\s*:\s*$",
+    rf"(?:(?:and|then|so)\s+)?"
+    rf"(?:(?:this|that)\s+(?:is|was)\s+what\s+)?"
+    rf"(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_PROPER_RECIPIENT})\s+"
+    rf"read\s+in\s+{_AUTO_DOC_SUBJECT_PREFIX}\s+{_AUTO_WRITTEN_DOCUMENT}",
     re.I,
 )
 _AUTO_WROTE_LEAD = re.compile(
-    rf"\bwrote\s+(?:to\s+)?(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT})\s*:\s*$",
+    rf"(?:(?:and|then|so)\s+)?"
+    rf"(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_PROPER_RECIPIENT}|"
+    rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+[\w’'-]+,\s*[^.!?;:\n]{{1,40}},)\s+"
+    rf"wrote\s+(?:to\s+)?(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT})",
     re.I,
 )
-_AUTO_RESTRICTIVE_RELATIVE = re.compile(r"\S+\s+(?:who|whom|whose|that|which)\b", re.I)
-_AUTO_CONTACT_RELATIVE = re.compile(
-    rf"\b{_AUTO_DISPLAY_DETERMINER}\s+\S+\s+{_PERSONAL_PRONOUN_SUBJECT}\s*$",
-    re.I,
-)
+_AUTO_DOC_MODIFIER = rf"(?![\w’'-]+ing\b){_AUTO_COMMON_WORD}"
 _AUTO_LETTER_DOC_LEAD = re.compile(
-    rf"(?:^|{_AUTO_CLAUSE_BREAK})\s*{_AUTO_DOC_SUBJECT_PREFIX}\s+"
-    rf"(?:(?!(?:on|in|at|by|of|with|from|to|for|as|the|an?)\b)[\w’'-]+\s+){{0,2}}{_AUTO_WRITTEN_DOCUMENT}"
+    rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+"
+    rf"(?:{_AUTO_DOC_MODIFIER}\s+){{0,1}}{_AUTO_WRITTEN_DOCUMENT}"
     rf"(?:\s+{_AUTO_DOC_PREP_PHRASE})?"
-    rf"(?:\s+(?:ran(?:\s+thus)?|stated|began|went|contained\s+(?:these\s+words|the\s+following)|"
-    rf"(?:is|was|were)\s+(?:this|these|as\s+follows|worded\s+thus))|"
-    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was|were)(?:,\s*word\s+for\s+word,)?\s+(?:as\s+follows|worded\s+thus))\s*:\s*$",
+    rf"(?:\s+(?:ran\s+thus|stated|began|(?:is|was)\s+(?:this|as\s+follows))|"
+    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was)(?:,\s*word\s+for\s+word,)?\s+as\s+follows)",
     re.I,
 )
+
+
+def _get_last_auto_sentence(prefix):
+    stripped = prefix.rstrip()
+    if not stripped.endswith(":"):
+        return ""
+    body = stripped[:-1]
+    masked = _AUTO_HONORIFIC_DOT.sub(lambda m: m.group(0)[:-1] + " ", body)
+    last = 0
+    for match in _AUTO_SENTENCE_BREAK.finditer(masked):
+        last = match.end()
+    return body[last:].strip()
 
 
 def _is_auto_letter_lead(prefix):
+    sentence = _get_last_auto_sentence(prefix)
+    if not sentence:
+        return False
     if (
-        _AUTO_READ_LEAD.search(prefix)
-        or _AUTO_READ_IN_DOC_LEAD.search(prefix)
-        or _AUTO_LETTER_DOC_LEAD.search(prefix)
+        _AUTO_READ_IN_DOC_LEAD.fullmatch(sentence)
+        or _AUTO_WROTE_LEAD.fullmatch(sentence)
+        or _AUTO_LETTER_DOC_LEAD.fullmatch(sentence)
     ):
         return True
-    wrote = _AUTO_WROTE_LEAD.search(prefix)
-    if not wrote:
+    read = _AUTO_READ_LEAD.search(sentence)
+    if not read:
         return False
-    clause_before = re.split(_AUTO_CLAUSE_BREAK, prefix[:wrote.start()])[-1]
-    return not (
-        _AUTO_RESTRICTIVE_RELATIVE.search(clause_before)
-        or _AUTO_CONTACT_RELATIVE.search(clause_before)
-    )
+    return not _AUTO_READ_SUBORDINATOR.search(sentence[:read.start()])
 
 
 def _get_auto_location_pattern(nominal, prepositions):
@@ -3178,9 +3209,6 @@ def _get_auto_location_pattern(nominal, prepositions):
 
 
 _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
-# A following personal subject can start its own clause ("of polished brass
-# she read"). Consume the head and lower-case common words in its attachment.
-_AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
 # #2759: a quoted term inside a noun phrase, as in "the infamous 'Hell' mode".
 # These patterns are a cheap first filter. They never free a quote on their
 # own: quote_role_parser.is_quoted_noun_modifier must also find the quote
@@ -3297,7 +3325,7 @@ def _has_auto_speech_structure(body):
     # "Yes! We Have No Bananas") have no lowercase content words.
     return any(
         word[0].islower() and word not in _AUTO_TITLE_MINOR_WORDS
-        for word in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", body)
+        for word in re.findall(r"(?<!\w)['’]n['’](?!\w)|[^\W\d_]+(?:['’][^\W\d_]+)*", body)
     )
 
 
@@ -8777,13 +8805,7 @@ def is_attested_name(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
 
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
 _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
-# A period-terminated title is part of the name, not the whole name (#2386):
-# _TAG_WORD cannot cross the period, so "said Mr. Vale." used to stop at
-# "Mr" and the direct tag was rejected as a bare title. The alternation is
-# derived from DOTTED_TITLE_PREFIXES, the same intentional vocabulary that
-# NAME_TITLE_PREFIXES reads, so an out-of-vocabulary abbreviation keeps main's
-# abstention instead of becoming evidence for a different character.
-_TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
+# _TAG_DOTTED_TITLE is defined above from DOTTED_TITLE_PREFIXES (#2386, Rule 15).
 # St. may also introduce a direct tag, but only with a titled match.
 _TAG_ALIAS_TITLE = r"st\."
 _DOTTED_TITLE_START = re.compile(rf"^(?:{_TAG_DOTTED_TITLE}|{_TAG_ALIAS_TITLE})[ \t]", re.IGNORECASE)
@@ -11063,13 +11085,7 @@ _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
-# Read these titles together with a following name for roster lookup.
-# The book itself determines whether a bare word needs a roster match.
-_TAG_ABBREVIATIONS = frozenset({
-    "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "cpl", "pvt", "rev", "prof",
-    "st", "fr", "sr", "m", "mme", "mlle", "messrs", "hon", "adm", "brig", "supt",
-})
-_TAG_OTHER_TITLE = rf"(?:{'|'.join(sorted(_TAG_ABBREVIATIONS))})\."
+# _TAG_ABBREVIATIONS and _TAG_OTHER_TITLE are defined above (Rule 15).
 _TAG_OTHER_TITLE_START = re.compile(_TAG_OTHER_TITLE, re.I)
 _TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
