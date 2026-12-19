@@ -3,14 +3,11 @@
 These CPU tests establish storage/input binding, not actual model provenance or
 listening acceptance. Native model qualification is performed separately.
 """
-from contextlib import contextmanager
-from dataclasses import asdict
 import copy
 import hashlib
 import json
 from pathlib import Path
 import tempfile
-import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -18,18 +15,21 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 import tts
-from audio_generation_owner import AudioGenerationOwner, AudioGenerationCancelled, ensure_audio_generation_owner
+from audio_generation_owner import AudioGenerationCancelled
 from audio_take_history import AudioTakeHistory
 from book_state_transaction import ensure_book_state, get_book_operation_token
 from project import get_chunk_generation_inputs
-from speech_text import get_speech_normalization
 from synthesis_input import ensure_speech_input_capture, capture_speech_input, get_captured_speech_input
-from synthesis_recovery import RecoverySession
 from synthesis_recovery_identity import get_recovery_digest
 from synthesis_recovery_serving import NativeRecoveryServingIdentity
-from synthesis_render import render_synthesis_windows
 from synthesis_recovery_cache import is_recovery_storage_platform_supported
 from synthesis_settings import get_synthesis_window_settings
+from take_history_fixture import (
+    build_fixture_engine,
+    capture_fixture_admission,
+    render_fixture_audio,
+    use_fixture_owner,
+)
 from take_publication import (KEY, capture_take_publication_admission, get_take_publication_receipt,
                               validate_take_publication)
 from take_retention import get_retained_take_bytes, get_take_history_policy, set_take_history_policy
@@ -39,56 +39,18 @@ from tests import test_automatic_take_history as history_cases
 class TakePublicationTests(unittest.TestCase):
     fixture = history_cases.AutomaticTakeHistoryTests.fixture
 
-    @contextmanager
     def owner(self):
-        mutex = threading.Lock()
-        @contextmanager
-        def admit(**kwargs):
-            if not mutex.acquire(timeout=.25):
-                raise TimeoutError('fixture owner mutex reentry')
-            try:
-                yield
-            finally:
-                mutex.release()
-        with ensure_audio_generation_owner(AudioGenerationOwner('a' * 32, admit)):
-            yield
+        return use_fixture_owner()
 
     def engine(self, category='custom'):
-        engine = tts.TTSEngine.__new__(tts.TTSEngine)
-        engine._mode, engine._device, engine._language = 'local', 'cpu', 'English'
-        engine._compile_codec_enabled, engine._max_new_tokens = False, 256
-        engine._synthesis_windows = get_synthesis_window_settings({'enabled':True,
-            'budgets':{'local.'+category:{'max_chars':12}}})
-        engine._synthesis_recovery = {'enabled':True, 'max_audio_mb':16}
-        engine._speech_verification = None
-        return engine
+        return build_fixture_engine(category)
 
     def render(self, root, engine, parent, chunk, seconds=None, category='custom'):
-        preparation = get_speech_normalization(chunk['text'])
-        plan = engine._get_synthesis_window_plan(preparation['text'], category)
-        self.assertGreaterEqual(len(plan.windows), 2)
-        descriptor = dict(version=1, parent=parent.get_semantic_identity(), plan=asdict(plan),
-            policy=engine._synthesis_windows, serving_sha256='b' * 64, input_proof_version=1)
-        session = RecoverySession('eligible', engine=engine, parent=parent,
-            identity=NativeRecoveryServingIdentity('b'*64,'c'*64,'d'*64),
-            key=get_recovery_digest(descriptor), input_plan=plan)
-        pcm = root/'observed.wav'
-        frames = 2400 if seconds is None else 24000 * seconds // len(plan.windows)
-        def provider(text, path):
-            sf.write(path, np.sin(np.arange(frames) * .1) * .2, 24000)
-            capture_speech_input(path, text, 'English', 'declared_cpu_fixture')
-            return True
-        with ensure_speech_input_capture():
-            receipt = render_synthesis_windows(plan, provider, pcm, engine._synthesis_windows, recovery=session)
-            observed = get_captured_speech_input(pcm)
-        return pcm, preparation, receipt, observed
+        return render_fixture_audio(
+            root, engine, parent, chunk, seconds=seconds, category=category)
 
     def admission(self, manager, engine, chunk, voices=None):
-        parent = manager._capture_synthesis_recovery_parent(engine, 0, chunk)
-        voices = voices or {'NARRATOR':{'type':'custom','voice':'Ryan','seed':42}}
-        admitted = manager._capture_take_publication_admission(engine, parent, 0, chunk, voices, 'NARRATOR')
-        self.assertIsNotNone(admitted)
-        return parent, admitted
+        return capture_fixture_admission(manager, engine, chunk, voices=voices)
 
     def test_input_capture_can_be_requested_without_asr_and_does_not_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
