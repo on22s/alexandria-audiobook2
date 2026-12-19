@@ -1427,25 +1427,34 @@ class ContextBleedTests(unittest.TestCase):
         length_40 = "Extraordinarily magnificent circumstance."
         length_39 = "Extraordinary magnificent circumstances."
         length_5 = "Extraordinarily magnificent circumstances unfolded there."
+        length_5_reordered = "There unfolded circumstances magnificent extraordinarily."
         span_9 = "So we all sat by the old red door."
+        span_9_reordered = "Door red old the by sat all we so."
         span_9b = "Then we all ran to the far green hill."
         span_9_off = "So we all sat by the old blue door."
         span_8 = "We sat by the old red barn door."
+        span_8_off = "We sat by the old red barn gate."
         span_7 = "We sat by the old red door."
         both = "The quiet harbor lay still under the morning fog, and gulls."
         other = "Synthetic line."
         # Shapes: each text can reach only the rule its name says.
         for text, words, chars in (
                 (length_40, (1, 7), (40, 40)), (length_39, (1, 7), (39, 39)),
-                (length_5, (1, 7), (40, 79)), (span_9, (9, 9), (1, 39)),
+                (length_5, (1, 7), (40, 79)), (length_5_reordered, (1, 7), (40, 79)),
+                (span_9, (9, 9), (1, 39)), (span_9_reordered, (9, 9), (1, 39)),
                 (span_9b, (9, 9), (1, 39)), (span_9_off, (9, 9), (1, 39)),
-                (span_8, (8, 8), (1, 39)), (span_7, (7, 7), (1, 39)),
+                (span_8, (8, 8), (1, 39)), (span_8_off, (8, 8), (1, 39)),
+                (span_7, (7, 7), (1, 39)),
                 (both, (8, 99), (40, 99))):
             norm = tp.normalize_text(text)
             with self.subTest(shape=text):
                 self.assertTrue(words[0] <= len(norm.split()) <= words[1])
                 self.assertTrue(chars[0] <= len(norm) <= chars[1])
                 self.assertNotEqual(text, norm)  # raw and normalized forms differ
+        self.assertEqual(sorted(tp.normalize_text(length_5).split()),
+                         sorted(tp.normalize_text(length_5_reordered).split()))
+        self.assertEqual(sorted(tp.normalize_text(span_9).split()),
+                         sorted(tp.normalize_text(span_9_reordered).split()))
 
         def spoken(*texts):
             return [{"type": "NARRATOR", "text": filler}] + [
@@ -1470,6 +1479,12 @@ class ContextBleedTests(unittest.TestCase):
             ("length 39 in before", spoken(length_39), filler, length_39, "", None),
             ("length 39 in after", spoken(length_39), filler, "", length_39, None),
             ("length 5 words in before", spoken(length_5), filler, length_5, "", 2),
+            ("length 5 words reordered in context", spoken(length_5), filler,
+             length_5_reordered, "", None),
+            ("length 5 words reordered in chunk", spoken(length_5),
+             filler + " " + length_5_reordered, length_5, "", 2),
+            ("length across the join", spoken(length_40), filler,
+             "Extraordinarily magnificent", "circumstance.", 2),
             ("length not in context", spoken(length_40), filler, other, "", None),
             ("length in context and chunk", spoken(length_40),
              filler + " " + length_40, length_40, "", None),
@@ -1484,8 +1499,16 @@ class ContextBleedTests(unittest.TestCase):
             ("span 7 in after", spoken(span_7), filler, "", span_7, None),
             ("span not in context", spoken(span_9), filler, other, "", None),
             ("span one word off the context", spoken(span_9_off), filler, span_9, "", None),
-            ("span one word off the chunk", spoken(span_9_off),
+            ("span one word off context and chunk", spoken(span_9_off),
              filler + " " + span_9, span_9, "", None),
+            ("span one word off the chunk", spoken(span_9),
+             filler + " " + span_9_off, span_9, "", 2),
+            ("span 8 one word off the chunk", spoken(span_8),
+             filler + " " + span_8_off, span_8, "", 2),
+            ("span 9 reordered in context", spoken(span_9), filler,
+             span_9_reordered, "", None),
+            ("span 9 reordered in chunk", spoken(span_9),
+             filler + " " + span_9_reordered, span_9, "", 2),
             ("span in context and chunk", spoken(span_9),
              filler + " " + span_9, span_9, "", None),
             ("span in chunk only", spoken(span_9), filler + " " + span_9, other, "", None),

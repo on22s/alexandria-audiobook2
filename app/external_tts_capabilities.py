@@ -1079,7 +1079,9 @@ def build_design_preview_call(url, metadata, kwargs, *, language=None, language_
 
 
 def build_compatible_call(url, metadata, args, kwargs):
-    """Design calls take the design path; every other call is main's builder unchanged."""
+    """Design calls take the design path; custom and clone calls use
+    _build_main_compatible_call, which also forwards accepted #3029 clone
+    delivery fields when non-empty."""
     if isinstance(args, (list, tuple)) and isinstance(kwargs, dict):
         api_name = kwargs.get("api_name")
         explicit_design = isinstance(api_name, str) and api_name in DESIGN_ENDPOINT_ALIASES
