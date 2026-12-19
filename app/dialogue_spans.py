@@ -1913,7 +1913,10 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     if position <= 0 or not is_number_char(text[position - 1]):
         return False
     # An ordinal item reference (`No. 3"`) is never an inch measurement.
-    if re.search(r"\bNo\.\s+\d+$", text[max(0, position - 12):position]):
+    digit_start = position
+    while digit_start > 0 and text[digit_start - 1].isdigit():
+        digit_start -= 1
+    if digit_start < position and re.search(r"(?:^|\W)No\.\s+$", text[max(0, digit_start - 10):digit_start]):
         return False
     if mark == "“":
         # German low-high (`„…“`) shares `“` with the English opener `“…”`:
@@ -2082,7 +2085,6 @@ def _get_low_high_pairs(text, closes, inches):
 # Reply attribution shapes for mixed-mark reprise release (#3092, #3383, #3384).
 _REPLY_ENGLISH_VERBS = ("said", "asked", "answered", "replied", "called", "shouted",
                         "whispered", "cried", "added", "murmured", "muttered")
-_REPLY_ENGLISH_VERB_SET = frozenset(_REPLY_ENGLISH_VERBS)
 _REPLY_FRENCH_VERBS = {
     # 3rd person singular takes il/elle; a vowel ending needs the -t- link.
     "singular": ("dit", "répondit", "reprit", "demanda-t", "cria-t", "ajouta-t",
@@ -2102,10 +2104,10 @@ _REPLY_OTHER_LANG_PAIRS = (
        for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
     + [f"{v} {p}" for p in ("ellos", "ellas")
        for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
-    # German (number-agreed, both orders; capitalized Sie is plural-only to avoid singular ambiguity)
+    # German (number-agreed, both orders + inverted 1sg; capitalized Sie is plural-only)
     + [f"{p} {v}" for p in ("er", "sie", "Er")
        for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
-    + [f"{v} {p}" for p in ("er", "sie")
+    + [f"{v} {p}" for p in ("er", "sie", "ich")
        for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
     + [f"{p} {v}" for p in ("wir", "sie", "Wir", "Sie")
        for v in ("sagten", "fragten", "antworteten", "riefen", "flüsterten", "erwiderten", "murmelten")]
@@ -2156,74 +2158,118 @@ _REPLY_ATTRIBUTIONS = frozenset(
     + [f"{pronoun} {verb}" for pronoun in ("il", "elle", "Il", "Elle") for verb in _REPLY_FRENCH_VERBS["singular_plain"]]
     + [f"{pronoun} {verb}" for pronoun in ("ils", "elles", "Ils", "Elles") for verb in _REPLY_FRENCH_VERBS["plural"]]
     + _REPLY_OTHER_LANG_PAIRS)
-_REPLY_MANNER_BASES = (
-    "In a whisper, ", "In a low voice, ", "In a soft voice, ", "In a quiet voice, ",
-    "In a hushed voice, ", "In a calm voice, ", "In a flat voice, ",
-    "With a sigh, ", "With a nod, ", "With a smile, ", "With a laugh, ",
-    "With a shrug, ", "With a frown, ", "With a gasp, ",
+_LABEL_COMBINING_MARKS = "".join(
+    chr(cp) for cp in range(0x0300, 0x10000)
+    if unicodedata.category(chr(cp)) in ("Mn", "Mc")
 )
-_REPLY_MANNER_PREFIXES = tuple(
-    variant for base in _REPLY_MANNER_BASES for variant in (base, base[0].lower() + base[1:])
+
+
+def _fold_speaker_label_key(name):
+    """Single NFC + case-fold key for speaker_labels and reply corroboration (Rule 15)."""
+    from speaker_identity import get_case_folded
+    collapsed = remove_silent_word_characters(" ".join(name.split()))
+    return get_case_folded(unicodedata.normalize("NFC", collapsed))
+
+
+# Closed grammatical classes shared by reply attributions and reporting clauses (Rule 15).
+# Non-adverb English words of len >= 5 ending in -ly (nouns, verbs, adjectives,
+# frequency/time words that can be direct objects or non-manner modifiers).
+_ENGLISH_NON_ADVERB_LY = frozenset(
+    "family reply apply supply imply comply multiply "
+    "belly bully folly gully holly jelly rally sally tally "
+    "assembly monopoly anomaly homily doily butterfly firefly "
+    "early daily weekly monthly yearly hourly nightly "
+    "likely unlikely lovely lonely friendly silly chilly hilly "
+    "deadly costly ghostly ghastly beastly elderly orderly "
+    "cowardly miserly timely untimely homely comely stately "
+    "sprightly unsightly curly burly surly gangly lanky "
+    "jolly dolly lolly molly polly kelly wally billy willy emily "
+    "italy sicily manly womanly bodily earthly heavenly "
+    "brotherly fatherly motherly sisterly scholarly neighborly "
+    "masterly leisurely".split()
 )
-_REPLY_MANNER_ADVERBS = frozenset(
-    "quietly softly gently calmly firmly flatly coldly dryly drily slowly quickly "
-    "sharply loudly hoarsely breathlessly faintly absently grimly warmly lightly "
-    "gravely tersely curtly briskly evenly wearily bitterly angrily sadly happily "
-    "eagerly hesitantly doubtfully thoughtfully solemnly urgently mildly simply "
-    "again politely stiffly weakly nervously cheerfully sternly briefly bluntly "
-    "hastily".split()
-)
+
+
+def _is_english_manner_adverb(word):
+    """Structural check for English -ly manner adverbs (no open-class adverb list)."""
+    return (
+        len(word) >= 5
+        and word.isascii()
+        and word.islower()
+        and word.isalpha()
+        and word.endswith("ly")
+        and word not in _ENGLISH_NON_ADVERB_LY
+    )
+
+
 _REPLY_HONORIFICS = frozenset((
     "Mr.", "Mrs.", "Ms.", "Miss", "Dr.", "Prof.", "Capt.", "Rev.",
     "Lt.", "Col.", "Insp.", "Det.", "Sen.", "Sir", "Lady", "Lord",
     "Msgr.", "Comdr.", "Fr.", "Mme.", "M.", "Sra.", "Sr.", "Hr.",
 ))
-_REPLY_ROLE_NOUNS = frozenset(
-    "deckhand foreman pilot captain sailor guard porter driver keeper watchman "
-    "steward clerk doctor nurse teacher officer soldier sergeant inspector detective "
-    "conductor waiter waitress cook baker butcher smith miller farmer shepherd "
-    "hunter fisherman merchant peddler stranger traveler traveller visitor guest "
-    "host hostess neighbor neighbour servant maid butler footman coachman groom "
-    "boy girl man woman child lad lass father mother brother sister son daughter "
-    "uncle aunt cousin husband wife king queen prince princess duke duchess lord "
-    "lady knight priest monk nun judge lawyer mayor minister chief leader guide "
-    "scout messenger runner sentry warden jailer prisoner thief bandit pirate "
-    "boss manager director professor student apprentice assistant mate boatswain "
-    "helmsman skipper crewman".split()
+# Owner Decision 1 default: role-noun replies (`said the foreman.`) require
+# speaker_names corroboration. Populate this frozenset to re-enable stateless
+# role nouns without touching any other code.
+_REPLY_STATELESS_ROLE_NOUNS = frozenset()
+# Closed-class -ing prepositions, conjunctions, indefinites, and non-participle stems.
+_REPLY_NON_PARTICIPLE_ING = frozenset(
+    "during according including excluding regarding concerning notwithstanding "
+    "pending barring considering pertaining relating owing assuming providing "
+    "supposing depending belonging corresponding "
+    "nothing something anything everything thing "
+    "bring spring string sling sting swing cling fling wring "
+    "morning evening ceiling building".split()
 )
-_REPLY_PARTICIPLES = frozenset(
-    "reaching smiling nodding frowning sighing laughing grinning shrugging pointing "
-    "turning stepping leaning looking glancing staring gazing waving shaking raising "
-    "lifting lowering dropping holding gripping pulling pushing opening closing "
-    "shutting locking picking putting setting taking giving handing passing tossing "
-    "throwing catching standing sitting rising kneeling crouching walking pacing "
-    "moving backing halting pausing stopping waiting hesitating blinking winking "
-    "wincing flinching shivering trembling coughing clearing swallowing breathing "
-    "gasping choking snorting scoffing sneering scowling glaring squinting peering "
-    "scanning watching checking tapping rapping knocking drumming rubbing wiping "
-    "brushing tugging adjusting folding crossing clasping gesturing beckoning "
-    "motioning indicating bowing tilting cocking jerking snapping clicking sliding "
-    "slipping drawing sheathing aiming loading lighting blowing pouring sipping "
-    "drinking eating chewing biting writing reading scribbling flipping counting "
-    "tracing measuring feeling testing trying keeping leaving entering following "
-    "leading guiding carrying bearing dragging hauling heaving hoisting climbing "
-    "jumping leaping ducking dodging swerving spinning whirling wheeling pivoting "
-    "shifting settling slumping sinking falling rolling twisting bending stooping "
-    "stretching extending spreading pressing squeezing clenching releasing letting "
-    "running rushing hurrying darting bolting creeping inching edging nudging "
-    "prodding poking patting stroking hugging kissing slapping striking hitting "
-    "kicking stamping stomping clapping snatching grabbing seizing clutching "
-    "cradling tucking stuffing fastening unfastening tying untying looping coiling "
-    "wrapping unwrapping tearing ripping cutting slicing scraping scratching "
-    "humming whistling singing chuckling giggling snickering roaring barking "
-    "growling snarling hissing panting wheezing groaning moaning sobbing weeping "
-    "crying yawning flushing blushing paling stiffening relaxing softening "
-    "narrowing widening furrowing arching pursing baring gritting sniffing listening "
-    "wondering musing pondering offering refusing accepting insisting pleading "
-    "begging urging coaxing teasing mocking greeting welcoming saluting".split()
+# Closed-class English finite auxiliaries/modals/copulas and clause subordinators
+# that cannot occur inside a short participial tail.
+_REPLY_FINITE_VERBS = frozenset(
+    "is am are was were be been being has have had do does did "
+    "will would shall should can could may might must "
+    "became becomes seemed seems remained remains appeared appears".split()
 )
+_REPLY_SUBORDINATORS = frozenset(
+    "that which who whom whose when while where because although though "
+    "unless until if whether since than but or nor so yet".split()
+)
+# Closed-class English irregular finite past verbs (cannot act as a predicate
+# after a content noun inside a participial tail).
+_REPLY_IRREGULAR_PAST_VERBS = frozenset(
+    "went came made took gave got told said read stood sat fell ran left "
+    "kept felt meant grew knew saw heard found brought thought held began "
+    "broke spoke wrote drew threw blew flew wore bore shook drove rose "
+    "chose froze stole struck met led paid sold caught taught fought bought "
+    "sent spent built lost".split()
+)
+_PARTICIPLE_MODIFIER_PREFIXES = frozenset(
+    "the a an his her their my our your its this that these those "
+    "with through in on at from over under against by into onto for to "
+    "very quite more most half well ill".split()
+)
+# Closed-class grammatical starters that can immediately follow a verbal participle.
+# Static noun-locators `on`, `in`, `of` are deliberately excluded so sign/label
+# phrases (`heading on the beam`, `opening in the fence`, `setting of the stone`)
+# never pass as participial action beats.
+_PARTICIPLE_IMMEDIATE_STARTERS = frozenset(
+    "the a an his her their my our your its this that these those "
+    "him them me us it himself herself themselves myself ourselves "
+    "one both each some all another no "
+    "for at to toward towards into onto with without from against "
+    "over under through across past behind beside around upon about "
+    "up down out back away off aside forward ahead closer nearer "
+    "left right inside outside upstairs downstairs home "
+    "harder once twice".split()
+)
+# Closed-class capitalized words that begin a new English sentence rather than
+# continuing an abbreviation (`Ada. The door closed.`, `J. Vale. He stepped back.`).
+_REPLY_SENTENCE_STARTERS = frozenset(
+    "The A An He She They It We You I This That These Those There Here "
+    "Then Now But And Or So Yet When While After Before No Yes Not "
+    "Still Soon Once Only Just My His Her Our Their All Some One".split()
+)
+_REPLY_MANNER_PREFIX_RE = re.compile(r"(?:[Ii]n|[Ww]ith) an? (?:[a-z]{2,} )?[a-z]{2,}, ")
 _REPLY_PAIR_RE = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
-_REPLY_NAME_TOKEN = r"[^\W\d_]+(?:['’-][^\W\d_]+)*"
+_REPLY_NAME_PART = rf"[^\W\d_](?:[^\W\d_]|[{_LABEL_COMBINING_MARKS}])*"
+_REPLY_NAME_TOKEN = rf"{_REPLY_NAME_PART}(?:['’-]{_REPLY_NAME_PART})*"
 _REPLY_ENGLISH_VERB_ALT = "|".join(_REPLY_ENGLISH_VERBS)
 _REPLY_TITLED_SUBJECT_RE = re.compile(
     rf"((?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{1,2}})"
@@ -2232,58 +2278,132 @@ _REPLY_TITLED_SUBJECT_RE = re.compile(
 _REPLY_BARE_NAME_RE = re.compile(
     rf"({_REPLY_NAME_TOKEN}(?: {_REPLY_NAME_TOKEN})?) ({_REPLY_ENGLISH_VERB_ALT})\b"
 )
-_REPLY_ROLE_SUBJECT_RE = re.compile(r"(the|a|an|The|A|An) ([^\W\d_]+) ([^\W\d_]+)")
-_REPLY_ROLE_INVERTED_RE = re.compile(r"([^\W\d_]+) (the|a|an) ([^\W\d_]+)")
+_REPLY_ROLE_SUBJECT_RE = re.compile(
+    rf"(the|a|an|The|A|An) ([a-z]+(?:[- ][a-z]+)?) ({_REPLY_ENGLISH_VERB_ALT})\b"
+)
+_REPLY_ROLE_INVERTED_RE = re.compile(
+    rf"({_REPLY_ENGLISH_VERB_ALT}) (the|a|an) ([a-z]+(?:[- ][a-z]+)?)\b"
+)
 _REPLY_ADVERB_RE = re.compile(r" ([a-z]+)")
 _REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
 _REPLY_PARTICIPLE_START_RE = re.compile(r", ([a-z]{2,}ing)\b")
 _REPLY_PARTICIPLE_FORBIDDEN = frozenset('"“”„「」『』«»\r\n,;:…')
+_REPLY_PARTICIPLE_MAX_WORDS = 8
+_REPLY_PARTICIPLE_MAX_CHARS = 64
 
 
 def _is_capitalized_name(token):
-    return bool(token) and token[0].isupper() and any(ch.islower() for ch in token)
+    nfc = unicodedata.normalize("NFC", token)
+    return bool(nfc) and nfc[0].isupper() and any(ch.islower() for ch in nfc)
 
 
 def _get_corroborated_names(speaker_names):
     if not speaker_names:
         return frozenset()
-    from speaker_identity import get_case_folded
     return frozenset(
-        get_case_folded(remove_silent_word_characters(" ".join(name.split())))
+        _fold_speaker_label_key(name)
         for name in speaker_names
         if isinstance(name, str) and get_speaker_identity_key(name)
         and is_speaker_merge_allowed(name, name)
     )
 
 
+def _is_corroborated_reply_role(role, corroborated_names):
+    if not is_speaker_merge_allowed(role, role):
+        return False
+    if _REPLY_STATELESS_ROLE_NOUNS and role in _REPLY_STATELESS_ROLE_NOUNS:
+        return True
+    if not corroborated_names:
+        return False
+    return (
+        role in corroborated_names
+        or f"the {role}" in corroborated_names
+        or f"a {role}" in corroborated_names
+        or f"an {role}" in corroborated_names
+    )
+
+
 def _read_reply_participle_tail(text, start, limit):
-    """-> end offset of a closed-list participial tail with no second clause, or None."""
+    """-> end offset of a bounded structural participial tail with no second clause, or None."""
     match = _REPLY_PARTICIPLE_START_RE.match(text, start, limit)
-    if match is None or match.group(1) not in _REPLY_PARTICIPLES:
+    if match is None or match.group(1) in _REPLY_NON_PARTICIPLE_ING:
         return None
+    scan_limit = min(limit, start + _REPLY_PARTICIPLE_MAX_CHARS)
     pos = match.end()
-    while pos < limit:
+    end_pos = None
+    while pos < scan_limit:
         char = text[pos]
         if char in _REPLY_PARTICIPLE_FORBIDDEN:
             return None
         if char in "!?":
             while pos < limit and text[pos] in "!?":
                 pos += 1
-            return pos
+            end_pos = pos
+            break
         if char == ".":
             if pos + 1 < limit and text[pos + 1] == ".":
                 return None
-            # Do not truncate at an honorific period (`reaching for Mr. Vale.`).
-            token_start = pos
-            while token_start > match.end() and not text[token_start - 1].isspace():
-                token_start -= 1
-            if (text[token_start:pos + 1] in _REPLY_HONORIFICS
-                    and pos + 2 < limit and text[pos + 1] == " " and text[pos + 2].isupper()):
-                pos += 1
-                continue
-            return pos + 1
+            tok_start = pos
+            while tok_start > match.end() and not text[tok_start - 1].isspace():
+                tok_start -= 1
+            tok = text[tok_start:pos]
+            is_abbr = (
+                (len(tok) == 1 and tok.isupper())
+                or (2 <= len(tok) <= 5 and tok[0].isupper() and tok[1:].islower())
+            )
+            if (is_abbr and pos + 2 < limit and text[pos + 1] == " "
+                    and (text[pos + 2].isupper() or text[pos + 2].isdigit())):
+                nxt_end = pos + 2
+                while nxt_end < limit and (text[nxt_end].isalnum() or text[nxt_end] in "'’-"):
+                    nxt_end += 1
+                next_tok = text[pos + 2:nxt_end]
+                next_is_abbr = nxt_end < limit and text[nxt_end] == "."
+                if next_is_abbr or next_tok not in _REPLY_SENTENCE_STARTERS:
+                    pos += 1
+                    continue
+            end_pos = pos + 1
+            break
         pos += 1
-    return None
+    if end_pos is None or end_pos - start > _REPLY_PARTICIPLE_MAX_CHARS:
+        return None
+    rest_text = text[match.end():end_pos].rstrip(".!?").strip()
+    if not rest_text:
+        return end_pos
+    rest_tokens = rest_text.split()
+    if len(rest_tokens) >= _REPLY_PARTICIPLE_MAX_WORDS:
+        return None
+    first_raw = rest_tokens[0].rstrip(".")
+    first_low = first_raw.lower()
+    if first_low == "and":
+        if not (len(rest_tokens) >= 2 and rest_tokens[1].islower()
+                and rest_tokens[1].endswith("ing")
+                and rest_tokens[1] not in _REPLY_NON_PARTICIPLE_ING):
+            return None
+    elif not (
+        first_low in _PARTICIPLE_IMMEDIATE_STARTERS
+        or first_raw[:1].isupper()
+        or _is_english_manner_adverb(first_raw)
+    ):
+        return None
+    for idx, raw_tok in enumerate(rest_tokens):
+        low = raw_tok.rstrip(".").lower()
+        if low in _REPLY_FINITE_VERBS or low in _REPLY_SUBORDINATORS:
+            return None
+        if idx >= 1:
+            prev_low = rest_tokens[idx - 1].rstrip(".").lower()
+            if prev_low not in _PARTICIPLE_MODIFIER_PREFIXES:
+                if low in _REPLY_IRREGULAR_PAST_VERBS:
+                    return None
+                if (len(low) >= 5 and low.islower() and low.isalpha()
+                        and low.endswith("ed") and not low.endswith(("eed", "red"))):
+                    return None
+        if low == "and":
+            if not (idx + 1 < len(rest_tokens)
+                    and rest_tokens[idx + 1].islower()
+                    and rest_tokens[idx + 1].endswith("ing")
+                    and rest_tokens[idx + 1] not in _REPLY_NON_PARTICIPLE_ING):
+                return None
+    return end_pos
 
 
 def _match_reply_core(text, pos, limit, corroborated_names=None):
@@ -2292,14 +2412,10 @@ def _match_reply_core(text, pos, limit, corroborated_names=None):
     if pair is not None and pair.group() in _REPLY_ATTRIBUTIONS:
         return pair.end()
     role_inv = _REPLY_ROLE_INVERTED_RE.match(text, pos, limit)
-    if (role_inv is not None
-            and role_inv.group(1) in _REPLY_ENGLISH_VERB_SET
-            and role_inv.group(3) in _REPLY_ROLE_NOUNS):
+    if role_inv is not None and _is_corroborated_reply_role(role_inv.group(3), corroborated_names):
         return role_inv.end()
     role_sub = _REPLY_ROLE_SUBJECT_RE.match(text, pos, limit)
-    if (role_sub is not None
-            and role_sub.group(2) in _REPLY_ROLE_NOUNS
-            and role_sub.group(3) in _REPLY_ENGLISH_VERB_SET):
+    if role_sub is not None and _is_corroborated_reply_role(role_sub.group(2), corroborated_names):
         return role_sub.end()
     titled = _REPLY_TITLED_SUBJECT_RE.match(text, pos, limit)
     if titled is not None:
@@ -2312,10 +2428,9 @@ def _match_reply_core(text, pos, limit, corroborated_names=None):
         bare = _REPLY_BARE_NAME_RE.match(text, pos, limit)
         if bare is not None:
             name = bare.group(1)
-            if all(_is_capitalized_name(part) for part in name.split()):
-                from speaker_identity import get_case_folded
-                if get_case_folded(remove_silent_word_characters(name)) in corroborated_names:
-                    return bare.end()
+            if (all(_is_capitalized_name(part) for part in name.split())
+                    and _fold_speaker_label_key(name) in corroborated_names):
+                return bare.end()
     return None
 
 
@@ -2324,21 +2439,20 @@ def _read_reply_attribution(text, start, limit, corroborated_names=None):
 
     Accepts closed-table pronoun/verb pairs (in English, French, Spanish, German,
     Russian, Italian, Portuguese, Dutch and Polish), titled English speakers,
-    closed human role nouns, and speaker-corroborated bare names, with an optional
-    leading manner phrase, optional trailing manner adverb, and either terminal
-    punctuation (`.` or stacked `!`/`?`) or a closed-list participial action.
+    and speaker-corroborated bare names or role NPs, with an optional structural
+    leading manner PP, optional trailing `-ly` manner adverb, and either terminal
+    punctuation (`.` or stacked `!`/`?`) or a bounded structural participial tail.
     """
     pos = start
-    for prefix in _REPLY_MANNER_PREFIXES:
-        if text.startswith(prefix, pos, limit):
-            pos += len(prefix)
-            break
+    manner = _REPLY_MANNER_PREFIX_RE.match(text, pos, limit)
+    if manner is not None:
+        pos = manner.end()
     core_end = _match_reply_core(text, pos, limit, corroborated_names)
     if core_end is None:
         return None
     end = core_end
     adv = _REPLY_ADVERB_RE.match(text, end, limit)
-    if adv is not None and adv.group(1) in _REPLY_MANNER_ADVERBS:
+    if adv is not None and _is_english_manner_adverb(adv.group(1)):
         end = adv.end()
     term = _REPLY_TERMINAL_RE.match(text, end, limit)
     if term is not None:
@@ -3566,13 +3680,9 @@ _SECONDARY_MARKS = "".join(op + cl for _, op, cl, _ in _OTHER_PAIRED_SPECS)
 _CONTINUATION_SECONDARY_MARKS = _SECONDARY_MARKS.replace("’", "")
 _CONTINUATION_BREAK = re.compile(
     rf"[{re.escape(_CONTINUATION_SECONDARY_MARKS)}＇`′″‵‶<>]|&(?:lt|gt|quot);|\[[^\]\r\n]+\]|(?:\d['’]|(?<!\w)’|(?<![sS])’(?!\w))")
-_CJK_ORNAMENTAL_QUOTES = frozenset("﹁﹂﹃﹄〈〉❝❞")
-
-
 def _has_quote_punctuation(text, allowed_marks=()):
     return any(char not in allowed_marks and (
-               char in _CJK_ORNAMENTAL_QUOTES
-               or (unicodedata.category(char) in {"Pi", "Pf"} and char != "’")
+               (unicodedata.category(char) in {"Pi", "Pf"} and char != "’")
                or (unicodedata.category(char) in {"Ps", "Pe"} and char not in "()")
                or ("QUOTATION MARK" in unicodedata.name(char, "") and char not in "'’"))
                for char in text)
@@ -3628,16 +3738,6 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
             yield start + 1, end
 
 
-_CJK_REPORTING_RE = re.compile(
-    r"(?:^|[\s。！？])と[^\s。！？「」]{1,12}[はがも][^\s。！？「」]{0,12}"
-    r"(?:言っ|答え|尋ね|聞い|叫ん|囁い|ささやい|つぶやい|呟い|応じ|返し|続け|付け加え)"
-    r"|"
-    r"(?:低声|轻声|小声)?(?:回答道|说道|问道|答道|喊道|叫道|轻声说|小声说|低声说)[。！？]?$"
-    r"|"
-    r"(?:(?:라고|하고)\s+[^\s.!?]+(?:\s+[^\s.!?]+){0,3}\s+"
-    r"|^[가-힣]{1,6}(?:은|는|이|가)\s+(?:(?:조용히|낮게|작게|천천히|부드럽게|단호히|급히|웃으며|고개를\s+끄덕이며)\s+)?)"
-    r"(?:답했다|말했다|물었다|외쳤다|속삭였다|대답했다|중얼거렸다)[.!?]?$"
-)
 _EXTRA_REPORTING_RE = re.compile(
     r"^(?:"
     r"(?:erwiderte|antwortete|sagte|fragte|flüsterte)\s+(?:der|die|das)\s+[A-ZÄÖÜ][^\W\d_]+"
@@ -3645,97 +3745,337 @@ _EXTRA_REPORTING_RE = re.compile(
     r"|(?:rispose|chiese|disse|sussurrò|mormorò)\s+(?:la|il|lo)\s+[^\W\d_]+"
     r"|(?:I|Gli|Le)\s+[^\W\d_]+\s+(?:esclamarono|risposero|dissero|chiesero)"
     r"|[A-Z][^\W\d_]+\s+(?:borbottò|rispose|sussurrò)\s+a\s+[A-Z][^\W\d_]+"
-    r")[.!?]?$"
+    r")[.!]?$"
 )
-_ENGLISH_REPORTING_MANNER_PP_RE = re.compile(
-    r"^(?:with a (?:nod|sigh|smile|laugh|shrug|frown|gasp)"
-    r"|in a (?:whisper|(?:low|soft|quiet|hushed|calm|flat) voice)"
-    r"|to (?:him|her|them|me|us))\b"
+# Closed-class indefinite/interrogative pronouns that are never reporting subjects.
+_REPORTING_INDEFINITE_SUBJECTS = frozenset(
+    "nobody someone somebody everyone everybody anyone anybody "
+    "nothing something everything anything none neither either "
+    "who what which whom whose whoever whatever".split()
 )
-_ENGLISH_REPORTING_SUBJECT_RE = re.compile(
-    rf"^(?:(?:he|she|they|we|i|you|He|She|They|We|I|You)"
-    rf"|(?:(?:the|a|an|The|A|An) (?:{'|'.join(sorted(_REPLY_ROLE_NOUNS))}))"
-    rf"|(?:(?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{0,2}}{_REPLY_NAME_TOKEN}))"
-    rf" ({_REPLY_ENGLISH_VERB_ALT})\b"
+# Ambiguous intransitive English verbs that mean non-speech actions when bare.
+_REPORTING_AMBIGUOUS_BARE_VERBS = frozenset(
+    "cried cries sighed sighs gasped gasps "
+    "spoke bawled roared barked shouted shouts yelled yells screamed screams".split()
 )
-_SPANISH_OBJECT_DETERMINERS = frozenset(
+_REPORTING_WEEP_VERBS = frozenset(("cried", "cries"))
+_REPORTING_SPEECH_ACT_NOUNS = frozenset(
+    "reply answer response retort rejoinder question apology thanks".split()
+)
+_ENGLISH_MANNER_PP_RE = re.compile(
+    r"^(?:with|in|from|at|by|through|across|over|under|behind|beside) "
+    r"(?:a|an|the|his|her|their) (?:[a-z]+ ){0,2}[a-z]+\b"
+)
+_ENGLISH_RECIPIENT_PP_RE = re.compile(r"^to (?:him|her|them)\b")
+_ENGLISH_SPEECH_ACT_OBJ_RE = re.compile(
+    rf"^(?:his|her|their) (?:[a-z]+ )?(?:{'|'.join(sorted(_REPORTING_SPEECH_ACT_NOUNS))})\b"
+)
+_EN_REPORT_VERBS = _DASH_ENGLISH_FORMS | frozenset(
+    ("spoke", "rejoined", "bawled", "roared", "barked")
+)
+_EN_REPORT_VERB_ALT = "|".join(sorted(_EN_REPORT_VERBS, key=len, reverse=True))
+_EN_REPORT_SUBJECT_RE = re.compile(
+    rf"^(?:"
+    rf"(?:he|she|they|He|She|They)"
+    rf"|(?:(?:the|a|an|The|A|An) [a-z]+(?: [a-z]+)?)"
+    rf"|(?:(?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{0,2}}{_REPLY_NAME_TOKEN})"
+    rf") ({_EN_REPORT_VERB_ALT})\b"
+)
+# Spanish closed grammatical classes for structural PP parsing.
+_SPANISH_PREPOSITIONS = frozenset(
+    "a al ante bajo con contra de del desde en entre hacia hasta "
+    "para por según sin sobre tras".split()
+)
+_SPANISH_DETERMINERS = frozenset(
     "el la los las un una unos unas mi mis tu tus su sus "
-    "nuestro nuestra nuestros nuestras este esta estos estas "
-    "ese esa esos esas aquel aquella aquellos aquellas".split()
+    "nuestro nuestra nuestros nuestras vuestro vuestra vuestros vuestras "
+    "este esta estos estas ese esa esos esas aquel aquella aquellos aquellas".split()
+)
+_SPANISH_PREDETERMINERS = frozenset("todo toda todos todas".split())
+_SPANISH_MANNER_QUANTIFIERS = frozenset(
+    "mucho mucha muchos muchas poco poca pocos pocas gran grande "
+    "cierto cierta puro pura pleno plena sumo suma".split()
+)
+_SPANISH_DEGREE_WORDS = frozenset("muy más menos tan demasiado".split())
+_SPANISH_BARE_MODIFIABLE_NOUNS = frozenset("voz tono aire gesto rostro mirada".split())
+_SPANISH_NUMERALS = frozenset(
+    "uno dos tres cuatro cinco seis siete ocho nueve diez "
+    "once doce trece catorce quince veinte treinta cien ciento mil "
+    "varios varias ambos ambas".split()
+)
+# Japanese closed-class adverbs/conjunctions starting with と and non-3rd-person subjects.
+_JA_TO_NON_QUOTATIVE_PREFIXES = (
+    "とても", "とうとう", "ところが", "ところで", "とにかく", "ときどき",
+    "とつぜん", "ともかく", "ときには", "たとえば", "とりわけ", "とっさに",
+    "とはいえ", "ともあれ", "とたんに", "とうぜん", "とんでも", "とおり",
+)
+_JA_NON_REPORT_SUBJECTS = frozenset((
+    "私", "わたし", "僕", "ぼく", "俺", "おれ", "あたし", "自分",
+    "あなた", "君", "きみ", "お前", "あんた", "誰", "だれ", "何", "なに", "みんな",
+))
+_JA_REPORT_RE = re.compile(
+    r"(?:^|[\s。！？])と"
+    r"([\u4e00-\u9fff\u30a0-\u30ff][^\s。！？「」はがも]{0,5}|[\u3040-\u309f]{2,4})"
+    r"[はがも]"
+    r"([^\s。！？「」]{0,18}?)"
+    r"(言った|言っていた|言いました|答えた|答えていた|答えました"
+    r"|尋ねた|尋ねていた|尋ねました|叫んだ|叫んでいた|叫びました"
+    r"|囁いた|ささやいた|つぶやいた|呟いた|応じた|付け加えた"
+    r"|聞き返した|言い返した|問いかけた|付け足した|言い添えた)[。]?$"
+)
+# Chinese anchored 3rd-person reporting clause (no ?/!, no 1st/2nd person or negation).
+_ZH_REPORT_RE = re.compile(
+    r"^([他她][\u4e00-\u9fff]{0,2}|[\u4e00-\u9fff]{2,4})"
+    r"([\u4e00-\u9fff]{0,6}?)"
+    r"(?:说道|问道|答道|回答道|喊道|叫道|笑道|叹道|低声道|轻声道|小声道|"
+    r"沉声道|冷声道|喃喃道|轻声说|小声说|低声说|大声说|沉声说|接着说|"
+    r"继续说|补充道|追问道|反问道|回应道|回答说|解释道)[。]?$"
+)
+_ZH_FORBIDDEN_STARTERS = frozenset("我你您咱不别没莫勿休谁什怎为能会要想只就都也还再请让把被这那")
+_ZH_FORBIDDEN_INFIX = re.compile(r"[我你您咱不别没只能会要为什么怎么这么那么吗呢吧啊呀]")
+# Korean structural reporting clause: optional anchored quotative + 3rd-person subject
+# + optional morphological manner adverbs/converbs + core reporting verb (no ?/!).
+_KO_NON_REPORT_SUBJECTS = frozenset(
+    "내가 나는 난 제가 저는 전 네가 너는 넌 니가 당신이 당신은 "
+    "우리가 우리는 우린 저희가 저희는 너희가 너희는 "
+    "누가 누구는 누군가 누군가가 누구도 아무도 아무가 "
+    "모두가 모두는 다들 무엇이 무엇은 뭔가".split()
+)
+_KO_REPORT_VERBS = frozenset(
+    "답했다 말했다 물었다 외쳤다 속삭였다 대답했다 중얼거렸다 "
+    "덧붙였다 되물었다 소리쳤다".split()
 )
 
 
-def _is_english_reporting_clause(clause):
-    """True for a standalone English reporting clause with optional manner modifiers only."""
-    match = _ENGLISH_REPORTING_SUBJECT_RE.match(clause)
-    if match is None:
+def _is_only_spanish_pps(word_matches):
+    """True when `word_matches` (after a Spanish verb) parses completely as 1+ PPs."""
+    tokens = [w.group().lower() for w in word_matches]
+    if not tokens:
         return False
-    subject = clause[:match.start(1)].strip()
-    if subject.lower() not in {"he", "she", "they", "we", "i", "you"}:
-        parts = subject.split()
-        if parts[0].lower() not in {"the", "a", "an"}:
-            # Titled or capitalized single-name subject.
-            if not _is_capitalized_name(parts[-1]):
+    i = 0
+    n = len(tokens)
+    while i < n:
+        if tokens[i] not in _SPANISH_PREPOSITIONS:
+            return False
+        i += 1
+        if i >= n:
+            return False
+        has_det = False
+        if (tokens[i] in _SPANISH_PREDETERMINERS
+                and i + 1 < n and tokens[i + 1] in _SPANISH_DETERMINERS):
+            i += 1
+        if tokens[i] in _SPANISH_DETERMINERS:
+            has_det = True
+            i += 1
+        elif tokens[i] in _SPANISH_MANNER_QUANTIFIERS and i + 1 < n:
+            i += 1
+        if i >= n:
+            return False
+        head = tokens[i]
+        if (head in _DASH_TAG_OBJECTS
+                or head in _DASH_TAG_COMPLEMENTIZERS
+                or head in _SPANISH_PREPOSITIONS
+                or head in _SPANISH_DETERMINERS
+                or head in _SPANISH_NUMERALS
+                or head.isdigit()):
+            return False
+        head_plural = head.endswith("s") and not head.endswith(("és", "ís", "ós", "ús"))
+        i += 1
+        if i + 1 < n and tokens[i] in ("y", "e"):
+            if tokens[i + 1] in _SPANISH_PREPOSITIONS:
+                i += 1
+                continue
+            coord = tokens[i + 1]
+            if (coord in _DASH_TAG_OBJECTS
+                    or coord in _DASH_TAG_COMPLEMENTIZERS
+                    or coord in _SPANISH_DETERMINERS
+                    or coord in _SPANISH_NUMERALS
+                    or coord.isdigit()):
                 return False
-            if len(parts) > 1 and not all(
-                part in _REPLY_HONORIFICS or (len(part) == 2 and part[0].isupper() and part[1] == ".")
-                for part in parts[:-1]
-            ):
+            i += 2
+            continue
+        if (i < n and tokens[i] not in _SPANISH_PREPOSITIONS
+                and (has_det or head in _SPANISH_BARE_MODIFIABLE_NOUNS)):
+            if tokens[i] in _SPANISH_DEGREE_WORDS and i + 1 < n:
+                i += 1
+            adj = tokens[i]
+            if (adj in _DASH_TAG_OBJECTS
+                    or adj in _DASH_TAG_COMPLEMENTIZERS
+                    or adj in _SPANISH_DETERMINERS
+                    or adj in _SPANISH_NUMERALS
+                    or adj.isdigit()):
                 return False
-    rest = clause[match.end():].rstrip(".!?").strip()
-    while rest:
-        pp = _ENGLISH_REPORTING_MANNER_PP_RE.match(rest)
-        if pp is not None:
-            rest = rest[pp.end():].strip()
-            continue
-        word, _, tail = rest.partition(" ")
-        if word in _REPLY_MANNER_ADVERBS:
-            rest = tail.strip()
-            continue
-        return False
+            adj_plural = adj.endswith("s") and not adj.endswith(("és", "ís", "ós", "ús"))
+            if adj_plural != head_plural:
+                return False
+            i += 1
     return True
 
 
-def _has_trailing_object_np(words, prep_index):
-    """True when a direct object or trailing object NP follows a manner PP."""
-    for offset, word in enumerate(words[prep_index + 1:]):
-        lower = word.group().lower()
-        if lower in _DASH_TAG_OBJECTS:
-            return True
-        if (offset > 0 and lower in _SPANISH_OBJECT_DETERMINERS
-                and words[prep_index + offset].group().lower() not in _DASH_IMPERATIVE_OBJECT_PREPOSITIONS):
-            return True
+def _is_cjk_korean_reporting_clause(clause):
+    """Structural reporting-clause check for Japanese, Chinese, and Korean."""
+    text = clause.strip()
+    if not text or text.endswith(("?", "？")):
+        return False
+    ja = _JA_REPORT_RE.search(text)
+    if ja is not None:
+        at_to = text[ja.start():].lstrip(" \t。！？")
+        if not any(at_to.startswith(prefix) for prefix in _JA_TO_NON_QUOTATIVE_PREFIXES):
+            subj, mid = ja.group(1), ja.group(2)
+            if (subj not in _JA_NON_REPORT_SUBJECTS
+                    and not mid.endswith("そう")
+                    and not ("を" in mid and "て" not in mid)):
+                return True
+    if not text.endswith(("!", "！")):
+        zh = _ZH_REPORT_RE.match(text)
+        if zh is not None:
+            subj, mid = zh.group(1), zh.group(2)
+            if (subj[0] not in _ZH_FORBIDDEN_STARTERS
+                    and not _ZH_FORBIDDEN_INFIX.search(subj)
+                    and not _ZH_FORBIDDEN_INFIX.search(mid)):
+                return True
+        body = text.rstrip(".")
+        tokens = body.split()
+        if len(tokens) >= 2 and tokens[-1] in _KO_REPORT_VERBS:
+            idx = 1 if tokens[0] in ("라고", "하고") else 0
+            if idx + 1 < len(tokens):
+                subj = tokens[idx]
+                if (re.fullmatch(r"[가-힣]{1,6}(?:은|는|이|가)", subj)
+                        and subj not in _KO_NON_REPORT_SUBJECTS):
+                    mids = tokens[idx + 1:-1]
+                    if len(mids) <= 3:
+                        ok = True
+                        for k, tok in enumerate(mids):
+                            if not re.fullmatch(r"[가-힣]+", tok):
+                                ok = False
+                                break
+                            if tok.endswith(("에게", "한테", "께")):
+                                ok = False
+                                break
+                            if tok.endswith(("을", "를")):
+                                if not (k + 1 < len(mids) and mids[k + 1].endswith(("며", "면서"))):
+                                    ok = False
+                                    break
+                            elif not tok.endswith(("히", "이", "게", "리", "시", "며", "면서")):
+                                ok = False
+                                break
+                        if ok:
+                            return True
     return False
+
+
+def _is_english_reporting_clause(clause):
+    """True for a standalone English reporting clause with manner or speech-act modifiers."""
+    if clause.endswith(("?", "？")):
+        return False
+    match = _EN_REPORT_SUBJECT_RE.match(clause)
+    if match is None:
+        return False
+    subject = clause[:match.start(1)].strip()
+    verb = match.group(1).lower()
+    parts = subject.split()
+    is_det_role = parts[0].lower() in {"the", "a", "an"}
+    if subject.lower() not in {"he", "she", "they"} and not is_det_role:
+        if any(
+            p.lower() in _REPORTING_INDEFINITE_SUBJECTS
+            or p.lower() in _DASH_TAG_STOPWORDS
+            or p.lower() in _DASH_OTHER_PERSON
+            for p in parts
+        ):
+            return False
+        if not _is_capitalized_name(parts[-1]):
+            return False
+        if len(parts) > 1 and not all(
+            part in _REPLY_HONORIFICS
+            or (len(part) == 2 and part[0].isupper() and part[1] == ".")
+            for part in parts[:-1]
+        ):
+            return False
+    rest = clause[match.end():].rstrip(".!").strip()
+    if not rest:
+        return (not is_det_role) and (verb not in _REPORTING_AMBIGUOUS_BARE_VERBS)
+    has_manner = False
+    has_speech_obj = False
+    obj_m = _ENGLISH_SPEECH_ACT_OBJ_RE.match(rest)
+    if obj_m is not None:
+        has_speech_obj = True
+        rest = rest[obj_m.end():].strip()
+    while rest:
+        pp = _ENGLISH_MANNER_PP_RE.match(rest)
+        if pp is not None:
+            has_manner = True
+            rest = rest[pp.end():].strip()
+            continue
+        rec = _ENGLISH_RECIPIENT_PP_RE.match(rest)
+        if rec is not None:
+            if not (has_manner or has_speech_obj):
+                return False
+            rest = rest[rec.end():].strip()
+            continue
+        word, _, tail = rest.partition(" ")
+        if _is_english_manner_adverb(word):
+            has_manner = True
+            rest = tail.strip()
+            continue
+        return False
+    if verb in _REPORTING_WEEP_VERBS:
+        return has_speech_obj
+    return has_manner or has_speech_obj
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
-    if _CJK_REPORTING_RE.search(text.strip()):
-        return True
+    if not text.strip():
+        return False
     start = 0
     while start < len(text):
         end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        if not clause:
+        # Keep a single-token Title-Case abbreviation (`Mr.`, `Dr.`, `Adj.`)
+        # attached to the following capitalized non-sentence-starter name so
+        # `_is_english_reporting_clause` validates the title against
+        # `_REPLY_HONORIFICS` instead of splitting `Adj. Vale said.` into
+        # `Adj.` + `Vale said.`, while still splitting `Wait. She said.`.
+        while (end < len(text) and text[end - 1] == "."
+               and clause.endswith(".") and " " not in clause
+               and 2 <= len(clause) - 1 <= 5
+               and clause[0].isupper() and clause[1:-1].islower()
+               and text[end:end + 1] == " "
+               and end + 1 < len(text) and text[end + 1].isupper()):
+            nxt_end = end + 1
+            while nxt_end < len(text) and (text[nxt_end].isalnum() or text[nxt_end] in "'’-"):
+                nxt_end += 1
+            if text[end + 1:nxt_end] in _REPLY_SENTENCE_STARTERS:
+                break
+            end, _ = _dash_tag_clause_end(text, end + 1, len(text), quote=True)
+            clause = text[start:end].strip()
+        if not clause or clause.endswith(("?", "？")):
             start = end
             continue
-        if (_CJK_REPORTING_RE.search(clause) or _EXTRA_REPORTING_RE.match(clause)
+        if (_is_cjk_korean_reporting_clause(clause)
+                or _EXTRA_REPORTING_RE.match(clause)
                 or _is_english_reporting_clause(clause)):
             return True
-        if _read_reply_attribution(clause, 0, len(clause)) == len(clause):
-            return True
-        if is_quote_reporting_tag(clause):
-            return True
-        # For a prepositional complement, check the predicate on its own
-        # too. The shared reader distinguishes "ha dicho con firmeza"
-        # from "ha dicho la verdad" when the verb leads the clause, and
-        # rejects a manner phrase hiding a direct object (#3384 item 1).
         words = _dash_tag_tokens(clause, 0, len(clause))
         verb = _dash_tag_verb(words)
+        blocked_by_indef_or_bare = False
+        if verb and verb[0] > 0:
+            pre_low = [w.group().lower() for w in words[:verb[0]]]
+            v_form = words[verb[0]].group().lower()
+            if any(w in _REPORTING_INDEFINITE_SUBJECTS for w in pre_low):
+                blocked_by_indef_or_bare = True
+            elif verb[1] == len(words) and v_form in _REPORTING_AMBIGUOUS_BARE_VERBS:
+                blocked_by_indef_or_bare = True
+        if not blocked_by_indef_or_bare and is_quote_reporting_tag(clause):
+            return True
+        # For a prepositional complement, parse the full Spanish PP chain so
+        # trailing direct objects (including bare plural/mass/numeric NPs) stay
+        # speech (#3384 item 1, score2 F3).
         if (verb and verb[0] and verb[1] < len(words)
-                and words[verb[1]].group().lower() in _DASH_IMPERATIVE_OBJECT_PREPOSITIONS
+                and not blocked_by_indef_or_bare
+                and words[verb[1]].group().lower() in (_SPANISH_PREPOSITIONS | _DASH_IMPERATIVE_OBJECT_PREPOSITIONS)
                 and _dash_preverb_is_subject([word.group() for word in words[:verb[0]]])
-                and not _has_trailing_object_np(words, verb[1])
+                and _is_only_spanish_pps(words[verb[1]:])
                 and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
                 and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
@@ -4256,14 +4596,10 @@ def apply_source_narration(entries):
 # Where that answer is printed, copying it is free and deterministic, and it
 # needs no model call at all.
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
-_LABEL_COMBINING_MARKS = "".join(
-    chr(cp) for cp in range(0x0300, 0x10000)
-    if unicodedata.category(chr(cp)) in ("Mn", "Mc")
-)
-_LABEL_WORD_CHARS = r"\w.\'’" + _SILENT_IN_WORD + _LABEL_COMBINING_MARKS + r"-"
+_LABEL_WORD_CHARS = r"\w.\'’" + _SILENT_IN_WORD + _LABEL_COMBINING_MARKS + "\u200d" + r"-"
 LABEL_BEFORE_QUOTE = re.compile(
     # A label may begin with an invisible character (#2316) and include Unicode
-    # combining marks (NFD Latin, Indic/Malayalam abugidas); fold the name below.
+    # combining marks (NFD Latin, Indic/Malayalam abugidas + ZWJ chillu); fold below.
     r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*([^\W\d_][' + _LABEL_WORD_CHARS
     + r']{1,20}(?:[ \t]+[^\W\d_][' + _LABEL_WORD_CHARS
     + r']{1,20}){0,2})'
@@ -4284,14 +4620,27 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
     # Repetition establishes formatting, not identity: sentence adverbs can
     # recur before quotes too. Require a corroborated cast name rather than
     # trying to enumerate every word that could be narration.
-    from speaker_identity import get_case_folded, get_normalized_speaker_label
-    known = {get_case_folded(remove_silent_word_characters(' '.join(name.split())))
-             for name in speaker_names
-             if isinstance(name, str) and get_normalized_speaker_label(name)}
-    hits = [(m.end(), remove_silent_word_characters(" ".join(m.group(1).split())))
-            for m in LABEL_BEFORE_QUOTE.finditer(text)]
-    matched = [(pos, name, get_case_folded(name)) for pos, name in hits
-               if get_case_folded(name) in known]
+    from speaker_identity import get_normalized_speaker_label
+    known = {
+        _fold_speaker_label_key(name)
+        for name in speaker_names
+        if isinstance(name, str) and get_normalized_speaker_label(name)
+    }
+    hits = []
+    for m in LABEL_BEFORE_QUOTE.finditer(text):
+        name = remove_silent_word_characters(" ".join(m.group(1).split()))
+        visible = sum(
+            1 for ch in unicodedata.normalize("NFC", name)
+            if unicodedata.category(ch) != "Cf"
+        )
+        if visible < 2:
+            continue
+        hits.append((m.end(), name))
+    matched = [
+        (pos, name, _fold_speaker_label_key(name))
+        for pos, name in hits
+        if _fold_speaker_label_key(name) in known
+    ]
     counts = {}
     for _, _, folded in matched:
         counts[folded] = counts.get(folded, 0) + 1
