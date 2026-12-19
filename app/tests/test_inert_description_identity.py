@@ -24,6 +24,7 @@ from speech_text import get_prelexicon_speech_normalization
 from synthesis_workspace import is_synthesis_workspace_supported
 from take_publication import get_receipt_voice_digest
 from tests.test_occurrence_pronunciation_generation import rule
+from tests.test_support import apply_test_module_providers
 import tts
 from tts import (get_chunk_render_voice_selection, get_chunk_voice_inputs,
                  get_pronunciation_render_context)
@@ -314,7 +315,7 @@ class InertDescriptionIdentityTests(unittest.TestCase):
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(engine, '_generate_voice_prepared',
                                                  side_effect=prepared))
-                stack.enter_context(patch.dict('sys.modules', {'torch': get_torch()}))
+                stack.enter_context(apply_test_module_providers({'torch': get_torch()}))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 self.assertTrue(manager.generate_chunk_audio(0)[0])
             saved = ProjectManager(str(root)).get_saved_chunks()[0]

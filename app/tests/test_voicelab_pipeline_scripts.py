@@ -244,10 +244,12 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
             Path(manifest).write_text("[]", encoding="utf-8")
             with patch.object(voice_profiler, "DEPENDENCY_ERROR", ImportError("no librosa")), \
                  patch.dict(sys.modules, {"llama_cpp": None}):
-                report = voice_profiler.get_preflight_report(
+                report = voice_profiler.run_preflight(
                     manifest, os.path.join(tmp, "missing.gguf"),
                     os.path.join(tmp, "profiles.csv"), [])
 
+        self.assertFalse(hasattr(voice_profiler, "get_preflight_report"))
+        self.assertTrue(callable(voice_profiler.run_preflight))
         self.assertEqual("failed", report["status"])
         self.assertTrue(any("acoustic dependency" in error for error in report["errors"]))
         self.assertTrue(any("model not found" in error for error in report["errors"]))
@@ -738,7 +740,7 @@ class ProfilerCsvParentPreflightTests(unittest.TestCase):
         model.write_bytes(b"model fixture")
         with patch.object(voice_profiler, "DEPENDENCY_ERROR", None), \
              patch.dict(sys.modules, {"llama_cpp": SimpleNamespace(Llama=object())}):
-            return voice_profiler.get_preflight_report(str(manifest), str(model), str(output), [])
+            return voice_profiler.run_preflight(str(manifest), str(model), str(output), [])
 
     def test_missing_nested_csv_parent_passes_without_creating_directories(self):
         with tempfile.TemporaryDirectory() as tmp:

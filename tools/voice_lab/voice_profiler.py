@@ -84,9 +84,9 @@ def atomic_csv_write(rows: list[dict], target_path: str) -> None:
         raise
 
 
-def get_preflight_report(manifest_path: str, model_path: str,
-                         output_csv: str, epub_dirs: list[str]) -> dict:
-    """Check profiler prerequisites without loading the GGUF or changing data."""
+def run_preflight(manifest_path: str, model_path: str,
+                  output_csv: str, epub_dirs: list[str]) -> dict:
+    """Check profiler prerequisites, probing output writability with a temp file."""
     errors = []
     warnings = []
     if DEPENDENCY_ERROR is not None:
@@ -695,7 +695,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.check:
-        report = get_preflight_report(args.manifest, args.model, args.output_csv, args.epub_dirs)
+        report = run_preflight(args.manifest, args.model, args.output_csv, args.epub_dirs)
         print(json.dumps(report), flush=True)
         return 0 if report["status"] == "passed" else 1
 
@@ -726,7 +726,7 @@ def main() -> int:
         return 0
 
     if not args.dry_run:
-        report = get_preflight_report(args.manifest, args.model, args.output_csv, args.epub_dirs)
+        report = run_preflight(args.manifest, args.model, args.output_csv, args.epub_dirs)
         if report["status"] != "passed":
             print("ERROR: " + "; ".join(report["errors"]), flush=True)
             return 1

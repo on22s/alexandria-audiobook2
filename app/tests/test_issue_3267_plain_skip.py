@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import unicodedata
 import unittest
@@ -14,13 +15,44 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+import review_startup
 from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 
 
+def _validate_fsync_fd(fd):
+    """Validate that fd is open (preserving EBADF) without btrfs flush latency."""
+    os.fstat(fd)
+
+
 class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._class_stack = contextlib.ExitStack()
+        app_version = review_startup.get_app_version()
+        cls._class_stack.enter_context(
+            patch.object(review_startup, "get_app_version", return_value=app_version)
+        )
+        # Validate open fds without btrfs disk-flush stalls; Skip tests check
+        # text/quote/script validation and HTTP transitions, not disk flush durability.
+        cls._class_stack.enter_context(patch.object(os, "fsync", _validate_fsync_fd))
+        app = FastAPI()
+        app.include_router(script.router)
+        cls._shared_client = cls._class_stack.enter_context(TestClient(app))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._class_stack.close()
+        super().tearDownClass()
+
+    def _skip(self, harness, checkpoint):
+        return self._shared_client.post(
+            "/api/generate_script/skip", json={"chunk": checkpoint["failed"]["chunk"]}
+        )
+
     def _assert_saved_and_published(self, harness, path, checkpoint, source):
         self.assertEqual(source, checkpoint["failed"]["source"])
         response = self._skip(harness, checkpoint)
@@ -38,7 +70,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertEqual(len(saved["segmented"]), manifest["progress"]["segmented_entries"])
         self.assertEqual("narrated_as_is", manifest["chunks"][-1]["resolution"])
 
-        retry = harness.api("post", "/api/generate_script/retry", {})
+        retry = self._shared_client.post("/api/generate_script/retry", json={})
         self.assertEqual(200, retry.status_code, retry.text)
         calls = []
         with contextlib.redirect_stdout(io.StringIO()):
@@ -123,6 +155,24 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                                           "message_key": "safety.generation.book_recovery_detail",
                                           "message_values": {"detail": books.BookTransactionError.DETAIL}}, reply.json())
                     journal.unlink()
+
+    def test_skip_refuses_whitespace_only_failed_chunk(self):
+        # A whitespace-only failed chunk must never be accepted as a blank NARRATOR row (#3443).
+        base_writer = depth._legacy_writer("It was dark. Rain fell.", chunk=1)
+
+        def write_blank_failed(tmp):
+            target = base_writer(tmp)
+            path = Path(three_pass_checkpoint_path(target))
+            checkpoint = json.loads(path.read_bytes())
+            checkpoint["failed"]["source"] = "  \n"
+            path.write_text(json.dumps(checkpoint), encoding="utf-8")
+            return target
+
+        response, unchanged, _ = depth.LegacyCheckpointDepthTests()._post(
+            write_blank_failed, "/api/generate_script/skip", {"chunk": 1})
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
+        self.assertTrue(unchanged)
 
     def test_legacy_first_chunk_must_have_no_accepted_rows(self):
         source = "It was dark. Rain fell."
@@ -574,6 +624,24 @@ class SkipAllowListTests(unittest.TestCase):
         for source in ("The log reads it\u0313Stop now.", "Nia called\u0315Bring it.", "Rene\u0301\u0323 waited.",
                        "Nia waited \u0301there.", "\u0301Nia waited."):
             self.assertFalse(script._is_unmarked_skip_source(source), source)
+
+    def test_blank_source_is_refused(self):
+        for source in ("", "  \n", "\t \r\n"):
+            with self.subTest(source=source):
+                self.assertFalse(script._is_unmarked_skip_source(source))
+
+    def test_qualifying_word_first_satisfies_skip_script_rule(self):
+        # A qualifying word anywhere in the chunk satisfies the script rule, even
+        # when later runs of that script are single or repeated letters (#3399).
+        for source in (
+            "Nia waited a.",
+            "\u03b4\u03c1\u03cc\u03bc\u03bf\u03c2 \u03b1.",
+            "\u03b1\u03b2 waited \u03b1.",
+            "\u03b4\u03c1\u03cc\u03bc\u03bf\u03c2 \u03b1\u03b1.",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(script._is_unmarked_skip_source(source), source)
+        self.assertFalse(script._is_unmarked_skip_source("\u03b1 \u03b1\u03b1."))
 
     def test_a_hyphen_is_plain_only_between_two_letters(self):
         for source in ("The well-known road.", "Zoe\u0308-Ann waited.", "\u00c9le-de-ville waited."):

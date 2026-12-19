@@ -10,6 +10,7 @@ requirements files and modules, tools/deptry/ a copy of the real deptry.toml
 and deptry_check.py. So the tests check the config's real behaviour (what is
 reported, declared or ignored) and the check's exit status, not their text.
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -22,6 +23,7 @@ from pathlib import Path
 import deptry_check
 
 HERE = Path(deptry_check.__file__).resolve().parent
+HAS_DEPTRY = importlib.util.find_spec('deptry') is not None
 
 MODULES = {
     # Production code.
@@ -79,6 +81,7 @@ def _run_check(script):
     return subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
 
 
+@unittest.skipUnless(HAS_DEPTRY, 'deptry is not installed (install app/requirements-deptry.txt)')
 class DeptryConfigTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

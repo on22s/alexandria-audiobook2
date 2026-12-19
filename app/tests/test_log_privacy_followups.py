@@ -1781,6 +1781,10 @@ class RouteRedactionTests(unittest.TestCase):
                 records = [json.loads(line) for line in saved_mirror.read_text(encoding='utf-8').splitlines() if line.strip()]
                 matching = [r for r in records if r.get('stage') == 'llm_optimize_failed']
                 self.assertEqual(1, len(matching))
+                self.assertEqual('llm', matching[0]['task'])
+                self.assertEqual('reload', matching[0]['operation'])
+                expected_local_hash = hashlib.sha256(os.fsencode('local')).hexdigest()[:16]
+                self.assertEqual(expected_local_hash, matching[0]['resource_id'])
                 self.assertEqual(expected_category, matching[0].get('category'))
                 if expected_exit_code is not None:
                     self.assertEqual(expected_exit_code, matching[0].get('exit_code'))

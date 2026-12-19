@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import wasserstein_distance
 from tests import test_voice_dedup_source_cache as fixture
+from tests.test_support import apply_test_module_providers
 
 
 class VoiceAnalysisPhaseCompletionTests(unittest.TestCase):
@@ -39,7 +40,7 @@ class VoiceAnalysisPhaseCompletionTests(unittest.TestCase):
             fit_transform=lambda values: np.zeros((len(values), 2)))))
 
     def analyze_phase(self):
-        with redirect_stdout(io.StringIO()), patch.dict('sys.modules', {'umap': self.umap}):
+        with redirect_stdout(io.StringIO()), apply_test_module_providers({'umap': self.umap}):
             self.ns['run_analyze'](self.ns['fixture_model'], 'cpu', self.zips / '_deduped', self.analyze)
 
     def summary(self):
@@ -56,7 +57,7 @@ class VoiceAnalysisPhaseCompletionTests(unittest.TestCase):
         (self.narrator / 'two.zip').write_bytes(self.zip.read_bytes())
         def analyze():
             self.ns['run_dedup'](self.ns['fixture_model'], 'cpu', self.zips, self.output)
-            with patch.dict('sys.modules', {'umap': self.umap}):
+            with apply_test_module_providers({'umap': self.umap}):
                 self.ns['run_analyze'](self.ns['fixture_model'], 'cpu', self.zips / '_deduped', self.analyze)
             (self.output / 'phase_state.json').write_text('{')
             self.ns['write_pipeline_summary'](self.zips, self.output, self.analyze)
