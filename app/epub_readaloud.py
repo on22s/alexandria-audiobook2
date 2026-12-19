@@ -783,6 +783,10 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     ``saw_body`` distinguishes a bodyless document from one where all
     bodies are hidden. Visible siblings can still provide segments.
     """
+    def _has_direct_words(node):
+        return bool(get_spoken_words(node.text or '')) or any(
+            get_spoken_words(child.tail or '') for child in node)
+
     saw_body = False
     empty_body = None
     stack = [(root, False, False)]
@@ -802,8 +806,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
                     # Do not let an empty or metadata-only folded BODY mask a later body
                     # or promote a head title to narration.
                     if _local(element.tag) != 'body':
-                        spoken = bool(get_spoken_words(element.text or '')
-                                      or any(get_spoken_words(child.tail or '') for child in element))
+                        spoken = _has_direct_words(element)
                         probe = list(element)
                         while probe and not spoken:
                             node = probe.pop()
@@ -811,8 +814,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
                                     or _is_hidden_element(node, excluded)
                                     or _is_title_element(node.tag, excluded)):
                                 continue
-                            if (get_spoken_words(node.text or '')
-                                    or any(get_spoken_words(child.tail or '') for child in node)):
+                            if _has_direct_words(node):
                                 spoken = True
                             else:
                                 probe.extend(node)
@@ -2351,27 +2353,8 @@ def _event_index(events):
     return infos, cursor, positions
 
 
-def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
-                        indexed=None, clone_budget=None):
-    from xml.sax.saxutils import escape
-    if clone_budget is None:
-        clone_budget = MAX_SENTENCE_CLONE_BYTES
-    clone_bytes = 0
-    def charge(size):
-        nonlocal clone_bytes
-        if clone_bytes + size > clone_budget:
-            raise ValueError("Sentence inline clone expansion exceeds its byte budget.")
-        clone_bytes += size
-
-    charge(128 + len(span_id.encode("utf-8")))
-    span = ET.Element(f"{{{XHTML_NS}}}span")
-    span.set("id", span_id)
-    emitted_ids.add(span_id)
-
-    if indexed is None:
-        indexed = _event_index(events)
-    infos, flat_len, positions = indexed
-
+def _get_span_event_range(infos, flat_len, positions, start, end):
+    """Return ``(first, last)`` event indexes overlapping ``[start, end)``."""
     import bisect as _bisect
     first = _bisect.bisect_left(positions, start)
     if first > 0:
@@ -2395,6 +2378,31 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
             elif info["pos"] >= end:
                 break
         probe += 1
+    return first, last
+
+
+def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
+                        indexed=None, clone_budget=None):
+    from xml.sax.saxutils import escape
+    if clone_budget is None:
+        clone_budget = MAX_SENTENCE_CLONE_BYTES
+    clone_bytes = 0
+    def charge(size):
+        nonlocal clone_bytes
+        if clone_bytes + size > clone_budget:
+            raise ValueError("Sentence inline clone expansion exceeds its byte budget.")
+        clone_bytes += size
+
+    charge(128 + len(span_id.encode("utf-8")))
+    span = ET.Element(f"{{{XHTML_NS}}}span")
+    span.set("id", span_id)
+    emitted_ids.add(span_id)
+
+    if indexed is None:
+        indexed = _event_index(events)
+    infos, flat_len, positions = indexed
+
+    first, last = _get_span_event_range(infos, flat_len, positions, start, end)
     if last is None:
         return None, clone_bytes
 
@@ -2636,7 +2644,6 @@ def _merge_svg_sentence_spans(spans_out, indexed, excluded=_XHTML_EXCLUDE):
     if len(spans_out) <= 1:
         return spans_out
     infos, flat_len, positions = indexed
-    import bisect as _bisect
 
     def outermost_svg(stack):
         for ancestor in stack:
@@ -2647,35 +2654,16 @@ def _merge_svg_sentence_spans(spans_out, indexed, excluded=_XHTML_EXCLUDE):
 
     svg_span_bounds = {}
     for idx, (start, end, _fs, _fe) in enumerate(spans_out):
-        first = _bisect.bisect_left(positions, start)
-        if first > 0:
-            prev = infos[first - 1]
-            if prev["kind"] == "text" and prev["end"] > start and prev["pos"] < end:
-                first -= 1
-        probe = first
-        while probe < len(infos):
-            info = infos[probe]
+        first, last = _get_span_event_range(infos, flat_len, positions, start, end)
+        if last is None:
+            continue
+        for info in infos[first:last + 1]:
             kind = info["kind"]
-            touches = False
-            if kind == "text":
-                if info["end"] > start and info["pos"] < end:
-                    touches = True
-                elif info["pos"] >= end:
-                    break
-            elif kind in ("atom", "break"):
-                if start <= info["pos"] < end or (
-                        info["pos"] == flat_len and end == flat_len and start <= info["pos"]):
-                    touches = True
-                elif info["pos"] >= end:
-                    break
-            elif info["pos"] >= end:
-                break
-            if touches:
+            if (kind == "text" and info["end"] > start and info["pos"] < end) or kind in ("atom", "break"):
                 svg_id = outermost_svg(info["stack"])
                 if svg_id is not None:
                     lo, hi = svg_span_bounds.get(svg_id, (idx, idx))
                     svg_span_bounds[svg_id] = (min(lo, idx), max(hi, idx))
-            probe += 1
     intervals = sorted((lo, hi) for lo, hi in svg_span_bounds.values() if lo < hi)
     if not intervals:
         return spans_out
@@ -3560,11 +3548,12 @@ def _repair_leaf_toc_spans(toc):
         if _local(el.tag) == 'li' and len(el) == 1 and _local(el[0].tag) == 'span'
     }
     if not leaf_spans:
-        return False
+        return
     inside_leaf = set()
     for span in leaf_spans:
-        for desc in list(span.iter())[1:]:
-            inside_leaf.add(desc)
+        for desc in span.iter():
+            if desc is not span:
+                inside_leaf.add(desc)
     prev_href = {}
     last = None
     for node in nodes:
@@ -3584,11 +3573,10 @@ def _repair_leaf_toc_spans(toc):
             if href:
                 upcoming = href
     ns = f'{{{XHTML_NS}}}'
-    changed = False
     for node in nodes:
         if node not in leaf_spans or not _has_toc_label_content(node):
             continue
-        nested_links = [desc for desc in list(node.iter())[1:] if _local(desc.tag) == 'a']
+        nested_links = [desc for desc in node.iter() if _local(desc.tag) == 'a']
         nested_href = next(
             ((desc.get('href') or '').strip() for desc in nested_links if (desc.get('href') or '').strip()),
             '')
@@ -3600,8 +3588,6 @@ def _repair_leaf_toc_spans(toc):
             desc.attrib.pop('href', None)
         node.tag = ns + 'a'
         node.set('href', target_href)
-        changed = True
-    return changed
 
 
 def _repair_toc_list(toc, *, repair_leaf_spans=True):

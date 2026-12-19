@@ -2232,7 +2232,7 @@ class EpubStructureTests(unittest.TestCase):
         xhtml_path = get_spine_documents(xhtml_raw)[4][0]['path']
         self.assertEqual([], get_xhtml_segments(xhtml_raw, xhtml_path)[1])
         # An empty or title-only BODY before a second non-empty body still narrates the second body.
-        for first_body in ('<BODY/>', '<BODY><title>Meta</title></BODY>'):
+        for first_body in ('<BODY/>', '<BODY><title>Meta</title></BODY>', '<body/>'):
             twin_doc = f'<html xmlns="{X}"><head><title>Silent</title>{first_body}<BODY><p>Second.</p></BODY></head></html>'
             twin_raw = make_epub('', media_type='text/html', raw_document=twin_doc, toc_links=[('ch1.xhtml', 'Ch1')])
             for aligned in (False, True):
@@ -2240,6 +2240,62 @@ class EpubStructureTests(unittest.TestCase):
                     built, _ = _build(twin_raw, ['Second.'], qwen=aligned)
                     rows, _ = _clips(built)
                     self.assertEqual([('p', 'Second.')], [(tag.lower(), text) for tag, text, _, _ in rows])
+        # Direct text, child tail, nested text, and script skipping inside folded BODY.
+        from epub_readaloud import _EXCLUDE_METADATA, _first_visible_body, _repair_leaf_toc_spans
+        for inner, expected in (
+                ('Direct.', 'Direct.'),
+                ('<title>Meta</title>Tail.', 'Tail.'),
+                ('<div><p>Deep.</p></div>', 'Deep.'),
+                ('<div><span/>After.</div>', 'After.'),
+                ('<script>Skip</script><p>Real.</p>', 'Real.')):
+            doc = f'<html xmlns="{X}"><head><title>T</title><BODY>{inner}</BODY></head></html>'
+            raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            built, _ = _build(raw, [expected], qwen=True)
+            if '<title>' in inner:
+                # _clips includes skipped <title> text on the <BODY> element itself; verify segment text directly.
+                from epub_readaloud import get_xhtml_segments
+                p = get_spine_documents(raw)[4][0]['path']
+                self.assertEqual([expected], [s['text'] for s in get_xhtml_segments(raw, p)[1]])
+            else:
+                self.assertEqual([expected], [row[1] for row in _clips(built)[0]])
+        script_only = f'<html xmlns="{X}"><head><title>T</title><BODY><p>Real.</p><script>Skip</script></BODY></head></html>'
+        script_raw = make_epub('', media_type='text/html', raw_document=script_only, toc_links=[('ch1.xhtml', 'Ch1')])
+        self.assertEqual(['Real.'], [row[1] for row in _clips(_build(script_raw, ['Real.'], qwen=True)[0])[0]])
+        # Lowercase empty body returns (True, body, True); folded title-only BODY is skipped;
+        # lowercase empty body outside head returns immediately without skipping ahead.
+        empty_lc = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><body/></head></html>')
+        saw, found, in_head = _first_visible_body(empty_lc, _EXCLUDE_METADATA)
+        self.assertEqual((True, True), (saw, in_head))
+        self.assertIs(empty_lc[0][1], found)
+        lc_title = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><body><title>Meta</title></body></head></html>')
+        self.assertEqual((True, lc_title[0][1], True), _first_visible_body(lc_title, _EXCLUDE_METADATA))
+        uc_title = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><BODY><title>Meta</title></BODY></head></html>')
+        self.assertEqual((True, None, False), _first_visible_body(uc_title, _EXCLUDE_METADATA))
+        outside_empty = ET.fromstring(f'<html xmlns="{X}"><body/><body><p>Second.</p></body></html>')
+        self.assertEqual((True, outside_empty[0], False), _first_visible_body(outside_empty, _EXCLUDE_METADATA))
+        # Direct _repair_leaf_toc_spans guards: empty leaf span stays span even beside live link;
+        # a non-empty unlinked leaf span continues to later spans carrying a nested link;
+        # prev_href ignores nested links inside an earlier leaf span.
+        empty_nav = ET.fromstring(
+            f'<nav xmlns="{X}"><ol><li><span></span></li><li><a href="two.xhtml">Two</a></li></ol></nav>')
+        _repair_leaf_toc_spans(empty_nav)
+        self.assertEqual(f'{{{X}}}span', empty_nav.findall(f'{{{X}}}ol/{{{X}}}li')[0][0].tag)
+        direct_nav = ET.fromstring(
+            f'<nav xmlns="{X}"><ol><li><span>NoLink</span></li>'
+            '<li><span><a href="one.xhtml#a">Inner</a></span></li></ol></nav>')
+        _repair_leaf_toc_spans(direct_nav)
+        items = direct_nav.findall(f'{{{X}}}ol/{{{X}}}li')
+        self.assertEqual(f'{{{X}}}span', items[0][0].tag)
+        self.assertEqual(f'{{{X}}}a', items[1][0].tag)
+        self.assertEqual('one.xhtml#a', items[1][0].get('href'))
+        self.assertNotIn('href', items[1][0][0].attrib)
+        prev_nav = ET.fromstring(
+            f'<nav xmlns="{X}"><ol><li><a href="one.xhtml">One</a></li>'
+            '<li><span><a href="two.xhtml#top">Part</a> after</span></li>'
+            '<li><span>After</span></li></ol></nav>')
+        _repair_leaf_toc_spans(prev_nav)
+        prev_items = prev_nav.findall(f'{{{X}}}ol/{{{X}}}li')
+        self.assertEqual('one.xhtml', prev_items[2][0].get('href'))
 
     def test_html_loose_text_after_and_around_body_exports(self):
         # #3308: loose text before, between, and after body/BODY in text/html.
@@ -2264,6 +2320,19 @@ class EpubStructureTests(unittest.TestCase):
                         else:
                             self.assertEqual([('html', 'T ' + ' '.join(expected_chunks))],
                                              [(tag.lower(), text) for tag, text, _, _ in rows])
+        # Two bodies with loose text in CPU mode must not coarsen across both bodies.
+        two_body = f'<html xmlns="{X}"><head><title>T</title></head>Loose.<BODY><p>One.</p></BODY><BODY><p>Two.</p></BODY></html>'
+        two_raw = make_epub('', media_type='text/html', raw_document=two_body, toc_links=[('ch1.xhtml', 'Zq')])
+        two_built, _ = _build(two_raw, ['Loose.', 'One.', 'Two.'], qwen=False)
+        self.assertEqual([('p', 'Loose.'), ('p', 'One.'), ('p', 'Two.')],
+                         [(tag.lower(), text) for tag, text, _, _ in _clips(two_built)[0]])
+        # Non-html root with direct text and a body does not enter html loose-flow coarsening.
+        from epub_readaloud import get_xhtml_segments
+        non_html = f'<div xmlns="{X}"><head><title>T</title></head>Loose.<body><p>One.</p></body></div>'
+        non_html_raw = make_epub('', media_type='text/html', raw_document=non_html, toc_links=[('ch1.xhtml', 'Zq')])
+        nh_path = get_spine_documents(non_html_raw)[4][0]['path']
+        _nh_root, nh_segs, _ = get_xhtml_segments(non_html_raw, nh_path, legacy_bodyless_root=True)
+        self.assertEqual(['Loose.', 'One.'], [s['text'] for s in nh_segs])
 
     def test_svg_beside_text_is_written_once_in_aligned_export(self):
         # #3301: an SVG sitting next to prose must not be duplicated across sentence spans,
@@ -2286,6 +2355,10 @@ class EpubStructureTests(unittest.TestCase):
              svg, 'SVG', ['Intro. One. Two.'], ['Intro.', 'One. Two.'], ['One.', 'Two.']),
             ('application/xhtml+xml', f'<p>Intro. <svg xmlns="{svg}"><text>One.</text><text>Two</text></svg> tail.</p>',
              svg, 'svg', ['Intro. One. Two tail.'], ['Intro.', 'One. Two tail.'], ['One.', 'Two']),
+            ('application/xhtml+xml', f'<p>Intro. <em>Alpha. <svg xmlns="{svg}"><text>One.</text></svg> Beta.</em></p>',
+             svg, 'svg', ['Intro. Alpha. One. Beta.'], ['Intro.', 'Alpha.', 'One.', 'Beta.'], ['One.']),
+            ('application/xhtml+xml', f'<p>Intro. <svg xmlns="{svg}"><text>One. Two.</text></svg> Tail.</p>',
+             svg, 'svg', ['Intro. One. Two. Tail.'], ['Intro.', 'One. Two.', 'Tail.'], ['One. Two.']),
         )
         for media, body, ns, tag, chunks, expected_targets, expected_texts in cases:
             with self.subTest(media=media, body=body):
@@ -2308,6 +2381,29 @@ class EpubStructureTests(unittest.TestCase):
             pair_chapter = ET.fromstring(archive.read(pair_name))
         self.assertEqual(2, len(pair_chapter.findall(f'.//{{{svg}}}svg')))
         self.assertEqual(['One.', 'Two.'], [row[1] for row in _clips(pair_built)[0]])
+        # Overlapping SVG intervals merge transitively while keeping trailing prose separate.
+        overlap_raw = make_epub(
+            f'<p><svg xmlns="{svg}"><text>One.</text><text>Two</text></svg> '
+            f'<svg xmlns="{svg}"><text>three.</text><text>Four.</text></svg> End.</p>',
+            media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
+        overlap_built, _ = _build(overlap_raw, ['One. Two three. Four. End.'], qwen=True)
+        with zipfile.ZipFile(io.BytesIO(overlap_built)) as archive:
+            ov_name = [n for n in archive.namelist() if n.endswith('ch1.xhtml')][0]
+            ov_chapter = ET.fromstring(archive.read(ov_name))
+        self.assertEqual(2, len(ov_chapter.findall(f'.//{{{svg}}}svg')))
+        self.assertEqual(['One. Two three. Four.', 'End.'], [row[1] for row in _clips(overlap_built)[0]])
+        # Non-overlapping multi-sentence SVGs stay separate while each SVG emits once.
+        disjoint_raw = make_epub(
+            f'<p>Intro. <svg xmlns="{svg}"><text>One.</text><text>Two.</text></svg> Mid. '
+            f'<svg xmlns="{svg}"><text>Three.</text><text>Four.</text></svg> End.</p>',
+            media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
+        disjoint_built, _ = _build(disjoint_raw, ['Intro. One. Two. Mid. Three. Four. End.'], qwen=True)
+        with zipfile.ZipFile(io.BytesIO(disjoint_built)) as archive:
+            dj_name = [n for n in archive.namelist() if n.endswith('ch1.xhtml')][0]
+            dj_chapter = ET.fromstring(archive.read(dj_name))
+        self.assertEqual(2, len(dj_chapter.findall(f'.//{{{svg}}}svg')))
+        self.assertEqual(['Intro.', 'One. Two.', 'Mid.', 'Three. Four.', 'End.'],
+                         [row[1] for row in _clips(disjoint_built)[0]])
         # A textless SVG icon beside multiple sentences still splits into sentence spans.
         icon_raw = make_epub(f'<p>First sentence. <svg xmlns="{svg}" width="10" height="10"/> Second sentence.</p>',
                              media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
@@ -2360,7 +2456,7 @@ class EpubStructureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ordered list'):
             self._export_nav(empty_only, empty_text, False)
 
-        # Direct validator checks reject every invalid nav shape.
+        # Direct validator checks reject every invalid nav shape, and SVG/img-alt rules hold.
         valid_book = self._toc_book('<ol><li><a href="one.xhtml">One</a></li></ol>')
         valid_text = extract_epub_text('test.epub', archive_bytes=valid_book)
         valid_built, _ = _build(valid_book, valid_text.split('\n\n'))
@@ -2368,10 +2464,13 @@ class EpubStructureTests(unittest.TestCase):
             good_nav = archive.read('nav.xhtml')
         for bad_ol, pattern in (
                 (b'<ol><li><a href="one.xhtml"></a></li></ol>', 'empty label'),
+                (b'<ol><li><a href="one.xhtml"><img src="x.png"/></a></li></ol>', 'empty label'),
                 (b'<ol><li><span></span><ol><li><a href="one.xhtml">One</a></li></ol></li></ol>', 'empty label'),
                 (b'<ol><li><a href="one.xhtml">One</a><ol><li><a href="two.xhtml">Two</a></li></ol>Tail</li></ol>',
                  'text after'),
                 (b'<ol><li><a href="one.xhtml">One</a><span>Extra</span></li></ol>', 'ordered list'),
+                (b'<ol><li><a href="one.xhtml">One</a><ol><li><a href="two.xhtml">Two</a></li></ol>'
+                 b'<span>Extra</span></li></ol>', 'ordered list'),
                 (b'<ol><li><span>Part</span></li><li><a href="one.xhtml">One</a></li></ol>', 'leaf span')):
             with self.subTest(bad_ol=bad_ol):
                 bad_nav = good_nav.replace(b'<ol><li><a href="one.xhtml">One</a></li></ol>', bad_ol)
@@ -2379,6 +2478,20 @@ class EpubStructureTests(unittest.TestCase):
                 tampered = _put_member(valid_built, 'nav.xhtml', bad_nav)
                 with self.assertRaisesRegex(ValueError, pattern):
                     validate_epub_readaloud(tampered)
+        for ok_ol in (
+                b'<ol><li><a href="one.xhtml"><svg/></a></li></ol>',
+                b'<ol><li><a href="one.xhtml"><img src="x.png" alt="Icon"/></a></li></ol>'):
+            with self.subTest(ok_ol=ok_ol):
+                ok_nav = good_nav.replace(b'<ol><li><a href="one.xhtml">One</a></li></ol>', ok_ol)
+                validate_epub_readaloud(_put_member(valid_built, 'nav.xhtml', ok_nav))
+        # Empty ul with no non-list parts leaves an empty toc; headings inside li become spans.
+        ul_only = self._toc_book('<ul><li><a href="one.xhtml"></a></li></ul>')
+        with self.assertRaisesRegex(ValueError, 'ordered list'):
+            self._export_nav(ul_only, extract_epub_text('test.epub', archive_bytes=ul_only), False)
+        li_heading = self._toc_book('<ol><li><h2>Note</h2></li><li><a href="one.xhtml">One</a></li></ol>')
+        lh_toc = self._export_nav(li_heading, extract_epub_text('test.epub', archive_bytes=li_heading), False).find('.//{*}nav')
+        self.assertEqual([('one.xhtml', 'Note'), ('one.xhtml', 'One')],
+                         [(a.get('href'), ''.join(a.itertext())) for a in lh_toc.iter(f'{{{X}}}a')])
 
     def test_dead_toc_leaf_spans_link_without_binding_to_dead_links(self):
         # #3239 (decided 2026-12-15): leaf spans survive and link to the first live entry after them.
@@ -2389,9 +2502,12 @@ class EpubStructureTests(unittest.TestCase):
             (f'<ol><li><span>Part</span><ol><li><span>Sub</span><ol>{dead}</ol></li></ol></li>'
              '<li><a href="one.xhtml">One</a></li></ol>',
              [('one.xhtml', 'Sub'), ('one.xhtml', 'One')], 'Part'),
-            ('<ol><li><span><a href="one.xhtml#top">Part</a> after</span></li>'
+            ('<ol><li><span>Before</span></li>'
+             '<li><span><a href="one.xhtml#top">Part</a> after</span></li>'
+             '<li><span>After</span></li>'
              '<li><a href="two.xhtml">Two</a></li></ol>',
-             [('one.xhtml#top', 'Part after'), ('two.xhtml', 'Two')], None),
+             [('two.xhtml', 'Before'), ('one.xhtml#top', 'Part after'),
+              ('two.xhtml', 'After'), ('two.xhtml', 'Two')], None),
         )
         for body, expected_links, expected_span in cases:
             with self.subTest(body=body):
