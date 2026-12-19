@@ -7,7 +7,7 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
 const AXE = path.join(__dirname, 'node_modules/axe-core/axe.min.js');
-const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'];
+const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 
 function channels(css) {
   const m = css.match(/rgba?\(([^)]+)\)/);

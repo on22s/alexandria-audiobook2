@@ -6006,6 +6006,8 @@
   "shell.theme.cyberpunk": "Ciberpunk",
   "shell.theme.bread": "Pan",
   "shell.theme.leek": "Puerro",
+  "shell.theme.pc98": "PC-98 claro",
+  "shell.theme.pc98-dark": "PC-98 oscuro",
   "shell.theme.current-label": "Tema: {theme}",
   "shell.theme.action": "Tema actual: {current}. Cambiar a {next}.",
   "workspace.guidance.open-editor-to-prepare-audio-chunks": "Abre el Editor para preparar los fragmentos de audio.",

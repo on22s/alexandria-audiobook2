@@ -30,7 +30,9 @@ def render_theme_cases():
     source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
     source = re.sub(r"<link\b[^>]*>", "", source, flags=re.I)
     vendor = (STATIC / "vendor/bootstrap-5.3.0/bootstrap.min.css").read_text(encoding="utf-8")
+    pc98 = (STATIC / "css/pc98-theme.css").read_text(encoding="utf-8")
     source = source.replace("<style>", "<style>" + vendor + "</style><style>", 1)
+    source = source.replace("</head>", "<style>" + pc98 + "</style></head>", 1)
     core = (STATIC / "js/app-core.js").read_text(encoding="utf-8")
     escape = extract_function(core, "escapeHtml")
     theme_list = re.search(r"const THEMES = \[[\s\S]*?\];", core)
@@ -63,8 +65,8 @@ def render_theme_cases():
     data = json.loads(html.unescape(match.group(1)))
     if data.get("error"):
         raise RuntimeError(data["error"])
-    if len(data["rows"]) != 6:
-        raise RuntimeError("Expected all six shipped themes")
+    if len(data["rows"]) != 8:
+        raise RuntimeError("Expected all eight shipped themes")
     return data["rows"]
 
 
