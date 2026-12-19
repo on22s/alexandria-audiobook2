@@ -57,6 +57,7 @@ router = APIRouter()
 
 class CastCreateRequest(BaseModel):
     name: str
+    exist_ok: bool = False
 
 class LibrarySaveRequest(BaseModel):
     cast: str
@@ -103,6 +104,9 @@ def _name_similarity(a: str, b: str) -> float:
     return max(ratio, jaccard, contain * 0.9)
 
 
+_NO_WRITE = object()
+
+
 def _mutate_voice_library(mutator, companion_paths=()):
     """Mutate and publish under the library lock and ordered companion locks."""
     try:
@@ -112,8 +116,9 @@ def _mutate_voice_library(mutator, companion_paths=()):
             with translate_library_storage_errors("read the voice library for update"):
                 lib = _load_voice_library(for_update=True)
             result = mutator(lib)
-            with translate_library_storage_errors("publish the voice library"):
-                atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
+            if result is not _NO_WRITE:
+                with translate_library_storage_errors("publish the voice library"):
+                    atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
             return result
     except TimeoutError as e:
         logger.warning(f"Could not acquire a companion lock to update the voice library: {e}")
@@ -425,13 +430,19 @@ async def voice_library_create_cast(request: CastCreateRequest):
         # Reserved sentinel: other endpoints treat this name as the global
         # shared pool, so a real cast by this name would be unaddressable.
         raise HTTPException(status_code=400, detail="'__shared__' is a reserved name.")
+    created = True
+
     def create(lib):
+        nonlocal created
         if name in lib["casts"]:
+            if request.exist_ok:
+                created = False
+                return _NO_WRITE
             raise HTTPException(status_code=409, detail=f"Cast '{name}' already exists.")
         lib["casts"][name] = {"members": {}}
 
     await _mutate_voice_library_async(create)
-    return {"status": "created", "name": name}
+    return {"status": "created" if created else "exists", "name": name}
 
 
 @router.post("/api/voice_library/catalog_member")
