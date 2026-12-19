@@ -393,6 +393,32 @@ class BookDiskFullFaultTests(unittest.TestCase):
             books.get_book_fault_response(first),
         )
 
+    def test_is_disk_full_error_returns_strict_bool_and_prefers_cause_over_context(self):
+        class _IntCode(int):
+            pass
+
+        self.assertIs(True, books._is_disk_full_error(OSError(errno.ENOSPC, 'full')))
+        self.assertIs(False, books._is_disk_full_error(OSError(errno.EIO, 'io')))
+
+        # Explicit __cause__ must take precedence over __context__ even if __suppress_context__ is False
+        preferred = OSError(errno.EIO, 'outer')
+        preferred.__cause__ = OSError(errno.ENOSPC, 'disk full cause')
+        preferred.__context__ = OSError(errno.EACCES, 'unrelated context')
+        preferred.__suppress_context__ = False
+        self.assertIs(True, books._is_disk_full_error(preferred))
+        self.assertEqual(
+            books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+            books.get_book_fault_response(preferred),
+        )
+
+        # Value equality (==) rather than identity (is) for errno and winerror
+        eq_errno = OSError(errno.EIO, 'synthetic')
+        eq_errno.errno = _IntCode(errno.ENOSPC)
+        self.assertIs(True, books._is_disk_full_error(eq_errno))
+
+        eq_win = _make_winerror_oserror(_IntCode(112), err=None)
+        self.assertIs(True, books._is_disk_full_error(eq_win))
+
     def test_non_enospc_oserrors_and_other_book_faults_unchanged(self):
         for err_code in (errno.EACCES, errno.ENOENT, errno.EIO):
             err = OSError(err_code, 'synthetic storage fault', '/synthetic/book/state.json')

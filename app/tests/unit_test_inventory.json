@@ -6314,6 +6314,7 @@
     "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_chained_cause_and_context_disk_full_map_to_507"
     , "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_cyclic_cause_chain_terminates_as_409"
     , "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_direct_enospc_matches_translate_disk_full"
+    , "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_is_disk_full_error_returns_strict_bool_and_prefers_cause_over_context"
     , "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_non_enospc_oserrors_and_other_book_faults_unchanged"
     , "tests.test_disk_507_and_js_curly.BookDiskFullFaultTests.test_winerror_112_maps_to_507_and_other_winerrors_stay_409"
     , "tests.test_disk_507_and_js_curly.EditorDiskFullRouteTests.test_get_chunks_enospc_returns_507_and_eio_returns_409_without_paths"
