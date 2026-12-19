@@ -10742,6 +10742,7 @@
   ]
   , "test_issue_3437_3260_quote_gate": [
     "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_is_false_strict_continuation_pairing_boundaries"
+    , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_long_three_paragraph_continuation_and_mixed_unclosed_continuation_boundaries"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_narration_between_quotes_and_truly_closed_quotes_keep_verdicts"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_multi_paragraph_letter_with_any_cue_accepts_both_roles_and_asks_model"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3260Tests.test_reopened_three_paragraph_straight_speech_with_lexical_quote_keeps_middle_paragraph_spoken"

@@ -3130,10 +3130,16 @@ _AUTO_WRITTEN_DOCUMENT = (
     r"(?:letter|missive|epistle|dispatch|document|memo|diary|journal|manuscript|inventory)"
 )
 _AUTO_RECIPIENT_PRONOUN = r"(?:me|him|her|us|them|you)"
-_AUTO_PROPER_NAME_WORD = r"(?-i:[A-Z])[\w’'-]*"
+_AUTO_PROPER_NAME_WORD = r"(?-i:[A-Z])[\w’'-]+"
 _AUTO_PROPER_HONORIFIC = rf"(?:{_TAG_DOTTED_TITLE}|{_TAG_OTHER_TITLE})"
+_AUTO_NON_NAME_LEAD = (
+    r"(?:why|what|when|while|where|who|whom|whose|which|that|how|"
+    r"because|before|after|unless|until|though|although|since|once|as|if|whether|"
+    r"all|everything|something|nothing|words|lies|speeches|lines)"
+)
 _AUTO_PROPER_RECIPIENT = (
-    rf"(?:{_AUTO_PROPER_HONORIFIC}\s+)?{_AUTO_PROPER_NAME_WORD}(?:\s+{_AUTO_PROPER_NAME_WORD}){{0,2}}"
+    rf"(?:{_AUTO_PROPER_HONORIFIC}\s+|(?!(?i:{_AUTO_NON_NAME_LEAD})\b))"
+    rf"{_AUTO_PROPER_NAME_WORD}(?:\s+{_AUTO_PROPER_NAME_WORD}){{0,2}}"
 )
 _AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_COMMON_WORD}\s+){{0,1}}{_AUTO_COMMON_WORD}"
 _AUTO_DOC_SUBJECT_PREFIX = (
@@ -3143,11 +3149,21 @@ _AUTO_DOC_PREP_PHRASE = (
     rf"(?:(?:from|to)\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT})|"
     rf"of\s+(?:{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
 )
-_AUTO_SENTENCE_BREAK = re.compile(r"[.!?;:\n]")
-_AUTO_HONORIFIC_DOT = re.compile(rf"\b{_AUTO_PROPER_HONORIFIC}(?=\s)", re.I)
-_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)$", re.I)
-_AUTO_READ_SUBORDINATOR = re.compile(
-    r"\b(?:before|after|why|how|when|while|because|if|whether)\b",
+_AUTO_NON_SENTENCE_ABBREV = r"(?:etc|vs|no|inc|fig|dept|ave|vol|cf)\."
+_AUTO_NON_SENTENCE_DOT = re.compile(
+    rf"\b(?:{_AUTO_PROPER_HONORIFIC}|{_AUTO_NON_SENTENCE_ABBREV}|[A-Za-z]\.)(?=\s)",
+    re.I,
+)
+_AUTO_LETTER_SENTENCE_BREAK = re.compile(r"\n|[;:]\s+|(?<!\.)[.!?]\s+(?=[A-Z])")
+_AUTO_DOC_MODIFIER = rf"(?![\w’'-]+ing\b){_AUTO_COMMON_WORD}"
+_AUTO_READ_DOC_NOUN = (
+    rf"(?:{_AUTO_WRITTEN_DOCUMENT}|decree|order|law|sign|message|note|inscription|tablet|paper|scroll|card)"
+)
+_AUTO_READ_LEAD = re.compile(
+    rf"(?:(?:and|then|so)\s+)?"
+    rf"(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_PROPER_RECIPIENT}|"
+    rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+(?:{_AUTO_DOC_MODIFIER}\s+)?{_AUTO_READ_DOC_NOUN})\s+"
+    rf"reads?,?\s+(?:as\s+follows|thus)",
     re.I,
 )
 _AUTO_READ_IN_DOC_LEAD = re.compile(
@@ -3164,7 +3180,6 @@ _AUTO_WROTE_LEAD = re.compile(
     rf"wrote\s+(?:to\s+)?(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT})",
     re.I,
 )
-_AUTO_DOC_MODIFIER = rf"(?![\w’'-]+ing\b){_AUTO_COMMON_WORD}"
 _AUTO_LETTER_DOC_LEAD = re.compile(
     rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+"
     rf"(?:{_AUTO_DOC_MODIFIER}\s+){{0,1}}{_AUTO_WRITTEN_DOCUMENT}"
@@ -3180,9 +3195,9 @@ def _get_last_auto_sentence(prefix):
     if not stripped.endswith(":"):
         return ""
     body = stripped[:-1]
-    masked = _AUTO_HONORIFIC_DOT.sub(lambda m: m.group(0)[:-1] + " ", body)
+    masked = _AUTO_NON_SENTENCE_DOT.sub(lambda m: m.group(0).replace(".", " "), body)
     last = 0
-    for match in _AUTO_SENTENCE_BREAK.finditer(masked):
+    for match in _AUTO_LETTER_SENTENCE_BREAK.finditer(masked):
         last = match.end()
     return body[last:].strip()
 
@@ -3191,16 +3206,12 @@ def _is_auto_letter_lead(prefix):
     sentence = _get_last_auto_sentence(prefix)
     if not sentence:
         return False
-    if (
-        _AUTO_READ_IN_DOC_LEAD.fullmatch(sentence)
+    return bool(
+        _AUTO_READ_LEAD.fullmatch(sentence)
+        or _AUTO_READ_IN_DOC_LEAD.fullmatch(sentence)
         or _AUTO_WROTE_LEAD.fullmatch(sentence)
         or _AUTO_LETTER_DOC_LEAD.fullmatch(sentence)
-    ):
-        return True
-    read = _AUTO_READ_LEAD.search(sentence)
-    if not read:
-        return False
-    return not _AUTO_READ_SUBORDINATOR.search(sentence[:read.start()])
+    )
 
 
 def _get_auto_location_pattern(nominal, prepositions):

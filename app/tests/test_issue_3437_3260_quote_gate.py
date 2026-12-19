@@ -77,6 +77,17 @@ class QuoteGate3437Tests(unittest.TestCase):
                 [_seg("And the"), _seg("Wait! n is small!", "SPOKEN"),
                  _seg("which instantly broke out, shocked everyone.")],
             ),
+            # Round 8 L7-A: kills S7_19 (drop (?<!\w)) and S7_20 (drop (?!\w)) on 'n' elision regex.
+            (
+                "And the \"Wait! 1'n' Go!\" which instantly broke out, shocked everyone.",
+                [_seg("And the"), _seg("Wait! 1'n' Go!", "SPOKEN"),
+                 _seg("which instantly broke out, shocked everyone.")],
+            ),
+            (
+                "And the \"Stop! 'n'Go!\" which instantly broke out, shocked everyone.",
+                [_seg("And the"), _seg("Stop! 'n'Go!", "SPOKEN"),
+                 _seg("which instantly broke out, shocked everyone.")],
+            ),
         )
         for text, entries in cases:
             with self.subTest(text=text):
@@ -340,8 +351,22 @@ class QuoteGate3260Tests(unittest.TestCase):
             "He read as follows:",
             "She read, as follows:",
             "He read thus:",
+            "And he read as follows:",
+            "Then she read thus:",
+            "So Tom read, as follows:",
             "The decree reads thus:",
+            "The old decree reads thus:",
+            "The letter reads as follows:",
             "Before dawn, he paused. He read as follows:",
+            "Before dawn, Mr. and Mrs. Hale paused. He read as follows:",
+            "Before dawn\nHe read as follows:",
+            "Note: He read as follows:",
+            "Wait! He read as follows:",
+            "Wait? He wrote to her:",
+            "Chapter 1\nHe wrote to her:",
+            "He paused; he wrote to her:",
+            "Note\nThe letter ran thus:",
+            "She spoke to him. The letter ran thus:",
             "And this was what Dick read in Mr. Hobbs's letter:",
             "This is what Mr. Hobbs read in Dick's letter:",
             "That was what he read in the epistle:",
@@ -597,6 +622,72 @@ class QuoteGate3260Tests(unittest.TestCase):
             # Round 7 L6-A boundary witnesses for Shape 2.
             "He read in the letter,",
             "He spoke of bread in the letter:",
+            # Round 8 L7-A & M7-B: non-spaced dot, word boundary, doc modifier, sentence-break guards.
+            "He wrote to London.Jane:",
+            "The bread thus:",
+            "Heread thus:",
+            "The on letter stated:",
+            "The who letter began:",
+            "The she letter stated:",
+            # Round 8 M7-B Hole 1: Shape 1 (.fullmatch) rejects matrix speech verbs and subordinators.
+            "Then she whispered, as he read thus:",
+            "He muttered, as she read as follows:",
+            "He shouted what she read thus:",
+            "She shouted at the clerk who read thus:",
+            "She scoffed that the decree reads thus:",
+            "She cried out, quoting the line which read thus:",
+            "He yelled, though she read as follows:",
+            "She shouted, since he read thus:",
+            "He cried out, until she read thus:",
+            "She snapped, once he read as follows:",
+            "He shouted, refusing to read thus:",
+            "She mocked the way he read thus:",
+            "She whispered, mimicking the judge who read, as follows:",
+            # Round 8 M7-B Hole 2: initials and common/dotted abbreviations never split mid-clause.
+            "Then she whispered, as J. Smith wrote to him:",
+            "She asked why E. M. Forster wrote to her:",
+            "The bitter words Mr. J. Hale wrote her:",
+            "He muttered while C. S. Lewis read in the letter:",
+            "She shouted because J. K. Rowling read as follows:",
+            "He asked why Dr. J. Watson read thus:",
+            "She asked why, e.g. he wrote to her:",
+            "She asked why, e.g. Jane wrote to her:",
+            "He shouted because, i.e. she wrote to him:",
+            "She asked whether the U.S. court read as follows:",
+            "She asked whether U.S. Marshals read as follows:",
+            "She yelled while No. 2 read as follows:",
+            "She yelled while No. Jane wrote to her:",
+            "He screamed because Acme Inc. read thus:",
+            "He screamed because Acme Inc. Jane wrote to him:",
+            "He mocked how Fig. 1 reads thus:",
+            "He shouted after Elm Ave. resident read thus:",
+            "He shouted after Elm Ave. Jane wrote to her:",
+            "She asked why, vs. Jane wrote to her:",
+            "She asked why etc. Jane wrote to her:",
+            # Round 8 M7-B Hole 3: ellipses, parenthesized punctuation, internal colons, lowercase after [.!?].
+            "She asked why... he wrote to her:",
+            "She asked why... He wrote to her:",
+            "Then she whispered\u2026 she read in the diary:",
+            "Then she whispered\u2026 He wrote to her:",
+            "He shouted before... she read as follows:",
+            "She asked why (etc.) he read as follows:",
+            "She shouted why (wait!) he wrote to her:",
+            "She shouted why (wait!) He wrote to her:",
+            "He hissed why (no?) she read in his letter:",
+            "He shouted at 3:15 He wrote to her:",
+            "He shouted at x:He wrote to her:",
+            "She asked why? he wrote to her:",
+            "He paused. he wrote to her:",
+            # Round 8 M7-B Hole 4: capitalized clause-initial non-name words and 1-char I in subject position.
+            "She asked! Why Jane wrote to him:",
+            "He cried out! Because I wrote to her:",
+            "She yelled! While Tom wrote to Jane:",
+            "He shouted! Words I wrote to him:",
+            "She cried! Lies Tom wrote to her:",
+            "Wait! Before I read in the letter:",
+            "Listen! Why Jane read in the diary:",
+            "No! Before I wrote to her:",
+            "Wait! Tom I wrote to her:",
         )
         for lead in speech_leads:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -722,6 +813,43 @@ class QuoteGate3260Tests(unittest.TestCase):
             pq._is_false_strict_continuation_pairing(
                 text, [(0, pos2), (pos3, end)], [(pos3 + 1, end)], continuations
             )
+        )
+
+    def test_long_three_paragraph_continuation_and_mixed_unclosed_continuation_boundaries(self):
+        # Round 8 L7-A: >256-char 3-paragraph straight-quoted passage kills Cosmic Ray #148 (b == pb -> b is pb).
+        p1 = "A" * 100 + "."
+        p2 = "B" * 100 + "."
+        p3 = "C" * 100 + "."
+        long_text = f'"{p1}\n\n"{p2}\n\n"{p3}"'
+        qa_long = pq.analyze_outer_quote_regions(long_text, auto_quote_roles=True)
+        self.assertFalse(qa_long.get("auto_quote_unverified"))
+        self.assertTrue(
+            pq.validate_segment_quality(
+                long_text,
+                [_seg(p1, "SPOKEN"), _seg(p2, "SPOKEN"), _seg(p3, "SPOKEN")],
+                qa_long,
+                auto_quote_roles=True,
+            )["passed"]
+        )
+        self.assertFalse(
+            pq.validate_segment_quality(long_text, [_seg(long_text)], qa_long, auto_quote_roles=True)["passed"]
+        )
+
+        # Round 8 L7-A: closed 3-para speech followed by unclosed 2-para speech produces strict!=None,
+        # continuations!=[], paired=None; kills fermut none-to-value (paired is not None -> paired is not str()).
+        unclosed_after_closed = '"P1.\n\n"P2.\n\n"P3."\n\n"Q1.\n\n"Q2.'
+        qa_unclosed = pq.analyze_outer_quote_regions(unclosed_after_closed, auto_quote_roles=True)
+        self.assertTrue(qa_unclosed.get("auto_quote_unverified"))
+        reading_unclosed = pq._get_auto_quote_reading(unclosed_after_closed, [], True, "", "")
+        self.assertTrue(reading_unclosed.get("auto_quote_unverified"))
+
+        # Round 8 M7-B: closing quote after terminal punctuation still splits before a document lead.
+        quoted_lead = '“Wait!” He read as follows:'
+        quoted_text = f'{quoted_lead}\n\n"Paragraph 1.\n\n"Paragraph 2."'
+        qa_quoted = pq.analyze_outer_quote_regions(quoted_text, auto_quote_roles=True)
+        self.assertEqual(
+            [(0, 6, "SPOKEN"), (len(quoted_lead) + 2, len(quoted_text) - 1, None)],
+            qa_quoted.get("auto_quote_spans"),
         )
 
 
