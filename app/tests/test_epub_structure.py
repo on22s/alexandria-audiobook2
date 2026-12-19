@@ -2241,7 +2241,21 @@ class EpubStructureTests(unittest.TestCase):
                     rows, _ = _clips(built)
                     self.assertEqual([('p', 'Second.')], [(tag.lower(), text) for tag, text, _, _ in rows])
         # Direct text, child tail, nested text, and script skipping inside folded BODY.
-        from epub_readaloud import _EXCLUDE_METADATA, _first_visible_body, _repair_leaf_toc_spans
+        from epub_readaloud import (_EXCLUDE_METADATA, _XHTML_EXCLUDE, _first_visible_body,
+                                    _repair_leaf_toc_spans, _visible_pieces, _visible_text)
+        # Default skip_titles=False keeps <title> inside _visible_pieces/_visible_text.
+        title_node = ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>')
+        self.assertEqual('Keep', ''.join(_visible_pieces(title_node, _EXCLUDE_METADATA)))
+        self.assertEqual('Keep', _visible_text(title_node, _EXCLUDE_METADATA))
+        # Non-XHTML <title> inside folded BODY is not skipped as XHTML title metadata.
+        foreign_title = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><BODY><title xmlns="urn:other">Other</title></BODY></head></html>')
+        self.assertEqual((True, foreign_title[0][1], True), _first_visible_body(foreign_title, _EXCLUDE_METADATA))
+        # Script-only folded BODY is skipped (kills or -> and on skip guard).
+        script_body = ET.fromstring(f'<html xmlns="{X}"><head><title>T</title><BODY><script>Skip</script></BODY></head></html>')
+        self.assertEqual((True, None, False), _first_visible_body(script_body, _EXCLUDE_METADATA))
+        # XHTML keeps exact-case empty body inside head without skipping ahead.
+        xhtml_empty = ET.fromstring(f'<html xmlns="{X}"><head><body/><body><p>Second.</p></body></head></html>')
+        self.assertEqual((True, xhtml_empty[0][0], True), _first_visible_body(xhtml_empty, _XHTML_EXCLUDE))
         for inner, expected in (
                 ('Direct.', 'Direct.'),
                 ('<title>Meta</title>Tail.', 'Tail.'),
@@ -2404,6 +2418,23 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual(2, len(dj_chapter.findall(f'.//{{{svg}}}svg')))
         self.assertEqual(['Intro.', 'One. Two.', 'Mid.', 'Three. Four.', 'End.'],
                          [row[1] for row in _clips(disjoint_built)[0]])
+        # Exact frame bounds on merged SVG target (kills index 2/3 swap in interval merge).
+        disjoint_clips = _clips(disjoint_built)[0]
+        self.assertEqual(('00:00:00.250', '00:00:00.750'), (disjoint_clips[1][2], disjoint_clips[1][3]))
+        # Three intervals where the first is disjoint and the last two overlap (kills merged[-1] -> merged[0]).
+        three_raw = make_epub(
+            f'<p><svg xmlns="{svg}"><text>One.</text><text>Two.</text></svg> Mid. '
+            f'<svg xmlns="{svg}"><text>Three.</text><text>Four</text></svg> '
+            f'<svg xmlns="{svg}"><text>five.</text><text>Six.</text></svg></p>',
+            media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
+        three_built, _ = _build(three_raw, ['One. Two. Mid. Three. Four five. Six.'], qwen=True)
+        self.assertEqual(['One. Two.', 'Mid.', 'Three. Four five. Six.'], [row[1] for row in _clips(three_built)[0]])
+        # All spans merged into one keeps the enclosing <p> instead of wrapping in <span>.
+        wrap_raw = make_epub(
+            f'<p><em><svg xmlns="{svg}"><text>One.</text><text>Two.</text></svg></em></p>',
+            media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
+        wrap_built, _ = _build(wrap_raw, ['One. Two.'], qwen=True)
+        self.assertEqual([('p', 'One. Two.')], [(tag.lower(), text) for tag, text, _, _ in _clips(wrap_built)[0]])
         # A textless SVG icon beside multiple sentences still splits into sentence spans.
         icon_raw = make_epub(f'<p>First sentence. <svg xmlns="{svg}" width="10" height="10"/> Second sentence.</p>',
                              media_type='application/xhtml+xml', toc_links=[('ch1.xhtml', 'Ch1')])
@@ -2492,6 +2523,15 @@ class EpubStructureTests(unittest.TestCase):
         lh_toc = self._export_nav(li_heading, extract_epub_text('test.epub', archive_bytes=li_heading), False).find('.//{*}nav')
         self.assertEqual([('one.xhtml', 'Note'), ('one.xhtml', 'One')],
                          [(a.get('href'), ''.join(a.itertext())) for a in lh_toc.iter(f'{{{X}}}a')])
+        # Direct heading above a repaired ul stays an h2 element (not turned into span);
+        # direct p above a repaired ul is turned into a span label (not kept as p).
+        h2_toc = self._toc_book('<h2>Contents</h2><ul><li><a href="one.xhtml">One</a></li></ul>')
+        h2_nav = self._export_nav(h2_toc, extract_epub_text('test.epub', archive_bytes=h2_toc), False).find('.//{*}nav')
+        self.assertEqual('Contents', h2_nav.findtext(f'{{{X}}}h2'))
+        p_toc = self._toc_book('<p>Intro</p><ul><li><a href="one.xhtml">One</a></li></ul>')
+        p_nav = self._export_nav(p_toc, extract_epub_text('test.epub', archive_bytes=p_toc), False).find('.//{*}nav')
+        self.assertIsNone(p_nav.find(f'.//{{{X}}}p'))
+        self.assertEqual('Intro', p_nav.findtext(f'{{{X}}}ol/{{{X}}}li/{{{X}}}span'))
 
     def test_dead_toc_leaf_spans_link_without_binding_to_dead_links(self):
         # #3239 (decided 2026-12-15): leaf spans survive and link to the first live entry after them.
