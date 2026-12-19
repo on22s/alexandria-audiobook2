@@ -21653,6 +21653,7 @@
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_512_old_bundles_do_not_hide_newest_bundle"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_hf_survivor_boundaries_and_rollback_invariants"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_list_ordering_pagination_multibook_filter_and_find_retired_validation"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_load_script_with_malformed_prior_state_does_not_crash_or_archive"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_manifest_fsync_failure_does_not_double_close_fd"

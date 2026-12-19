@@ -789,6 +789,9 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                 }],
             }), encoding='utf-8')
             history = AudioTakeHistory(root)
+            loaded = history._load_retired_bundles()
+            self.assertEqual(512, len(loaded))
+            self.assertFalse(any(doc['bundle_id'] == '0' * 32 for _, doc in loaded))
             bundles = history.list_retired_bundles()
             self.assertTrue(any(b['bundle_id'] == newest_bid for b in bundles))
             # Also archive a fresh real bundle and confirm monotonic timestamp prefix + visibility
@@ -919,6 +922,185 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                     p.stop()
             self.assertEqual(200, resp.status_code, resp.text)
             self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+
+    def test_hf_survivor_boundaries_and_rollback_invariants(self):
+        """Kill non-equivalent HF mutation survivors across validation, bounds, staging, and filtering."""
+        from book_state_transaction import apply_book_input_selection
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data'
+            root.mkdir()
+            wav1 = root / 'audio' / 's1.wav'
+            wav2 = root / 'audio' / 's2.wav'
+            _write_wav(wav1, freq=410.0)
+            _write_wav(wav2, freq=460.0)
+            history = AudioTakeHistory(root)
+
+            # 1. Monotonic bundle_id timestamp prefix + safe_label[:256] + safe_reason[:64] + default reason
+            fixed_ts = 1700001234.5
+            with patch('audio_take_history.time.time', return_value=fixed_ts):
+                b_default = history.archive_retired_takes(
+                    [{'uid': 'u-def', 'status': 'done', 'audio_path': 'audio/s1.wav',
+                      'text': 'Line', 'speaker': 'N', 'take': 0, 'audio_revision': 'R' * 300}],
+                    'a' * 64,
+                    book_label='L' * 300,
+                    reason='',
+                )
+            self.assertIsNotNone(b_default)
+            self.assertEqual(f'{int(fixed_ts * 1_000_000):016x}', b_default['bundle_id'][:16])
+            self.assertEqual(256, len(b_default['book_label']))
+            self.assertEqual('book_change', b_default['reason'])
+            rec0 = b_default['records'][0]
+            self.assertEqual(0, rec0['take'])
+            self.assertEqual(256, len(rec0['audio_revision']))
+
+            # 2. Reason truncation to 64 + invalid take values (-1, True) sanitized to None
+            b_trunc = history.archive_retired_takes(
+                [
+                    {'uid': 'u-neg', 'status': 'done', 'audio_path': 'audio/s1.wav',
+                     'text': 'X' * 150000, 'speaker': 'S' * 400, 'take': -1, 'audio_revision': 'rev1'},
+                    {'uid': 'u-bool', 'status': 'done', 'audio_path': 'audio/s2.wav',
+                     'text': 'Ok', 'speaker': 'N', 'take': True, 'audio_revision': 12345},
+                ],
+                'b' * 64,
+                reason='Z' * 100,
+            )
+            self.assertEqual(64, len(b_trunc['reason']))
+            manifest_trunc = json.loads((root / RETIRED_HISTORY_DIR / b_trunc['bundle_id'] / 'manifest.json').read_text())
+            by_uid = {r['uid']: r for r in manifest_trunc['records']}
+            self.assertIsNone(by_uid['u-neg']['take'])
+            self.assertEqual(4096, len(by_uid['u-neg']['captured']['text']))
+            self.assertEqual(256, len(by_uid['u-neg']['captured']['speaker']))
+            self.assertEqual('retired book-change snapshot', by_uid['u-neg']['captured']['provenance'])
+            self.assertIsNone(by_uid['u-neg']['captured']['take'])
+            self.assertEqual('rev1', by_uid['u-neg']['captured']['audio_revision'])
+            self.assertIsNone(by_uid['u-bool']['take'])
+            self.assertIsNone(by_uid['u-bool']['audio_revision'])
+
+            # 3. _retired_summary forces has_restore_evidence=False even if _summary returns True
+            with patch.object(AudioTakeHistory, '_summary', return_value={'has_restore_evidence': True}):
+                s = AudioTakeHistory._retired_summary({'bundle_id': 'a' * 32}, {'reason': 'book_load'})
+            self.assertIs(False, s['has_restore_evidence'])
+
+            # 4. Bidirectional book_token filter & cross-book restore refusal (kills both < and > mutants)
+            self.assertEqual(1, len(history.list_retired_bundles(book_token='a' * 64)))
+            self.assertEqual(1, len(history.list_retired_bundles(book_token='b' * 64)))
+            self.assertEqual(1, history.list(book_token='a' * 64)['total'])
+            self.assertEqual(2, history.list(book_token='b' * 64)['total'])
+            rec_a = b_default['records'][0]
+            rec_b = b_trunc['records'][0]
+            with self.assertRaisesRegex(ValueError, 'another book'):
+                history.open_for_restore(rec_a['version'], rec_a['sha256'], 'b' * 64, rec_a['uid'])
+            with self.assertRaisesRegex(ValueError, 'another book'):
+                history.open_for_restore(rec_b['version'], rec_b['sha256'], 'a' * 64, rec_b['uid'])
+
+            # 5. _StagedRetiredBundle commit idempotency & abort after commit preserves final_dir
+            staged = history.stage_retired_takes(
+                [{'uid': 'u-idem', 'status': 'done', 'audio_path': 'audio/s1.wav', 'text': 'Idem', 'speaker': 'N'}],
+                'c' * 64,
+            )
+            self.assertIsNotNone(staged)
+            first_commit = staged.commit()
+            second_commit = staged.commit()
+            self.assertEqual(first_commit['bundle_id'], second_commit['bundle_id'])
+            staged.abort()
+            self.assertTrue((root / RETIRED_HISTORY_DIR / first_commit['bundle_id']).is_dir())
+
+            # 6. Running MAX_MANIFEST_BYTES stops cleanly after first record and unlinks excess wav
+            import audio_take_history as ath_mod
+            with patch.object(ath_mod, 'MAX_MANIFEST_BYTES', 1200):
+                b_cap = history.archive_retired_takes(
+                    [
+                        {'uid': 'u-cap1', 'status': 'done', 'audio_path': 'audio/s1.wav', 'text': 'One', 'speaker': 'N'},
+                        {'uid': 'u-cap2', 'status': 'done', 'audio_path': 'audio/s2.wav', 'text': 'Two', 'speaker': 'N'},
+                    ],
+                    'd' * 64,
+                )
+            self.assertIsNotNone(b_cap)
+            self.assertEqual(['u-cap1'], [r['uid'] for r in b_cap['records']])
+            cap_wavs = list((root / RETIRED_HISTORY_DIR / b_cap['bundle_id']).glob('*.wav'))
+            self.assertEqual(1, len(cap_wavs))
+
+            # 7. _validate_retired_manifest rejects boundary and field violations
+            valid_bid = '1' * 32
+            valid_rec = {
+                'version': '2' * 32, 'bundle_id': valid_bid, 'book_token': '3' * 64,
+                'book_label': 'B', 'uid': 'u1', 'sha256': '4' * 64, 'bytes': 10,
+                'suffix': '.wav', 'state': 'retired', 'read_only': True, 'protected': True,
+                'created': 0, 'captured': {}, 'take': 0, 'audio_revision': None,
+                'shape': {'frames': 1, 'sample_rate': 24000, 'channels': 1},
+            }
+            valid_doc = {
+                'version': 1, 'bundle_id': valid_bid, 'read_only': True, 'created': 0,
+                'reason': 'book_load', 'book_token': '3' * 64, 'book_label': 'B',
+                'records': [valid_rec],
+            }
+            self.assertIs(valid_doc, history._validate_retired_manifest(valid_doc, valid_bid))
+            for bad_doc in (
+                {**valid_doc, 'book_token': 123},
+                {**valid_doc, 'book_token': 'not-hex'},
+                {**valid_doc, 'book_label': 123},
+                {**valid_doc, 'reason': ''},
+                {**valid_doc, 'created': -1},
+                {**valid_doc, 'created': 253402300800},
+                {**valid_doc, 'records': [{**valid_rec, 'bundle_id': '9' * 32}]},
+                {**valid_doc, 'records': [{**valid_rec, 'uid': ''}]},
+                {**valid_doc, 'records': [{**valid_rec, 'uid': 'u' * 129}]},
+                {**valid_doc, 'records': [{**valid_rec, 'created': -1}]},
+                {**valid_doc, 'records': [{**valid_rec, 'bytes': 0}]},
+            ):
+                with self.assertRaises(ValueError):
+                    history._validate_retired_manifest(bad_doc, valid_bid)
+
+            # 8. apply_book_input_selection: legacy uid backfill + rollback cleanup on commit error
+            root2 = Path(tmp) / 'data2'
+            root2.mkdir()
+            s1, s2 = Path(tmp) / 'leg1.txt', Path(tmp) / 'leg2.txt'
+            s1.write_text('Legacy 1.', encoding='utf-8')
+            s2.write_text('Legacy 2.', encoding='utf-8')
+            (root2 / 'state.json').write_text(json.dumps({
+                'active_book_id': 'leg1', 'book_generation': 'gleg', 'input_file_path': str(s1),
+            }), encoding='utf-8')
+            _write_wav(root2 / 'audio' / 'leg.wav', freq=430.0)
+            # Legacy chunk row without 'uid'
+            (root2 / 'chunks.json').write_text(json.dumps([
+                {'id': 0, 'status': 'done', 'audio_path': 'audio/leg.wav', 'text': 'Legacy line.', 'speaker': 'N'},
+            ]), encoding='utf-8')
+            with patch('book_state_transaction.apply_book_state_locked', side_effect=OSError('commit boom')):
+                with self.assertRaises(OSError):
+                    apply_book_input_selection(str(root2), str(s2), 'leg2')
+            self.assertEqual([], AudioTakeHistory(root2).list_retired_bundles())
+            if (root2 / RETIRED_HISTORY_DIR).exists():
+                self.assertEqual([], [p for p in (root2 / RETIRED_HISTORY_DIR).iterdir() if p.name.startswith('.pending-')])
+            # Succeeding switch archives the legacy row cleanly
+            apply_book_input_selection(str(root2), str(s2), 'leg2')
+            self.assertEqual(1, len(AudioTakeHistory(root2).list_retired_bundles()))
+
+            # 9. _apply_active_publication_locked forwards before_replace while .pending-<id> is staged
+            root3 = Path(tmp) / 'data3'
+            root3.mkdir()
+            (root3 / 'state.json').write_text(json.dumps({
+                'active_book_id': 'pub3', 'book_generation': 'g3',
+            }), encoding='utf-8')
+            _write_wav(root3 / 'audio' / 'p3.wav', freq=440.0)
+            (root3 / 'chunks.json').write_text(json.dumps([
+                {'id': 0, 'uid': 'u-p3', 'status': 'done', 'audio_path': 'audio/p3.wav',
+                 'text': 'Old', 'speaker': 'N', 'take': 1},
+            ]), encoding='utf-8')
+            before_seen = []
+            with reuse_book_state(str(root3)):
+                ssb._apply_active_publication_locked(
+                    str(root3),
+                    {'annotated_script.json': json.dumps([
+                        {'speaker': 'N', 'text': 'New', 'instruct': 'Calm.'},
+                    ]).encode()},
+                    None,
+                    before_replace=lambda: before_seen.append(
+                        len([p for p in (root3 / RETIRED_HISTORY_DIR).iterdir() if p.name.startswith('.pending-')])
+                    ),
+                )
+            self.assertTrue(before_seen)
+            self.assertTrue(all(n == 1 for n in before_seen))
+            self.assertEqual(1, len(AudioTakeHistory(root3).list_retired_bundles()))
 
 
 class ContentRepairDeadlineTests(unittest.TestCase):
