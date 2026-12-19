@@ -13258,6 +13258,7 @@
   , "test_numba_module_eviction": [
     "tests.test_numba_module_eviction.ApplyTestModuleProvidersTests.test_restores_existing_absent_and_tombstone_keys_while_retaining_lazy_imports"
     , "tests.test_numba_module_eviction.ApplyTestModuleProvidersTests.test_restores_keys_and_retains_lazy_imports_on_exception"
+    , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_migrated_scipy_and_soundfile_tests_retain_lazy_imports_in_fresh_processes"
     , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_native_batch_root_aliases_does_not_evict_real_numba_or_librosa_submodules_in_fresh_process"
     , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_native_batch_root_aliases_preserves_lazy_submodules_across_both_provider_contexts"
     , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_sibling_ensemble_and_training_tests_preserve_lazy_submodules"
@@ -17971,6 +17972,17 @@
     , "tests.test_review_text_per_request.ReviewResumeAndFailureTests.test_truncated_reply_fails_the_batch_and_keeps_original_text"
     , "tests.test_review_text_per_request.ReviewTargetCharsConfigTests.test_bounds_are_enforced"
     , "tests.test_review_text_per_request.ReviewTargetCharsConfigTests.test_default_is_zero"
+  ]
+  , "test_review_worker_helper": [
+    "tests.test_review_worker_helper.ForkWorkerServerTests.test_mid_run_exit_includes_exit_code_and_stderr_tail"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_read_startup_line_passes_remaining_deadline_to_selector"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_read_startup_line_sets_nonblocking_retries_blocking_io_and_restores_mode"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_succeeds_across_delayed_partial_chunks_within_deadline"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_enforced_when_stdout_floods_without_newline"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_enforced_when_stdout_stalls_without_newline"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_handles_eof_after_partial_invalid_json_with_stderr"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_handles_ready_false_with_stderr"
+    , "tests.test_review_worker_helper.ForkWorkerServerTests.test_startup_timeout_is_cumulative_across_dripping_partial_reads"
   ]
   , "test_riqua_fixture": [
     "tests.test_riqua_fixture.BuildTests.test_a_fully_named_row_is_kept_with_both_roles"
@@ -22733,6 +22745,7 @@
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_panel_script_is_loaded_by_the_page"
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_panel_survives_a_book_with_no_readable_saved_preview"
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_panel_text_says_where_a_proposal_lives"
+    , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_partial_preview_reports_every_remaining_reason_branch"
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_real_panel_markup_wires_pair_selection_to_create_and_post"
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_rechecking_a_saved_proposal_surfaces_the_stale_flag"
     , "tests.test_translated_edition_js.TranslatedEditionJSTests.test_reopening_after_a_build_relists_pairs_and_disables_create"
@@ -23174,8 +23187,10 @@
   ]
   , "test_ui_catalog_parity": [
     "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_changed_server_text_is_harvested_without_a_javascript_copy"
+    , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_empty_whitespace_and_boolean_i18n_attributes_are_rejected"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_incomplete_or_dynamic_server_messages_are_rejected"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_only_exact_server_capability_pairs_allow_dynamic_translation"
+    , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_valid_i18n_and_i18n_html_attributes_are_harvested"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_voice_storage_harvest_follows_the_book_fault"
     , "tests.test_ui_catalog_parity.CheckerFixtureTests.test_a_dropped_placeholder_is_rejected"
     , "tests.test_ui_catalog_parity.CheckerFixtureTests.test_a_help_source_may_stay_english_but_a_message_may_not"
@@ -23848,7 +23863,9 @@
     , "tests.test_vale_unslop.ValeCanaryTests.test_list_starts_follow_commonmark_in_vale"
     , "tests.test_vale_unslop.ValeCanaryTests.test_maths_in_prose_is_a_dash_to_vale_and_in_a_code_span_is_not"
     , "tests.test_vale_unslop.ValeCanaryTests.test_n10_multi_char_entity_title_reports_exact_column"
+    , "tests.test_vale_unslop.ValeCanaryTests.test_newline_html_entity_in_link_title_keeps_line_and_column"
     , "tests.test_vale_unslop.ValeCanaryTests.test_numeric_ranges_and_minus_signs_are_not_dashes"
+    , "tests.test_vale_unslop.ValeCanaryTests.test_reference_link_label_with_escaped_closing_bracket_colon_keeps_title"
     , "tests.test_vale_unslop.ValeCanaryTests.test_round_5_leaks_fail_the_changed_check_deep_in_a_file"
     , "tests.test_vale_unslop.ValeCanaryTests.test_round_8_surviving_mutants_are_killed"
     , "tests.test_vale_unslop.ValeCanaryTests.test_symlinked_vale_home_runs_check_sh"

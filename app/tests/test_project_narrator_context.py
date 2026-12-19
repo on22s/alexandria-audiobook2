@@ -4,16 +4,16 @@ import copy
 import io
 import json
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import numpy as np
 import soundfile as sf
 import project
 from tests.test_batch_style_timeline import get_engine, get_torch
+from tests.test_support import apply_test_module_providers
 
 
 CASES = (
@@ -75,7 +75,7 @@ class ProjectNarratorContextTests(unittest.TestCase):
         manager.engine = engine
         before = Path(manager.voice_config_path).read_bytes()
         indices = list(range(len(manager.load_chunks())))
-        with patch.dict(sys.modules, {'torch': get_torch()}):
+        with apply_test_module_providers({'torch': get_torch()}):
             if mode == 'single':
                 for index in indices:
                     success, result = manager.generate_chunk_audio(index)

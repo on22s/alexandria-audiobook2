@@ -6,7 +6,6 @@ from tests.test_support import apply_test_module_providers, write_test_adapter
 import io
 import json
 from pathlib import Path
-import sys
 import tempfile
 import threading
 from types import ModuleType,SimpleNamespace
