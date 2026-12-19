@@ -1295,6 +1295,7 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
 
         # Unique fold positive controls still propose the unique stored key.
         self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan}))
+        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan, "ZARA": eric}))
         self.assertEqual("JOSÉ", personas.get_exact_alias_proposal("JOSE", {"JOSÉ": ryan}))
 
         # Exact-key / main-key positive controls stay intact.
@@ -1309,10 +1310,15 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("ANNA", "JOSE", both))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name(
             "ANNA", "JOSE", {"ANNA": ryan, "JOSE": eric}))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name(
+            "ZARA", "JOSE", {"ZARA": ryan, "JOSE": eric}))
         self.assertTrue(personas.is_fold_only_claim_on_configured_name(
             "JOSÉ", "JOSE", {"JOSÉ": ryan, "JOSE": eric}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "JOSÉ", "JOSE", {"josé": ryan}))
         self.assertTrue(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", both))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "Jose", {"Jose": ryan}))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", {"ANNA": ryan}))
 
 
 if __name__ == "__main__":

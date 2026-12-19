@@ -2323,6 +2323,15 @@ class VoiceWriteMissingScriptTokenTests(unittest.TestCase):
                                          response.json())
                         self.assertNotIn(str(root), response.text)
 
+                # _require_book_token uses include_voices=False, so corrupt voice_config.json
+                # must not turn missing-script refusal into a JSONDecodeError 500.
+                voice_path.write_text("{corrupt", encoding="utf-8")
+                corrupt_missing = client.post("/api/narrator/strategy",
+                                              json={"strategy": "global", "book_token": token})
+                self.assertEqual(422, corrupt_missing.status_code, corrupt_missing.text)
+                self.assertEqual({"detail": "Generate or open an active script first"},
+                                 corrupt_missing.json())
+
                 # Positive & stale-token controls once an active script exists.
                 script_path.write_text(json.dumps([{"speaker": "NARRATOR", "text": "Once."}]),
                                        encoding="utf-8")
