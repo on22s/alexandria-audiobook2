@@ -121,25 +121,23 @@ def _is_cast_group_or_plural_label(name):
     tokens = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(cleaned)]
     if not tokens:
         return False
-    if len(tokens) >= 2 and tokens[0] in _GROUP_EXCLUDED_PERSONAL_TITLES:
+    if tokens[0] in _GROUP_EXCLUDED_PERSONAL_TITLES:
         return False
     head = tokens[-1]
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    return (len(tokens) >= 2 and tokens[0] in _GROUP_PLURAL_DETERMINERS
+    return (tokens[0] in _GROUP_PLURAL_DETERMINERS
             and len(head) >= 4 and head.endswith("s")
             and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
 
 
-def _print_safe(text, *, stream=None, flush=False):
-    """Print ``text`` without raising UnicodeEncodeError on restricted stdout encodings (#3350)."""
-    target = sys.stdout if stream is None else stream
+def _print_safe(text):
+    """Print ``text`` to stdout without raising UnicodeEncodeError on restricted encodings (#3350)."""
     try:
-        print(text, file=target, flush=flush)
+        print(text)
     except UnicodeEncodeError:
-        encoding = getattr(target, "encoding", None) or "ascii"
-        safe = text.encode(encoding, errors="backslashreplace").decode(encoding)
-        print(safe, file=target, flush=flush)
+        encoding = sys.stdout.encoding or "ascii"
+        print(text.encode(encoding, errors="backslashreplace").decode(encoding))
 
 
 @functools.lru_cache(maxsize=1)
@@ -385,7 +383,7 @@ def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
         if name_key in prior_map:
             entry = prior_map[name_key]
             owner = entry[0]
-            canonical_names.setdefault(owner, entry[2] if len(entry) > 2 else owner)
+            canonical_names.setdefault(owner, entry[2])
         else:
             owner = name_key
             canonical_names.setdefault(owner, name)
@@ -409,11 +407,10 @@ def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
         return prior_map[cur][0]
 
     person_new_aliases = {}
-    for name, name_key, alias_keys in parsed_rows:
+    for _, name_key, alias_keys in parsed_rows:
         if not alias_keys:
             continue
         canonical_key = resolve_canonical(name_key)
-        canonical_names.setdefault(canonical_key, name)
         person_new_aliases.setdefault(canonical_key, set()).update(alias_keys)
 
     combined_by_person = {}
@@ -942,9 +939,8 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             for alias, _ in accepted_for_row:
                 dropped.append((alias, name, _GROUP_MERGE_DROPPED_REASON))
         else:
-            for alias, alias_key in accepted_for_row:
+            for alias, _ in accepted_for_row:
                 by_name[name]["aliases"].append(alias)
-                alias_owner_by_key[alias_key] = name
     if merged:
         get_cast_from_data(merged)  # Safety invariant: all owners checked together.
     return merged, dropped, contested_in | newly_contested

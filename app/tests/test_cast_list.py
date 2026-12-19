@@ -211,6 +211,32 @@ class CastListTest(unittest.TestCase):
         self.assertIn("Dropped alias NARRATOR from", printed)
         self.assertIn("Cast list: 1 characters -> cast.json", printed)
 
+        # Also cover _print_safe with cp1252 (preserves é while escaping 太郎) and encoding=None fallback.
+        cp_buf = io.BytesIO()
+        cp_stdout = io.TextIOWrapper(cp_buf, encoding="cp1252", errors="strict")
+        with contextlib.redirect_stdout(cp_stdout):
+            cast_list._print_safe("José and 太郎")
+            cp_stdout.flush()
+        cp_text = cp_buf.getvalue().decode("cp1252")
+        self.assertIn("José", cp_text)
+        self.assertIn("\\u592a\\u90ce", cp_text)
+
+        class _NoEncodingAsciiStream:
+            encoding = None
+
+            def __init__(self):
+                self.chunks = []
+
+            def write(self, data):
+                data.encode("ascii")
+                self.chunks.append(data)
+                return len(data)
+
+        no_enc = _NoEncodingAsciiStream()
+        with contextlib.redirect_stdout(no_enc):
+            cast_list._print_safe("太郎")
+        self.assertEqual("\\u592a\\u90ce\n", "".join(no_enc.chunks))
+
     def test_batch_config_sha256_accepts_match_and_refuses_mismatch(self):
         """#3407: --batch-config-sha256 saves on match and refuses without LLM call on mismatch."""
         from three_pass_generate import get_batch_config_digest

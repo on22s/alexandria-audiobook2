@@ -953,11 +953,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     replies = [(raw_reply, "stop")] * 3
+                    client = Client(replies)
                     with patch("generate_script.get_response_log_path",
                                return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
-                            self, source, out, Client(replies), mode)
+                            self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
+                    self.assertIn("mixed mapping and list", client.requests[1]["messages"][0]["content"])
                     self.assertFalse(out.exists())
 
     def test_cyclic_and_contested_mapping_replies_are_order_independent(self):
@@ -973,11 +975,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
                     source.write_text(text, encoding="utf-8")
                     replies = [(raw_reply, "stop")] * 3
+                    client = Client(replies)
                     with patch("generate_script.get_response_log_path",
                                return_value=str(Path(directory) / "responses.log")):
                         code = inc_fixtures.IncrementalCastTests.run_main(
-                            self, source, out, Client(replies), mode)
+                            self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
+                    self.assertIn("two or more distinct aliases", client.requests[1]["messages"][0]["content"])
                     self.assertFalse(out.exists())
 
         contested_a = '{"ALICE": ["THE LADY"], "BOB": ["THE LADY"], "THE LADY": ["ALICE"]}'
@@ -1008,6 +1012,28 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     self, source, out, Client([(contested_non_cycle, "stop")]), "--no-incremental")
             self.assertEqual(0, code)
 
+        # Benign 2-cycle (1 alias each) must be accepted (kills `if nxt in seen: return None`).
+        benign_cycle = '{"ALICE": ["THE LADY"], "THE LADY": ["ALICE"]}'
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(text, encoding="utf-8")
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client([(benign_cycle, "stop")]), "--no-incremental")
+            self.assertEqual(0, code)
+
+        # Lollipop tail into a 2-cycle terminates and refuses (kills `seen.add(None)`).
+        lollipop = '{"ALICE": ["BOB", "CAROL"], "BOB": ["ALICE"], "CAROL": ["THE LADY"]}'
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(text + " Carol waved.", encoding="utf-8")
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, Client([(lollipop, "stop")] * 3), "--no-incremental")
+            self.assertEqual(1, code)
+
     def test_incremental_mapping_alias_key_echoing_canonical_name_is_accepted(self):
         # #3526 (N-2c / D04): kills removing `- {canonical_key}` from combined alias counting.
         w1 = "The family met. Alice spoke. Carol waved.\n\n"
@@ -1032,6 +1058,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
 
     def test_lone_surrogate_in_cast_reply_retries_and_recovers_or_refuses_in_both_modes(self):
         # #3351: lone UTF-16 surrogates in name or alias fail validation and trigger retry.
+        self.assertIs(False, cast_list._is_utf8_encodable("REED\ud800"))
+        self.assertIs(True, cast_list._is_utf8_encodable("REED"))
         text = "Reed spoke to Alice. Bob replied."
         bad_replies = [
             ("surrogate_in_name", '[{"name":"REED\\ud800","aliases":[]}]'),
@@ -1065,19 +1093,36 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
 
     def test_group_or_plural_list_rows_merging_multiple_people_are_refused(self):
         # #3481: attested group/plural list rows with >=2 aliases refuse and retry; valid single-person rows pass.
+        # Direct unit pins for _is_cast_group_or_plural_label boundaries.
+        for non_group in ("", None, "...", "MR. FRIENDS", "DR. JOHN FRIENDS", "THE YES",
+                          "BENNETS", "JOHN BENNETS", "JOHN THE CATS", "CATS THE",
+                          "THE PRINCESS", "THE MARQUIS"):
+            self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
+        for is_group in ("THE CATS", "THE YOUNG BENNETS", "THE DR. FRIENDS", "THE CHORUS", "THE WOMEN"):
+            self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
+
         text = ("The twins Fred and George laughed. The women Alice and Carol spoke. "
-                "The chorus sang with Alice and Carol. "
+                "The chorus sang with Alice and Carol. The crowd cheered nearby. "
                 "The family met Alice and Bob. Elizabeth Bennet, called Lizzy and Miss Bennet, smiled. "
                 "Mr. Holmes, called Sherlock and the detective, nodded. "
                 "The princess, called Elena and Her Highness, waved.")
         group_cases = [
             ("the_twins", [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}]),
             ("the_women", [{"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]}]),
+            ("the_women_three_aliases", [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB", "CAROL"]}]),
+            ("unattested_before_group", [
+                {"name": "GHOST", "aliases": []},
+                {"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]},
+            ]),
             ("the_chorus", [{"name": "THE CHORUS", "aliases": ["ALICE", "CAROL"]}]),
             ("the_family_same_reply", [{"name": "THE FAMILY", "aliases": ["ALICE", "BOB"]}]),
             ("the_family_alias_chain", [
                 {"name": "THE FAMILY", "aliases": ["ALICE"]},
                 {"name": "ALICE", "aliases": ["BOB"]},
+            ]),
+            ("the_family_reverse_chain", [
+                {"name": "ALICE", "aliases": ["BOB"]},
+                {"name": "THE FAMILY", "aliases": ["ALICE"]},
             ]),
         ]
         for tag, bad_rows in group_cases:
@@ -1091,11 +1136,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                     self.assertEqual(1, code, f"{tag} in {mode} must be refused")
                     self.assertEqual(3, len(client.requests))
+                    self.assertIn("group or plural label", client.requests[1]["messages"][0]["content"])
                     self.assertFalse(out.exists())
 
-        # Incremental #3481 comment: window 1 establishes THE FAMILY -> [ALICE]; window 2 keys by ALICE -> [BOB].
+        # Incremental #3481 comment: window 1 establishes THE FAMILY -> [ALICE]; window 2 keys by ALICE -> [BOB]
+        # even when window 2 text does not repeat "Alice" or "the family".
         w1 = "The family met Alice and Carol.\n\n"
-        w2 = "Alice spoke to Bob and Carol.\n"
+        w2 = "Bob spoke to Carol.\n"
         with self.subTest(case="incremental_alias_keyed_group_merge"), tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(w1 + w2, encoding="utf-8")
@@ -1114,13 +1161,57 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [("BOB", ()), ("CAROL", ()), ("THE FAMILY", ("ALICE",))],
                 _rows_summary(saved["cast"]))
 
-        # Direct merge_cast_window defense-in-depth for #3481 comment.
+        # Incremental: prior-window established alias BOB + window-2 attested alias ALICE on THE WOMEN -> refused
+        # even when BOB is not mentioned in window 2 text (kills dropping `alias_key in prior_set`).
+        w1_b = "Bob spoke briefly now.\n\n"
+        w2_b = "The women met Alice.\n"
+        with self.subTest(case="incremental_prior_alias_counted_in_group_row"), tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(w1_b + w2_b, encoding="utf-8")
+            client = Client([
+                [{"name": "BOB", "aliases": []}],
+                [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB"]}] ,
+                [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB"]}],
+                [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB"]}],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", str(len(w1_b)))
+            self.assertEqual(1, code)
+            self.assertFalse(out.exists())
+
+        # Direct merge_cast_window defense-in-depth for #3481 comment (2 aliases and 3 aliases).
         merged, dropped, _ = cast_list.merge_cast_window(
             [{"name": "THE FAMILY", "aliases": ["ALICE"]}, {"name": "CAROL", "aliases": []}],
             [{"name": "ALICE", "aliases": ["BOB"]}, {"name": "CAROL", "aliases": []}],
         )
         self.assertEqual([("CAROL", ()), ("THE FAMILY", ("ALICE",))], _rows_summary(merged))
         self.assertEqual([("BOB", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped)
+
+        merged3, dropped3, _ = cast_list.merge_cast_window(
+            [{"name": "THE FAMILY", "aliases": ["ALICE"]}],
+            [{"name": "ALICE", "aliases": ["BOB", "CAROL"]}],
+        )
+        self.assertEqual([("THE FAMILY", ("ALICE",))], _rows_summary(merged3))
+        self.assertEqual(
+            [("BOB", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON),
+             ("CAROL", "THE FAMILY", cast_list._GROUP_MERGE_DROPPED_REASON)],
+            dropped3)
+
+        # Group row with 1 attested non-group alias plus self-alias, protected group alias, or unattested alias passes.
+        for ok_tag, ok_rows in (
+            ("self_alias_plus_one", [{"name": "THE FAMILY", "aliases": ["THE FAMILY", "ALICE"]}]),
+            ("protected_group_alias_plus_one", [{"name": "THE WOMEN", "aliases": ["ALICE", "THE CROWD"]}]),
+            ("unattested_alias_plus_one", [{"name": "THE WOMEN", "aliases": ["ALICE", "UNATTESTED_GHOST"]}]),
+        ):
+            with self.subTest(case=ok_tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(text, encoding="utf-8")
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([ok_rows]), "--no-incremental")
+                self.assertEqual(0, code, f"{ok_tag} should be accepted")
 
         # Positive single-person multi-alias rows and 0-alias group rows stay accepted in both modes.
         valid_rows = [
