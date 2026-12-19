@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from script_selection_binding import publish_generated_script
 from tests import test_review15_regressions as prior
-from tests import test_review17_regressions as donor_fixture
+from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 
 gap = prior.gap
@@ -32,8 +32,7 @@ _LIFECYCLE_WORKER = gap._WORKER.replace(
 
 class Review18Regressions(unittest.TestCase):
     def _case(self, source=gap.MULTI_SOURCE):
-        case = prior.Review15Regressions()
-        case._harness(source)
+        case = make_fast_review15_case(source)
         self.addCleanup(case.doCleanups)
         return case
 
@@ -106,8 +105,13 @@ class Review18Regressions(unittest.TestCase):
                 case.receipt.write_bytes(old_receipt)
 
                 command = case._start(route)
-                child = gap.prior.Review12Regressions()._child(
-                    case.h, _LIFECYCLE_WORKER, ['crash', 'before-manifest', *command[3:]])
+                child = run_worker(
+                    case.h,
+                    command[3:],
+                    boundary='before-manifest',
+                    exit_on='segment_2',
+                    failed_passes=(),
+                )
                 self.assertEqual(87, child.returncode, child.stderr + child.stdout)
                 self.assertIn("1/4 chunks already split, stage 'segment'", child.stdout)
                 self.assertEqual(2, gap.script.get_current_generation_checkpoint()['chunks_done'])
@@ -123,9 +127,13 @@ class Review18Regressions(unittest.TestCase):
             with self.subTest(route=route or 'generate'):
                 case = self._case()
                 legacy = case.h.admit_legacy()
-                source = gap._WORKER.replace("if args[2] == failure + '_failed':", "if False:")
-                child = gap.prior.Review12Regressions()._child(
-                    case.h, source, ['segment', 'after-prefix', *legacy[3:]])
+                child = run_worker(
+                    case.h,
+                    legacy[3:],
+                    failure='segment',
+                    boundary='after-prefix',
+                    exit_on='never',
+                )
                 self.assertEqual(1, child.returncode, child.stderr + child.stdout)
                 self.assertFalse(case.receipt.exists())
                 predecessor = case.manifest.read_bytes()
@@ -182,8 +190,13 @@ class Review18Regressions(unittest.TestCase):
         config = copy.deepcopy(case.h.config)
         config['generation']['three_pass_attribute_target_chars'] = 24
         command = start_over(config)
-        donor = gap.prior.Review12Regressions()._child(
-            case.h, donor_fixture._WINDOW_WORKER, ['', 'before-manifest', *command[3:]])
+        donor = run_worker(
+            case.h,
+            command[3:],
+            boundary='before-manifest',
+            exit_on='instruct',
+            pick_override='choose_by_window',
+        )
         self.assertEqual(87, donor.returncode, donor.stderr + donor.stdout)
         donor_checkpoint = gap.script.get_current_generation_checkpoint()
         donor_spec = gap.script.run_spec_receipt.load_receipt(case.h.root)['spec']
