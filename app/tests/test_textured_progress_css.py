@@ -81,6 +81,7 @@ class TexturedProgressCssTests(unittest.TestCase):
         accents = {
             'light': '#0d6efd', 'night': '#6ea8fe', 'super-night': '#8ab4f8',
             'cyberpunk': '#00f0ff', 'bread': '#aa294d', 'leek': '#39c5bb',
+            'pc98': '#0000cc', 'pc98-dark': '#66eeff',
         }
         for theme, accent in accents.items():
             with self.subTest(theme=theme):
@@ -100,6 +101,28 @@ class TexturedProgressCssTests(unittest.TestCase):
             with self.subTest(texture=texture):
                 self.assertIn('html[data-theme="cyberpunk"] .tp-%s { --tp-ink: var(--cyber-%s); }'
                               % (texture, neon), block)
+
+    def test_pc98_themes_define_their_own_textured_progress_tokens(self):
+        block = component_block()
+        expected = {
+            'pc98': {
+                '--tp-ink': 'var(--accent)',
+                '--tp-ink-text': '#ffffff',
+                '--tp-dim': '.35',
+                '--tp-dim-halftone': '.4',
+            },
+            'pc98-dark': {
+                '--tp-ink': 'var(--accent)',
+                '--tp-ink-text': '#000000',
+                '--tp-dim': '.35',
+                '--tp-dim-halftone': '.4',
+            },
+        }
+        for theme, want in expected.items():
+            with self.subTest(theme=theme):
+                decls = declarations(rule(block, f'html[data-theme="{theme}"]'))
+                for prop, value in want.items():
+                    self.assertEqual(value, decls.get(prop), f'{theme} {prop}')
 
     def test_the_component_names_no_literal_colour(self):
         # A hardcoded colour would survive a live theme switch as the wrong ink,
