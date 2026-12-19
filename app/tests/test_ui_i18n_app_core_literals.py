@@ -33,6 +33,7 @@ behind as dead weight once the code it excused is translated.
 """
 import re
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 JS = Path(__file__).resolve().parent.parent / 'static' / 'js'
@@ -51,6 +52,19 @@ ALLOWED = {
     # through t(). Add an entry only with the reason the English must stay raw.
 }
 
+# Intentional or pre-existing unkeyed prose <option> elements in index.html,
+# keyed by (select_id, option_value) -> (expected_text, reason). Any new bare
+# English <option> fails test_index_html_options_have_no_unexplained_bare_english.
+ALLOWED_STATIC_OPTIONS = {
+    ('setup-ui-locale', 'en'): ('English', 'native language autonym in locale picker'),
+    ('setup-ui-locale', 'es-419'): ('Español (Latinoamérica)', 'native language autonym in locale picker'),
+    ('setup-ui-locale', 'qps-ploc'): ('Pseudo-English (layout test, not a translation)', 'layout-test pseudo-locale label'),
+    ('tts-device', 'cpu'): ('CPU', 'hardware device acronym'),
+    ('readaloud-timing-device', 'cpu'): ('CPU', 'hardware device acronym'),
+    ('chapter-format', 'mp3'): ('MP3', 'audio format acronym'),
+    ('chapter-format', 'wav'): ('WAV', 'audio format acronym'),
+}
+
 PROSE = re.compile(r'[A-Za-z]{2,}')
 TRANSLATED = re.compile(r'\bt\(')
 INTERPOLATION = re.compile(r'\$\{[^}]*\}')
@@ -64,11 +78,20 @@ QUOTES = "'" + '"' + '`'
 REGEX_PREVIOUS = set('(,=:[!&|?{};+-*%~^<>')
 
 
-def _mask_template(text, index, mask):
-    """Mark a template literal, descending into each ${...} interpolation."""
+def _mask_template(text, index, mask, templates=None):
+    """Mark a template literal, descending into each ${...} interpolation.
+
+    When ``templates`` is a list, append ``(start_offset, parts)`` with each
+    part as ``('text', offset, value)`` or ``('expr', offset, value)``. Nested
+    templates inside ``${...}`` are recorded through the same ``_mask_code``
+    walk so there is one JS lexer in this module (Rule 15).
+    """
     n = len(text)
+    start_offset = index
     mask[index] = False
     index += 1
+    part_start = index
+    parts = [] if templates is not None else None
     while index < n:
         char = text[index]
         if char == '\\':
@@ -78,22 +101,37 @@ def _mask_template(text, index, mask):
             index += 2
             continue
         if char == '`':
+            if parts is not None and index > part_start:
+                parts.append(('text', part_start, text[part_start:index]))
+            if templates is not None:
+                templates.append((start_offset, parts))
             mask[index] = False
             return index + 1
         if char == '$' and index + 1 < n and text[index + 1] == '{':
+            if parts is not None and index > part_start:
+                parts.append(('text', part_start, text[part_start:index]))
             mask[index] = False
             mask[index + 1] = False
-            index = _mask_code(text, index + 2, mask, True)
+            expr_start = index + 2
+            expr_end = _mask_code(text, expr_start, mask, True, templates)
+            if parts is not None:
+                parts.append(('expr', expr_start, text[expr_start:expr_end]))
+            index = expr_end
             if index < n and text[index] == '}':
                 mask[index] = False
                 index += 1
+            part_start = index
             continue
         mask[index] = False
         index += 1
+    if parts is not None and index > part_start:
+        parts.append(('text', part_start, text[part_start:index]))
+    if templates is not None:
+        templates.append((start_offset, parts))
     return index
 
 
-def _mask_code(text, index, mask, stop_at_brace):
+def _mask_code(text, index, mask, stop_at_brace, templates=None):
     """Walk one code region, clearing every comment, string and regex literal.
 
     This is the whole reason the scanner is not four lines of regex: a missed
@@ -138,7 +176,7 @@ def _mask_code(text, index, mask, stop_at_brace):
             previous = 'x'
             continue
         if char == '`':
-            index = _mask_template(text, index, mask)
+            index = _mask_template(text, index, mask, templates)
             previous = 'x'
             continue
         if char == '/' and (previous == '' or previous in REGEX_PREVIOUS):
@@ -340,7 +378,9 @@ def line_of(text, index):
 
 def scan(source):
     """Every (line, site, literal) in source that shows bare English text."""
-    mask = code_mask(source)
+    mask = [True] * len(source)
+    templates = []
+    _mask_code(source, 0, mask, False, templates)
     findings = []
     for name in HELPERS:
         for match in re.finditer(r'(?<![\w.])' + name + r'\s*\(', source):
@@ -398,7 +438,7 @@ def scan(source):
             raw, _end = read_literal(source, index)
             if raw is not None and has_prose(raw) and not _translated_template(source, index, raw):
                 findings.append((line_of(source, match.start()), '.' + target, raw))
-    findings.extend(_scan_option_templates(source, mask))
+    findings.extend(_scan_option_templates(source, templates))
     return sorted(set(findings))
 
 
@@ -406,104 +446,11 @@ OPTION_OPEN = re.compile(r'<option\b')
 UNIT_ONLY = re.compile(r'^[\s(*)/.:·—-]*\b(?:KB|MB|GB|TB|ms)\b[\s)*)/.:·—-]*$')
 
 
-def _read_template_parts(text, index):
-    """Return (parts, end_index) for a template literal starting at index.
-
-    Each part is (kind, offset, value) where kind is 'text' or 'expr'.
-    """
-    n = len(text)
-    index += 1
-    parts = []
-    start = index
-    while index < n:
-        char = text[index]
-        if char == '\\':
-            index += 2
-            continue
-        if char == '`':
-            if index > start:
-                parts.append(('text', start, text[start:index]))
-            return parts, index + 1
-        if char == '$' and index + 1 < n and text[index + 1] == '{':
-            if index > start:
-                parts.append(('text', start, text[start:index]))
-            expr_start = index + 2
-            end_mask = [True] * n
-            expr_end = _mask_code(text, expr_start, end_mask, True)
-            parts.append(('expr', expr_start, text[expr_start:expr_end]))
-            index = expr_end + 1 if expr_end < n and text[expr_end] == '}' else expr_end
-            start = index
-            continue
-        index += 1
-    if index > start:
-        parts.append(('text', start, text[start:index]))
-    return parts, index
-
-
 def _option_text_has_prose(raw):
     text = visible_text(INTERPOLATION.sub('*', raw)).strip()
     if not text or UNIT_ONLY.fullmatch(text):
         return False
     return has_prose(text)
-
-
-def _iter_template_literals(text):
-    """Yield (start_offset, parts) for every real code-level template literal."""
-    n = len(text)
-    index = 0
-    previous = ''
-    while index < n:
-        char = text[index]
-        if char == '/' and index + 1 < n and text[index + 1] == '/':
-            while index < n and text[index] != NEWLINE:
-                index += 1
-            continue
-        if char == '/' and index + 1 < n and text[index + 1] == '*':
-            end = text.find('*/', index + 2)
-            index = n if end < 0 else end + 2
-            continue
-        if char in "'" + '"':
-            quote = char
-            index += 1
-            while index < n:
-                if text[index] == '\\':
-                    index += 2
-                    continue
-                if text[index] == quote:
-                    index += 1
-                    break
-                index += 1
-            previous = 'x'
-            continue
-        if char == '`':
-            parts, end_index = _read_template_parts(text, index)
-            yield index, parts
-            index = end_index
-            previous = 'x'
-            continue
-        if char == '/' and (previous == '' or previous in REGEX_PREVIOUS):
-            index += 1
-            in_class = False
-            while index < n:
-                inner = text[index]
-                if inner == '\\':
-                    index += 2
-                    continue
-                if inner == '[':
-                    in_class = True
-                elif inner == ']':
-                    in_class = False
-                elif inner == '/' and not in_class:
-                    index += 1
-                    break
-                elif inner == NEWLINE:
-                    break
-                index += 1
-            previous = '/'
-            continue
-        if not char.isspace():
-            previous = char
-        index += 1
 
 
 def _scan_option_expr(expr, base_offset, source):
@@ -528,18 +475,16 @@ def _scan_option_expr(expr, base_offset, source):
             pos += 1
         translated_ranges.append((match.start(), pos))
 
-    def in_translated(offset):
-        return any(a <= offset < b for a, b in translated_ranges)
-
     pos = 0
     while pos < len(expr):
         if not mask[pos] and expr[pos] in QUOTES:
-            if in_translated(pos):
+            if any(a <= pos < b for a, b in translated_ranges):
                 _r, pos = read_literal(expr, pos)
                 continue
-            quote = expr[pos]
-            if quote == '`':
-                sub_parts, end_pos = _read_template_parts(expr, pos)
+            if expr[pos] == '`':
+                sub_templates = []
+                end_pos = _mask_template(expr, pos, [True] * len(expr), sub_templates)
+                sub_parts = sub_templates[-1][1]
                 raw = ''.join(val if kind == 'text' else '${' + val + '}' for kind, _o, val in sub_parts)
                 if any(kind == 'text' and _option_text_has_prose(val) for kind, _o, val in sub_parts):
                     findings.append((line_of(source, base_offset + pos), 'option template', raw))
@@ -560,10 +505,10 @@ def _scan_option_expr(expr, base_offset, source):
     return findings
 
 
-def _scan_option_templates(source, _mask):
-    """Scan `<option ...>...</option>` inside JS template literals for bare English labels."""
+def _scan_option_templates(source, templates):
+    """Scan `<option ...>...</option>` inside template literals already collected by `_mask_code`."""
     findings = []
-    for _start, parts in _iter_template_literals(source):
+    for _start, parts in templates:
         in_open = False
         in_body = False
         option_line = 0
@@ -606,11 +551,54 @@ def _scan_option_templates(source, _mask):
                 in_body = False
                 body_parts = []
                 pos = close + len('</option>')
-        for kind, off, val in parts:
-            if kind == 'expr':
-                for line, site, raw in _scan_option_templates(val, None):
-                    findings.append((line_of(source, off) + line - 1, site, raw))
     return findings
+
+
+class _OptionParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.select_id = ''
+        self.option = None
+        self.options = []
+
+    def _flush_option(self):
+        if self.option is not None:
+            line, select_id, value, has_i18n, chunks = self.option
+            self.options.append((line, select_id, value, has_i18n, ' '.join(''.join(chunks).split())))
+            self.option = None
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        if tag in ('option', 'optgroup', 'select', 'datalist'):
+            self._flush_option()
+        if tag == 'select':
+            self.select_id = attr_map.get('id', '')
+        elif tag == 'option':
+            has_i18n = bool((attr_map.get('data-i18n') or '').strip())
+            self.option = (self.getpos()[0], self.select_id, attr_map.get('value', ''), has_i18n, [])
+
+    def handle_data(self, data):
+        if self.option is not None:
+            self.option[4].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ('option', 'optgroup', 'select', 'datalist'):
+            self._flush_option()
+        if tag == 'select':
+            self.select_id = ''
+
+
+def scan_html_options(html):
+    """Return (line, select_id, value, text) for unkeyed prose <option> elements."""
+    parser = _OptionParser()
+    parser.feed(html)
+    parser.close()
+    parser._flush_option()
+    return [
+        (line, select_id, value, text)
+        for line, select_id, value, has_i18n, text in parser.options
+        if not has_i18n and has_prose(text)
+    ]
 
 
 def source_of(path):
@@ -734,6 +722,50 @@ class ScannerFixtureTests(unittest.TestCase):
         self.assertFalse(any('Only in comment' in raw for _s, raw in found))
         self.assertEqual(3, len(found), found)
 
+    def test_bare_html_option_is_reported(self):
+        html = (
+            '<select id="demo">\n'
+            '<option value="">-- None --</option>\n'
+            '<option value="ok" data-i18n="demo.ok">Okay</option>\n'
+            '<option value="0">01</option>\n'
+            '<option value="ja">日本語</option>\n'
+            '<option>Default</option>\n'
+            '<option value="ml">\n  Custom Option\n</option>\n'
+            '<option data-i18n="">Empty Key</option>\n'
+            '<option data-i18n="   ">Whitespace Key</option>\n'
+            '<option data-i18n>Boolean Key</option>\n'
+            '<option value="u1">Unclosed Sibling'
+            '<option value="u2">Before Optgroup'
+            '<optgroup label="Group">'
+            '<option value="u3">In Optgroup'
+            '</optgroup> after optgroup'
+            '<option value="u4">Before End Select'
+            '</select> after select\n'
+            '<datalist id="list"><option value="d1">Unclosed Datalist</datalist> after datalist\n'
+            '<select id="eof"><option value="u5">Unclosed EOF'
+        )
+        self.assertEqual([
+            (2, 'demo', '', '-- None --'),
+            (6, 'demo', '', 'Default'),
+            (7, 'demo', 'ml', 'Custom Option'),
+            (10, 'demo', '', 'Empty Key'),
+            (11, 'demo', '', 'Whitespace Key'),
+            (12, 'demo', '', 'Boolean Key'),
+            (13, 'demo', 'u1', 'Unclosed Sibling'),
+            (13, 'demo', 'u2', 'Before Optgroup'),
+            (13, 'demo', 'u3', 'In Optgroup'),
+            (13, 'demo', 'u4', 'Before End Select'),
+            (14, '', 'd1', 'Unclosed Datalist'),
+            (15, 'eof', 'u5', 'Unclosed EOF'),
+        ], scan_html_options(html))
+
+    def test_nested_option_template_uses_single_lexer(self):
+        source = (
+            'const outer = `<div>${rows.map(r => `<option value="${r.id}">${r.name} (missing)</option>`).join("")}</div>`;\n'
+        )
+        found = [(line, site, raw) for line, site, raw in scan(source)]
+        self.assertEqual([(1, 'option template', '(missing)')], found)
+
 
 class SourceLiteralTests(unittest.TestCase):
     def test_the_scanned_files_show_no_bare_english_messages(self):
@@ -789,6 +821,29 @@ class SourceLiteralTests(unittest.TestCase):
         self.assertNotIn("saved.value + ' (custom)'", core)
         self.assertIn("t('voices.recovery.state-option'", core)
         self.assertIn("t('voice.card.adapter-saved-missing'", core)
+
+    def test_index_html_options_have_no_unexplained_bare_english(self):
+        """#3468: bare English <option> elements in index.html must carry data-i18n."""
+        html = (JS.parent / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('<option value="" data-i18n="designer.alias.none">-- None --</option>', html)
+        unkeyed = scan_html_options(html)
+        unexpected = [
+            row for row in unkeyed
+            if (row[1], row[2]) not in ALLOWED_STATIC_OPTIONS
+            or ALLOWED_STATIC_OPTIONS[(row[1], row[2])][0] != row[3]
+        ]
+        self.assertEqual([], unexpected, 'bare English <option> without data-i18n: ' + repr(unexpected))
+        observed = {(select_id, value): text for _line, select_id, value, text in unkeyed}
+        for key, (expected_text, reason) in ALLOWED_STATIC_OPTIONS.items():
+            with self.subTest(option=key):
+                self.assertTrue(reason.strip(), 'an allowlist entry must state its reason')
+                self.assertEqual(expected_text, observed.get(key),
+                                 'allowlisted option is stale or changed; update ALLOWED_STATIC_OPTIONS')
+
+    def test_module_keeps_single_js_template_lexer(self):
+        """#3469 (Rule 15): template collection must share _mask_code/_mask_template."""
+        self.assertNotIn('_iter_template_literals', globals())
+        self.assertNotIn('_read_template_parts', globals())
 
 
 if __name__ == '__main__':

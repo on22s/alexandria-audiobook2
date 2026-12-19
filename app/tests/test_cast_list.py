@@ -191,6 +191,212 @@ class CastListTest(unittest.TestCase):
         cleaned, dropped = cast_list.get_cast_without_refused_aliases(CAST)
         self.assertEqual((CAST, []), (cleaned, dropped))
 
+    def test_standalone_main_ascii_stdout_saves_and_exits_zero_on_non_ascii_notice(self):
+        """#3350: printing non-ASCII notices or errors on strict ASCII stdout must not fail."""
+        with open(self.source, "w", encoding="utf-8") as handle:
+            handle.write("「こんにちは」と太郎は言った。")
+        reply = [{"name": "太郎", "aliases": ["NARRATOR"]}]
+        non_ascii_out = os.path.join(self.dir, "太郎_cast.json")
+        raw_out = io.BytesIO()
+        ascii_stdout = io.TextIOWrapper(raw_out, encoding="ascii", errors="strict")
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client",
+                      return_value=_Client(content=json.dumps(reply, ensure_ascii=False))), \
+                patch("generate_script.get_response_log_path",
+                      return_value=os.path.join(self.dir, "responses.log")), \
+                contextlib.redirect_stdout(ascii_stdout):
+            code = cast_list.main([self.source, "--out", non_ascii_out, "--no-incremental"])
+            ascii_stdout.flush()
+        self.assertEqual(0, code)
+        self.assertTrue(os.path.exists(non_ascii_out))
+        with open(non_ascii_out, "rb") as handle:
+            saved = json.loads(handle.read().decode("utf-8"))
+        self.assertEqual([{"name": "太郎", "aliases": []}], saved["cast"])
+        printed = raw_out.getvalue().decode("ascii")
+        self.assertIn("Dropped alias NARRATOR from", printed)
+        self.assertIn("Cast list: 1 characters -> \\u592a\\u90ce_cast.json", printed)
+
+        # Partial cast save with non-ASCII --out basename on strict ASCII stdout (kills S02).
+        partial_src = os.path.join(self.dir, "partial_book.txt")
+        partial_out = os.path.join(self.dir, "花子_cast.json")
+        w1 = "「こんにちは」と太郎は言った。\n\n"
+        w2 = "「さようなら」と花子は言った。\n"
+        with open(partial_src, "w", encoding="utf-8") as handle:
+            handle.write(w1 + w2)
+
+        class _PartialClient:
+            def __init__(self):
+                self._replies = [
+                    json.dumps([{"name": "太郎", "aliases": []}], ensure_ascii=False),
+                    "not json", "not json", "not json",
+                ]
+                self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+            def _create(self, **kwargs):
+                content = self._replies.pop(0)
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")],
+                    usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+                )
+
+        partial_buf = io.BytesIO()
+        partial_stdout = io.TextIOWrapper(partial_buf, encoding="ascii", errors="strict")
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client", return_value=_PartialClient()), \
+                patch("generate_script.get_response_log_path",
+                      return_value=os.path.join(self.dir, "responses.log")), \
+                contextlib.redirect_stdout(partial_stdout):
+            p_code = cast_list.main([partial_src, "--out", partial_out, "--incremental",
+                                     "--source-chars", str(len(w1))])
+            partial_stdout.flush()
+        self.assertEqual(1, p_code)
+        self.assertTrue(os.path.exists(partial_out + ".partial.json"))
+        self.assertIn("Partial cast saved to \\u82b1\\u5b50_cast.json.partial.json",
+                      partial_buf.getvalue().decode("ascii"))
+
+        # cp1252 non-ASCII source filename notice via get_prepared_source(..., report=_print_safe).
+        cp_src = os.path.join(self.dir, "café_book.txt")
+        cp_out = os.path.join(self.dir, "cafe_cast.json")
+        with open(cp_src, "wb") as handle:
+            handle.write("José said hello to Marie in the café.\n".encode("cp1252"))
+        cp_notice_buf = io.BytesIO()
+        cp_notice_stdout = io.TextIOWrapper(cp_notice_buf, encoding="ascii", errors="strict")
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client",
+                      return_value=_Client(content=json.dumps([{"name": "JOSÉ", "aliases": []}],
+                                                              ensure_ascii=False))), \
+                patch("generate_script.get_response_log_path",
+                      return_value=os.path.join(self.dir, "responses.log")), \
+                contextlib.redirect_stdout(cp_notice_stdout):
+            cp_code = cast_list.main([cp_src, "--out", cp_out, "--no-incremental"])
+            cp_notice_stdout.flush()
+        self.assertEqual(0, cp_code)
+        self.assertTrue(os.path.exists(cp_out))
+        self.assertIn("Read caf\\xe9_book.txt as cp1252", cp_notice_buf.getvalue().decode("ascii"))
+
+        # Non-ASCII error and report paths on strict ASCII stdout must exit 1 without UnicodeEncodeError.
+        error_cases = [
+            ("source_prep_value_error",
+             patch("three_pass_generate.get_prepared_source", side_effect=ValueError("壊れた入力")),
+             {}, _Client(), ["--no-incremental"]),
+            ("missing_non_ascii_cast_preset",
+             contextlib.nullcontext(),
+             {"prompts": {"cast_preset": "日本語プリセット"}}, _Client(), ["--no-incremental"]),
+            ("provider_error_non_ascii",
+             patch("llm_provider.classify_llm_error",
+                   return_value={"category": "connection", "status_code": None, "error": "接続失敗"}),
+             {}, SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+                 create=lambda **kw: (_ for _ in ()).throw(ConnectionError("接続失敗"))))),
+             ["--no-incremental"]),
+            ("runtime_error_non_ascii",
+             patch("cast_list.request_cast_list", side_effect=RuntimeError("実行時エラー")),
+             {}, _Client(), ["--no-incremental"]),
+            ("build_refused_value_error_non_ascii",
+             patch("cast_list.request_cast_list", side_effect=ValueError("拒否理由")),
+             {}, _Client(), ["--no-incremental"]),
+            ("publication_value_error_non_ascii",
+             patch("cast_list.save_cast_list", side_effect=ValueError("保存拒否")),
+             {}, _Client(content=json.dumps([{"name": "太郎", "aliases": []}], ensure_ascii=False)),
+             ["--no-incremental"]),
+        ]
+        for err_tag, err_patch, err_cfg, err_client, err_args in error_cases:
+            with self.subTest(error_case=err_tag):
+                err_buf = io.BytesIO()
+                err_stdout = io.TextIOWrapper(err_buf, encoding="ascii", errors="strict")
+                with patch("config_settings.load_app_config", return_value=err_cfg), \
+                        patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                        patch("llm_provider.make_run_client", return_value=err_client), \
+                        patch("generate_script.get_response_log_path",
+                              return_value=os.path.join(self.dir, "responses.log")), \
+                        err_patch, contextlib.redirect_stdout(err_stdout):
+                    err_code = cast_list.main([self.source, "--out", os.path.join(self.dir, "err.json"), *err_args])
+                    err_stdout.flush()
+                self.assertEqual(1, err_code, err_tag)
+                self.assertIn("Error:", err_buf.getvalue().decode("ascii"), err_tag)
+
+        class _NoEncodingAsciiStream:
+            encoding = None
+
+            def __init__(self):
+                self.chunks = []
+                self.flush_calls = 0
+
+            def write(self, data):
+                data.encode("ascii")
+                self.chunks.append(data)
+                return len(data)
+
+            def flush(self):
+                self.flush_calls += 1
+
+        # Incremental progress report callback with non-ASCII message on strict ASCII stdout (line 1246).
+        inc_stream = _NoEncodingAsciiStream()
+        report_flush_delta = []
+
+        def _fake_inc_cast(client, model, text, source_chars, max_tokens, *, report, **kwargs):
+            before = inc_stream.flush_calls
+            report("進捗: 太郎")
+            report_flush_delta.append(inc_stream.flush_calls - before)
+            return [{"name": "太郎", "aliases": []}], [], []
+
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client", return_value=_Client()), \
+                patch("cast_list.request_incremental_cast", side_effect=_fake_inc_cast), \
+                contextlib.redirect_stdout(inc_stream):
+            inc_code = cast_list.main([self.source, "--out", os.path.join(self.dir, "inc.json"), "--incremental"])
+        self.assertEqual(0, inc_code)
+        self.assertIn("\\u592a\\u90ce", "".join(inc_stream.chunks))
+        self.assertEqual([1], report_flush_delta)
+
+        # Also cover _print_safe with cp1252 (preserves é while escaping 太郎), encoding=None, and flush default.
+        cp_buf = io.BytesIO()
+        cp_stdout = io.TextIOWrapper(cp_buf, encoding="cp1252", errors="strict")
+        with contextlib.redirect_stdout(cp_stdout):
+            cast_list._print_safe("José and 太郎")
+            cp_stdout.flush()
+        cp_text = cp_buf.getvalue().decode("cp1252")
+        self.assertIn("José", cp_text)
+        self.assertIn("\\u592a\\u90ce", cp_text)
+
+        no_enc = _NoEncodingAsciiStream()
+        with contextlib.redirect_stdout(no_enc):
+            cast_list._print_safe("太郎", flush=True)
+            cast_list._print_safe("ok", flush=True)
+            cast_list._print_safe("noflush")
+        self.assertEqual("\\u592a\\u90ce\nok\nnoflush\n", "".join(no_enc.chunks))
+        self.assertEqual(2, no_enc.flush_calls)
+
+    def test_batch_config_sha256_accepts_match_and_refuses_mismatch(self):
+        """#3407: --batch-config-sha256 saves on match and refuses without LLM call on mismatch."""
+        from three_pass_generate import get_batch_config_digest
+        expected_digest = get_batch_config_digest({})
+        match_client = _Client()
+        with contextlib.redirect_stdout(io.StringIO()):
+            code, out = self.run_main(match_client, "--batch-config-sha256", expected_digest)
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(match_client.prompts))
+        self.assertTrue(os.path.exists(out))
+
+        os.remove(out)
+        mismatch_client = _Client()
+        stdout = io.StringIO()
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client", return_value=mismatch_client) as mock_make, \
+                contextlib.redirect_stdout(stdout):
+            bad_code = cast_list.main([
+                self.source, "--out", out, "--batch-config-sha256", "0" * 64,
+            ])
+        self.assertEqual(1, bad_code)
+        self.assertIn("Batch generation settings changed after sizing", stdout.getvalue())
+        self.assertEqual(0, len(mismatch_client.prompts))
+        mock_make.assert_not_called()
+        self.assertFalse(os.path.exists(out))
+
 
 if __name__ == "__main__":
     unittest.main()
