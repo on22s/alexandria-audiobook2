@@ -710,32 +710,38 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             unquoted_must_be_narrator=True,
         )
         orig_split = tp.split_into_chunk_records
+        baseline_at_12000 = orig_split(
+            book, max_size=12000, relocate_source_cuts=True, allow_split=True, verify_relocated_seams=True
+        )
+        # At chunk_size=60000, main halves 60000 -> 30000 -> 15000 -> 7500 (7 chunks),
+        # while mid=12000 fits in 5 chunks. If a larger fitting mid (>12000) yields
+        # 6 chunks (more than 5, still <= main's 7), refinement must keep 5.
+        main_at_60000 = tp.get_segment_chunk_records(
+            book, 60000, params, relocate_source_cuts=tp.TAIL_RANK_CUT_PLAN
+        )
+        self.assertGreater(len(main_at_60000), len(baseline_at_12000) + 1)
         extra_triggered = []
 
         def inflated_mid_split(text, *args, max_size=None, **kwargs):
             recs = orig_split(text, *args, max_size=max_size, **kwargs)
-            # In the [4000, 8000] refinement bracket for this CJK book, simulate
-            # a larger fitting mid (above 5000) producing one extra relocated chunk.
-            if max_size is not None and 4000 < max_size < 8000 and len(recs) >= 2:
+            if max_size is not None and 12000 < max_size < 16000:
                 extra_triggered.append(max_size)
-                first = recs[0]["text"]
+                # Return 6 chunks (> 5 at 12000, < 7 on main) that all fit Pass 1.
+                first = baseline_at_12000[0]["text"]
                 half = len(first) // 2
                 return [
-                    {**recs[0], "text": first[:half]},
-                    {**recs[0], "text": first[half:]},
-                    *recs[1:],
+                    {**baseline_at_12000[0], "text": first[:half]},
+                    {**baseline_at_12000[0], "text": first[half:]},
+                    *baseline_at_12000[1:],
                 ]
             return recs
 
-        baseline_at_4000 = orig_split(
-            book, max_size=4000, relocate_source_cuts=True, allow_split=True, verify_relocated_seams=True
-        )
         with patch.object(tp, "split_into_chunk_records", side_effect=inflated_mid_split):
             chosen = tp.get_segment_chunk_records(
                 book, 60000, params, relocate_source_cuts=True
             )
-        self.assertTrue(extra_triggered, "fixture must exercise mid refinement")
-        self.assertLessEqual(len(chosen), len(baseline_at_4000))
+        self.assertTrue(extra_triggered, "fixture must exercise mid > 12000 refinement")
+        self.assertEqual(len(chosen), len(baseline_at_12000))
 
     def test_binary_fallback_prefers_pass2_admitted_layout(self):
         # L-C (kills H3): when no binary layout passes rescue-preflight down to
