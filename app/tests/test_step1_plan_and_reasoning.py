@@ -1110,6 +1110,11 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         z60 = tp.get_segment_chunk_records(zh_plain, 60000, p_llm, relocate_source_cuts=True)
         self.assertLessEqual(len(z60), len(z50))
 
+        zh_8k = "\n\n".join(
+            f"第{i}段沿着河岸慢慢向前走过木桥，看着水面上的灯影轻轻摇晃，风吹过安静的树林。"
+            + "远处传来钟声。" * (i % 5)
+            for i in range(1500)
+        )
         p_8k = LLMGenParams(
             max_tokens=4096,
             hard_max_tokens=tp.resolve_hard_max_tokens(4096),
@@ -1119,8 +1124,8 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             quoted_must_be_spoken=True,
             unquoted_must_be_narrator=True,
         )
-        z8_35 = tp.get_segment_chunk_records(zh_plain, 35000, p_8k, relocate_source_cuts=True)
-        z8_40 = tp.get_segment_chunk_records(zh_plain, 40000, p_8k, relocate_source_cuts=True)
+        z8_35 = tp.get_segment_chunk_records(zh_8k, 35000, p_8k, relocate_source_cuts=True)
+        z8_40 = tp.get_segment_chunk_records(zh_8k, 40000, p_8k, relocate_source_cuts=True)
         self.assertLessEqual(len(z8_40), len(z8_35))
 
     def test_main_emulation_stops_at_first_pass1_fitting_halving(self):
