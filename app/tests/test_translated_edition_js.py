@@ -318,6 +318,33 @@ class TranslatedEditionJSTests(unittest.TestCase):
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
 
+    def test_partial_preview_reports_every_remaining_reason_branch(self):
+        # #3559: unsupported, failed, skipped, and cancelled counters must each render their reason note.
+        self.run_js(r'''
+(async()=>{
+  await context.refreshTranslatedEditionPairs();el('pair').value='en->fr';
+  proposal.status='partial';
+  proposal.rows=[];
+  proposal.counts={translated:1,flagged:0,unsupported:2,failed:3,skipped:4,cancelled:5};
+  await context.createTranslatedEditionProposal();
+  assert(text(el('review')).includes('Why this is not complete: 2 unsupported, 3 failed, 4 skipped, 5 cancelled.'));
+  for (const [field, expected] of [
+    ['unsupported', 'Why this is not complete: 2 unsupported.'],
+    ['failed', 'Why this is not complete: 3 failed.'],
+    ['skipped', 'Why this is not complete: 4 skipped.'],
+    ['cancelled', 'Why this is not complete: 5 cancelled.'],
+  ]) {
+    proposal.counts={translated:1,flagged:0,unsupported:0,failed:0,skipped:0,cancelled:0};
+    proposal.counts[field]={unsupported:2,failed:3,skipped:4,cancelled:5}[field];
+    await context.createTranslatedEditionProposal();
+    assert(text(el('review')).includes(expected), 'missing reason for '+field+': '+text(el('review')));
+  }
+  proposal.counts={translated:1,flagged:0,unsupported:0,failed:0,skipped:0,cancelled:0};
+  await context.createTranslatedEditionProposal();
+  assert(!text(el('review')).includes('Why this is not complete:'));
+})().catch(e=>{console.error(e);process.exitCode=1;});
+''')
+
     def test_reopening_the_panel_during_a_rebuild_keeps_the_build_feedback(self):
         self.run_js(r'''
 (async()=>{
