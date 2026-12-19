@@ -253,6 +253,7 @@ context.loadChunks = async () => { reloads++; };
 context.setTimeout = setTimeout;
 context.clearTimeout = clearTimeout;
 run(core.slice(core.indexOf('function createSerializedSaveQueue('), core.indexOf('// --- API Helpers ---')));
+run(core.slice(core.indexOf('let _voiceCardsRevision ='), core.indexOf('window.applyStableVoiceSeeds =')));
 run(core.slice(core.indexOf('let _voiceStatusClearTimer ='), core.indexOf('// Auto-save on any change inside the voices list')));
 run('_voiceSaveSnapshot = {book_token: "' + token + '", revision: "' + revision + '"}');
 context.API.post = async () => {
