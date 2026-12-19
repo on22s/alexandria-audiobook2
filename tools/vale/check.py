@@ -638,6 +638,23 @@ def _skip_inline_link_dest(text, pos):
     return index, title_start
 
 
+def _find_ref_label_end(text):
+    """Return the index of the closing ']:' for a reference definition, skipping escapes."""
+    start = text.find("[")
+    if start < 0:
+        return -1
+    index = start + 1
+    length = len(text)
+    while index < length:
+        if text[index] == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if text[index] == "]" and index + 1 < length and text[index + 1] == ":":
+            return index
+        index += 1
+    return -1
+
+
 def _find_ref_title_positions(clean_lines, shifts, ref_map, title):
     """Return [(1-based line, 1-based col, line_text), ...] for a reference definition's title."""
     start, end = ref_map
@@ -651,7 +668,7 @@ def _find_ref_title_positions(clean_lines, shifts, ref_map, title):
             line_col.append((line_idx, col + 1 + shift))
         if offset + 1 < len(raw_lines):
             line_col.append((line_idx, len(raw_line) + 1 + shift))
-    index = joined.find("]:")
+    index = _find_ref_label_end(joined)
     if index < 0:
         return []
     index += 2
@@ -727,10 +744,57 @@ def _map_decoded_chars(decoded, source, pos, line_col):
     return places, pos
 
 
+def _find_title_end(source, title_start):
+    """Return the index of the closing delimiter for a link title starting at title_start."""
+    if title_start <= 0 or title_start > len(source) or source[title_start - 1] not in "\"'(":
+        raise CheckError(f"could not locate link title opener at offset {title_start}")
+    opener = source[title_start - 1]
+    closer = ")" if opener == "(" else opener
+    index = title_start
+    while index < len(source):
+        if source[index] == "\\" and index + 1 < len(source):
+            index += 2
+            continue
+        if source[index] == closer:
+            return index
+        index += 1
+    raise CheckError(f"could not locate closing delimiter {closer!r} for link title at offset {title_start}")
+
+
+def _advance_title_newline(source, pos, title_end):
+    """Advance past a literal or entity newline and following horizontal whitespace inside [pos, title_end)."""
+    if pos < title_end and source[pos] == "\n":
+        pos += 1
+    elif pos < title_end and source[pos] == "&":
+        entity = HTML_ENTITY.match(source, pos, title_end)
+        if entity is not None and html.unescape(entity.group(0)) == "\n":
+            pos = entity.end()
+        else:
+            raise CheckError(
+                f"could not locate link title newline at source offset {pos} before title end {title_end}"
+            )
+    else:
+        raise CheckError(
+            f"could not locate link title newline at source offset {pos} before title end {title_end}"
+        )
+    while pos < title_end:
+        if source[pos] in " \t":
+            pos += 1
+            continue
+        if source[pos] == "&":
+            entity = HTML_ENTITY.match(source, pos, title_end)
+            if entity is not None and html.unescape(entity.group(0)) in (" ", "\t"):
+                pos = entity.end()
+                continue
+        break
+    return pos
+
+
 def _split_title_lines(source, title_start, title, line_col):
     """Return [(1-based line, 1-based col, line_text, (col_per_char, ...)), ...] for a title."""
     if not title or title_start is None:
         return []
+    title_end = _find_title_end(source, title_start)
     parts = title.split("\n")
     result = []
     pos = title_start
@@ -750,12 +814,7 @@ def _split_title_lines(source, title_start, title, line_col):
             line_idx = mapped[0][1][0]
             result.append((line_idx + 1, cols[0], part, cols))
         if idx + 1 < len(parts):
-            nl = source.find("\n", pos)
-            if nl < 0:
-                break
-            pos = nl + 1
-            while pos < len(source) and source[pos] in " \t":
-                pos += 1
+            pos = _advance_title_newline(source, pos, title_end)
     return result
 
 

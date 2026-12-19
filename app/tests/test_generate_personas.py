@@ -1273,6 +1273,53 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
         self.assertIsNone(personas._resolve_to_canonical("KALIÇ", ["Kılıç"]))
         self.assertIsNone(personas.get_exact_alias_match("KALIÇ", ["Kılıç"]))
 
+    def test_exact_alias_proposal_keeps_shared_fold_unresolved(self):
+        import generate_personas as personas
+        import tts
+
+        ryan = {"type": "custom", "voice": "Ryan", "seed": -1}
+        eric = {"type": "custom", "voice": "Eric", "seed": -1}
+
+        # Shared case/accent folds stay unresolved in either insertion order (#3413).
+        shared_cases = (
+            ({"Jose": ryan, "JOSE": eric}, "JOSÉ"),
+            ({"JOSE": eric, "Jose": ryan}, "JOSÉ"),
+            ({"JOSÉ": ryan, "josé": eric}, "JOSE"),
+            ({"josé": eric, "JOSÉ": ryan}, "JOSE"),
+            ({"JOS\u00c9": ryan, "JOSE\u0301": eric}, "JOSE"),
+            ({"JOSE\u0301": eric, "JOS\u00c9": ryan}, "JOSE"),
+        )
+        for config, speaker in shared_cases:
+            with self.subTest(keys=list(config), speaker=speaker):
+                self.assertIsNone(personas.get_exact_alias_proposal(speaker, config))
+
+        # Unique fold positive controls still propose the unique stored key.
+        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan}))
+        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan, "ZARA": eric}))
+        self.assertEqual("JOSÉ", personas.get_exact_alias_proposal("JOSE", {"JOSÉ": ryan}))
+
+        # Exact-key / main-key positive controls stay intact.
+        both = {"JOSE": ryan, "Jose": eric}
+        self.assertEqual("JOSE", personas.get_exact_alias_match("JOSE", both))
+        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSE", both))
+        self.assertEqual("JOSE", tts.get_voice_config_key("JOSE", both))
+
+        # Direct guard branch coverage.
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("", "JOSE", both))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSE", "Jose", both))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("ANNA", "JOSE", both))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name(
+            "ANNA", "JOSE", {"ANNA": ryan, "JOSE": eric}))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name(
+            "ZARA", "JOSE", {"ZARA": ryan, "JOSE": eric}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "JOSÉ", "JOSE", {"JOSÉ": ryan, "JOSE": eric}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "JOSÉ", "JOSE", {"josé": ryan}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", both))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "Jose", {"Jose": ryan}))
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", {"ANNA": ryan}))
+
 
 if __name__ == "__main__":
     unittest.main()

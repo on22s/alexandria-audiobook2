@@ -1,5 +1,5 @@
 """Bound retrain artifacts/resume and actual CPU fixture producer; no training."""
-from tests.test_support import copy_bash_fixture, run_bash_fixture
+from tests.test_support import apply_test_module_providers, copy_bash_fixture, run_bash_fixture
 import contextlib
 import copy
 import importlib.util
@@ -161,7 +161,7 @@ class RetrainArtifactTests(unittest.TestCase):
         args = ['retrain', '--adapters', 'good', '--models', self.args.models, '--zips', self.args.zips,
                 '--work', self.args.work, '--out', self.args.out, '--reference-rank', '1']
         code = 0
-        with patch.object(sys, 'argv', args), patch.dict(sys.modules, {'tts':fake, 'library_voice_fidelity':fidelity}), \
+        with patch.object(sys, 'argv', args), apply_test_module_providers({'tts':fake, 'library_voice_fidelity':fidelity}), \
                 patch.object(self.module.subprocess, 'run', side_effect=training), \
                 patch.object(generation, 'render', side_effect=render), \
                 patch.object(fidelity, 'ecapa_pairs', return_value=([0.8]*8, None)), \
