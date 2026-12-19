@@ -83,6 +83,9 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 die() { echo "mutation_check: $*" >&2; exit 2; }
 
+# shellcheck source=tools/mutation_copy_common.sh
+source "$ROOT/tools/mutation_copy_common.sh"
+
 usage() {
     cat >&2 <<'EOF'
 Usage: tools/mutation_check.sh <module> <test_module> [test_module...]
@@ -263,36 +266,7 @@ mkdir -p "$REPO/app"
 git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || \
     die "$ROOT is not a Git work tree; only tracked files are copied, so run from a clone"
 tracked_list=$WORK/tracked-files
-git -C "$ROOT" ls-files -z > "$tracked_list" || die "cannot list tracked files"
-while IFS= read -r -d '' f; do
-    # Runtime/user data stays out even in the impossible case that an ignore
-    # rule was broken and one of these paths is tracked (Rule 27). The large
-    # data/asset trees have no Python imports from the test suite;
-    # tools/listening_lab is 6.8 MB of JavaScript assets.
-    case "$f" in
-        app/env/*|app/venv/*|app/.venv/*|app/uploads/*|app/logs/*| \
-        app/output_audio/*|app/output_audio_cloned/*| \
-        ab_test_runtime/*|docs/*|codebase-analysis-docs/*|run_chains/*| \
-        fork-adoption-evidence/*|reports/*|.github/*|.githooks/*| \
-        .claude/*|tools/listening_lab/*) continue ;;
-    esac
-    # Both test -e and git ls-files --deleted can mistake a permission
-    # error for a deletion. Confirm ENOENT before skipping a tracked path.
-    if [ ! -e "$ROOT/$f" ] && [ ! -L "$ROOT/$f" ]; then
-        "$PY" -c '
-import os, sys
-try:
-    os.lstat(sys.argv[1])
-except FileNotFoundError:
-    sys.exit(0)
-sys.exit(1)
-' "$ROOT/$f" || die "cannot copy tracked file: $f"
-        continue
-    fi
-    dir=$(dirname "$f")
-    [ "$dir" = . ] || mkdir -p "$REPO/$dir"
-    cp -a "$ROOT/$f" "$REPO/$f" || die "cannot copy tracked file: $f"
-done < "$tracked_list"
+copy_tracked_repo_files "$ROOT" "$REPO" "$tracked_list" "$PY" die
 find "$REPO/app" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$REPO/app" \( -name '*.pyc' -o -name '.mutmut-cache' -o -name '.pytest_cache' \) -delete 2>/dev/null || true
 
@@ -300,17 +274,7 @@ find "$REPO/app" \( -name '*.pyc' -o -name '.mutmut-cache' -o -name '.pytest_cac
 # example test_attribution_phonetic_identity reads one closed_set JSON under
 # ab_test_runtime/experiments). The full ab_test_runtime tree is ~1 GB of
 # tracked run artifacts, so only files the tests actually name are copied.
-for t in "${test_modules[@]}"; do
-    test_file=$ROOT/app/tests/${t#tests.}.py
-    [ -f "$test_file" ] || continue
-    while IFS= read -r ref; do
-        [ -f "$ROOT/$ref" ] || continue
-        git -C "$ROOT" ls-files --error-unmatch -- "$ref" >/dev/null 2>&1 || continue
-        dir=$(dirname "$ref")
-        [ "$dir" = . ] || mkdir -p "$REPO/$dir"
-        cp -p "$ROOT/$ref" "$REPO/$ref"
-    done < <(grep -oE 'ab_test_runtime/[A-Za-z0-9_./-]+' "$test_file" | sort -u)
-done
+copy_named_ab_test_runtime_files "$ROOT" "$REPO" "${test_modules[@]}"
 
 # The audit helpers confirm gold fixtures against the Git index (tracked link
 # targets), so a scratch copy with no metadata fails read_gold_fixture. Give
