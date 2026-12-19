@@ -156,7 +156,7 @@ run_group() {
   return "$rc"
 }
 
-avail_gb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' "$MEMINFO"; }
+avail_gb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1048576; exit }' "$MEMINFO"; }
 
 ensure_venv() {
   [ -f "$REQUIREMENTS" ] || die "missing $REQUIREMENTS"
@@ -387,7 +387,7 @@ cmd_fuzz() {
     avail=$(avail_gb)
     if [ "$avail" -lt "$MIN_AVAIL_GB" ]; then
       detected=$(date +%s.%N)
-      stop_avail_kb=$(awk '/^MemAvailable:/ { printf "%d", $2 }' "$MEMINFO" 2>/dev/null || true)
+      stop_avail_kb=$(awk '/^MemAvailable:/ { printf "%d", $2; exit }' "$MEMINFO" 2>/dev/null || true)
       stop_reason="stopped early at ${elapsed}s: available memory fell below ${MIN_AVAIL_GB} GB (${avail} GB)"
       log "$stop_reason"
       break

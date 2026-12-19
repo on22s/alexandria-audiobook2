@@ -819,44 +819,7 @@ cleanup_packfail_case() {
 cleanup_packfail_case
 
 echo "== a full disk during the normal pack"
-full_disk_packfail_case
-
-echo "== a write_json failure in the main flow"
-write_json_fail_case() {
-  # Pre-populate meta.json to ~65530 bytes and run under ulimit -f 64 so the
-  # initial main-flow write_json fails inside its try/except block (EFBIG).
-  # If write_json swallows its error, run.sh proceeds to start fuzzing.
-  local out="$ST/writefail" rc tmp_left meta_ok=0
-  case_start
-  mkdir -p "$out"
-  python3 - "$out/meta.json" <<'PY'
-import json, sys
-pad = "x" * (65530 - len('{\n  "zzpad": ""\n}'))
-with open(sys.argv[1], "w", encoding="utf-8") as handle:
-    json.dump({"zzpad": pad}, handle, indent=2, ensure_ascii=False)
-PY
-  ( ulimit -f 64; exec "$RUN" fuzz --repo "$REPO" --budget 5 --procs 1 --out "$out" ) > "$ST/writefail.out" 2>&1
-  rc=$?
-  invalid_if_env writefail "$ST/writefail.out" "$out" && return
-  if python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); assert "zzpad" in d and "commit" not in d' "$out/meta.json" 2>/dev/null; then
-    meta_ok=1
-  fi
-  tmp_left=$(find "$out" -maxdepth 1 -name '.meta.*.tmp' 2>/dev/null | wc -l)
-  if [ "$rc" -ne 0 ] && [ ! -e "$out/fuzz.pid" ] && [ ! -e "$out/fuzz.log" ] \
-      && [ "$tmp_left" -eq 0 ] && [ "$meta_ok" -eq 1 ]; then
-    pass "writefail: main-flow write_json error aborted run.sh (rc $rc) before fuzzing, meta.json intact"
-  else
-    fail "writefail: rc=$rc, fuzz.pid=$([ -e "$out/fuzz.pid" ] && echo 1 || echo 0), tmp=$tmp_left, meta_ok=$meta_ok"
-  fi
-  if [ -z "$(work_dirs)" ]; then
-    pass "writefail: no scratch tree left"
-  else
-    fail "writefail: scratch trees left: $(work_dirs)"
-    rm -rf -- $(work_dirs)
-  fi
-  case_end "$ST/writefail.out"
-}
-write_json_fail_case() {
+full_disk_packfail_case() {
   # Under a 64 KB file-size limit (ulimit -f 64, 1024-byte blocks in bash),
   # tar fails when packing a 100 KB random file in db/, and the pack-failure
   # write_json fails when meta.json is already within ~18 bytes of 64 KB.
