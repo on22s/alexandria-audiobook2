@@ -6,27 +6,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tests import test_review13_regressions as wire
 from tests import test_review19_regressions as prior
+from tests._review_worker_helper import run_worker
 from tests.test_support import FramedHttpFixtureHandler
 from utils import atomic_json_write
 
 gap = prior.gap
 fixtures = gap.fixtures
-
-# Literal prompts mention instructions in pass one. Classify by the source
-# argument before interpreting the surrounding prose.
-_LEGACY_TRANSPORT = """
-import inspect
-source = inspect.getsource(fixtures._factory).replace(
-    "if P3_MARK in text or",
-    "if 'SOURCE TEXT:' in messages[-1]['content']:\\n"
-    "            tag = 'segment'\\n"
-    "        elif P3_MARK in text or")
-exec(source, vars(fixtures))
-"""
-_LEGACY_OPTIONS = prior._PREFIX_FAILURE.replace(
-    'with ExitStack() as stack:', _LEGACY_TRANSPORT + '\nwith ExitStack() as stack:')
 
 
 class Review20Regressions(unittest.TestCase):
@@ -48,11 +34,15 @@ class Review20Regressions(unittest.TestCase):
 
     def _native(self, h, command, *, context, fail=False, expect=0):
         status = (None, {'context_length': context}, 'offline')
-        source = _LEGACY_OPTIONS.replace("return_value=(None, {}, 'offline')",
-                                         f"return_value={status!r}")
-        child = gap.prior.Review12Regressions()._child(
-            h, source, ['segment' if fail else '', 'after-prefix' if fail else 'settled',
-                             *command[3:]])
+        child = run_worker(
+            h,
+            command[3:],
+            failure='segment' if fail else '',
+            boundary='after-prefix' if fail else 'settled',
+            exit_on='never' if fail else None,
+            ensure_ideal_settings_rv=status,
+            legacy_transport=True,
+        )
         self.assertEqual(expect, child.returncode, child.stdout + child.stderr)
         return child.stdout + child.stderr
 
@@ -175,7 +165,7 @@ class Review20Regressions(unittest.TestCase):
         config_path = case.h.root / 'config.json'
         atomic_json_write(case.h.config, config_path)
         initial = case._start_over()
-        child = gap.prior.Review12Regressions()._child(case.h, wire._RUN_WORKER, ['segment', *initial[3:]])
+        child = run_worker(case.h, initial[3:], sdk_wire=True, sdk_mode='segment')
         self.assertEqual(87, child.returncode, child.stdout + child.stderr)
         checkpoint = gap.script.get_current_generation_checkpoint()
         self.assertEqual(('segment', 1), (checkpoint['stage'], checkpoint['chunks_done']))
@@ -197,8 +187,7 @@ class Review20Regressions(unittest.TestCase):
                 atomic_json_write(drift, config_path)
                 before = case.native._snapshot()
                 process = copy.deepcopy(gap.core.process_state)
-                child = gap.prior.Review12Regressions()._child(
-                    case.h, wire._RUN_WORKER, ['finish', *command[3:]])
+                child = run_worker(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
                 logs = child.stdout + child.stderr
                 self.assertEqual(1, child.returncode, logs)
                 self.assertIn('Provider request settings changed after admission', logs)
@@ -208,7 +197,7 @@ class Review20Regressions(unittest.TestCase):
                 self.assertEqual(process, gap.core.process_state)
                 self.assertIsNone(case.h.rows())
         atomic_json_write(case.h.config, config_path)
-        child = gap.prior.Review12Regressions()._child(case.h, wire._RUN_WORKER, ['finish', *command[3:]])
+        child = run_worker(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
         self.assertEqual(0, child.returncode, child.stderr + child.stdout)
         self.assertEqual([False] * 9, requests)
         suite._assert_complete(case)
@@ -249,8 +238,7 @@ class Review20Regressions(unittest.TestCase):
                                 case.manifest.write_bytes(variant)
                             before = case.native._snapshot()
                             process = copy.deepcopy(gap.core.process_state)
-                            child = gap.prior.Review12Regressions()._child(
-                                case.h, gap._WORKER, ['', 'settled', *command[3:]])
+                            child = run_worker(case.h, command[3:])
                             self.assertEqual(1, child.returncode, child.stderr + child.stdout)
                             self.assertIn('The admitted startup manifest is missing or changed',
                                           child.stdout + child.stderr)
