@@ -263,7 +263,7 @@ def _render_voice_design_preview(request):
     from external_tts_design import is_external_design_engine
     if is_external_design_engine(engine):
         from external_tts_design import (generate_external_design, ExternalDesignConflictError,
-                                         ExternalDesignReportSizeError)
+                                         ExternalDesignEncodeError, ExternalDesignReportSizeError)
         from external_tts_capabilities import DesignLanguageError, DesignLanguageSizeError
         previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
         try:
@@ -276,7 +276,7 @@ def _render_voice_design_preview(request):
                 seed=request.seed,
                 previews_dir=previews_dir,
             )
-        except AppError:
+        except (AppError, ExternalDesignEncodeError):
             raise
         except DesignLanguageError as error:
             if not error.declared:
@@ -364,7 +364,7 @@ def _render_voice_design_preview(request):
             except OSError:
                 logger.warning("Could not remove unreceipted voice preview", exc_info=True)
             raise
-    return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}"}
+    return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}", "language": effective_language}
 
 
 @router.post("/api/voice_design/save")

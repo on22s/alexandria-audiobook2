@@ -770,6 +770,28 @@ class IncrementalCastTests(unittest.TestCase):
         self.assertEqual([('ALICE', 'BOB', "it is another character's name")], dropped)
         self.assertEqual(frozenset(), contested)
 
+    def test_incremental_main_keeps_established_name_and_adds_new_character_when_alias_collides(self):
+        """#3369: window 2 alias matching window 1 canonical name drops only the alias and adds BOB."""
+        w1 = 'Alice spoke in window one.\n\n'
+        w2 = 'Bob spoke to Alice now.\n'
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
+            source.write_text(w1 + w2, encoding='utf-8')
+            client = Client([
+                [{'name': 'ALICE', 'aliases': []}],
+                [{'name': 'BOB', 'aliases': ['ALICE']}],
+            ])
+            stdout = io.StringIO()
+            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                code = self.run_main(source, out, client, '--incremental', '--source-chars', str(len(w1)), output=stdout)
+            self.assertEqual(0, code, stdout.getvalue())
+            saved = json.loads(out.read_text(encoding='utf-8'))
+            self.assertEqual([{'name': 'ALICE', 'aliases': []}, {'name': 'BOB', 'aliases': []}], saved['cast'])
+            self.assertEqual(
+                [{'alias': 'ALICE', 'name': 'BOB', 'reason': "it is another character's name"}],
+                saved['provenance']['dropped_aliases'])
+            self.assertIn("Dropped alias ALICE from BOB: it is another character's name.", stdout.getvalue())
+
     def test_invalid_reply_shapes_are_rejected(self):
         for data in ([{'name': 4}], [{'name': 'A', 'aliases': 'B'}], [{'name': 'A', 'aliases': [5]}]):
             with self.subTest(data=data), self.assertRaises(ValueError):
