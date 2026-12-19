@@ -40,12 +40,12 @@ sys.exit(1)
     done < "$tracked_list"
 }
 
-# copy_named_ab_test_runtime_files <src_root> <dst_repo> <test_module>...
-# Copy small tracked ab_test_runtime/ data files named literally by the
-# selected test modules, without copying the full ~1 GB ab_test_runtime tree.
-copy_named_ab_test_runtime_files() {
-    local src_root=$1 dst_repo=$2
-    shift 2
+# _copy_named_tracked_files <src_root> <dst_repo> <prefix_regex> <test_module>...
+# Copy small tracked files matching <prefix_regex> named literally by the
+# selected test modules.
+_copy_named_tracked_files() {
+    local src_root=$1 dst_repo=$2 pattern=$3
+    shift 3
     local t test_file ref dir
     for t in "$@"; do
         test_file=$src_root/app/tests/${t#tests.}.py
@@ -56,6 +56,24 @@ copy_named_ab_test_runtime_files() {
             dir=$(dirname "$ref")
             [ "$dir" = . ] || mkdir -p "$dst_repo/$dir"
             cp -p "$src_root/$ref" "$dst_repo/$ref"
-        done < <(grep -oE 'ab_test_runtime/[A-Za-z0-9_./-]+' "$test_file" | sort -u)
+        done < <(grep -oE "$pattern" "$test_file" | sort -u)
     done
+}
+
+# copy_named_ab_test_runtime_files <src_root> <dst_repo> <test_module>...
+# Copy small tracked ab_test_runtime/ data files named literally by the
+# selected test modules, without copying the full ~1 GB ab_test_runtime tree.
+copy_named_ab_test_runtime_files() {
+    local src_root=$1 dst_repo=$2
+    shift 2
+    _copy_named_tracked_files "$src_root" "$dst_repo" 'ab_test_runtime/[A-Za-z0-9_./-]+' "$@"
+}
+
+# copy_named_github_files <src_root> <dst_repo> <test_module>...
+# Copy small tracked .github/ files named literally by the selected test
+# modules (for example workflow YAML checked by tools/ unit tests).
+copy_named_github_files() {
+    local src_root=$1 dst_repo=$2
+    shift 2
+    _copy_named_tracked_files "$src_root" "$dst_repo" '\.github/[A-Za-z0-9_./-]+' "$@"
 }

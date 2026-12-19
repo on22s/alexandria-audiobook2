@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 from tools.audit.audit_experiment_artifacts import tracked_state  # noqa: E402
 from experiments.manifest import ExperimentRecord  # noqa: E402
 from experiments.provenance import (  # noqa: E402
+    check_harness_provenance,
     is_valid_ancestry_rewritten_to,
     is_valid_gold_rewritten_from,
     is_valid_rewritten_from,
@@ -419,6 +420,24 @@ def _current_gold(meta, rows):
     return result
 
 
+def _harness_provenance_problem(git):
+    """Return a problem string if a claimed ancestor commit cannot reproduce its harness.
+
+    Prevents promoting an unverified artifact by editing meta.git.commit to an
+    arbitrary ancestor of HEAD. Runs only when commit ancestry is already
+    verified in HEAD's history, so unreachable objects retained in one local
+    clone never affect the committed audit. A working-tree-only match is
+    refused for the same reason: the committed audit must not depend on
+    uncommitted edits.
+    """
+    status, detail = check_harness_provenance({"git": git}, repo=REPO)
+    if status == "verified":
+        if detail.startswith("harness reproduced at WORKTREE"):
+            return "verified: harness matched only the uncommitted worktree"
+        return None
+    return f"{status}: {detail}"
+
+
 def inspect_artifact(name):
     path = os.path.join(EXPERIMENTS, name)
     with open(path, encoding="utf-8") as handle:
@@ -443,12 +462,18 @@ def inspect_artifact(name):
     problems = list(record.validate())
     if record.summary() != doc.get("summary"):
         problems.append("saved summary differs from row recomputation")
-    in_history = _git_commit_is_in_history(meta.get("git") or {})
+    git = meta.get("git") or {}
+    in_history = _git_commit_is_in_history(git)
     # An unrelated local object and an object absent from a fresh clone both
     # lack verified ancestry. Their shared audit record must not depend on
     # unreachable objects retained in one checkout's object database.
     if in_history is not True:
         problems.append("recorded commit ancestry is not verified in current history")
+    elif "ancestry_rewritten_to" not in git:
+        prov_problem = _harness_provenance_problem(git)
+        if prov_problem:
+            problems.append(
+                f"recorded commit harness provenance is not verified ({prov_problem})")
     if meta.get("validation") != "ok":
         problems.append("artifact validation is not ok")
     gold = _current_gold(meta, rows)

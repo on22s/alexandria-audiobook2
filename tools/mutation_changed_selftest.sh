@@ -794,4 +794,153 @@ groups_gone "$T/run9.err" || fail "fermut's group survived SIGINT"
 [ -z "$(ls -A "$T/tmp9")" ] || fail "SIGINT left scratch behind: $(ls -A "$T/tmp9")"
 note "SIGINT: fermut group stopped, scratch removed"
 
+# --- 8. tools/*.py and tools/sub/*.py targets plus mixed app/+tools/ and refusals (#3568). ---
+make_tools_repo() {
+    local r=$1
+    make_repo "$r"
+    mkdir -p "$r/tools/sub" "$r/tools/listening_lab" "$r/.github/workflows"
+    printf '.*\n!.gitignore\n!.github/\n!.github/**\n' > "$r/.gitignore"
+    printf 'def checked(x):\n    return x\n\n\ndef noise(x):\n    return x * 7\n' > "$r/tools/helper.py"
+    printf 'def nested(x):\n    return x\n' > "$r/tools/sub/nested.py"
+    printf 'x = 1\n' > "$r/tools/note.sh"
+    printf 'ignored = 1\n' > "$r/tools/listening_lab/ignored.py"
+    printf 'name: sample\n' > "$r/.github/workflows/sample.yml"
+    cat > "$r/app/tests/test_tools_helper.py" <<'EOF'
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import helper
+from tools.sub import nested
+
+
+class ToolTests(unittest.TestCase):
+    def test_checked(self):
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            self.assertEqual(os.path.basename(os.getcwd()), "app")
+        wf = Path(__file__).resolve().parents[2] / ".github/workflows/sample.yml"
+        self.assertTrue(wf.is_file(), f"missing {wf}")
+        self.assertEqual(helper.checked(5), 6)
+        self.assertEqual(helper.checked(0), 1)
+        self.assertEqual(nested.nested(3), 4)
+
+    def test_runs_unchecked(self):
+        helper.noise(2)
+        helper.unchecked(2)
+EOF
+    g -C "$r" add -A
+    g -C "$r" commit -q -m "tools base"
+    cat > "$r/tools/helper.py" <<'EOF'
+def checked(x):
+    return x + 1
+
+
+def noise(x):
+    return x * 7
+
+
+def unchecked(x):
+    return x * 3
+EOF
+    printf 'def nested(x):\n    return x + 1\n' > "$r/tools/sub/nested.py"
+    printf 'x = 2\n' > "$r/tools/note.sh"
+    printf 'ignored = 2\n' > "$r/tools/listening_lab/ignored.py"
+    printf 'def extra(x):\n    return x + 1\n' > "$r/app/pkg/calc.py"
+    g -C "$r" commit -q -am "tools head"
+    echo "untracked = 1" > "$r/tools/untracked.py"
+}
+
+R=$T/repo_tools
+make_tools_repo "$R"
+before=$(snapshot "$R")
+rc=0
+AA2_MUTATION_TMP=$T/tmp_tools AA2_MUTATION_REPORT_DIR=$T/rep_tools \
+    "$R/tools/mutation_changed.sh" HEAD~1 tools/helper.py tests.test_tools_helper > "$T/run_tools.out" 2> "$T/run_tools.err" || rc=$?
+[ "$rc" = 0 ] || { cat "$T/run_tools.err" >&2; fail "tools/helper.py run exited $rc, want 0"; }
+[ "$(snapshot "$R")" = "$before" ] || fail "tools/helper.py run changed the checkout"
+grep -q '^modules:    tools/helper.py$' "$T/rep_tools/report.txt" || fail "report header does not list tools/helper.py"
+! grep -q 'app/tools/' "$T/rep_tools/report.txt" || fail "report leaked app/tools/ prefix"
+got=$(sed -n '/^== Survivors merged by line ==/,/^lines with survivors/p' "$T/rep_tools/report.txt" | grep -o '^tools/[^ ]*' | tr '\n' ' ')
+[ "$got" = "tools/helper.py:10 " ] || fail "tools/helper.py merged survivor lines '$got', want 'tools/helper.py:10 '"
+grep -q '^tools/helper.py:10 | [^-].* | [^-]' "$T/rep_tools/report.txt" || fail "tools/helper.py:10 not reported by both tools"
+"$PY" - "$T/rep_tools/survivors.json" <<'EOF' || fail "tools/helper.py survivors.json check failed"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["fermut"]["skipped_on_named_modules"], d["fermut"]
+assert d["cosmic_ray"]["skipped"] > 0, d["cosmic_ray"]
+assert {s["file"] for s in d["fermut"]["survivors"]} == {"tools/helper.py"}, d["fermut"]
+assert {s["file"] for s in d["cosmic_ray"]["survivors"]} == {"tools/helper.py"}, d["cosmic_ray"]
+EOF
+note "tools/helper.py: both tools merged on tools/helper.py:10, no app/tools/ prefix, checkout unchanged"
+
+rc=0
+AA2_MUTATION_TMP=$T/tmp_tools_sub AA2_MUTATION_REPORT_DIR=$T/rep_tools_sub \
+    "$R/tools/mutation_changed.sh" HEAD~1 tools/sub/nested.py tests.test_tools_helper > /dev/null 2> "$T/run_tools_sub.err" || rc=$?
+[ "$rc" = 0 ] || { cat "$T/run_tools_sub.err" >&2; fail "tools/sub/nested.py run exited $rc, want 0"; }
+grep -q '^modules:    tools/sub/nested.py$' "$T/rep_tools_sub/report.txt" || fail "report header does not list tools/sub/nested.py"
+! grep -q 'app/tools/' "$T/rep_tools_sub/report.txt" || fail "nested tools report leaked app/tools/ prefix"
+note "tools/sub/nested.py: both tools pass cleanly"
+
+rc=0
+AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 \
+    AA2_MUTATION_TMP=$T/tmp_tools_par AA2_MUTATION_REPORT_DIR=$T/rep_tools_par \
+    "$R/tools/mutation_changed.sh" HEAD~1 tools/helper.py tests.test_tools_helper > /dev/null 2> "$T/run_tools_par.err" || rc=$?
+[ "$rc" = 3 ] || { cat "$T/run_tools_par.err" >&2; fail "parallel tools/helper.py exited $rc, want 3 (fermut skipped)"; }
+grep -q '^tools/helper.py:10 | - | [^-]' "$T/rep_tools_par/report.txt" || fail "parallel tools/helper.py missed tools/helper.py:10"
+groups_gone "$T/run_tools_par.err" || fail "a parallel tools/ worker survived"
+note "tools/helper.py parallel Cosmic Ray: passed with workers in repo root"
+
+R_MIX=$T/repo_mixed
+make_tools_repo "$R_MIX"
+cat > "$R_MIX/app/tests/test_mixed.py" <<'EOF'
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from pkg import calc
+from tools import helper
+
+
+class MixedTests(unittest.TestCase):
+    def test_mixed(self):
+        self.assertEqual(calc.extra(2), 3)
+        self.assertEqual(helper.checked(5), 6)
+        helper.noise(2)
+        helper.unchecked(2)
+EOF
+g -C "$R_MIX" add app/tests/test_mixed.py
+g -C "$R_MIX" commit -q -m "add mixed test"
+rc=0
+AA2_MUTATION_TMP=$T/tmp_mixed AA2_MUTATION_REPORT_DIR=$T/rep_mixed \
+    "$R_MIX/tools/mutation_changed.sh" HEAD~2 app/pkg/calc.py tools/helper.py tests.test_mixed > /dev/null 2> "$T/run_mixed.err" || rc=$?
+[ "$rc" = 0 ] || { cat "$T/run_mixed.err" >&2; fail "mixed app/+tools/ run exited $rc, want 0"; }
+grep -q '^modules:    app/pkg/calc.py tools/helper.py$' "$T/rep_mixed/report.txt" || fail "mixed report header mismatch"
+grep -q '^tools/helper.py:10 | [^-].* | [^-]' "$T/rep_mixed/report.txt" || fail "mixed run did not merge tools/helper.py:10"
+note "mixed app/+tools/: both tools pass and report repo-relative paths"
+
+for bad in \
+    "tools/../app/pkg/calc.py" \
+    "tools/sub/../helper.py" \
+    "../outside.py" \
+    "tools/./helper.py" \
+    "tools//helper.py" \
+    "app/tools/helper.py" \
+    "tools/missing.py" \
+    "tools/note.sh" \
+    "tools/untracked.py" \
+    "/etc/passwd"; do
+    rc=0
+    AA2_MUTATION_TMP=$T/tmp_bad "$R/tools/mutation_changed.sh" HEAD~1 "$bad" tests.test_tools_helper > /dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "refusal for '$bad': exit $rc, want 2"
+done
+rc=0
+AA2_MUTATION_TMP=$T/tmp_bad AA2_MUTATION_REPORT_DIR=$T/rep_bad \
+    "$R/tools/mutation_changed.sh" HEAD~1 tools/listening_lab/ignored.py tests.test_tools_helper > /dev/null 2> "$T/run_ignored.err" || rc=$?
+[ "$rc" = 1 ] || fail "excluded tools/listening_lab/ignored.py: exit $rc, want 1"
+grep -q 'not available in the scratch copy' "$T/run_ignored.err" || fail "excluded file did not give clear error"
+note "tools/ refusals: traversal, non-.py, missing, untracked, app/tools/, absolute, and excluded paths rejected"
+
 note "PASS"
