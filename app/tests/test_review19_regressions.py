@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from tests import test_review15_regressions as prior
 from tests import test_review16_regressions as start_over_control
 from tests import test_review18_regressions as lifecycle
-from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
+from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 
 gap = prior.gap
@@ -23,12 +23,12 @@ class Review19Regressions(unittest.TestCase):
         return case
 
     def _fail_after_prefix(self, case, command):
-        worker = run_worker_in_process(
+        worker = run_worker(
             case.h,
             command[3:],
             failure='segment',
             boundary='after-prefix',
-            exit_on=lambda *args, **kwargs: False,
+            exit_on='never',
         )
         self.assertEqual(1, worker.returncode, worker.stderr + worker.stdout)
         checkpoint = gap.script.get_current_generation_checkpoint()
@@ -90,13 +90,7 @@ class Review19Regressions(unittest.TestCase):
         self.assertEqual(policy, receipt['spec'].get('context_rescue'))
         drifted['generation'].update(variants)
         atomic_json_write(drifted, config_path)
-        def observe_wrapper(orig_run):
-            def observe_policy(*args, **kwargs):
-                print("RESCUE POLICY", json.dumps([kwargs['context_windows'], kwargs['context_rescue_retries']]))
-                return orig_run(*args, **kwargs)
-            return observe_policy
-
-        child = run_worker_in_process(case.h, command[3:], run_three_pass_wrapper=observe_wrapper)
+        child = run_worker(case.h, command[3:], run_three_pass_wrapper='observe_rescue_policy')
         self.assertEqual(0, child.returncode, child.stderr + child.stdout)
         self.assertIn('RESCUE POLICY [[500, 1000], 3]', child.stdout)
         self.assertIn("1/4 chunks already split, stage 'segment_failed'", child.stdout)
@@ -119,7 +113,7 @@ class Review19Regressions(unittest.TestCase):
                     atomic_json_write(changed, case.manifest)
                 before = case.native._snapshot()
                 process = copy.deepcopy(gap.core.process_state)
-                child = run_worker_in_process(case.h, command[3:])
+                child = run_worker(case.h, command[3:])
                 self.assertEqual(1, child.returncode, child.stderr + child.stdout)
                 self.assertIn('The admitted predecessor manifest is missing or changed', child.stderr + child.stdout)
                 self.assertEqual(before, case.native._snapshot())

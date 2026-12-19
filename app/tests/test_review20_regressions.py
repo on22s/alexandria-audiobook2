@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_review19_regressions as prior
-from tests._review_worker_helper import run_worker_in_process
+from tests._review_worker_helper import run_worker
 from tests.test_support import FramedHttpFixtureHandler
 from utils import atomic_json_write
 
@@ -34,12 +34,12 @@ class Review20Regressions(unittest.TestCase):
 
     def _native(self, h, command, *, context, fail=False, expect=0):
         status = (None, {'context_length': context}, 'offline')
-        child = run_worker_in_process(
+        child = run_worker(
             h,
             command[3:],
             failure='segment' if fail else '',
             boundary='after-prefix' if fail else 'settled',
-            exit_on=(lambda *args, **kwargs: False) if fail else None,
+            exit_on='never' if fail else None,
             ensure_ideal_settings_rv=status,
             legacy_transport=True,
         )
@@ -165,7 +165,7 @@ class Review20Regressions(unittest.TestCase):
         config_path = case.h.root / 'config.json'
         atomic_json_write(case.h.config, config_path)
         initial = case._start_over()
-        child = run_worker_in_process(case.h, initial[3:], sdk_wire=True, sdk_mode='segment')
+        child = run_worker(case.h, initial[3:], sdk_wire=True, sdk_mode='segment')
         self.assertEqual(87, child.returncode, child.stdout + child.stderr)
         checkpoint = gap.script.get_current_generation_checkpoint()
         self.assertEqual(('segment', 1), (checkpoint['stage'], checkpoint['chunks_done']))
@@ -187,7 +187,7 @@ class Review20Regressions(unittest.TestCase):
                 atomic_json_write(drift, config_path)
                 before = case.native._snapshot()
                 process = copy.deepcopy(gap.core.process_state)
-                child = run_worker_in_process(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
+                child = run_worker(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
                 logs = child.stdout + child.stderr
                 self.assertEqual(1, child.returncode, logs)
                 self.assertIn('Provider request settings changed after admission', logs)
@@ -197,7 +197,7 @@ class Review20Regressions(unittest.TestCase):
                 self.assertEqual(process, gap.core.process_state)
                 self.assertIsNone(case.h.rows())
         atomic_json_write(case.h.config, config_path)
-        child = run_worker_in_process(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
+        child = run_worker(case.h, command[3:], sdk_wire=True, sdk_mode='finish')
         self.assertEqual(0, child.returncode, child.stderr + child.stdout)
         self.assertEqual([False] * 9, requests)
         suite._assert_complete(case)
@@ -238,7 +238,7 @@ class Review20Regressions(unittest.TestCase):
                                 case.manifest.write_bytes(variant)
                             before = case.native._snapshot()
                             process = copy.deepcopy(gap.core.process_state)
-                            child = run_worker_in_process(case.h, command[3:])
+                            child = run_worker(case.h, command[3:])
                             self.assertEqual(1, child.returncode, child.stderr + child.stdout)
                             self.assertIn('The admitted startup manifest is missing or changed',
                                           child.stdout + child.stderr)

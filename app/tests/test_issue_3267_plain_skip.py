@@ -1,5 +1,7 @@
 """#3267: Skip can accept a whole unmarked chunk without guessing a split."""
 import contextlib
+import copy
+import hashlib
 import io
 import json
 import os
@@ -15,10 +17,19 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+import review_startup
+import run_spec_receipt
+import three_pass_generate as tp
+import three_pass_run_spec
 from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
+
+
+def _validate_fsync_fd(fd):
+    """Validate that fd is open (preserving EBADF) without btrfs flush latency."""
+    os.fstat(fd)
 
 
 class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
@@ -26,12 +37,52 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls._class_stack = contextlib.ExitStack()
-        # These tests check Skip's text/quote/script validation and HTTP
-        # state transitions, not OS disk-flush durability.
-        cls._class_stack.enter_context(patch.object(os, "fsync", lambda _fd: None))
+        app_version = review_startup.get_app_version()
+        cls._class_stack.enter_context(
+            patch.object(review_startup, "get_app_version", return_value=app_version)
+        )
+        # Validate open fds without btrfs disk-flush stalls; Skip tests check
+        # text/quote/script validation and HTTP transitions, not disk flush durability.
+        cls._class_stack.enter_context(patch.object(os, "fsync", _validate_fsync_fd))
+        orig_segment_chunk = tp.segment_chunk
+
+        def _single_attempt_segment(*args, **kwargs):
+            kwargs["max_retries"] = 0
+            return orig_segment_chunk(*args, **kwargs)
+
+        cls._class_stack.enter_context(
+            patch.object(tp, "segment_chunk", side_effect=_single_attempt_segment)
+        )
         app = FastAPI()
         app.include_router(script.router)
         cls._shared_client = cls._class_stack.enter_context(TestClient(app))
+
+        # Build one real failed-segment fixture via admit() + worker() to reuse
+        # for single-chunk refusal checks (still hitting the real HTTP route and
+        # verifying full receipt/checkpoint admission and snapshot immutability).
+        tpl_harness = _Harness(
+            {"case": "issue-3267-template", "inputs": {}, "order": [], "expected": {},
+             "observed": {}, "artifacts": {}, "comparison": {}},
+            config=_config(force_segment_llm=True),
+            source_text="Template source.",
+        )
+        cls._class_stack.callback(tpl_harness.close)
+        command, *_ = tpl_harness.admit()
+        with contextlib.redirect_stdout(io.StringIO()):
+            tpl_harness.worker(command, _factory({}, fail=("segment", "attribute", "instruct")), policy="fail")
+        # Stop the template harness patches until _assert_missing_entries activates them.
+        for item in reversed(tpl_harness.patches):
+            item.stop()
+        tpl_harness.patches = []
+        cls._refusal_harness = tpl_harness
+        cls._refusal_checkpoint_path = Path(three_pass_checkpoint_path(str(tpl_harness.script_path)))
+        cls._refusal_manifest_path = Path(three_pass_manifest_path(str(tpl_harness.script_path)))
+        cls._refusal_receipt_path = tpl_harness.root / "script_run_spec.json"
+        cls._refusal_state_path = tpl_harness.root / "state.json"
+        cls._refusal_receipt_tpl = json.loads(cls._refusal_receipt_path.read_bytes())
+        cls._refusal_manifest_tpl = json.loads(cls._refusal_manifest_path.read_bytes())
+        cls._refusal_state_tpl = json.loads(cls._refusal_state_path.read_bytes())
+        cls._refusal_checkpoint_tpl = json.loads(cls._refusal_checkpoint_path.read_bytes())
 
     @classmethod
     def tearDownClass(cls):
@@ -167,10 +218,64 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual([{"type": "NARRATOR", "text": source}], saved["segmented"])
 
+    def _rebound_refusal_fixture(self, source):
+        prepared, _, _ = tp.get_prepared_generation_text(source, True)
+        chunks = tp.split_into_chunks(prepared, max_size=3000)
+        if prepared != source or chunks != [source]:
+            return None
+        harness = self._refusal_harness
+        source_bytes = source.encode("utf-8")
+        harness.source.write_bytes(source_bytes)
+        source_sha256 = hashlib.sha256(source_bytes).hexdigest()
+        selection = script.capture_generation_selection(str(harness.root), str(harness.source))
+        book_token = selection["book_token"]
+
+        receipt_body = copy.deepcopy(self._refusal_receipt_tpl)
+        receipt_body.pop("sha256", None)
+        receipt_body["book_token"] = book_token
+        receipt_body["source_sha256"] = source_sha256
+        receipt_body["prepared_text_sha256"] = source_sha256
+        receipt_body["fingerprint"]["source_sha256"] = source_sha256
+        receipt_body["spec"]["book_token"] = book_token
+        receipt_body["spec"]["source_sha256"] = source_sha256
+        receipt_body["spec"]["chunk_digests"] = [source_sha256]
+        receipt_body["settings"]["digest"] = three_pass_run_spec.spec_digest(receipt_body["spec"])
+        receipt = run_spec_receipt._sign_receipt(receipt_body)
+        self._refusal_receipt_path.write_bytes(run_spec_receipt.receipt_bytes(receipt))
+
+        manifest = copy.deepcopy(self._refusal_manifest_tpl)
+        manifest["fingerprint"]["source_sha256"] = source_sha256
+        manifest["run_spec_sha256"] = receipt["sha256"]
+        self._refusal_manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        state = copy.deepcopy(self._refusal_state_tpl)
+        state["script_generation_receipt_sha256"] = receipt["sha256"]
+        state["script_generation_selection"] = selection
+        self._refusal_state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        checkpoint = copy.deepcopy(self._refusal_checkpoint_tpl)
+        checkpoint["failed"]["source"] = source
+        checkpoint["fingerprint"]["source_sha256"] = source_sha256
+        checkpoint["run_spec_binding_sha256"] = run_spec_receipt.get_checkpoint_spec_digest(receipt)
+        self._refusal_checkpoint_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+        return harness, checkpoint
+
     def _assert_missing_entries(self, source):
-        harness, _, checkpoint = self._failed_segment(source)
+        rebound = self._rebound_refusal_fixture(source)
+        if rebound is None:
+            harness, _, checkpoint = self._failed_segment(source)
+            self.assertEqual(source, checkpoint["failed"]["source"])
+            self._assert_refused_unchanged(harness, checkpoint)
+            return
+        harness, checkpoint = rebound
         self.assertEqual(source, checkpoint["failed"]["source"])
-        self._assert_refused_unchanged(harness, checkpoint)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(script, "DATA_DIR", str(harness.root)))
+            stack.enter_context(patch.object(script, "SCRIPT_PATH", str(harness.script_path)))
+            stack.enter_context(patch.object(script, "CONFIG_PATH", str(harness.root / "config.json")))
+            stack.enter_context(patch.object(core, "process_state", harness.states))
+            stack.enter_context(patch.object(script, "process_state", harness.states))
+            self._assert_refused_unchanged(harness, checkpoint)
 
     def _assert_refused_unchanged(self, harness, checkpoint):
         before = harness.snapshot()

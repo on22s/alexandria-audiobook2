@@ -9,23 +9,13 @@ import book_state_transaction as books
 from fastapi import HTTPException
 
 from tests import test_review15_regressions as prior
-from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
-from tests.test_recovery_validation_matrix import _content_spec_digest, _prompt_batch
+from tests._review_worker_helper import make_fast_review15_case, run_worker
+from tests.test_recovery_validation_matrix import _content_spec_digest
 from tests.test_support import intercept_book_publications
 from utils import atomic_json_write
 
 gap = prior.gap
 CHECKPOINT_BINDING = 'run_spec_binding_sha256'
-
-
-def _choose_by_window(orig_pick):
-    def choose(tag, payloads, fail, calls, text=''):
-        response = orig_pick(tag, payloads, fail, calls, text)
-        if tag == 'attribute' and len(_prompt_batch(text)) < 4:
-            for row in response:
-                row['speaker'] = {'MIRA': 'DANA', 'DANA': 'MIRA'}.get(row['speaker'], row['speaker'])
-        return response
-    return choose
 
 
 class Review17Regressions(unittest.TestCase):
@@ -41,12 +31,12 @@ class Review17Regressions(unittest.TestCase):
         donor = gap.fixtures._Harness({'case': 'foreign-spec'}, config=config)
         try:
             command, _, _, receipt = donor.admit()
-            child = run_worker_in_process(
+            child = run_worker(
                 donor,
                 command[3:],
                 boundary='before-manifest',
-                exit_on=lambda *args, **kwargs: args[2] == 'instruct',
-                pick_override=_choose_by_window,
+                exit_on='instruct',
+                pick_override='choose_by_window',
             )
             self.assertEqual(87, child.returncode, child.stdout + child.stderr)
             header = Path(donor.artifact_paths()['checkpoint'])
@@ -83,7 +73,7 @@ class Review17Regressions(unittest.TestCase):
 
                 # The worker checks the spec itself even if a substituted
                 # header appears after an otherwise valid HTTP admission.
-                worker = run_worker_in_process(case.h, case.dispatched.call_args.args[0][3:])
+                worker = run_worker(case.h, case.dispatched.call_args.args[0][3:])
                 self.assertEqual(1, worker.returncode, worker.stdout + worker.stderr)
                 self.assertIn('cannot be verified against the admitted run spec', worker.stdout + worker.stderr)
                 self.assertEqual(before, case.native._snapshot())

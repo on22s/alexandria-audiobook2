@@ -6,7 +6,7 @@ import shutil
 import unittest
 
 from tests import test_review15_regressions as prior
-from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
+from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 
 gap = prior.gap
@@ -30,11 +30,11 @@ class Review16Regressions(unittest.TestCase):
                                       config=config, source_text=gap.MULTI_SOURCE)
         try:
             command, _, _, receipt = donor.admit()
-            child = run_worker_in_process(
+            child = run_worker(
                 donor,
                 command[3:],
                 boundary='before-manifest' if stop_at_instruct else 'settled',
-                exit_on=(lambda *args, **kwargs: args[2] == 'instruct') if stop_at_instruct else None,
+                exit_on='instruct' if stop_at_instruct else None,
             )
             self.assertEqual(87 if stop_at_instruct else 0, child.returncode, child.stderr + child.stdout)
             return donor, receipt

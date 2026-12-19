@@ -1,13 +1,16 @@
 """Actual foreign owners and process death during roster publication/recovery."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import selectors
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +26,6 @@ from routers import character_roster as api
 from tests.test_character_roster import SOURCE1, A, entry, decision, proposal
 from tests.test_project_scope_failures import get_fixture, get_bytes
 from tests.test_support import book_publication_mutations
-from utils import file_lock
 
 
 def get_proposal():
@@ -64,24 +66,6 @@ def run_crash_child(root, mode, boundary):
     raise AssertionError('Requested roster crash boundary was not reached')
 
 
-def hold_foreign_owner(root, mode, ready):
-    if mode == 'task':
-        from task_ownership import acquire_task_lease
-        guard = acquire_task_lease(root, 'fixture', set())
-    elif mode == 'cast':
-        guard = file_lock(get_cast_list_path(str(root / 'source.txt'), str(root)), timeout=0)
-    else:
-        guard = ensure_book_state(root, timeout=0)
-    if mode == 'task':
-        try:
-            ready.write_text('owned'); sys.stdin.readline()
-        finally:
-            guard.close()
-    else:
-        with guard:
-            ready.write_text('owned'); sys.stdin.readline()
-
-
 _FOREIGN_OWNER_CHILD = """
 from pathlib import Path
 import sys
@@ -109,17 +93,90 @@ else:
 """
 
 
-def _run_crash_in_child(root, mode, boundary):
+def _run_crash_in_child(root, mode, boundary, *, timeout=15):
     if hasattr(os, 'fork') and threading.active_count() == 1:
+        read_fd, write_fd = os.pipe()
+        sys.stdout.flush()
+        sys.stderr.flush()
         pid = os.fork()
         if pid == 0:
             try:
+                os.close(read_fd)
+                os.dup2(write_fd, 1)
+                os.dup2(write_fd, 2)
+                os.close(write_fd)
                 run_crash_child(root, mode, boundary)
             finally:
+                if sys.exc_info()[0] is not None:
+                    traceback.print_exc()
+                with suppress(OSError, ValueError):
+                    sys.stdout.flush()
+                with suppress(OSError, ValueError):
+                    sys.stderr.flush()
                 os._exit(99)
-        _, status = os.waitpid(pid, 0)
+
+        os.close(write_fd)
+        os.set_blocking(read_fd, False)
+        chunks = []
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        status = None
+        selector = selectors.DefaultSelector()
+        selector.register(read_fd, selectors.EVENT_READ)
+        try:
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                events = selector.select(timeout=min(remaining, 0.05))
+                if events:
+                    try:
+                        chunk = os.read(read_fd, 65536)
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(read_fd)
+                        os.close(read_fd)
+                    else:
+                        chunks.append(chunk)
+
+            if not timed_out:
+                while True:
+                    waited_pid, waited_status = os.waitpid(pid, os.WNOHANG)
+                    if waited_pid == pid:
+                        status = waited_status
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        break
+                    time.sleep(min(remaining, 0.005))
+
+            if timed_out:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                _, status = os.waitpid(pid, 0)
+        finally:
+            for key in list(selector.get_map().values()):
+                selector.unregister(key.fd)
+                try:
+                    os.close(key.fd)
+                except OSError:
+                    pass
+            selector.close()
+
+        output = b''.join(chunks).decode('utf-8', errors='replace')
+        if timed_out:
+            raise subprocess.TimeoutExpired(
+                cmd=['run_crash_child', str(root), mode, boundary],
+                timeout=timeout,
+                output=output,
+            )
         code = os.waitstatus_to_exitcode(status)
-        return code, ''
+        return code, output
     command = [
         sys.executable, '-c',
         'from pathlib import Path; import sys; from tests.test_character_roster_failures import run_crash_child; '
@@ -127,7 +184,7 @@ def _run_crash_in_child(root, mode, boundary):
         str(root), mode, boundary,
     ]
     child = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
-                           capture_output=True, text=True, timeout=15)
+                           capture_output=True, text=True, timeout=timeout)
     return child.returncode, child.stdout + child.stderr
 
 

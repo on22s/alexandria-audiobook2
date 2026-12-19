@@ -11,20 +11,10 @@ from uuid import uuid4
 import book_state_transaction as books
 
 from tests import test_review20_regressions as prior
-from tests._review_worker_helper import make_fast_review15_case, run_worker_in_process
+from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 
 gap = prior.gap
-
-
-def _earlier_instruct(orig_pick):
-    def earlier(tag, payloads, fail, calls, text=''):
-        rows = orig_pick(tag, payloads, fail, calls, text)
-        if tag == 'instruct':
-            for row in rows:
-                row['instruct'] = 'Quiet and wary.'
-        return rows
-    return earlier
 
 
 class Review21Regressions(unittest.TestCase):
@@ -34,7 +24,7 @@ class Review21Regressions(unittest.TestCase):
         return suite, suite._case()
 
     def _run(self, case, command_args, expected, **kwargs):
-        child = run_worker_in_process(case.h, command_args, **kwargs)
+        child = run_worker(case.h, command_args, **kwargs)
         logs = child.stderr + child.stdout
         self.assertEqual(expected, child.returncode, logs)
         return logs
@@ -52,22 +42,15 @@ class Review21Regressions(unittest.TestCase):
 
         def child(case, command, params, expected):
             context_str, failure, boundary = params
-            saved_prefix = [False]
-
-            def record_prefix(*args, **kwargs):
-                if args[2] == 'segment' and args[4] == 1:
-                    saved_prefix[0] = True
-                return False
-
             return self._run(
                 case,
                 command[3:],
                 expected,
                 failure=failure,
                 boundary=boundary,
-                exit_on=record_prefix if boundary != 'settled' else None,
+                exit_on='record_prefix' if boundary != 'settled' else None,
                 ensure_ideal_settings_rv=(None, {'context_length': int(context_str)}, 'offline'),
-                fail_second_pred=lambda _text: saved_prefix[0],
+                fail_second_on_prefix=True,
             )
 
         for route in ('control', '', 'retry'):
@@ -224,8 +207,8 @@ class Review21Regressions(unittest.TestCase):
             original[3:],
             87,
             boundary='before-manifest',
-            exit_on=lambda *args, **kwargs: args[2] == 'instruct' and len(args[6]) > 0,
-            pick_override=_earlier_instruct,
+            exit_on='instruct_nonempty',
+            pick_override='earlier_instruct',
         )
         old_receipt = gap.script.run_spec_receipt.load_receipt(case.h.root)
         old_progress = gap.script.get_current_generation_checkpoint()
