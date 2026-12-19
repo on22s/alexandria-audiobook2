@@ -60,7 +60,6 @@ ALLOWED_STATIC_OPTIONS = {
     ('setup-ui-locale', 'es-419'): ('Español (Latinoamérica)', 'native language autonym in locale picker'),
     ('setup-ui-locale', 'qps-ploc'): ('Pseudo-English (layout test, not a translation)', 'layout-test pseudo-locale label'),
     ('tts-device', 'cpu'): ('CPU', 'hardware device acronym'),
-    ('tts-language', 'English'): ('English', 'pre-existing unkeyed option; setup.tts.tts-language.option.english not yet in ui.*.json'),
     ('readaloud-timing-device', 'cpu'): ('CPU', 'hardware device acronym'),
     ('chapter-format', 'mp3'): ('MP3', 'audio format acronym'),
     ('chapter-format', 'wav'): ('WAV', 'audio format acronym'),
@@ -562,23 +561,30 @@ class _OptionParser(HTMLParser):
         self.option = None
         self.options = []
 
+    def _flush_option(self):
+        if self.option is not None:
+            line, select_id, value, has_i18n, chunks = self.option
+            self.options.append((line, select_id, value, has_i18n, ' '.join(''.join(chunks).split())))
+            self.option = None
+
     def handle_starttag(self, tag, attrs):
         attr_map = dict(attrs)
+        if tag in ('option', 'optgroup', 'select', 'datalist'):
+            self._flush_option()
         if tag == 'select':
             self.select_id = attr_map.get('id', '')
         elif tag == 'option':
-            self.option = (self.getpos()[0], self.select_id, attr_map.get('value', ''), 'data-i18n' in attr_map, [])
+            has_i18n = bool((attr_map.get('data-i18n') or '').strip())
+            self.option = (self.getpos()[0], self.select_id, attr_map.get('value', ''), has_i18n, [])
 
     def handle_data(self, data):
         if self.option is not None:
             self.option[4].append(data)
 
     def handle_endtag(self, tag):
-        if tag == 'option' and self.option is not None:
-            line, select_id, value, has_i18n, chunks = self.option
-            self.options.append((line, select_id, value, has_i18n, ' '.join(''.join(chunks).split())))
-            self.option = None
-        elif tag == 'select':
+        if tag in ('option', 'optgroup', 'select', 'datalist'):
+            self._flush_option()
+        if tag == 'select':
             self.select_id = ''
 
 
@@ -586,6 +592,8 @@ def scan_html_options(html):
     """Return (line, select_id, value, text) for unkeyed prose <option> elements."""
     parser = _OptionParser()
     parser.feed(html)
+    parser.close()
+    parser._flush_option()
     return [
         (line, select_id, value, text)
         for line, select_id, value, has_i18n, text in parser.options
@@ -716,14 +724,40 @@ class ScannerFixtureTests(unittest.TestCase):
 
     def test_bare_html_option_is_reported(self):
         html = (
-            '<select id="demo">'
-            '<option value="">-- None --</option>'
-            '<option value="ok" data-i18n="demo.ok">Okay</option>'
-            '<option value="0">01</option>'
-            '<option value="ja">日本語</option>'
-            '</select>'
+            '<select id="demo">\n'
+            '<option value="">-- None --</option>\n'
+            '<option value="ok" data-i18n="demo.ok">Okay</option>\n'
+            '<option value="0">01</option>\n'
+            '<option value="ja">日本語</option>\n'
+            '<option>Default</option>\n'
+            '<option value="ml">\n  Custom Option\n</option>\n'
+            '<option data-i18n="">Empty Key</option>\n'
+            '<option data-i18n="   ">Whitespace Key</option>\n'
+            '<option data-i18n>Boolean Key</option>\n'
+            '<option value="u1">Unclosed Sibling'
+            '<option value="u2">Before Optgroup'
+            '<optgroup label="Group">'
+            '<option value="u3">In Optgroup'
+            '</optgroup> after optgroup'
+            '<option value="u4">Before End Select'
+            '</select> after select\n'
+            '<datalist id="list"><option value="d1">Unclosed Datalist</datalist> after datalist\n'
+            '<select id="eof"><option value="u5">Unclosed EOF'
         )
-        self.assertEqual([(1, 'demo', '', '-- None --')], scan_html_options(html))
+        self.assertEqual([
+            (2, 'demo', '', '-- None --'),
+            (6, 'demo', '', 'Default'),
+            (7, 'demo', 'ml', 'Custom Option'),
+            (10, 'demo', '', 'Empty Key'),
+            (11, 'demo', '', 'Whitespace Key'),
+            (12, 'demo', '', 'Boolean Key'),
+            (13, 'demo', 'u1', 'Unclosed Sibling'),
+            (13, 'demo', 'u2', 'Before Optgroup'),
+            (13, 'demo', 'u3', 'In Optgroup'),
+            (13, 'demo', 'u4', 'Before End Select'),
+            (14, '', 'd1', 'Unclosed Datalist'),
+            (15, 'eof', 'u5', 'Unclosed EOF'),
+        ], scan_html_options(html))
 
     def test_nested_option_template_uses_single_lexer(self):
         source = (

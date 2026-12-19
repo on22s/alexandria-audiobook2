@@ -312,6 +312,191 @@ class UIContractTests(unittest.TestCase):
         self.assertIsNotNone(req_list)
         self.assertTrue({'.task-guide-card', '.help-disabled-control'} <= set(re.findall(r"'([^']+)'", req_list[1])))
 
+    def test_focus_audit_fails_when_required_selector_matches_zero(self):
+        """#3495 (Rule 8): focus-audit.js must fail non-zero if any required selector has 0 audited controls."""
+        import os
+        import subprocess
+        import tempfile
+
+        script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const Module = require('module');
+const path = require('path');
+
+const auditPath = process.env.FOCUS_AUDIT_PATH;
+const outDir = process.env.FOCUS_OUT_DIR;
+
+function makeElement(tag, id) {
+  const attrs = new Map();
+  return {
+    tagName: tag.toUpperCase(),
+    id: id || '',
+    textContent: id || tag,
+    parentElement: null,
+    getBoundingClientRect: () => ({ width: 24, height: 24 }),
+    removeAttribute: (k) => attrs.delete(k),
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: (k) => attrs.get(k) || null,
+  };
+}
+
+async function runScenario(name, scenario) {
+  const outFile = path.join(outDir, name + '.json');
+  process.env.AA2_FOCUS_OUT = outFile;
+  process.exitCode = 0;
+  let currentTheme = 'light';
+  let currentTab = 'home';
+  let lastFound = [];
+
+  const origLoad = Module._load;
+  const origDocument = global.document;
+  const origGetComputedStyle = global.getComputedStyle;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'puppeteer-core') {
+      return {
+        launch: async () => ({
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => ({ ok: () => true, status: () => 200 }),
+            createCDPSession: async () => ({
+              send: async (method, params) => {
+                if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+                if (method === 'DOM.querySelector') {
+                  const m = /data-focus-audit-id="(\d+)"/.exec(params.selector || '');
+                  const idx = m ? Number(m[1]) : -1;
+                  const ctrl = lastFound[idx];
+                  if (ctrl && scenario.missingNodeId && scenario.missingNodeId(currentTheme, currentTab, ctrl)) {
+                    return { nodeId: 0 };
+                  }
+                  return { nodeId: idx >= 0 ? idx + 10 : 0 };
+                }
+                return {};
+              },
+            }),
+            evaluate: async (fn, arg) => {
+              if (typeof arg === 'string' && fn.toString().includes('data-theme')) {
+                currentTheme = arg;
+                return undefined;
+              }
+              if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
+                currentTab = arg;
+                return undefined;
+              }
+              if (Array.isArray(arg)) {
+                global.document = {
+                  documentElement: { removeAttribute() {}, setAttribute() {} },
+                  querySelectorAll: (sel) => {
+                    if (sel === '[data-focus-audit-id]') return [];
+                    return scenario.elements(currentTheme, currentTab, sel);
+                  },
+                };
+                global.getComputedStyle = () => ({ visibility: 'visible', display: 'block' });
+                lastFound = fn(arg);
+                return lastFound;
+              }
+              if (typeof arg === 'number') {
+                return {
+                  outlineStyle: 'solid',
+                  outlineWidth: '2px',
+                  outlineColor: 'rgb(10, 88, 202)',
+                  boxShadow: 'none',
+                  bg: 'rgb(255, 255, 255)',
+                };
+              }
+              return undefined;
+            },
+          }),
+          close: async () => {},
+        }),
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    const audit = require(auditPath);
+    const report = await audit.runAudit();
+    const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.deepStrictEqual(written.findings, report.findings);
+    return { audit, exitCode: process.exitCode || 0, report: written };
+  } finally {
+    Module._load = origLoad;
+    global.document = origDocument;
+    global.getComputedStyle = origGetComputedStyle;
+  }
+}
+
+(async () => {
+  const missingHelper = require(auditPath).findMissingRequiredSelectors('light', ['.task-guide-card'], {});
+  assert.strictEqual(missingHelper.length, 1);
+  assert.match(missingHelper[0].reason, /matched 0 visible controls/);
+
+  const zeroAll = await runScenario('zero_all', {
+    elements: () => [],
+  });
+  assert.strictEqual(zeroAll.exitCode, 1);
+  assert.strictEqual(zeroAll.report.findings.length, zeroAll.audit.THEMES.length * zeroAll.audit.REQUIRED_FOCUS_SELECTORS.length);
+  assert.strictEqual(zeroAll.report.requiredChecked['.task-guide-card'], 0);
+  assert.strictEqual(zeroAll.report.requiredChecked['.help-disabled-control'], 0);
+
+  const missingOneTheme = await runScenario('missing_one_theme', {
+    elements: (theme, tab, sel) => {
+      if (tab !== 'home') return [];
+      if (sel === '.task-guide-card') return [makeElement('a', 'guide-1')];
+      if (sel === '.help-disabled-control' && theme !== 'bread') return [makeElement('span', 'help-1')];
+      return [];
+    },
+  });
+  assert.strictEqual(missingOneTheme.exitCode, 1);
+  assert.strictEqual(missingOneTheme.report.findings.length, 1);
+  assert.strictEqual(missingOneTheme.report.findings[0].theme, 'bread');
+  assert.strictEqual(missingOneTheme.report.findings[0].control.selector, '.help-disabled-control');
+  assert.strictEqual(missingOneTheme.report.requiredCheckedByTheme.bread['.help-disabled-control'], 0);
+
+  const unauditedNode = await runScenario('unaudited_node', {
+    elements: (_theme, tab, sel) => {
+      if (tab !== 'home') return [];
+      if (sel === '.task-guide-card' || sel === '.help-disabled-control') return [makeElement('div', sel)];
+      return [];
+    },
+    missingNodeId: (_theme, _tab, ctrl) => ctrl.selector === '.task-guide-card',
+  });
+  assert.strictEqual(unauditedNode.exitCode, 1);
+  assert.strictEqual(unauditedNode.report.findings.length, unauditedNode.audit.THEMES.length);
+  assert(unauditedNode.report.findings.every((f) => f.control.selector === '.task-guide-card'));
+
+  const allPresent = await runScenario('all_present', {
+    elements: (_theme, tab, sel) => {
+      if (tab !== 'home') return [];
+      if (sel === '.task-guide-card' || sel === '.help-disabled-control') return [makeElement('div', sel)];
+      return [];
+    },
+  });
+  assert.strictEqual(allPresent.exitCode, 0);
+  assert.deepStrictEqual(allPresent.report.findings, []);
+  for (const theme of allPresent.audit.THEMES) {
+    for (const sel of allPresent.audit.REQUIRED_FOCUS_SELECTORS) {
+      assert.strictEqual(allPresent.report.requiredCheckedByTheme[theme][sel], 1);
+    }
+  }
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+        focus_audit_path = STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = dict(os.environ)
+            env['FOCUS_AUDIT_PATH'] = str(focus_audit_path)
+            env['FOCUS_OUT_DIR'] = tmpdir
+            result = subprocess.run(
+                ['node', '-e', script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_primary_navigation_is_keyboard_addressable(self):
         parser = _NavigationParser()
         parser.feed((STATIC / "index.html").read_text(encoding="utf-8"))

@@ -4,12 +4,7 @@
 // AA2_URL (default http://127.0.0.1:8765/).
 const fs = require('fs');
 const path = require('path');
-const puppeteer = require('puppeteer-core');
 
-const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
-const BROWSER = process.env.AA2_BROWSER ||
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.json');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
@@ -31,7 +26,30 @@ function ratio(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-(async () => {
+function findMissingRequiredSelectors(theme, requiredSelectors, themeRequiredChecked) {
+  const missing = [];
+  for (const selector of requiredSelectors) {
+    const count = Object.prototype.hasOwnProperty.call(themeRequiredChecked || {}, selector)
+      ? themeRequiredChecked[selector]
+      : 0;
+    if (!(count >= 1)) {
+      missing.push({
+        theme,
+        tab: null,
+        control: { tag: 'selector', id: null, selector, text: '' },
+        reason: `required selector ${selector} matched 0 visible controls`,
+      });
+    }
+  }
+  return missing;
+}
+
+async function runAudit() {
+  const puppeteer = require('puppeteer-core');
+  const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
+  const BROWSER = process.env.AA2_BROWSER ||
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+  const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.json');
   const browser = await puppeteer.launch({
     executablePath: BROWSER, headless: true, args: ['--no-sandbox', '--disable-gpu'],
   });
@@ -53,9 +71,11 @@ function ratio(a, b) {
   }));
   const findings = [];
   const requiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
+  const requiredCheckedByTheme = {};
   let checked = 0;
 
   for (const theme of THEMES) {
+    const themeRequiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
     await page.evaluate((t) => {
       const root = document.documentElement;
       if (t === 'light') root.removeAttribute('data-theme');
@@ -114,7 +134,10 @@ function ratio(a, b) {
             outlineColor: s.outlineColor, boxShadow: s.boxShadow, bg };
         }, i);
         checked++;
-        if (controls[i].selector) requiredChecked[controls[i].selector]++;
+        if (controls[i].selector) {
+          requiredChecked[controls[i].selector]++;
+          themeRequiredChecked[controls[i].selector]++;
+        }
         const hasOutline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
         const hasShadow = style.boxShadow && style.boxShadow !== 'none';
         if (!hasOutline && !hasShadow) {
@@ -127,14 +150,24 @@ function ratio(a, b) {
         await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
       }
     }
+    requiredCheckedByTheme[theme] = themeRequiredChecked;
+    findings.push(...findMissingRequiredSelectors(theme, REQUIRED_FOCUS_SELECTORS, themeRequiredChecked));
   }
   await browser.close();
-  fs.writeFileSync(OUT, JSON.stringify({ tool: 'CDP forced :focus-visible on Edge, live app',
+  const report = { tool: 'CDP forced :focus-visible on Edge, live app',
     url: URL, date: new Date().toISOString(), checked, requiredSelectors: REQUIRED_FOCUS_SELECTORS,
-    requiredChecked, findings }, null, 2));
+    requiredChecked, requiredCheckedByTheme, findings };
+  fs.writeFileSync(OUT, JSON.stringify(report, null, 2));
   console.log(`checked=${checked} findings=${findings.length} required=${JSON.stringify(requiredChecked)}; report: ${OUT}`);
   for (const f of findings.slice(0, 20)) {
-    console.log(` ${f.theme}/${f.tab} ${f.control.tag}${f.control.id ? '#' + f.control.id : ''} :: ${f.reason}`);
+    console.log(` ${f.theme}/${f.tab || '*'} ${f.control.selector || f.control.tag}${f.control.id ? '#' + f.control.id : ''} :: ${f.reason}`);
   }
   process.exitCode = findings.length === 0 ? 0 : 1;
-})().catch((error) => { console.error(error); process.exit(1); });
+  return report;
+}
+
+if (require.main === module) {
+  runAudit().catch((error) => { console.error(error); process.exit(1); });
+}
+
+module.exports = { THEMES, REQUIRED_FOCUS_SELECTORS, findMissingRequiredSelectors, runAudit };
