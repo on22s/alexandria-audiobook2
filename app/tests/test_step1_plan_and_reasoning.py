@@ -971,6 +971,20 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             )
             self.assertEqual(planned_preflight[1], expected_chunks)
 
+            # Explicit context_windows (without settings["context_windows"]) must also
+            # thread through build_three_pass_request_preflight (kills S10) and
+            # get_three_pass_planned_calls's preflight branch (kills G3).
+            settings_no_win = {k: v for k, v in planning_settings.items() if k != "context_windows"}
+            preflight_explicit = tp.build_three_pass_request_preflight(
+                book, settings_no_win, 4096, 1, context_windows=win, params=params
+            )
+            self.assertEqual(preflight_explicit["segmentation"]["chunks"], expected_chunks)
+            planned_explicit = tp.get_three_pass_planned_calls(
+                book, {**settings_no_win, "attribute_context_chars": 200}, params,
+                context_windows=win,
+            )
+            self.assertEqual(planned_explicit[1], expected_chunks)
+
             # Worker (run_three_pass) must plan with context_windows and accept the receipt (kills S12).
             seen_chunks = []
 
@@ -992,7 +1006,8 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             self.assertEqual(len(seen_chunks), 1)
             self.assertEqual(seen_chunks[0], admitted[0]["text"])
 
-            # get_accepted_chunk_size must forward context_windows when re-planning.
+            # get_accepted_chunk_size must forward explicit context_windows even when
+            # settings omits context_windows (kills G7).
             seen_windows = []
             orig_quote_plan = tp._get_three_pass_quote_plan
 
@@ -1002,11 +1017,22 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
 
             with patch.object(tp, "_get_three_pass_quote_plan", side_effect=spy_quote_plan):
                 tp.get_accepted_chunk_size(
-                    book, planning_settings, params, output_ceiling=128,
+                    book, settings_no_win, params, output_ceiling=128,
                     open_chunks=[admitted[0]["text"]], context_windows=win,
                 )
             self.assertTrue(seen_windows)
             self.assertTrue(all(w == win for w in seen_windows))
+
+        # Live-settings recovery path (spec=None) must read generation.context_rescue_windows.
+        live_seen = []
+        with patch.object(script, "load_app_config", return_value={"generation": {"context_rescue_windows": [500]}}), \
+             patch.object(script, "resolve_three_pass_generation_settings", return_value={"chunk_size": 40000}), \
+             patch.object(script, "get_active_llm_config", return_value={"context_length": 4096}), \
+             patch.object(script, "get_three_pass_run_params", return_value=params), \
+             patch.object(script, "get_active_reasoning_effort", return_value=None), \
+             patch.object(script, "get_segment_chunk_records", side_effect=lambda *a, **kw: live_seen.append(kw.get("context_windows")) or []):
+            script._get_admitted_chunk_records(book, None)
+        self.assertEqual(live_seen, [(500,)])
 
     def test_binary_plan_preserves_main_rescue_coverage_share(self):
         # M-C (Rule 9): head's layout must cover at least as large a share of Step 1

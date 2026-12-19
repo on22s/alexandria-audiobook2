@@ -3886,6 +3886,8 @@ def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_
     """
     fresh = {**settings, "count_unspaced_scripts": True}
     resolved_windows = _get_planning_context_windows(settings, context_windows)
+    if resolved_windows is not None:
+        fresh["context_windows"] = resolved_windows
     size = settings["chunk_size"]
     while True:
         largest = get_largest_segment_completion(open_chunks, params)
@@ -3896,8 +3898,7 @@ def get_accepted_chunk_size(source_text, settings, params, output_ceiling, open_
         longest = max(len(chunk) for chunk in open_chunks)
         size = max(500, min(size - 100, 30000, int(longest * output_ceiling / largest) // 100 * 100))
         chunks, _, unresolved, _ = _get_three_pass_quote_plan(
-            source_text, {**fresh, "chunk_size": size}, params,
-            context_windows=resolved_windows)
+            source_text, {**fresh, "chunk_size": size}, params)
         open_chunks = [chunks[index] for index in unresolved]
 
 
