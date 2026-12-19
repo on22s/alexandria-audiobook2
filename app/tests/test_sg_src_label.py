@@ -1151,16 +1151,30 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             ("The title page repeated the words", "Part One", "in bold."),
             ("The signboard repeated the words", "No Entry", "by the gate."),
             ("The noticeboard echoed the phrase", "Closed", "in the hall."),
-            ("The boards repeated the words", "Sale Today", "along the road."),
+            ("The signboards repeated the words", "Sale Today", "along the road."),
+            ("The noticeboards echoed the phrase", "Closed", "in the hall."),
             # N3 (#3483): simple prepositional phrase between written noun and verb.
             ("Signs along the fence repeated the words", "Keep Out", "for a mile."),
             ("Posters on every wall repeated the phrase", "Buy Now", "all week."),
-            # R2-F2 (#3483): inanimate written-surface controls with determiners/adjectives/plurals.
+            # R2-F2 & R3-F1 (#3483): inanimate written-surface controls with closed positive adjectives & bare adj+plural.
             ("The sign repeated the words", "Keep Out", "along the fence."),
             ("Posters along the fence repeated the phrase", "Buy Now", "all week."),
             ("Signs on every wall repeated the words", "No Entry", "by the gate."),
             ("A large banner repeated the phrase", "Victory!", "over the square."),
             ("The old noticeboard repeated the words", "Closed", "in the hall."),
+            ("The flashing sign repeated", "Stop!", "at the corner."),
+            ("The glowing screen echoed", "Error!", "all night."),
+            ("The hanging sign repeated", "Keep out!", "by the gate."),
+            ("The warning sign repeated", "Danger!", "in red."),
+            ("The large red banner repeated", "Victory!", "over the square."),
+            ("Torn posters repeated", "Join today!", "along the alley."),
+            ("Torn red posters repeated", "Join today!", "along the alley."),
+            ("Old signs repeated", "Keep out!", "by the fence."),
+            ("Faded banners echoed", "Glory!", "in the wind."),
+            ("Every page repeated the words", "Draft", "at the top."),
+            ("The front pages repeated the phrase", "Crisis!", "all week."),
+            ("Turning around, posters repeated the phrase", "Buy Now", "on every wall."),
+            ("Turning around, torn posters repeated", "Buy Now", "on every wall."),
         )
         for lead, quoted, tail in cases:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -1218,6 +1232,32 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
             ("J. Card repeated the words", "Never!", "bitterly."),
             ("Capt. Walls repeated the words", "Hold on!", "sharply."),
             ("A. Signs repeated the words", "Wait!", "loudly."),
+            # R3-F1 (#3483): human-role plurals (pages/boards), unlisted prepositions, past participles,
+            # unlisted dotted abbreviations, unlisted titles, post-comma capitalized surnames, and capitalized nicknames.
+            ("The young pages repeated", "Yes, my lord!", "together."),
+            ("The royal pages echoed", "Long live the king!", "loudly."),
+            ("The two pages repeated", "Right away!", "promptly."),
+            ("The local boards repeated", "Approved!", "unanimously."),
+            ("The school boards echoed", "No funding!", "all autumn."),
+            ("Pages repeated", "Yes, my lord!", "together."),
+            ("Boards echoed", "Approved!", "unanimously."),
+            ("The actor off screen repeated", "Cut!", "sharply."),
+            ("The workers without badges repeated", "Let us in!", "loudly."),
+            ("The soldiers within walls echoed", "Hold the gate!", "fiercely."),
+            ("The guard atop walls repeated", "Halt!", "loudly."),
+            ("The boy despite signs repeated the words", "Enter!", "boldly."),
+            ("The guard via screen repeated the words", "Cleared!", "flatly."),
+            ("The boy given badges repeated", "Thanks!", "brightly."),
+            ("The man handed cards echoed", "Deal!", "eagerly."),
+            ("The officer shown labels repeated", "Check!", "sternly."),
+            ("He turned. Fr. Walls repeated the words", "Amen!", "softly."),
+            ("He paused. Insp. Walls repeated the words", "Freeze!", "loudly."),
+            ("She nodded. Det. Cards echoed", "Guilty!", "coldly."),
+            ("He stood. Pres. Signs repeated", "Order!", "firmly."),
+            ("Inspector Walls repeated", "Freeze!", "loudly."),
+            ("Judge Cards repeated", "Order!", "firmly."),
+            ("He paused, Walls repeated", "Hold on!", "sharply."),
+            ("Red Walls repeated", "Stop!", "loudly."),
         ):
             for opener, closer in (('"', '"'), ("“", "”")):
                 text = f"{lead} {opener}{quoted}{closer} {tail}"
@@ -1233,17 +1273,29 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
         prefix, body, suffix = "Posters repeated the phrase ", "Buy Now", " on every wall."
         self.assertEqual("LEXICAL_QUOTE", pq._get_quote_role(prefix, body, suffix, allow_ambiguous=True))
         self.assertIsNone(pq._get_quote_role(prefix, body, suffix, allow_ambiguous=False))
-        # R2-F2 (#3483): post-comma bare singular surname `"Wait," Wall repeated...` must NOT be LEXICAL_QUOTE.
-        post_comma = '"Wait," Wall repeated the words "Hold on!" sharply.'
-        qa_pc = pq.analyze_outer_quote_regions(post_comma, auto_quote_roles=True)
-        self.assertTrue(
-            pq.validate_segment_quality(
-                post_comma,
+        # R3-F1 (#3483): capitalized surname after physical adjective or comma must NOT match _WRITTEN_MIMIC_PREFIX.
+        self.assertIsNone(pq._get_quote_role("Red Walls repeated ", "Stop.", " loudly.", allow_ambiguous=True))
+        self.assertIsNone(pq._get_quote_role("He paused, Walls repeated ", "Hold on.", " sharply.", allow_ambiguous=True))
+        # R2-F2 & R3-F1 (#3483): post-quote singular and plural surnames must NOT be LEXICAL_QUOTE.
+        for post_quote, rows in (
+            (
+                '"Wait," Wall repeated the words "Hold on!" sharply.',
                 [_seg("Wait,", "SPOKEN"), _seg("Wall repeated the words"), _seg("Hold on!", "SPOKEN"), _seg("sharply.")],
-                qa_pc,
-                auto_quote_roles=True,
-            )["passed"]
-        )
+            ),
+            (
+                '"Wait," Walls repeated the words "Hold on!" sharply.',
+                [_seg("Wait,", "SPOKEN"), _seg("Walls repeated the words"), _seg("Hold on!", "SPOKEN"), _seg("sharply.")],
+            ),
+            (
+                '"No!" Signs echoed "Never!" bitterly.',
+                [_seg("No!", "SPOKEN"), _seg("Signs echoed"), _seg("Never!", "SPOKEN"), _seg("bitterly.")],
+            ),
+        ):
+            with self.subTest(post_quote=post_quote):
+                qa_pq = pq.analyze_outer_quote_regions(post_quote, auto_quote_roles=True)
+                self.assertTrue(
+                    pq.validate_segment_quality(post_quote, rows, qa_pq, auto_quote_roles=True)["passed"]
+                )
 
 
 class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
@@ -1385,6 +1437,115 @@ class KoreanAttestationSuffixTests3466(unittest.TestCase):
                     pq.NAME_ATTESTATION_UNATTESTED,
                     pq.get_name_attestation_verdict(base, f"{form} {form} {form}", 1),
                 )
+
+
+class Round4MutationCoverageTests(unittest.TestCase):
+    """R3-F2 & R3-N2: targeted regressions for non-equivalent HF survivors and multi-line letter placement."""
+
+    def test_4161_letter_span_role_stays_none_for_first_role_divergence(self):
+        src = 'The note read:\n\n“First line.\n\n“Second line.”\n\n“Stop now!” she yelled.'
+        qa = pq.analyze_outer_quote_regions(src, auto_quote_roles=True)
+        self.assertIsNone(qa["auto_quote_spans"][0][2])
+        rows = [
+            _seg("The note read:"),
+            _seg("First line.", "SPOKEN"),
+            _seg("Second line.", "SPOKEN"),
+            _seg("Stop now!", "NARRATOR"),
+            _seg("she yelled."),
+        ]
+        rep = pq.validate_segment_quality(src, rows, qa, auto_quote_roles=True)
+        self.assertFalse(rep["passed"])
+        self.assertEqual(4, rep["findings"][0]["entry_number"])
+
+    def test_4168_cross_chunk_before_prefix_allows_inline_read_letter_as_narrator(self):
+        src = '"Hello there."'
+        qa = pq.analyze_outer_quote_regions(
+            src, auto_quote_roles=pq.GROUNDED_AUTO_QUOTE_ROLES, previous_tail="He read:"
+        )
+        self.assertEqual([(0, 13, None)], qa["auto_quote_spans"])
+        self.assertTrue(
+            pq.validate_segment_quality(src, [_seg(src)], qa, auto_quote_roles=pq.GROUNDED_AUTO_QUOTE_ROLES)["passed"]
+        )
+
+    def test_5928_5932_5938_ordinary_checkpoint_end_system_analysis_boundaries(self):
+        # 5928: omitted system_analysis defaults to None (never raises AttributeError on mismatching SYSTEM row).
+        self.assertIsNone(
+            pq._get_ordinary_checkpoint_end([_seg("Nope.", "SYSTEM")], 0, "Different.")
+        )
+        # 5932: system checkpoint fallback succeeds when word checkpoint returns None.
+        src_5932 = "He paused! [Level Up!]"
+        rows_5932 = [_seg("He paused."), _seg("[Level Up!]", "SYSTEM")]
+        qa_5932 = pq.analyze_outer_quote_regions(src_5932, auto_quote_roles=False)
+        self.assertEqual(2, pq._get_ordinary_checkpoint_end(rows_5932, 0, src_5932, system_analysis=qa_5932))
+        self.assertTrue(
+            pq._matches_exact_completed_prefix(
+                rows_5932, [src_5932, "Next."], 1, auto_quote_roles=False, model_system=True
+            )
+        )
+        # 5938: system_analysis=None keeps model_system=False so split SYSTEM continuation is rejected.
+        src_5938 = "Quest: “Level up now!”"
+        rows_5938 = [
+            _seg("Quest: Level", "SYSTEM", source_label="Quest"),
+            _seg("up now!", "SYSTEM", source_label="Quest"),
+        ]
+        self.assertIsNone(
+            pq._get_ordinary_checkpoint_end(rows_5938, 0, src_5938, system_analysis=None)
+        )
+
+    def test_6502_zero_word_source_label_mismatch_uses_value_equality_not_identity(self):
+        t_a = "…！"
+        t_b1 = "".join(["…", "？"])
+        t_b2 = "".join(["…", "？"])
+        self.assertIsNot(t_b1, t_b2)
+        self.assertEqual(t_b1, t_b2)
+        mismatch, _ = pq._get_source_label_mismatch(
+            [_seg(t_b2, "SPOKEN", source_label="Nia")],
+            [
+                {"type": "SPOKEN", "text": t_a, "source_label": "Rin"},
+                {"type": "SPOKEN", "text": t_b1, "source_label": "Nia"},
+            ],
+        )
+        self.assertIsNone(mismatch)
+
+    def test_8124_truthy_quote_analysis_without_regions_still_enforces_source_label_mismatch(self):
+        src = '“Hello.”'
+        rep = pq.validate_segment_quality(
+            src,
+            [_seg("Hello.", "SPOKEN", source_label="Rin")],
+            {"system_unverified_rows": []},
+        )
+        self.assertFalse(rep["passed"])
+        self.assertIn("quote_region_misclassified", [f["code"] for f in rep["findings"]])
+
+    def test_4946_and_r3_n2_multiline_letter_region_advances_cursor_past_repeated_tail(self):
+        # Kills R3_F1_4946_tail_zero (start=0 instead of end) and verifies R3-N2 (repeated final line after word 6).
+        src_early = 'Tail. The note read:\n\n“One two three four five six.\n\n“Tail.”\n\n“Outside!” she yelled.'
+        lr_early = pq._get_reopened_letter_ranges(src_early)
+        regions_early = [
+            {"type": "NARRATOR", "text": "Tail. The note read:"},
+            {"type": "SPOKEN", "text": "One two three four five six.\n\nTail."},
+            {"type": "SPOKEN", "text": "Outside!"},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        outside_early = pq._get_narrator_outside_with_letters(src_early, regions_early, lr_early)
+        self.assertEqual(
+            ["Tail. The note read: One two three four five six.\n\nTail.", "she yelled."],
+            outside_early,
+        )
+        # R3-N2: pre-merged multi-line SPOKEN region whose final line repeats an earlier line after word 6.
+        src_n2 = 'The note read:\n\n“One two three four five six. Alpha.\n\n“Secret!\n\n“Alpha.”\n\n“Secret!” she yelled.'
+        lr_n2 = pq._get_reopened_letter_ranges(src_n2)
+        regions_n2 = [
+            {"type": "NARRATOR", "text": "The note read:"},
+            {"type": "SPOKEN", "text": "One two three four five six. Alpha.\n\nSecret!\n\nAlpha."},
+            {"type": "SPOKEN", "text": "Secret!"},
+            {"type": "NARRATOR", "text": "she yelled."},
+        ]
+        outside_n2 = pq._get_narrator_outside_with_letters(src_n2, regions_n2, lr_n2)
+        self.assertEqual(
+            ["The note read: One two three four five six. Alpha.\n\nSecret!\n\nAlpha.", "she yelled."],
+            outside_n2,
+        )
 
 
 if __name__ == "__main__":

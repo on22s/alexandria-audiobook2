@@ -2941,38 +2941,65 @@ _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
 _PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
 _WRITTEN_MIMIC_PLURAL_NOUN = (
     r"(?:posters|signs|banners|headlines|placards|notices|"
-    r"billboards|signboards|noticeboards|boards|"
-    r"leaflets|flyers|pamphlets|captions|labels|plaques|"
-    r"pages|screens|"
-    r"walls|cards|tickets|badges|stickers|newspapers|articles|"
-    r"inscriptions|murals)"
+    r"billboards|signboards|noticeboards|chalkboards|blackboards|whiteboards|"
+    r"bulletin\s+boards|marquees|"
+    r"leaflets|flyers|fliers|pamphlets|handbills|captions|labels|tags|plaques|"
+    r"memos|bulletins|circulars|announcements|proclamations|edicts|decrees|"
+    r"letters|notes|postcards|telegrams|scrolls|menus|brochures|catalogs|catalogues|"
+    r"manuals|books|newspapers|magazines|journals|diaries|entries|"
+    r"records|files|documents|reports|charts|maps|diagrams|"
+    r"screens|displays|walls|cards|tickets|badges|stickers|articles|"
+    r"inscriptions|engravings|murals|tombstones|gravestones|headstones|monuments|tablets|"
+    r"(?:front|title|cover|book|printed|torn|yellowed)\s+pages)"
 )
 _WRITTEN_MIMIC_SINGULAR_NOUN = (
     r"(?:poster|sign|banner|headline|placard|notice|"
-    r"billboard|signboard|noticeboard|"
-    r"leaflet|flyer|pamphlet|caption|label|plaque|"
-    r"(?:front|title)\s+page|screen|"
-    r"wall|card|ticket|badge|sticker|newspaper|article|"
-    r"inscription|mural)"
+    r"billboard|signboard|noticeboard|chalkboard|blackboard|whiteboard|"
+    r"bulletin\s+board|marquee|"
+    r"leaflet|flyer|flier|pamphlet|handbill|caption|label|tag|plaque|"
+    r"memo|bulletin|circular|announcement|proclamation|edict|decree|"
+    r"letter|note|postcard|telegram|scroll|menu|brochure|catalog|catalogue|"
+    r"manual|book|newspaper|magazine|journal|diary|entry|"
+    r"record|file|document|report|chart|map|diagram|"
+    r"(?:front|title|cover)\s+page|screen|display|"
+    r"wall|card|ticket|badge|sticker|article|"
+    r"inscription|engraving|mural|tombstone|gravestone|headstone|monument|tablet)"
 )
 _WRITTEN_MIMIC_DET = (
     r"(?i:the|a|an|this|that|these|those|each|every|its|their|our|one|another|"
     r"several|many|some|all|both|few|numerous|countless|various|other)"
 )
 _WRITTEN_MIMIC_ADJ = (
-    r"(?!(?:in|on|at|by|with|near|behind|beside|under|over|from|of|for|"
-    r"along|across|around|inside|outside|before|after|beneath|above|between|"
-    r"through|against|into|onto|upon|towards?|"
-    r"the|a|an|this|that|these|those|each|every|its|their|his|her|my|your|our)\b)"
-    r"(?![a-z’'-]+ing\b)"
-    r"[a-z’'-]+\s+"
+    r"(?:old|new|fresh|faded|fading|torn|weathered|peeling|yellowed|"
+    r"crinkled|crumpled|folded|sealed|unopened|framed|laminated|glossy|"
+    r"crisp|neat|bold|bright|dark|dim|dusty|dirty|clean|wet|damp|dry|"
+    r"worn|ragged|tattered|stained|scratched|cracked|broken|"
+    r"neon|glowing|flashing|blinking|lit|illuminated|hanging|"
+    r"painted|printed|handwritten|typed|engraved|carved|etched|stenciled|"
+    r"stamped|embossed|chalked|scrawled|"
+    r"wooden|wood|brass|metal|iron|steel|tin|copper|gold|golden|silver|"
+    r"stone|marble|granite|glass|paper|parchment|cardboard|plastic|"
+    r"cloth|canvas|fabric|silk|linen|leather|brick|concrete|"
+    r"large|small|big|little|tiny|huge|giant|enormous|massive|"
+    r"tall|short|wide|narrow|long|broad|thin|thick|heavy|flat|square|round|"
+    r"red|blue|green|yellow|white|black|gray|grey|brown|orange|purple|pink|"
+    r"crimson|scarlet|pale|"
+    r"front|back|title|cover|street|road|highway|wall|door|gate|window|"
+    r"shop|store|storefront|hall|hallway|lobby|station|subway|platform|"
+    r"alley|corner|fence|yard|warning|caution|danger|wanted|missing|"
+    r"campaign|election|concert|theater|theatre|circus|advertising|promotional|"
+    r"official|public|local|city|town|village|market|railway|airport|"
+    r"hospital|museum|library|office|hotel|inn|tavern|pub|bar|cafe|restaurant)"
+    r"\s+"
 )
-_WRITTEN_MIMIC_BOUNDARY = (
-    r"(?:^|[!?;,:\n]|"
-    r"(?<!\b[A-Z])(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bProf)(?<!\bRev)"
-    r"(?<!\bCapt)(?<!\bSgt)(?<!\bLt)(?<!\bGen)(?<!\bCol)(?<!\bMaj)(?<!\bCpl)(?<!\bPvt)"
-    r"(?<!\bCmdr)(?<!\bAdm)(?<!\bSen)(?<!\bRep)(?<!\bGov)(?<!\bHon)\.)"
+_WRITTEN_MIMIC_ABBREV_GUARD = (
+    r"(?<!\b[A-Z])(?<!\b[A-Z][a-z])(?<!\b[A-Z][a-z]{2})"
+    r"(?<!\b[A-Z][a-z]{3})(?<!\b[A-Z][a-z]{4})(?<!\b[A-Z][a-z]{5})"
 )
+_WRITTEN_MIMIC_SENT_BOUNDARY = (
+    rf"(?:^|[!?\n]\s*|{_WRITTEN_MIMIC_ABBREV_GUARD}\.\s+)"
+)
+_WRITTEN_MIMIC_CLAUSE_BOUNDARY = r"(?:^|[.!?;,:\n])\s*"
 _WRITTEN_PREP_PHRASE = (
     r"(?:\s+(?:along|on|by|in|at|over|near|above|across|around|outside|inside|beside|behind|beneath|under|from|of|for)"
     r"(?:\s+[a-z’'-]+){1,4})?"
@@ -2987,12 +3014,16 @@ _MIMICRY_NAMED_PREFIX = re.compile(
     rf"(?:^|[.!?;,:\n])\s*(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _WRITTEN_MIMIC_PREFIX = re.compile(
-    rf"{_WRITTEN_MIMIC_BOUNDARY}\s*"
+    rf"(?:"
+    rf"{_WRITTEN_MIMIC_SENT_BOUNDARY}"
     rf"(?:(?i:{_WRITTEN_MIMIC_PLURAL_NOUN})|"
-    rf"(?i:each)\s+page|"
+    rf"(?i:{_WRITTEN_MIMIC_ADJ})(?:{_WRITTEN_MIMIC_ADJ})?{_WRITTEN_MIMIC_PLURAL_NOUN})|"
+    rf"[;,:]\s+(?:{_WRITTEN_MIMIC_ADJ}){{0,2}}{_WRITTEN_MIMIC_PLURAL_NOUN}|"
+    rf"{_WRITTEN_MIMIC_CLAUSE_BOUNDARY}"
+    rf"(?:(?i:each|every)\s+page|"
     rf"{_WRITTEN_MIMIC_DET}\s+(?:{_WRITTEN_MIMIC_ADJ}){{0,2}}"
     rf"(?:{_WRITTEN_MIMIC_PLURAL_NOUN}|{_WRITTEN_MIMIC_SINGULAR_NOUN}))"
-    rf"\b{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
+    rf")\b{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
 )
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
@@ -4942,10 +4973,11 @@ def _get_narrator_outside_with_letters(source_text, source_regions, letter_range
         if placed is not None:
             end = placed[1]
             if "\n" in text and end - placed[0] < len(text.strip()):
-                tail = text.splitlines()[-1].strip()
-                tail_placed = _place_row(source_text, tail, end) if tail else None
-                if tail_placed is not None:
-                    end = tail_placed[1]
+                for line in text.splitlines()[1:]:
+                    line_text = line.strip()
+                    line_placed = _place_row(source_text, line_text, end) if line_text else None
+                    if line_placed is not None:
+                        end = line_placed[1]
             cursor = end
             region_span = (placed[0], end)
         is_allowed = region.get("type") == "NARRATOR" or (
