@@ -182,7 +182,7 @@ class PublicationCrashTests(unittest.TestCase):
         chapter, backup = chapter_dir / '01.wav', chapter_dir / 'previous.wav'
         chapter.write_bytes(OLD)
         exports.record_export_publication(self.root, chapter)
-        exports.write_set_journal(self.root, [chapter], [backup], None)
+        exports.write_set_journal(self.root, [chapter], [backup])
         chapter.replace(backup)
         chapter.write_bytes(NEW)
         journal = self.root / exports.PUBLICATION_SET_JOURNAL
