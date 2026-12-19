@@ -409,6 +409,37 @@ class PreviewAdmissionTests(unittest.TestCase):
                 receipt = voice_design._load_preview_receipt(body["preview_file"])
                 self.assertEqual(dispatched_language, receipt["language"])
 
+    def test_external_preview_local_os_errors_return_local_500_without_leaking_paths(self):
+        from tests.test_external_design_preview import FakeClient, FakeExternalEngine, make_report
+        with design_book() as book:
+            audio_src = book.root / "src.wav"
+            write_tone(audio_src, "Synthetic tone", 7)
+            secret_path = str(book.root / "private-delivery.wav")
+            for label, target in (
+                ("makedirs", "external_tts_design.os.makedirs"),
+                ("sf-write", "soundfile.write"),
+                ("os-replace", "external_tts_design.os.replace"),
+            ):
+                with self.subTest(case=label):
+                    engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
+                    with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
+                            patch(target, side_effect=PermissionError(errno.EACCES, "denied", secret_path)):
+                        response = book.preview()
+                    self.assertEqual(500, response.status_code, response.text)
+                    body = response.json()
+                    self.assertNotEqual("error.voice.design.external_failed", body.get("message_key"))
+                    self.assertNotIn("External", body["detail"])
+                    self.assertNotIn("TTS server", body["detail"])
+                    self.assertNotIn("private-delivery.wav", response.text)
+                    self.assertNotIn(str(book.root), response.text)
+                with self.subTest(case=label + "-enospc"):
+                    engine = FakeExternalEngine(FakeClient(make_report(), str(audio_src)))
+                    with patch.object(voice_design.project_manager, "get_engine", return_value=engine), \
+                            patch(target, side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                        response = book.preview()
+                    self.assertEqual(507, response.status_code, response.text)
+                    self.assertEqual("error.voice.disk_full", response.json()["message_key"])
+
 
 class VoiceStorageTests(unittest.TestCase):
     def test_delete_preserves_the_design_when_manifest_publication_fails(self):

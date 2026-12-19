@@ -1180,6 +1180,85 @@ class ExternalDesignPreviewTests(unittest.TestCase):
                 self.assertEqual("error.voice.design.external_failed", err_response.json()["message_key"])
                 self.assertIn("TTS server logs", err_response.json()["detail"])
 
+    def test_local_staging_os_errors_return_local_500_while_enospc_and_timeouts_keep_their_codes(self):
+        from external_tts_design import ExternalDesignEncodeError, _write_design_preview
+        secret_dir = str(self.root / "private-storage")
+        secret_file = os.path.join(secret_dir, "preview.wav")
+
+        def write_partial_then_raise(error):
+            def _writer(path, *args, **kwargs):
+                Path(path).write_bytes(b"RIFFpartial")
+                raise error
+            return _writer
+
+        local_cases = (
+            ("makedirs-eacces", "external_tts_design.os.makedirs",
+             PermissionError(errno.EACCES, "denied", secret_dir)),
+            ("sf-write-eacces", "soundfile.write",
+             write_partial_then_raise(PermissionError(errno.EACCES, "denied", secret_file))),
+            ("sf-write-eio", "soundfile.write",
+             write_partial_then_raise(OSError(errno.EIO, "io error", secret_file))),
+            ("sf-write-erofs", "soundfile.write",
+             write_partial_then_raise(OSError(errno.EROFS, "read only", secret_file))),
+            ("replace-eacces", "external_tts_design.os.replace",
+             PermissionError(errno.EACCES, "denied", secret_file)),
+        )
+        for label, target, side_effect in local_cases:
+            with self.subTest(case=label):
+                client = FakeClient(make_report(), str(self.audio_source))
+                engine = FakeExternalEngine(client)
+                with patch(target, side_effect=side_effect):
+                    response = self._post(engine, "/api/voice_design/preview", self._payload())
+                self.assertEqual(500, response.status_code, response.text)
+                body = response.json()
+                self.assertNotEqual("error.voice.design.external_failed", body.get("message_key"))
+                detail = body["detail"]
+                self.assertNotIn("External", detail)
+                self.assertNotIn("TTS server", detail)
+                self.assertNotIn(secret_dir, response.text)
+                self.assertNotIn("preview.wav", response.text)
+                self.assertNotIn(str(self.root), response.text)
+                self.assertTrue(client.predictions[0].closed)
+                self.assertEqual([], engine.local_calls)
+                self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+                with patch(target, side_effect=side_effect):
+                    with self.assertRaisesRegex(ExternalDesignEncodeError, r"^Local design preview storage failed\.$"):
+                        _write_design_preview(np.zeros(240, dtype=np.float32), str(self.previews))
+
+        # ENOSPC on every local staging step still maps to 507 error.voice.disk_full.
+        for label, target in (
+            ("makedirs-enospc", "external_tts_design.os.makedirs"),
+            ("sf-write-enospc", "soundfile.write"),
+            ("replace-enospc", "external_tts_design.os.replace"),
+        ):
+            with self.subTest(case=label):
+                client = FakeClient(make_report(), str(self.audio_source))
+                with patch(target, side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+                    response = self._post(FakeExternalEngine(client), "/api/voice_design/preview", self._payload())
+                self.assertEqual(507, response.status_code, response.text)
+                self.assertEqual("error.voice.disk_full", response.json()["message_key"])
+                self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+
+        # TimeoutError (an OSError subclass) from predict_design or owned.close() stays 502 external_failed.
+        timeout_predict = FakeClient(make_report(), str(self.audio_source),
+                                     predict_error=TimeoutError("upstream timed out"))
+        response = self._post(FakeExternalEngine(timeout_predict), "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, response.status_code, response.text)
+        self.assertEqual("error.voice.design.external_failed", response.json()["message_key"])
+
+        owned_client = FakeClient(make_report(), str(self.audio_source))
+        def fail_close():
+            raise TimeoutError("worker close timed out")
+        owned_client.close = fail_close
+        closing_engine = SimpleNamespace(
+            mode="external", _language="English", _external_timeout=5,
+            external_endpoints=lambda: ["http://fixture.invalid"],
+        )
+        with patch("external_tts_design.ExternalTTSClient", return_value=owned_client):
+            close_response = self._post(closing_engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(502, close_response.status_code, close_response.text)
+        self.assertEqual("error.voice.design.external_failed", close_response.json()["message_key"])
+
 
 if __name__ == "__main__":
     unittest.main()

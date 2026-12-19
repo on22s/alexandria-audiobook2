@@ -1,4 +1,5 @@
 """External-mode Voice Designer preview through the generic design operation."""
+import errno
 import os
 import threading
 import uuid
@@ -17,7 +18,7 @@ class ExternalDesignAudioError(RuntimeError):
 
 
 class ExternalDesignEncodeError(RuntimeError):
-    """The server returned usable audio, but encoding the local preview WAV failed."""
+    """The server returned usable audio, but encoding or storing the local preview WAV failed."""
 
 
 class ExternalDesignCapabilityError(RuntimeError):
@@ -62,11 +63,11 @@ def _read_design_audio(source_path, target_rate=DESIGN_PREVIEW_RATE):
 def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
     import soundfile as sf
     _require_finite_samples(audio)
-    os.makedirs(previews_dir, exist_ok=True)
     filename = f"preview_{uuid.uuid4().hex}.wav"
     target_path = os.path.join(previews_dir, filename)
     staging_path = os.path.join(previews_dir, f".{filename}.{uuid.uuid4().hex}.tmp.wav")
     try:
+        os.makedirs(previews_dir, exist_ok=True)
         try:
             sf.write(staging_path, audio, target_rate, format="WAV", subtype="PCM_16")
         except OSError:
@@ -77,10 +78,12 @@ def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
         os.replace(staging_path, target_path)
     except (ExternalDesignAudioError, ExternalDesignEncodeError):
         raise
-    except OSError:
-        # Local storage failures (such as ENOSPC at rename) must reach the
-        # route's existing disk-full translator with the staging file cleaned.
-        raise
+    except OSError as error:
+        # Disk-full must reach the route's 507 translator; other local storage
+        # failures must return a local 500 rather than 502 provider guidance.
+        if error.errno == errno.ENOSPC:
+            raise
+        raise ExternalDesignEncodeError("Local design preview storage failed.") from error
     except Exception as error:
         raise ExternalDesignAudioError(AUDIO_ERROR) from error
     finally:
