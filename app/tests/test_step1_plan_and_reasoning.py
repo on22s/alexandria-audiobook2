@@ -4,6 +4,7 @@ import contextlib
 from dataclasses import replace
 import io
 import json
+import math
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -1148,7 +1149,6 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         # Pass 2 AND has rescue_ok=True). With true Pass-1-only main emulation, main_pass2_ok
         # is False -> main_rescue_ok is False -> head does NOT restrict binary search to
         # rescue_ok=True, picking fewer chunks than if S3 halved again to 1250.
-        orig_fit = tp.does_attribute_layout_fit
         main_recs = tp.get_segment_chunk_records(
             book, 40000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
         )
@@ -1188,9 +1188,13 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             "relocate_source_cuts": True,
             "count_unspaced_scripts": True,
         }
-        with patch.object(tp, "does_attribute_layout_fit", return_value=False):
+        main_recs = tp.get_segment_chunk_records(
+            book, 40000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
+        )
+        with patch.object(tp, "does_attribute_layout_fit", return_value=False) as mock_fit:
             recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
-            self.assertGreater(len(recs), 0)
+            self.assertEqual(recs, main_recs)
+            mock_fit.assert_called()
             with patch.object(
                 tp, "iter_planned_attribute_requests",
                 side_effect=TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint."),
@@ -1214,6 +1218,432 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         r35 = tp.get_segment_chunk_records(book, 35000, params, relocate_source_cuts=True)
         r100 = tp.get_segment_chunk_records(book, 100000, params, relocate_source_cuts=True)
         self.assertGreaterEqual(len(r35), len(r100))
+
+    def test_upper_bound_soundness_rejects_oversized_real_singleton_both_ctx_and_max_input(self):
+        # M-1: 150 short dialogue lines (driving estimated_roster to 4,096 chars)
+        # followed by 50 unique 975-char unquoted paragraphs (~52,000 chars).
+        # At ctx=4646 (pure context_length) and ctx=16000/max_input_tokens=3878,
+        # the 27-chunk layout fails real Pass 2 preflight; the planner must
+        # reject it and return a layout that passes preflight with zero errors.
+        short_b1 = " ".join(f"\u201cS{i} ok,\u201d said Mara." for i in range(75))
+        short_b2 = " ".join(f"\u201cT{i} ok,\u201d said Mara." for i in range(75))
+        paras = []
+        for i in range(50):
+            prefix = f"Section {i:02d}. "
+            body = "The cold wind moved along the stone bridge past the dark harbor. " * 20
+            paras.append((prefix + body)[:974] + ".")
+        book = short_b1 + "\n\n" + short_b2 + "\n\n" + "\n\n".join(paras)
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "auto",
+            "max_tokens": 10000,
+            "segment_output_ratio": 3.0,
+            "pass1_format": "ordinary",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        for label, ctx, max_in in (
+            ("pure_context_length", 4646, None),
+            ("pure_context_length_mid_gap", 4656, None),
+            ("max_input_tokens", 16000, 3878),
+            ("max_input_tokens_mid_gap", 16000, 3888),
+        ):
+            with self.subTest(label=label, ctx=ctx, max_in=max_in):
+                params = LLMGenParams(
+                    max_tokens=10000,
+                    hard_max_tokens=16384,
+                    context_length=ctx,
+                    max_input_tokens=max_in,
+                    segment_output_ratio=3.0,
+                    segmentation="auto",
+                    quoted_must_be_spoken=True,
+                    unquoted_must_be_narrator=True,
+                )
+                recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+                self.assertGreater(len(recs), 27)
+                rep = tp.build_three_pass_request_preflight(book, settings, ctx, 1, params=params)
+                self.assertEqual(rep["segmentation"]["chunks"], len(recs))
+
+    def test_check_only_soundness_json_escaped_same_and_diff_batch(self):
+        # M-2: check_only=True must score JSON-escaped lengths and neighbor
+        # framing so an entry heavy in \n / \" / \\ is never dropped by a longer
+        # raw-length plain entry in the same batch or another batch.
+        e_plain = {"type": "SPOKEN", "text": "a" * 4000}
+        e_escaped = {"type": "SPOKEN", "text": "a\n" * 1700}
+        e_quotes = {"type": "SPOKEN", "text": 'a\\"b' * 900}
+        cases = [
+            ("same_batch_newline", [e_plain, {"type": "NARRATOR", "text": "s1"}, {"type": "NARRATOR", "text": "s2"}, e_escaped]),
+            ("diff_batch_newline", [e_plain] + [{"type": "NARRATOR", "text": f"sep{i}"} for i in range(30)] + [e_escaped]),
+            ("same_batch_quote_backslash", [e_plain, {"type": "NARRATOR", "text": "s1"}, e_quotes]),
+        ]
+        for label, entries in cases:
+            with self.subTest(label=label):
+                source = "\n\n".join(e["text"] for e in entries)
+                params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=2690)
+                self.assertFalse(tp.does_attribute_layout_fit(source, entries, params))
+                with self.assertRaises(TokenBudgetError):
+                    list(tp.iter_planned_attribute_requests(source, entries, params, check_only=False))
+
+    def test_check_only_soundness_tracks_growing_roster_across_batches(self):
+        # M-2 (kills M39): check_only=True must include estimated_roster growth
+        # in the candidate score so a slightly shorter entry in a later batch
+        # with a large accumulated roster is not hidden by an earlier batch.
+        entries = [{"type": "SPOKEN", "text": "a" * 2000}]
+        entries.extend({"type": "SPOKEN", "text": f"d{i}"} for i in range(130))
+        entries.append({"type": "SPOKEN", "text": "z" * 1800})
+        source = "\n\n".join(e["text"] for e in entries)
+        params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=2800)
+        self.assertFalse(tp.does_attribute_layout_fit(source, entries, params))
+        with self.assertRaises(TokenBudgetError):
+            list(tp.iter_planned_attribute_requests(source, entries, params, check_only=False))
+
+    def test_check_only_soundness_nonzero_attribute_context_chars(self):
+        # M-2: check_only=True must account for surround text when
+        # attribute_context_chars > 0 so a book-start entry cannot hide a
+        # mid-book entry with full before+after surround.
+        entries = [
+            {"type": "SPOKEN", "text": "a" * 2400},
+            {"type": "NARRATOR", "text": "b" * 1900},
+            {"type": "SPOKEN", "text": "c" * 2300},
+            {"type": "NARRATOR", "text": "d" * 1900},
+        ]
+        source = "\n\n".join(e["text"] for e in entries)
+        params = LLMGenParams(max_tokens=4096, hard_max_tokens=16384, context_length=3125)
+        self.assertFalse(
+            tp.does_attribute_layout_fit(source, entries, params, attribute_context_chars=2000)
+        )
+        with self.assertRaises(TokenBudgetError):
+            list(
+                tp.iter_planned_attribute_requests(
+                    source, entries, params, attribute_context_chars=2000, check_only=False
+                )
+            )
+
+    def test_check_only_soundness_e2e_plain_and_newline_verse_book(self):
+        # M-2 E2E: mixed plain prose + newline-heavy verse book at tight
+        # max_input_tokens=2680; planner and preflight must agree with 0 errors.
+        plain_half = [f"P{i:02d} " + ("Stone lantern road harbor. " * 34)[:895] + "." for i in range(44)]
+        verse_half = [f"V{i:02d}\n" + ("a\n" * 370) + "end." for i in range(12)]
+        book = "\n\n".join(plain_half[:22] + verse_half + plain_half[22:])
+        params = LLMGenParams(
+            max_tokens=10000,
+            hard_max_tokens=16384,
+            context_length=16000,
+            max_input_tokens=2680,
+            segment_output_ratio=3.0,
+            segmentation="auto",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "auto",
+            "max_tokens": 10000,
+            "segment_output_ratio": 3.0,
+            "pass1_format": "ordinary",
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        recs = tp.get_segment_chunk_records(
+            book, 40000, params, relocate_source_cuts=True, context_windows=[500]
+        )
+        rep = tp.build_three_pass_request_preflight(
+            book, settings, 16000, 1, context_windows=[500], params=params
+        )
+        self.assertEqual(rep["segmentation"]["chunks"], len(recs))
+
+    def test_lexical_mode_title_context_default_matches_worker(self):
+        # L-1: _forecast_quote_plan_entries must default title_context=True so
+        # lexical-mode planning classifies titled works as NARRATOR (0 Pass 2
+        # calls), matching quote_regions_decision and run_three_pass.
+        text = 'The book was titled "The Quiet Harbor" on the shelf.'
+        params = LLMGenParams(
+            max_tokens=4096,
+            hard_max_tokens=4096,
+            context_length=16000,
+            segmentation="lexical",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        settings = {
+            "chunk_size": 3000,
+            "segmentation": "lexical",
+            "max_tokens": 4096,
+            "segment_output_ratio": 3.0,
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        entries, unresolved, _ = tp._forecast_quote_plan_entries([text], params)
+        self.assertEqual({}, unresolved)
+        self.assertTrue(all(e["type"] == "NARRATOR" for e in entries))
+        calls = tp.get_three_pass_planned_calls(text, settings, params)
+        self.assertEqual(0, calls[1])
+        self.assertEqual(0, calls[2])
+
+    def test_quote_plan_reuses_cached_plan_meta_without_reforecasting_auto(self):
+        # L-2 (kills M23): on a binary-search Auto plan, _get_segment_chunk_plan
+        # returns reusable plan_meta and _get_three_pass_quote_plan must NOT
+        # re-run _forecast_quote_plan_entries after planning completes.
+        book = _synthetic_mixed_dialogue_book(20, 15, 15)
+        params = LLMGenParams(
+            max_tokens=8192,
+            hard_max_tokens=tp.resolve_hard_max_tokens(8192),
+            context_length=16000,
+            segment_output_ratio=3.0,
+            segmentation="auto",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        settings = {
+            "chunk_size": 40000,
+            "segmentation": "auto",
+            "max_tokens": 8192,
+            "segment_output_ratio": 3.0,
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        _, plan_meta = tp._get_segment_chunk_plan(
+            book, 40000, params, relocate_source_cuts=True
+        )
+        self.assertIsNotNone(plan_meta)
+        self.assertIsNotNone(plan_meta.get("forecast"))
+        self.assertTrue(plan_meta.get("auto_quote_roles"))
+
+        # Spy on _forecast_quote_plan_entries after _get_segment_chunk_plan returns.
+        orig_plan = tp._get_segment_chunk_plan
+        after_plan_calls = []
+        in_plan = [False]
+        orig_forecast = tp._forecast_quote_plan_entries
+
+        def wrapped_plan(*args, **kwargs):
+            in_plan[0] = True
+            try:
+                return orig_plan(*args, **kwargs)
+            finally:
+                in_plan[0] = False
+
+        def wrapped_forecast(*args, **kwargs):
+            if not in_plan[0]:
+                after_plan_calls.append(True)
+            return orig_forecast(*args, **kwargs)
+
+        with patch.object(tp, "_get_segment_chunk_plan", side_effect=wrapped_plan), \
+             patch.object(tp, "_forecast_quote_plan_entries", side_effect=wrapped_forecast):
+            tp._get_three_pass_quote_plan(book, settings, params)
+        self.assertEqual([], after_plan_calls)
+
+    def test_zh_dense_quote_high_context_monotonic_75k_to_200k(self):
+        # L-3 (kills M15): uniform step = max(32, low // 32) eliminates
+        # avoidable growth steps for low > 4000 (zh_dense_quote at ctx=32000,
+        # 75k->100k and 150k->200k).
+        book = "\n\n".join(
+            f"「第{i}段河边石桥上的灯笼在风里微微摇晃。」林远轻轻说道。"
+            + ("远处钟声响起。" * (i % 4))
+            for i in range(650)
+        )
+        params = LLMGenParams(
+            max_tokens=16384,
+            hard_max_tokens=tp.resolve_hard_max_tokens(16384),
+            context_length=32000,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        r75 = tp.get_segment_chunk_records(book, 75000, params, relocate_source_cuts=True)
+        r100 = tp.get_segment_chunk_records(book, 100000, params, relocate_source_cuts=True)
+        r150 = tp.get_segment_chunk_records(book, 150000, params, relocate_source_cuts=True)
+        r200 = tp.get_segment_chunk_records(book, 200000, params, relocate_source_cuts=True)
+        self.assertLessEqual(len(r100), len(r75))
+        self.assertLessEqual(len(r200), len(r150))
+
+    def test_planning_context_windows_uses_context_rescue_windows_fallback(self):
+        # L-4 (kills M05): _get_planning_context_windows falls back to
+        # settings["context_rescue_windows"] when "context_windows" is absent.
+        self.assertEqual([500], tp._get_planning_context_windows({"context_rescue_windows": [500]}))
+        self.assertEqual([700], tp._get_planning_context_windows({"context_windows": [700], "context_rescue_windows": [500]}))
+        book = _synthetic_mixed_dialogue_book(20, 15, 15)
+        params = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=8192,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        base_settings = {
+            "chunk_size": 40000,
+            "segmentation": "llm",
+            "max_tokens": 3072,
+            "segment_output_ratio": 3.0,
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+            "context_rescue_windows": [],
+        }
+        with self.assertRaises(ValueError):
+            tp.build_three_pass_request_preflight(book, base_settings, 8192, 1, params=params)
+
+    def test_planned_calls_direct_branch_threads_explicit_context_windows(self):
+        # L-4 (kills M06): get_three_pass_planned_calls direct branch (no
+        # target_chars/context_chars) must forward explicit context_windows to
+        # get_three_pass_planning_entries when settings omits context_windows.
+        book = _synthetic_mixed_dialogue_book(20, 15, 15)
+        params = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=8192,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        settings = {
+            "chunk_size": 3000,
+            "segmentation": "llm",
+            "max_tokens": 3072,
+            "segment_output_ratio": 3.0,
+            "quoted_must_be_spoken": True,
+            "unquoted_must_be_narrator": True,
+            "attribute_batch_size": 25,
+            "attribute_context_chars": 0,
+            "attribute_target_chars": 0,
+            "instruct_target_chars": 0,
+            "instruct_context_chars": 0,
+            "relocate_source_cuts": True,
+            "count_unspaced_scripts": True,
+        }
+        with patch.object(tp, "get_three_pass_planning_entries", wraps=tp.get_three_pass_planning_entries) as spy:
+            tp.get_three_pass_planned_calls(book, settings, params, context_windows=[500])
+        self.assertEqual([500], spy.call_args.kwargs.get("context_windows"))
+
+    def test_rescue_coverage_fallback_admits_when_main_fails_pass2(self):
+        # L-4 (kills M13): when main_metrics passes Pass 1 with positive
+        # main_rescue_share, fails Pass 2 (main_pass2_ok=False), and no layout
+        # meeting main_rescue_share passes Pass 2, planner must fall back to
+        # find_best(False, None) instead of returning failing main_records.
+        book = _synthetic_english_book(paragraphs=60)
+        params = LLMGenParams(
+            max_tokens=3072,
+            hard_max_tokens=tp.resolve_hard_max_tokens(3072),
+            context_length=4096,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        main_recs = tp.get_segment_chunk_records(
+            book, 40000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
+        )
+        # Fail Pass 2 for any layout with <= len(main_recs) chunks, and make
+        # rescue requests only fit on chunks larger than 1,500 chars so smaller
+        # layouts have 0 rescue_cov while main_recs has positive rescue_cov.
+        orig_rescue = tp._iter_planned_rescue_requests
+
+        def large_chunk_only_rescue(chunks, index, segment_system, p, cw):
+            if len(chunks[index]) <= 1500:
+                return iter(())
+            return orig_rescue(chunks, index, segment_system, p, cw)
+
+        def small_layout_only_pass2(src, entries, p, **kw):
+            return len(entries) > len(main_recs) and max(len(e["text"]) for e in entries) <= 1500
+
+        with patch.object(tp, "_iter_planned_rescue_requests", side_effect=large_chunk_only_rescue), \
+             patch.object(tp, "does_attribute_layout_fit", side_effect=small_layout_only_pass2):
+            recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+        self.assertGreater(len(recs), len(main_recs))
+
+    def test_iter_planned_rescue_requests_continues_past_oversized_window(self):
+        # L-4 (kills M14): _iter_planned_rescue_requests must skip an oversized
+        # window with `continue` (not `break`) so a later smaller window in an
+        # unsorted list like [6000, 500] still yields its rescue request.
+        chunks = ["A" * 3000, "B" * 1000, "C" * 3000]
+        params = LLMGenParams(
+            max_tokens=1024,
+            hard_max_tokens=1024,
+            context_length=2500,
+            segmentation="llm",
+        )
+        sys_prompt = "Segment."
+        reqs = list(tp._iter_planned_rescue_requests(chunks, 1, sys_prompt, params, [6000, 500]))
+        self.assertEqual(1, len(reqs))
+
+    def test_upper_bound_bypasses_when_bracket_roles_or_source_label_hints_present(self):
+        # L-4 (kills M21): does_attribute_upper_bound_fit must return False
+        # when params.bracket_roles is set, delegating to exact
+        # does_attribute_layout_fit (which calls iter_planned_attribute_requests)
+        # even when does_attribute_layout_fit itself is NOT mocked.
+        book = _synthetic_english_book(paragraphs=8)
+        params = LLMGenParams(
+            max_tokens=4096,
+            hard_max_tokens=4096,
+            context_length=32000,
+            segment_output_ratio=3.0,
+            segmentation="auto",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+            bracket_roles={"square": "system"},
+        )
+        with patch.object(tp, "iter_planned_attribute_requests", wraps=tp.iter_planned_attribute_requests) as spy:
+            tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
+        self.assertTrue(any(call.kwargs.get("check_only") is True for call in spy.call_args_list))
+
+    def test_rescue_max_input_tokens_limits_rescue_preflight_in_planner(self):
+        # L-4 (kills M27): on_unresolved must enforce params.max_input_tokens
+        # on rescue prompts even when context_length is large.
+        book = _synthetic_mixed_dialogue_book(30, 15, 15)
+        tight_params = LLMGenParams(
+            max_tokens=12000,
+            hard_max_tokens=12000,
+            context_length=32000,
+            max_input_tokens=3000,
+            segment_output_ratio=3.0,
+            segmentation="llm",
+            quoted_must_be_spoken=True,
+            unquoted_must_be_narrator=True,
+        )
+        main_recs = tp.get_segment_chunk_records(
+            book, 40000, tight_params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
+        )
+        main_max = max(len(r["text"]) for r in main_recs)
+
+        def fake_rescue(chunks, idx, seg_sys, p, cw):
+            # Chunks at or below main's size fit max_input_tokens; larger chunks
+            # exceed max_input_tokens (still well below context_length=32000).
+            if len(chunks[idx]) <= main_max:
+                return iter(["x" * 1000])
+            return iter(["x" * (p.max_input_tokens * 3 + 600)])
+
+        with patch.object(tp, "_iter_planned_rescue_requests", side_effect=fake_rescue):
+            recs = tp.get_segment_chunk_records(
+                book, 40000, tight_params, relocate_source_cuts=True, context_windows=[500]
+            )
+        self.assertLessEqual(max(len(r["text"]) for r in recs), main_max)
 
 
 class Step1ReasoningAllowanceTest(unittest.TestCase):
@@ -1536,6 +1966,32 @@ class Step1ReasoningAllowanceTest(unittest.TestCase):
         self.assertEqual(
             tp.REASONING_ALLOWANCE_FLOOR,
             tp.get_initial_reasoning_allowance(enabled_over_disabled),
+        )
+
+    def test_saved_reasoning_allowance_ignored_when_effort_disabled(self):
+        # L-4 (kills M30): _get_saved_reasoning_allowance must return 0 when
+        # reasoning_effort is disabled ("none"/"off"), even with a positive
+        # saved checkpoint allowance.
+        ckpt = {"reasoning_allowance": 2048}
+        for effort in ("none", "off"):
+            with self.subTest(effort=effort):
+                self.assertEqual(
+                    0,
+                    tp._get_saved_reasoning_allowance(
+                        LLMGenParams(segmentation="llm", reasoning_effort=effort), ckpt
+                    ),
+                )
+                self.assertEqual(
+                    0,
+                    tp._get_saved_reasoning_allowance(
+                        LLMGenParams(segmentation="llm", provider_extra_body={"reasoning_effort": effort}), ckpt
+                    ),
+                )
+        self.assertEqual(
+            2048,
+            tp._get_saved_reasoning_allowance(
+                LLMGenParams(segmentation="llm", reasoning_effort=None), ckpt
+            ),
         )
 
 

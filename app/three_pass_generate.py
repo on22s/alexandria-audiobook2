@@ -3055,7 +3055,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             piece_depth = analysis['final_depth']
         return True
 
-    def eval_layout(records, *, check_rescue_preflight=True, check_pass2=True):
+    def eval_layout(records):
         if not count_tail and (not fresh or params.segmentation == 'llm'):
             return len(records) if all(fits_context(record['text']) for record in records) else None
         if params.segmentation == 'quotes':
@@ -3068,9 +3068,8 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 return None
         return len(chunks)
 
-    def fits_layout(records, *, check_rescue_preflight=True, check_pass2=True):
-        return eval_layout(records, check_rescue_preflight=check_rescue_preflight,
-                           check_pass2=check_pass2) is not None
+    def fits_layout(records):
+        return eval_layout(records) is not None
 
     cursor = depth = 0
     prior_analysis = {}
@@ -3098,25 +3097,21 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         check_rescue_limits = bool(params.context_length or params.max_input_tokens)
         allowance = max(0, params.reasoning_allowance or 0)
         eval_cache = {}
-        attr_roster_bound = None
 
         def does_attribute_upper_bound_fit(chunks, seen_analyses):
-            nonlocal attr_roster_bound
             if not params.context_length and not params.max_input_tokens:
                 return True
             if does_attribute_layout_fit is not _DOES_ATTRIBUTE_LAYOUT_FIT:
                 return False
             if params.bracket_roles or any(a.get("source_label_hints") for a in seen_analyses):
                 return False
-            if attr_roster_bound is None:
-                # Upper bound on established roster + 4,096-char estimated growth.
-                seed = build_roster(({"speaker": "NARRATOR", "text": source_text},), source_text)
-                attr_roster_bound = [*get_seeded_attribution_roster(seed, None, None), "R" * 4096]
             max_json_len = max((len(json.dumps(c, ensure_ascii=False)) for c in chunks), default=0)
             dummy = "a" * max_json_len
             sys_p, user_p = get_attribute_sizing_request(
-                [{"type": "SPOKEN", "text": dummy}], params, attr_roster_bound,
-                [{"before": dummy, "after": dummy}], "", "default", None, None)
+                [{"type": "NARRATOR", "text": dummy}], params, ["R" * 4096],
+                [{"previous_context": {"type": "NARRATOR", "text": dummy},
+                  "next_context": {"type": "NARRATOR", "text": dummy}}],
+                {"before": "", "after": ""}, "default", None, None)
             return does_request_fit_context(sys_p, user_p, params, 256, allow_retry_growth=True)
 
         def eval_target(target):
@@ -3221,9 +3216,13 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             return ok
 
         def cached_plan_meta(metrics):
-            if metrics is None or mixed_siblings:
+            if metrics is None or not mixed_siblings:
                 return None
-            return {'analyses': metrics['analyses'], 'forecast': metrics.get('forecast')}
+            return {
+                'analyses': metrics['analyses'],
+                'forecast': metrics.get('forecast'),
+                'auto_quote_roles': params.auto_quote_roles,
+            }
 
         def passes_checks(metrics, check_rescue_preflight, min_rescue_share, *, check_pass2=True):
             if not metrics['pass1_ok']:
@@ -3294,7 +3293,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 high = candidate_size
 
             if low is not None:
-                step = max(32, low // 32) if low <= 4000 else max(512, low // 8)
+                step = max(32, low // 32)
                 source_len = len(source_text)
                 while high - low > step:
                     if math.ceil(source_len / high) >= len(best_metrics['records']):
@@ -3444,7 +3443,7 @@ def get_forecast_quote_entries(chunk, spans):
 
 def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
                                  check_source_cuts=False, segmentation=None,
-                                 title_context=False, on_unresolved=None,
+                                 title_context=True, on_unresolved=None,
                                  collect_entries=True):
     """Forecast Pass 2 entries and unresolved Step 1 chunks from a chunk layout."""
     segmentation = params.segmentation if segmentation is None else segmentation
@@ -3535,39 +3534,73 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
             contexts, surround, variant, texts, cast)
 
     if check_only:
-        candidates = []
+        singleton_output = max(256, output_per_entry)
+        exact_default_template = (
+            variant in (None, "default")
+            and not texts
+            and not params.attribute_user_prompt_template
+            and not params.user_prompt_template
+        )
         n_entries = len(predicted_entries)
+        text_jlen_cache = {}
+        dict_jlen_cache = {}
+
+        def get_text_jlen(idx):
+            val = text_jlen_cache.get(idx)
+            if val is None:
+                e = predicted_entries[idx]
+                val = (len(json.dumps(e["type"], ensure_ascii=False))
+                       + len(json.dumps(e["text"], ensure_ascii=False)))
+                text_jlen_cache[idx] = val
+            return val
+
+        def get_dict_jlen(idx):
+            val = dict_jlen_cache.get(idx)
+            if val is None:
+                val = len(json.dumps(predicted_entries[idx], ensure_ascii=False))
+                dict_jlen_cache[idx] = val
+            return val
+
+        best_candidate = None
         for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
             if any(resolved[index] is None for index, _ in indexed_batch):
                 pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
-                roster_extra = min(4096, 32 * estimated_names) if estimated_names else 0
-                best_in_batch = None
-                for index, entry in pending:
-                    if attribute_bounds is None:
-                        win_start = index // attribute_batch_size * attribute_batch_size
-                        win_end = min(win_start + attribute_batch_size, n_entries)
-                    else:
-                        win_start, win_end = attribute_bounds[index]
-                    prev_len = len(predicted_entries[index - 1]["text"]) if index - 1 >= win_start else 0
-                    next_len = len(predicted_entries[index + 1]["text"]) if index + 1 < win_end else 0
-                    score = len(entry["text"]) + prev_len + next_len + roster_extra
-                    if best_in_batch is None or score > best_in_batch[0]:
-                        best_in_batch = (score, index, entry, estimated_roster)
-                if best_in_batch is not None:
-                    candidates.append(best_in_batch)
+                if not exact_default_template:
+                    for index, entry in pending:
+                        system_prompt, user_prompt = build_planned_attribute([(index, entry)], roster=estimated_roster)
+                        if not does_request_fit_context(system_prompt, user_prompt, params, singleton_output,
+                                                        allow_retry_growth=True):
+                            raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
+                else:
+                    roster_len = len(", ".join(estimated_roster) or "(none yet)")
+                    for index, entry in pending:
+                        if attribute_bounds is None:
+                            win_start = index // attribute_batch_size * attribute_batch_size
+                            win_end = min(win_start + attribute_batch_size, n_entries)
+                        else:
+                            win_start, win_end = attribute_bounds[index]
+                        score = get_text_jlen(index) + roster_len
+                        if index - 1 >= win_start:
+                            score += 22 + get_dict_jlen(index - 1)
+                        if index + 1 < win_end:
+                            score += 18 + get_dict_jlen(index + 1)
+                        if context_chars:
+                            surround = build_window_surround(predicted_entries, [index], context_chars)
+                            if surround["before"]:
+                                score += len(SURROUND_BEFORE_HEADER) + len(surround["before"]) + 3
+                            if surround["after"]:
+                                score += len(SURROUND_AFTER_HEADER) + len(surround["after"]) + 3
+                        if best_candidate is None or score > best_candidate[0]:
+                            best_candidate = (score, index, entry, estimated_roster)
                 estimated_names += sum(resolved[index] is None for index, _ in pending)
                 if estimated_names:
                     estimated_roster = [*established, "R" * min(4096, 32 * estimated_names)]
-        if candidates:
-            max_score = max(item[0] for item in candidates)
-            singleton_output = max(256, output_per_entry)
-            for score, index, entry, roster_snapshot in candidates:
-                if score + 256 < max_score:
-                    continue
-                system_prompt, user_prompt = build_planned_attribute([(index, entry)], roster=roster_snapshot)
-                if not does_request_fit_context(system_prompt, user_prompt, params, singleton_output,
-                                                allow_retry_growth=True):
-                    raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
+        if best_candidate is not None:
+            _, index, entry, roster_snapshot = best_candidate
+            system_prompt, user_prompt = build_planned_attribute([(index, entry)], roster=roster_snapshot)
+            if not does_request_fit_context(system_prompt, user_prompt, params, singleton_output,
+                                            allow_retry_growth=True):
+                raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
         return
 
     for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
@@ -3638,14 +3671,16 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
             raise SourceCutError(cut['message'])
     chunks = [record["text"] for record in records]
     segmentation = settings["segmentation"]
-    if (plan_meta is not None and not check_source_cuts
-            and segmentation == params.segmentation
-            and plan_meta.get('forecast') is not None):
+    can_reuse_meta = (
+        plan_meta is not None
+        and not check_source_cuts
+        and segmentation == params.segmentation
+        and plan_meta.get('auto_quote_roles') == params.auto_quote_roles
+    )
+    if can_reuse_meta and plan_meta.get('forecast') is not None:
         predicted_entries, unresolved_analyses, chunks_without_quote_marks = plan_meta['forecast']
     else:
-        cached_analyses = (plan_meta.get('analyses')
-                           if plan_meta is not None and not check_source_cuts
-                           and segmentation == params.segmentation else None)
+        cached_analyses = plan_meta.get('analyses') if can_reuse_meta else None
         predicted_entries, unresolved_analyses, chunks_without_quote_marks = _forecast_quote_plan_entries(
             chunks, params, analyses=cached_analyses, records=records,
             check_source_cuts=check_source_cuts, segmentation=segmentation)
