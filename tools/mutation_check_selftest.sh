@@ -409,4 +409,45 @@ grep -q 'killed 1' "$log" || fail "normal run did not classify the mutant"
 checks=$((checks + 1))
 note "normal run completes and leaves the checkout unchanged"
 
+# --- 7. Inherited runtime-path variables must not reach mutmut tests. --------
+ENV_REPO=$T/env-repo
+make_repo "$ENV_REPO"
+cat > "$ENV_REPO/app/tests/test_tiny.py" <<'PY'
+import os
+import unittest
+
+from tiny import add
+
+
+class TinyTests(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(5, add(2, 3))
+
+    def test_runtime_path_env_vars_are_unset(self):
+        leaked = [
+            name for name in (
+                "ALEXANDRIA_DATA_DIR",
+                "ALEXANDRIA_RUNTIME_ROOT",
+                "ALEXANDRIA_MANUAL_LLM_DATA_DIR",
+                "ALEXANDRIA_REVIEW_CANCEL_FILE",
+            )
+            if name in os.environ
+        ]
+        self.assertEqual([], leaked, f"inherited runtime env vars leaked: {leaked}")
+        self.assertEqual("0", os.environ.get("ALEXANDRIA_GPU_LOCK_HELD"))
+PY
+git -C "$ENV_REPO" add app/tests/test_tiny.py
+git -C "$ENV_REPO" -c core.hooksPath=/dev/null commit -qm "pin runtime env unset"
+log=$T/runtime-env.log
+if ! run_wrapper "$ENV_REPO" "$log" \
+        "ALEXANDRIA_DATA_DIR=$T/caller-data" \
+        "ALEXANDRIA_RUNTIME_ROOT=$T/caller-runtime" \
+        "ALEXANDRIA_MANUAL_LLM_DATA_DIR=$T/caller-manual" \
+        "ALEXANDRIA_REVIEW_CANCEL_FILE=$T/caller-cancel"; then
+    fail "runtime-env isolation run failed: $(tail -10 "$log")"
+fi
+grep -q 'killed 1' "$log" || fail "runtime-env isolation run did not classify the mutant"
+checks=$((checks + 1))
+note "inherited runtime-path variables are unset before running mutmut"
+
 echo "selftest: PASS ($checks checks)"
