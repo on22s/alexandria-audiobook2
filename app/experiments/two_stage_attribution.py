@@ -78,7 +78,7 @@ def build_client(base_url, api_key="local", hosted=False, extra_body=None):
     # so the guard would only refuse a run that cannot collide with anything.
     if not hosted:
         require_free_gpu("two_stage_attribution")
-    from openai import OpenAI
+    from llm_provider import OpenAI
     client = OpenAI(base_url=base_url, api_key=api_key,
                     timeout=llm_timeout_seconds())
     if extra_body:
@@ -400,8 +400,8 @@ def main():
     ap.add_argument("--seed", type=int, default=20260819)
     ap.add_argument("--max-tokens", type=int, default=32)
     ap.add_argument("--reasoning", default="none",
-                    help="reasoning_effort sent to the server (none|low|medium|high). "
-                         "Anything but none needs --max-tokens large enough for the "
+                    help="reasoning_effort sent to the server (none|off|low|medium|high). "
+                         "Anything but none or off needs --max-tokens large enough for the "
                          "preamble; llama.cpp strips the reasoning from `content` "
                          "when served with --reasoning-format, so the answer parses.")
     ap.add_argument("--tag", default="current",
