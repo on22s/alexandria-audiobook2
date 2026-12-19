@@ -156,6 +156,24 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                                           "message_values": {"detail": books.BookTransactionError.DETAIL}}, reply.json())
                     journal.unlink()
 
+    def test_skip_refuses_whitespace_only_failed_chunk(self):
+        # A whitespace-only failed chunk must never be accepted as a blank NARRATOR row (#3443).
+        base_writer = depth._legacy_writer("It was dark. Rain fell.", chunk=1)
+
+        def write_blank_failed(tmp):
+            target = base_writer(tmp)
+            path = Path(three_pass_checkpoint_path(target))
+            checkpoint = json.loads(path.read_bytes())
+            checkpoint["failed"]["source"] = "  \n"
+            path.write_text(json.dumps(checkpoint), encoding="utf-8")
+            return target
+
+        response, unchanged, _ = depth.LegacyCheckpointDepthTests()._post(
+            write_blank_failed, "/api/generate_script/skip", {"chunk": 1})
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["missing_entries"], [f["code"] for f in response.json()["detail"]["findings"]])
+        self.assertTrue(unchanged)
+
     def test_legacy_first_chunk_must_have_no_accepted_rows(self):
         source = "It was dark. Rain fell."
         writer = depth._legacy_writer(source, chunk=1)
@@ -606,6 +624,24 @@ class SkipAllowListTests(unittest.TestCase):
         for source in ("The log reads it\u0313Stop now.", "Nia called\u0315Bring it.", "Rene\u0301\u0323 waited.",
                        "Nia waited \u0301there.", "\u0301Nia waited."):
             self.assertFalse(script._is_unmarked_skip_source(source), source)
+
+    def test_blank_source_is_refused(self):
+        for source in ("", "  \n", "\t \r\n"):
+            with self.subTest(source=source):
+                self.assertFalse(script._is_unmarked_skip_source(source))
+
+    def test_qualifying_word_first_satisfies_skip_script_rule(self):
+        # A qualifying word anywhere in the chunk satisfies the script rule, even
+        # when later runs of that script are single or repeated letters (#3399).
+        for source in (
+            "Nia waited a.",
+            "\u03b4\u03c1\u03cc\u03bc\u03bf\u03c2 \u03b1.",
+            "\u03b1\u03b2 waited \u03b1.",
+            "\u03b4\u03c1\u03cc\u03bc\u03bf\u03c2 \u03b1\u03b1.",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(script._is_unmarked_skip_source(source), source)
+        self.assertFalse(script._is_unmarked_skip_source("\u03b1 \u03b1\u03b1."))
 
     def test_a_hyphen_is_plain_only_between_two_letters(self):
         for source in ("The well-known road.", "Zoe\u0308-Ann waited.", "\u00c9le-de-ville waited."):
