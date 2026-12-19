@@ -191,6 +191,53 @@ class CastListTest(unittest.TestCase):
         cleaned, dropped = cast_list.get_cast_without_refused_aliases(CAST)
         self.assertEqual((CAST, []), (cleaned, dropped))
 
+    def test_standalone_main_ascii_stdout_saves_and_exits_zero_on_non_ascii_notice(self):
+        """#3350: printing a non-ASCII dropped-alias notice on strict ASCII stdout must not fail."""
+        with open(self.source, "w", encoding="utf-8") as handle:
+            handle.write("「こんにちは」と太郎は言った。")
+        reply = [{"name": "太郎", "aliases": ["NARRATOR"]}]
+        raw_out = io.BytesIO()
+        ascii_stdout = io.TextIOWrapper(raw_out, encoding="ascii", errors="strict")
+        with patch("generate_script.get_response_log_path",
+                   return_value=os.path.join(self.dir, "responses.log")), \
+                contextlib.redirect_stdout(ascii_stdout):
+            code, out = self.run_main(_Client(content=json.dumps(reply, ensure_ascii=False)))
+            ascii_stdout.flush()
+        self.assertEqual(0, code)
+        self.assertTrue(os.path.exists(out))
+        saved = json.loads(open(out, "rb").read().decode("utf-8"))
+        self.assertEqual([{"name": "太郎", "aliases": []}], saved["cast"])
+        printed = raw_out.getvalue().decode("ascii")
+        self.assertIn("Dropped alias NARRATOR from", printed)
+        self.assertIn("Cast list: 1 characters -> cast.json", printed)
+
+    def test_batch_config_sha256_accepts_match_and_refuses_mismatch(self):
+        """#3407: --batch-config-sha256 saves on match and refuses without LLM call on mismatch."""
+        from three_pass_generate import get_batch_config_digest
+        expected_digest = get_batch_config_digest({})
+        match_client = _Client()
+        with contextlib.redirect_stdout(io.StringIO()):
+            code, out = self.run_main(match_client, "--batch-config-sha256", expected_digest)
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(match_client.prompts))
+        self.assertTrue(os.path.exists(out))
+
+        os.remove(out)
+        mismatch_client = _Client()
+        stdout = io.StringIO()
+        with patch("config_settings.load_app_config", return_value={}), \
+                patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
+                patch("llm_provider.make_run_client", return_value=mismatch_client) as mock_make, \
+                contextlib.redirect_stdout(stdout):
+            bad_code = cast_list.main([
+                self.source, "--out", out, "--batch-config-sha256", "0" * 64,
+            ])
+        self.assertEqual(1, bad_code)
+        self.assertIn("Batch generation settings changed after sizing", stdout.getvalue())
+        self.assertEqual(0, len(mismatch_client.prompts))
+        mock_make.assert_not_called()
+        self.assertFalse(os.path.exists(out))
+
 
 if __name__ == "__main__":
     unittest.main()
