@@ -12,6 +12,7 @@ import numpy as np
 import soundfile as sf
 import tts
 from tests.test_batch_style_timeline import get_engine, get_torch
+from tests.test_support import apply_test_module_providers
 
 
 class NativeBatchSavedSeedTests(unittest.TestCase):
@@ -71,7 +72,7 @@ class NativeBatchSavedSeedTests(unittest.TestCase):
                 engine._estimate_max_batch_size.return_value = 4
             for chunk in chunks:
                 (root/f"temp_batch_{chunk['index']}.wav").write_bytes(b'prior output')
-            with patch.dict('sys.modules', {'torch': torch}), \
+            with apply_test_module_providers({'torch': torch}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 if public:
                     result = engine.generate_batch(chunks, config, str(root), batch_seed)

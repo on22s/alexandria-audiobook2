@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 from project import ProjectManager
 from tts import TTSEngine
+from tests.test_support import apply_test_module_providers
 from audio_validation import (GeneratedAudioError, get_maximum_speech_duration,
                               validate_generated_audio)
 from synthesis_audio import SynthesisJoinPolicy, assemble_synthesis_windows
@@ -337,7 +338,7 @@ class GeneratedSpeechPublicationTests(unittest.TestCase):
                             patch.object(pronunciation,'get_pronunciation_path',return_value=str(lexicon)), \
                             patch.object(engine,'_generate_voice_prepared',side_effect=single), \
                             patch.object(engine,'_init_local_custom',return_value=SimpleNamespace(generate_custom_voice=custom)), \
-                            patch.dict(sys.modules,{'torch':get_torch()}), \
+                            apply_test_module_providers({'torch':get_torch()}), \
                             contextlib.redirect_stdout(io.StringIO()):
                         result=manager.generate_chunk_audio(0) if mode=='single' else manager.generate_chunks_batch([0],batch_size=1)
                         self.assertEqual(success,bool(result[0] if mode=='single' else result['completed']),result)

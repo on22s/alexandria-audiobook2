@@ -87,7 +87,7 @@ class DatasetMetadataTrainingTests(unittest.TestCase):
             with self.subTest(malformed=malformed),tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp,'metadata.jsonl');raw=json.dumps({'audio':'sample.wav','text':'Hello.'})+'\n'+malformed+'\n';path.write_text(raw)
                 Path(tmp,'sample.wav').write_bytes(wav_bytes())
-                with patch.dict(sys.modules,{'librosa':SimpleNamespace(load=reference),
+                with apply_test_module_providers({'librosa':SimpleNamespace(load=reference),
                         'qwen_tts.core.models.modeling_qwen3_tts':SimpleNamespace(mel_spectrogram=mel)}):
                     with self.assertRaisesRegex(ValueError,'line 2'):
                         train_lora.load_dataset(tmp,object(),object(),'cpu',torch.float32,30)
@@ -100,7 +100,7 @@ class DatasetMetadataTrainingTests(unittest.TestCase):
                 with patch.object(sys,'argv',['train_lora.py','--data_dir',tmp,'--output_dir',tmp,'--device','cpu']):
                     args=train_lora.parse_args()
                 load=Mock(side_effect=AssertionError('invalid metadata loaded Base model'))
-                with patch.dict(sys.modules,{'qwen_tts':SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=load))}),patch.object(train_lora,'resolve_device',return_value='cpu'),patch.object(train_lora,'enable_rocm_optimizations'):
+                with apply_test_module_providers({'qwen_tts':SimpleNamespace(Qwen3TTSModel=SimpleNamespace(from_pretrained=load))}),patch.object(train_lora,'resolve_device',return_value='cpu'),patch.object(train_lora,'enable_rocm_optimizations'):
                     with self.assertRaisesRegex(ValueError,'line 1'):train_lora.train(args)
                 load.assert_not_called()
 

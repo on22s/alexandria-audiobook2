@@ -15,6 +15,7 @@ import tts
 from project import ProjectManager
 from routers import voices
 from tests.test_batch_style_timeline import get_engine, get_torch
+from tests.test_support import apply_test_module_providers
 from tests.test_voice_alias_saved import save as save_voice_config
 from tests import test_lora_generation_cache as lora_cache
 from adapter_checkpoint_transaction import save_adapter_checkpoint, get_adapter_generation_sha256
@@ -51,7 +52,7 @@ class BatchContractsTests(unittest.TestCase):
                         for _ in request['speaker']], 16000
 
             engine._init_local_custom = lambda: SimpleNamespace(generate_custom_voice=render)
-            with patch.dict(sys.modules, {'torch': get_torch()}):
+            with apply_test_module_providers({'torch': get_torch()}):
                 result = engine.generate_batch(chunks, config, tmp)
             self.assertEqual([1], result['completed'], result)
             self.assertEqual([(0, "No voice configuration for 'JOSÉ'.")], result['failed'])
@@ -252,7 +253,7 @@ class BatchContractsTests(unittest.TestCase):
             chunks = [{'speaker': name, 'text': 'Synthetic bounded line', 'index': index}
                       for index, name in enumerate(('A', 'A', 'B', 'B'))]
             # A call-recording estimator Mock would itself retain the model.
-            with patch.dict(lora_cache.sys.modules, {'qwen_tts': SimpleNamespace(Qwen3TTSModel=object())}), \
+            with apply_test_module_providers({'qwen_tts': SimpleNamespace(Qwen3TTSModel=object())}), \
                  patch.object(engine, '_load_model', side_effect=load), \
                  patch.object(engine, '_resolve_device', return_value='cpu'), \
                  patch.object(engine, '_enable_rocm_optimizations'), \
