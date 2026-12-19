@@ -1,0 +1,28 @@
+cff-version: "1.2.0"
+message: "If you use Alexandria Audiobook2, its attribution prompts, or its released adapters, please cite this repository."
+title: "Alexandria Audiobook2"
+type: software
+authors:
+  - alias: on22s
+repository-code: "https://github.com/on22s/alexandria-audiobook2"
+url: "https://github.com/on22s/alexandria-audiobook2"
+license: MIT
+abstract: "Alexandria Audiobook2 is a FastAPI application for converting books (TXT, MD, and EPUB) into multi-voice audiobooks. It uses an OpenAI-compatible language model to split text, attribute speakers, and write delivery instructions, synthesizes speech with local Qwen3-TTS or external Gradio TTS servers, and exports MP3, chaptered M4B, or Audacity packages. It also includes Voice Lab LoRA training tools and measured, rights-reviewed speaker-attribution adapters."
+keywords:
+  - audiobook
+  - text-to-speech
+  - qwen3-tts
+  - speaker-attribution
+  - dialogue-attribution
+  - multi-voice
+  - lora
+  - epub
+  - local-llm
+  - fastapi
+references:
+  - type: software
+    title: "alexandria-audiobook"
+    authors:
+      - alias: Finrandojin
+    repository-code: "https://github.com/Finrandojin/alexandria-audiobook"
+    license: MIT

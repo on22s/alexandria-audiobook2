@@ -1,8 +1,17 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Q&A Discussions
+    url: https://github.com/on22s/alexandria-audiobook2/discussions/categories/q-a
+    about: Ask setup, hardware, model, or workflow questions.
+  - name: Show and Tell
+    url: https://github.com/on22s/alexandria-audiobook2/discussions/categories/show-and-tell
+    about: Share generated audiobooks, voice setups, and tips.
   - name: Troubleshooting Wiki
     url: https://github.com/on22s/alexandria-audiobook2/wiki/Troubleshooting
-    about: Check here first — most common issues are already documented.
+    about: Check here first. Most common issues are already documented.
   - name: README (First Launch Guide)
     url: https://github.com/on22s/alexandria-audiobook2#first-launch-what-to-expect
     about: First-time setup, model downloads, VRAM requirements, and common pitfalls.
+  - name: Documentation Map
+    url: https://github.com/on22s/alexandria-audiobook2/blob/main/docs/README.md
+    about: Browse user guides, operations notes, results, and audits.
