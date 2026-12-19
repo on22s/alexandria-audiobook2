@@ -400,6 +400,16 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             self.assertIn(speaker, head_resolved,
                           (voices, speakers, main["unique"], head_unique))
 
+    @example(config=(
+        {"Jose": {"type": "custom", "voice": "Ryan", "seed": -1},
+         "JOSE": {"type": "custom", "voice": "Eric", "seed": -1}},
+        ("JOSÉ",),
+    ))
+    @example(config=(
+        {"JOSÉ": {"type": "custom", "voice": "Ryan", "seed": -1},
+         "josé": {"type": "custom", "voice": "Eric", "seed": -1}},
+        ("JOSE",),
+    ))
     @given(config=voice_configs())
     def test_voice_lookup_matches_main_or_follows_an_intended_fold(self, config):
         voices, speakers = config
@@ -423,7 +433,7 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             # shared by more than one stored key stays unresolved in
             # `get_voice_config_key`, so no separately configured voice is
             # chosen for another.
-            stored = tts.get_voice_config_key(speaker, head_config)
+            stored = tts.get_voice_config_key(speaker, voices)
             self.assertNotEqual(speaker, stored, (voices, speakers, speaker))
             self.assertEqual(get_speaker_identity_key(stored),
                              get_speaker_identity_key(speaker),
