@@ -76,6 +76,7 @@ class QuoteGate3437Tests(unittest.TestCase):
             ("He hummed the", "Yes, Sir", "that played on the radio."),
             ("They sang the", "Yes! We Have No Bananas", "which was popular then."),
             ("She read the", "Goodbye, Mr. Chips", "that lay on her desk."),
+            ("He printed the", "Wait! do not go!", "sign on the wall."),
         )
         for lead, quoted, tail in controls:
             for opener, closer in (('"', '"'), ("“", "”")):
@@ -133,6 +134,7 @@ class QuoteGate3437Tests(unittest.TestCase):
             ('She could use "light" magic easily.', "light"),
             ('She lost her "Oh! Calcutta!" tickets on the train.', "Oh! Calcutta!"),
             ('He played their "Yes! We Have No Bananas" record all night.', "Yes! We Have No Bananas"),
+            ('Her "Oh! Calcutta!" tickets were sold to a friend at the gate.', "Oh! Calcutta!"),
         )
         for text, term in lexical_cases:
             with self.subTest(lexical=text):
@@ -272,6 +274,9 @@ class QuoteGate3437Tests(unittest.TestCase):
         text = 'In vain was her "Please, sir, stop; please, Mr. Vale," repeated twice over.'
         qa = pq.analyze_outer_quote_regions(text, auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES)
         self.assertNotIn("NARRATOR", [role for _, _, role in qa.get("auto_quote_spans") or ()])
+        lexical = 'He kept his "Vol. II" on the shelf.'
+        qa_lex = pq.analyze_outer_quote_regions(lexical, auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES)
+        self.assertIn("NARRATOR", [role for _, _, role in qa_lex.get("auto_quote_spans") or ()])
 
 
 class QuoteGate3260Tests(unittest.TestCase):
@@ -494,6 +499,15 @@ class QuoteGate3260Tests(unittest.TestCase):
             pq.validate_segment_quality(inch_text, [_seg(inch_text)], qa_inch, auto_quote_roles=True)["passed"]
         )
 
+        # Single-paragraph quote after a letter cue stays SPOKEN even when another quote in the chunk has continuations.
+        for sibling_text in (
+            'The letter ran thus:\n\n"Part 1."\n\n"Later para 1.\n\n"Later para 2."',
+            '"Earlier para 1.\n\n"Earlier para 2."\n\nThe letter ran thus:\n\n"Part 1."',
+        ):
+            with self.subTest(sibling_cont=sibling_text):
+                qa_sib = pq.analyze_outer_quote_regions(sibling_text, auto_quote_roles=True)
+                self.assertNotIn(None, [role for _, _, role in qa_sib.get("auto_quote_spans") or ()])
+
     def test_is_false_strict_continuation_pairing_boundaries(self):
         text = '"First.\n\n"Second.\n\n"Third."'
         pos2 = text.index('"Second')
@@ -516,10 +530,15 @@ class QuoteGate3260Tests(unittest.TestCase):
                 text, [(0, pos2), (1, 5), (pos3, end)], paired, continuations
             )
         )
-        # Pair starting at continuation opener does not close at paired end (b != pb) -> False.
+        # Pair starting at continuation opener does not close at paired end (b < pb or b > pb) -> False.
         self.assertFalse(
             pq._is_false_strict_continuation_pairing(
                 text, [(0, pos2), (pos3, end - 1)], paired, continuations
+            )
+        )
+        self.assertFalse(
+            pq._is_false_strict_continuation_pairing(
+                text, [(0, pos2), (pos3, end)], [(0, end - 1)], continuations
             )
         )
         # Pair starting at continuation opener has no enclosing paired start (pa > a) -> False.
