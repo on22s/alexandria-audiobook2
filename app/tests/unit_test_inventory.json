@@ -6027,6 +6027,7 @@
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_frozen_case_folding_and_mutant_guards"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_frozen_reply_controls"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_frozen_reporting_clause_controls"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_hf_mutation_survivor_guards"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_score13_witnesses_keep_main_with_the_original_lead"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_shapes_the_old_pairing_reads_consistently_are_unchanged"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_straight_text_with_one_paragraph_per_line_reopens_at_the_line"

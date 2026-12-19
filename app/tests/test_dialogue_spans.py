@@ -7902,6 +7902,71 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         self.assertEqual(["ELI", "ELI"],
                          [r["speaker"] for r in apply_dialogue_map(lbl_rows, lbl_src)["entries"]])
 
+    def test_round3_hf_mutation_survivor_guards(self):
+        # Targeted tests killing non-equivalent survivors from HF mutation_changed.sh.
+        # 1. _is_english_manner_adverb length boundary (len >= 5: 5-char 'dryly' vs 4-char 'only').
+        self._assert_releases("she said dryly.", '"Steady!" she said.')
+        self._assert_keeps_main("she said only.", '"Steady!" she said.')
+
+        # 2. _is_corroborated_reply_role explicit 'a <role>' and 'an <role>' forms.
+        for tail, names in (("answered a sailor.", ("A SAILOR",)),
+                            ("replied an officer.", ("AN OFFICER",))):
+            with self.subTest(role_art=tail):
+                src = f'{self._REPLY_LEAD} {tail}\n\n"Steady!" she said.'
+                rows = [dict(text=t, speaker="MIKA", type="SPOKEN") for t in
+                        ("The “padlock", tail, "Steady!", "she said.")]
+                after, _ = apply_source_narration(
+                    mark_entries(rows, src, "paired_quotes", speaker_names=names))
+                self.assertEqual("NARRATOR", after[1]["speaker"])
+
+        # 3. _read_reply_participle_tail: !/? terminal, 5-char abbr, bare capitalized
+        # object, -red/-eed noun/adj after non-modifier, and `and <non-participle>` / caps.
+        for tail in (
+                "she said, smiling!",
+                "she said, smiling?!",
+                "she said, saluting Comdr. Vale.",
+                "she said, facing Ada.",
+                "she said, watching the oak steed."):
+            with self.subTest(part_release=tail):
+                self._assert_releases(tail, '"Steady!" she said.')
+        for tail in (
+                "she said, smiling and nothing.",
+                "she said, smiling and Nodding.",
+                "she said, reaching for the rope and nothing.",
+                "she said, reaching for the rope and Nodding."):
+            with self.subTest(part_keep=tail):
+                self._assert_keeps_main(tail, '"Steady!" she said.')
+                self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
+
+        # 4. _is_only_spanish_pps: has_det on non-voz noun, 'e' coordination, number
+        # agreement, and invalid PP head (numeral/determiner).
+        anchors = '\n\n"One." "Two." "Three." "Four." "Five."'
+        for mid in (
+                "Bruna ha dicho con una sonrisa suave.",
+                "Bruna ha dicho con calma e ironía.",
+                "Mr. Vale said.",
+                "민수가 고개를 끄덕이면서 말했다."):
+            with self.subTest(mut_tag=mid):
+                src = f"「最初の段落。\n\n{mid}\n\n最後の段落。」{anchors}"
+                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
+                        for t in ("最初の段落。", mid, "最後の段落。")]
+                self.assertEqual(["ELI", "NARRATOR", "NARRATOR"],
+                                 [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
+        for mid in (
+                "Bruna ha dicho con la voz suaves.",
+                "Bruna ha dicho con tres.",
+                "Bruna ha dicho con el.",
+                "Mr. VALE said.",
+                "지수가 나한테 말했다.",
+                "민수가 거짓을 말했다.",
+                "민수가 조용히 천천히 부드럽게 단단히 말했다."):
+            with self.subTest(mut_speech=mid):
+                src = f"「Watch the ramp.\n\n{mid}\n\nIt is moving.」{anchors}"
+                rows = [dict(text=t, type="SPOKEN", speaker="ELI")
+                        for t in ("Watch the ramp.", mid, "It is moving.")]
+                self.assertEqual(["ELI", "ELI", "ELI"],
+                                 [r["speaker"] for r in apply_dialogue_map(rows, src)["entries"]])
+
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with
         # the damaged title starts after that break. It never continued.
