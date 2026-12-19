@@ -5,8 +5,9 @@ from review_startup import get_exception_evidence, get_path_free_text, get_safe_
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
-from book_state_transaction import (BookTransactionError, ensure_book_state, get_book_journal_status, reuse_book_state,
-    get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token)
+from book_state_transaction import (ensure_book_state, reuse_book_state,
+    get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token,
+    raise_if_book_journal_invalid)
 from voice_storage import raise_book_fault, translate_book_storage_errors
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
@@ -1682,7 +1683,7 @@ class AbsCancelRequest(BaseModel):
 
 
 def _abs_book_check(token):
-    with ensure_book_state(DATA_DIR):
+    with ensure_book_state(DATA_DIR, guard=lambda: raise_if_book_journal_invalid(DATA_DIR)):
         check_chunk_identity(0, token)
 
 
@@ -1777,7 +1778,8 @@ def _list_abs_libraries_sync(base_url):
 
 @router.post('/api/abs/preview')
 async def preview_abs_send(request: AbsPreviewRequest):
-    return await asyncio.to_thread(_preview_abs_send_sync, request)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(_preview_abs_send_sync, request)
 
 
 def _preview_abs_send_sync(request):
@@ -2479,8 +2481,7 @@ def _get_chapter_export_listing():
     def check_journal():
         # recover=False treats pending and damaged journals alike. Check
         # under the same lock without finishing a pending book switch.
-        if get_book_journal_status(DATA_DIR) == "invalid":
-            raise BookTransactionError(BookTransactionError.DETAIL)
+        raise_if_book_journal_invalid(DATA_DIR)
 
     try:
         with ensure_book_state(DATA_DIR, timeout=0, recover=False, guard=check_journal):
@@ -3538,7 +3539,8 @@ def _validated_epub_bytes():
 
 @router.get("/api/readaloud_epub")
 async def download_readaloud_epub():
-    _receipt, raw = await asyncio.to_thread(_validated_epub_bytes)
+    with translate_book_storage_errors():
+        _receipt, raw = await asyncio.to_thread(_validated_epub_bytes)
     return Response(raw, media_type="application/epub+zip",
                     headers={'Content-Disposition': 'attachment; filename="readaloud.epub"',
                              'Cache-Control': 'no-store'})
@@ -3550,7 +3552,8 @@ async def download_readaloud_epub_audio():
         receipt, _raw = _validated_epub_bytes()
         return _serve_bound_audio(receipt["audio_sha256"], "audiobook.mp3",
                                   "EPUB read-aloud")
-    return await asyncio.to_thread(load)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(load)
 
 
 @router.get("/api/audiobook_m4b")

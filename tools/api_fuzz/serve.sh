@@ -51,6 +51,7 @@ port="$("$APIFUZZ_PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
     exec "$APIFUZZ_PY" -I -B "$APIFUZZ_SANDBOX" confine "$srv" -- \
         env -u DBUS_SESSION_BUS_ADDRESS -u DBUS_SYSTEM_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
         HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= \
+        OPENBLAS_NUM_THREADS=1 \
         HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
         HF_HOME="$cache/hf" XDG_CACHE_HOME="$cache" TORCH_HOME="$cache/torch" \
         HOME="$srv/home" TMPDIR="$srv/tmp" XDG_CONFIG_HOME="$srv/xdg/config" \

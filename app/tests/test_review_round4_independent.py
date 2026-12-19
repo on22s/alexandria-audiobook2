@@ -17,8 +17,6 @@ from tests import test_review_source_spans as spans
 from utils import atomic_json_write, file_lock
 
 HERE = Path(__file__).resolve().parent
-ARTIFACTS = Path(tempfile.mkdtemp(prefix='aa2-round4-'))
-print(f'Artifacts {ARTIFACTS}', flush=True)
 LAYOUTS = list(itertools.permutations(['text','speaker','instruct','custom']))
 def rows(texts, speaker='MIRA'):
     result = []
@@ -47,7 +45,9 @@ def digest(data):
 
 class Independent(unittest.TestCase):
     def setUp(self):
-        self.root = ARTIFACTS / self._testMethodName
+        self._temp = tempfile.TemporaryDirectory(prefix='aa2-round4-')
+        self.addCleanup(self._temp.cleanup)
+        self.root = Path(self._temp.name) / self._testMethodName
         self.root.mkdir()
         self.steps = []
         self.src = self.root/'input.json'

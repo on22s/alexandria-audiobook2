@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 INVENTORY_PATH = Path(__file__).with_name("unit_test_inventory.json")
@@ -282,6 +283,7 @@ class TestInventoryTests(unittest.TestCase):
             (root / 'tests/__init__.py').touch()
             app = Path(__file__).resolve().parents[1]
             shutil.copyfile(app / 'update_test_inventory.py', root / 'update_test_inventory.py')
+            shutil.copyfile(app / 'api_test_support.py', root / 'api_test_support.py')
             shutil.copyfile(app / 'utils.py', root / 'utils.py')
             shutil.copyfile(app.parent / 'gpu_stats.py', root.parent / 'gpu_stats.py')
             shutil.copyfile(app / 'loaded_module_code.py', root / 'loaded_module_code.py')
@@ -869,8 +871,18 @@ class UncollectedTestGuardTests(unittest.TestCase):
                 (root / filename).write_text(body, encoding="utf-8")
             original = tests.__path__
             tests.__path__ = [str(root)]
+            ceiling = str(root.resolve().parent)
+            original_git_env = get_isolated_git_environment
             try:
-                return get_unit_test_inventory(root)
+                with patch.object(
+                    sys.modules[__name__],
+                    "get_isolated_git_environment",
+                    side_effect=lambda extra=None: {
+                        **original_git_env(extra),
+                        "GIT_CEILING_DIRECTORIES": ceiling,
+                    },
+                ):
+                    return get_unit_test_inventory(root)
             except InventoryUnavailable as error:
                 return error
             finally:
@@ -1234,11 +1246,21 @@ class UncollectedTestGuardTests(unittest.TestCase):
                 encoding="utf-8")
             original = tests_package.__path__
             tests_package.__path__ = [str(root)]
+            ceiling = str(root.resolve().parent)
+            original_git_env = get_isolated_git_environment
             try:
                 def current_differences():
-                    return updater.get_inventory_differences(
-                        json.loads(inventory.read_text(encoding="utf-8")),
-                        get_unit_test_inventory(root))
+                    with patch.object(
+                        sys.modules[__name__],
+                        "get_isolated_git_environment",
+                        side_effect=lambda extra=None: {
+                            **original_git_env(extra),
+                            "GIT_CEILING_DIRECTORIES": ceiling,
+                        },
+                    ):
+                        return updater.get_inventory_differences(
+                            json.loads(inventory.read_text(encoding="utf-8")),
+                            get_unit_test_inventory(root))
                 with patch.object(updater, "find_untracked_test_modules",
                                   return_value=[]), \
                      patch.object(updater, "check_inventory",
