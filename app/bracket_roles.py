@@ -18,7 +18,7 @@ sentence or a quotation keep today's handling. The brackets stay in the text.
 import re
 
 from dialogue_spans import BLANK_LINE
-from bracket_html import get_html_lines, is_damaged_html_tag
+from bracket_html import get_html_lines, get_html_tag, is_damaged_html_tag
 
 BRACKET_SHAPES = {
     "square": (("[", "]"), ("［", "］")),
@@ -114,29 +114,46 @@ def get_book_bracket_roles(state):
     return get_bracket_roles(state.get(BRACKET_ROLES_KEY))
 
 
-def _get_whole_bracket_shape(paragraph):
-    """-> the one shape a paragraph is made of, or None."""
+def _get_whole_bracket_shape_or_reason(paragraph):
+    """-> (shape, excluded_reason) for a whole-bracket paragraph.
+
+    `excluded_reason` is one of None, 'html_markup', or 'ornament' when a
+    paragraph is made solely of brackets of one shape (or a damaged HTML tag)
+    and excluded by the detector (#2988).
+    """
     if is_damaged_html_tag(paragraph.strip()):
-        return None
+        return None, "html_markup"
     spans = sorted((match.start(), match.end(), shape)
                    for shape, pattern in _SPAN_PATTERNS for match in pattern.finditer(paragraph))
     kept, last = [], -1
+    has_non_alnum = False
     for start, end, shape in spans:
         if start >= last:
             span = paragraph[start:end]
             if not any(char.isalnum() for char in span):
-                return None
+                has_non_alnum = True
             kept.append((start, end, shape))
             last = end
     if not kept:
-        return None
+        return None, None
     residue = paragraph
     for start, end, _ in reversed(kept):
         residue = residue[:start] + residue[end:]
     if _RESIDUE.sub("", residue):
-        return None
+        return None, None
     shapes = {shape for _, _, shape in kept}
-    return shapes.pop() if len(shapes) == 1 else None
+    if len(shapes) != 1:
+        return None, None
+    shape = shapes.pop()
+    if has_non_alnum:
+        return shape, ("html_markup" if shape == "angle" and get_html_tag(paragraph.strip()) else "ornament")
+    return shape, None
+
+
+def _get_whole_bracket_shape(paragraph):
+    """-> the one shape a paragraph is made of, or None."""
+    shape, excluded = _get_whole_bracket_shape_or_reason(paragraph)
+    return shape if excluded is None else None
 
 
 def _iter_paragraphs(chunk):
@@ -180,16 +197,7 @@ def _locate_rows(chunk, rows):
     return spans
 
 
-def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto_quote_roles=False):
-    """-> [(start, end, shape, role)] for the paragraphs `roles` changes, in order.
-
-    A paragraph counts when it is made of spans of one shape and punctuation,
-    its shape's role is not narration, and it lies inside a NARRATOR region of
-    `quote_analysis`, the analysis the Step 1 gate reads. A paragraph inside a
-    quotation, including one the chunk opens inside, is in a SPOKEN region.
-    """
-    if not roles or not isinstance(chunk, str):
-        return []
+def _get_narration_and_html(chunk, quote_analysis, *, system_rows=(), auto_quote_roles=False):
     quote_analysis = quote_analysis or {}
     if system_rows:
         from pass_quality import get_system_quote_analysis
@@ -204,6 +212,21 @@ def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto
     html = quote_analysis.get("html_lines")
     if html is None:
         html = get_html_lines([chunk])[0] if "<" in chunk else {}
+    return narration, html
+
+
+def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto_quote_roles=False):
+    """-> [(start, end, shape, role)] for the paragraphs `roles` changes, in order.
+
+    A paragraph counts when it is made of spans of one shape and punctuation,
+    its shape's role is not narration, and it lies inside a NARRATOR region of
+    `quote_analysis`, the analysis the Step 1 gate reads. A paragraph inside a
+    quotation, including one the chunk opens inside, is in a SPOKEN region.
+    """
+    if not roles or not isinstance(chunk, str):
+        return []
+    narration, html = _get_narration_and_html(
+        chunk, quote_analysis, system_rows=system_rows, auto_quote_roles=auto_quote_roles)
     paragraphs = []
     for start, end in _iter_paragraphs(chunk):
         shape = _get_whole_bracket_shape(chunk[start:end])
@@ -221,6 +244,50 @@ def get_bracket_paragraphs(chunk, quote_analysis, roles, *, system_rows=(), auto
             else:
                 paragraphs.append((start, end, shape, role))
     return paragraphs
+
+
+def get_excluded_bracket_paragraph_counts(chunk, quote_analysis, roles, *, system_rows=(),
+                                          auto_quote_roles=False):
+    """-> {'html_markup', 'inside_quotation', 'ornament', 'total'} excluded by the detector (#2988).
+
+    Counts whole-bracket paragraphs (or angle-bracket lines) that match a
+    configured non-narration shape but are excluded by the detector rather than
+    dropped or reworded by a model reply.
+    """
+    counts = {"html_markup": 0, "inside_quotation": 0, "ornament": 0, "total": 0}
+    if not roles or not isinstance(chunk, str):
+        return counts
+    narration, html = _get_narration_and_html(
+        chunk, quote_analysis, system_rows=system_rows, auto_quote_roles=auto_quote_roles)
+    for start, end in _iter_paragraphs(chunk):
+        text = chunk[start:end]
+        shape, excluded = _get_whole_bracket_shape_or_reason(text)
+        if excluded == "html_markup":
+            if roles.get("angle", "narration") != "narration":
+                counts["html_markup"] += 1
+            continue
+        role = roles.get(shape, "narration") if shape else "narration"
+        if role == "narration":
+            continue
+        if excluded == "ornament":
+            counts["ornament"] += 1
+            continue
+        if not any(low <= start and end <= high for low, high in narration):
+            counts["inside_quotation"] += 1
+            continue
+        if shape == "angle" and "<" in text:
+            for line in re.finditer(r"[^\n]+", text):
+                left = start + line.start() + len(line[0]) - len(line[0].lstrip())
+                right = start + line.start() + len(line[0].rstrip())
+                reading = html.get(left, "story")
+                if reading == "markup":
+                    counts["html_markup"] += 1
+                else:
+                    _, line_excluded = _get_whole_bracket_shape_or_reason(chunk[left:right])
+                    if line_excluded in ("html_markup", "ornament"):
+                        counts[line_excluded] += 1
+    counts["total"] = counts["html_markup"] + counts["inside_quotation"] + counts["ornament"]
+    return counts
 
 
 def _get_paragraph_rows(chunk, spans, paragraph):
