@@ -75,7 +75,7 @@
 #   AA2_MUTATION_KEEP=1        keep the scratch tree for debugging
 #
 # Setup traps this script handles (each one failed in the 2026-12-17 trials):
-#   * fermut --diff-only fails when PATH is a single file: PATH is app/.
+#   * fermut --diff-only fails when PATH is a single file: PATH is app, tools, or .
 #   * Per-test coverage must be built by pytest from the repository root, or
 #     every mutant is a pytest usage error.
 #   * fermut's schemata mode collects all of app/tests and fails: --no-schemata.
@@ -231,9 +231,14 @@ for a in "$@"; do
                     *.py) ;;
                     *) die "module under tools/ must be a .py file, got '$a'" ;;
                 esac
+                [ ! -L "$ROOT/$m" ] || die "module must be a regular file, not a symlink: $m"
+                ! path_has_symlink_component "$ROOT" "$m" || \
+                    die "module path must not traverse a symlink: $m"
                 [ -f "$ROOT/$m" ] || die "no such module: $m"
                 git -C "$ROOT" ls-files --error-unmatch -- "$m" >/dev/null 2>&1 || \
                     die "$m is not tracked; only tracked files are copied"
+                is_tracked_regular_file "$ROOT" "$m" || \
+                    die "module must be a tracked regular file, not a symlink: $m"
                 modules+=("$m")
                 module_repo_paths+=("$m")
                 has_tools=1
@@ -248,9 +253,14 @@ for a in "$@"; do
                 case "$m" in
                     tests/*|tools/*) die "module must be a production file under app/ or tools/, got '$a'" ;;
                 esac
+                [ ! -L "$ROOT/app/$m" ] || die "module must be a regular file, not a symlink: app/$m"
+                ! path_has_symlink_component "$ROOT" "app/$m" || \
+                    die "module path must not traverse a symlink: app/$m"
                 [ -f "$ROOT/app/$m" ] || die "no such module: app/$m"
                 git -C "$ROOT" ls-files --error-unmatch -- "app/$m" >/dev/null 2>&1 || \
                     die "app/$m is not tracked; only tracked files are copied"
+                is_tracked_regular_file "$ROOT" "app/$m" || \
+                    die "module must be a tracked regular file, not a symlink: app/$m"
                 modules+=("$m")
                 module_repo_paths+=("app/$m")
                 has_app=1
@@ -453,6 +463,8 @@ copy_named_github_files "$ROOT" "$REPO" "${test_modules[@]}"
 
 # Two-commit history: base versions of the named modules, then the head.
 for rel in "${module_repo_paths[@]}"; do
+    ! path_has_symlink_component "$REPO" "$rel" || \
+        fatal "$rel is a symlink or traverses a symlink in the scratch copy"
     [ -f "$REPO/$rel" ] || fatal "$rel is not available in the scratch copy"
 done
 mkdir -p "$WORK/head"
@@ -460,6 +472,9 @@ for rel in "${module_repo_paths[@]}"; do
     mkdir -p "$WORK/head/$(dirname "$rel")"
     cp -p "$REPO/$rel" "$WORK/head/$rel"
     if git -C "$ROOT" cat-file -e "$merge_base:$rel" 2>/dev/null; then
+        ! path_has_symlink_component "$REPO" "$rel" || \
+            fatal "$rel is a symlink or traverses a symlink in the scratch copy"
+        rm -f "$REPO/$rel"
         git -C "$ROOT" show "$merge_base:$rel" > "$REPO/$rel"
     else
         rm -f "$REPO/$rel"   # new module: every line is a changed line

@@ -12839,6 +12839,10 @@
     , "tests.test_mutation_changed_report.FirstFailureTests.test_chained_traceback_gives_the_last_exception"
     , "tests.test_mutation_changed_report.FirstFailureTests.test_first_failing_test_and_its_error_line"
     , "tests.test_mutation_changed_report.FirstFailureTests.test_timeout_and_output_without_a_unittest_failure"
+    , "tests.test_mutation_changed_report.RepoRelativePathTests.test_cli_help_describes_app_and_tools_paths"
+    , "tests.test_mutation_changed_report.RepoRelativePathTests.test_main_header_lists_multiple_modules_without_app_tools_leak"
+    , "tests.test_mutation_changed_report.RepoRelativePathTests.test_read_fermut_and_cosmic_ray_keep_tools_repo_relative"
+    , "tests.test_mutation_changed_report.RepoRelativePathTests.test_repo_rel_normalizes_app_tools_dot_slash_and_bare_paths"
     , "tests.test_mutation_changed_report.ReportTests.test_capped_run_reports_executed_of_planned"
     , "tests.test_mutation_changed_report.ReportTests.test_clean_run_merges_by_line_and_exits_0"
     , "tests.test_mutation_changed_report.ReportTests.test_failed_tool_keeps_the_other_tools_results"
@@ -12854,7 +12858,9 @@
     "tests.test_mutation_copy_common.MutationCopyContractTests.test_both_wrappers_source_shared_helper_without_duplicating_exclusions"
     , "tests.test_mutation_copy_common.MutationCopyContractTests.test_changed_selftest_pins_all_four_runtime_env_vars_and_non_tmpfs_note"
     , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_copies_tracked_edits_and_named_runtime_files_only"
+    , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_copy_named_github_and_runtime_refuses_untracked_traversal_and_symlinks"
     , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_inaccessible_tracked_file_invokes_fail_callback"
+    , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_is_safe_repo_rel_path_and_is_tracked_regular_file_edge_cases"
   ]
   , "test_name_attestation_short_titles": [
     "tests.test_name_attestation_short_titles.NameAttestationShortTitleTests.test_exact_short_source_boundary_and_rejection_message"

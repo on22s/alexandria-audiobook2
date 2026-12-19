@@ -115,6 +115,8 @@ def _git_commit_is_in_history(git):
             return False
     commit = git.get("commit")
     if "ancestry_rewritten_to" in git:
+        if git.get("dirty") is not True:
+            return False
         ancestry = git["ancestry_rewritten_to"]
         if not is_valid_ancestry_rewritten_to(ancestry, commit):
             return False
@@ -469,7 +471,7 @@ def inspect_artifact(name):
     # unreachable objects retained in one checkout's object database.
     if in_history is not True:
         problems.append("recorded commit ancestry is not verified in current history")
-    elif "ancestry_rewritten_to" not in git:
+    elif "ancestry_rewritten_to" not in git or git.get("dirty") is not True:
         prov_problem = _harness_provenance_problem(git)
         if prov_problem:
             problems.append(

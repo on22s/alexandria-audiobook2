@@ -941,6 +941,60 @@ AA2_MUTATION_TMP=$T/tmp_bad AA2_MUTATION_REPORT_DIR=$T/rep_bad \
     "$R/tools/mutation_changed.sh" HEAD~1 tools/listening_lab/ignored.py tests.test_tools_helper > /dev/null 2> "$T/run_ignored.err" || rc=$?
 [ "$rc" = 1 ] || fail "excluded tools/listening_lab/ignored.py: exit $rc, want 1"
 grep -q 'not available in the scratch copy' "$T/run_ignored.err" || fail "excluded file did not give clear error"
+
+# Tracked symlinks under both tools/ and app/ (plus symlinked parent dirs and
+# materialized 120000 entries) must be refused without touching external targets.
+R_SYM=$T/repo_sym
+OUT_SYM=$T/outside_target.py
+printf 'def keep(x):\n    return x + 1\n' > "$OUT_SYM"
+chmod 444 "$OUT_SYM"
+sym_stat_before=$(stat -c '%i %Y %s %a' "$OUT_SYM")
+make_tools_repo "$R_SYM"
+mkdir -p "$R_SYM/tools/realdir" "$R_SYM/app/realdir"
+printf 'def x(): return 1\n' > "$R_SYM/tools/sym_from_reg.py"
+printf 'def y(): return 1\n' > "$R_SYM/app/sym_from_reg.py"
+ln -s "$OUT_SYM" "$R_SYM/tools/sym_both.py"
+ln -s "$OUT_SYM" "$R_SYM/app/sym_both.py"
+ln -s "../app/pkg/calc.py" "$R_SYM/tools/sym_in_repo.py"
+ln -s "missing.py" "$R_SYM/tools/sym_broken.py"
+ln -s "realdir" "$R_SYM/tools/symdir"
+printf 'def z(): return 1\n' > "$R_SYM/tools/realdir/inside.py"
+ln -s "realdir" "$R_SYM/app/symdir"
+printf 'def w(): return 1\n' > "$R_SYM/app/realdir/inside.py"
+mat_oid=$(printf '%s' "$OUT_SYM" | g -C "$R_SYM" hash-object -w --stdin)
+g -C "$R_SYM" update-index --add --cacheinfo "120000,$mat_oid,tools/sym_mat.py"
+printf '%s' "$OUT_SYM" > "$R_SYM/tools/sym_mat.py"
+g -C "$R_SYM" add tools/sym_from_reg.py app/sym_from_reg.py tools/sym_both.py app/sym_both.py \
+    tools/sym_in_repo.py tools/sym_broken.py tools/symdir tools/realdir/inside.py \
+    app/symdir app/realdir/inside.py
+g -C "$R_SYM" commit -q -m "sym base"
+rm "$R_SYM/tools/sym_from_reg.py" "$R_SYM/app/sym_from_reg.py"
+ln -s "$OUT_SYM" "$R_SYM/tools/sym_from_reg.py"
+ln -s "$OUT_SYM" "$R_SYM/app/sym_from_reg.py"
+g -C "$R_SYM" add tools/sym_from_reg.py app/sym_from_reg.py
+g -C "$R_SYM" commit -q -m "sym head"
+for sym_target in \
+    "tools/sym_from_reg.py" \
+    "tools/sym_both.py" \
+    "tools/sym_in_repo.py" \
+    "tools/sym_broken.py" \
+    "tools/sym_mat.py" \
+    "tools/symdir/inside.py" \
+    "app/sym_from_reg.py" \
+    "app/sym_both.py" \
+    "app/symdir/inside.py"; do
+    rc=0
+    AA2_MUTATION_TMP=$T/tmp_sym AA2_MUTATION_REPORT_DIR=$T/rep_sym \
+        AA2_MUTATION_TOOLS=cosmic-ray \
+        "$R_SYM/tools/mutation_changed.sh" HEAD~1 "$sym_target" tests.test_tools_helper > /dev/null 2> "$T/run_sym.err" || rc=$?
+    [ "$rc" = 2 ] || { cat "$T/run_sym.err" >&2; fail "symlink refusal for '$sym_target': exit $rc, want 2"; }
+    grep -q 'symlink' "$T/run_sym.err" || { cat "$T/run_sym.err" >&2; fail "symlink refusal for '$sym_target' lacked symlink message"; }
+done
+sym_stat_after=$(stat -c '%i %Y %s %a' "$OUT_SYM")
+chmod 644 "$OUT_SYM"
+[ "$sym_stat_before" = "$sym_stat_after" ] || fail "external target was touched: '$sym_stat_before' -> '$sym_stat_after'"
+[ "$(cat "$OUT_SYM")" = "$(printf 'def keep(x):\n    return x + 1')" ] || fail "external target content changed"
+note "tools/ and app/ symlink refusals: tracked, broken, materialized 120000, and parent-dir symlinks refused; external target untouched"
 note "tools/ refusals: traversal, non-.py, missing, untracked, app/tools/, absolute, and excluded paths rejected"
 
 note "PASS"

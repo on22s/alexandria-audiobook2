@@ -55,7 +55,7 @@ def iter_json_array_items(text: str, key: str):
 
 
 def _repo_rel(module: str) -> str:
-    rel = Path(module).as_posix().removeprefix("./")
+    rel = Path(module).as_posix()
     if rel.startswith(("app/", "tools/")):
         return rel
     return f"app/{rel}"
@@ -408,7 +408,7 @@ def main(argv=None) -> int:
     p.add_argument("--times", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--json-out", type=Path, required=True)
-    p.add_argument("modules", nargs="+", help="module paths relative to app/")
+    p.add_argument("modules", nargs="+", help="module paths under app/ or tools/ (bare paths are relative to app/)")
     args = p.parse_args(argv)
     fermut = cr = None
     if _counted(args.fermut_status) and args.fermut_json.is_file():
