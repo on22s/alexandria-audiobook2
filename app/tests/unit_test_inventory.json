@@ -3315,7 +3315,8 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout"
   ]
   , "test_casting_api": [
-    "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
+    "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
+    , "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_unreadable_marks_logs_cause_without_leaking_path"
@@ -19064,6 +19065,12 @@
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_oversized_upload_cleanup_leaves_other_requests_responsive"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_parallel_admissions_cannot_both_consume_the_same_free_bytes"
     , "tests.test_script_upload_quota.ScriptUploadQuotaTests.test_unsupported_extensions_store_no_files"
+  ]
+  , "test_sec_err_2": [
+    "tests.test_sec_err_2.SecErr2Tests.test_abs_send_reports_damaged_legacy_and_busy_journals"
+    , "tests.test_sec_err_2.SecErr2Tests.test_download_routes_report_damaged_legacy_and_pending_journals_without_recovery"
+    , "tests.test_sec_err_2.SecErr2Tests.test_epub_readaloud_409_logs_oserror_cause_without_leaking_path"
+    , "tests.test_sec_err_2.SecErr2Tests.test_japanese_casting_marks_corrupt_uses_matching_term"
   ]
   , "test_second_english_selection": [
     "tests.test_second_english_selection.SecondEnglishSelectionTests.test_duplicate_voice_or_adapter_refuses_before_workers"

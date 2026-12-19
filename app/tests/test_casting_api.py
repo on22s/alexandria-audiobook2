@@ -103,6 +103,64 @@ class CastingApiTests(unittest.TestCase):
         self.assertIn('casting marks are unreadable', joined)
         self.assertIn('Permission denied', joined)
 
+    def test_casting_routes_unreadable_marks_log_cause_without_leaking_path(self):
+        import errno
+        import casting_catalog
+        from fastapi.testclient import TestClient
+        self.marks.write_text('{}', encoding='utf-8')
+        voice = 'persona/dh_1/abel_1'
+        real_open = open
+
+        def deny_marks(path, *args, **kwargs):
+            if Path(path) == self.marks:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(self.marks))
+            return real_open(path, *args, **kwargs)
+
+        cases = (
+            ('GET /api/casting/voices', lambda c: c.get('/api/casting/voices')),
+            ('POST /api/casting/marks', lambda c: c.post('/api/casting/marks', json={
+                'voice_id': voice, 'status': 'callback'})),
+            ('POST /api/casting/marks/batch', lambda c: c.post('/api/casting/marks/batch', json={
+                'action': 'Set status',
+                'changes': [{'voice_id': voice, 'patch': {'status': 'callback'}, 'expected': {'status': 'callback'}}]})),
+            ('POST /api/casting/lifecycle/batch', lambda c: c.post('/api/casting/lifecycle/batch', json={
+                'changes': [{'voice_id': voice, 'to': 'trashed', 'expected_lifecycle': 'active'}]})),
+            ('GET /api/casting/clone_config', lambda c: c.get('/api/casting/clone_config', params={
+                'voice_id': voice, 'speaker': 'ADAM'})),
+        )
+        with patch.object(casting_catalog, 'open', deny_marks, create=True), \
+                TestClient(self.client.app, raise_server_exceptions=False) as client:
+            for name, call in cases:
+                with self.subTest(route=name), \
+                        self.assertLogs('AlexandriaUI', level='WARNING') as captured:
+                    response = call(client)
+                self.assertEqual(500, response.status_code, response.text)
+                body = response.json()
+                self.assertEqual('error.voice.casting_marks_corrupt', body['message_key'])
+                self.assertEqual(
+                    'Casting marks are unreadable or corrupt. Check the server log and repair the marks file.',
+                    body['detail'])
+                self.assertNotIn(str(self.marks.parent), response.text)
+                self.assertNotIn(str(self.marks), response.text)
+                joined = '\n'.join(captured.output)
+                self.assertIn('casting marks are unreadable', joined)
+                self.assertIn('Permission denied', joined)
+
+        # Also cover get_casting_activity failing after get_casting_marks succeeded.
+        from routers import casting
+        with patch.object(casting, 'get_casting_activity',
+                          side_effect=casting_catalog.CastingMarksCorrupt(
+                              f'casting marks are unreadable: [Errno 13] Permission denied: {self.marks}')), \
+                self.assertLogs('AlexandriaUI', level='WARNING') as captured, \
+                TestClient(self.client.app, raise_server_exceptions=False) as client:
+            response = client.get('/api/casting/voices')
+        self.assertEqual(500, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual('error.voice.casting_marks_corrupt', body['message_key'])
+        self.assertNotIn(str(self.marks.parent), response.text)
+        self.assertNotIn(str(self.marks), response.text)
+        self.assertIn('Permission denied', '\n'.join(captured.output))
+
     def test_collection_saves_clone_and_applies_through_existing_book_fence(self):
         created = self.client.post('/api/voice_library/casts', json={'name': 'Collection'})
         self.assertEqual(200, created.status_code, created.text)
