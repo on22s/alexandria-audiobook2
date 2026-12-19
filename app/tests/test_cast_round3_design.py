@@ -59,7 +59,7 @@ FROZEN_ATTESTATION_CASES = [
     (False, "WOMEN", "The women laughed. The women left.", "lowercase-only single word"),
     (False, "FAMILY", "Her family was poor.", "lowercase-only single word"),
     (False, "その他", "「はい」と田中が言った。", "Japanese key absent"),
-    (False, "여학생", "여학생인 그녀는 웃었다. 여학생님이신 분.", "#3466 known Pass 2 gap"),
+    (True, "여학생", "여학생인 그녀는 웃었다. 여학생님이신 분.", "#3466 Korean 인/님 copula and honorific"),
 ]
 
 SYNTHETIC_TEXT = (

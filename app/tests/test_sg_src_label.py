@@ -209,6 +209,84 @@ class SourceLabelGateTests3367(unittest.TestCase):
             pq._get_pause_mismatch(chunk, bad_rows, qa.get("auto_quote_pauses") or [(0, 6, "SPOKEN")], True, qa["regions"]),
         )
 
+    def test_source_label_survivor_boundaries_and_finding_metadata(self):
+        # Exact entry_number (1-based), message, and no duplicate quote_region_misclassified finding.
+        chunk = "She looked up. “Move now!”"
+        bad_rows = [_seg("She looked up."), _seg("Move now!", "SPOKEN", source_label="Rin")]
+        qa = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=False)
+        report = pq.validate_segment_quality(chunk, bad_rows, qa, auto_quote_roles=False)
+        qfindings = [f for f in report["findings"] if f["code"] == "quote_region_misclassified"]
+        self.assertEqual(1, len(qfindings))
+        self.assertEqual(2, qfindings[0]["entry_number"])
+        self.assertEqual(
+            "Preserve the source text and order, keeping spoken quotations separate from narration.",
+            qfindings[0]["message"],
+        )
+        # When quote_region_misclassified already exists, do not duplicate it.
+        both_bad = [_seg("She looked up.", "SPOKEN"), _seg("Move now!", "SPOKEN", source_label="Rin")]
+        report_dup = pq.validate_segment_quality(chunk, both_bad, qa, auto_quote_roles=False)
+        self.assertEqual(1, sum(1 for f in report_dup["findings"] if f["code"] == "quote_region_misclassified"))
+
+        # Malformed rows in _get_source_label_mismatch return their index.
+        regions = [{"type": "SPOKEN", "text": "Hi!", "source_label": "Nia"}]
+        self.assertEqual(1, pq._get_source_label_mismatch([_seg("Hi!", "SPOKEN", source_label="Nia"), "bad"], regions)[0])
+        self.assertEqual(
+            1,
+            pq._get_source_label_mismatch([_seg("Hi!", "SPOKEN", source_label="Nia"), {"type": "SPOKEN", "text": None}], regions)[0],
+        )
+
+        # Equivalent deterministic label normalizes to printed label; nonverbal text refuses different spelling.
+        mismatch, normalized = pq._get_source_label_mismatch(
+            [_seg("Hi!", "SPOKEN", source_label="NIA")], regions
+        )
+        self.assertIsNone(mismatch)
+        self.assertEqual("Nia", normalized[0]["source_label"])
+        nonverbal_regions = [{"type": "SPOKEN", "text": "…？", "source_label": "Nia"}]
+        self.assertEqual(
+            0,
+            pq._get_source_label_mismatch([_seg("…？", "SPOKEN", source_label="NIA")], nonverbal_regions)[0],
+        )
+
+        # Multiple 0-word labeled pause regions at the same word offset pick by exact text.
+        zero_regions = [
+            {"type": "SPOKEN", "text": "…？", "source_label": "Nia"},
+            {"type": "SPOKEN", "text": "…！", "source_label": "Tala"},
+        ]
+        self.assertIsNone(
+            pq._get_source_label_mismatch(
+                [_seg("…！", "SPOKEN", source_label="Tala"), _seg("…？", "SPOKEN", source_label="Nia")],
+                zero_regions,
+            )[0]
+        )
+
+        # Multi-chunk exact recovery with cursor > 0 and end < len(rows) (ordinary checkpoint & range end).
+        chunks = ["Rain fell.", "She said “Go!”", "Wind blew."]
+        good_multi = [
+            _seg("Rain fell."),
+            _seg("She said"),
+            _seg("Go!", "SPOKEN"),
+            _seg("Wind blew."),
+        ]
+        bad_multi = [
+            _seg("Rain fell."),
+            _seg("She said"),
+            _seg("Go!", "SPOKEN", source_label="Rin"),
+            _seg("Wind blew."),
+        ]
+        self.assertTrue(pq._matches_exact_completed_prefix(good_multi, chunks, 3, auto_quote_roles=False))
+        self.assertFalse(pq._matches_exact_completed_prefix(bad_multi, chunks, 3, auto_quote_roles=False))
+        # Direct _get_ordinary_checkpoint_end with cursor > 0 and trailing rows (even when row 0 has a label).
+        sys_analysis = pq.analyze_outer_quote_regions(chunks[1], auto_quote_roles=False)
+        self.assertEqual(3, pq._get_ordinary_checkpoint_end(good_multi, 1, chunks[1], system_analysis=sys_analysis))
+        self.assertIsNone(pq._get_ordinary_checkpoint_end(bad_multi, 1, chunks[1], system_analysis=sys_analysis))
+        prior_labeled = [_seg("Rain fell.", source_label="Earlier"), *good_multi[1:]]
+        self.assertEqual(3, pq._get_ordinary_checkpoint_end(prior_labeled, 1, chunks[1], system_analysis=sys_analysis))
+        # Direct _get_ordinary_checkpoint_end with cursor > 0 on a labeled chunk where row 0 has words.
+        lbl_chunk = "Nia: “Go!”"
+        lbl_rows = [_seg("Rain fell."), _seg("Nia: Go!", "SPOKEN", source_label="Nia"), _seg("Wind blew.")]
+        lbl_sys = pq.analyze_outer_quote_regions(lbl_chunk, auto_quote_roles=False)
+        self.assertEqual(2, pq._get_ordinary_checkpoint_end(lbl_rows, 1, lbl_chunk, system_analysis=lbl_sys))
+
 
 class QuoteGateLetterLeadsTests3482(unittest.TestCase):
     """#3482: Quoted letters after reading/writing leads accept both SPOKEN and NARRATOR in both modes."""
@@ -294,6 +372,65 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
             pq.validate_segment_quality(mixed, swallow_speech_unquoted, qa, auto_quote_roles=False)["passed"]
         )
 
+    def test_letter_lead_survivor_boundaries_auto_and_non_auto(self):
+        # Inline single-paragraph read: (even with an earlier blank line) keeps NARRATOR-only in Auto and SPOKEN-only in non-Auto.
+        for src in ('The note read: "Move!"', 'Chapter 1.\n\nThe note read: "Move!"'):
+            with self.subTest(inline_single=src):
+                qa_auto = pq.analyze_outer_quote_regions(src, auto_quote_roles=True)
+                self.assertTrue(pq.validate_segment_quality(src, [_seg(src)], qa_auto, auto_quote_roles=True)["passed"])
+                lead_part = src.split('"')[0].strip()
+                self.assertFalse(
+                    pq.validate_segment_quality(
+                        src, [_seg(lead_part), _seg("Move!", "SPOKEN")], qa_auto, auto_quote_roles=True
+                    )["passed"]
+                )
+                qa_non = pq.analyze_outer_quote_regions(src, auto_quote_roles=False)
+                self.assertFalse(pq.validate_segment_quality(src, [_seg(src)], qa_non, auto_quote_roles=False)["passed"])
+
+        # Multi-paragraph letter after `The note read:` containing a nested paired quote keeps NARRATOR-only in Auto.
+        nested = 'The note read:\n\n"She cried “Stop!” at the gate.\n\n"We left."'
+        qa_nested = pq.analyze_outer_quote_regions(nested, auto_quote_roles=True)
+        self.assertTrue(pq.validate_segment_quality(nested, [_seg(nested)], qa_nested, auto_quote_roles=True)["passed"])
+        self.assertFalse(
+            pq.validate_segment_quality(
+                nested,
+                [_seg("The note read:"), _seg("She cried “Stop!” at the gate.", "SPOKEN"), _seg("We left.", "SPOKEN")],
+                qa_nested,
+                auto_quote_roles=True,
+            )["passed"]
+        )
+
+        # Non-Auto mode with `_is_auto_letter_lead` (not `_AUTO_BARE_READ`) and combined SPOKEN / quoted NARRATOR rows.
+        ran_thus = 'The letter ran thus:\n\n"First paragraph.\n\n"Second paragraph."'
+        qa_ran = pq.analyze_outer_quote_regions(ran_thus, auto_quote_roles=False)
+        self.assertTrue(pq.validate_segment_quality(ran_thus, [_seg(ran_thus)], qa_ran, auto_quote_roles=False)["passed"])
+        self.assertTrue(
+            pq.validate_segment_quality(
+                ran_thus,
+                [_seg("The letter ran thus:"), _seg("First paragraph.\n\nSecond paragraph.", "SPOKEN")],
+                qa_ran,
+                auto_quote_roles=False,
+            )["passed"]
+        )
+
+        # Non-Auto mode with quote at index 0 before letter AND speech quote after letter.
+        surrounded = '"Wait!" she said. The note read:\n\n"First line.\n\n"Second line." "Run!" he cried.'
+        qa_sur = pq.analyze_outer_quote_regions(surrounded, auto_quote_roles=False)
+        valid_sur = [
+            _seg("Wait!", "SPOKEN"),
+            _seg('she said. The note read:\n\n"First line.\n\n"Second line."'),
+            _seg("Run!", "SPOKEN"),
+            _seg("he cried."),
+        ]
+        self.assertTrue(pq.validate_segment_quality(surrounded, valid_sur, qa_sur, auto_quote_roles=False)["passed"])
+        # Swallowing the leading quote at index 0 into NARRATOR must fail.
+        swallow_lead = [
+            _seg('Wait! she said. The note read:\n\nFirst line.\n\nSecond line.'),
+            _seg("Run!", "SPOKEN"),
+            _seg("he cried."),
+        ]
+        self.assertFalse(pq.validate_segment_quality(surrounded, swallow_lead, qa_sur, auto_quote_roles=False)["passed"])
+
 
 class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
     """#3483: Written objects repeating words/phrases stay NARRATOR; people mimicking still accept SPOKEN."""
@@ -343,6 +480,11 @@ class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
                         )["passed"]
                     )
 
+    def test_written_mimicry_gated_by_allow_ambiguous_and_returns_lexical_quote(self):
+        prefix, body, suffix = "Posters repeated the phrase ", "Buy Now", " on every wall."
+        self.assertEqual("LEXICAL_QUOTE", pq._get_quote_role(prefix, body, suffix, allow_ambiguous=True))
+        self.assertIsNone(pq._get_quote_role(prefix, body, suffix, allow_ambiguous=False))
+
 
 class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
     """#3417: get_attribution_tag_evidence matches names containing Unicode combining marks."""
@@ -365,6 +507,12 @@ class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
                     {},
                 )
                 self.assertEqual({0: known}, evidence)
+        # Undotted NFC attestation in source text matches NFD tag even without known_names.
+        src_undotted = "“Yes,” said Jose\u0301. José smiled. José nodded. José waved."
+        ev_undotted = pq.get_attribution_tag_evidence(
+            [_seg("Yes,", "SPOKEN")], src_undotted, set(), {}
+        )
+        self.assertEqual({0: "JOSE\u0301"}, ev_undotted)
 
 
 class KoreanAttestationSuffixTests3466(unittest.TestCase):

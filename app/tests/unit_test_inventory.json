@@ -19441,9 +19441,11 @@
     "tests.test_sg_src_label.CombiningMarkTagEvidenceTests3417.test_combining_mark_names_in_direct_tags"
     , "tests.test_sg_src_label.KoreanAttestationSuffixTests3466.test_korean_in_and_nim_forms_count_as_attestation"
     , "tests.test_sg_src_label.KoreanAttestationSuffixTests3466.test_name_inside_longer_unrelated_hangul_word_stays_unattested"
+    , "tests.test_sg_src_label.QuoteGateLetterLeadsTests3482.test_letter_lead_survivor_boundaries_auto_and_non_auto"
     , "tests.test_sg_src_label.QuoteGateLetterLeadsTests3482.test_reading_and_writing_leads_accept_both_roles_in_auto_and_non_auto"
     , "tests.test_sg_src_label.QuoteGateLetterLeadsTests3482.test_speech_leads_stay_spoken_only_and_unquoted_lead_cannot_be_spoken"
     , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_person_mimicking_speech_still_accepts_spoken"
+    , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_written_mimicry_gated_by_allow_ambiguous_and_returns_lexical_quote"
     , "tests.test_sg_src_label.QuoteGateWrittenMimicryTests3483.test_written_objects_repeating_words_keep_narrator_and_refuse_spoken"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_genuine_source_backed_label_passes_and_non_string_or_wrong_label_refused"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_invented_source_label_beside_pause_refused_in_live_and_both_recoveries"
@@ -19451,6 +19453,7 @@
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_invented_source_label_on_ordinary_chunk_refused_in_all_paths"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_multi_turn_labeled_and_unlabeled_turns_refuse_invented_or_swapped_labels"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_pause_mismatch_directly_refuses_invented_label_without_cut"
+    , "tests.test_sg_src_label.SourceLabelGateTests3367.test_source_label_survivor_boundaries_and_finding_metadata"
     , "tests.test_sg_src_label.SourceLabelGateTests3367.test_split_system_continuation_keeps_backed_label_but_refuses_mismatched_continuation"
   ]
   , "test_shared_duplicate_gates": [

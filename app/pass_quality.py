@@ -6451,8 +6451,6 @@ def _get_source_label_mismatch(rows, regions, *, model_system=False):
                             pick = bi
                             break
                 reg_end, region = bucket.pop(pick)
-                if not bucket:
-                    labels_by_offset.pop(row_offset, None)
                 active_region = (reg_end, region)
             elif (active_region is not None and is_model_system_row(row, model_system)
                   and row_offset < active_region[0]):
