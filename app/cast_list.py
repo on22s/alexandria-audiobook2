@@ -48,19 +48,29 @@ _ATTESTATION_TOKEN_CACHE = {}
 _PROMOTION_REFUSED_EXTRA_PRONOUN_KEYS = frozenset({
     # English reflexives/possessives not in pass_quality's pronoun sets.
     "myself", "ourselves", "yourself", "yourselves", "hers", "its", "itself", "themselves",
+    "mine", "yours", "ours", "theirs",
     # Archaic English.
     "thou", "thee", "thy", "thine", "thyself", "ye",
     # Japanese.
-    "私", "僕", "俺", "わたし", "ぼく", "おれ", "あたし", "自分", "あなた", "君", "彼", "彼女",
+    "私", "僕", "俺", "わたし", "わたくし", "ぼく", "おれ", "あたし", "自分", "あなた", "君",
+    "彼", "彼女", "彼ら", "あいつ",
     # Chinese (Simplified and Traditional).
-    "我", "我们", "你", "你们", "他", "她", "他们", "她们", "您", "我們", "你們", "他們", "她們",
-    # German (1st/2nd person; formal Sie).
-    "ich", "mich", "mir", "wir", "uns", "du", "dich", "dir", "ihr", "euch", "sie",
-    # French (1st/2nd person).
-    "je", "moi", "nous", "tu", "toi", "vous",
-    # Spanish (1st/2nd person; tú folds to tu).
+    "我", "我们", "你", "你们", "他", "她", "它", "他们", "她们", "它们", "咱", "咱们", "您",
+    "我們", "你們", "他們", "她們", "它們", "咱們",
+    # German (1st/2nd/3rd person; formal Sie).
+    "ich", "mich", "mir", "wir", "uns", "du", "dich", "dir", "ihr", "euch", "sie", "er", "es",
+    # French (1st/2nd/3rd person).
+    "je", "moi", "nous", "tu", "toi", "vous", "il", "elle", "ils", "elles", "lui", "eux", "on",
+    # Spanish (1st/2nd/3rd person; tú folds to tu, él folds to el).
     "yo", "nosotros", "nosotras", "ti", "vos", "vosotros", "vosotras", "usted", "ustedes",
+    "el", "ella", "ellos", "ellas",
 })
+_MAPPING_UNATTESTED_KEYS_REASON = (
+    "ambiguous cast wrapper: a name-to-aliases mapping whose keys are not all names in the text"
+)
+_MAPPING_TOO_MANY_ALIASES_REASON = (
+    "ambiguous cast wrapper: a name-to-aliases mapping with two or more distinct aliases for one character"
+)
 
 
 @functools.lru_cache(maxsize=1)
@@ -289,27 +299,38 @@ def get_cast_label_attestation(label, source_text):
     return _is_single_word_attested_by_mid_sentence_capital(cleaned_text, spans)
 
 
-def _is_mapping_row_attested(row, source_text, prior_set, prior_aliases=None):
-    """True when a mapping-form cast row is an attested key with at most one distinct alias."""
-    name = row["name"]
-    name_key = get_speaker_identity_key(name)
-    distinct_alias_keys = {
-        alias_key for alias in row.get("aliases") or ()
-        for alias_key in (get_speaker_identity_key(alias),)
-        if alias_key and alias_key != name_key
-    }
-    if len(distinct_alias_keys) >= 2:
-        return False
-    if distinct_alias_keys and prior_aliases and name_key:
-        combined = distinct_alias_keys | {
-            alias_key for alias_key in prior_aliases.get(name_key, ())
+def _get_mapping_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None):
+    """Return a refusal reason when mapping-form rows are unattested or merge two aliases."""
+    parsed_rows = []
+    for row in rows:
+        name = row["name"]
+        name_key = get_speaker_identity_key(name)
+        if not ((name_key and name_key in prior_set) or get_cast_label_attestation(name, source_text)):
+            return _MAPPING_UNATTESTED_KEYS_REASON
+        alias_keys = {
+            alias_key for alias in row.get("aliases") or ()
+            for alias_key in (get_speaker_identity_key(alias),)
             if alias_key and alias_key != name_key
         }
+        parsed_rows.append((name_key, alias_keys))
+    prior_map = prior_persons or {}
+    reply_alias_owner = {}
+    for name_key, alias_keys in parsed_rows:
+        owner = prior_map[name_key][0] if name_key in prior_map else name_key
+        for alias_key in alias_keys:
+            reply_alias_owner.setdefault(alias_key, owner)
+    person_new_aliases = {}
+    for name_key, alias_keys in parsed_rows:
+        if not alias_keys:
+            continue
+        canonical_key = prior_map[name_key][0] if name_key in prior_map else reply_alias_owner.get(name_key, name_key)
+        person_new_aliases.setdefault(canonical_key, set()).update(alias_keys)
+    for canonical_key, new_aliases in person_new_aliases.items():
+        prior_alias_keys = prior_map[canonical_key][1] if canonical_key in prior_map else frozenset()
+        combined = (new_aliases | prior_alias_keys) - {canonical_key}
         if len(combined) >= 2:
-            return False
-    if name_key and name_key in prior_set:
-        return True
-    return get_cast_label_attestation(name, source_text)
+            return _MAPPING_TOO_MANY_ALIASES_REASON
+    return None
 
 
 def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=()):
@@ -479,7 +500,7 @@ def _get_provider_errors():
 
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                       require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None,
-                      prior_keys=(), prior_aliases=None):
+                      prior_keys=(), prior_persons=None):
     """(cast, response, attempts) from one prompt, including retries.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -568,11 +589,12 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
         else:
             try:
                 parsed = parse_cast_list(content, _mark_mapping_rows=True)
-                if any(row.get(_FROM_MAPPING_KEY)
-                       and not _is_mapping_row_attested(row, text, prior_set, prior_aliases)
-                       for row in parsed):
-                    raise ValueError(
-                        "ambiguous cast wrapper: a name-to-aliases mapping whose keys are not all names in the text")
+                mapping_rows = [row for row in parsed if row.get(_FROM_MAPPING_KEY)]
+                if mapping_rows:
+                    refusal_reason = _get_mapping_rows_refusal_reason(
+                        mapping_rows, text, prior_set, prior_persons)
+                    if refusal_reason is not None:
+                        raise ValueError(refusal_reason)
                 for row in parsed:
                     row.pop(_FROM_MAPPING_KEY, None)
                 return parsed, r, attempt
@@ -829,20 +851,24 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         index = len(windows) + 1
         prior_keys = {get_speaker_identity_key(row["name"]) for row in cast} | {
             get_speaker_identity_key(alias) for row in cast for alias in row["aliases"]}
-        prior_aliases = {}
+        prior_persons = {}
         for row in cast:
             row_key = get_speaker_identity_key(row["name"])
             if row_key:
-                prior_aliases[row_key] = {
+                alias_keys = frozenset(
                     alias_key for alias in row["aliases"]
                     for alias_key in (get_speaker_identity_key(alias),)
                     if alias_key and alias_key != row_key
-                }
+                )
+                person = (row_key, alias_keys)
+                prior_persons[row_key] = person
+                for alias_key in alias_keys:
+                    prior_persons[alias_key] = person
         try:
             contribution, response, attempts = request_cast_list(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
                 window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
-                prior_aliases=prior_aliases)
+                prior_persons=prior_persons)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.
