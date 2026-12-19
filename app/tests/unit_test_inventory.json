@@ -1704,6 +1704,7 @@
     , "tests.test_batch_script_concurrency.OutputCeilingRefusalTests.test_snapshot_saves_the_finished_prefix_while_the_run_continues"
     , "tests.test_batch_script_concurrency.OutputCeilingRefusalTests.test_start_over_discards_the_checkpoint_and_plain_generate_keeps_it"
     , "tests.test_batch_script_concurrency.OutputCeilingRefusalTests.test_too_large_a_chunk_is_refused_with_a_suggested_size"
+    , "tests.test_batch_script_concurrency.OwnedScriptIsolationTests.test_owned_script_test_case_isolates_data_dir_and_task_locks"
     , "tests.test_batch_script_concurrency.ResolveBatchOutputPathTests.test_cancel_policy_skips_on_reserved_collision"
     , "tests.test_batch_script_concurrency.ResolveBatchOutputPathTests.test_no_collision_is_ok"
     , "tests.test_batch_script_concurrency.ResolveBatchOutputPathTests.test_replace_policy_backs_up_disk_only_collision"
@@ -8698,6 +8699,7 @@
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_default_clone_transport_preserves_public_file_data_and_private_result_lifetime"
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_default_transport_recovers_single_and_batch_deadlines_with_bounded_pool"
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_engine_reset_stops_actual_active_sdk_and_preserves_prior_audio"
+    , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_events_ignores_partial_trailing_line_while_polling_only"
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_native_parent_exit_reaps_default_engine_sdk_work"
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_reset_failure_retains_engine_ownership_and_closes_other_cached_clients"
     , "tests.test_external_tts_engine_lifetime.ExternalEngineLifetimeTests.test_tight_submission_budget_includes_fresh_constructor"
@@ -21628,7 +21630,8 @@
     , "tests.test_take_metadata_pool.TakeMetadataPoolTests.test_unchanged_row_gets_new_compact_bytes_when_only_its_reference_choices_change"
   ]
   , "test_take_publication": [
-    "tests.test_take_publication.TakePublicationTests.test_captured_book_fences_publication_after_history_is_disabled"
+    "tests.test_take_publication.TakeHistoryFixtureTests.test_use_fixture_owner_rejects_reentry_and_releases_on_exit"
+    , "tests.test_take_publication.TakePublicationTests.test_captured_book_fences_publication_after_history_is_disabled"
     , "tests.test_take_publication.TakePublicationTests.test_encoded_bytes_are_bound_separately_from_observed_pcm"
     , "tests.test_take_publication.TakePublicationTests.test_failed_final_metadata_preserves_prior_and_never_commits_new_certificate"
     , "tests.test_take_publication.TakePublicationTests.test_input_capture_can_be_requested_without_asr_and_does_not_leak"

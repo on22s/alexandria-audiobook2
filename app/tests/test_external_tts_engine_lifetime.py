@@ -19,6 +19,16 @@ from project import ProjectManager
 import tts
 
 
+def read_events(path, allow_partial=False):
+    if not path.exists():
+        return []
+    raw = path.read_text(encoding='utf-8')
+    lines = raw.splitlines()
+    if allow_partial and not raw.endswith('\n'):
+        lines = lines[:-1]
+    return [json.loads(row) for row in lines]
+
+
 class ExternalEngineLifetimeTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -34,17 +44,17 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
         self.addCleanup(self.engine.close_external)
         self.config = {'A': {'voice': 'Ryan', 'seed': 123}}
 
-    def events(self):
-        path = self.root / 'events.jsonl'
-        return [json.loads(row) for row in path.read_text().splitlines()] if path.exists() else []
+    def events(self, allow_partial=False):
+        return read_events(self.root / 'events.jsonl', allow_partial=allow_partial)
 
     def wait_blocked(self):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            events = self.events()
+            events = self.events(allow_partial=True)
             if any(row['event'] == 'blocked-predict' for row in events):
                 return {row['pid'] for row in events}
             time.sleep(.01)
+        self.events()
         self.fail('The SDK did not enter blocked non-daemon work')
 
     def assert_stopped(self, pids):
@@ -251,8 +261,9 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
 
     def test_native_parent_exit_reaps_default_engine_sdk_work(self):
         script = (
-            "import json,threading,time\n"
+            "import threading,time\n"
             "from pathlib import Path\n"
+            "from tests.test_external_tts_engine_lifetime import read_events\n"
             "from tts import TTSEngine\n"
             f"events=Path({str(self.root / 'events.jsonl')!r})\n"
             f"output={str(self.root / 'native.wav')!r}\n"
@@ -260,9 +271,11 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
             "threading.Thread(target=engine.generate_custom_voice,args=('hang','','A',{'A':{'voice':'Ryan'}},output),daemon=True).start()\n"
             "deadline=time.monotonic()+5\n"
             "while time.monotonic()<deadline:\n"
-            " if events.exists() and any(json.loads(r)['event']=='blocked-predict' for r in events.read_text().splitlines()): break\n"
+            " if any(r['event']=='blocked-predict' for r in read_events(events,allow_partial=True)): break\n"
             " time.sleep(.01)\n"
-            "else: raise RuntimeError('SDK did not block')\n"
+            "else:\n"
+            " read_events(events)\n"
+            " raise RuntimeError('SDK did not block')\n"
             "print('engine-exit-ready',flush=True)\n")
         result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).parents[1],
                                 capture_output=True, text=True, timeout=8)
@@ -300,6 +313,34 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
         self.assertFalse(snapshot.exists())
         self.assertEqual(previous, output.read_bytes())
         self.assertEqual([], list(self.root.glob('*.pending.*')))
+
+    def test_events_ignores_partial_trailing_line_while_polling_only(self):
+        path = self.root / 'events.jsonl'
+        self.assertEqual([], self.events())
+        self.assertEqual([], self.events(allow_partial=True))
+        path.write_text('', encoding='utf-8')
+        self.assertEqual([], self.events())
+        self.assertEqual([], self.events(allow_partial=True))
+        path.write_text('{"pid": 1, "event": "init"}\n{"pid": 1, "event": "call", "ref": "abc', encoding='utf-8')
+        self.assertEqual([{'pid': 1, 'event': 'init'}], self.events(allow_partial=True))
+        with self.assertRaises(json.JSONDecodeError):
+            self.events()
+        def finish_write():
+            time.sleep(0.05)
+            path.write_text('{"pid": 1, "event": "init"}\n{"pid": 1, "event": "blocked-predict"}\n', encoding='utf-8')
+        writer = threading.Thread(target=finish_write)
+        writer.start()
+        try:
+            self.assertEqual({1}, self.wait_blocked())
+        finally:
+            writer.join(2)
+        path.write_text('{"pid": 1, "event": "corrupt\n', encoding='utf-8')
+        with self.assertRaises(json.JSONDecodeError):
+            self.events(allow_partial=True)
+        path.write_text('{"pid": 1, "event": "unterminated', encoding='utf-8')
+        with patch('tests.test_external_tts_engine_lifetime.time.monotonic', side_effect=[0.0, 0.0, 4.0]):
+            with self.assertRaises(json.JSONDecodeError):
+                self.wait_blocked()
 
 
 class NativeSDKConstructorDeadlineTests(unittest.TestCase):
