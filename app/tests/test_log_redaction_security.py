@@ -61,6 +61,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connection to host <redacted>'),
             ('host=\u201c42\u201d/sub',
              '<redacted>'),
+            ('Closed by host: \u2018timeout\u2019',
+             'Closed by <redacted>'),
+            ('Closed by host: \u201ctimeout\u201d',
+             'Closed by <redacted>'),
         ]
         for line, expected in cases:
             with self.subTest(line=line):
@@ -70,11 +74,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
         cases = [
             ('Connection closed by user nodezq7.lan.',
              'Connection closed by user <redacted>.'),
-            ('Connection reset by user nodezq7.lan; retry nodezq7.lan',
-             'Connection reset by user <redacted>; retry <redacted>'),
+            ('Connection reset by user nodezq7.lan!; retry nodezq7.lan',
+             'Connection reset by user <redacted>!; retry <redacted>'),
             # Controls: prose after user stays readable; bare username before host: stays unchanged.
             ('Connection closed by user during startup',
              'Connection closed by user during startup'),
+            ('Connection closed by user error: denied',
+             'Connection closed by <redacted> error: denied'),
             ('Connection closed by user.',
              'Connection closed by user.'),
             ('Connection closed by user n\u00f6de2 host: 2001:db8::7',
@@ -88,10 +94,12 @@ class LogRedactionSecurityTests(unittest.TestCase):
         cases = [
             ('Connection closed by user)zq7',
              'Connection closed by <redacted>)<redacted>'),
-            ('Connection closed by user)zq7; retry zq7',
-             'Connection closed by <redacted>)<redacted>; retry <redacted>'),
+            ('Connection closed by user)bob@zq7.; retry zq7',
+             'Connection closed by <redacted>)<redacted>.; retry <redacted>'),
             ('Connection closed by host1)zq7',
              'Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)error: denied',
+             'Connection closed by <redacted>)error: denied'),
             ('Connection closed by invalid user zq7,atlas7 port 22',
              'Connection closed by invalid user <redacted>,<redacted> port 22'),
             ('Connection closed by invalid user zq7,atlas7 port 22; retry atlas7',
@@ -114,11 +122,17 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connecting to 2 workers (<redacted>)'),
             ('Connecting to 1 worker (10.0.7.7); retry 10.0.7.7',
              'Connecting to 1 worker (<redacted>); retry <redacted>'),
+            ('Connecting to alpha1 (10.0.7.7)',
+             'Connecting to <redacted> (<redacted>)'),
+            ('Connection closed by peer 10.0.7.7',
+             'Connection closed by peer <redacted>'),
             ('Connection refused by 3 hosts (2001:db8::7)',
              'Connection refused by 3 hosts (<redacted>)'),
             # Controls: non-IP parenthesized text and unrelated parenthesized versions stay readable.
             ('Connecting to 2 nodes (retry)',
              'Connecting to 2 nodes (retry)'),
+            ('Connecting to alpha1, version (1.2.3.4)',
+             'Connecting to <redacted>, version (1.2.3.4)'),
             ('App version (1.2.3.4)',
              'App version (1.2.3.4)'),
         ]
@@ -196,10 +210,23 @@ class LogRedactionSecurityTests(unittest.TestCase):
             '<redacted>',
             redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q2.q3', 'q3.q4']),
         )
-        # Non-overlapping adjacent tokens stay separate.
+        # Non-overlapping adjacent tokens stay separate; touching spans stay separate.
         self.assertEqual(
             '<redacted>.<redacted>',
             redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q3.q4']),
+        )
+        self.assertEqual(
+            '<redacted><redacted>',
+            redact_known_tokens('a..b', ['a.', '.b']),
+        )
+        # Replacement containing a shorter token keeps sequential replacement behavior.
+        self.assertEqual(
+            '<<redacted>> <redacted>',
+            redact_known_tokens('longtoken redacted', ['longtoken', 'redacted']),
+        )
+        self.assertEqual(
+            '\u017f x x',
+            redact_known_tokens('abc', ['abc', 's'], '\u017f x'),
         )
 
         # Subprocess check across multiple PYTHONHASHSEED values.
@@ -255,7 +282,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
             check=True,
         )
         cold_s = float(completed.stdout.strip())
-        self.assertLess(cold_s, 0.15, f'cold fold build took {cold_s:.3f}s')
+        self.assertLess(cold_s, 0.05, f'cold fold build took {cold_s:.3f}s')
 
 
 if __name__ == '__main__':

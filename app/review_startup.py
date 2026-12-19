@@ -773,41 +773,29 @@ def _get_ignorecase_token_pattern(folded_token, pattern_chars):
 def _find_token_spans(folded_text, search_text, search_tokens):
     """Return sorted, merged (start, end, max_tok_len) spans of whole-token matches."""
     text_len = len(search_text)
+    trie = {}
+    for tok in search_tokens:
+        node = trie
+        for ch in tok:
+            node = node.setdefault(ch, {})
+        node[''] = len(tok)
+    first_chars = ''.join(re.escape(ch) for ch in sorted(trie))
+    start_re = re.compile('[' + first_chars + ']')
     spans = []
-    if len(search_tokens) <= 32:
-        for tok in search_tokens:
-            tok_len = len(tok)
-            pos = search_text.find(tok)
-            while pos >= 0:
-                end = pos + tok_len
-                if ((pos == 0 or not _is_token_edge(folded_text[pos - 1]))
-                        and (end == text_len or not _is_token_edge(folded_text[end]))):
-                    spans.append((pos, end, tok_len))
-                pos = search_text.find(tok, pos + 1)
-    else:
-        trie = {}
-        for tok in search_tokens:
-            node = trie
-            for ch in tok:
-                node = node.setdefault(ch, {})
-            node[''] = len(tok)
-        first_chars = ''.join(re.escape(ch) for ch in sorted(trie))
-        start_re = re.compile('[' + first_chars + ']')
-        for match in start_re.finditer(search_text):
-            pos = match.start()
-            if pos > 0 and _is_token_edge(folded_text[pos - 1]):
-                continue
-            node = trie
-            idx = pos
-            while idx < text_len:
-                nxt = node.get(search_text[idx])
-                if nxt is None:
-                    break
-                node = nxt
-                idx += 1
-                tok_len = node.get('')
-                if tok_len is not None and (idx == text_len or not _is_token_edge(folded_text[idx])):
-                    spans.append((pos, idx, tok_len))
+    for match in start_re.finditer(search_text):
+        pos = match.start()
+        if pos > 0 and _is_token_edge(folded_text[pos - 1]):
+            continue
+        node = trie
+        for idx in range(pos, text_len):
+            nxt = node.get(search_text[idx])
+            if nxt is None:
+                break
+            node = nxt
+            end = idx + 1
+            tok_len = node.get('')
+            if tok_len is not None and (end == text_len or not _is_token_edge(folded_text[end])):
+                spans.append((pos, end, tok_len))
     if not spans:
         return []
     spans.sort()
@@ -1010,6 +998,20 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                 continue
             keyword = slot['raw_value'].lower()
             after = match.end()
+            # Attached host after closing paren or comma (#3256), e.g. `Connection closed by user)zq7`.
+            if after < line_len and line[after] in ',)':
+                limit = line.find(marker, after)
+                end_limit = limit if limit >= 0 else line_len
+                attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
+                if attached is not None and not _SSH_AUTH_NON_HOST_RE.match(line, attached.start('host'), end_limit):
+                    raw_host = attached['host']
+                    trimmed_host = raw_host.rstrip('.;!?')
+                    host_suffix = raw_host[len(trimmed_host):]
+                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                    out.append(line[pos:after])
+                    out.append(attached['sep'] + plain_marker + host_suffix)
+                    pos = attached.end()
+                    continue
             # Shape A: Connection closed/reset by <authenticating|authenticated|invalid> user ...
             if keyword in _SSH_AUTH_KEYWORDS:
                 user_word = _USER_WORD_AFTER_RE.match(line, after)
@@ -1057,22 +1059,11 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     pos = abs_user_end
                 ssh_restorable_slots.add(slot_id)
             # Shape B: Connection closed/reset by <user> <username> <host-shaped>
-            # or Connection closed/reset by <user> <host-shaped> (#3256).
+            # or Connection closed/reset by <user> <dotted-host> (#3256).
             elif keyword == 'user':
                 limit = line.find(marker, after)
                 end_limit = limit if limit >= 0 else line_len
-                attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
-                if attached is not None and not _SSH_AUTH_NON_HOST_RE.match(line, attached.start('host'), end_limit):
-                    raw_host = attached['host']
-                    trimmed_host = raw_host.rstrip('.;!?')
-                    host_suffix = raw_host[len(trimmed_host):]
-                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    out.append(line[pos:after])
-                    out.append(attached['sep'] + plain_marker + host_suffix)
-                    pos = attached.end()
-                    continue
                 conn_match = _SSH_CONN_TAIL_RE.match(line, after, end_limit)
-                handled_pair = False
                 if conn_match is not None and not _SSH_AUTH_NON_HOST_RE.match(line, conn_match.start('host'), end_limit):
                     raw_host = conn_match['host']
                     abs_host_end = conn_match.end()
@@ -1094,35 +1085,20 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                         out.append(conn_match['space'] + plain_marker + conn_match['gap'] + plain_marker + host_suffix)
                         pos = abs_host_end
                         ssh_restorable_slots.add(slot_id)
-                        handled_pair = True
-                if not handled_pair:
-                    single_match = _SSH_SINGLE_HOST_RE.match(line, after, end_limit)
-                    if single_match is None or _SSH_AUTH_NON_HOST_RE.match(line, single_match.start('host'), end_limit):
                         continue
-                    raw_host = single_match['host']
-                    abs_host_end = single_match.end()
-                    if _DOT_WORD_RE.search(raw_host) is None:
-                        continue
-                    trimmed_host = raw_host.rstrip('.;!?')
-                    host_suffix = raw_host[len(trimmed_host):]
-                    extra_hosts.update(_get_user_repeats(trimmed_host))
-                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    out.append(line[pos:after])
-                    out.append(single_match['space'] + plain_marker + host_suffix)
-                    pos = abs_host_end
-                    ssh_restorable_slots.add(slot_id)
-            else:
-                limit = line.find(marker, after)
-                end_limit = limit if limit >= 0 else line_len
-                attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
-                if attached is not None and not _SSH_AUTH_NON_HOST_RE.match(line, attached.start('host'), end_limit):
-                    raw_host = attached['host']
-                    trimmed_host = raw_host.rstrip('.;!?')
-                    host_suffix = raw_host[len(trimmed_host):]
-                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    out.append(line[pos:after])
-                    out.append(attached['sep'] + plain_marker + host_suffix)
-                    pos = attached.end()
+                single_match = _SSH_SINGLE_HOST_RE.match(line, after, end_limit)
+                if single_match is None or _SSH_AUTH_NON_HOST_RE.match(line, single_match.start('host'), end_limit):
+                    continue
+                raw_host = single_match['host']
+                if _DOT_WORD_RE.search(raw_host) is None:
+                    continue
+                trimmed_host = raw_host.rstrip('.;!?')
+                host_suffix = raw_host[len(trimmed_host):]
+                extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                out.append(line[pos:after])
+                out.append(single_match['space'] + plain_marker + host_suffix)
+                pos = single_match.end()
+                ssh_restorable_slots.add(slot_id)
         if pos:
             out.append(line[pos:])
             line = ''.join(out)
