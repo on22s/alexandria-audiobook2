@@ -510,16 +510,83 @@ class SourceLabelGateTests3367(unittest.TestCase):
         ]
         self.assertTrue(pq._matches_exact_completed_prefix(rows, chunks, 3, auto_quote_roles=True))
 
-        # N1 (#3367): whitespace-only and colon-only labels must be rejected even on `???:`.
+        # N1 (#3367): whitespace-only and colon-only labels (ASCII and fullwidth) must be rejected even on `???:`.
         unk_chunk = "???: “Who goes there?”"
         unk_qa = pq.analyze_outer_quote_regions(unk_chunk, auto_quote_roles=False)
-        for bad_label in ("   ", ":", "::", " : ", "\t\n"):
+        for bad_label in ("   ", ":", "::", " : ", "\t\n", "：", " ： "):
             with self.subTest(bad_label=bad_label):
                 bad_rows = [_seg("Who goes there?", "SPOKEN", source_label=bad_label)]
                 self.assertEqual(0, pq._get_source_label_mismatch(bad_rows, unk_qa["regions"])[0])
         self.assertIsNone(
             pq._get_source_label_mismatch([_seg("Who goes there?", "SPOKEN", source_label="???")], unk_qa["regions"])[0]
         )
+
+    def test_hf_mutation_survivor_kills_for_source_label_and_range_paths(self):
+        # 6842 / 6844: _get_saved_range_end defaults check_labels=True and refuses invented labels on final=False.
+        ord_chunk = "She looked up. “Move now!”"
+        ord_bad = [_seg("She looked up."), _seg("Move now!", "SPOKEN", source_label="Rin")]
+        self.assertIsNone(pq._get_saved_range_end(ord_bad, 0, ord_chunk, False))
+
+        # 6861: _check_ordinary_range_labels must slice rows[cursor:end], not rows[cursor:].
+        lbl_chunk = "Nia: “Go!”"
+        lbl_sys = pq.analyze_outer_quote_regions(lbl_chunk, auto_quote_roles=False)
+        lbl_rows = [
+            _seg("Rain fell."),
+            _seg("Nia: Go!", "SPOKEN", source_label="Nia"),
+            _seg("Wind blew.", "NARRATOR", source_label="Rin"),
+        ]
+        self.assertEqual(2, pq._check_ordinary_range_labels(lbl_rows, 1, 2, [lbl_chunk], [lbl_sys]))
+
+        # 6883 / 6886 / 6896: multi-chunk intervening AND trailing ordinary labeled ranges around pause chunks
+        # with final=False (exercises start > 0, space-joining, check_labels=False, and per-chunk label check).
+        c_p = "‘\u2009！…\u2009’\n\nHe sighed."
+        c1 = "Alice sighed."
+        c2 = "Nia: “Turn it now!”"
+        c3 = "Bob nodded."
+        c4 = "Tala: “Lock it!”"
+        chunks_multi = [c_p, c1, c2, c_p, c3, c4]
+        analyses_multi = list(pq.iter_chunk_quote_analyses(chunks_multi, auto_quote_roles=True))
+        good_multi = [
+            _seg("！…", "SPOKEN"),
+            _seg("He sighed."),
+            _seg("Alice sighed."),
+            _seg("Nia: Turn it now!", "SPOKEN", source_label="Nia"),
+            _seg("！…", "SPOKEN"),
+            _seg("He sighed."),
+            _seg("Bob nodded."),
+            _seg("Tala: Lock it!", "SPOKEN", source_label="Tala"),
+        ]
+        self.assertEqual(
+            len(good_multi),
+            pq._get_ordinary_range_end(good_multi, 0, chunks_multi, analyses_multi, final=False),
+        )
+        # Invented label in the intervening range (between the two pause chunks) must fail.
+        bad_mid = list(good_multi)
+        bad_mid[3] = _seg("Nia: Turn it now!", "SPOKEN", source_label="Rin")
+        self.assertIsNone(pq._get_ordinary_range_end(bad_mid, 0, chunks_multi, analyses_multi, final=False))
+
+        # 6452: pick=0 fallback when two 0-word labeled regions share offset 0 and row text matches neither.
+        zero_two = [
+            {"type": "SPOKEN", "text": "…？", "source_label": "Nia"},
+            {"type": "SPOKEN", "text": "…！", "source_label": "Tala"},
+        ]
+        self.assertIsNone(
+            pq._get_source_label_mismatch([_seg("…", "SPOKEN", source_label="Nia")], zero_two)[0]
+        )
+
+        # 6453: count == 0 guard prevents matching a worded row against the second bucket entry at offset 0.
+        mixed_zero = [
+            {"type": "SPOKEN", "text": "…？", "source_label": "Nia"},
+            {"type": "SPOKEN", "text": "Go!", "source_label": "Tala"},
+        ]
+        self.assertEqual(
+            0,
+            pq._get_source_label_mismatch([_seg("Go!", "SPOKEN", source_label="Tala")], mixed_zero)[0],
+        )
+
+        # 8077: validate_segment_quality with quote_analysis=None still enforces source_label via source_text.
+        rep_no_qa = pq.validate_segment_quality(ord_chunk, ord_bad, quote_analysis=None, auto_quote_roles=False)
+        self.assertFalse(rep_no_qa["passed"], rep_no_qa["findings"])
 
 
 class QuoteGateLetterLeadsTests3482(unittest.TestCase):
@@ -730,6 +797,23 @@ class QuoteGateLetterLeadsTests3482(unittest.TestCase):
         self.assertFalse(rep_s15["passed"])
         self.assertIn("mixed_quote_region", [f["code"] for f in rep_s15["findings"]])
 
+        # 4139 / 4883: inline bare read (`He opened the paper and read: "Move now!"`) allows NARRATOR in Auto via allow_inline_read=True.
+        inline_bare = 'He opened the paper and read: "Move now!"'
+        qa_inline_bare = pq.analyze_outer_quote_regions(inline_bare, auto_quote_roles=True)
+        self.assertTrue(
+            pq.validate_segment_quality(inline_bare, [_seg(inline_bare)], qa_inline_bare, auto_quote_roles=True)["passed"]
+        )
+
+        # 4912 / 4914 / 4915: exact slice boundaries in _get_narrator_outside_with_letters (quote at 0, middle, and end).
+        self.assertEqual(
+            [" mid "],
+            pq._get_narrator_outside_with_letters('"Wait!" mid "Go!"', ((0, 6), (12, 16))),
+        )
+        self.assertEqual(
+            [' she said. The note read:\n\n"First."'],
+            pq._get_narrator_outside_with_letters('"Wait!" she said. The note read:\n\n"First."', ((0, 6),)),
+        )
+
 
 class QuoteGateWrittenMimicryTests3483(unittest.TestCase):
     """#3483: Written objects repeating words/phrases stay NARRATOR; people mimicking still accept SPOKEN."""
@@ -849,12 +933,23 @@ class CombiningMarkTagEvidenceTests3417(unittest.TestCase):
             {0: "JOSE\u0301"},
             pq.get_attribution_tag_evidence([_seg("Yes,", "SPOKEN")], src_nfc_prose, set(), {}),
         )
-        # F6 (#3417 / #2918): NFD lone letters (precomposable and non-precomposable) must stay blocked.
-        for lone in ("A\u0301", "И\u0301", "Á"):
+        # F6 (#3417 / #2918): NFD lone letters (Mn/Mc/Me, precomposable and non-precomposable) must stay blocked,
+        # while a 2-letter undotted name (`Jo`) still resolves (kills > 1 -> > 2 on 18396).
+        for lone in ("A\u0301", "И\u0301", "Á", "A\u0903", "A\u20dd"):
             with self.subTest(lone=lone):
                 src_lone = f"“Yes,” said {lone}. {lone} smiled. {lone} nodded. {lone} waved."
                 self.assertEqual({}, pq.get_attribution_tag_evidence([_seg("Yes,", "SPOKEN")], src_lone, set(), {}))
-        # S23 & N5: combining-mark class includes final range (U+E01EF) and non-BMP SMP marks (U+101FD).
+        self.assertEqual(
+            {0: "JO"},
+            pq.get_attribution_tag_evidence(
+                [_seg("Yes,", "SPOKEN")],
+                "“Yes,” said Jo. Jo smiled. Jo nodded. Jo waved.",
+                set(),
+                {},
+            ),
+        )
+        # S23 & N5 & 8960: combining-mark class includes range boundaries (U+0300, U+101FD, U+E0100, U+E01EF).
+        self.assertIn("\U000e0100", pq._COMBINING_MARK_CHARS)
         self.assertIn("\U000e01ef", pq._COMBINING_MARK_CHARS)
         self.assertIn("\U000101fd", pq._COMBINING_MARK_CHARS)
 
