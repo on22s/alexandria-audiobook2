@@ -26,8 +26,8 @@
 #     the failing test. The tests ran in the workers' copies (module copies
 #     private, the rest hard links on tmpfs, without any of the scratch's
 #     runtime files: two locks the baseline created in a dot folder that a
-#     ".*" rule git-ignores, as AA2's .task_ownership is; an inherited
-#     ALEXANDRIA_DATA_DIR is not used), each worker had its own TMPDIR,
+#     ".*" rule git-ignores, as AA2's .task_ownership is; none of the four
+#     inherited runtime variables is set), each worker had its own TMPDIR,
 #     workers listen on 127.0.0.1 and are waited for, the estimate divides by
 #     the workers, the skipped tool and an unchanged named module are WARNINGs
 #     (exit 3), and no worker survives;
@@ -74,7 +74,8 @@ CR_EXECUTED=${SELFTEST_CR_EXECUTED:-39}
 T=$(mktemp -d "${AA2_SELFTEST_TMP:-/var/tmp}/aa2-mutchanged-selftest.XXXXXX")
 # A small tmpfs dir for the parallel run: tmpfs has no reflink, so the
 # workers' hard-link copies are exercised. Falls back to $T.
-SHM=$(mktemp -d /dev/shm/aa2-mutchanged-selftest.XXXXXX 2>/dev/null || mktemp -d "$T/shm.XXXXXX")
+shm_parent=${AA2_SELFTEST_SHM_DIR:-/dev/shm}
+SHM=$(mktemp -d "$shm_parent/aa2-mutchanged-selftest.XXXXXX" 2>/dev/null || mktemp -d "$T/shm.XXXXXX")
 if [ "${AA2_SELFTEST_KEEP:-0}" = 1 ]; then
     trap 'echo "selftest: kept $T $SHM"' EXIT
 else
@@ -97,19 +98,27 @@ g() { git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=t -c 
 make_repo() {
     local r=$1
     mkdir -p "$r/tools" "$r/app/pkg" "$r/app/tests"
-    cp "$HERE/mutation_changed.sh" "$HERE/mutation_changed_report.py" "$r/tools/"
+    cp "$HERE/mutation_changed.sh" "$HERE/mutation_changed_report.py" "$HERE/mutation_copy_common.sh" "$r/tools/"
     : > "$r/app/tests/__init__.py"
     printf '.*\n!.gitignore\n' > "$r/.gitignore"   # AA2's rule: dot folders such as .task_ownership are ignored
     printf 'def checked(x):\n    return x\n\n\ndef noise(x):\n    return x * 7\n' > "$r/app/pkg/calc.py"
     printf 'def other(x):\n    return x - 1\n' > "$r/app/pkg/other.py"
     cat > "$r/app/tests/test_calc.py" <<'EOF'
 import hashlib
+import json
 import os
 import tempfile
 import time
 import unittest
 
 from pkg import calc
+
+_RUNTIME_ENV_VARS = (
+    "ALEXANDRIA_DATA_DIR",
+    "ALEXANDRIA_RUNTIME_ROOT",
+    "ALEXANDRIA_MANUAL_LLM_DATA_DIR",
+    "ALEXANDRIA_REVIEW_CANCEL_FILE",
+)
 
 # Scratch runs (not in a worker): the first one is the baseline, so its
 # module is the head; any other module version there is a recheck mutant.
@@ -147,12 +156,18 @@ def _mark():
             f.write(path)
         with open(os.path.join(d, f"tmp.{os.getpid()}"), "w") as f:
             f.write(tempfile.gettempdir())
+        seen_env = {name: os.environ[name] for name in _RUNTIME_ENV_VARS if name in os.environ}
+        with open(os.path.join(d, f"env.{os.getpid()}"), "w") as f:
+            json.dump(seen_env, f)
     if os.environ.get("SELFTEST_STATE_LOCK"):
         # Runtime state as the app keeps it: task locks in a dot folder (git-
         # ignored by the repo's ".*" rule, as AA2's .task_ownership is) under
-        # ALEXANDRIA_DATA_DIR, else under the copy's root. The scratch's
-        # baseline creates both locks before the workers are copied.
+        # ALEXANDRIA_DATA_DIR, else under the copy's root. None of the four
+        # inherited runtime-path variables may stay set inside a test.
         import fcntl
+        set_vars = [name for name in _RUNTIME_ENV_VARS if name in os.environ]
+        if set_vars:
+            raise AssertionError(f"inherited runtime env vars stayed set: {', '.join(set_vars)}")
         root = os.environ.get("ALEXANDRIA_DATA_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(path)))
         state = os.path.join(root, ".selftest_state")
         os.makedirs(state, exist_ok=True)
@@ -407,10 +422,12 @@ make_repo "$R"
 before=$(snapshot "$R")
 mkdir -p "$T/mark3" "$T/flaky3" "$T/shared3"
 rc=0
-# The stub python starts each worker 3 s late: exec must wait for them. The
-# inherited ALEXANDRIA_DATA_DIR (aa2py and GUIDE's Thunder recipe set one)
-# would give every copy the same lock folder: the wrapper must drop it.
-ALEXANDRIA_DATA_DIR=$T/shared3 SELFTEST_STATE_LOCK=1 SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
+# The stub python starts each worker 3 s late: exec must wait for them. All
+# four inherited runtime-path variables (pointing into the shared folder)
+# must be unset before any test runs.
+ALEXANDRIA_DATA_DIR=$T/shared3/data ALEXANDRIA_RUNTIME_ROOT=$T/shared3/runtime \
+    ALEXANDRIA_MANUAL_LLM_DATA_DIR=$T/shared3/manual_llm ALEXANDRIA_REVIEW_CANCEL_FILE=$T/shared3/review.cancel \
+    SELFTEST_STATE_LOCK=1 SELFTEST_LOAD_FLAKE=$T/flaky3 SELFTEST_MARK_DIR=$T/mark3 AA2_MUTATION_TOOLS=cosmic-ray AA2_MUTATION_CR_WORKERS=2 AA2_MUTATION_KEEP=1 \
     AA2_MUTATION_TOOLS_PYTHON=$S/python STUB_SLOW_WORKER=3 AA2_MUTATION_TMP=$SHM/tmp3 AA2_MUTATION_REPORT_DIR=$T/rep3 \
     "$R/tools/mutation_changed.sh" HEAD~1 app/pkg/calc.py app/pkg/other.py test_calc > "$T/run3.out" 2> "$T/run3.err" || rc=$?
 [ "$rc" = 3 ] || { cat "$T/run3.err" >&2; fail "parallel run exited $rc, want 3 (fermut skipped)"; }
@@ -425,14 +442,24 @@ for w in worker1 worker2; do
         fail "$w shares the mutated module's inode with the scratch"
     cmp -s "$scratch/$w/app/pkg/calc.py" "$R/app/pkg/calc.py" || fail "$w's module is not the head version"
 done
-if [ "$(stat -f -c %T "$SHM")" = tmpfs ]; then
+shm_fs=$(stat -f -c %T "$SHM" 2>/dev/null || echo unknown)
+if [ "$shm_fs" = tmpfs ]; then
     [ "$(stat -c %i "$scratch/worker1/app/tests/test_calc.py")" = "$(stat -c %i "$scratch/repo/app/tests/test_calc.py")" ] || \
         fail "on tmpfs the worker copy should be hard links"
+else
+    note "hard-link copy path was not tested: $SHM is not tmpfs (filesystem: $shm_fs)"
 fi
 # Every runtime file the scratch's baseline made, git-ignored ones included,
 # is the copy's own in each worker: no shared inode, not just for the first.
 [ -z "$(find "$T/shared3" -mindepth 1 -print -quit)" ] || \
-    fail "tests wrote into the inherited ALEXANDRIA_DATA_DIR: every worker shared one lock folder"
+    fail "tests wrote into an inherited runtime-path variable under $T/shared3"
+env_seen=0
+for f in "$T/mark3"/env.*; do
+    [ -e "$f" ] || continue
+    env_seen=$((env_seen + 1))
+    [ "$(cat "$f")" = "{}" ] || fail "inherited runtime env var stayed set inside a test: $(cat "$f")"
+done
+[ "$env_seen" -gt 0 ] || fail "no env.* records were written by the stub test"
 for lock in a.lock b.lock; do
     [ -f "$scratch/repo/.selftest_state/$lock" ] || fail "the scratch's baseline made no .selftest_state/$lock"
     git -C "$scratch/repo" check-ignore -q ".selftest_state/$lock" || \
@@ -502,7 +529,7 @@ case "$ran_in" in
     *repo/app/pkg/calc.py=*worker1/app/pkg/calc.py=*worker2/app/pkg/calc.py=*) ;;
     *) fail "tests did not run in the scratch and both worker copies: $ran_in" ;;
 esac
-note "parallel: 2 workers match the serial counts after $flips of $rechecked load-flaked kills flipped on the one-at-a-time recheck, each listed; tests ran in the workers' copies with their own TMPDIR and their own ignored locks, not the inherited ALEXANDRIA_DATA_DIR; WARNINGs, exit 3"
+note "parallel: 2 workers match the serial counts after $flips of $rechecked load-flaked kills flipped on the one-at-a-time recheck, each listed; tests ran in the workers' copies with their own TMPDIR and their own ignored locks, with all four runtime env vars unset; WARNINGs, exit 3"
 
 # --- 3b. The cap falls inside the kill recheck. ---
 R=$T/repo3b

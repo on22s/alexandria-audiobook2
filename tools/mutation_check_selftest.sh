@@ -125,7 +125,7 @@ PY
 make_repo() {
     local repo=$1
     mkdir -p "$repo/app/tests" "$repo/tools"
-    cp "$WRAPPER" "$repo/tools/mutation_check.sh"
+    cp "$WRAPPER" "$HERE/mutation_copy_common.sh" "$repo/tools/"
     chmod +x "$repo/tools/mutation_check.sh"
     cat > "$repo/app/tiny.py" <<'PY'
 def add(a, b):
