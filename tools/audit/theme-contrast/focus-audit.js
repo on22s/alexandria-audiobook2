@@ -10,7 +10,7 @@ const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
 const BROWSER = process.env.AA2_BROWSER ||
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const OUT = process.env.AA2_FOCUS_OUT || path.join(__dirname, 'focus-results.json');
-const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'];
+const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
 

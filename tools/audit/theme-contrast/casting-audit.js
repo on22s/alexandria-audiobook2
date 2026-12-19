@@ -7,7 +7,7 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
 const AXE = path.join(__dirname, 'node_modules/axe-core/axe.min.js');
-const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek'];
+const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 
 const tags = (gender, ages, tones, textures = []) => ({gender, ages, tones, textures});
 const VOICES = [
@@ -144,7 +144,7 @@ const VOICES = [
     theme: t, distinct: new Set(results.filter(r => r.theme === t).map(r => signature(r))).size,
   }));
   const out = {
-    tool: `axe-core ${require('axe-core/package.json').version} on populated casting-review modal, synthetic voices, 6 themes`,
+    tool: `axe-core ${require('axe-core/package.json').version} on populated casting-review modal, synthetic voices, ${THEMES.length} themes`,
     url: process.env.AA2_URL || 'http://127.0.0.1:8765/', date: new Date().toISOString(),
     summary: { surfaces: results.length, violations: bad.reduce((n, r) => n + r.violations.length, 0),
       zero_node_surfaces: results.filter(r => r.nodes === 0).map(r => `${r.theme}/${r.step}`),
