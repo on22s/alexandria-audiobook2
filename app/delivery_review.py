@@ -217,12 +217,17 @@ def apply_delivery_retry(data_dir, snapshot, entries, cancel_check=None, retry_r
         replacements = {name: json.dumps(value, ensure_ascii=False, indent=2,
                                          allow_nan=False).encode("utf-8")
                         for name, value in values.items()}
-        from script_selection_binding import BINDING_NAME, _binding_for_controlled_edit_locked
+        from script_selection_binding import (BINDING_NAME, _binding_for_controlled_edit_locked,
+                                              carry_publication_rule_report_locked)
         binding = _binding_for_controlled_edit_locked(
             data_dir, snapshot['artifacts']['annotated_script.json'],
             replacements['annotated_script.json'])
         if binding is not None:
             replacements[BINDING_NAME] = binding
+        report_replacements, report_removals = carry_publication_rule_report_locked(
+            data_dir, replacements['annotated_script.json'])
+        replacements.update(report_replacements)
+        removals.extend(report_removals)
         require_not_cancelled()
         apply_book_state_locked(data_dir, replacements, list(dict.fromkeys(removals)))
     return get_delivery_review_info(entries)

@@ -380,6 +380,45 @@ class _ForkWorkerServer:
             with suppress(OSError):
                 stderr_file.close()
 
+    @staticmethod
+    def _read_startup_line(stream, deadline, stderr_file):
+        fd = stream.fileno()
+        was_blocking = os.get_blocking(fd)
+        raw_line = bytearray()
+        selector = selectors.DefaultSelector()
+        try:
+            os.set_blocking(fd, False)
+            selector.register(fd, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    err_tail = _ForkWorkerServer._read_stderr_tail(stderr_file)
+                    suffix = f': {err_tail}' if err_tail else ''
+                    raise RuntimeError(
+                        f'Fork worker server timed out after {STARTUP_TIMEOUT:.0f}s during startup{suffix}'
+                    )
+                ready_events = selector.select(timeout=remaining)
+                if not ready_events:
+                    err_tail = _ForkWorkerServer._read_stderr_tail(stderr_file)
+                    suffix = f': {err_tail}' if err_tail else ''
+                    raise RuntimeError(
+                        f'Fork worker server timed out after {STARTUP_TIMEOUT:.0f}s during startup{suffix}'
+                    )
+                try:
+                    chunk = os.read(fd, 1)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    break
+                raw_line.extend(chunk)
+                if chunk == b'\n':
+                    break
+        finally:
+            selector.close()
+            with suppress(OSError):
+                os.set_blocking(fd, was_blocking)
+        return raw_line.decode('utf-8', errors='replace')
+
     def _start_locked(self):
         self._shutdown_locked()
         env = dict(os.environ)
@@ -404,19 +443,8 @@ class _ForkWorkerServer:
 
         try:
             assert proc.stdout is not None
-            selector = selectors.DefaultSelector()
-            try:
-                selector.register(proc.stdout, selectors.EVENT_READ)
-                ready_events = selector.select(timeout=STARTUP_TIMEOUT)
-            finally:
-                selector.close()
-            if not ready_events:
-                err_tail = self._read_stderr_tail(stderr_file)
-                suffix = f': {err_tail}' if err_tail else ''
-                raise RuntimeError(
-                    f'Fork worker server timed out after {STARTUP_TIMEOUT:.0f}s during startup{suffix}'
-                )
-            ready_line = proc.stdout.readline()
+            deadline = time.monotonic() + STARTUP_TIMEOUT
+            ready_line = self._read_startup_line(proc.stdout, deadline, stderr_file)
             if not ready_line:
                 with suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=5)
@@ -463,8 +491,14 @@ class _ForkWorkerServer:
             proc.stdin.flush()
             response_line = proc.stdout.readline()
             if not response_line:
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    proc.wait(timeout=2)
+                err_tail = self._read_stderr_tail(self._stderr_file)
+                rc = proc.returncode
                 self._shutdown_locked()
-                raise RuntimeError('Fork worker server exited unexpectedly')
+                rc_part = f' (rc={rc})' if rc is not None else ''
+                suffix = f': {err_tail}' if err_tail else ''
+                raise RuntimeError(f'Fork worker server exited unexpectedly{rc_part}{suffix}')
             return json.loads(response_line)
 
     def _shutdown_locked(self):

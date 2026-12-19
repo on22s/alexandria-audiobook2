@@ -351,6 +351,35 @@ class CapabilityCatalogHarvestTests(unittest.TestCase):
             with self.assertRaises(self.extractor.HarvestError):
                 self.extractor.harvest_js(path, {})
 
+    def test_empty_whitespace_and_boolean_i18n_attributes_are_rejected(self):
+        # #3558 (Rule 8): empty, whitespace-only, or boolean data-i18n / data-i18n-html must fail loud with file and line.
+        cases = (
+            'line1\n<div data-i18n="">Example</div>',
+            'line1\n<div data-i18n="   ">Example</div>',
+            'line1\n<div data-i18n>Example</div>',
+            'line1\n<div data-i18n-html="">Example</div>',
+            'line1\n<div data-i18n-html="  \t ">Example</div>',
+            'line1\n<div data-i18n-html>Example</div>',
+            'line1\n<div data-i18n="" data-i18n="valid.key">Example</div>',
+        )
+        for markup in cases:
+            with self.subTest(markup=markup):
+                parser = self.extractor.MarkupHarvester('app/static/index.html', markup)
+                with self.assertRaisesRegex(self.extractor.HarvestError, r'app/static/index\.html:2:.*data-i18n'):
+                    parser.feed(markup)
+
+    def test_valid_i18n_and_i18n_html_attributes_are_harvested(self):
+        markup = (
+            '<div data-i18n="valid.text">Hello world</div>'
+            '<p data-i18n-html="valid.html">Read <strong>this</strong>.</p>'
+        )
+        parser = self.extractor.MarkupHarvester('app/static/index.html', markup)
+        parser.feed(markup)
+        self.assertEqual(
+            {'valid.text': 'Hello world', 'valid.html': 'Read <strong>this</strong>.'},
+            parser.messages,
+        )
+
 
 class RealCatalogTests(unittest.TestCase):
     @classmethod

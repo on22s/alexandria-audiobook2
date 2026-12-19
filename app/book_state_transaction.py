@@ -6605,7 +6605,7 @@ def _backfill_legacy_snapshot_uids(snapshot_bytes):
 
 
 def _plan_selection_chunk_snapshot_locked(data_dir, previous_identity, same_bytes,
-                                          *, verified=False):
+                                          *, verified=False, retired_rows_out=None):
     """Reconcile the chunk journal with the generation a selection publishes.
 
     Caller holds the book state lock, the state file lock and the chunks file
@@ -6658,6 +6658,15 @@ def _plan_selection_chunk_snapshot_locked(data_dir, previous_identity, same_byte
         return replacements, removals
     # Deliberate retirement: keep whatever raw files are available together,
     # using one suffix so a recovery reader can replay the retained pair.
+    if retired_rows_out is not None:
+        retired_candidates = rows
+        if retired_candidates is None and snapshot_bytes is not None:
+            try:
+                retired_candidates = _backfill_legacy_snapshot_uids(snapshot_bytes)
+            except (ValueError, OSError, RecursionError):
+                retired_candidates = None
+        if retired_candidates:
+            retired_rows_out.extend(retired_candidates)
     suffix = (".torn-" if torn else ".stale-") + uuid.uuid4().hex
     replacements, removals = {}, []
     if snapshot_bytes is not None:
@@ -6722,6 +6731,10 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
             previous_identity = {"active_book_id": previous_book_id,
                                  "book_generation": state.get("book_generation")}
             previous_token = get_book_operation_token(data_dir, state=state)
+            try:
+                previous_book_label = get_book_operation_identity(data_dir, state=state)[1] or ""
+            except (OSError, ValueError):
+                previous_book_label = ""
             new_digest = None
             try:
                 new_digest = _selection_source_digest(input_path, data_dir)
@@ -6796,30 +6809,49 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
             if len(state_bytes) > MAX_SELECTION_STATE_BYTES:
                 raise ValueError("Selected book state is too large to read back; "
                                  "existing book files were preserved")
-            def publish(chunk_replacements, chunk_removals):
+            def publish(chunk_replacements, chunk_removals, retired_rows=None):
                 replacements = dict(chunk_replacements)
                 if rebound_binding is not None:
                     replacements[BINDING_NAME] = rebound_binding
                 if receipt_bytes is not None:
                     replacements[PUBLICATIONS_FILE] = receipt_bytes
                 removals = ([] if keep_companions else list(companions)) + list(chunk_removals)
-                if before_publication is not None:
-                    before_publication()
-                if replacements or removals:
-                    apply_book_state_locked(data_dir,
-                        {'state.json': state_bytes, **replacements}, removals)
-                else:
-                    save_adapter_publication_bytes(str(state_path), state_bytes)
+                staged_retired = None
+                if not same_bytes and retired_rows:
+                    from audio_take_history import AudioTakeHistory
+                    staged_retired = AudioTakeHistory(data_dir).stage_retired_takes(
+                        retired_rows, previous_token,
+                        book_label=previous_book_label, reason='source_change')
+                try:
+                    if before_publication is not None:
+                        before_publication()
+                    if replacements or removals:
+                        apply_book_state_locked(data_dir,
+                            {'state.json': state_bytes, **replacements}, removals)
+                    else:
+                        save_adapter_publication_bytes(str(state_path), state_bytes)
+                except BaseException:
+                    if staged_retired is not None:
+                        staged_retired.abort()
+                    raise
+                if staged_retired is not None:
+                    try:
+                        staged_retired.commit()
+                    except (OSError, ValueError):
+                        logging.getLogger(__name__).warning(
+                            'Unable to commit staged retired takes after book input selection.')
                 return get_book_operation_token(data_dir)
             if journal_exists or snapshot_exists:
                 # A standalone snapshot belongs to the source being replaced
                 # too: reconcile it here rather than leave old progress bound
                 # to the new generation.
                 with file_lock(chunks_path):
+                    retired_rows = []
                     chunk_replacements, chunk_removals = _plan_selection_chunk_snapshot_locked(
                         data_dir, previous_identity, same_bytes,
-                        verified=rebound_binding is not None)
-                    return publish(chunk_replacements, chunk_removals)
+                        verified=rebound_binding is not None,
+                        retired_rows_out=retired_rows if not same_bytes else None)
+                    return publish(chunk_replacements, chunk_removals, retired_rows=retired_rows)
             return publish({}, [])
 
 
