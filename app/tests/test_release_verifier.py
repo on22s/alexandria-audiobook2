@@ -493,6 +493,20 @@ class ReleaseVerifierTests(unittest.TestCase):
         self.assertIn("done", combined)
         self.assertIn(shown, captured.getvalue())
 
+    def test_run_command_capture_output_passes_unittest_shard_to_validator(self):
+        passing = [sys.executable, "-c", "print('Ran 84 tests in 0.1s\\n\\nOK')"]
+        failing = [sys.executable, "-c", "print('Ran 83 tests in 0.1s\\n\\nOK')"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            count = verify_release.run_command(
+                "unit shard 1/6", passing, ".",
+                reject_unittest_skips=True, capture_output=True, unittest_shard=(1, 6))
+        self.assertEqual(84, count)
+        with contextlib.redirect_stdout(io.StringIO()), \
+             self.assertRaisesRegex(ValueError, r"ran only 83 tests in shard 1/6, under the 84 floor"):
+            verify_release.run_command(
+                "unit shard 1/6", failing, ".",
+                reject_unittest_skips=True, capture_output=True, unittest_shard=(1, 6))
+
     def test_keyboard_interrupt_stops_child_group_before_propagating(self):
         class InterruptingOutput:
             def __iter__(self):
