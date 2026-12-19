@@ -10,17 +10,19 @@ user-facing kind to choose (matches how the existing backlog is labeled).
 Two modes:
 
 ``--event``   Check only the issue or pull request that triggered the workflow,
-              read from ``GITHUB_EVENT_PATH``. No API call, so it needs no token
-              and a pull request's own code is never executed: the workflow
-              checks out the default branch and runs this file from there.
+              read from ``GITHUB_EVENT_PATH``. No API call, so it needs no
+              token. The workflow runs with read-only permissions and without
+              passing ``GITHUB_TOKEN`` to this step.
 
 default       Sweep every open issue and pull request through the REST API.
               Needs ``GITHUB_TOKEN``/``GH_TOKEN``, or a signed-in ``gh`` CLI.
 
-Findings become workflow annotations and a Markdown job summary. A per-event
-check is advisory and always exits 0, so opening an unlabeled issue does not
-paint the default branch red; the full sweep exits 1 on findings, which is the
-daily flag. The workflow should not be made a required status check.
+Findings become workflow annotations and a Markdown job summary. Local runs
+with neither ``GITHUB_STEP_SUMMARY`` nor ``GITHUB_ACTIONS`` set also print the
+Markdown table to stdout. A per-event check is advisory and always exits 0, so
+opening an unlabeled issue does not paint the default branch red; the full
+sweep exits 1 on findings, which is the daily flag. The workflow should not
+be made a required status check.
 """
 
 from __future__ import annotations
@@ -130,7 +132,12 @@ def _gh_open_items(repo):
         raise SystemExit(f"gh api timed out while listing open items for {repo}.") from None
     if result.returncode != 0:
         raise SystemExit(f"gh api failed: {result.stderr.strip()}")
-    pages = json.loads(result.stdout or "[]")
+    raw = result.stdout or ""
+    if not raw.strip():
+        raise SystemExit(
+            f"gh api returned empty output while listing open items for {repo}."
+        )
+    pages = json.loads(raw)
     return [item for page in pages for item in page]
 
 
@@ -217,12 +224,17 @@ def render_markdown(findings, checked):
     return "\n".join(lines) + "\n"
 
 
+def _has_env_value(name):
+    return bool((os.environ.get(name) or "").strip())
+
+
 def _write_summary(markdown):
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    path = (os.environ.get("GITHUB_STEP_SUMMARY") or "").strip()
     if not path:
-        return
+        return False
     with open(path, "a", encoding="utf-8") as stream:
         stream.write("### Label audit\n\n" + markdown)
+    return True
 
 
 def main(argv=None):
@@ -255,10 +267,15 @@ def main(argv=None):
               f"{item.kind} #{item.number} '{title}' "
               f"is missing {_annotation_text(', '.join(missing))}")
 
-    # Send the title table only to the summary file. Actions interprets stdout
-    # as a command stream, so only the escaped annotations carry titles there.
-    _write_summary(render_markdown(findings, len(items)))
-    print(_audit_summary_line(len(items), len(findings)))
+    markdown = render_markdown(findings, len(items))
+    # Send the full title table only to the summary file in Actions, or to
+    # stdout in local runs. Actions reads stdout as a command stream, so only
+    # the escaped, shortened annotations carry titles there.
+    wrote_summary = _write_summary(markdown)
+    if wrote_summary or _has_env_value("GITHUB_ACTIONS"):
+        print(_audit_summary_line(len(items), len(findings)))
+    else:
+        print(markdown, end="")
     # Per-event checks are advisory: annotate, never fail the run. The sweep is
     # the flag, so drift still gets a failed daily run.
     return 1 if findings and not args.event else 0
