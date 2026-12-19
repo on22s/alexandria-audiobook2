@@ -162,7 +162,7 @@ context.applySystemStatusText=()=>{};
 ''' + 'vm.runInContext(' + js(theme + settings) + ',context);\n' + r'''
 for(const locale of ['en','zh-CN','ja','es-419','qps-ploc']){
  await context.applyUiLocaleAndSearchStatus(locale);
- for(const key of ['light','night','super-night','cyberpunk','bread','leek']){
+ for(const key of ['light','night','super-night','cyberpunk','bread','leek','pc98','pc98-dark']){
   context.applyTheme(key);
   const label=document.getElementById('theme-label').textContent;
   assert.equal(label,context.t('shell.theme.current-label','Theme: {theme}',{theme:context.getThemeLabel(key)}));

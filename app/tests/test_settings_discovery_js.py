@@ -359,10 +359,11 @@ class DarkThemeContrastTests(unittest.TestCase):
         self.assertLess(contrast('#ffffff','#8ab4f8'),4.5)
         self.assertAlmostEqual(contrast('#000000','#ffffff'),21)
         html=(STATIC/'index.html').read_text()
-        for theme in ['night','super-night']:
+        for theme in ['night','super-night','pc98-dark']:
             block=re.search(r'html\[data-theme="'+theme+r'"\] \{(.*?)\n        \}',html,re.S).group(1)
             tokens=dict(re.findall(r'(--[\w-]+):\s*(#[0-9a-fA-F]{6})',block))
-            for foreground,background in [('#ffffff',tokens['--accent-fill']),('#ffffff',tokens['--accent-fill-strong']),
+            ink=tokens.get('--accent-ink','#ffffff')
+            for foreground,background in [(ink,tokens['--accent-fill']),(ink,tokens['--accent-fill-strong']),
                                           (tokens['--text-primary'],tokens['--bg-card']),(tokens['--text-muted'],tokens['--bg-card-header'])]:
                 with self.subTest(theme=theme,foreground=foreground):self.assertGreaterEqual(contrast(foreground,background),4.5)
             self.assertGreaterEqual(contrast(tokens['--border-input'],tokens['--bg-input']),3)

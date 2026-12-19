@@ -32,6 +32,18 @@
       "sha256": "a701508f037a33500e987d2c555e5c9c0ae307bdd41e20b0b8110ef0a4eed07b"
     },
     {
+      "file": "dotgothic16-1.100/DotGothic16-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/d5ef175583bb5f7a3b01bc6c4603dd4a1f445f34/ofl/dotgothic16/DotGothic16-Regular.ttf",
+      "bytes": 2069236,
+      "sha256": "3ad9af88726d42b40f7f365f0dcac785af73cf20ea6f1d5b44e57cc21150b8f1"
+    },
+    {
+      "file": "dotgothic16-1.100/OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/d5ef175583bb5f7a3b01bc6c4603dd4a1f445f34/ofl/dotgothic16/OFL.txt",
+      "bytes": 4492,
+      "sha256": "b6630c61ea078cacd7fabe37d14ffe557a0b45b06683374a9aa9e24262993e33"
+    },
+    {
       "file": "font-awesome-6.0.0/LICENSE.txt",
       "url": "https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.0.0/LICENSE.txt",
       "bytes": 7427,
@@ -102,6 +114,39 @@
       "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.umd.min.js",
       "bytes": 35661,
       "sha256": "f1353201ca6025be30f5dc9ff88bfc493fde64fde3838575027738ab94334b57"
+    },
+    {
+      "file": "unifont-18.0.02/COPYING",
+      "url": "https://unifoundry.com/pub/unifont/unifont-18.0.02/unifont-18.0.02.tar.gz",
+      "bytes": 48441,
+      "sha256": "cd2785c2b8e0a01d203560265b2d2d47cdb1401d2707d25918ac5531bcdba947",
+      "derived": {
+        "archive_member": "unifont-18.0.02/COPYING",
+        "archive_sha256": "a36f000d6f465880a285c0b9aa45bcbed66fb9a217e9d593efc81e8b7066f8c7"
+      }
+    },
+    {
+      "file": "unifont-18.0.02/OFL-1.1.txt",
+      "url": "https://unifoundry.com/pub/unifont/unifont-18.0.02/unifont-18.0.02.tar.gz",
+      "bytes": 4340,
+      "sha256": "869692af094c57fb7258c57fe26820c759319603321d0ffeb278de3651763ded",
+      "derived": {
+        "archive_member": "unifont-18.0.02/OFL-1.1.txt",
+        "archive_sha256": "a36f000d6f465880a285c0b9aa45bcbed66fb9a217e9d593efc81e8b7066f8c7"
+      }
+    },
+    {
+      "file": "unifont-18.0.02/unifont-han.woff2",
+      "url": "https://unifoundry.com/pub/unifont/unifont-18.0.02/font-builds/unifont-18.0.02.otf",
+      "bytes": 576480,
+      "sha256": "0e153057f09c6eeaa36d8875ca195af00c9a0606c62432cd5348bd67095c181f",
+      "derived": {
+        "command": "python -m fontTools.subset unifont-18.0.02.otf --unicodes=\"U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+FF00-FFEF,U+2212,U+2248,U+2264-2265\" --flavor=woff2 --no-hinting --name-IDs='*' --output-file=unifont-han.woff2",
+        "fonttools": "4.63.0",
+        "brotli": "1.2.0",
+        "upstream_bytes": 5320384,
+        "upstream_sha256": "0ff8da810d395c4211187c4a2dcb5e0daf93a97e175ffc68f1a96d99d622a8e7"
+      }
     }
   ]
 }
