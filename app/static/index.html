@@ -1546,7 +1546,7 @@
 
         .task-guide-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:.75rem; }
         .task-guide-card { display:flex; flex-direction:column; gap:.4rem; text-align:left; padding:1rem; border:1px solid var(--border-input); border-radius:var(--radius-md); background:var(--bg-card); color:var(--text-primary); }
-        .task-guide-card:hover, .task-guide-card:focus-visible { outline:2px solid var(--bs-info); outline-offset:2px; }
+        .task-guide-card:hover, .task-guide-card:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
         .task-guide-card span { font-size:.9rem; }
         #task-guide-detail { scroll-margin-top:5rem; }
         #task-guide-return { position:fixed; bottom:1rem; right:1rem; z-index:1030; max-width:calc(100vw - 2rem); }
@@ -1558,7 +1558,7 @@
         .input-group > .help-disabled-control:not(:last-child) > * { border-top-right-radius: 0; border-bottom-right-radius: 0; }
         .form-check > .help-disabled-control { float: left; margin-left: -1.5em; }
         .form-check > .help-disabled-control > .form-check-input { margin-left: 0; }
-        .help-disabled-control:focus-visible { outline: 2px solid var(--bs-info); outline-offset: 2px; }
+        .help-disabled-control:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
         .accordion-header { display: flex; align-items: center; }
         .accordion-header > .accordion-button { flex: 1; width: auto; min-width: 0; }
         .tooltip { --bs-tooltip-color: #fff; --bs-tooltip-bg: #000; }
@@ -2061,7 +2061,7 @@
                                 <label data-i18n="setup.tts.tts-language.label" class="form-label" for="tts-language">TTS Language</label>
                                 <select class="form-select" id="tts-language">
                                     <option value="Auto" data-i18n="setup.tts.tts-language.option.auto">Auto (detect)</option>
-                                    <option value="English" selected>English</option>
+                                    <option value="English" selected data-i18n="language.english">English</option>
                                     <option value="Chinese" data-i18n="setup.tts.tts-language.option.chinese">Chinese</option>
                                     <option value="French" data-i18n="setup.tts.tts-language.option.french">French</option>
                                     <option value="German" data-i18n="setup.tts.tts-language.option.german">German</option>
@@ -3429,7 +3429,7 @@
                                 <input type="hidden" id="design-source-name" value="">
                                 <label class="form-label small mt-2" for="design-alias-select" data-i18n="designer.alias.label">Alias of</label>
                                 <select id="design-alias-select" class="form-select form-select-sm">
-                                    <option value="">-- None --</option>
+                                    <option value="" data-i18n="designer.alias.none">-- None --</option>
                                 </select>
                             </div>
                             <div class="col-md-2">

@@ -1742,7 +1742,7 @@ async def preview_delivery_clip(speaker: str, clip: DeliveryClipName, request: D
         description=design.description, sample_text=row["sample_text"], language=row.get("language"),
         seed=row["seed"]))
     return {"audio_url": result["audio_url"], "preview_file": result["audio_url"].rsplit("/", 1)[-1],
-            "description": design.description, "seed": row["seed"], "language": row.get("language"),
+            "description": design.description, "seed": row["seed"], "language": result["language"],
             "clip": clip}
 
 

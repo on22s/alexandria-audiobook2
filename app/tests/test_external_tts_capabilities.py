@@ -295,22 +295,79 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                 (reference, "reference", "target", "English", False, "1.7B", 200, 0),
                 {"api_name": "/generate_voice_clone"})
 
-    def test_new_clone_field_without_default_is_reported_as_build_limitation(self):
-        metadata = schema(clone_entries=clone_parameters() + [parameter("speaker", "str")])
-        report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
-        # Main treats it as a required unknown parameter.
-        self.assertEqual("unsupported", report["status"])
-        self.assertNotIn("speaker", report["parameters"])
-        self.assertEqual(["speaker"], report["missing"])
-        self.assertNotIn("optional_parameters", report)
-        self.assertIn("required unknown parameters", report["error"])
+    def test_optional_clone_delivery_fields_without_defaults_stay_supported(self):
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        for extra in ({}, {"speaker": "Alice"}):
-            with self.assertRaisesRegex(ValueError, "required unknown parameters"):
-                capabilities.build_compatible_call(
-                    "http://fixture", metadata,
-                    (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-                    dict({"api_name": "/generate_voice_clone"}, **extra))
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        base_kwargs = {
+            "ref_audio": reference, "ref_text": "reference", "text": "target",
+            "language": "English", "use_xvector_only": False, "model_size": "1.7B",
+            "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3,
+            "api_name": "/generate_voice_clone",
+        }
+        cases = (
+            ("speaker", [("speaker", "str")], ["speaker"], {"speaker": "Riley"}, {"speaker": "Riley"}, ("speaker",)),
+            ("instruct", [("instruct", "str")], ["instruct"], {"instruct": "Whispering."}, {"instruct": "Whispering."}, ("instruct",)),
+            ("character_style", [("character_style", "str")], ["character_style"], {"character_style": "Dry and low."}, {"character_style": "Dry and low."}, ("character_style",)),
+            ("all-three", [("speaker", "str"), ("instruct", "str"), ("character_style", "str")],
+             ["speaker", "instruct", "character_style"],
+             {"speaker": "Riley", "instruct": "Whispering.", "character_style": "Dry and low."},
+             {"speaker": "Riley", "instruct": "Whispering.", "character_style": "Dry and low."},
+             ("speaker", "instruct", "character_style")),
+            ("instruct_text-alias", [("instruct_text", "str")], ["instruct"], {"instruct": "Softly."}, {"instruct_text": "Softly."}, ("instruct_text",)),
+        )
+        for label, fields, expected_fields, submitted, sent_kwargs, declared_names in cases:
+            with self.subTest(case=label):
+                extras = [parameter(name, kind) for name, kind in fields]
+                self.assertTrue(all("parameter_has_default" not in entry for entry in extras))
+                metadata = schema(clone_entries=clone_parameters() + extras)
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+                self.assertEqual("supported", report["status"])
+                self.assertEqual([], report["missing"])
+                self.assertEqual(expected_fields, report["optional_parameters"])
+                self.assertEqual(expected_fields, capabilities.get_clone_delivery_fields("http://fixture", metadata))
+                self.assertEqual("instruct" in expected_fields, report["features"]["per_line_instruct"])
+                self.assertEqual("speaker" in expected_fields, report["features"]["speaker_name"])
+                # Absent and empty delivery values without defaults send "" so
+                # gradio_client.utils.construct_args accepts the call.
+                expected_empty = dict(base_kwargs, **{name: "" for name in declared_names})
+                for empty_payload in ({}, {key: "" for key in submitted}):
+                    call_args, call_kwargs = capabilities.build_compatible_call(
+                        "http://fixture", metadata, legacy_args, dict({"api_name": "/generate_voice_clone"}, **empty_payload))
+                    self.assertEqual((), call_args)
+                    self.assertEqual(expected_empty, call_kwargs)
+                # Non-empty delivery values are sent under the server's declared name.
+                call_args, call_kwargs = capabilities.build_compatible_call(
+                    "http://fixture", metadata, legacy_args, dict({"api_name": "/generate_voice_clone"}, **submitted))
+                self.assertEqual((), call_args)
+                self.assertEqual(dict(base_kwargs, **sent_kwargs), call_kwargs)
+
+    def test_required_non_delivery_and_unusable_delivery_fields_without_defaults_stay_unsupported(self):
+        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        cases = (
+            ("unknown-required", clone_parameters() + [parameter("mystery", "str")], ["mystery"], "clone"),
+            ("delivery-plus-unknown-required", clone_parameters() + [parameter("instruct", "str"), parameter("mystery", "str")], ["mystery"], "clone"),
+            ("duplicate-instruct-alias", clone_parameters() + [parameter("instruct", "str"), parameter("instruct_text", "str")], ["instruct_text"], "clone"),
+            ("int-instruct", clone_parameters() + [parameter("instruct", "int")], ["instruct"], "clone"),
+            ("enum-speaker", clone_parameters() + [parameter("speaker", "str", enum=["Ryan", "Vivian"])], ["speaker"], "clone"),
+            ("list-character-style", clone_parameters() + [parameter("character_style", "list[str]")], ["character_style"], "clone"),
+            ("custom-extra-character-style", None, ["character_style"], "custom"),
+        )
+        for label, clone_entries, expected_missing, operation in cases:
+            with self.subTest(case=label):
+                if operation == "clone":
+                    metadata = schema(clone_entries=clone_entries)
+                else:
+                    metadata = schema(custom_entries=custom_parameters() + [parameter("character_style", "str")])
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"][operation]
+                self.assertEqual("unsupported", report["status"])
+                self.assertEqual(expected_missing, report["missing"])
+                if operation == "clone":
+                    self.assertEqual([], capabilities.get_clone_delivery_fields("http://fixture", metadata))
+                    with self.assertRaisesRegex(ValueError, "required unknown parameters"):
+                        capabilities.build_compatible_call(
+                            "http://fixture", metadata, legacy_args,
+                            {"api_name": "/generate_voice_clone", "instruct": "Whispering."})
 
     def test_clone_delivery_features_follow_declared_fields(self):
         metadata = schema(clone_entries=clone_parameters(optional_clone=True),
@@ -1081,6 +1138,154 @@ class Round5MainParityTests(unittest.TestCase):
                                       "text": "Synthetic clone line.", "language": "English",
                                       "use_xvector_only": False, "model_size": "1.7B", "max_chunk_chars": 200,
                                       "chunk_gap": 0, "seed": -1, **delivery}, kwargs)
+
+    def test_gradio_clone_delivery_defaults_work_with_construct_args(self):
+        import threading
+        import tempfile
+        from pathlib import Path
+        import gradio as gr
+        import gradio_client
+        from gradio_client.utils import construct_args
+        import tts
+        from tests.test_external_design_preview import RealWorkerClient, WorkerSdk, _tone
+
+        def clone_no_default(ref_audio, ref_text, text, language, use_xvector_only, model_size,
+                             max_chunk_chars, chunk_gap, seed, instruct):
+            return None
+
+        def clone_with_default(ref_audio, ref_text, text, language, use_xvector_only, model_size,
+                               max_chunk_chars, chunk_gap, seed, instruct="neutral"):
+            return None
+
+        def clone_multi_no_default(ref_audio, ref_text, text, language, use_xvector_only, model_size,
+                                   max_chunk_chars, chunk_gap, seed, speaker, instruct, character_style,
+                                   note="server-note"):
+            return None
+
+        def clone_alias_no_default(ref_audio, ref_text, text, language, use_xvector_only, model_size,
+                                   max_chunk_chars, chunk_gap, seed, instruct_text):
+            return None
+
+        def build_blocks(handler, extra_factories):
+            with gr.Blocks(analytics_enabled=False) as demo:
+                inputs = [
+                    gr.File(), gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.Checkbox(),
+                    gr.Textbox(), gr.Number(), gr.Number(), gr.Number(),
+                    *(factory() for factory in extra_factories),
+                ]
+                gr.Button("Clone").click(handler, inputs, gr.File(), api_name="generate_voice_clone")
+            meta = demo.get_api_info()
+            return meta, meta["named_endpoints"]["/generate_voice_clone"]["parameters"], inputs
+
+        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+
+        meta_no_def, params_no_def, inputs_no_def = build_blocks(clone_no_default, [gr.Textbox])
+        self.assertFalse(params_no_def[-1]["parameter_has_default"])
+        for submitted, expected in (({}, ""), ({"instruct": ""}, ""), ({"instruct": "Whispering."}, "Whispering.")):
+            with self.subTest(case="no-default", submitted=submitted):
+                args, kwargs = capabilities.build_compatible_call(
+                    "http://fixture", meta_no_def, legacy_args, {"api_name": "/generate_voice_clone", **submitted})
+                self.assertEqual(expected, kwargs["instruct"])
+                assembled = construct_args(params_no_def, args, {k: v for k, v in kwargs.items() if k != "api_name"})
+                self.assertEqual(expected, inputs_no_def[-1].preprocess(assembled[-1]))
+
+        meta_def, params_def, inputs_def = build_blocks(clone_with_default, [lambda: gr.Textbox(value="neutral")])
+        self.assertTrue(params_def[-1]["parameter_has_default"])
+        for submitted, expected_key_present, expected_value in (
+            ({}, False, "neutral"),
+            ({"instruct": ""}, False, "neutral"),
+            ({"instruct": "Urgent."}, True, "Urgent."),
+        ):
+            with self.subTest(case="with-default", submitted=submitted):
+                args, kwargs = capabilities.build_compatible_call(
+                    "http://fixture", meta_def, legacy_args, {"api_name": "/generate_voice_clone", **submitted})
+                self.assertEqual(expected_key_present, "instruct" in kwargs)
+                assembled = construct_args(params_def, args, {k: v for k, v in kwargs.items() if k != "api_name"})
+                self.assertEqual(expected_value, inputs_def[-1].preprocess(assembled[-1]))
+
+        meta_multi, params_multi, inputs_multi = build_blocks(
+            clone_multi_no_default,
+            [gr.Textbox, gr.Textbox, gr.Textbox, lambda: gr.Textbox(value="server-note")])
+        args, kwargs = capabilities.build_compatible_call(
+            "http://fixture", meta_multi, legacy_args, {"api_name": "/generate_voice_clone", "speaker": "Riley", "instruct": ""})
+        self.assertEqual("Riley", kwargs["speaker"])
+        self.assertEqual("", kwargs["instruct"])
+        self.assertEqual("", kwargs["character_style"])
+        self.assertNotIn("note", kwargs)
+        assembled = construct_args(params_multi, args, {k: v for k, v in kwargs.items() if k != "api_name"})
+        self.assertEqual(["Riley", "", "", "server-note"],
+                         [comp.preprocess(val) for comp, val in zip(inputs_multi[-4:], assembled[-4:], strict=True)])
+
+        meta_alias, params_alias, inputs_alias = build_blocks(clone_alias_no_default, [gr.Textbox])
+        for submitted, expected in (({}, ""), ({"instruct": ""}, ""), ({"instruct": "Softly."}, "Softly.")):
+            with self.subTest(case="alias-no-default", submitted=submitted):
+                args, kwargs = capabilities.build_compatible_call(
+                    "http://fixture", meta_alias, legacy_args, {"api_name": "/generate_voice_clone", **submitted})
+                self.assertEqual(expected, kwargs["instruct_text"])
+                self.assertNotIn("instruct", kwargs)
+                assembled = construct_args(params_alias, args, {k: v for k, v in kwargs.items() if k != "api_name"})
+                self.assertEqual(expected, inputs_alias[-1].preprocess(assembled[-1]))
+
+        # Nullable str | None without default also sends "" when empty.
+        nullable_meta = schema(clone_entries=clone_parameters() + [{
+            "parameter_name": "instruct",
+            "python_type": {"type": "str | None"},
+            "type": {"type": "string"},
+            "parameter_has_default": False,
+        }])
+        _, nullable_empty = capabilities.build_compatible_call(
+            "http://fixture", nullable_meta, legacy_args, {"api_name": "/generate_voice_clone", "instruct": ""})
+        _, nullable_set = capabilities.build_compatible_call(
+            "http://fixture", nullable_meta, legacy_args, {"api_name": "/generate_voice_clone", "instruct": "Calmly."})
+        self.assertEqual("", nullable_empty["instruct"])
+        self.assertEqual("Calmly.", nullable_set["instruct"])
+
+        # Drive the real _external_generate_clone path through construct_args on a no-default Gradio endpoint.
+        class ValidatingSdk(WorkerSdk):
+            def __init__(self, metadata, entries, inputs, audio_path):
+                super().__init__(metadata=metadata, audio_path=audio_path)
+                self.entries = entries
+                self.inputs = inputs
+                self.received = []
+
+            def predict(self, *call_args, **call_kwargs):
+                super().predict(*call_args, **call_kwargs)
+                assembled = construct_args(self.entries, call_args,
+                                           {k: v for k, v in call_kwargs.items() if k != "api_name"})
+                # Gradio's HTTP layer converts FileData JSON dicts before preprocess;
+                # validate the FileData envelope and preprocess every non-file input.
+                assert assembled[0]["meta"]["_type"] == "gradio.FileData", assembled[0]
+                self.received.append([assembled[0], *[
+                    comp.preprocess(val) for comp, val in zip(self.inputs[1:], assembled[1:], strict=True)
+                ]])
+                return str(self.audio_path)
+
+        class CloneEngine:
+            _language = "English"
+            def __init__(self, client):
+                self.client = client
+            def _external_endpoint(self, url=None):
+                return self.client, threading.Lock()
+            def _save_external_prediction(self, prediction, output, cancelled, text):
+                with prediction:
+                    return Path(prediction[0]).is_file()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref_wav = root / "reference.wav"
+            ref_wav.write_bytes(b"synthetic reference bytes")
+            audio = _tone(root / "provider.wav", rate=24000, frames=240)
+            sdk = ValidatingSdk(meta_no_def, params_no_def, inputs_no_def, audio)
+            engine = CloneEngine(RealWorkerClient(sdk, root / "no-default-dispatch"))
+            with patch.object(gradio_client, "handle_file", lambda path: {
+                    "path": path, "meta": {"_type": "gradio.FileData"}}):
+                self.assertTrue(tts.TTSEngine._external_generate_clone(
+                    engine, "Synthetic clone line.", "Riley",
+                    {"Riley": {"ref_audio": str(ref_wav), "ref_text": "Reference line."}},
+                    str(root / "out.wav")))
+            self.assertEqual(1, len(sdk.received))
+            self.assertEqual("", sdk.received[0][-1])
 
 
 class CompatibleCallTests(unittest.TestCase):
