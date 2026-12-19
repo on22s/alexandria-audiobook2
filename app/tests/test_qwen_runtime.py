@@ -142,7 +142,7 @@ class CapabilityTests(unittest.TestCase):
         for cleanup_error, reason in (
                 (None, "Qwen capability probe timed out."),
                 (OSError("controlled stop failure"),
-                 "Qwen capability probe failed: controlled stop failure")):
+                 "Qwen capability probe failed.")):
             with self.subTest(cleanup_error=cleanup_error):
                 process = SimpleNamespace(
                     stdout=io.BytesIO(), stderr=io.BytesIO(),
@@ -154,7 +154,16 @@ class CapabilityTests(unittest.TestCase):
                         unittest.mock.patch.object(owned, 'start_owned_subprocess', return_value=process), \
                         unittest.mock.patch.object(owned, 'stop_owned_subprocess',
                                                    side_effect=cleanup_error) as stop:
-                    result = qr.get_qwen_capability(str(self.root), timeout=1, probe_command=command)
+                    if cleanup_error is None:
+                        result = qr.get_qwen_capability(str(self.root), timeout=1, probe_command=command)
+                    else:
+                        with self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                            result = qr.get_qwen_capability(str(self.root), timeout=1, probe_command=command)
+                        self.assertTrue(result.get("runtime_os_error"))
+                        self.assertTrue(any(
+                            record.getMessage() == "Qwen capability probe failed" and record.exc_info
+                            for record in captured.records))
+                        self.assertIn("controlled stop failure", "\n".join(captured.output))
                 self.assertFalse(result["available"])
                 self.assertEqual(reason, result["reason"])
                 stop.assert_called_once_with(process, timeout=1)
