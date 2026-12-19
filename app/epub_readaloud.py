@@ -155,6 +155,10 @@ def _is_head_element(tag, excluded):
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'head'
 
 
+def _is_title_element(tag, excluded):
+    return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
+
+
 def _is_excluded_tag(tag, excluded_tags):
     if excluded_tags is not _EXCLUDE and _is_head_element(tag, excluded_tags):
         return True
@@ -452,7 +456,7 @@ def _is_xhtml_break(tag, excluded_tags):
             and _local(tag).lower() == 'br')
 
 
-def _visible_pieces(node, excluded_tags=_EXCLUDE):
+def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
     """Yield visible text-node strings of a subtree in order."""
     labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
 
@@ -468,7 +472,9 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
             labels.start_element(depth, _namespace(element.tag), _local(element.tag))
         yield from pieces(element.text)
         for child in element:
-            if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
+            if not ((skip_titles and _is_title_element(child.tag, excluded))
+                    or _is_excluded_tag(child.tag, excluded)
+                    or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
                 block = tag in _FLOW_BLOCKS
                 if block or _is_xhtml_break(child.tag, excluded):
@@ -657,8 +663,9 @@ def _collect_ruby_element(ruby, excluded_tags):
     return collector
 
 
-def _visible_text(node, excluded_tags=_EXCLUDE):
-    return " ".join(get_epub_word_text("".join(_visible_pieces(node, excluded_tags))).split())
+def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
+    return " ".join(get_epub_word_text(
+        "".join(_visible_pieces(node, excluded_tags, skip_titles=skip_titles))).split())
 
 
 def _get_visible_label_text(segment, media_type):
@@ -777,12 +784,12 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     bodies are hidden. Visible siblings can still provide segments.
     """
     saw_body = False
+    empty_body = None
     stack = [(root, False, False)]
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
-        # The legacy fallback inside head accepts only a literal body.
-        # Folding BODY there would promote a metadata title to narration.
-        tag = _local(element.tag) if in_head else _flow_name(element.tag, excluded)
+        # XHTML accepts only a literal body inside head; HTMLParser folds BODY there.
+        tag = _flow_name(element.tag, excluded)
         is_head = _is_head_element(element.tag, excluded)
         if not is_head and _is_excluded_tag(element.tag, excluded):
             continue
@@ -791,18 +798,45 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
         if tag == 'body':
             saw_body = True
             if not element_hidden:
+                if in_head and excluded is _EXCLUDE_METADATA:
+                    # Do not let an empty or metadata-only folded BODY mask a later body
+                    # or promote a head title to narration.
+                    if _local(element.tag) != 'body':
+                        spoken = bool(get_spoken_words(element.text or '')
+                                      or any(get_spoken_words(child.tail or '') for child in element))
+                        probe = list(element)
+                        while probe and not spoken:
+                            node = probe.pop()
+                            if (_is_excluded_tag(node.tag, excluded)
+                                    or _is_hidden_element(node, excluded)
+                                    or _is_title_element(node.tag, excluded)):
+                                continue
+                            if (get_spoken_words(node.text or '')
+                                    or any(get_spoken_words(child.tail or '') for child in node)):
+                                spoken = True
+                            else:
+                                probe.extend(node)
+                        if not spoken:
+                            continue
+                    elif not any(get_spoken_words(piece)
+                                 for piece in _visible_pieces(element, excluded)):
+                        if empty_body is None:
+                            empty_body = element
+                        continue
                 return True, element, in_head
         for child in reversed(list(element)):
             stack.append((child, element_hidden, in_head))
+    if empty_body is not None:
+        return True, empty_body, True
     return saw_body, None, False
 
 
-def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
+def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *, skip_titles=False):
     """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
     segments = []
 
     def _emit(el, policy):
-        text = _visible_text(el, policy)
+        text = _visible_text(el, policy, skip_titles=skip_titles)
         if not text:
             return
         segment = {"fragment": el.get('id') or None, "text": text, "element": el}
@@ -810,10 +844,13 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded):
             segment["in_body"] = True
         segments.append(segment)
 
+    def _is_skipped_title(el, policy):
+        return skip_titles and _is_title_element(el.tag, policy)
+
     def _process(el, policy):
         policy = _get_flow_exclusions(el, policy)
         tag = _flow_name(el.tag, policy)
-        if _is_excluded_tag(el.tag, policy) or _is_hidden_element(el, policy):
+        if _is_excluded_tag(el.tag, policy) or _is_hidden_element(el, policy) or _is_skipped_title(el, policy):
             return
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
@@ -901,7 +938,10 @@ def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCL
     if body_in_head and not any(get_spoken_words(segment["text"]) for segment in segments):
         # Older books can place their only body inside a head element.
         # Ornaments outside it carry no timing and do not replace it.
-        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root, excluded), True
+        # A folded BODY inside head still keeps nested title metadata silent.
+        skip_titles = excluded is _EXCLUDE_METADATA and _local(body.tag) != 'body'
+        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root, excluded,
+                                  skip_titles=skip_titles), True
     return segments, False
 
 
@@ -1040,18 +1080,19 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     if _is_hidden_element(root, excluded):
         return root, [], ""
     try:
-        if apply_hidden and _local(root.tag) == 'html' and _has_direct_text(root, _XHTML_EXCLUDE):
-            saw_body, _, in_head = _first_visible_body(root)
+        if _flow_name(root.tag, excluded) == 'html' and _has_direct_text(root, excluded):
+            saw_body, _, in_head = _first_visible_body(root, excluded)
             if saw_body and not in_head:
                 # A chunk can span loose text and the body. Their only
                 # common target is html, which cannot take a div wrapper.
                 # Never coarsen across multiple bodies. Aligned timing
                 # needs separate targets for each inline run.
-                if legacy_bodyless_root and sum(_local(el.tag) == 'body' for el in root.iter()) == 1:
+                if (legacy_bodyless_root
+                        and sum(_flow_name(el.tag, excluded) == 'body' for el in root.iter()) == 1):
                     text = _visible_text(root, excluded)
                     return root, [{"fragment": root.get('id') or None,
                                    "text": text, "element": root}], text
-                root = _get_loose_flow_root(root)
+                root = _get_loose_flow_root(root, excluded)
         # Give loose prose beside blocks its own target before assigning ids.
         pending = [(root, excluded)]
         while pending:
@@ -2590,6 +2631,71 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
     return out
 
 
+def _merge_svg_sentence_spans(spans_out, indexed, excluded=_XHTML_EXCLUDE):
+    """Merge sentence spans that share an outermost visible SVG-namespace element."""
+    if len(spans_out) <= 1:
+        return spans_out
+    infos, flat_len, positions = indexed
+    import bisect as _bisect
+
+    def outermost_svg(stack):
+        for ancestor in stack:
+            if (_flow_name(ancestor.tag, excluded) == 'svg'
+                    or _namespace(ancestor.tag) == 'http://www.w3.org/2000/svg'):
+                return id(ancestor)
+        return None
+
+    svg_span_bounds = {}
+    for idx, (start, end, _fs, _fe) in enumerate(spans_out):
+        first = _bisect.bisect_left(positions, start)
+        if first > 0:
+            prev = infos[first - 1]
+            if prev["kind"] == "text" and prev["end"] > start and prev["pos"] < end:
+                first -= 1
+        probe = first
+        while probe < len(infos):
+            info = infos[probe]
+            kind = info["kind"]
+            touches = False
+            if kind == "text":
+                if info["end"] > start and info["pos"] < end:
+                    touches = True
+                elif info["pos"] >= end:
+                    break
+            elif kind in ("atom", "break"):
+                if start <= info["pos"] < end or (
+                        info["pos"] == flat_len and end == flat_len and start <= info["pos"]):
+                    touches = True
+                elif info["pos"] >= end:
+                    break
+            elif info["pos"] >= end:
+                break
+            if touches:
+                svg_id = outermost_svg(info["stack"])
+                if svg_id is not None:
+                    lo, hi = svg_span_bounds.get(svg_id, (idx, idx))
+                    svg_span_bounds[svg_id] = (min(lo, idx), max(hi, idx))
+            probe += 1
+    intervals = sorted((lo, hi) for lo, hi in svg_span_bounds.values() if lo < hi)
+    if not intervals:
+        return spans_out
+    merged = [intervals[0]]
+    for lo, hi in intervals[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi:
+            merged[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged.append((lo, hi))
+    result = []
+    cursor = 0
+    for lo, hi in merged:
+        result.extend(spans_out[cursor:lo])
+        result.append((spans_out[lo][0], spans_out[hi][1], spans_out[lo][2], spans_out[hi][3]))
+        cursor = hi + 1
+    result.extend(spans_out[cursor:])
+    return result
+
+
 def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
                                sample_rate, next_id, emitted_ids,
                                cancel_check=None, clone_budget=None, excluded=_XHTML_EXCLUDE):
@@ -2788,6 +2894,14 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
             "Sentence spans are unsupported inside a coarsened "
             "container with nested blocks; refusing to guess.")
     indexed = _event_index(events)
+    spans_out = _merge_svg_sentence_spans(spans_out, indexed, excluded)
+    if len(spans_out) == 1:
+        frame_start, frame_end = spans_out[0][2], spans_out[-1][3]
+        return [{"fragment": None, "text": segment["text"],
+                 "segment_index": row["segment_index"],
+                 "chunk_indexes": list(row["chunk_indexes"]),
+                 "start_frame": frame_start,
+                 "end_frame": frame_end}], 0
     element.text = None
     for child in list(element):
         element.remove(child)
@@ -3062,8 +3176,9 @@ def validate_epub_readaloud(archive_bytes):
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
         if any(el is not toc_nav and is_toc_navigation(el) for el in nav_root.iter()):
             raise ValueError("Built EPUB nav document has multiple toc nav elements.")
-        if _needs_toc_list_repair(toc_nav):
-            raise ValueError("Built EPUB toc must use an ordered list.")
+        toc_error = _get_toc_list_error(toc_nav)
+        if toc_error:
+            raise ValueError(toc_error)
         for a in toc_nav.iter():
             if _local(a.tag) == 'a' and (a.get('href') or ''):
                 href = a.get('href') or ''
@@ -3393,26 +3508,103 @@ def _remove_keeping_tail(parent, child):
     parent.remove(child)
 
 
-def _needs_toc_list_repair(toc):
-    """A list-based TOC needs a single direct ol containing its links."""
+def _has_toc_label_content(element):
+    """Whether a TOC label element holds visible text or a graphic alternative."""
+    if ''.join(element.itertext()).strip():
+        return True
+    return any(
+        _local(node.tag) == 'svg'
+        or (_local(node.tag) == 'img' and bool((node.get('alt') or '').strip()))
+        for node in element.iter())
+
+
+def _get_toc_list_error(toc):
+    """Return the first EPUB 3 list-model error for ``toc``, or None when valid."""
     lists = [el for el in toc.iter() if _local(el.tag) in ('ol', 'ul')]
     if not lists:
-        return False  # Preserve the legacy list-free navigation contract.
+        return None  # Preserve the legacy list-free navigation contract.
     direct = [el for el in toc if _local(el.tag) == 'ol']
     if len(direct) != 1 or any(_local(el.tag) == 'ul' for el in lists):
-        return True
+        return "Built EPUB toc must use an ordered list."
     for parent in toc.iter():
-        if _local(parent.tag) == 'li' and (
-                (parent.text or '').strip() or not len(parent) or _local(parent[0].tag) not in ('a', 'span')):
-            return True
+        if _local(parent.tag) == 'li':
+            if (parent.text or '').strip() or not len(parent) or _local(parent[0].tag) not in ('a', 'span'):
+                return "Built EPUB toc must use an ordered list."
+            if not _has_toc_label_content(parent[0]):
+                return "Built EPUB toc item has an empty label."
+            if any((child.tail or '').strip() for child in parent):
+                return "Built EPUB toc item has text after its label or sublist."
+            if len(parent) > 2 or (len(parent) == 2 and _local(parent[1].tag) != 'ol'):
+                return "Built EPUB toc must use an ordered list."
+            if _local(parent[0].tag) == 'span' and len(parent) == 1:
+                return "Built EPUB toc leaf span is not allowed without a nested list."
         if parent is not toc and any(_local(child.tag) == 'ol' for child in parent):
             if _local(parent.tag) not in ('ol', 'li') or len(parent.findall('{*}ol')) > 1:
-                return True
-    return any(not len(group) or (group.text or '').strip() or any(
-        _local(li.tag) != 'li' or (li.tail or '').strip() for li in group) for group in lists)
+                return "Built EPUB toc must use an ordered list."
+    if any(not len(group) or (group.text or '').strip() or any(
+            _local(li.tag) != 'li' or (li.tail or '').strip() for li in group) for group in lists):
+        return "Built EPUB toc must use an ordered list."
+    return None
 
 
-def _repair_toc_list(toc):
+def _needs_toc_list_repair(toc):
+    """A list-based TOC needs a single direct ol containing valid EPUB 3 items."""
+    return _get_toc_list_error(toc) is not None
+
+
+def _repair_leaf_toc_spans(toc):
+    """Turn surviving leaf span labels into links to the first live entry after them."""
+    nodes = list(toc.iter())
+    leaf_spans = {
+        el[0] for el in nodes
+        if _local(el.tag) == 'li' and len(el) == 1 and _local(el[0].tag) == 'span'
+    }
+    if not leaf_spans:
+        return False
+    inside_leaf = set()
+    for span in leaf_spans:
+        for desc in list(span.iter())[1:]:
+            inside_leaf.add(desc)
+    prev_href = {}
+    last = None
+    for node in nodes:
+        if node in leaf_spans:
+            prev_href[node] = last
+        elif node not in inside_leaf and _local(node.tag) == 'a':
+            href = (node.get('href') or '').strip()
+            if href:
+                last = href
+    next_href = {}
+    upcoming = None
+    for node in reversed(nodes):
+        if node in leaf_spans:
+            next_href[node] = upcoming
+        elif node not in inside_leaf and _local(node.tag) == 'a':
+            href = (node.get('href') or '').strip()
+            if href:
+                upcoming = href
+    ns = f'{{{XHTML_NS}}}'
+    changed = False
+    for node in nodes:
+        if node not in leaf_spans or not _has_toc_label_content(node):
+            continue
+        nested_links = [desc for desc in list(node.iter())[1:] if _local(desc.tag) == 'a']
+        nested_href = next(
+            ((desc.get('href') or '').strip() for desc in nested_links if (desc.get('href') or '').strip()),
+            '')
+        target_href = nested_href or next_href.get(node) or prev_href.get(node)
+        if not target_href:
+            continue
+        for desc in nested_links:
+            desc.tag = ns + 'span'
+            desc.attrib.pop('href', None)
+        node.tag = ns + 'a'
+        node.set('href', target_href)
+        changed = True
+    return changed
+
+
+def _repair_toc_list(toc, *, repair_leaf_spans=True):
     """Fold wrappers and lists from the leaves up, keeping labels in source order."""
     if not _needs_toc_list_repair(toc):
         return False
@@ -3486,15 +3678,20 @@ def _repair_toc_list(toc):
         for child in node:
             if child in contents:
                 parts.extend(contents.pop(child))
-            elif _local(child.tag) == 'a' or (node is toc and _local(child.tag) in headings):
+            elif _local(child.tag) == 'a':
+                if _has_toc_label_content(child):
+                    parts.append(child)
+            elif node is toc and _local(child.tag) in headings:
                 parts.append(child)
             elif is_single_link(child):
-                parts.append(child[0])
+                if _has_toc_label_content(child[0]):
+                    parts.append(child[0])
             elif _local(child.tag) in ('img', 'svg'):
-                label = ET.Element(ns + 'span')
-                label.append(child)
-                parts.append(label)
-            elif _local(child.tag) == 'span' or len(child) or (child.text or '').strip():
+                if _has_toc_label_content(child):
+                    label = ET.Element(ns + 'span')
+                    label.append(child)
+                    parts.append(label)
+            elif _has_toc_label_content(child):
                 child.tag = ns + 'span'
                 parts.append(child)
             if (child.tail or '').strip():
@@ -3505,8 +3702,13 @@ def _repair_toc_list(toc):
             ordered = next((el for el in parts if el in lists and len(el)), None)
             toc.text = None
             if lists and ordered is None:
-                # With only empty lists, keep the original list-free links.
-                toc[:] = [el for el in parts if el not in lists]
+                non_lists = [el for el in parts if el not in lists]
+                if non_lists:
+                    # With only empty lists, keep the original list-free links.
+                    toc[:] = non_lists
+                else:
+                    first_ol = next((el for el in parts if el in lists and _local(el.tag) == 'ol'), None)
+                    toc[:] = [first_ol] if first_ol is not None else []
                 return True
             toc[:] = []
             if (parts and _local(parts[0].tag) in headings
@@ -3538,6 +3740,8 @@ def _repair_toc_list(toc):
             contents[node] = get_list_items(parts, top=True)
         else:
             contents[node] = parts
+    if repair_leaf_spans:
+        _repair_leaf_toc_spans(toc)
     return True
 
 
@@ -3600,7 +3804,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                         else:
                             _remove_keeping_tail(parent, child)
                         changed = True
-            changed = _repair_toc_list(toc) or changed
+            changed = _repair_toc_list(toc, repair_leaf_spans=False) or changed
         sections = list(_iter_auxiliary_navigation(root))
         if toc is not None:
             sections.append((None, toc))
@@ -3660,6 +3864,10 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                         _remove_keeping_tail(parent, nav)
                         if not len(parent) and not (parent.text or '').strip():
                             emptied.add(parent)
+            if nav is toc:
+                # Run after dead-link removal and fallback insertion so leaf
+                # spans never bind to a deleted link.
+                changed = _repair_toc_list(nav) or changed
         if emptied:
             for wrapper in reversed(list(root.iter())):
                 for child in list(wrapper):
@@ -4352,7 +4560,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         except MissingNavTarget:
                             pass  # The NCX list replaces this link below.
                 if any(len(group) for group in toc.iter() if _local(group.tag) in ('ol', 'ul')):
-                    _repair_toc_list(toc)
+                    _repair_toc_list(toc, repair_leaf_spans=False)
                 _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
             output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
