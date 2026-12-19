@@ -15,6 +15,3 @@ contact_links:
   - name: Documentation Map
     url: https://github.com/on22s/alexandria-audiobook2/blob/main/docs/README.md
     about: Browse user guides, operations notes, results, and audits.
-  - name: Report a Security Vulnerability
-    url: https://github.com/on22s/alexandria-audiobook2/security/advisories/new
-    about: Report vulnerabilities privately. Do not open public issues for security bugs.
