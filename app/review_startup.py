@@ -492,7 +492,7 @@ def get_safe_file_name(path):
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
-_CURLY_CLOSE_END = r"(?=[\s,;)}!?]|:(?!\S)|\.(?!\w)|$)"
+_CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
 _LOG_TOKEN = re.compile(
@@ -816,7 +816,7 @@ def _find_token_spans(folded_text, search_text, search_tokens):
                 hit = dict_link[hit]
                 if start == 0 or not _is_token_edge(folded_text[start - 1]):
                     spans.append((start, end, tok_len))
-                    hit = 0
+                    break
     if not spans:
         return []
     spans.sort()
@@ -857,7 +857,7 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
         cached = rep_cache.get(max_tok_len)
         if cached is not None:
             return cached
-        shorter = [tok for tok in rep_hits if len(tok) < max_tok_len]
+        shorter = [tok for tok in search_tokens if len(tok) < max_tok_len]
         if not shorter:
             rep_cache[max_tok_len] = replacement
             return replacement
@@ -865,6 +865,8 @@ def redact_known_tokens(text, tokens, replacement='<redacted>'):
         f_cur = folded_replacement
         s_cur = search_replacement
         for tok in shorter:
+            if tok not in s_cur:
+                continue
             tok_spans = _find_token_spans(f_cur, s_cur, (tok,))
             if not tok_spans:
                 continue
@@ -1374,7 +1376,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     slot_kind = 'ssh'
                 elif match['user']:
                     slot_kind = 'user'
-                elif match.lastgroup in ('single', 'double', 'csingle', 'cdouble', 'bare'):
+                elif match.lastgroup == 'bare':
                     slot_kind = 'host'
                 else:
                     slot_kind = match.lastgroup

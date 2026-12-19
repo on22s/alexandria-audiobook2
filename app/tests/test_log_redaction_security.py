@@ -430,9 +430,14 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         # Fallback full-scan path (non-13.0.0 Unicode) agrees exactly with 13.0.0 fast path.
         fast_rules = review_startup._build_ignorecase_fold_rules()
-        with mock.patch.object(review_startup.unicodedata, 'unidata_version', '0.0.0'):
-            fallback_rules = review_startup._build_ignorecase_fold_rules()
-        self.assertEqual(fast_rules, fallback_rules)
+        for non_13_version in ('0.0.0', '15.0.0'):
+            with mock.patch.object(review_startup.unicodedata, 'unidata_version', non_13_version):
+                with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
+                    fallback_rules = review_startup._build_ignorecase_fold_rules()
+            self.assertEqual(fast_rules, fallback_rules)
+        with mock.patch.object(review_startup.unicodedata, 'unidata_version', '13.0.0'):
+            with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
+                self.assertEqual(({}, {}, {}), review_startup._build_ignorecase_fold_rules())
 
         # Cold-start fold table build in a fresh process is well under 100 ms.
         app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
@@ -451,6 +456,120 @@ class LogRedactionSecurityTests(unittest.TestCase):
         )
         cold_s = float(completed.stdout.strip())
         self.assertLess(cold_s, 0.05, f'cold fold build took {cold_s:.3f}s')
+
+    def test_round3_curly_close_end_glued_tails_and_clean_controls(self):
+        glued_cases = (
+            ('host=\u2018atlas\u2019;secret', '<redacted>'),
+            ('host=\u201catlas\u201d;secret', '<redacted>'),
+            ('user=\u2018alice\u2019;pass=zq7', '<redacted>'),
+            ('host=\u2018atlas\u2019!secret', '<redacted>'),
+            ('user=\u201calice\u201d!token', '<redacted>'),
+            ('host=\u2018atlas\u2019?secret', '<redacted>'),
+            ('host=\u201catlas\u201d?key=123', '<redacted>'),
+            ('host=\u2018atlas\u2019..secret', '<redacted>'),
+            ('host=\u201catlas\u201d..secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.-secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.$secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.[secret]', '<redacted>'),
+            ('host=\u2018atlas\u2019./dir/secret', '<redacted>'),
+            ('host=\u2018atlas\u2019:22', '<redacted>'),
+            ('host=\u2018atlas\u2019::', '<redacted>'),
+            ('SSH to \u2018atlas\u2019;secret', 'SSH to <redacted>'),
+            ('SSH to \u2018atlas\u2019..secret', 'SSH to <redacted>'),
+            ('hostname: \u2018atlas\u2019;secret', '<redacted>'),
+            ('server_hostname=\u2018atlas\u2019;secret', '<redacted>'),
+            ('remote_host=\u201catlas\u201d?token=Zq7Tok', '<redacted>'),
+            ('host_name=\u2018atlas\u2019!Zq7Tok', '<redacted>'),
+            (
+                'Proxy error for host=\u2018proxy.internal\u2019;token=zq7 https://user:pw@atlas.lan:8443/api',
+                'Proxy error for <redacted> <redacted>',
+            ),
+        )
+        for sample, expected in glued_cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(expected, get_path_free_text(sample))
+
+        clean_controls = (
+            ('host=\u2018atlas\u2019; ok', '<redacted>; ok'),
+            ('host=\u2018atlas\u2019. ok', '<redacted>. ok'),
+            ('host=\u2018atlas\u2019: ok', '<redacted>: ok'),
+            ('host=\u2018atlas\u2019! ok', '<redacted>! ok'),
+            ('host=\u2018atlas\u2019? ok', '<redacted>? ok'),
+            ('(host=\u2018atlas\u2019) ok', '(<redacted>) ok'),
+            ('host=\u2018atlas\u2019, ok', '<redacted>, ok'),
+            ('host=\u2018atlas\u2019:', '<redacted>:'),
+            ('host=\u2018atlas\u2019: retry atlas now', '<redacted>: retry <redacted> now'),
+            ('host=\u201catlas\u201d; retry atlas now', '<redacted>; retry <redacted> now'),
+        )
+        for sample, expected in clean_controls:
+            with self.subTest(sample=sample):
+                self.assertEqual(expected, get_path_free_text(sample))
+
+    def test_round3_redact_known_tokens_custom_replacement_cascade(self):
+        # Single-step cascade: replacing long12345 -> b.aaaa.b -> b.b.aaaa.b.b -> redacts b.b.
+        self.assertEqual(
+            'b.aaaa.b.aaaa.b.aaaa.b',
+            redact_known_tokens('long12345', ['long12345', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+        # Multi-step cascade: long12345 -> c.b.aaaa.b.c -> expands aaaa -> b.b -> c.c.
+        multi = redact_known_tokens(
+            'long12345',
+            ['long12345', 'aaaa', 'b.b', 'c.c'],
+            'c.b.aaaa.b.c',
+        )
+        self.assertNotIn('long12345', multi)
+        self.assertNotIn('b.b', multi)
+        self.assertNotIn('c.c', multi)
+        # Shorter token matched directly when replacement contains a longer token does not over-expand.
+        self.assertEqual(
+            'b.aaaa.b',
+            redact_known_tokens('b.b', ['long12345', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+
+    def test_round3_mutant_guards_aho_corasick_count_paren_and_ssh_shapes(self):
+        # S2_05: dict_link hopping through a non-output fail state.
+        self.assertEqual(
+            'a.b.<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.c.d', 'b.c.x', 'c']),
+        )
+        # S2_08: multi-hop fail chain during Aho-Corasick scan.
+        self.assertEqual(
+            'a.b.c.<redacted>',
+            redact_known_tokens('a.b.c.d', ['a.b.c.x', 'b.c.y', 'c.z', 'd']),
+        )
+        # S2_22: non-count text between host and parenthesized version must not redact version.
+        self.assertEqual(
+            '<redacted> ! (1.2.3.4)',
+            get_path_free_text('host=atlas.lan ! (1.2.3.4)'),
+        )
+        # S2_26: attached host after `)` preserves trailing letters like `X` inside the redacted token.
+        self.assertEqual(
+            'Connection closed by <redacted>)<redacted>',
+            get_path_free_text('Connection closed by user)atlasX'),
+        )
+        # S2_27 & S2_29: Shape B host detection accepts digit-bearing and dotted non-digit hosts.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice host2'),
+        )
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice box.lan'),
+        )
+        # S2_28: Shape B strips trailing sentence punctuation so repeat tracking catches bare IP.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>.; retry <redacted>',
+            get_path_free_text('Connection closed by user alice 10.0.0.1.; retry 10.0.0.1'),
+        )
+        # S2_30: malformed unclosed `[` is not treated as a bracketed host; valid IPv6 bracketed host is.
+        self.assertEqual(
+            'Connection closed by <redacted> alice [notahost',
+            get_path_free_text('Connection closed by user alice [notahost'),
+        )
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice [2001:db8::1]'),
+        )
 
 
 if __name__ == '__main__':
