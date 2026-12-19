@@ -13153,6 +13153,13 @@
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_unterminated_prose_and_quoted_fragments_keep_existing_period_policy"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_whitespace_trim_reports_no_added_period_for_terminated_question"
   ]
+  , "test_numba_module_eviction": [
+    "tests.test_numba_module_eviction.ApplyTestModuleProvidersTests.test_restores_existing_absent_and_tombstone_keys_while_retaining_lazy_imports"
+    , "tests.test_numba_module_eviction.ApplyTestModuleProvidersTests.test_restores_keys_and_retains_lazy_imports_on_exception"
+    , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_native_batch_root_aliases_does_not_evict_real_numba_or_librosa_submodules_in_fresh_process"
+    , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_native_batch_root_aliases_preserves_lazy_submodules_across_both_provider_contexts"
+    , "tests.test_numba_module_eviction.NativeModuleEvictionRegressionTests.test_sibling_ensemble_and_training_tests_preserve_lazy_submodules"
+  ]
   , "test_numbered_chapter_boundaries": [
     "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_a_heading_inside_an_open_single_quote_still_stays_joined"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_apostrophes_before_a_heading_do_not_block_the_split"
