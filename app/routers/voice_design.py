@@ -260,7 +260,8 @@ def _render_voice_design_preview(request):
     # Match tts.py's `lang = language or self._language`: '' is not an
     # effective language, so the engine falls back to its configured one.
     effective_language = request.language or getattr(engine, "_language", None)
-    if getattr(engine, "mode", None) == "external":
+    from external_tts_design import is_external_design_engine
+    if is_external_design_engine(engine):
         from external_tts_design import (generate_external_design, ExternalDesignConflictError,
                                          ExternalDesignReportSizeError)
         from external_tts_capabilities import DesignLanguageError, DesignLanguageSizeError

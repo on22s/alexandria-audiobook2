@@ -1309,6 +1309,50 @@ class BatchOutputTests(unittest.TestCase):
                 self.assertIn(f"'{name}' was saved, but its bracket choice was not recorded", logs)
             self.assertNotIn(str(root), logs)
 
+    def test_save_batch_bracket_choice_locks_metadata_and_refuses_nonatomic_fallback(self):
+        from contextlib import contextmanager
+        with self.fixture() as (root, _client, _states):
+            self.saved(root, "locked", {"book_id": "old"})
+            meta_path = str(root / "scripts" / "locked.meta.json")
+            events = []
+            real_lock = script.file_lock
+            real_write = script.atomic_json_write
+            real_read_bytes = Path.read_bytes
+
+            @contextmanager
+            def spy_lock(path, *args, **kwargs):
+                events.append(("lock_enter", str(Path(path).resolve())))
+                with real_lock(path, *args, **kwargs):
+                    try:
+                        yield
+                    finally:
+                        events.append(("lock_exit", str(Path(path).resolve())))
+
+            def spy_read_bytes(path_self):
+                resolved = str(Path(path_self).resolve())
+                if resolved == expected_path:
+                    events.append(("read", resolved))
+                return real_read_bytes(path_self)
+
+            def spy_write(data, path, *args, **kwargs):
+                events.append(("write", str(Path(path).resolve()), kwargs.get("allow_nonatomic_fallback")))
+                return real_write(data, path, *args, **kwargs)
+
+            expected_path = str(Path(meta_path).resolve())
+            with patch.object(script, "file_lock", spy_lock), \
+                 patch.object(Path, "read_bytes", spy_read_bytes), \
+                 patch.object(script, "atomic_json_write", spy_write):
+                script.save_batch_bracket_choice({"safe_stem": "locked", "bracket_roles": {"square": "speech"}})
+            self.assertEqual([
+                ("lock_enter", expected_path),
+                ("read", expected_path),
+                ("write", expected_path, False),
+                ("lock_exit", expected_path),
+            ], events)
+            saved = json.loads(Path(meta_path).read_text())
+            self.assertEqual({"book_id": "old", br.BRACKET_ROLES_KEY: br.get_bracket_roles({"square": "speech"})},
+                             saved)
+
 
 class BatchSizingTests(unittest.TestCase):
     def test_sizing_counts_each_book_with_its_own_choice(self):

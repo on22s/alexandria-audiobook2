@@ -96,6 +96,11 @@ def _open_design_client(engine):
     return client, threading.Lock(), client
 
 
+def is_external_design_engine(engine) -> bool:
+    """Return True when voice-design previews should dispatch through the external TTS server."""
+    return getattr(engine, "mode", None) == "external"
+
+
 def generate_external_design(engine, *, description, sample_text, language=None, language_hint=None,
                              seed=-1, instruct=None, previews_dir):
     """Return (saved preview WAV path, effective language), or None without design preview.

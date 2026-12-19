@@ -3686,6 +3686,37 @@ def _require_script_sizing(refusal):
         raise HTTPException(status_code=400, detail=refusal)
 
 
+def _is_completed_other_selection_checkpoint(current_state, input_file):
+    """Return True when the on-disk checkpoint is a completed run for a different
+    verified selection (no unfinished work to preserve)."""
+    if not isinstance(current_state, dict):
+        return False
+    saved_selection = current_state.get('script_generation_selection')
+    if not isinstance(saved_selection, dict):
+        return False
+    from script_selection_binding import capture_generation_selection
+    try:
+        captured = capture_generation_selection(DATA_DIR, input_file)
+    except (OSError, ValueError):
+        return False
+    if saved_selection == captured:
+        return False
+    manifest = safe_load_json(three_pass_manifest_path(SCRIPT_PATH), None)
+    if (not isinstance(manifest, dict) or manifest.get('status') != 'complete'
+            or manifest.get('diagnostic_failures')):
+        return False
+    if get_script_recovery_manifest() is not None:
+        return False
+    try:
+        checkpoint = load_generation_delta_checkpoint(
+            three_pass_checkpoint_path(SCRIPT_PATH), locked=True)
+    except (OSError, ValueError, UnicodeError):
+        return False
+    return (isinstance(checkpoint, dict)
+            and checkpoint.get('stage') == 'done'
+            and checkpoint.get('failed') is None)
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3748,6 +3779,11 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
             starts_over = request is not None and request.start_over
             explicit_discard = starts_over and not require_recovery
+            if (not explicit_discard and not require_recovery
+                    and os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))):
+                initial_state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
+                if _is_completed_other_selection_checkpoint(initial_state, input_file):
+                    explicit_discard = True
             resumes_checkpoint = os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)) and not explicit_discard
             # A fenced checkpoint must never be replayed by any launcher path
             # that can reuse it, not just explicit Retry. Ordinary Generate
@@ -3854,7 +3890,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                              if startup_cancel['allows_restart'] else None)
                 if grant != {'claim_id': expected_restart, 'selection': captured}:
                     _refuse_script_restart()
-            if (not require_recovery and not (request is not None and request.start_over)
+            if (not require_recovery and not explicit_discard
                     and os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
                     and current_state.get('script_generation_selection') != captured):
                 raise HTTPException(status_code=409, detail=(
@@ -3884,14 +3920,14 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     base, _ = capture_scope_file(DATA_DIR, os.path.relpath(SCRIPT_PATH, DATA_DIR),
                                                  limit=512 * 1024**2)
                 if (os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
-                        and not (request is not None and request.start_over and not require_recovery)
+                        and not explicit_discard
                         and 'script_generation_base_sha256' in current_state
                         and current_state['script_generation_base_sha256'] != base['sha256']):
                     raise HTTPException(status_code=409, detail=(
                         'The script changed since this checkpoint was started. '
                         'The edit and saved progress were preserved; use Start over in Generate to begin again.'))
                 if (os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
-                        and not (request is not None and request.start_over and not require_recovery)):
+                        and not explicit_discard):
                     from three_pass_generate import _refuse_checkpoint_replay_over_edited_publication
                     try:
                         _refuse_checkpoint_replay_over_edited_publication(SCRIPT_PATH)
@@ -3962,7 +3998,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 # A fresh run establishes a new cast baseline, clearing any
                 # stale-recovery flag left by a roster approval.
                 if not require_recovery and (
-                        starts_over
+                        explicit_discard
                         or not os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))):
                     state.pop(RECOVERY_CAST_INVALIDATED, None)
                 state.pop(_SCRIPT_RESTART_GRANT, None)

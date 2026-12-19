@@ -137,11 +137,14 @@ class PublicationTests(unittest.TestCase):
                 for row in old:
                     self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
 
-    def get_editor_losses(self):
+    def get_editor_review(self):
         from routers import editor
         with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
                 editor, 'project_manager', ProjectManager(str(self.root))):
-            return editor._get_editor_quality_sync(self.token).get('pronunciation_rule_losses')
+            return editor._get_editor_quality_sync(self.token)
+
+    def get_editor_losses(self):
+        return self.get_editor_review().get('pronunciation_rule_losses')
 
     def test_lost_rules_reach_the_publisher_and_editor_without_source_text(self):
         for mode in ('app', 'review', 'cli'):
@@ -301,7 +304,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([loss], self.get_editor_losses())
         path = self.root / binding.RULE_LOSSES_NAME
         report = json.loads(path.read_bytes())
+        duplicate_top = ('{"book_token":' + json.dumps(report['book_token'])
+                         + ',"book_token":' + json.dumps(report['book_token'])
+                         + ',"script_sha256":' + json.dumps(report['script_sha256'])
+                         + ',"pronunciation_rule_losses":' + json.dumps(report['pronunciation_rule_losses'])
+                         + '}').encode()
+        duplicate_item = json.dumps(report).replace(
+            '"reason": "no_unique_match"',
+            '"reason": "no_unique_match", "reason": "no_unique_match"', 1).encode()
         for raw in (b'{', b'[]', b'{}', encode(dict(report, script_sha256=None)),
+                    encode(dict(report, extra='private')), duplicate_top, duplicate_item,
                     encode(dict(report, pronunciation_rule_losses=None)),
                     *(encode(dict(report, pronunciation_rule_losses=[bad])) for bad in (
                         dict(loss, extra='private'), dict(loss, reason='unknown'), dict(loss, line=0),
@@ -309,7 +321,9 @@ class PublicationTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 path.write_bytes(raw)
                 with self.assertLogs('script_selection_binding', 'WARNING') as messages:
-                    self.assertEqual([dict(reason='unavailable')], self.get_editor_losses())
+                    review = self.get_editor_review()
+                self.assertEqual([dict(reason='unavailable')], review.get('pronunciation_rule_losses'))
+                self.assertIsNone(review.get('pronunciation_losses_revision'))
                 self.assertNotIn('private', str(messages.output))
                 self.assertEqual(raw, path.read_bytes())
         self.publish('review', LINES)
@@ -337,6 +351,127 @@ class PublicationTests(unittest.TestCase):
             binding.publish_active_cli_generation(str(self.root), encode(LINES[1:]),
                 str(self.source), self.digest, expected_token=self.token, before_replace=interrupt)
         self.assertEqual(expected, self.get_editor_losses())
+
+    def test_failed_publication_preserves_a_stale_warning(self):
+        import book_state_transaction
+        self.seed(LINES)
+        self.publish('review', LINES[1:])
+        path = self.root / binding.RULE_LOSSES_NAME
+        stale = encode(dict(json.loads(path.read_bytes()), script_sha256='0' * 64))
+        path.write_bytes(stale)
+        seen_removals = []
+        real_apply = book_state_transaction.apply_book_state_locked
+        def spy_apply(data_dir, replacements, removals, *args, **kwargs):
+            seen_removals.append(list(removals))
+            return real_apply(data_dir, replacements, removals, *args, **kwargs)
+        def interrupt():
+            raise ValueError('refuse stale cleanup')
+        with patch.object(book_state_transaction, 'apply_book_state_locked', spy_apply), \
+             self.assertRaisesRegex(ValueError, 'refuse stale cleanup'):
+            binding.publish_active_cli_generation(str(self.root), encode(LINES[1:]),
+                str(self.source), self.digest, expected_token=self.token, before_replace=interrupt)
+        self.assertEqual(1, len(seen_removals))
+        self.assertIn(binding.RULE_LOSSES_NAME, seen_removals[0])
+        self.assertEqual(stale, path.read_bytes())
+
+    def test_unbound_reset_over_existing_warning_keeps_old_and_new_entries(self):
+        old = self.seed(LINES)
+        self.publish('review', LINES[1:])
+        prior = dict(line=1, uid=old[0]['uid'], reason='no_unique_match')
+        self.assertEqual([prior], self.get_editor_losses())
+        (self.root / binding.BINDING_NAME).unlink()
+        binding.publish_controlled_script_edit(
+            str(self.root), self.script.read_bytes(), encode(LINES[1:]))
+        expected = [prior, dict(line=1, uid=old[1]['uid'], reason='no_prior_binding')]
+        self.assertEqual(expected, self.get_editor_losses())
+
+    def test_unbound_reset_with_non_string_or_empty_uid_keeps_valid_losses(self):
+        extra = dict(speaker='Cara', text='The lantern hung by the wooden gate.', pause_after=250)
+        for bad_uids in ((123,), (None,), ('',), (123, '')):
+            with self.subTest(bad_uids=bad_uids):
+                entries = [*LINES, extra] if len(bad_uids) == 2 else list(LINES)
+                old = self.seed(entries)
+                (self.root / binding.BINDING_NAME).unlink()
+                rows = self.manager._get_saved_chunk_rows_locked()
+                for idx, bad_uid in enumerate(bad_uids):
+                    rows[idx]['uid'] = bad_uid
+                    rows[idx].pop('_retained_take', None)
+                self.journal.unlink()
+                Path(self.manager.chunks_path).write_bytes(encode(rows))
+                binding.publish_controlled_script_edit(
+                    str(self.root), self.script.read_bytes(), encode(entries))
+                expected = [dict(reason='unavailable'),
+                            dict(line=len(entries), uid=old[-1]['uid'], reason='no_prior_binding')]
+                self.assertEqual(expected, self.get_editor_losses())
+
+    def test_dismissal_route_holds_book_lock_and_refuses_while_audio_runs(self):
+        from contextlib import contextmanager
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import core
+        from routers import editor
+        self.seed(LINES)
+        self.publish('review', LINES[1:])
+        app = FastAPI()
+        app.include_router(editor.router)
+        report_path = self.root / binding.RULE_LOSSES_NAME
+        saved_report = report_path.read_bytes()
+        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
+                editor, 'project_manager', self.manager), TestClient(app) as client:
+            review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+            request = dict(expected_book_token=self.token,
+                           expected_revision=review['pronunciation_losses_revision'])
+            url = '/api/chunks/quality/dismiss-pronunciation-losses'
+            with patch.dict(core.process_state, {'audio': {'running': True}}):
+                refused = client.post(url, json=request)
+            self.assertEqual(400, refused.status_code)
+            self.assertEqual(saved_report, report_path.read_bytes())
+
+            events = []
+            real_book_state = editor.ensure_book_state
+            real_gpu_lock = editor._gpu_lock
+            real_gpu_guard = editor.check_global_gpu_lock
+            real_dismiss = editor._dismiss_pronunciation_losses
+
+            @contextmanager
+            def spy_book_state(data_dir, *args, **kwargs):
+                events.append('book_lock_enter')
+                with real_book_state(data_dir, *args, **kwargs):
+                    try:
+                        yield
+                    finally:
+                        events.append('book_lock_exit')
+
+            class SpyGpuLock:
+                def __enter__(self_inner):
+                    events.append('gpu_lock_enter')
+                    real_gpu_lock.acquire()
+                    return self_inner
+                def __exit__(self_inner, exc_type, exc, tb):
+                    real_gpu_lock.release()
+                    events.append('gpu_lock_exit')
+                    return False
+
+            def spy_gpu_guard(task_name):
+                events.append(('gpu_guard', task_name))
+                return real_gpu_guard(task_name)
+
+            def spy_dismiss(req):
+                events.append('dismiss')
+                return real_dismiss(req)
+
+            with patch.object(editor, 'ensure_book_state', spy_book_state), \
+                 patch.object(editor, '_gpu_lock', SpyGpuLock()), \
+                 patch.object(editor, 'check_global_gpu_lock', spy_gpu_guard), \
+                 patch.object(editor, '_dismiss_pronunciation_losses', spy_dismiss):
+                ok = client.post(url, json=request)
+            self.assertEqual(200, ok.status_code)
+            self.assertEqual({'dismissed': True}, ok.json())
+            self.assertEqual([
+                'book_lock_enter', 'gpu_lock_enter', ('gpu_guard', 'audio'),
+                'dismiss', 'book_lock_exit', 'gpu_lock_exit',
+            ], events)
+            self.assertFalse(report_path.exists())
 
     def test_changed_line_only_starts_fresh(self):
         for mode in MODES:

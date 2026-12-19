@@ -6116,7 +6116,7 @@
             try {
                 // Only the unkeyed "Cast already exists" 409 means the cast is
                 // there. A keyed 409 (a busy library) must stop the run.
-                try { await API.post('/api/voice_library/casts', { name: cast }); } catch (e) { if (e.status !== 409 || e.messageKey) { throw e; } }
+                try { await API.post('/api/voice_library/casts', { name: cast, exist_ok: true }); } catch (e) { if (e.status !== 409 || e.messageKey) { throw e; } }
                 const res = await API.post('/api/voice_library/save', { cast, characters: have, cast_specific: [] });
                 showToast(t('voice.library.saved', 'Saved {count} current voices to the library as "{cast}".', {count: have.length, cast}), 'success');
                 if (typeof loadCastLibrary === 'function') { try { await loadCastLibrary(); } catch (e) { /* display only */ } }
@@ -7158,6 +7158,8 @@
         let _voiceResourcesRefreshedAt = -Infinity;
         let _voiceCardsRevision = null;
         let _voiceCardsBookToken = null;
+        let _voiceSeedRepairBannerRevision = null;
+        let _voiceSeedRepairBannerBookToken = null;
 
         let _voiceSeedRepairPending = false;
 
@@ -7165,21 +7167,65 @@
             const changes = snapshot?.seed_changes || [];
             if (!changes.length) { return ''; }
             const rows = changes.map(change => `<li class="voice-seed-proposal" data-name="${escapeHtml(change.name)}" data-seed="${escapeHtml(change.seed)}">${uiMessageMarkup('voice.seed.proposal', '{name}: proposed seed {seed}', {name: change.name, seed: change.seed})}</li>`).join('');
-            return `<div class="alert alert-warning"><strong>${t('safety.voice.seed_title', '{count} unseeded voice settings', {count: changes.length})}</strong>
+            return `<div class="alert alert-warning" data-voice-seed-repair="1"><strong>${t('safety.voice.seed_title', '{count} unseeded voice settings', {count: changes.length})}</strong>
                 <ul>${rows}</ul><p>${t('safety.voice.seed_body', 'An original-file backup will be saved. Existing rendered audio is kept. Regenerated audio may sound different. Individual and fast-batch rendering use saved character seeds; a nonnegative batch seed overrides them.')}</p>
                 <button type="button" class="btn btn-sm btn-outline-warning" onclick="applyStableVoiceSeeds()" ${_voiceSeedRepairPending ? 'disabled' : ''}>${uiMessageMarkup('voice.seed_apply', 'Apply stable seeds to unseeded entries only')}</button></div>`;
+        }
+
+        function renderVoiceSeedRepairBanner(snapshot) {
+            const container = document.getElementById('voices-list');
+            if (!container || typeof container.querySelector !== 'function') { return false; }
+            const existing = container.querySelector('[data-voice-seed-repair="1"]');
+            const markup = getVoiceSeedRepairMarkup(snapshot);
+            if (existing) {
+                if (markup) {
+                    existing.outerHTML = markup;
+                } else {
+                    existing.remove();
+                }
+            } else if (markup && typeof container.insertAdjacentHTML === 'function') {
+                container.insertAdjacentHTML('beforeend', markup);
+            } else if (markup) {
+                return false;
+            }
+            return true;
+        }
+
+        function syncVoiceSaveSeedRepair(prevRevision, bookToken, result) {
+            const hasSeedChanges = Array.isArray(result.seed_changes);
+            _voiceSaveSnapshot = {
+                ..._voiceSaveSnapshot,
+                revision: result.revision,
+                ...(hasSeedChanges ? { seed_changes: result.seed_changes } : {}),
+            };
+            if (_voiceCardsBookToken === bookToken
+                    && (_voiceCardsRevision === prevRevision
+                        || (_voiceSeedRepairBannerBookToken === bookToken && _voiceSeedRepairBannerRevision === prevRevision))
+                    && (hasSeedChanges || result.revision === prevRevision)) {
+                const bannerUpdated = !hasSeedChanges || renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
+                if (bannerUpdated) {
+                    _voiceSeedRepairBannerRevision = result.revision;
+                    _voiceSeedRepairBannerBookToken = bookToken;
+                }
+            }
         }
 
         window.applyStableVoiceSeeds = async function applyStableVoiceSeeds() {
             if (_voiceSeedRepairPending) { return; }
             _voiceSeedRepairPending = true;
             try {
+                const shownSeedChanges = JSON.stringify(_voiceSaveSnapshot?.seed_changes || []);
                 await flushVoiceSaves();
+                if (window._narratorStrategySave) { await window._narratorStrategySave; }
                 const snapshot = _voiceSaveSnapshot;
                 const changes = snapshot.seed_changes || [];
                 if (!changes.length) { return; }
-                if (voiceSaveQueue.isDirty() || snapshot.revision !== _voiceCardsRevision
-                        || snapshot.book_token !== _voiceCardsBookToken) {
+                const displayedSeedRevision = (_voiceSeedRepairBannerBookToken === snapshot.book_token
+                        && _voiceSeedRepairBannerRevision)
+                    ? _voiceSeedRepairBannerRevision : _voiceCardsRevision;
+                if (voiceSaveQueue.isDirty() || snapshot.revision !== displayedSeedRevision
+                        || snapshot.book_token !== _voiceCardsBookToken
+                        || JSON.stringify(changes) !== shownSeedChanges) {
                     throw new Error(t('safety.voice.seed_changed', 'Voice settings changed; reload voices to review the new seed suggestions.'));
                 }
                 const result = await API.post('/api/voice_config/seed_unseeded', {
@@ -7205,6 +7251,13 @@
                 showActionError(t('voice.seed_failed', 'Stable seed repair failed'), e, t('safety.voice.seed_failed_recovery', 'Reload Voices and review the current seed suggestions before applying again; the book or voice settings may have changed.'));
             } finally {
                 _voiceSeedRepairPending = false;
+                if (_voiceSaveSnapshot && _voiceSaveSnapshot.book_token === _voiceCardsBookToken) {
+                    const container = document.getElementById('voices-list');
+                    if (container && typeof container.querySelector === 'function'
+                            && container.querySelector('[data-voice-seed-repair="1"]')) {
+                        renderVoiceSeedRepairBanner(_voiceSaveSnapshot);
+                    }
+                }
             }
         };
 
@@ -7533,6 +7586,8 @@
                 window.applyTtsCapabilityGuidance?.();
                 _voiceCardsRevision = ownRevision;
                 _voiceCardsBookToken = ownBookToken;
+                _voiceSeedRepairBannerRevision = null;
+                _voiceSeedRepairBannerBookToken = null;
                 if (typeof renderPersonaRecoveryTargets === 'function') { renderPersonaRecoveryTargets(); }
                 renderReadyCount();
                 onToggleHideReady();
@@ -7648,7 +7703,8 @@
                 // place would make returned rows' snapshot binding
                 // point at this NEW revision, defeating the
                 // loader's stale-row detection.
-                _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                const prevRevision = _voiceSaveSnapshot.revision;
+                syncVoiceSaveSeedRepair(prevRevision, token, result);
                 window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
             })();
@@ -9407,7 +9463,8 @@
                 if (result.book_token !== draft.book_token || !/^[0-9a-f]{64}$/.test(result.revision)) {
                     throw new Error(t('safety.voice.save_unconfirmed', 'The voice save could not be confirmed. Your edits were retained.'));
                 }
-                _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                const prevRevision = _voiceSaveSnapshot.revision;
+                syncVoiceSaveSeedRepair(prevRevision, draft.book_token, result);
                 window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }
                 if (_voiceDraftRecord?.generation === draft.draft_generation) {
