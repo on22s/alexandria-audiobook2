@@ -311,7 +311,6 @@ class GeneratedSpeechPublicationTests(unittest.TestCase):
         import pronunciation
         from speech_text import normalize_for_speech
         from tests.test_batch_style_timeline import get_engine,get_torch
-        import sys
         long='Verylongname'*30
         for mode in ('single','batch'):
             for initial,replacement,success in (('Ah',long,True),(long,'Ah',False)):
