@@ -458,7 +458,7 @@ def _is_xhtml_break(tag, excluded_tags):
             and _local(tag).lower() == 'br')
 
 
-def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
+def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False):
     """Yield visible text-node strings of a subtree in order."""
     labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
 
@@ -476,7 +476,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
         if excluded is _EXCLUDE_METADATA:
             if el_tag == 'html':
                 outside_body = True
-            elif el_tag == 'body':
+            elif el_tag in ('body', 'svg'):
                 outside_body = False
         yield from pieces(element.text)
         for child in element:
@@ -489,7 +489,8 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
                     yield " "
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
-                        _collect_ruby_element(child, excluded, skip_titles=skip_titles or outside_body))
+                        _collect_ruby_element(
+                            child, excluded, skip_titles=skip_titles, outside_body=outside_body))
                     if space:
                         yield " "
                     if spoken:
@@ -501,7 +502,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
             yield from pieces(child.tail)
         labels.end_element(depth)
 
-    yield from walk(node, excluded_tags, 0, False)
+    yield from walk(node, excluded_tags, 0, outside_body)
 
 
 def get_open_group_carry(mapping):
@@ -584,11 +585,15 @@ def _get_extracted_segment_texts(raw, path, root, segments):
     roots = {segment['element'] for segment in segments}
     segment_roots = {}
     segment_skip = {segment['element']: bool(segment.get('skip_titles')) for segment in segments}
+    segment_outside = {segment['element']: bool(segment.get('outside_body')) for segment in segments}
     for element, shadow in zip(root.iter(), projected.iter(), strict=True):
         shadow.attrib = element.attrib
         if element in roots:
             segment_roots[element] = shadow
-    return {element: _visible_text(shadow, _EXCLUDE_METADATA, skip_titles=segment_skip.get(element, False))
+    return {element: _visible_text(
+                shadow, _EXCLUDE_METADATA,
+                skip_titles=segment_skip.get(element, False),
+                outside_body=segment_outside.get(element, False))
             for element, shadow in segment_roots.items()}
 
 
@@ -653,32 +658,35 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     return titles
 
 
-def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False):
+def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, outside_body=False):
     collector = RubyCollector()
 
-    def _walk(node):
+    def _walk(node, outside_body):
         tag = _flow_name(node.tag, excluded_tags)
-        if ((skip_titles and _is_title_element(node.tag, excluded_tags))
+        if (((skip_titles or outside_body) and _is_title_element(node.tag, excluded_tags))
                 or _is_excluded_tag(node.tag, excluded_tags)
                 or _is_hidden_element(node, excluded_tags)):
             return
+        if excluded_tags is _EXCLUDE_METADATA and tag in ('body', 'svg'):
+            outside_body = False
         if node is not ruby:
             collector.start_tag(tag)
         if node.text:
             collector.add(node.text)
         for child in node:
-            _walk(child)
+            _walk(child, outside_body)
             if child.tail:
                 collector.add(child.tail)
         collector.end_tag(tag)
 
-    _walk(ruby)
+    _walk(ruby, outside_body)
     return collector
 
 
-def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
+def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False):
     return " ".join(get_epub_word_text(
-        "".join(_visible_pieces(node, excluded_tags, skip_titles=skip_titles))).split())
+        "".join(_visible_pieces(
+            node, excluded_tags, skip_titles=skip_titles, outside_body=outside_body))).split())
 
 
 def _get_visible_label_text(segment, media_type):
@@ -693,7 +701,10 @@ def _get_visible_label_text(segment, media_type):
         for child in list(parent):
             if _flow_name(child.tag, excluded) == RUBY_READING_TAG:
                 _remove_keeping_tail(parent, child)
-    return _visible_text(clone, excluded, skip_titles=bool(segment.get("skip_titles")))
+    return _visible_text(
+        clone, excluded,
+        skip_titles=bool(segment.get("skip_titles")),
+        outside_body=bool(segment.get("outside_body")))
 
 
 def _truncate_fallback_label(text, limit=80):
@@ -736,7 +747,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
     if excluded_tags is _EXCLUDE_METADATA:
         if tag == 'html':
             outside_body = True
-        elif tag == 'body':
+        elif tag in ('body', 'svg'):
             outside_body = False
     out = []
     if node.text:
@@ -759,9 +770,10 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
     return "".join(out)
 
 
-def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
-    return bool(" ".join(_direct_pieces(node, excluded_tags=excluded_tags,
-                                        skip_titles=skip_titles).split()))
+def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False):
+    return bool(" ".join(_direct_pieces(
+        node, excluded_tags=excluded_tags,
+        skip_titles=skip_titles, outside_body=outside_body).split()))
 
 
 def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
@@ -845,7 +857,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
                         if not spoken:
                             continue
                     elif not any(get_spoken_words(piece)
-                                 for piece in _visible_pieces(element, excluded)):
+                                 for piece in _visible_pieces(element, excluded, skip_titles=True)):
                         if empty_body is None:
                             empty_body = element
                         continue
@@ -861,8 +873,8 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
     """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
     segments = []
 
-    def _emit(el, policy, *, el_skip_titles=False):
-        text = _visible_text(el, policy, skip_titles=el_skip_titles)
+    def _emit(el, policy, *, el_skip_titles=False, el_outside_body=False):
+        text = _visible_text(el, policy, skip_titles=el_skip_titles, outside_body=el_outside_body)
         if not text:
             return
         segment = {"fragment": el.get('id') or None, "text": text, "element": el}
@@ -870,6 +882,8 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
             segment["in_body"] = True
         if el_skip_titles:
             segment["skip_titles"] = True
+        if el_outside_body:
+            segment["outside_body"] = True
         segments.append(segment)
 
     def _process_head_bodies(el, policy):
@@ -897,7 +911,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         if policy is _EXCLUDE_METADATA:
             if tag == 'html':
                 outside_body = True
-            elif tag == 'body':
+            elif tag in ('body', 'svg'):
                 outside_body = False
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
@@ -916,11 +930,11 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
                 _process(child, policy, el_skip_titles=el_skip_titles, outside_body=outside_body)
             return
         if tag in _FLOW_BLOCKS:
-            if _has_direct_text(el, policy, skip_titles=el_skip_titles):
-                _emit(el, policy, el_skip_titles=el_skip_titles)
+            if _has_direct_text(el, policy, skip_titles=el_skip_titles, outside_body=outside_body):
+                _emit(el, policy, el_skip_titles=el_skip_titles, el_outside_body=outside_body)
                 return
             if tag in _BLOCK and not _has_block_descendant(el, policy):
-                _emit(el, policy, el_skip_titles=el_skip_titles)
+                _emit(el, policy, el_skip_titles=el_skip_titles, el_outside_body=outside_body)
                 return
             for child in el:
                 _process(child, policy, el_skip_titles=el_skip_titles, outside_body=outside_body)
@@ -932,17 +946,18 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
     return segments
 
 
-def _has_mixed_flow(element, excluded, *, skip_titles=False):
+def _has_mixed_flow(element, excluded, *, skip_titles=False, outside_body=False):
     """Only split direct runs beside blocks in containers that accept prose."""
     if (_namespace(element.tag) != XHTML_NS
             or _flow_name(element.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS):
         return False
     return (any(_flow_name(child.tag, excluded) in _FLOW_BLOCKS
                 for child in element)
-            and _has_direct_text(element, excluded, skip_titles=skip_titles))
+            and _has_direct_text(
+                element, excluded, skip_titles=skip_titles, outside_body=outside_body))
 
 
-def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
+def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, outside_body=False):
     """Give each inline run beside a body one target, even for bare text."""
     projected = ET.Element(root.tag, root.attrib)
     projected.tail = root.tail
@@ -953,7 +968,8 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
     else:
         projected.text = root.text
     root_tag = _flow_name(root.tag, excluded)
-    skip_root_titles = skip_titles or (excluded is _EXCLUDE_METADATA and root_tag == 'html')
+    skip_root_titles = (
+        skip_titles or outside_body or (excluded is _EXCLUDE_METADATA and root_tag == 'html'))
     for child in root:
         tag = _flow_name(child.tag, excluded)
         if (tag in _FLOW_BLOCKS or _has_block_descendant(child, excluded)
@@ -1142,24 +1158,33 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                                    "text": text, "element": root}], text
                 root = _get_loose_flow_root(root, excluded)
         # Give loose prose beside blocks its own target before assigning ids.
-        pending = [(root, excluded, False, False)]
+        pending = [(root, excluded, False, False, False)]
         while pending:
-            el, policy, in_head, skip_titles = pending.pop()
+            el, policy, in_head, skip_titles, outside_body = pending.pop()
             policy = _get_flow_exclusions(el, policy)
             is_head = _is_head_element(el.tag, policy)
             if (_is_hidden_element(el, policy)
                     or _is_excluded_tag(el.tag, policy) and not is_head):
                 continue
             in_head = in_head or is_head
+            el_tag = _flow_name(el.tag, policy)
+            if policy is _EXCLUDE_METADATA:
+                if el_tag == 'html':
+                    outside_body = True
+                elif el_tag in ('body', 'svg'):
+                    outside_body = False
             skip_titles = skip_titles or (
                 policy is _EXCLUDE_METADATA
                 and in_head
-                and _flow_name(el.tag, policy) == 'body')
+                and el_tag == 'body')
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
-                    and _has_mixed_flow(el, policy, skip_titles=skip_titles)):
-                projected = _get_loose_flow_root(el, policy, skip_titles=skip_titles)
+                    and _has_mixed_flow(
+                        el, policy, skip_titles=skip_titles, outside_body=outside_body)):
+                projected = _get_loose_flow_root(
+                    el, policy, skip_titles=skip_titles, outside_body=outside_body)
                 el.text, el[:] = projected.text, projected[:]
-            pending.extend((child, policy, in_head, skip_titles) for child in el)
+            pending.extend(
+                (child, policy, in_head, skip_titles, outside_body) for child in el)
         segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
@@ -2266,7 +2291,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
             raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
 
 
-def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
+def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, outside_body=False):
     """Flatten one segment element into text/open/close/atom events.
 
     Block or container descendants make the structure ambiguous for
@@ -2294,25 +2319,37 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
         else:
             events.append(("text", value))
 
-    def mark_empty_boundaries(node, depth):
+    def mark_empty_boundaries(node, depth, outside_body):
         # Even a textless subtree can separate two runs inside a larger
         # graphic. Keep it as one atom when reconstructing the document.
+        node_tag = _flow_name(node.tag, excluded)
+        if excluded is _EXCLUDE_METADATA:
+            if node_tag == 'html':
+                outside_body = True
+            elif node_tag in ('body', 'svg'):
+                outside_body = False
         labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         for child in node:
-            if not ((skip_titles and _is_title_element(child.tag, excluded))
+            if not (((skip_titles or outside_body) and _is_title_element(child.tag, excluded))
                     or _is_excluded_tag(child.tag, excluded)
                     or _is_hidden_element(child, excluded)):
-                mark_empty_boundaries(child, depth + 1)
+                mark_empty_boundaries(child, depth + 1, outside_body)
         labels.end_element(depth)
 
-    def walk(node, depth, in_ruby=False):
+    def walk(node, depth, in_ruby=False, outside_body=False):
+        node_tag = _flow_name(node.tag, excluded)
+        if excluded is _EXCLUDE_METADATA:
+            if node_tag == 'html':
+                outside_body = True
+            elif node_tag in ('body', 'svg'):
+                outside_body = False
         if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
             labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:
             add_text(node.text, in_ruby)
         for child in node:
             tag = _flow_name(child.tag, excluded)
-            if ((skip_titles and _is_title_element(child.tag, excluded))
+            if (((skip_titles or outside_body) and _is_title_element(child.tag, excluded))
                     or _is_excluded_tag(child.tag, excluded)
                     or not isinstance(child.tag, str)):
                 events.append(("atom", child))
@@ -2328,7 +2365,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
                     "container with nested blocks; refusing to guess.")
             elif _is_textless_element(child):
                 if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
-                    mark_empty_boundaries(child, depth + 1)
+                    mark_empty_boundaries(child, depth + 1, outside_body)
                 kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
                 events.append((kind, child))
             else:
@@ -2337,18 +2374,19 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
                 ruby = not in_ruby and tag == RUBY_TAG
                 if ruby:
                     space, _ = labels.consume_ruby(
-                        _collect_ruby_element(child, excluded, skip_titles=skip_titles))
+                        _collect_ruby_element(
+                            child, excluded, skip_titles=skip_titles, outside_body=outside_body))
                     if space:
                         events.append(("space", None))
                 events.append(("open", child))
-                walk(child, depth + 1, in_ruby or ruby)
+                walk(child, depth + 1, in_ruby or ruby, outside_body)
                 events.append(("close", child))
             if child.tail:
                 add_text(child.tail, in_ruby)
         if not in_ruby:
             labels.end_element(depth)
 
-    walk(element, 0)
+    walk(element, 0, False, outside_body)
     return events
 
 
@@ -2751,7 +2789,10 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
             raise ValueError("Unexpected aligned tokens for a wordless paragraph.")
         return [row], 0
     try:
-        events = _inline_events(element, excluded, skip_titles=bool(segment.get("skip_titles")))
+        events = _inline_events(
+            element, excluded,
+            skip_titles=bool(segment.get("skip_titles")),
+            outside_body=bool(segment.get("outside_body")))
         flat = "".join(value if kind == "text" else " "
                        for kind, value in events if kind in ("text", "break", "space"))
     except ValueError:
@@ -3576,7 +3617,8 @@ def _get_toc_list_error(toc):
             or (toc.text or '').strip()
             or any((child.tail or '').strip() for child in children)
             or not (len(children) == 1 and _local(children[0].tag) == 'ol'
-                    or (len(children) == 2 and _local(children[0].tag) in headings
+                    or (len(children) == 2 and _namespace(children[0].tag) == XHTML_NS
+                        and _local(children[0].tag) in headings
                         and _local(children[1].tag) == 'ol'))):
         return "Built EPUB toc must use an ordered list."
     for parent in toc.iter():
@@ -3697,6 +3739,16 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
         label.text = text
         return label
 
+    def repair_empty_links(root_el):
+        for parent in reversed(list(root_el.iter())):
+            for child in list(parent):
+                if _local(child.tag) == 'a' and not (child.get('href') or '').strip():
+                    if _has_toc_label_content(child):
+                        child.tag = ns + 'span'
+                        child.attrib.pop('href', None)
+                    else:
+                        _remove_keeping_tail(parent, child)
+
     def get_list_items(parts, *, top=False):
         items = []
         group = None
@@ -3752,7 +3804,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
                         child.tag = ns + 'span'
                         child.attrib.pop('href', None)
                     parts.append(child)
-            elif node is toc and _local(child.tag) in headings:
+            elif node is toc and _namespace(child.tag) == XHTML_NS and _local(child.tag) in headings:
                 parts.append(child)
             elif is_single_link(child):
                 if _has_toc_label_content(child[0]):
@@ -3786,16 +3838,12 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
                 else:
                     first_ol = next((el for el in parts if el in lists), None)
                     toc[:] = non_lists + ([first_ol] if first_ol is not None else [])
+                repair_empty_links(toc)
                 return True
             toc[:] = []
             if (parts and _local(parts[0].tag) in headings
                     and all(el in lists for el in parts[1:]) and sum(1 for el in lists if len(el)) == 1):
-                heading = parts.pop(0)
-                for desc in heading.iter():
-                    if _local(desc.tag) == 'a' and not (desc.get('href') or '').strip():
-                        desc.tag = ns + 'span'
-                        desc.attrib.pop('href', None)
-                toc.append(heading)
+                toc.append(parts.pop(0))
             converted = []
             for el in parts:
                 if _local(el.tag) in headings:
@@ -3829,6 +3877,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
             contents[node] = get_list_items(parts, top=True)
         else:
             contents[node] = parts
+    repair_empty_links(toc)
     if repair_leaf_spans:
         _repair_leaf_toc_spans(toc)
     return True

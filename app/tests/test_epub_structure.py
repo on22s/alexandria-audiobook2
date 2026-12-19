@@ -3317,8 +3317,13 @@ class EpubStructureTests(unittest.TestCase):
             raw_hw = make_epub('', media_type='text/html', raw_document=hd_wrap, toc_links=[('ch1.xhtml', 'Zq')])
             hw_root, _, _ = get_xhtml_segments(raw_hw, get_spine_documents(raw_hw)[4][0]['path'])
             hw_el = hw_root.find(f'.//{{{X}}}{wrap}')
-            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in hw_el])
-            self.assertEqual(f'{{{X}}}title', hw_el[0][0].tag)
+            self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in hw_el])
+            bd_wrap = f'<html xmlns="{X}"><body><{wrap}><title>Keep</title>Loose.<p>B.</p></{wrap}></body></html>'
+            raw_bw = make_epub('', media_type='text/html', raw_document=bd_wrap, toc_links=[('ch1.xhtml', 'Zq')])
+            bw_root, _, _ = get_xhtml_segments(raw_bw, get_spine_documents(raw_bw)[4][0]['path'])
+            bw_el = bw_root.find(f'.//{{{X}}}{wrap}')
+            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in bw_el])
+            self.assertEqual(f'{{{X}}}title', bw_el[0][0].tag)
 
         # 8. _inline_events ruby skip_titles=True in aligned multi-sentence export & SVG ruby label spacing.
         from epub_readaloud import _inline_events
@@ -3402,3 +3407,312 @@ class EpubStructureTests(unittest.TestCase):
         landmarks = [n for n in aux_root.findall('.//{*}nav') if n.get(f'{{{ops}}}type') == 'landmarks'][0]
         self.assertIsNone(landmarks.find(f'.//{{{X}}}span'))
         self.assertEqual(['two.xhtml'], [a.get('href') for a in landmarks.iter(f'{{{X}}}a')])
+
+    def test_readalong_edge_round2_regressions_and_hardening(self):
+        """Cover round-2 SVG title, outside_body propagation, nested TOC repair, nits, and mutant witnesses."""
+        import epub_readaloud as _er
+        from epub_readaloud import (
+            _EXCLUDE_METADATA, _collect_ruby_element, _first_visible_body,
+            _get_chapter_segments, _get_extracted_segment_texts,
+            _get_toc_list_error, _get_visible_label_text, _inline_events,
+            _repair_toc_list, _visible_text, get_xhtml_segments,
+        )
+        from routers.script import extract_epub_text
+
+        X = 'http://www.w3.org/1999/xhtml'
+        svg = 'http://www.w3.org/2000/svg'
+        ops = 'http://www.idpf.org/2007/ops'
+
+        # 1. F1: text/html <svg><title> outside <body> narrates in both CPU and aligned modes,
+        #    while <head><body><svg><title> stays skipped.
+        svg_cases = [
+            (
+                'svg_title_before_body',
+                f'<html xmlns="{X}"><svg xmlns="{svg}"><title>SvgTitle</title></svg>'
+                '<body><p>Body.</p></body></html>',
+                ['SvgTitle', 'Body.'],
+            ),
+            (
+                'svg_title_bodyless',
+                f'<html xmlns="{X}"><svg xmlns="{svg}"><title>SvgTitle</title></svg></html>',
+                ['SvgTitle'],
+            ),
+            (
+                'svg_title_after_body',
+                f'<html xmlns="{X}"><body><p>Body.</p></body>'
+                f'<svg xmlns="{svg}"><title>SvgTitle</title></svg></html>',
+                ['Body.', 'SvgTitle'],
+            ),
+            (
+                'svg_title_and_text_bodyless',
+                f'<html xmlns="{X}"><svg xmlns="{svg}"><title>SvgTitle</title>'
+                '<text>Graphic</text></svg> First.</html>',
+                ['SvgTitle Graphic First.'],
+            ),
+            (
+                'svg_title_and_text_before_body',
+                f'<html xmlns="{X}"><svg xmlns="{svg}"><title>SvgTitle</title>'
+                '<text>Graphic</text></svg><body><p>Body.</p></body></html>',
+                ['SvgTitle Graphic', 'Body.'],
+            ),
+            (
+                'svg_title_and_text_after_body',
+                f'<html xmlns="{X}"><body><p>Body.</p></body>'
+                f'<svg xmlns="{svg}"><title>SvgTitle</title><text>Graphic</text></svg></html>',
+                ['Body.', 'SvgTitle Graphic'],
+            ),
+            (
+                'svg_title_inside_p_before_body',
+                f'<html xmlns="{X}"><p><svg xmlns="{svg}"><title>SvgTitle</title></svg> Out.</p>'
+                '<body><p>Body.</p></body></html>',
+                ['SvgTitle Out.', 'Body.'],
+            ),
+            (
+                'head_body_svg_title_still_skipped',
+                f'<html xmlns="{X}"><head><title>HeadT</title><body>'
+                f'<svg xmlns="{svg}"><title>SkipInHead</title><text>KeepGraphic</text></svg>'
+                '<p>InHead.</p></body></head><body><p>Main.</p></body></html>',
+                ['KeepGraphic', 'InHead.', 'Main.'],
+            ),
+        ]
+        for label, markup, expected_chunks in svg_cases:
+            with self.subTest(svg_case=label):
+                raw = make_epub('', media_type='text/html', raw_document=markup, toc_links=[('ch1.xhtml', 'Zq')])
+                extracted = [c.strip() for c in extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                             if c.strip() and c.strip() != 'Zq']
+                self.assertEqual(expected_chunks, extracted)
+                for qwen in (False, True):
+                    built, _ = _build(raw, ['Zq'] + expected_chunks, qwen=qwen)
+                    self.assertTrue(_clips(built)[0])
+
+        # 2. F2: outside_body propagates through _FLOW_BLOCKS, _get_loose_flow_root,
+        #    and all downstream segment consumers (_inline_events, _get_extracted_segment_texts,
+        #    _get_visible_label_text, _collect_ruby_element).
+        outside_cases = [
+            (
+                'span_title_before_body',
+                f'<html xmlns="{X}"><span><title>Keep</title>SpanText.</span><body><p>Body.</p></body></html>',
+                ['SpanText.', 'Body.'],
+            ),
+            (
+                'loose_plus_span_title_before_body',
+                f'<html xmlns="{X}">Loose. <span><title>Keep</title>SpanText.</span><body><p>Body.</p></body></html>',
+                ['Loose. SpanText.', 'Body.'],
+            ),
+            (
+                'span_title_after_body',
+                f'<html xmlns="{X}"><body><p>Body.</p></body><span><title>AfterKeep</title>Trail.</span></html>',
+                ['Body.', 'Trail.'],
+            ),
+            (
+                'ruby_title_before_body',
+                f'<html xmlns="{X}"><ruby><title>Keep</title>山</ruby><body><p>Body.</p></body></html>',
+                ['山', 'Body.'],
+            ),
+            (
+                'p_title_before_body',
+                f'<html xmlns="{X}"><p><title>Keep</title>OutP.</p><body><p>Body.</p></body></html>',
+                ['OutP.', 'Body.'],
+            ),
+            (
+                'div_title_plus_p_before_body',
+                f'<html xmlns="{X}"><div><title>Keep</title><p>InDiv.</p></div><body><p>Body.</p></body></html>',
+                ['InDiv.', 'Body.'],
+            ),
+            (
+                'div_title_direct_text_before_body',
+                f'<html xmlns="{X}"><div><title>Keep</title>DivText.</div><body><p>Body.</p></body></html>',
+                ['DivText.', 'Body.'],
+            ),
+            (
+                'div_mixed_flow_title_before_body',
+                f'<html xmlns="{X}"><div><title>Keep</title>DivLead.<p>InDiv.</p></div>'
+                '<body><p>Body.</p></body></html>',
+                ['DivLead.', 'InDiv.', 'Body.'],
+            ),
+            (
+                'p_title_after_body',
+                f'<html xmlns="{X}"><body><p>Body.</p></body><p><title>AfterKeep</title>Trail.</p></html>',
+                ['Body.', 'Trail.'],
+            ),
+            (
+                'bodyless_p_title_multisql',
+                f'<html xmlns="{X}"><p><title>Keep</title>First sentence. Second sentence.</p></html>',
+                ['First sentence. Second sentence.'],
+            ),
+        ]
+        for label, markup, expected_chunks in outside_cases:
+            with self.subTest(outside_case=label):
+                raw = make_epub('', media_type='text/html', raw_document=markup, toc_links=[('ch1.xhtml', 'Zq')])
+                extracted = [c.strip() for c in extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+                             if c.strip() and c.strip() != 'Zq']
+                self.assertEqual(expected_chunks, extracted)
+                for qwen in (False, True):
+                    built, _ = _build(raw, ['Zq'] + expected_chunks, qwen=qwen)
+                    self.assertTrue(_clips(built)[0])
+
+        # Direct consumer checks for outside_body:
+        # _get_extracted_segment_texts (CDATA + outside_body), _get_visible_label_text (ruby + outside_body),
+        # _collect_ruby_element (outside_body vs svg reset), _inline_events (outside_body + html/svg/empty).
+        cdata_out_str = (
+            f'<html xmlns="{X}"><p><title>Keep</title><![CDATA[Raw]]> After.</p>'
+            '<body><p>Body.</p></body></html>')
+        cdata_out_epub = make_epub('', media_type='text/html', raw_document=cdata_out_str)
+        root_co, segs_co, _ = get_xhtml_segments(cdata_out_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertTrue(segs_co[0].get('outside_body'))
+        ext_co = _get_extracted_segment_texts(
+            cdata_out_str.encode('utf-8'), 'OEBPS/ch1.xhtml', root_co, segs_co)
+        self.assertEqual('After.', ext_co[segs_co[0]['element']])
+
+        ruby_out_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><p><ruby><title>Keep</title>山<rt>やま</rt></ruby></p>'
+                         '<body><p>Body.</p></body></html>')
+        _, segs_ro, _ = get_xhtml_segments(ruby_out_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual('山', _get_visible_label_text(segs_ro[0], 'text/html'))
+
+        ruby_svg = ET.fromstring(
+            f'<ruby xmlns="{X}"><title>No</title><svg xmlns="{svg}"><title>Yes</title></svg>山</ruby>')
+        self.assertEqual(
+            'Yes山',
+            _collect_ruby_element(ruby_svg, _EXCLUDE_METADATA, outside_body=True).get_spoken_text())
+        self.assertEqual(
+            '山',
+            _collect_ruby_element(ruby_svg, _EXCLUDE_METADATA, skip_titles=True).get_spoken_text())
+
+        svg_out_p = ET.fromstring(
+            f'<p xmlns="{X}"><title>No</title><svg xmlns="{svg}"><title>Yes</title>'
+            '<g><title/></g><text>G</text></svg></p>')
+        ev_out = _inline_events(svg_out_p, _EXCLUDE_METADATA, outside_body=True)
+        flat_out = ''.join(v if k == 'text' else ' ' for k, v in ev_out if k in ('text', 'break', 'space'))
+        self.assertEqual('Yes G', ' '.join(flat_out.split()))
+        html_direct = ET.fromstring(
+            f'<html xmlns="{X}"><title>No</title><svg xmlns="{svg}"><title>Yes</title></svg> Hi.</html>')
+        ev_html = _inline_events(html_direct, _EXCLUDE_METADATA)
+        flat_html = ''.join(v if k == 'text' else ' ' for k, v in ev_html if k in ('text', 'break', 'space'))
+        self.assertEqual('Yes Hi.', ' '.join(flat_html.split()))
+
+        # Kill M18 (_process svg reset), M21 (_BLOCK no-block emit outside_body),
+        # M22/M26 (_has_mixed_flow outside_body), M25 (get_xhtml_segments svg reset),
+        # and M31 (_sentence_rows_for_segment outside_body).
+        m18_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
+                         '<p><title>SvgPTitle</title>Hi.</p></foreignObject></svg>'
+                         '<body><p>Body.</p></body></html>')
+        _, m18_segs, _ = get_xhtml_segments(m18_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual(['SvgPTitleHi.', 'Body.'], [s['text'] for s in m18_segs])
+
+        m21_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><p><title>OnlyTitle</title></p><body><p>Body.</p></body></html>')
+        _, m21_segs, _ = get_xhtml_segments(m21_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual(['Body.'], [s['text'] for s in m21_segs])
+
+        m22_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><div><span><title>Skip</title></span><p>InDiv.</p></div>'
+                         '<body><p>Body.</p></body></html>')
+        m22_root, _, _ = get_xhtml_segments(m22_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        m22_div = m22_root.find(f'.//{{{X}}}div')
+        self.assertEqual([f'{{{X}}}span', f'{{{X}}}p'], [c.tag for c in m22_div])
+
+        m25_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
+                         f'<div xmlns="{X}"><title>SvgTitle</title><p>InDiv.</p></div></foreignObject></svg>'
+                         '<body><p>Body.</p></body></html>')
+        m25_root, m25_segs, _ = get_xhtml_segments(m25_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        m25_div = m25_root.find(f'.//{{{X}}}div')
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in m25_div])
+        self.assertEqual(['SvgTitle', 'InDiv.', 'Body.'], [s['text'] for s in m25_segs])
+
+        m31_markup = (
+            f'<html xmlns="{X}"><p><title>SkipMe.</title> First sentence. Second sentence.</p>'
+            '<body><p>Body.</p></body></html>')
+        m31_epub = make_epub('', media_type='text/html', raw_document=m31_markup, toc_links=[('ch1.xhtml', 'Zq')])
+        m31_built, _ = _build(m31_epub, ['Zq', 'First sentence. Second sentence.', 'Body.'], qwen=True)
+        self.assertEqual(3, len(_clips(m31_built)[0]))
+
+        # 3. F3 + N1: All 6 surviving mutant witnesses & _first_visible_body skip_titles=True.
+        # M05: _visible_pieces ruby outside_body
+        m05_root = ET.fromstring(f'<html xmlns="{X}"><ruby><title>Keep</title>山</ruby></html>')
+        self.assertEqual('山', _visible_text(m05_root, _EXCLUDE_METADATA))
+
+        # M07: _get_extracted_segment_texts skip_titles=True inside <head><body>
+        m07_str = (
+            f'<html xmlns="{X}"><head><title>T</title><body>'
+            '<p><title>Keep</title><![CDATA[Raw]]> After.</p></body></head></html>')
+        m07_epub = make_epub('', media_type='text/html', raw_document=m07_str)
+        m07_root, m07_segs, _ = get_xhtml_segments(m07_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        m07_ext = _get_extracted_segment_texts(
+            m07_str.encode('utf-8'), 'OEBPS/ch1.xhtml', m07_root, m07_segs)
+        self.assertEqual(['After.'], list(m07_ext.values()))
+
+        # M23: _get_chapter_segments must not fall back to raw head-body in text/html
+        m23_root = ET.fromstring(
+            f'<html xmlns="{X}"><head><title>T</title><body><title>OnlyTitle</title></body></head></html>')
+        self.assertEqual(([], False), _get_chapter_segments(m23_root, False, _EXCLUDE_METADATA))
+
+        # N1: _first_visible_body skips <title>-only lowercase <body> inside <head> to find real <body>
+        n1_root = ET.fromstring(
+            f'<html xmlns="{X}"><head><title>T</title><body><title>HeadOnly</title></body></head>'
+            '<body><p>RealBody.</p></body></html>')
+        saw_b, chosen_b, in_head_b = _first_visible_body(n1_root, _EXCLUDE_METADATA)
+        self.assertTrue(saw_b)
+        self.assertFalse(in_head_b)
+        self.assertEqual('RealBody.', _visible_text(chosen_b, _EXCLUDE_METADATA))
+
+        # HF TOC validator witnesses (fermut L3575/L3578, cosmic-ray L3575/L3580) + N2 foreign heading NS
+        for bad_toc_label, bad_toc in (
+            ('ul_inside_h1', '<h1><ul><li><a href="one.xhtml">X</a></li></ul></h1><ol><li><a href="one.xhtml">One</a></li></ol>'),
+            ('bare_li_single_child', '<li><a href="one.xhtml">One</a><ol><li><a href="one.xhtml">Sub</a></li></ol></li>'),
+            ('h1_plus_bare_li', '<h1>T</h1><li><a href="one.xhtml">One</a><ol><li><a href="one.xhtml">Sub</a></li></ol></li>'),
+            ('foreign_ns_h1_n2', '<h1 xmlns="urn:other">FakeH1</h1><ol><li><a href="one.xhtml">One</a></li></ol>'),
+        ):
+            with self.subTest(toc_validator=bad_toc_label):
+                node = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{bad_toc}</nav>')
+                self.assertEqual("Built EPUB toc must use an ordered list.", _get_toc_list_error(node))
+
+        # 4. F4 + N2: Direct _repair_toc_list repairs nested empty-href <a> (inside <span>, inside <a>,
+        #    unlabelled with tail, empty-ol early return) and foreign-namespace <h1>.
+        f4_cases = [
+            (
+                'nested_empty_a_in_span_group',
+                '<ol><li><span>Pre <a href="">Bad</a></span>'
+                '<ol><li><a href="one.xhtml">One</a></li></ol></li></ol>',
+            ),
+            (
+                'nested_empty_a_in_span_leaf_with_valid',
+                '<ol><li><span>Pre <a href="">Bad</a></span></li>'
+                '<li><a href="one.xhtml">One</a></li></ol>',
+            ),
+            (
+                'nested_empty_a_inside_valid_a',
+                '<ol><li><a href="one.xhtml">One <a href="">Inner</a></a></li></ol>',
+            ),
+            (
+                'unlabelled_nested_empty_a_preserves_tail',
+                '<ol><li><a href="one.xhtml">One <a href=""></a>Tail</a></li></ol>',
+            ),
+            (
+                'foreign_ns_h1_repaired_n2',
+                '<h1 xmlns="urn:other">FakeH1</h1><ol><li><a href="one.xhtml">One</a></li></ol>',
+            ),
+        ]
+        for label, snippet in f4_cases:
+            with self.subTest(f4_repair=label):
+                node = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{snippet}</nav>')
+                self.assertIsNotNone(_get_toc_list_error(node))
+                self.assertTrue(_repair_toc_list(node))
+                self.assertIsNone(_get_toc_list_error(node))
+                if label == 'unlabelled_nested_empty_a_preserves_tail':
+                    self.assertIn('Tail', ''.join(node.itertext()))
+        # Empty-ol early return path also cleans nested empty-href <a>
+        empty_ol_nested = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<span>Pre <a href="">Bad</a></span><a href="one.xhtml">One</a><ol></ol></nav>')
+        self.assertTrue(_repair_toc_list(empty_ol_nested))
+        self.assertEqual(
+            ['one.xhtml'],
+            [a.get('href') for a in empty_ol_nested.iter() if _er._local(a.tag) == 'a'])

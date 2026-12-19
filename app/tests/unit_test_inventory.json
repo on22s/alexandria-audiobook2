@@ -7713,6 +7713,7 @@
     , "tests.test_epub_structure.EpubStructureTests.test_page_list_repairs_and_validates_retained_links"
     , "tests.test_epub_structure.EpubStructureTests.test_readable_nav_warns_when_export_replaces_its_internal_doctype"
     , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_mutation_hardening"
+    , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_round2_regressions_and_hardening"
     , "tests.test_epub_structure.EpubStructureTests.test_rebuilt_nav_warning_names_every_unused_navigation_file"
     , "tests.test_epub_structure.EpubStructureTests.test_removing_a_broken_landmarks_nav_keeps_wrapper_content"
     , "tests.test_epub_structure.EpubStructureTests.test_repaired_list_text_appears_once_in_source_order"
