@@ -32,6 +32,7 @@ import collections
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import urllib.error
@@ -46,6 +47,7 @@ PAGE_SIZE = 100
 MAX_PAGES = 100
 
 Item = collections.namedtuple("Item", "kind number title labels")
+_TABLE_LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def label_names(item):
@@ -218,7 +220,8 @@ def render_markdown(findings, checked):
         "|---|---|---|---|",
     ]
     for item, missing in findings:
-        title = item.title.replace("\\", "\\\\").replace("|", "\\|")
+        title = (_TABLE_LINE_BREAK_RE.sub(" ", item.title)
+                 .replace("\\", "\\\\").replace("|", "\\|"))
         lines.append(f"| #{item.number} | {item.kind} | {title} | "
                      f"{', '.join(missing)} |")
     return "\n".join(lines) + "\n"

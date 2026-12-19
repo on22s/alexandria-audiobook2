@@ -204,6 +204,24 @@ class RenderingTests(unittest.TestCase):
         text = audit.render_markdown([(item, ["priority: *"])], 1)
         self.assertIn(r"| #4 | issue | Prose \\\| next | priority: * |", text)
 
+    def test_findings_table_replaces_line_breaks_with_spaces(self):
+        item = audit.Item("issue", 99, "Line1\nLine2\r\nLine3\rLine4", {"area: ui"})
+        text = audit.render_markdown([(item, ["priority: *"])], 1)
+        rows = text.splitlines()
+        self.assertEqual(5, len(rows))
+        self.assertEqual("| #99 | issue | Line1 Line2 Line3 Line4 | priority: * |", rows[4])
+        self.assertNotIn("\r", text)
+
+        combined = audit.Item(
+            "issue", 100, "A\\\nB\r\nC\\|D\rE\vF\fG\x85H\u2028I\u2029J", {"area: ui"})
+        combined_text = audit.render_markdown([(combined, ["priority: *"])], 1)
+        combined_rows = combined_text.splitlines()
+        self.assertEqual(5, len(combined_rows))
+        self.assertEqual(
+            r"| #100 | issue | A\\ B C\\\|D E F G H I J | priority: * |",
+            combined_rows[4],
+        )
+
     def test_annotation_escapes_command_and_formatting_characters(self):
         self.assertEqual("a:: b 50%25%0Anext",
                          audit._annotation_text("a:: b 50%\nnext"))
@@ -380,8 +398,10 @@ class CommandLineTests(unittest.TestCase):
                 self.assertNotIn("| # | type | title | missing |", out)
                 self.assertNotIn("| #15 |", out)
                 if expects_file:
-                    escaped_row_title = raw_title.replace("\r", "\n").replace("|", "\\|")
-                    self.assertIn(f"| #15 | issue | {escaped_row_title} | area: *, priority: * |", summary)
+                    escaped_row_title = (raw_title.replace("\r\n", " ").replace("\r", " ")
+                                         .replace("\n", " ").replace("|", "\\|"))
+                    expected_row = f"| #15 | issue | {escaped_row_title} | area: *, priority: * |"
+                    self.assertIn(expected_row, summary.splitlines())
                 else:
                     self.assertEqual("", summary)
 
@@ -417,8 +437,10 @@ class CommandLineTests(unittest.TestCase):
                 self.assertNotIn("| # | type | title | missing |", out)
                 self.assertNotIn("| #17 |", out)
                 if expects_file:
-                    escaped_row_title = raw_title.replace("\r", "\n").replace("|", "\\|")
-                    self.assertIn(f"| #17 | issue | {escaped_row_title} | area: *, priority: * |", summary)
+                    escaped_row_title = (raw_title.replace("\r\n", " ").replace("\r", " ")
+                                         .replace("\n", " ").replace("|", "\\|"))
+                    expected_row = f"| #17 | issue | {escaped_row_title} | area: *, priority: * |"
+                    self.assertIn(expected_row, summary.splitlines())
                 else:
                     self.assertEqual("", summary)
 

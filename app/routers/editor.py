@@ -218,6 +218,7 @@ async def change_take_history_policy_endpoint(request: TakeHistoryPolicyRequest)
     try:
         return await asyncio.to_thread(change_editor_take_policy, project_manager, request)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -250,6 +251,7 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
         try:
             expected = await asyncio.to_thread(capture_restore_target, project_manager, index, request)
         except (ValueError, OSError, KeyError, TypeError) as error:
+            raise_book_fault(error)
             raise HTTPException(status_code=409, detail=str(error)) from error
 
         def task():
@@ -281,6 +283,7 @@ async def save_take_snapshot(index: int, request: TakeSnapshotRequest):
     try:
         return await asyncio.to_thread(capture_editor_take, project_manager, index, request)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -304,6 +307,7 @@ async def change_take_snapshot(request: TakeHistoryAction):
     try:
         return await asyncio.to_thread(change_editor_take, project_manager, request, _get_undo_take_rows)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        raise_book_fault(error)
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
@@ -3239,8 +3243,8 @@ def _start_readaloud_epub(background_tasks, request):
         if not isinstance(runtime, dict):
             try:
                 runtime = get_qwen_runtime_identity(capability["python"])
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail=str(error)) from error
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                _raise_epub_timing_runtime_start_error(error)
         # Same-phase reuse (raw79): when the policy-pinned
         # device/dtype match the capability-phase selection, the
         # digest just streamed by get_qwen_capability in this same
@@ -3261,8 +3265,8 @@ def _start_readaloud_epub(background_tasks, request):
                                       "dtype": policy.get("dtype"),
                                       "identity": runtime},
                     _model_digest=capability.get("model_digest"))
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail=str(error)) from error
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                _raise_epub_timing_provider_start_error(error)
     timing = {"timing_mode": policy["timing_mode"], "device": policy["device"],
               "dtype": policy.get("dtype"), "language": timing_language,
               "provider_digest": provider_digest,
@@ -3514,6 +3518,40 @@ def _raise_epub_timing_provider_unavailable(error):
         409,
         "EPUB read-aloud timing provider could not be verified. Check the server log and rebuild the EPUB read-aloud.",
         key="error.epub.timing_provider_unavailable",
+    ) from error
+
+
+def _raise_epub_timing_runtime_start_error(error):
+    from qwen_runtime import _is_runtime_io_error
+    if _is_runtime_io_error(error):
+        logger.warning("EPUB read-aloud timing runtime is unavailable", exc_info=error)
+        raise AppError(
+            400,
+            "EPUB read-aloud timing runtime is unavailable; no build started. Check the server log and verify the timing settings before retrying.",
+            key="error.epub.timing_runtime_start_unavailable",
+        ) from error
+    logger.warning("EPUB read-aloud timing runtime check failed", exc_info=error)
+    raise AppError(
+        400,
+        "EPUB read-aloud timing runtime is invalid; no build started. Check the server log and verify the timing settings before retrying.",
+        key="error.epub.timing_runtime_start_invalid",
+    ) from error
+
+
+def _raise_epub_timing_provider_start_error(error):
+    from qwen_runtime import _is_runtime_io_error
+    if _is_runtime_io_error(error):
+        logger.warning("EPUB read-aloud timing provider check failed", exc_info=error)
+        raise AppError(
+            400,
+            "EPUB read-aloud timing provider could not be verified; no build started. Check the server log and verify the timing settings before retrying.",
+            key="error.epub.timing_provider_start_unavailable",
+        ) from error
+    logger.warning("EPUB read-aloud timing provider check rejected", exc_info=error)
+    raise AppError(
+        400,
+        "EPUB read-aloud timing provider is invalid; no build started. Check the server log and verify the timing settings before retrying.",
+        key="error.epub.timing_provider_start_invalid",
     ) from error
 
 

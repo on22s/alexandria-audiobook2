@@ -485,6 +485,13 @@ function createEditorQualityRow() {
 
 const pendingReviewActions = new Set();
 
+function isEditorReviewBookCurrent(review) {
+    return !!review?.book_token
+        && review.book_token === chunkSnapshotBookToken
+        && review.book_token === editorReviewData?.book_token
+        && chunkSnapshotBook === currentBookFilename;
+}
+
 function createReviewAction(review, key, label, message, post, failure) {
     const {item, button} = createEditorQualityRow();
     button.value = JSON.stringify([review.book_token, ...key]);
@@ -499,13 +506,13 @@ function createReviewAction(review, key, label, message, post, failure) {
         try {
             await post();
         } catch (error) {
-            if (review.book_token === chunkSnapshotBookToken) {
+            if (isEditorReviewBookCurrent(review)) {
                 showActionError(failure, error,
                     t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
             }
         } finally {
             pendingReviewActions.delete(button.value);
-            if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
+            if (isEditorReviewBookCurrent(review)) { await refreshEditorReview(); }
         }
     });
     item.appendChild(button);
@@ -522,7 +529,7 @@ function renderPronunciationDismissal(list, review) {
             const result = await API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
                 expected_book_token: review.book_token, expected_revision: revision
             });
-            if (result?.dismissed !== true && review.book_token === chunkSnapshotBookToken) {
+            if (result?.dismissed !== true && isEditorReviewBookCurrent(review)) {
                 showToast(t('editor.review.queue.pronunciation-refused',
                     'Pronunciation warnings were not dismissed because they changed, are already cleared or unavailable, or this book is no longer active. Refresh Editor if needed and check the current warnings.'), 'warning');
             }

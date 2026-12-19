@@ -182,6 +182,62 @@ class BusyStoreTests(unittest.TestCase):
                     self.assertEqual(key, response.json()['message_key'])
                     self.assertNotIn(str(root), response.text)
 
+    def test_save_refuses_unreadable_or_corrupt_book_voice_config(self):
+        import stat
+        from voice_config_store import VoiceConfigReadError
+
+        with library_client() as (root, client):
+            library = root / 'library.json'
+            voices_path = root / 'voices.json'
+            before = library.read_bytes()
+            body = {'cast': 'series', 'characters': ['Hero']}
+
+            with self.subTest(case='mock_permission_error'), patch.object(
+                    voice_library, 'read_voice_config',
+                    side_effect=VoiceConfigReadError(errno.EACCES, 'denied', str(voices_path))):
+                response = client.post('/api/voice_library/save', json=body)
+                self.assert_book_fault(response, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+                self.assertEqual(before, library.read_bytes())
+                self.assertNotIn(str(root), response.text)
+
+            if os.name != 'nt' and getattr(os, 'geteuid', lambda: 1)() != 0:
+                with self.subTest(case='real_chmod_000'):
+                    os.chmod(voices_path, 0)
+                    try:
+                        response = client.post('/api/voice_library/save', json=body)
+                    finally:
+                        os.chmod(voices_path, stat.S_IRUSR | stat.S_IWUSR)
+                    self.assert_book_fault(response, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+                    self.assertEqual(before, library.read_bytes())
+                    self.assertNotIn(str(root), response.text)
+
+            for label, payload in (('corrupt_json', '{corrupt'),
+                                   ('non_dict_list', '[1, 2, 3]'),
+                                   ('non_dict_null', 'null')):
+                with self.subTest(case=label):
+                    voices_path.write_text(payload, encoding='utf-8')
+                    response = client.post('/api/voice_library/save', json=body)
+                    self.assert_book_fault(response, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+                    self.assertEqual(before, library.read_bytes())
+                    self.assertNotIn(str(root), response.text)
+
+            with self.subTest(case='is_a_directory'):
+                voices_path.unlink()
+                voices_path.mkdir()
+                try:
+                    response = client.post('/api/voice_library/save', json=body)
+                finally:
+                    voices_path.rmdir()
+                self.assert_book_fault(response, 409, books.BOOK_STORAGE_FAILURE_DETAIL)
+                self.assertEqual(before, library.read_bytes())
+                self.assertNotIn(str(root), response.text)
+
+            with self.subTest(case='missing_file_control'):
+                response = client.post('/api/voice_library/save', json=body)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual({'status': 'saved', 'cast': 'series',
+                                  'saved': {'cast': [], 'shared': []}}, response.json())
+
     def test_label_read_denial_warns_but_validation_refusal_propagates(self):
         with library_client() as (root, client):
             library = root / 'library.json'

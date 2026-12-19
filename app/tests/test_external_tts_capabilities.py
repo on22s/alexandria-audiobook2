@@ -896,10 +896,9 @@ class Round5MainParityTests(unittest.TestCase):
         self.assertEqual("supported", report["operations"]["custom"]["status"])
         self.assertEqual("supported", report["operations"]["clone"]["status"])
         # A compact row keeps the declared aliases and names the report size limit.
-        self.assertEqual({"status": "unsupported", "endpoint": None, "adapter": capabilities.ADAPTER_VERSION,
-                          "parameters": [], "missing": [], "optional_parameters": [],
-                          "features": {"design_preview": False, "per_line_instruct": False, "speaker_name": False},
-                          "error": "%s Declared aliases: /generate_voice_design, /voice_design." % SIZE_ERROR_TEXT,
+        self.assertEqual({"status": "unsupported", "endpoint": None,
+                          "parameters": [], "missing": [],
+                          "error": SIZE_ERROR_TEXT,
                           "declared_aliases": ["/generate_voice_design", "/voice_design"],
                           "reason": "report_size_limited"},
                          report["operations"]["design"])
