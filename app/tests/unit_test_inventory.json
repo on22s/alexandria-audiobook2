@@ -3317,6 +3317,7 @@
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
+    , "tests.test_casting_api.CastingApiTests.test_casting_voices_unreadable_meta_logs_cause_without_leaking_path"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
@@ -19106,6 +19107,14 @@
     , "tests.test_sec_err_2.SecErr2Tests.test_download_routes_report_damaged_legacy_and_pending_journals_without_recovery"
     , "tests.test_sec_err_2.SecErr2Tests.test_epub_readaloud_409_logs_oserror_cause_without_leaking_path"
     , "tests.test_sec_err_2.SecErr2Tests.test_japanese_casting_marks_corrupt_uses_matching_term"
+  ]
+  , "test_sec_err_3": [
+    "tests.test_sec_err_3.SecErr3Tests.test_3553_retained_source_oserror_logs_without_leaking_and_preserves_valueerror"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_serve_bound_audio_oserror_logs_without_leaking_for_epub_and_sidecar"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_routes_translate_ensure_book_state_faults"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_validation_oserror_logs_without_leaking_and_preserves_valueerror"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_start_readaloud_timing_persist_failure_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_timing_current_sites_log_oserror_without_leaking_and_preserve_valueerror"
   ]
   , "test_second_english_selection": [
     "tests.test_second_english_selection.SecondEnglishSelectionTests.test_duplicate_voice_or_adapter_refuses_before_workers"

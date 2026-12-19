@@ -2678,7 +2678,14 @@ def _require_readaloud_timing_current(receipt):
     try:
         policy = get_qwen_device_policy(preference["timing_mode"],
                                         preference["timing_device"], capability, require_free_vram=False)
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        logger.warning("EPUB read-aloud timing runtime is unavailable", exc_info=error)
+        raise AppError(
+            409,
+            "EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
+            key="error.epub.timing_runtime_unavailable",
+        ) from error
+    except ValueError as error:
         raise HTTPException(status_code=409, detail=(
             "EPUB read-aloud timing runtime is unavailable: %s Rebuild it "
             "with current timing settings." % error)) from error
@@ -2738,12 +2745,14 @@ def _require_readaloud_timing_current(receipt):
                     if tag in ("", "und"):
                         raise ValueError("EPUB has no usable dc:language")
                     want_language = get_aligner_language_name(tag, capability.get("languages"))
-                except (ValueError, OSError) as error:
+                except ValueError as error:
                     raise HTTPException(
                         status_code=409, detail=get_timing_language_unavailable_detail(error)) from error
         except HTTPException:
             raise
-        except (ValueError, OSError) as error:
+        except OSError as error:
+            _raise_epub_timing_language_unavailable(error)
+        except ValueError as error:
             raise HTTPException(
                 status_code=409, detail=get_timing_language_unavailable_detail(error)) from error
         if receipt.get("timing_language") != want_language:
@@ -2799,7 +2808,11 @@ def _require_readaloud_timing_current(receipt):
                     "dtype": receipt.get("timing_dtype"),
                     "identity": fresh_runtime},
                 _model_digest=capability.get("model_digest"))
-        except (ValueError, OSError) as error:
+        except OSError as error:
+            _raise_epub_timing_provider_unavailable(error)
+        except ValueError as error:
+            if isinstance(error.__cause__, OSError):
+                _raise_epub_timing_provider_unavailable(error)
             raise HTTPException(status_code=409, detail=str(error)) from error
         if current != receipt.get("timing_provider"):
             raise HTTPException(status_code=409, detail=(
@@ -3028,7 +3041,9 @@ def _serve_bound_audio(expected_sha256, filename, label):
         raise
     except OSError as error:
         stream.close()
-        raise HTTPException(status_code=409, detail=f"{label} is invalid: {error}") from error
+        if label == "Read-along sidecar":
+            _raise_readalong_sidecar_invalid(error)
+        _raise_epub_readaloud_invalid(error)
     return AudioStreamResponse(stream, size, ".mp3", filename=filename)
 
 
@@ -3049,7 +3064,9 @@ def _validated_sidecar_doc():
         doc = get_validated_sidecar(raw)
     except HTTPException:
         raise
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        _raise_readalong_sidecar_invalid(error)
+    except ValueError as error:
         raise HTTPException(status_code=409, detail=f"Read-along sidecar is invalid: {error}") from error
     finally:
         if stream is not None:
@@ -3058,7 +3075,9 @@ def _validated_sidecar_doc():
         raise HTTPException(status_code=409, detail="Read-along sidecar needs its MP3; rebuild the sidecar.")
     try:
         current_sha, _size = get_audio_file_sha256(AUDIOBOOK_PATH)
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        _raise_readalong_sidecar_invalid(error)
+    except ValueError as error:
         raise HTTPException(status_code=409, detail=f"Read-along sidecar is invalid: {error}") from error
     if doc["binding"]["audio_sha256"] != current_sha:
         raise HTTPException(status_code=409, detail="Read-along sidecar does not match the current exported audio. Rebuild the sidecar.")
@@ -3069,7 +3088,8 @@ def _validated_sidecar_doc():
 
 @router.get("/api/readalong/sidecar")
 async def download_readalong_sidecar():
-    _doc, raw = await asyncio.to_thread(_validated_sidecar_doc)
+    with translate_book_storage_errors():
+        _doc, raw = await asyncio.to_thread(_validated_sidecar_doc)
     return Response(raw, media_type="application/json",
                     headers={'Content-Disposition': 'attachment; filename="readalong.sidecar.json"',
                              'Cache-Control': 'no-store'})
@@ -3081,7 +3101,8 @@ async def download_readalong_sidecar_audio():
         doc, _raw = _validated_sidecar_doc()
         return _serve_bound_audio(doc["binding"]["audio_sha256"], "audiobook.mp3",
                                   "Read-along sidecar")
-    return await asyncio.to_thread(load)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(load)
 
 
 @router.get("/api/readalong/player")
@@ -3271,9 +3292,12 @@ def _start_readaloud_epub(background_tasks, request):
                 if not isinstance(_merged_pref_bytes, bytes) or len(_merged_pref_bytes) > 16384:
                     raise ValueError("Timing writer did not return bounded committed bytes.")
             except Exception as error:
-                raise HTTPException(status_code=409, detail=(
-                    "Could not persist timing settings (%s: %s); no build started. "
-                    "Verify the timing settings before retrying." % (type(error).__name__, str(error)[:300]))) from error
+                logger.warning("Could not persist timing settings", exc_info=error)
+                raise AppError(
+                    409,
+                    "Could not persist timing settings; no build started. Check the server log and verify the timing settings before retrying.",
+                    key="error.epub.timing_persist_failed",
+                ) from error
             state = process_state["readaloud_epub"]
             # Initialize BEFORE scheduling (see _start_readalong_sidecar).
             state.pop("status", None)  # Clear the previous Windows cleanup failure.
@@ -3449,6 +3473,42 @@ def _raise_epub_readaloud_invalid(error, *, receipt=False):
     ) from error
 
 
+def _raise_readalong_sidecar_invalid(error):
+    logger.warning("Read-along sidecar is invalid", exc_info=error)
+    raise AppError(
+        409,
+        "Read-along sidecar is invalid. Check the server log and rebuild the read-along sidecar.",
+        key="error.readalong.sidecar_invalid",
+    ) from error
+
+
+def _raise_epub_retained_source_unavailable(error):
+    logger.warning("EPUB read-aloud retained source is unavailable", exc_info=error)
+    raise AppError(
+        409,
+        "EPUB read-aloud retained source is unavailable. Check the server log and rebuild the EPUB read-aloud.",
+        key="error.epub.retained_source_unavailable",
+    ) from error
+
+
+def _raise_epub_timing_language_unavailable(error):
+    logger.warning("EPUB read-aloud timing language is unavailable", exc_info=error)
+    raise AppError(
+        409,
+        "EPUB read-aloud timing language is unavailable. Check the server log and rebuild it.",
+        key="error.epub.timing_language_unavailable",
+    ) from error
+
+
+def _raise_epub_timing_provider_unavailable(error):
+    logger.warning("EPUB read-aloud timing provider check failed", exc_info=error)
+    raise AppError(
+        409,
+        "EPUB read-aloud timing provider could not be verified. Check the server log and rebuild the EPUB read-aloud.",
+        key="error.epub.timing_provider_unavailable",
+    ) from error
+
+
 def _validated_epub_bytes():
     """Read, scope-fence and receipt-check the EPUB; return (receipt, raw)."""
     from readalong_export import (get_epub_output_path, get_epub_receipt_output_path,
@@ -3537,7 +3597,9 @@ def _validated_epub_bytes():
             data_dir=DATA_DIR, uploads_dir=UPLOADS_DIR)
     except EpubSizeLimitError as error:
         _raise_epub_size_limit(error)
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        _raise_epub_retained_source_unavailable(error)
+    except ValueError as error:
         raise HTTPException(status_code=409, detail="EPUB read-aloud retained source is unavailable: %s" % error) from error
     with ensure_book_state(DATA_DIR):
         _require_readalong_identity_current(receipt, "EPUB read-aloud")
