@@ -156,6 +156,8 @@ def _is_head_element(tag, excluded):
 
 
 def _is_title_element(tag, excluded):
+    if excluded is _EXCLUDE_METADATA:
+        return _flow_name(tag, excluded) == 'title'
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
 
 
@@ -713,7 +715,7 @@ def _get_fallback_chapter_label(segments, media_type, chapter_title):
     return _truncate_fallback_label(first_visible or segments[0]["text"])
 
 
-def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
+def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=False):
     """Text outside BLOCK/CONTAINER descendants (tails of blocks included)."""
     excluded_tags = _get_flow_exclusions(node, excluded_tags)
     if not is_root and _flow_name(node.tag, excluded_tags) in _FLOW_BLOCKS:
@@ -722,7 +724,9 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
     if node.text:
         out.append(node.text)
     for child in node:
-        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child, excluded_tags):
+        if ((skip_titles and _is_title_element(child.tag, excluded_tags))
+                or _is_excluded_tag(child.tag, excluded_tags)
+                or _is_hidden_element(child, excluded_tags)):
             if child.tail:
                 out.append(child.tail)
             continue
@@ -730,14 +734,14 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
             if child.tail:
                 out.append(child.tail)
             continue
-        out.append(_direct_pieces(child, is_root=False, excluded_tags=excluded_tags))
+        out.append(_direct_pieces(child, is_root=False, excluded_tags=excluded_tags, skip_titles=skip_titles))
         if child.tail:
             out.append(child.tail)
     return "".join(out)
 
 
-def _has_direct_text(node, excluded_tags=_EXCLUDE):
-    return bool(" ".join(_direct_pieces(node, excluded_tags=excluded_tags).split()))
+def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False):
+    return bool(" ".join(_direct_pieces(node, excluded_tags=excluded_tags, skip_titles=skip_titles).split()))
 
 
 def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
@@ -844,6 +848,8 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         segment = {"fragment": el.get('id') or None, "text": text, "element": el}
         if policy is _XHTML_BODY_EXCLUDE:
             segment["in_body"] = True
+        if skip_titles:
+            segment["skip_titles"] = True
         segments.append(segment)
 
     def _is_skipped_title(el, policy):
@@ -871,7 +877,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
                 _process(child, policy)
             return
         if tag in _FLOW_BLOCKS:
-            if _has_direct_text(el, policy):
+            if _has_direct_text(el, policy, skip_titles=skip_titles):
                 _emit(el, policy)
                 return
             if tag in _BLOCK and not _has_block_descendant(el, policy):
@@ -887,17 +893,17 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
     return segments
 
 
-def _has_mixed_flow(element, excluded):
+def _has_mixed_flow(element, excluded, *, skip_titles=False):
     """Only split direct runs beside blocks in containers that accept prose."""
     if (_namespace(element.tag) != XHTML_NS
             or _flow_name(element.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS):
         return False
     return (any(_flow_name(child.tag, excluded) in _FLOW_BLOCKS
                 for child in element)
-            and _has_direct_text(element, excluded))
+            and _has_direct_text(element, excluded, skip_titles=skip_titles))
 
 
-def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
+def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
     """Give each inline run beside a body one target, even for bare text."""
     projected = ET.Element(root.tag, root.attrib)
     projected.tail = root.tail
@@ -910,6 +916,7 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE):
     for child in root:
         tag = _flow_name(child.tag, excluded)
         if (tag in _FLOW_BLOCKS or _has_block_descendant(child, excluded)
+                or (skip_titles and _is_title_element(child.tag, excluded))
                 or (_flow_name(root.tag, excluded) == 'html' and
                     (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
             run = None
@@ -1096,18 +1103,25 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                                    "text": text, "element": root}], text
                 root = _get_loose_flow_root(root, excluded)
         # Give loose prose beside blocks its own target before assigning ids.
-        pending = [(root, excluded)]
+        pending = [(root, excluded, False, False)]
         while pending:
-            el, policy = pending.pop()
+            el, policy, in_head, skip_titles = pending.pop()
             policy = _get_flow_exclusions(el, policy)
+            is_head = _is_head_element(el.tag, policy)
             if (_is_hidden_element(el, policy)
-                    or _is_excluded_tag(el.tag, policy) and not _is_head_element(el.tag, policy)):
+                    or _is_excluded_tag(el.tag, policy) and not is_head):
                 continue
+            in_head = in_head or is_head
+            skip_titles = skip_titles or (
+                policy is _EXCLUDE_METADATA
+                and in_head
+                and _flow_name(el.tag, policy) == 'body'
+                and _local(el.tag) != 'body')
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
-                    and _has_mixed_flow(el, policy)):
-                projected = _get_loose_flow_root(el, policy)
+                    and _has_mixed_flow(el, policy, skip_titles=skip_titles)):
+                projected = _get_loose_flow_root(el, policy, skip_titles=skip_titles)
                 el.text, el[:] = projected.text, projected[:]
-            pending.extend((child, policy) for child in el)
+            pending.extend((child, policy, in_head, skip_titles) for child in el)
         segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
@@ -2214,7 +2228,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
             raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
 
 
-def _inline_events(element, excluded=_XHTML_EXCLUDE):
+def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False):
     """Flatten one segment element into text/open/close/atom events.
 
     Block or container descendants make the structure ambiguous for
@@ -2247,7 +2261,9 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
         # graphic. Keep it as one atom when reconstructing the document.
         labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         for child in node:
-            if not (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)):
+            if not ((skip_titles and _is_title_element(child.tag, excluded))
+                    or _is_excluded_tag(child.tag, excluded)
+                    or _is_hidden_element(child, excluded)):
                 mark_empty_boundaries(child, depth + 1)
         labels.end_element(depth)
 
@@ -2258,7 +2274,9 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE):
             add_text(node.text, in_ruby)
         for child in node:
             tag = _flow_name(child.tag, excluded)
-            if _is_excluded_tag(child.tag, excluded) or not isinstance(child.tag, str):
+            if ((skip_titles and _is_title_element(child.tag, excluded))
+                    or _is_excluded_tag(child.tag, excluded)
+                    or not isinstance(child.tag, str)):
                 events.append(("atom", child))
             elif _is_hidden_element(child, excluded):
                 # A hidden subtree carries no spoken text. Skip it exactly
@@ -2694,7 +2712,7 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
             raise ValueError("Unexpected aligned tokens for a wordless paragraph.")
         return [row], 0
     try:
-        events = _inline_events(element, excluded)
+        events = _inline_events(element, excluded, skip_titles=bool(segment.get("skip_titles")))
         flat = "".join(value if kind == "text" else " "
                        for kind, value in events if kind in ("text", "break", "space"))
     except ValueError:
@@ -3549,6 +3567,31 @@ def _repair_leaf_toc_spans(toc):
     }
     if not leaf_spans:
         return
+    ns = f'{{{XHTML_NS}}}'
+    nested_by_span = {}
+
+    def _promote(node, target_href):
+        for desc in nested_by_span[node]:
+            desc.tag = ns + 'span'
+            desc.attrib.pop('href', None)
+        node.tag = ns + 'a'
+        node.set('href', target_href)
+
+    # Promote leaf spans that already carry a live nested link first so
+    # remaining unlinked spans can bind to them in pass 2.
+    for node in nodes:
+        if node not in leaf_spans or not _has_toc_label_content(node):
+            continue
+        nested_links = [desc for desc in node.iter() if _local(desc.tag) == 'a']
+        nested_by_span[node] = nested_links
+        nested_href = next(
+            ((desc.get('href') or '').strip() for desc in nested_links if (desc.get('href') or '').strip()),
+            '')
+        if nested_href:
+            _promote(node, nested_href)
+            leaf_spans.remove(node)
+    if not leaf_spans:
+        return
     inside_leaf = set()
     for span in leaf_spans:
         for desc in span.iter():
@@ -3572,22 +3615,12 @@ def _repair_leaf_toc_spans(toc):
             href = (node.get('href') or '').strip()
             if href:
                 upcoming = href
-    ns = f'{{{XHTML_NS}}}'
     for node in nodes:
-        if node not in leaf_spans or not _has_toc_label_content(node):
+        if node not in leaf_spans or node not in nested_by_span:
             continue
-        nested_links = [desc for desc in node.iter() if _local(desc.tag) == 'a']
-        nested_href = next(
-            ((desc.get('href') or '').strip() for desc in nested_links if (desc.get('href') or '').strip()),
-            '')
-        target_href = nested_href or next_href.get(node) or prev_href.get(node)
-        if not target_href:
-            continue
-        for desc in nested_links:
-            desc.tag = ns + 'span'
-            desc.attrib.pop('href', None)
-        node.tag = ns + 'a'
-        node.set('href', target_href)
+        target_href = next_href.get(node) or prev_href.get(node)
+        if target_href:
+            _promote(node, target_href)
 
 
 def _repair_toc_list(toc, *, repair_leaf_spans=True):
@@ -3689,24 +3722,28 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True):
             toc.text = None
             if lists and ordered is None:
                 non_lists = [el for el in parts if el not in lists]
-                if non_lists:
+                if any(_local(el.tag) == 'a' for el in non_lists):
                     # With only empty lists, keep the original list-free links.
                     toc[:] = non_lists
                 else:
-                    first_ol = next((el for el in parts if el in lists and _local(el.tag) == 'ol'), None)
-                    toc[:] = [first_ol] if first_ol is not None else []
+                    first_ol = next((el for el in parts if el in lists), None)
+                    toc[:] = non_lists + ([first_ol] if first_ol is not None else [])
                 return True
             toc[:] = []
             if (parts and _local(parts[0].tag) in headings
                     and all(el in lists for el in parts[1:]) and sum(1 for el in lists if len(el)) == 1):
                 toc.append(parts.pop(0))
-            for index, el in enumerate(parts):
+            converted = []
+            for el in parts:
                 if _local(el.tag) in headings:
                     if is_single_link(el):
-                        parts[index] = el[0]
+                        el = el[0]
                     else:
                         el.tag = ns + 'span'
-            items = get_list_items(parts, top=True)
+                    if not _has_toc_label_content(el):
+                        continue
+                converted.append(el)
+            items = get_list_items(converted, top=True)
             if items:
                 outer = ET.SubElement(toc, ns + 'ol')
                 if ordered is not None and not any(ordered in li for li in items):
@@ -4585,8 +4622,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         source, out, name, cancel_check=cancel_check)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
-    # Retained nav counts have always required labels. NCX conversion has
-    # counted every generated link, including unlabelled nested points.
+    # Retained nav counts have always required labels. NCX conversion now
+    # refuses unlabelled points (#3302), matching the same label check.
     toc_entries = validation["labelled_toc_entries" if nav_items else "toc_links"]
     report = {"source_sha256": hashlib.sha256(retained_epub_bytes).hexdigest(),
               "audio_sha256": hashlib.sha256(audio_bytes).hexdigest(),
