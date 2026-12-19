@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import unicodedata
 import unittest
@@ -14,13 +15,44 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+import review_startup
 from routers import script
 from tests import test_issue_2713_recovery_quote_depth as depth
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 
 
+def _validate_fsync_fd(fd):
+    """Validate that fd is open (preserving EBADF) without btrfs flush latency."""
+    os.fstat(fd)
+
+
 class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._class_stack = contextlib.ExitStack()
+        app_version = review_startup.get_app_version()
+        cls._class_stack.enter_context(
+            patch.object(review_startup, "get_app_version", return_value=app_version)
+        )
+        # Validate open fds without btrfs disk-flush stalls; Skip tests check
+        # text/quote/script validation and HTTP transitions, not disk flush durability.
+        cls._class_stack.enter_context(patch.object(os, "fsync", _validate_fsync_fd))
+        app = FastAPI()
+        app.include_router(script.router)
+        cls._shared_client = cls._class_stack.enter_context(TestClient(app))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._class_stack.close()
+        super().tearDownClass()
+
+    def _skip(self, harness, checkpoint):
+        return self._shared_client.post(
+            "/api/generate_script/skip", json={"chunk": checkpoint["failed"]["chunk"]}
+        )
+
     def _assert_saved_and_published(self, harness, path, checkpoint, source):
         self.assertEqual(source, checkpoint["failed"]["source"])
         response = self._skip(harness, checkpoint)
@@ -38,7 +70,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
         self.assertEqual(len(saved["segmented"]), manifest["progress"]["segmented_entries"])
         self.assertEqual("narrated_as_is", manifest["chunks"][-1]["resolution"])
 
-        retry = harness.api("post", "/api/generate_script/retry", {})
+        retry = self._shared_client.post("/api/generate_script/retry", json={})
         self.assertEqual(200, retry.status_code, retry.text)
         calls = []
         with contextlib.redirect_stdout(io.StringIO()):

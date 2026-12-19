@@ -170,8 +170,10 @@ class CastTests(unittest.TestCase):
     def test_tool_reply_parsing(self):
         reply = '```json\n[{"name": "the stranger", "aliases": ["Griffin", ""]}]\n```'
         self.assertEqual([{"name": "THE STRANGER", "aliases": ["GRIFFIN"]}], parse_cast(reply))
+        # #3419: a single bare cast object parses; an object without a name still raises.
+        self.assertEqual([{"name": "X", "aliases": []}], parse_cast('{"name": "X"}'))
         with self.assertRaises(ValueError):
-            parse_cast('{"name": "X"}')
+            parse_cast('{"aliases": ["X"]}')
 
 
 

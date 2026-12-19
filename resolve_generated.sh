@@ -42,7 +42,11 @@ real=$(printf '%s\n' "$conflicted" | grep -vE "$GENERATED" || true)
 # recomputes, but it also carries real prose. Only its pointer hunk is safe.
 goals_only_pointer=0
 if printf '%s\n' "$real" | grep -qx "GOALS.md"; then
-    hunks=$(grep -c '^<<<<<<<' "$REPO/GOALS.md" || echo 0)
+    cr=$'\r'
+    hunks=$(grep -c '^<<<<<<<' "$REPO/GOALS.md" || true)
+    closes=$(grep -c '^>>>>>>>' "$REPO/GOALS.md" || true)
+    seps=$(grep -c '^=======' "$REPO/GOALS.md" || true)
+    bases=$(grep -c '^|||||||' "$REPO/GOALS.md" || true)
     left=$(sed -n '/^<<<<<<< /,/^=======/p' "$REPO/GOALS.md" \
            | sed '1d;$d')
     right=$(sed -n '/^=======/,/^>>>>>>> /p' "$REPO/GOALS.md" \
@@ -52,6 +56,13 @@ if printf '%s\n' "$real" | grep -qx "GOALS.md"; then
     right_normalized=$(printf '%s\n' "$right" \
         | sed -E 's/(met goals begin at line )[0-9]+/\1N/')
     if [ "$hunks" = "1" ] \
+            && [ "$closes" = "1" ] \
+            && [ "$seps" = "1" ] \
+            && [ "$bases" = "0" ] \
+            && grep -qE "^<<<<<<< HEAD${cr}?$" "$REPO/GOALS.md" \
+            && grep -qE "^=======${cr}?$" "$REPO/GOALS.md" \
+            && grep -qE "^>>>>>>> " "$REPO/GOALS.md" \
+            && { ! tail -n 1 "$REPO/GOALS.md" | grep -qE '^>>>>>>> ' || [ "$(tail -c 1 "$REPO/GOALS.md" | wc -l)" -eq 1 ]; } \
             && [ "$(printf '%s\n' "$left" | wc -l)" -eq 1 ] \
             && [ "$(printf '%s\n' "$right" | wc -l)" -eq 1 ] \
             && printf '%s\n' "$left" | grep -q 'met goals begin at line' \
@@ -80,12 +91,21 @@ fi
 if [ "$goals_only_pointer" = 1 ]; then
     derived_paths+=("GOALS.md")
     echo "resolving GOALS.md's line pointer (recomputed below)"
-    "$python" - "$REPO/GOALS.md" <<'PYEOF' || exit 1
+    "$python" - "$REPO/GOALS.md" <<'PYEOF' || exit 2
 import re, sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-text = re.sub(r"<<<<<<< HEAD\n(.*?)=======\n.*?>>>>>>> [^\n]*\n",
-              lambda m: m.group(1), text, flags=re.S)
+text, count = re.subn(
+    r"^<<<<<<< HEAD\n(.*?)^=======\n.*?^>>>>>>> [^\n]*\n",
+    lambda m: m.group(1),
+    text,
+    flags=re.M | re.S,
+)
+if count != 1 or re.search(
+    r"^(?:<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)(?:[ \t\r]|$)", text, re.M
+):
+    print("REFUSING: conflict markers remain in GOALS.md", file=sys.stderr)
+    sys.exit(2)
 open(path, "w", encoding="utf-8").write(text)
 PYEOF
 fi
@@ -95,6 +115,19 @@ fi
 # which is the wrong reason.
 echo "regenerating"
 "$REPO/tools/regen_derived.sh" || exit 1
+
+marker_files=()
+for derived_path in "${derived_paths[@]}"; do
+    if [ -f "$REPO/$derived_path" ] \
+            && grep -qE '^(<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)([[:space:]]|$)' "$REPO/$derived_path"; then
+        marker_files+=("$derived_path")
+    fi
+done
+if [ "${#marker_files[@]}" -gt 0 ]; then
+    echo "REFUSING: conflict markers remain in generated files:" >&2
+    printf '%s\n' "${marker_files[@]}" | sed 's/^/   /' >&2
+    exit 2
+fi
 
 "$REPO/tools/stage_derived.sh" resolve_generated "${derived_paths[@]}" >/dev/null || exit 1
 

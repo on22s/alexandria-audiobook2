@@ -2,7 +2,7 @@
 import copy
 import contextlib
 from peft import LoraConfig  # Load real CPU configuration support before scoped torch providers.
-from tests.test_support import write_test_adapter
+from tests.test_support import apply_test_module_providers, write_test_adapter
 import io
 import json
 from pathlib import Path
@@ -61,7 +61,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
             requests.append(kwargs);return [samples.copy() for _ in kwargs['text']],16000
         engine=get_engine();engine._init_local_custom=Mock(return_value=SimpleNamespace(generate_custom_voice=render))
         config=get_style_config();chunks=get_chunks();before=copy.deepcopy((chunks,config))
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(sys.modules,{'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp,apply_test_module_providers({'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
             result=engine.generate_batch(chunks,config,tmp,batch_seed=0)
             self.assertEqual([],result['failed']);self.assertEqual({2,7,9,10},set(result['completed']))
             self.assert_outputs(tmp,[2,7,9,10])
@@ -70,7 +70,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
         self.assertEqual(2,len(requests));self.assertTrue(all(len(request['text'])==2 for request in requests))
         self.assertEqual(before,(chunks,config))
         requests.clear()
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(sys.modules,{'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp,apply_test_module_providers({'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
             root=Path(tmp);manager=ProjectManager(tmp)
             stored=[{'text':f'unused {i}','speaker':'A','instruct':'neutral','status':'pending'} for i in range(11)]
             for chunk in chunks:stored[chunk['index']].update({key:value for key,value in chunk.items() if key!='index'})
@@ -94,7 +94,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
         model=SimpleNamespace(_tokenize_texts=tokenize,generate_voice_clone=render)
         engine=get_engine();engine._init_local_lora=Mock(return_value=model)
         engine._ensure_lora_prompt=Mock(return_value=[SimpleNamespace(ref_code=None,ref_text='Reference words.')])
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(sys.modules,{'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp,apply_test_module_providers({'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
             root=Path(tmp);adapter=root/'adapter';write_test_adapter(adapter)
             sf.write(adapter/'ref_sample.wav',samples,16000);(adapter/'training_meta.json').write_text('{"ref_sample_text":"Reference words."}')
             config=get_style_config('lora',adapter);chunks=get_chunks();before=copy.deepcopy((chunks,config))
@@ -121,7 +121,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
 
     def test_design_dynamic_narrator_and_ensemble_receive_actual_resolved_style_prompts(self):
         samples=np.full(4000,0.1,dtype='float32')
-        with tempfile.TemporaryDirectory() as tmp,contextlib.redirect_stdout(io.StringIO()),patch.dict(sys.modules,{'torch':get_torch()}):
+        with tempfile.TemporaryDirectory() as tmp,contextlib.redirect_stdout(io.StringIO()),apply_test_module_providers({'torch':get_torch()}):
             root=Path(tmp);engine=get_engine();config=get_style_config('design');chunks=get_chunks();before=copy.deepcopy((chunks,config));design=[]
             def preview(description,sample_text,seed=-1):
                 design.append((sample_text,description,seed));path=root/(str(len(design))+'_preview.wav');sf.write(path,samples,16000);return str(path),16000
@@ -165,7 +165,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
         samples=np.full(4000,0.1,dtype='float32');engine=get_engine();calls=[]
         engine._mode='external';engine._external_parallel_workers=2;engine._external_urls=['fixture'];engine._external_timeout=5
         engine._next_external_url=lambda:'fixture';lock=threading.Lock()
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(sys.modules,{'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp,apply_test_module_providers({'torch':get_torch()}),contextlib.redirect_stdout(io.StringIO()):
             source=Path(tmp)/'source.wav';sf.write(source,samples,16000)
             def predict(**kwargs):
                 calls.append(kwargs);return (str(source),)

@@ -84,7 +84,7 @@ class ParagraphFollowupTests(unittest.TestCase):
 
     def test_whitespace_window_records_coverage_without_a_model_request(self):
         for whitespace in ('\n' * 20, '\u2029' * 20, '\n\u3000' * 9 + '\n\n'):
-            source = whitespace + 'ALICE spoke.'
+            source = whitespace + 'ALICE, The Pilot.'
             client, progress = Client([ALICE]), []
             with self.subTest(whitespace=repr(whitespace)):
                 cast, windows, dropped = cast_list.request_incremental_cast(
@@ -101,22 +101,21 @@ class ParagraphFollowupTests(unittest.TestCase):
                 self.assertIn('no model request', progress[0])
                 self.assertIn('Cast window 2/2:', progress[-1])
 
-    def test_oversized_whitespace_advises_only_a_larger_cap_before_requests(self):
+    def test_oversized_whitespace_splits_and_skips_without_requests(self):
         for whitespace in ('\n' * 500, '\n\u3000' * 250):
             with self.subTest(whitespace=repr(whitespace)):
                 client = Client([ALICE])
-                with self.assertRaises(ValueError) as caught:
-                    cast_list.request_incremental_cast(
-                        client, 'fixture', whitespace + 'ALICE spoke.', 100, 8000)
-                self.assertIn('Increase Cast source characters per request', str(caught.exception))
-                self.assertNotIn('add blank-line paragraph breaks', str(caught.exception))
-                self.assertEqual([], client.requests)
-        client = Client([ALICE])
-        with self.assertRaises(ValueError) as caught:
-            cast_list.request_incremental_cast(
-                client, 'fixture', 'ALICE spoke.\n\n' + '\n' * 200 + 'BOB spoke.', 100, 8000)
-        self.assertIn('for paragraph-per-line text', str(caught.exception))
-        self.assertEqual([], client.requests)
+                cast, windows, _ = cast_list.request_incremental_cast(
+                    client, 'fixture', whitespace + 'ALICE, The Pilot.', 100, 8000)
+                self.assertEqual(ALICE, cast)
+                self.assertEqual(1, len(client.requests))
+                self.assertTrue(all(w['status'] == 'skipped_whitespace' for w in windows[:-1]))
+                self.assertEqual('completed', windows[-1]['status'])
+        client = Client([ALICE, [{'name': 'BOB', 'aliases': []}]])
+        cast, windows, _ = cast_list.request_incremental_cast(
+            client, 'fixture', 'ALICE, The Pilot.\n\n' + '\n' * 200 + 'BOB spoke.', 100, 8000)
+        self.assertEqual([ALICE[0], {'name': 'BOB', 'aliases': []}], cast)
+        self.assertEqual(2, len(client.requests))
 
     def test_whitespace_only_source_preserves_prior_cast_without_requests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,7 +132,7 @@ class ParagraphFollowupTests(unittest.TestCase):
     def test_cli_audits_skipped_window_and_real_request_attempts(self):
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
-            source.write_text('\n' * 20 + 'ALICE spoke.', encoding='utf8')
+            source.write_text('\n' * 20 + 'ALICE, The Pilot.', encoding='utf8')
             client = Client([ALICE])
             self.assertEqual(0, fixtures.IncrementalCastTests.run_main(self, source, out, client,
                              '--incremental', '--source-chars', '20'))
@@ -159,7 +158,7 @@ class ParagraphFollowupTests(unittest.TestCase):
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
             source.write_text(raw, encoding='utf8')
             before = source.read_bytes()
-            client = Client([ALICE] * 20)
+            client = Client([[{'name': 'ALICE', 'aliases': []}]] * 20)
             self.assertEqual(0, fixtures.IncrementalCastTests.run_main(self, source, out, client,
                              '--incremental', '--source-chars', '100'))
             payload = json.loads(out.read_text(encoding='utf8'))
