@@ -4,9 +4,44 @@
     .casting-main { grid-column: 2; grid-row: 2; }
     .casting-workspace.casting-focus > .casting-main { grid-column: 1; }
 }
+/* Closed <details> skips animation ticks, so theme transitions on hidden
+   descendants (such as the five #setup-tab LLM provider fields) freeze at the
+   previous theme's colours when switching themes (#3522). */
+details:not([open]) > :not(summary),
+details:not([open]) > :not(summary) * {
+    transition: none !important;
+}
+/* Prevent flex shrinking from squeezing the backup checkbox below square (#3523). */
+#voices-keep-in-library {
+    flex: 0 0 auto;
+}
+/* Pre-existing WCAG AA contrast fixes across non-PC-98 themes (#3521). */
+html:is([data-theme="night"], [data-theme="super-night"], [data-theme="cyberpunk"], [data-theme="leek"]) .report-list-item:not(.active):is(:hover, :focus) {
+    color: var(--text-primary);
+    background-color: var(--bg-card-header);
+}
+html:not([data-theme]) .btn-outline-success {
+    --bs-btn-color: #146c43;
+    --bs-btn-border-color: #146c43;
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: #146c43;
+    --bs-btn-hover-border-color: #146c43;
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: #146c43;
+    --bs-btn-active-border-color: #146c43;
+}
+html[data-theme="cyberpunk"] .alert-warning {
+    background-color: rgba(255, 193, 7, 0.1);
+    border-color: rgba(255, 193, 7, 0.25);
+    color: var(--text-primary);
+}
 @media (min-width: 576px) {
     #editor-phone-status { display: none; }
     [data-phone-disclosure] > summary { display: none; }
+    /* Give the Audio Editor speaker select enough width at 1280 px (#3523). */
+    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(2) { width: 19%; }
+    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(3) { width: 30%; }
+    .editor-review-main table:has(#chunks-table-body) thead th:nth-child(4) { width: 15%; }
 }
 @media (max-width: 575px) {
     #script-tab .card-header, #script-tab .card-header h4, #script-tab .form-switch { max-width: 100%; overflow-wrap: anywhere; }

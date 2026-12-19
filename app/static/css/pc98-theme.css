@@ -512,17 +512,6 @@ html[data-theme^="pc98"] #voices-tab .voice-section-control {
     --bs-btn-active-color: var(--accent-strong);
     --bs-btn-active-border-color: var(--pc98-frame);
 }
-html[data-theme="pc98"] #voices-tab .card-header :is(.voice-section-control, #voices-open-casting) {
-    --bs-btn-bg: var(--pc98-sel-bg);
-    --bs-btn-color: var(--pc98-sel-ink);
-    --bs-btn-border-color: var(--pc98-frame);
-    --bs-btn-hover-bg: var(--pc98-sel-bg);
-    --bs-btn-hover-color: var(--pc98-sel-ink);
-    --bs-btn-hover-border-color: var(--pc98-frame);
-    --bs-btn-active-bg: var(--pc98-sel-bg);
-    --bs-btn-active-color: var(--pc98-sel-ink);
-    --bs-btn-active-border-color: var(--pc98-frame);
-}
 html[data-theme^="pc98"] .casting-mark[data-color="purple"] {
     --casting-mark-color: var(--accent-strong);
 }
@@ -1029,6 +1018,10 @@ html[data-theme="pc98"] .text-dark {
 }
 html[data-theme="pc98-dark"] .text-dark:not(:is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary) .text-dark, :is(.bg-warning, .bg-info, .bg-success, .bg-danger, .bg-primary, .bg-secondary).text-dark) {
     color: var(--text-primary) !important;
+}
+html[data-theme="pc98-dark"] :is(.bg-warning, .bg-info):not(.bg-opacity-10).text-dark,
+html[data-theme="pc98-dark"] :is(.bg-warning, .bg-info):not(.bg-opacity-10) .text-dark {
+    color: var(--pc98-warning-fill-ink) !important;
 }
 
 /* ── Lists, accordions, details ─────────────────────────────────────────── */
