@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import uuid
 import hashlib
 import ipaddress
@@ -486,30 +487,32 @@ def get_safe_file_name(path):
 
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
-# _LOG_TOKEN and its helper patterns below match origin/main verbatim so the
-# default redaction pass never weakens path spans, quote state, or host rules.
+# _LOG_TOKEN and its helper patterns preserve origin/main's redaction floor
+# while extending host/curly-quote matching and avoiding regex backtracking.
 _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
+_CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
+_CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
 _LOG_TOKEN = re.compile(
-    r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
+    r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
-    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:peer|server|remote host)\b)|Permanently added"
+    r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:(?:peer|server)(?![\w:@%-]|\.\w)|remote host\b))|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
     r"|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused"
     # These phrases also introduce prose. Require an explicit host, address
     # punctuation, a digit, or an SSH status before hiding a word and its repeats.
     r"|(?:connect(?:ion|ing) to|Failed to resolve|Connection refused by)"
-    r"""(?: host|(?P<implicit>(?=[ \t]+(?:['"\[]|[\w.-]*(?:[\d:@]|\.\w)"""
+    r"""(?: host|(?P<implicit>(?=[ \t]+(?:['"\[\u2018\u201c]|[\w.-]*(?:[\d:@]|\.\w)"""
     r"|[\w-]+[ \t]+(?:port \d+|closed|failed|refused(?!:)|timed out)\b)))))[ \t]+"
     # Leave paths following "Connection to" to the quote and separator rules.
-    r"""(?=['"][\w@.:%\[\],-]+['"]|[\w@.:%\[\]-]+(?:[\s,)};!?]|$))|Connect call failed \())"""
+    r"""(?=['"][\w@.:%\[\],-]+['"]|\u2018[\w@.:%\[\],-]+\u2019(?![\\/])|\u201c[\w@.:%\[\],-]+\u201d(?![\\/])|[\w@.:%\[\]-]+(?:[\s,)};!?]|$))|Connect call failed \())"""
     r"""|(?P<user>\buser|'user'|"user")[ \t]*[:=][ \t]*"""
     r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
     r"""|\b(?:server_hostname|remote_host|host_name)[ \t]*[:=][ \t]*(?![^'"\s,)}]*[\\/]))"""
     rf"(?:{_STRING_PREFIX}?(?:'(?P<single>[^'\n]*(?:{_WORD_APOSTROPHE}[^'\n]*)*)(?:'|$)"
-    r'''|"(?P<double>[^"\n]*)(?:"|$))|(?P<bare>[^\s,)}]+))'''
+    rf'''|"(?P<double>[^"\n]*)(?:"|$))|\u2018(?P<csingle>[^\u2019\n]*(?:{_CURLY_WORD_APOSTROPHE}[^\u2019\n]*)*)(?:\u2019{_CURLY_CLOSE_END}|$)|\u201c(?P<cdouble>[^\u201d\n]*)(?:\u201d{_CURLY_CLOSE_END}|$)|(?P<bare>[^\s,)}}]+))'''
     r"|(?P<login>(?<![\w.+-])[\w.+-]+@(?:\[[\w:.%-]+\](?::\d+)?|[\w.:%-]*[\w%-]))"
     # A numeric IPv6 endpoint without :: needs eight groups before the port.
     # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
@@ -556,6 +559,7 @@ _READABLE_COUNT_PLURAL = frozenset((
     'workers', 'conflicts', 'servers', 'hosts', 'nodes',
     'speakers', 'peers', 'chunks', 'files',
 ))
+_READABLE_COUNT_NOUNS = _READABLE_COUNT_SINGULAR | _READABLE_COUNT_PLURAL
 _PROSE_USER_FOLLOWERS = frozenset((
     'during', 'before', 'after', 'while', 'on', 'at',
     'with', 'without', 'request', 'action', 'cancel',
@@ -599,12 +603,20 @@ _SSH_AUTH_TAIL_RE = re.compile(
     re.I,
 )
 _SSH_AUTH_HOST_RE = re.compile(
-    r"(?P<gap>[ \t]+)(?P<from>from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)",
+    r"(?P<gap>[ \t]+|[,)])(?P<from>from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
 _SSH_CONN_TAIL_RE = re.compile(
     r"(?P<space>[ \t]+)(?!port[ \t]+\d+\b)(?P<user>[^\s,;)}:/\\]+)(?P<gap>[ \t]+)"
     r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)",
+    re.I,
+)
+_SSH_SINGLE_HOST_RE = re.compile(
+    r"(?P<space>[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
+    re.I,
+)
+_SSH_ATTACHED_HOST_RE = re.compile(
+    r"(?P<sep>[,)])(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
 _PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
@@ -671,6 +683,18 @@ def _is_token_edge(ch):
     return ch.isalnum() or ch in '_-'
 
 
+# Contiguous cased code-point ranges for Unicode 13.0.0 (Python 3.10).
+# Avoids scanning 1.1M code points on cold start; falls back to full scan on
+# any other Unicode version.
+_UNICODE_13_CASED_RANGES = (
+    (65, 670), (837, 1415), (4256, 4351), (5024, 5117), (7296, 7359),
+    (7545, 7566), (7680, 8188), (8486, 8580), (9398, 9449), (11264, 11565),
+    (42560, 42651), (42786, 42998), (43859, 43967), (64256, 64279),
+    (65313, 65370), (66560, 66639), (66736, 66811), (68736, 68850),
+    (71840, 71903), (93760, 93823), (125184, 125251),
+)
+
+
 def _build_ignorecase_fold_rules():
     """Build the edge-preserving fold table, split patterns and literal search map.
 
@@ -679,15 +703,21 @@ def _build_ignorecase_fold_rules():
     class folds to one representative per [\\w-] edge value, so folded text keeps
     the original edge test. Surrogates and uncased characters are singletons.
     """
+    ranges = (
+        _UNICODE_13_CASED_RANGES
+        if unicodedata.unidata_version == '13.0.0'
+        else ((0, 0x10FFFF),)
+    )
     groups = {}
-    for ordinal in range(0x110000):
-        if 0xD800 <= ordinal <= 0xDFFF:
-            continue
-        ch = chr(ordinal)
-        if (ch.lower() == ch and ch.upper() == ch and ch.title() == ch
-                and ch.casefold() == ch):
-            continue
-        groups.setdefault(_get_ignorecase_class_key(ch), []).append(ch)
+    for start, stop in ranges:
+        for ordinal in range(start, stop + 1):
+            if 0xD800 <= ordinal <= 0xDFFF:
+                continue
+            ch = chr(ordinal)
+            if (ch.lower() == ch and ch.upper() == ch and ch.title() == ch
+                    and ch.casefold() == ch):
+                continue
+            groups.setdefault(_get_ignorecase_class_key(ch), []).append(ch)
     table = {}
     pattern_chars = {}
     search_table = {}
@@ -732,61 +762,143 @@ def _get_ignorecase_pattern_chars():
     return _get_ignorecase_fold_rules()[1]
 
 
-def _get_ignorecase_token_pattern(folded_token, pattern_chars):
-    if any(ch in folded_token for ch in pattern_chars):
-        escaped = ''.join(
-            pattern_chars.get(ch, re.escape(ch)) for ch in folded_token
-        )
-    else:
-        escaped = re.escape(folded_token)
-    return re.compile(r'(?<![\w-])' + escaped + r'(?![\w-])')
+def _find_token_spans(folded_text, search_text, search_tokens):
+    """Return sorted, merged (start, end, max_tok_len) spans of whole-token matches."""
+    text_len = len(search_text)
+    goto = [{}]
+    out_len = [0]
+    for tok in search_tokens:
+        state = 0
+        for ch in tok:
+            nxt = goto[state].get(ch)
+            if nxt is None:
+                nxt = len(goto)
+                goto[state][ch] = nxt
+                goto.append({})
+                out_len.append(0)
+            state = nxt
+        out_len[state] = len(tok)
+    num_states = len(goto)
+    fail = [0] * num_states
+    dict_link = [0] * num_states
+    order = [0] * num_states
+    head = 0
+    tail = 0
+    for nxt in goto[0].values():
+        order[tail] = nxt
+        tail += 1
+    while head < tail:
+        state = order[head]
+        head += 1
+        for ch, nxt in goto[state].items():
+            f = fail[state]
+            while f and ch not in goto[f]:
+                f = fail[f]
+            f = goto[f].get(ch, 0)
+            fail[nxt] = f
+            dict_link[nxt] = f if out_len[f] else dict_link[f]
+            order[tail] = nxt
+            tail += 1
+    spans = []
+    state = 0
+    for end, ch in enumerate(search_text, 1):
+        nxt = goto[state].get(ch)
+        while nxt is None and state:
+            state = fail[state]
+            nxt = goto[state].get(ch)
+        if nxt is not None:
+            state = nxt
+        hit = state if out_len[state] else dict_link[state]
+        if hit and (end == text_len or not _is_token_edge(folded_text[end])):
+            while hit:
+                tok_len = out_len[hit]
+                start = end - tok_len
+                hit = dict_link[hit]
+                if start == 0 or not _is_token_edge(folded_text[start - 1]):
+                    spans.append((start, end, tok_len))
+                    break
+    if not spans:
+        return []
+    spans.sort()
+    merged = [spans[0]]
+    for start, end, tok_len in spans[1:]:
+        prev_start, prev_end, prev_len = merged[-1]
+        if start < prev_end:
+            merged[-1] = (prev_start, max(prev_end, end), max(prev_len, tok_len))
+        else:
+            merged.append((start, end, tok_len))
+    return merged
 
 
 def redact_known_tokens(text, tokens, replacement='<redacted>'):
-    """Replace whole-token occurrences of known private identifiers, longest first."""
+    """Replace whole-token occurrences of known private identifiers, merging overlaps."""
     ordered = sorted({item for item in tokens if item}, key=lambda item: (-len(item), item))
     if not ordered or not text:
         return text
-    table, pattern_chars, search_table = _get_ignorecase_fold_rules()
+    table, _pattern_chars, search_table = _get_ignorecase_fold_rules()
     folded_text = text.translate(table)
     search_text = folded_text.translate(search_table)
-    folded_replacement = search_replacement = None
-    for token in ordered:
-        folded_token = token.translate(table)
-        search_token = folded_token.translate(search_table)
-        first = search_text.find(search_token)
-        if first < 0:
-            continue
-        last = search_text.rfind(search_token)
-        pattern = _get_ignorecase_token_pattern(folded_token, pattern_chars)
-        pieces = []
-        folded_pieces = []
-        search_pieces = []
-        pos = 0
-        found = False
-        # All three texts share offsets. The lookbehind can see before first,
-        # and the extra character lets the lookahead check the last right edge.
-        for match in pattern.finditer(folded_text, first, last + len(folded_token) + 1):
-            if folded_replacement is None:
-                folded_replacement = replacement.translate(table)
-                search_replacement = folded_replacement.translate(search_table)
-            start, end = match.span()
-            pieces.append(text[pos:start])
-            pieces.append(replacement)
-            folded_pieces.append(folded_text[pos:start])
-            folded_pieces.append(folded_replacement)
-            search_pieces.append(search_text[pos:start])
-            search_pieces.append(search_replacement)
-            pos = end
-            found = True
-        if found:
-            pieces.append(text[pos:])
-            folded_pieces.append(folded_text[pos:])
-            search_pieces.append(search_text[pos:])
-            text = ''.join(pieces)
-            folded_text = ''.join(folded_pieces)
-            search_text = ''.join(search_pieces)
-    return text
+    search_tokens = sorted(
+        {item.translate(table).translate(search_table) for item in ordered},
+        key=lambda item: (-len(item), item),
+    )
+    spans = _find_token_spans(folded_text, search_text, search_tokens)
+    if not spans:
+        return text
+    folded_replacement = replacement.translate(table)
+    search_replacement = folded_replacement.translate(search_table)
+    rep_len = len(search_replacement)
+    rep_hits = [tok for tok in search_tokens if len(tok) < rep_len and tok in search_replacement]
+    rep_cache = {}
+
+    def _effective_replacement(max_tok_len):
+        if not rep_hits:
+            return replacement
+        cached = rep_cache.get(max_tok_len)
+        if cached is not None:
+            return cached
+        shorter = [tok for tok in search_tokens if len(tok) < max_tok_len]
+        if not shorter:
+            rep_cache[max_tok_len] = replacement
+            return replacement
+        cur = replacement
+        f_cur = folded_replacement
+        s_cur = search_replacement
+        for tok in shorter:
+            if tok not in s_cur:
+                continue
+            tok_spans = _find_token_spans(f_cur, s_cur, (tok,))
+            if not tok_spans:
+                continue
+            pieces = []
+            f_pieces = []
+            s_pieces = []
+            pos = 0
+            for s, e, _ in tok_spans:
+                pieces.append(cur[pos:s])
+                pieces.append(replacement)
+                f_pieces.append(f_cur[pos:s])
+                f_pieces.append(folded_replacement)
+                s_pieces.append(s_cur[pos:s])
+                s_pieces.append(search_replacement)
+                pos = e
+            pieces.append(cur[pos:])
+            f_pieces.append(f_cur[pos:])
+            s_pieces.append(s_cur[pos:])
+            cur = ''.join(pieces)
+            f_cur = ''.join(f_pieces)
+            s_cur = ''.join(s_pieces)
+        rep_cache[max_tok_len] = cur
+        return cur
+
+    pieces = []
+    pos = 0
+    for start, end, max_tok_len in spans:
+        pieces.append(text[pos:start])
+        pieces.append(_effective_replacement(max_tok_len))
+        pos = end
+    pieces.append(text[pos:])
+    return ''.join(pieces)
 
 
 def _encode_slot_marker(marker, slot_id):
@@ -909,6 +1021,20 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                 continue
             keyword = slot['raw_value'].lower()
             after = match.end()
+            # Attached host after closing paren or comma (#3256), e.g. `Connection closed by user)zq7`.
+            if after < line_len and line[after] in ',)':
+                limit = line.find(marker, after)
+                end_limit = limit if limit >= 0 else line_len
+                attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
+                if attached is not None and not _SSH_AUTH_NON_HOST_RE.match(line, attached.start('host'), end_limit):
+                    raw_host = attached['host']
+                    trimmed_host = raw_host.rstrip('.;!?')
+                    host_suffix = raw_host[len(trimmed_host):]
+                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                    out.append(line[pos:after])
+                    out.append(attached['sep'] + plain_marker + host_suffix)
+                    pos = attached.end()
+                    continue
             # Shape A: Connection closed/reset by <authenticating|authenticated|invalid> user ...
             if keyword in _SSH_AUTH_KEYWORDS:
                 user_word = _USER_WORD_AFTER_RE.match(line, after)
@@ -956,34 +1082,45 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     pos = abs_user_end
                 ssh_restorable_slots.add(slot_id)
             # Shape B: Connection closed/reset by <user> <username> <host-shaped>
+            # or Connection closed/reset by <user> <dotted-host> (#3256).
             elif keyword == 'user':
                 limit = line.find(marker, after)
                 end_limit = limit if limit >= 0 else line_len
                 conn_match = _SSH_CONN_TAIL_RE.match(line, after, end_limit)
-                if conn_match is None:
+                if conn_match is not None and not _SSH_AUTH_NON_HOST_RE.match(line, conn_match.start('host'), end_limit):
+                    raw_host = conn_match['host']
+                    abs_host_end = conn_match.end()
+                    has_port = _PORT_FOLLOW_RE.match(line, abs_host_end) is not None
+                    is_host_shaped = (
+                        has_port
+                        or (raw_host.startswith('[') and raw_host.endswith(']')
+                            and _BRACKET_HOST_RE.fullmatch(raw_host) is not None)
+                        or any(c.isdigit() or c in ':@%' for c in raw_host)
+                        or _DOT_WORD_RE.search(raw_host) is not None
+                    )
+                    if is_host_shaped:
+                        raw_user = conn_match['user']
+                        trimmed_host = raw_host.rstrip('.;!?')
+                        host_suffix = raw_host[len(trimmed_host):]
+                        extra_hosts.update(_get_user_repeats(raw_user))
+                        extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
+                        out.append(line[pos:after])
+                        out.append(conn_match['space'] + plain_marker + conn_match['gap'] + plain_marker + host_suffix)
+                        pos = abs_host_end
+                        ssh_restorable_slots.add(slot_id)
+                        continue
+                single_match = _SSH_SINGLE_HOST_RE.match(line, after, end_limit)
+                if single_match is None or _SSH_AUTH_NON_HOST_RE.match(line, single_match.start('host'), end_limit):
                     continue
-                if _SSH_AUTH_NON_HOST_RE.match(line, conn_match.start('host'), end_limit):
+                raw_host = single_match['host']
+                if _DOT_WORD_RE.search(raw_host) is None:
                     continue
-                raw_host = conn_match['host']
-                abs_host_end = conn_match.end()
-                has_port = _PORT_FOLLOW_RE.match(line, abs_host_end) is not None
-                is_host_shaped = (
-                    has_port
-                    or (raw_host.startswith('[') and raw_host.endswith(']')
-                        and _BRACKET_HOST_RE.fullmatch(raw_host) is not None)
-                    or any(c.isdigit() or c in ':@%' for c in raw_host)
-                    or _DOT_WORD_RE.search(raw_host) is not None
-                )
-                if not is_host_shaped:
-                    continue
-                raw_user = conn_match['user']
                 trimmed_host = raw_host.rstrip('.;!?')
                 host_suffix = raw_host[len(trimmed_host):]
-                extra_hosts.update(_get_user_repeats(raw_user))
                 extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
                 out.append(line[pos:after])
-                out.append(conn_match['space'] + plain_marker + conn_match['gap'] + plain_marker + host_suffix)
-                pos = abs_host_end
+                out.append(single_match['space'] + plain_marker + host_suffix)
+                pos = single_match.end()
                 ssh_restorable_slots.add(slot_id)
         if pos:
             out.append(line[pos:])
@@ -1031,6 +1168,20 @@ def _get_host_status_restorable_slots(lines, slots, slot_re):
     return restorable
 
 
+def _is_count_slot(ssh_prefix, value, *, is_bare, had_colon, suffix):
+    """Return True if a token is a bare small decimal count after a count prefix."""
+    return (
+        is_bare
+        and not had_colon
+        and not suffix
+        and bool(ssh_prefix)
+        and _COUNT_PREFIX_RE.match(ssh_prefix) is not None
+        and value.isascii()
+        and value.isdecimal()
+        and len(value) <= 6
+    )
+
+
 def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots,
                               host_status_restorable_slots):
     """Restore only closed-set readable words or counts in anchored readable shapes."""
@@ -1076,10 +1227,13 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
             return '<redacted>'
 
         # Shape 3: Connecting/Connection to / Connection refused by / Failed to resolve <N> <noun> (#3158, H3).
-        if (not slot['had_colon'] and not slot['suffix']
-                and _COUNT_PREFIX_RE.match(ssh_prefix)
-                and slot['raw_value'].isascii() and slot['raw_value'].isdecimal()
-                and len(slot['raw_value']) <= 6):
+        if _is_count_slot(
+            ssh_prefix,
+            slot['raw_value'],
+            is_bare=slot['is_bare'],
+            had_colon=slot['had_colon'],
+            suffix=slot['suffix'],
+        ):
             noun_match = _COUNT_NOUN_FOLLOW.match(line, after_pos)
             if noun_match is not None:
                 noun = noun_match[1].lower()
@@ -1150,6 +1304,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         quote = None
         word = end = 0
         host_end = None
+        host_is_count = False
         escaped = False
         for match in _LOG_TOKEN.finditer(line):
             gap = line[end:match.start()]
@@ -1163,7 +1318,15 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                 token = plain_marker
             elif match['address']:
                 parenthesized = line[match.start() - 1] == '('
-                if not parenthesized or (host_end is not None and line[host_end:match.start()].strip() == '('):
+                between = line[host_end:match.start()].strip() if host_end is not None else ''
+                count_paren = (
+                    host_is_count
+                    and between.endswith('(')
+                    and between[:-1].strip().lower() in _READABLE_COUNT_NOUNS
+                )
+                if (not parenthesized
+                        or (host_end is not None
+                            and (between == '(' or count_paren))):
                     try:
                         address = match['address'].rstrip('.')
                         ipaddress.ip_address(address)
@@ -1172,7 +1335,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     else:
                         hosts.add(address)
                         token = plain_marker + match['address'][len(address):]
-            elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'bare'):
+            elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'csingle', 'cdouble', 'bare'):
                 # Only reuse host-shaped values. A separator or a number in
                 # a malformed field must never remove one elsewhere.
                 value = match[match.lastgroup].strip()
@@ -1197,6 +1360,13 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     implicit = match['implicit'] is not None and bool(match['bare'])
                     hosts.update(_get_host_repeats(value.rsplit('@', 1)[-1], implicit))
                     host_end = end
+                    host_is_count = _is_count_slot(
+                        match['ssh'],
+                        value,
+                        is_bare=bool(match['bare']),
+                        had_colon=bool(colon),
+                        suffix=suffix,
+                    )
                 escaped_quote = ''
                 if match['single'] is not None and token.endswith("'") and _has_odd_trailing_backslashes(token[:-1]):
                     escaped_quote = "'"
@@ -1206,7 +1376,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     slot_kind = 'ssh'
                 elif match['user']:
                     slot_kind = 'user'
-                elif match.lastgroup in ('single', 'double', 'bare'):
+                elif match.lastgroup == 'bare':
                     slot_kind = 'host'
                 else:
                     slot_kind = match.lastgroup
@@ -1343,8 +1513,9 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     text = '\n'.join(redacted_lines)
     host_status_restorable_slots = _get_host_status_restorable_slots(redacted_lines, slots, slot_re)
     # Pass 2d: SSH and urllib3 can repeat the host (and user repeats) in the failure reason.
-    # Hide origin/main's hosts in their own pass first, then the additive names, so a
-    # longer new name can never split a host origin/main hides whole (H1).
+    # Hide origin/main's hosts in their own pass first (merging overlaps inside each pass,
+    # #3266), then the additive names, so a longer new name can never split a host
+    # origin/main hides whole (H1).
     text = redact_known_tokens(text, hosts, replacement=plain_marker)
     text = redact_known_tokens(text, extra_hosts - hosts, replacement=plain_marker)
     # Pass 3: restore only closed-set readable words/counts, then finalize markers.
@@ -1371,7 +1542,8 @@ def get_safe_error(error):
 
 
 # A traceback frame's first line: `  File "<path>", line N, in <function>`.
-_TRACEBACK_FILE = re.compile(r'(\s*File ")([^\n]*)(", line \d+)')
+# Allow literal newlines inside the quoted path component (#3262).
+_TRACEBACK_FILE = re.compile(r'(\s*File ")([\s\S]*?)(", line \d+(?=(?:, in [^\n]*)?(?:\n|$)))')
 
 
 def get_path_free_traceback(error):

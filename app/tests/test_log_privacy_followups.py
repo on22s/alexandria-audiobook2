@@ -794,12 +794,12 @@ class DiagnosticLogs(unittest.TestCase):
                 self.assertEqual(expected, get_path_free_text(message))
 
     def test_equal_length_host_tie_order_is_fixed(self):
-        # N1: overlapping equal-length hosts resolve in a fixed order, not set/hash order.
+        # N1 / #3266: overlapping equal-length hosts merge completely with no label leak.
         text = '\n'.join(
             'host=a%d.b%d server_hostname=b%d.c%d x a%d.b%d.c%d' % (i, i, i, i, i, i, i)
             for i in range(10)
         )
-        expected = '\n'.join('<redacted> <redacted> x <redacted>.c%d' % i for i in range(10))
+        expected = '\n'.join('<redacted> <redacted> x <redacted>' for _ in range(10))
         self.assertEqual(expected, get_path_free_text(text))
 
     def test_distinct_known_tokens_skip_is_exact_and_fast(self):
@@ -999,7 +999,7 @@ class DiagnosticLogs(unittest.TestCase):
             ('Failed to resolve 3 speakers: Alice, Bob', 'Failed to resolve 3 speakers: Alice, Bob'),
             ('Connection to host failed; host may be down', 'Connection to host failed; host may be down'),
             ('Connection to host failed (10.0.7.7)', 'Connection to host failed (<redacted>)'),
-            ('Connecting to 2 workers (10.0.7.7)', 'Connecting to 2 workers (10.0.7.7)'),
+            ('Connecting to 2 workers (10.0.7.7)', 'Connecting to 2 workers (<redacted>)'),
             ('Connecting to host failed', 'Connecting to host failed'),
             ('Connection to host closed', 'Connection to host closed'),
             ('Connection to host timed out', 'Connection to host timed out'),
