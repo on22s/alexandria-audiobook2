@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from experiments import retrain_honest as retrain
 from experiments import library_voice_fidelity as fidelity
+from tests.test_support import apply_test_module_providers
 
 
 def measured(name="good", score=0.7, n=8):
@@ -157,7 +158,7 @@ class RetrainCompletionTests(unittest.TestCase):
             code = 0
             with patch.object(retrain, "REPO", str(root)), patch.object(retrain, "APP", str(app)), \
                     patch.object(sys, "argv", args), \
-                    patch.dict(sys.modules, {"library_voice_fidelity": fidelity}), \
+                    apply_test_module_providers({"library_voice_fidelity": fidelity}), \
                     patch.object(retrain.subprocess, "run", side_effect=AssertionError("unexpected training")), \
                     contextlib.redirect_stdout(stream):
                 try:

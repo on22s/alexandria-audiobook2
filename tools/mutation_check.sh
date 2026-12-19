@@ -78,6 +78,9 @@ unset _git_env
 # The same applies to a caller's interpreter and loader environment: these are
 # cleared before the first "$PY" call below, not only before mutmut runs.
 unset ARGV0 PYTHONHOME PYTHONSTARTUP LD_LIBRARY_PATH APPDIR APPIMAGE
+# Clear inherited runtime-path variables so tests use the scratch copy instead
+# of the caller's live data or shared task locks (matching mutation_changed.sh).
+unset ALEXANDRIA_DATA_DIR ALEXANDRIA_RUNTIME_ROOT ALEXANDRIA_MANUAL_LLM_DATA_DIR ALEXANDRIA_REVIEW_CANCEL_FILE
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 

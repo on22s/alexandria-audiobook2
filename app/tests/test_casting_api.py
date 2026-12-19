@@ -168,6 +168,47 @@ class CastingApiTests(unittest.TestCase):
             joined)
         self.assertIn('Permission denied', joined)
 
+    def test_casting_voices_unreadable_meta_logs_cause_without_leaking_path(self):
+        import errno
+        import casting_catalog
+        from fastapi.testclient import TestClient
+
+        target_meta = self.dir / 'persona' / 'dh_1' / 'abel_1' / 'meta.json'
+        broken_dir = self.dir / 'persona' / 'dh_1' / 'broken_1'
+        broken_dir.mkdir(parents=True)
+        (broken_dir / 'meta.json').write_text('{not json', encoding='utf-8')
+        leaked_path = '/synthetic/designed_voices/persona/dh_1/abel_1/meta.json'
+        err_msg = 'Permission denied'
+        real_open = open
+
+        def deny_meta(path, *args, **kwargs):
+            if Path(path) == target_meta:
+                raise PermissionError(errno.EACCES, err_msg, leaked_path)
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(casting_catalog, 'open', deny_meta, create=True), \
+                self.assertLogs('AlexandriaUI', level='WARNING') as captured, \
+                TestClient(self.client.app, raise_server_exceptions=False) as client:
+            response = client.get('/api/casting/voices')
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        skipped = {entry['id']: entry['reason'] for entry in body['skipped']}
+        self.assertEqual('unreadable meta.json', skipped.get('persona/dh_1/abel_1'))
+        self.assertIn('persona/dh_1/broken_1', skipped)
+        self.assertNotEqual('unreadable meta.json', skipped['persona/dh_1/broken_1'])
+        self.assertNotIn('/synthetic/', response.text)
+        self.assertNotIn(leaked_path, response.text)
+        self.assertNotIn(str(target_meta), response.text)
+        self.assertNotIn('[Errno', response.text)
+        self.assertNotIn(err_msg, response.text)
+        joined = '\n'.join(captured.output)
+        self.assertTrue(
+            any(record.getMessage() == 'Could not read persona meta.json for persona/dh_1/abel_1'
+                and record.exc_info for record in captured.records),
+            joined)
+        self.assertIn(err_msg, joined)
+        self.assertIn(leaked_path, joined)
+
     def test_collection_saves_clone_and_applies_through_existing_book_fence(self):
         created = self.client.post('/api/voice_library/casts', json={'name': 'Collection'})
         self.assertEqual(200, created.status_code, created.text)

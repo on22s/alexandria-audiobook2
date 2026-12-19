@@ -1868,7 +1868,6 @@ class IdentityContractTests(unittest.TestCase):
     def test_sparse_batch_uses_full_book_after_anchor_moves_outside_batch(self):
         import contextlib
         import io
-        import sys
         from tests.test_batch_style_timeline import get_engine, get_torch
         voices = style_config({"from_index": 4, "from_uid": "u4", "character_style": "aged"})
         seen = []
