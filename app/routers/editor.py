@@ -21,6 +21,7 @@ import json
 import os
 import soundfile
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -2671,21 +2672,21 @@ def _require_readaloud_timing_current(receipt):
                               get_qwen_model_candidates)
     # Cheap-first: a chunk receipt under auto only needs the
     # metadata probe to decide mode currency (no model stream).
-    if receipt_mode == "chunk":
-        capability = get_qwen_capability(ROOT_DIR, status_only=True)
-    else:
-        capability = get_qwen_capability(ROOT_DIR)
+    try:
+        if receipt_mode == "chunk":
+            capability = get_qwen_capability(ROOT_DIR, status_only=True)
+        else:
+            capability = get_qwen_capability(ROOT_DIR)
+    except OSError as error:
+        _raise_epub_timing_runtime_unavailable(error)
     try:
         policy = get_qwen_device_policy(preference["timing_mode"],
                                         preference["timing_device"], capability, require_free_vram=False)
     except OSError as error:
-        logger.warning("EPUB read-aloud timing runtime is unavailable", exc_info=error)
-        raise AppError(
-            409,
-            "EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
-            key="error.epub.timing_runtime_unavailable",
-        ) from error
+        _raise_epub_timing_runtime_unavailable(error)
     except ValueError as error:
+        if isinstance(capability, dict) and capability.get("runtime_os_error"):
+            _raise_epub_timing_runtime_unavailable(error)
         raise HTTPException(status_code=409, detail=(
             "EPUB read-aloud timing runtime is unavailable: %s Rebuild it "
             "with current timing settings." % error)) from error
@@ -2740,19 +2741,17 @@ def _require_readaloud_timing_current(receipt):
                     data_dir=DATA_DIR, uploads_dir=UPLOADS_DIR, read_bytes=True)
                 from io import BytesIO
                 from epub_readaloud import get_epub_language_from_path
-                try:
-                    tag = get_epub_language_from_path(BytesIO(retained_bytes))
-                    if tag in ("", "und"):
-                        raise ValueError("EPUB has no usable dc:language")
-                    want_language = get_aligner_language_name(tag, capability.get("languages"))
-                except ValueError as error:
-                    raise HTTPException(
-                        status_code=409, detail=get_timing_language_unavailable_detail(error)) from error
+                tag = get_epub_language_from_path(BytesIO(retained_bytes))
+                if tag in ("", "und"):
+                    raise ValueError("EPUB has no usable dc:language")
+                want_language = get_aligner_language_name(tag, capability.get("languages"))
         except HTTPException:
             raise
         except OSError as error:
             _raise_epub_timing_language_unavailable(error)
         except ValueError as error:
+            if isinstance(error.__cause__, OSError):
+                _raise_epub_timing_language_unavailable(error)
             raise HTTPException(
                 status_code=409, detail=get_timing_language_unavailable_detail(error)) from error
         if receipt.get("timing_language") != want_language:
@@ -2811,7 +2810,7 @@ def _require_readaloud_timing_current(receipt):
         except OSError as error:
             _raise_epub_timing_provider_unavailable(error)
         except ValueError as error:
-            if isinstance(error.__cause__, OSError):
+            if isinstance(error.__cause__, (OSError, subprocess.TimeoutExpired)):
                 _raise_epub_timing_provider_unavailable(error)
             raise HTTPException(status_code=409, detail=str(error)) from error
         if current != receipt.get("timing_provider"):
@@ -3500,6 +3499,15 @@ def _raise_epub_timing_language_unavailable(error):
     ) from error
 
 
+def _raise_epub_timing_runtime_unavailable(error):
+    logger.warning("EPUB read-aloud timing runtime is unavailable", exc_info=error)
+    raise AppError(
+        409,
+        "EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
+        key="error.epub.timing_runtime_unavailable",
+    ) from error
+
+
 def _raise_epub_timing_provider_unavailable(error):
     logger.warning("EPUB read-aloud timing provider check failed", exc_info=error)
     raise AppError(
@@ -3600,6 +3608,8 @@ def _validated_epub_bytes():
     except OSError as error:
         _raise_epub_retained_source_unavailable(error)
     except ValueError as error:
+        if isinstance(error.__cause__, OSError):
+            _raise_epub_retained_source_unavailable(error)
         raise HTTPException(status_code=409, detail="EPUB read-aloud retained source is unavailable: %s" % error) from error
     with ensure_book_state(DATA_DIR):
         _require_readalong_identity_current(receipt, "EPUB read-aloud")

@@ -2,7 +2,10 @@
 import errno
 import hashlib
 import json
+import os
+import subprocess
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -518,6 +521,487 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                     extra_forbidden=extra_forbidden,
                 )
                 self.assertNotIn("readaloud_epub", core._task_claims)
+
+    def _real_retained_epub_fixture(self, root):
+        epub, receipt_path, mp3, src, base_receipt, mp3_len = self._epub_fixture(root)
+        retained = root / "book.source.epub"
+        retained_bytes = b"synthetic retained epub"
+        retained.write_bytes(retained_bytes)
+        receipt = dict(
+            base_receipt,
+            retained_epub_sha256=hashlib.sha256(retained_bytes).hexdigest(),
+        )
+        return epub, receipt_path, mp3, src, retained, receipt, mp3_len
+
+    def test_3553_real_open_retained_epub_oserror_logs_without_leaking(self):
+        import audio_take_history
+        import epub_readaloud
+        import publication_source
+        import readalong_export
+        import readalong_sidecar
+
+        with editor_http_fixture() as (root, _, _, _):
+            _epub, _receipt_path, mp3, _src, retained, receipt, mp3_len = self._real_retained_epub_fixture(root)
+            leaked_path = "/secret/leak/real_open.source.epub"
+            err_msg = "Permission denied"
+            pref = {"timing_mode": "chunk", "timing_device": "cpu", "timing_language": None}
+            real_open = os.open
+
+            def deny_retained(path, flags, *args, **kwargs):
+                if Path(path) == retained:
+                    raise PermissionError(errno.EACCES, err_msg, leaked_path)
+                return real_open(path, flags, *args, **kwargs)
+
+            with self.subTest(case="wrapper_oserror_and_valueerror"):
+                with patch.object(audio_take_history.os, "open", side_effect=deny_retained):
+                    with self.assertRaises(ValueError) as raised:
+                        with readalong_export._open_retained_epub(str(retained)):
+                            pass
+                self.assertEqual(
+                    "Retained EPUB is unavailable or outside its regular-file bound.",
+                    str(raised.exception),
+                )
+                self.assertIsInstance(raised.exception.__cause__, PermissionError)
+
+                empty = root / "empty.source.epub"
+                empty.write_bytes(b"")
+                with self.assertRaises(ValueError) as raised_val:
+                    with readalong_export._open_retained_epub(str(empty)):
+                        pass
+                self.assertIn(
+                    "Retained EPUB is unavailable or outside its regular-file bound: ",
+                    str(raised_val.exception),
+                )
+                self.assertIsInstance(raised_val.exception.__cause__, ValueError)
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(editor, "_require_readalong_identity_current"), \
+                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+                    patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
+                    patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
+                    patch.object(epub_readaloud, "validate_epub_readaloud"), \
+                    patch.object(readalong_sidecar, "get_audio_file_sha256",
+                                 return_value=(receipt["audio_sha256"], mp3_len)), \
+                    TestClient(self._app(), raise_server_exceptions=False) as client:
+                for route in ("/api/readaloud_epub", "/api/readaloud_epub/audio"):
+                    with self.subTest(case="os_open_permission_error", route=route), \
+                            patch.object(audio_take_history.os, "open", side_effect=deny_retained), \
+                            self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                        response = client.get(route)
+                    self._assert_keyed_409_no_leak(
+                        response, captured,
+                        key="error.epub.retained_source_unavailable",
+                        detail="EPUB read-aloud retained source is unavailable. Check the server log and rebuild the EPUB read-aloud.",
+                        expected_log="EPUB read-aloud retained source is unavailable",
+                        leaked_path=leaked_path,
+                        err_msg=err_msg,
+                        root=root,
+                        extra_forbidden=("/secret/",),
+                    )
+
+                if hasattr(os, "geteuid") and os.geteuid() != 0:
+                    for route in ("/api/readaloud_epub", "/api/readaloud_epub/audio"):
+                        os.chmod(retained, 0)
+                        try:
+                            with self.subTest(case="chmod_000", route=route), \
+                                    self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                                response = client.get(route)
+                        finally:
+                            os.chmod(retained, 0o644)
+                        self._assert_keyed_409_no_leak(
+                            response, captured,
+                            key="error.epub.retained_source_unavailable",
+                            detail="EPUB read-aloud retained source is unavailable. Check the server log and rebuild the EPUB read-aloud.",
+                            expected_log="EPUB read-aloud retained source is unavailable",
+                            leaked_path=str(retained),
+                            err_msg=err_msg,
+                            root=root,
+                        )
+
+    def test_3556_real_retained_epub_timing_language_oserror_logs_without_leaking(self):
+        import audio_take_history
+        import epub_readaloud
+        import publication_source
+        import qwen_runtime
+        import readalong_export
+        import readalong_sidecar
+
+        with editor_http_fixture() as (root, _, _, _):
+            _epub, _receipt_path, mp3, _src, retained, base_receipt, mp3_len = self._real_retained_epub_fixture(root)
+            receipt = dict(base_receipt, timing_mode="qwen", timing_device="cpu",
+                           timing_dtype="float32", timing_language="English")
+            capability = {
+                "available": True,
+                "devices": [{"device": "cpu"}],
+                "device": "cpu",
+                "dtype": "float32",
+                "languages": ["English"],
+                "python": "/synthetic/qwen/python",
+                "qwen_asr_version": "0.0.6",
+                "torch_version": "2.6.0",
+                "model_digest": "c" * 64,
+                "provider_digest": receipt["timing_provider"],
+                "runtime_identity": {"ok": True},
+                "cpu_fallback": True,
+            }
+            pref_no_lang = {"timing_mode": "qwen", "timing_device": "cpu", "timing_language": None}
+            leaked_path = "/secret/leak/lang_open.source.epub"
+            err_msg = "Permission denied"
+            real_open = os.open
+
+            def deny_retained(path, flags, *args, **kwargs):
+                if Path(path) == retained:
+                    raise PermissionError(errno.EACCES, err_msg, leaked_path)
+                return real_open(path, flags, *args, **kwargs)
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(editor, "_require_readalong_identity_current"), \
+                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_no_lang), \
+                    patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
+                    patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
+                    patch.object(epub_readaloud, "validate_epub_readaloud"), \
+                    patch.object(readalong_sidecar, "get_audio_file_sha256",
+                                 return_value=(receipt["audio_sha256"], mp3_len)), \
+                    patch.object(qwen_runtime, "get_qwen_capability", return_value=capability), \
+                    patch.object(qwen_runtime, "get_qwen_model_candidates", return_value=["/synthetic/model"]), \
+                    TestClient(self._app(), raise_server_exceptions=False) as client:
+                with self.subTest(case="os_open_permission_error"), \
+                        patch.object(audio_take_history.os, "open", side_effect=deny_retained), \
+                        self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                    response = client.get("/api/readaloud_epub")
+                self._assert_keyed_409_no_leak(
+                    response, captured,
+                    key="error.epub.timing_language_unavailable",
+                    detail="EPUB read-aloud timing language is unavailable. Check the server log and rebuild it.",
+                    expected_log="EPUB read-aloud timing language is unavailable",
+                    leaked_path=leaked_path,
+                    err_msg=err_msg,
+                    root=root,
+                    extra_forbidden=("/secret/",),
+                )
+
+                if hasattr(os, "geteuid") and os.geteuid() != 0:
+                    os.chmod(retained, 0)
+                    try:
+                        with self.subTest(case="chmod_000"), \
+                                self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                            response = client.get("/api/readaloud_epub")
+                    finally:
+                        os.chmod(retained, 0o644)
+                    self._assert_keyed_409_no_leak(
+                        response, captured,
+                        key="error.epub.timing_language_unavailable",
+                        detail="EPUB read-aloud timing language is unavailable. Check the server log and rebuild it.",
+                        expected_log="EPUB read-aloud timing language is unavailable",
+                        leaked_path=str(retained),
+                        err_msg=err_msg,
+                        root=root,
+                    )
+
+    def test_3556_real_qwen_capability_oserror_logs_without_leaking(self):
+        import epub_readaloud
+        import publication_source
+        import qwen_runtime
+        import readalong_export
+        import readalong_sidecar
+        from types import SimpleNamespace
+
+        with editor_http_fixture() as (root, _, _, _):
+            _epub, _receipt_path, mp3, _src, _retained, base_receipt, mp3_len = self._real_retained_epub_fixture(root)
+            receipt = dict(base_receipt, timing_mode="qwen", timing_device="cpu",
+                           timing_dtype="float32", timing_language="English")
+            pref_with_lang = {"timing_mode": "qwen", "timing_device": "cpu", "timing_language": "English"}
+            qwen_dir = root / "qwen_env"
+            qwen_dir.mkdir()
+            fake_py = qwen_dir / "python"
+            fake_py.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_model = root / "qwen_model"
+            fake_model.mkdir()
+            leaked_py = "/secret/leak/qwen_env/python"
+            leaked_model = "/secret/leak/qwen_model/config.json"
+            leaked_code = "/secret/leak/qwen_align.py"
+            err_msg = "Permission denied"
+            ok_probe = SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    "ready": True,
+                    "qwen_asr_version": "0.0.6",
+                    "torch_version": "2.6.0",
+                    "devices": [],
+                    "cpu_fallback": True,
+                }).encode("utf-8"),
+            )
+
+            def _base_patches():
+                return (
+                    patch.object(editor, "AUDIOBOOK_PATH", str(mp3)),
+                    patch.object(editor, "_require_readalong_identity_current"),
+                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_with_lang),
+                    patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"),
+                    patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt),
+                    patch.object(epub_readaloud, "validate_epub_readaloud"),
+                    patch.object(readalong_sidecar, "get_audio_file_sha256",
+                                 return_value=(receipt["audio_sha256"], mp3_len)),
+                    patch.object(qwen_runtime, "get_qwen_python_candidates", return_value=[str(fake_py)]),
+                    patch.object(qwen_runtime, "get_qwen_model_candidates", return_value=[str(fake_model)]),
+                    patch.object(qwen_runtime, "get_model_issues", return_value=([], ["English"])),
+                    patch.object(qwen_runtime, "_get_qwen_code_inventory", return_value=[]),
+                    patch.object(qwen_runtime, "run_owned_capture", return_value=ok_probe),
+                )
+
+            cases = (
+                ("probe_oserror", "run_owned_capture",
+                 PermissionError(errno.EACCES, err_msg, leaked_py),
+                 leaked_py, "Qwen capability probe failed", "Qwen capability probe failed.", err_msg, ()),
+                ("model_issues_oserror", "get_model_issues",
+                 PermissionError(errno.EACCES, err_msg, leaked_model),
+                 leaked_model, "Qwen model installation check failed", "Qwen model installation is incomplete.", err_msg, ()),
+                ("code_inventory_oserror", "_get_qwen_code_inventory",
+                 PermissionError(errno.EACCES, err_msg, leaked_code),
+                 leaked_code, "Qwen worker code check failed", "Qwen worker code is unavailable.", err_msg, ()),
+                ("runtime_identity_oserror", "get_qwen_runtime_identity",
+                 PermissionError(errno.EACCES, err_msg, leaked_py),
+                 leaked_py, "Qwen provider identity capture failed", "Qwen provider identity is unavailable.", err_msg, ()),
+                ("runtime_identity_timeout", "get_qwen_runtime_identity",
+                 subprocess.TimeoutExpired([leaked_py, "-c", "probe"], 60),
+                 leaked_py, "Qwen provider identity capture failed", "Qwen provider identity is unavailable.", "timed out", ("probe",)),
+            )
+            with TestClient(self._app(), raise_server_exceptions=False) as client:
+                for name, target_attr, error, leaked_path, cap_log, expected_reason, log_err, extra_forbidden in cases:
+                    with ExitStack() as stack:
+                        for p in _base_patches():
+                            stack.enter_context(p)
+                        stack.enter_context(patch.object(qwen_runtime, target_attr, side_effect=error))
+                        with self.subTest(case=name), \
+                                self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                            cap = qwen_runtime.get_qwen_capability(str(root))
+                            response = client.get("/api/readaloud_epub")
+                    self.assertFalse(cap["available"])
+                    self.assertTrue(cap.get("runtime_os_error"))
+                    self.assertEqual(expected_reason, cap["reason"])
+                    self._assert_keyed_409_no_leak(
+                        response, captured,
+                        key="error.epub.timing_runtime_unavailable",
+                        detail="EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
+                        expected_log="EPUB read-aloud timing runtime is unavailable",
+                        leaked_path=leaked_path,
+                        err_msg=log_err,
+                        root=root,
+                        extra_forbidden=("/secret/", *extra_forbidden),
+                    )
+                    self.assertTrue(
+                        any(record.getMessage() == cap_log and record.exc_info for record in captured.records),
+                        captured.output,
+                    )
+
+                wrapped_cause = PermissionError(errno.EACCES, err_msg, leaked_py)
+                wrapped_error = ValueError("wrapped identity fault")
+                wrapped_error.__cause__ = wrapped_cause
+                with ExitStack() as stack:
+                    for p in _base_patches():
+                        stack.enter_context(p)
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_runtime_identity", side_effect=wrapped_error))
+                    with self.subTest(case="runtime_identity_wrapped_oserror"), \
+                            self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                        response = client.get("/api/readaloud_epub")
+                self._assert_keyed_409_no_leak(
+                    response, captured,
+                    key="error.epub.timing_runtime_unavailable",
+                    detail="EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
+                    expected_log="EPUB read-aloud timing runtime is unavailable",
+                    leaked_path=leaked_py,
+                    err_msg=err_msg,
+                    root=root,
+                    extra_forbidden=("/secret/",),
+                )
+
+                # Direct OSError raised out of get_qwen_capability is also handled.
+                with ExitStack() as stack:
+                    for p in _base_patches():
+                        stack.enter_context(p)
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "get_qwen_capability",
+                        side_effect=PermissionError(errno.EACCES, err_msg, leaked_py)))
+                    with self.subTest(case="capability_direct_oserror"), \
+                            self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                        response = client.get("/api/readaloud_epub")
+                self._assert_keyed_409_no_leak(
+                    response, captured,
+                    key="error.epub.timing_runtime_unavailable",
+                    detail="EPUB read-aloud timing runtime is unavailable. Check the server log and rebuild it with current timing settings.",
+                    expected_log="EPUB read-aloud timing runtime is unavailable",
+                    leaked_path=leaked_py,
+                    err_msg=err_msg,
+                    root=root,
+                    extra_forbidden=("/secret/",),
+                )
+
+                # Plain ValueError paths preserve detail and do not set runtime_os_error.
+                plain_cases = (
+                    ("model_issues_valueerror", "get_model_issues", "bad config"),
+                    ("code_inventory_valueerror", "_get_qwen_code_inventory", "bad worker code"),
+                    ("probe_valueerror", "run_owned_capture", "bad probe arg"),
+                    ("provider_valueerror", "get_qwen_runtime_identity", "bad identity payload"),
+                )
+                for name, target_attr, msg in plain_cases:
+                    with ExitStack() as stack:
+                        for p in _base_patches():
+                            stack.enter_context(p)
+                        stack.enter_context(patch.object(
+                            qwen_runtime, target_attr, side_effect=ValueError(msg)))
+                        with self.subTest(case=name):
+                            cap = qwen_runtime.get_qwen_capability(str(root))
+                            response = client.get("/api/readaloud_epub")
+                    self.assertFalse(cap.get("runtime_os_error"))
+                    self.assertIn(msg, cap["reason"])
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertNotIn("message_key", response.json())
+                    self.assertIn(msg, response.json()["detail"])
+
+                # Shard index read OSError inside get_model_issues stays path-free and logs.
+                shard_model = root / "shard_model"
+                shard_model.mkdir()
+                for req in qwen_runtime._REQUIRED_MODEL_FILES:
+                    (shard_model / req).write_text("{}", encoding="utf-8")
+                (shard_model / "model.safetensors.index.json").write_text("{}", encoding="utf-8")
+
+                class _FailingStream:
+                    def read(self, _n=-1):
+                        raise PermissionError(errno.EACCES, err_msg, leaked_model)
+
+                    def close(self):
+                        pass
+
+                real_open_regular = qwen_runtime._open_regular_file
+
+                def fail_index(path, **kwargs):
+                    if Path(path).name == "model.safetensors.index.json":
+                        return _FailingStream(), 2
+                    return real_open_regular(path, **kwargs)
+
+                with self.subTest(case="model_shard_index_oserror"), \
+                        patch.object(qwen_runtime, "_open_regular_file", side_effect=fail_index), \
+                        self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                    issues, _langs = qwen_runtime.get_model_issues(str(shard_model))
+                self.assertIn("model shard index is unreadable.", issues)
+                self.assertNotIn(leaked_model, " ".join(issues))
+                self.assertTrue(any(
+                    record.getMessage() == "Qwen model shard index check failed" and record.exc_info
+                    for record in captured.records))
+
+                # Capability endpoint also stays path-free on real OSError.
+                with ExitStack() as stack:
+                    for p in _base_patches():
+                        stack.enter_context(p)
+                    stack.enter_context(patch.object(
+                        qwen_runtime, "run_owned_capture",
+                        side_effect=PermissionError(errno.EACCES, err_msg, leaked_py)))
+                    with self.subTest(case="capability_endpoint_no_leak"), \
+                            self.assertLogs("AlexandriaUI", level="WARNING"):
+                        cap_response = client.get("/api/readaloud_epub/capability")
+                self.assertEqual(200, cap_response.status_code, cap_response.text)
+                for forbidden in (leaked_py, "/secret/", "[Errno", err_msg, str(root)):
+                    self.assertNotIn(forbidden, cap_response.text)
+
+    def test_3556_real_qwen_runtime_identity_timeout_and_oserror_no_leak(self):
+        import epub_readaloud
+        import publication_source
+        import qwen_runtime
+        import readalong_export
+        import readalong_sidecar
+
+        with editor_http_fixture() as (root, _, _, _):
+            _epub, _receipt_path, mp3, _src, _retained, base_receipt, mp3_len = self._real_retained_epub_fixture(root)
+            receipt = dict(base_receipt, timing_mode="qwen", timing_device="cpu",
+                           timing_dtype="float32", timing_language="English")
+            pref_with_lang = {"timing_mode": "qwen", "timing_device": "cpu", "timing_language": "English"}
+            qwen_dir = root / "qwen_env"
+            qwen_dir.mkdir()
+            fake_py = qwen_dir / "python"
+            fake_py.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_model = root / "qwen_model"
+            fake_model.mkdir()
+            leaked_py = "/secret/leak/qwen_env/python"
+            cap = {
+                "available": True,
+                "devices": [{"device": "cpu"}],
+                "device": "cuda:0",
+                "dtype": "bfloat16",
+                "languages": ["English"],
+                "python": str(fake_py),
+                "qwen_asr_version": "0.0.6",
+                "torch_version": "2.6.0",
+                "model_digest": "c" * 64,
+                "runtime_identity": None,
+                "cpu_fallback": True,
+            }
+
+            with self.subTest(case="direct_timeout_wrapper"), \
+                    patch.object(qwen_runtime, "run_owned_capture",
+                                 side_effect=subprocess.TimeoutExpired([leaked_py, "-c", "probe"], 60)), \
+                    self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                with self.assertRaises(ValueError) as raised:
+                    qwen_runtime.get_qwen_runtime_identity(str(fake_py))
+            self.assertEqual("Qwen runtime identity capture failed.", str(raised.exception))
+            self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+            self.assertIn(leaked_py, "\n".join(captured.output))
+
+            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                    patch.object(editor, "_require_readalong_identity_current"), \
+                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_with_lang), \
+                    patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
+                    patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
+                    patch.object(epub_readaloud, "validate_epub_readaloud"), \
+                    patch.object(readalong_sidecar, "get_audio_file_sha256",
+                                 return_value=(receipt["audio_sha256"], mp3_len)), \
+                    patch.object(qwen_runtime, "get_qwen_capability", return_value=cap), \
+                    patch.object(qwen_runtime, "get_qwen_model_candidates", return_value=[str(fake_model)]), \
+                    TestClient(self._app(), raise_server_exceptions=False) as client:
+                cases = (
+                    ("timeout_expired",
+                     subprocess.TimeoutExpired([leaked_py, "-c", "probe"], 60),
+                     "timed out", ("probe",)),
+                    ("permission_error",
+                     PermissionError(errno.EACCES, "Permission denied", leaked_py),
+                     "Permission denied", ()),
+                )
+                for name, error, log_err, extra_forbidden in cases:
+                    with self.subTest(case=name), \
+                            patch.object(qwen_runtime, "run_owned_capture", side_effect=error), \
+                            self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                        response = client.get("/api/readaloud_epub")
+                    self._assert_keyed_409_no_leak(
+                        response, captured,
+                        key="error.epub.timing_provider_unavailable",
+                        detail="EPUB read-aloud timing provider could not be verified. Check the server log and rebuild the EPUB read-aloud.",
+                        expected_log="EPUB read-aloud timing provider check failed",
+                        leaked_path=leaked_py,
+                        err_msg=log_err,
+                        root=root,
+                        extra_forbidden=("/secret/", *extra_forbidden),
+                    )
+                    self.assertTrue(any(
+                        record.getMessage() == "Qwen runtime identity capture failed" and record.exc_info
+                        for record in captured.records))
+
+                leaked_direct = "/secret/leak/direct_timeout/python"
+                wrapped_timeout = ValueError(f"Command failed: {leaked_direct}")
+                wrapped_timeout.__cause__ = subprocess.TimeoutExpired([leaked_direct, "-c", "probe"], 60)
+                with self.subTest(case="editor_wrapped_timeout_cause"), \
+                        patch.object(qwen_runtime, "get_qwen_runtime_identity", side_effect=wrapped_timeout), \
+                        self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+                    response = client.get("/api/readaloud_epub")
+                self._assert_keyed_409_no_leak(
+                    response, captured,
+                    key="error.epub.timing_provider_unavailable",
+                    detail="EPUB read-aloud timing provider could not be verified. Check the server log and rebuild the EPUB read-aloud.",
+                    expected_log="EPUB read-aloud timing provider check failed",
+                    leaked_path=leaked_direct,
+                    err_msg="timed out",
+                    root=root,
+                    extra_forbidden=("/secret/", "probe"),
+                )
 
 
 if __name__ == "__main__":

@@ -830,7 +830,6 @@
     "f'{what} cannot be inside {forbidden} - that directory holds uploaded/generated content, not trusted pipeline code.'",
     "fault.detail",
     "get_timing_language_unavailable_detail(error)",
-    "get_timing_language_unavailable_detail(error)",
     "idle_detail",
     "missing_detail",
     "missing_message",

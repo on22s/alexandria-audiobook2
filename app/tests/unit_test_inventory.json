@@ -19154,10 +19154,14 @@
     , "tests.test_sec_err_2.SecErr2Tests.test_japanese_casting_marks_corrupt_uses_matching_term"
   ]
   , "test_sec_err_3": [
-    "tests.test_sec_err_3.SecErr3Tests.test_3553_retained_source_oserror_logs_without_leaking_and_preserves_valueerror"
+    "tests.test_sec_err_3.SecErr3Tests.test_3553_real_open_retained_epub_oserror_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3553_retained_source_oserror_logs_without_leaking_and_preserves_valueerror"
     , "tests.test_sec_err_3.SecErr3Tests.test_3554_serve_bound_audio_oserror_logs_without_leaking_for_epub_and_sidecar"
     , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_routes_translate_ensure_book_state_faults"
     , "tests.test_sec_err_3.SecErr3Tests.test_3554_sidecar_validation_oserror_logs_without_leaking_and_preserves_valueerror"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_qwen_capability_oserror_logs_without_leaking"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_qwen_runtime_identity_timeout_and_oserror_no_leak"
+    , "tests.test_sec_err_3.SecErr3Tests.test_3556_real_retained_epub_timing_language_oserror_logs_without_leaking"
     , "tests.test_sec_err_3.SecErr3Tests.test_3556_start_readaloud_timing_persist_failure_logs_without_leaking"
     , "tests.test_sec_err_3.SecErr3Tests.test_3556_timing_current_sites_log_oserror_without_leaking_and_preserve_valueerror"
   ]
