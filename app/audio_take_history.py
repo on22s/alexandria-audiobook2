@@ -3,9 +3,11 @@ from contextlib import contextmanager, ExitStack
 import copy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import sys
 import time
@@ -24,6 +26,8 @@ MAX_PAYLOAD_BYTES = 1024**3
 MAX_MANIFEST_BYTES = 16 * 1024**2
 MAX_RECORD_BYTES = 128 * 1024
 MAX_METADATA_DEPTH = 64
+RETIRED_HISTORY_DIR = 'retired_take_history'
+MAX_RETIRED_BUNDLES = 512
 _VERSION = re.compile(r'[0-9a-f]{32}')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg'}
@@ -160,6 +164,7 @@ class AudioTakeHistory:
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
         self.directory = self.root / 'take_history'
+        self.retired_directory = self.root / RETIRED_HISTORY_DIR
         self.manifest = self.directory / 'manifest.json'
         self.pending = self.directory / 'manifest.pending'
         self._compact_records = {}
@@ -369,17 +374,286 @@ class AudioTakeHistory:
             row.get('audio_revision'), row['book_token'], {'sha256': row['sha256'], 'size': row['bytes']})
         return result
 
+    @staticmethod
+    def _retired_summary(row, bundle):
+        summary = AudioTakeHistory._summary(row)
+        summary['has_restore_evidence'] = False
+        summary['read_only'] = True
+        summary['bundle_id'] = row['bundle_id']
+        summary['retired_reason'] = bundle['reason']
+        return summary
+
+    def _validate_retired_manifest(self, document, expected_bundle_id):
+        _ensure_metadata_depth(document)
+        expected_keys = {'version', 'bundle_id', 'read_only', 'created', 'reason',
+                         'book_token', 'book_label', 'records'}
+        if (type(document) is not dict or set(document) != expected_keys
+                or document['version'] != 1
+                or document['read_only'] is not True
+                or type(document['bundle_id']) is not str
+                or document['bundle_id'] != expected_bundle_id
+                or not _VERSION.fullmatch(document['bundle_id'])
+                or type(document['book_token']) is not str
+                or not _DIGEST.fullmatch(document['book_token'])
+                or type(document['book_label']) is not str
+                or type(document['reason']) is not str or not document['reason']
+                or type(document['created']) not in (int, float)
+                or not 0 <= document['created'] <= 253402300799
+                or type(document['records']) is not list
+                or len(document['records']) > MAX_RECORDS):
+            raise ValueError('Retired take history bundle manifest is invalid.')
+        seen, total = set(), 0
+        for row in document['records']:
+            if type(row) is not dict:
+                raise ValueError('Retired take history record is invalid.')
+            raw = _encode(row)
+            if (len(raw) > MAX_RECORD_BYTES
+                    or type(row.get('version')) is not str or not _VERSION.fullmatch(row['version'])
+                    or row.get('bundle_id') != expected_bundle_id
+                    or type(row.get('sha256')) is not str or not _DIGEST.fullmatch(row['sha256'])
+                    or row.get('book_token') != document['book_token']
+                    or type(row.get('uid')) is not str or not 0 < len(row['uid']) <= 128
+                    or row.get('state') != 'retired'
+                    or row.get('read_only') is not True
+                    or row.get('protected') is not True
+                    or type(row.get('captured')) is not dict
+                    or type(row.get('created')) not in (int, float)
+                    or not 0 <= row['created'] <= 253402300799
+                    or type(row.get('bytes')) is not int or not 0 < row['bytes'] <= MAX_AUDIO_BYTES
+                    or row.get('suffix') not in _SUFFIXES or row['version'] in seen):
+                raise ValueError('Retired take history record is invalid.')
+            seen.add(row['version'])
+            total += row['bytes']
+        if total > MAX_PAYLOAD_BYTES:
+            raise ValueError('Retired take history bundle exceeds its storage limits.')
+        return document
+
+    def _load_retired_bundles(self):
+        if not os.path.lexists(self.retired_directory):
+            return []
+        _ensure_plain_path(self.retired_directory, self.root)
+        if not self.retired_directory.is_dir():
+            return []
+        bundles = []
+        entries = sorted(self.retired_directory.iterdir(), key=lambda p: p.name)
+        for entry in entries:
+            if not _VERSION.fullmatch(entry.name):
+                continue
+            if len(bundles) >= MAX_RETIRED_BUNDLES:
+                break
+            try:
+                bundle_dir = _ensure_plain_path(entry, self.root)
+                if not bundle_dir.is_dir():
+                    continue
+                manifest_path = bundle_dir / 'manifest.json'
+                stream, info = _open_regular(manifest_path, self.root, MAX_MANIFEST_BYTES)
+                with stream:
+                    data = stream.read(info.st_size + 1)
+                    if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
+                        continue
+                document = self._validate_retired_manifest(json.loads(data), entry.name)
+            except (OSError, ValueError, RecursionError):
+                logging.getLogger(__name__).warning('Skipping unreadable retired take bundle %s.', entry.name)
+                continue
+            bundles.append((bundle_dir, document))
+        bundles.sort(key=lambda item: (item[1]['created'], item[1]['bundle_id']))
+        return bundles
+
+    def _find_retired(self, version, sha256, book_token=None, uid=None):
+        if (type(version) is not str or not _VERSION.fullmatch(version)
+                or type(sha256) is not str or not _DIGEST.fullmatch(sha256)):
+            return None, None
+        for bundle_dir, document in reversed(self._load_retired_bundles()):
+            for row in document['records']:
+                if (row['version'] == version and row['sha256'] == sha256
+                        and (book_token is None or row['book_token'] == book_token)
+                        and (uid is None or row['uid'] == uid)):
+                    return bundle_dir, row
+        return None, None
+
+    def archive_retired_takes(self, rows, book_token, *, book_label='', reason='book_change'):
+        """Atomically archive retired selected takes into one read-only bundle."""
+        if type(book_token) is not str or not _DIGEST.fullmatch(book_token):
+            raise ValueError('Invalid retired take book token.')
+        candidates = []
+        for row in rows or ():
+            if (not isinstance(row, dict) or row.get('status') != 'done'
+                    or type(row.get('audio_path')) is not str or not row['audio_path']
+                    or type(row.get('uid')) is not str or not 0 < len(row['uid']) <= 128):
+                continue
+            if Path(row['audio_path']).suffix.lower() not in _SUFFIXES:
+                continue
+            candidates.append(row)
+        if not candidates:
+            return None
+        from take_retention import get_captured_take
+        _ensure_plain_path(self.retired_directory, self.root)
+        self.retired_directory.mkdir(exist_ok=True)
+        lock_path = self.retired_directory / '.retired_history.lock'
+        _ensure_plain_path(lock_path, self.root)
+        if lock_path.exists() and (not lock_path.is_file() or lock_path.stat().st_nlink != 1):
+            raise ValueError('Retired take history lock must be a regular owned file.')
+        bundle_id = uuid.uuid4().hex
+        created = time.time()
+        safe_label = str(book_label or '')[:256]
+        safe_reason = str(reason or 'book_change')[:64]
+        with file_lock(str(lock_path)):
+            staging = self.retired_directory / f'.pending-{bundle_id}'
+            _ensure_plain_path(staging, self.root)
+            staging.mkdir()
+            try:
+                records = []
+                total_bytes = 0
+                for row in candidates:
+                    if len(records) >= MAX_RECORDS:
+                        break
+                    rel_audio = row['audio_path']
+                    suffix = Path(rel_audio).suffix.lower()
+                    source_path = self.root / rel_audio
+                    try:
+                        stream, info = _open_regular(source_path, self.root, MAX_AUDIO_BYTES)
+                    except (OSError, ValueError):
+                        logging.getLogger(__name__).warning(
+                            'Skipping retired take %s: audio unavailable.', row.get('uid'))
+                        continue
+                    with stream:
+                        original = _version(os.fstat(stream.fileno()))
+                        try:
+                            digest, size = _hash(stream, MAX_AUDIO_BYTES)
+                        except (OSError, ValueError):
+                            logging.getLogger(__name__).warning(
+                                'Skipping retired take %s: audio hash failed.', row.get('uid'))
+                            continue
+                        if total_bytes + size > MAX_PAYLOAD_BYTES:
+                            break
+                        version = uuid.uuid4().hex
+                        target = staging / (version + suffix)
+                        stream.seek(0)
+                        try:
+                            with target.open('xb') as output:
+                                while True:
+                                    block = stream.read(1024**2)
+                                    if not block:
+                                        break
+                                    if output.tell() + len(block) > size:
+                                        raise ValueError('Retired take changed during copying.')
+                                    output.write(block)
+                                output.flush()
+                                os.fsync(output.fileno())
+                            if _version(os.fstat(stream.fileno())) != original:
+                                raise ValueError('Retired take changed during copying.')
+                            with _open_regular(target, self.root, MAX_AUDIO_BYTES)[0] as copied:
+                                if _hash(copied, MAX_AUDIO_BYTES) != (digest, size):
+                                    raise ValueError('Retired take copy digest mismatch.')
+                                shape = _decode(copied, source_path=target)
+                        except (OSError, ValueError, RuntimeError):
+                            if target.exists():
+                                target.unlink(missing_ok=True)
+                            logging.getLogger(__name__).warning(
+                                'Skipping retired take %s: audio verification failed.', row.get('uid'))
+                            continue
+                    try:
+                        captured = json.loads(_encode(get_captured_take(row)))
+                        if len(_encode(captured)) > MAX_RECORD_BYTES - 2048:
+                            raise ValueError('Captured metadata exceeds limit.')
+                    except (TypeError, ValueError, RecursionError):
+                        captured = {
+                            'text': row.get('text', '') if isinstance(row.get('text'), str) else '',
+                            'speaker': row.get('speaker', '') if isinstance(row.get('speaker'), str) else '',
+                            'take': row.get('take'),
+                            'audio_revision': row.get('audio_revision'),
+                            'provenance': 'retired book-change snapshot',
+                        }
+                    records.append(dict(
+                        version=version, bundle_id=bundle_id, book_token=book_token,
+                        book_label=safe_label, uid=row['uid'], sha256=digest, bytes=size,
+                        suffix=suffix, state='retired', read_only=True, protected=True,
+                        created=created, captured=captured, take=row.get('take'),
+                        audio_revision=row.get('audio_revision'), shape=shape,
+                    ))
+                    total_bytes += size
+                if not records:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return None
+                document = dict(
+                    version=1, bundle_id=bundle_id, read_only=True, created=created,
+                    reason=safe_reason, book_token=book_token, book_label=safe_label,
+                    records=records,
+                )
+                self._validate_retired_manifest(document, bundle_id)
+                manifest_bytes = _encode(document)
+                if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+                    raise ValueError('Retired take history manifest exceeds its size limit.')
+                manifest_path = staging / 'manifest.json'
+                fd = os.open(manifest_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+                try:
+                    with os.fdopen(fd, 'wb') as out:
+                        out.write(manifest_bytes)
+                        out.flush()
+                        os.fsync(out.fileno())
+                except BaseException:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    raise
+                sync_adapter_directory(str(staging))
+                final_dir = self.retired_directory / bundle_id
+                os.replace(staging, final_dir)
+                sync_adapter_directory(str(self.retired_directory))
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+        return dict(
+            bundle_id=bundle_id, book_token=book_token, book_label=safe_label,
+            reason=safe_reason, created=created, read_only=True,
+            records=[self._retired_summary(r, document) for r in document['records']],
+        )
+
+    def list_retired_bundles(self, book_token=None, uid=None):
+        """List committed read-only retired-take history bundles, newest first."""
+        result = []
+        for _bundle_dir, document in reversed(self._load_retired_bundles()):
+            if book_token is not None and document['book_token'] != book_token:
+                continue
+            matched = [r for r in document['records'] if uid is None or r['uid'] == uid]
+            if not matched:
+                continue
+            result.append(dict(
+                bundle_id=document['bundle_id'],
+                book_token=document['book_token'],
+                book_label=document['book_label'],
+                reason=document['reason'],
+                created=document['created'],
+                read_only=True,
+                records=[self._retired_summary(r, document) for r in matched],
+            ))
+        return result
+
     def list(self, book_token=None, uid=None, offset=0):
         with self._locked() as document:
             records = document['records']
-            selected = [r for r in reversed(records) if (book_token is None or r['book_token'] == book_token)
+            selected = [self._summary(r) for r in reversed(records)
+                        if (book_token is None or r['book_token'] == book_token)
                         and (uid is None or r['uid'] == uid)]
-            return dict(records=[self._summary(r) for r in selected[offset:offset + 50]],
-                        total=len(selected), next_offset=offset + 50 if len(selected) > offset + 50 else None,
-                        usage=dict(records=len(records), bytes=sum(r['bytes'] for r in records),
-                                   max_records=MAX_RECORDS, max_bytes=MAX_PAYLOAD_BYTES,
-                                   max_line_records=MAX_LINE_RECORDS),
-                        notice='Snapshots retain originating metadata. Browsing alone does not establish current restoration eligibility or change selection.')
+            usage = dict(records=len(records), bytes=sum(r['bytes'] for r in records),
+                         max_records=MAX_RECORDS, max_bytes=MAX_PAYLOAD_BYTES,
+                         max_line_records=MAX_LINE_RECORDS)
+        retired = []
+        for _bundle_dir, bundle_doc in reversed(self._load_retired_bundles()):
+            if book_token is not None and bundle_doc['book_token'] != book_token:
+                continue
+            for r in reversed(bundle_doc['records']):
+                if uid is None or r['uid'] == uid:
+                    retired.append(self._retired_summary(r, bundle_doc))
+        if retired:
+            combined = sorted(selected + retired, key=lambda item: item.get('created', 0), reverse=True)
+        else:
+            combined = selected
+        return dict(records=combined[offset:offset + 50],
+                    total=len(combined), next_offset=offset + 50 if len(combined) > offset + 50 else None,
+                    usage=usage,
+                    notice='Snapshots retain originating metadata. Browsing alone does not establish current restoration eligibility or change selection.')
 
     def capture(self, path, book_token, uid, captured, *, book_label='',
                 expected_source_version=None, expected_source_sha256=None, cancel_check=None):
@@ -477,8 +751,8 @@ class AudioTakeHistory:
             self._save(document)
             return self._summary(row)
 
-    def _open_verified(self, row, *, cancel_check=None):
-        stream, info = _open_regular(self._path(row), self.root, MAX_AUDIO_BYTES)
+    def _open_verified_path(self, path, row, *, cancel_check=None):
+        stream, info = _open_regular(path, self.root, MAX_AUDIO_BYTES)
         try:
             if _hash(stream, MAX_AUDIO_BYTES, cancel_check=cancel_check) != (row['sha256'], row['bytes']):
                 raise ValueError('Saved take bytes changed; snapshot was preserved for inspection.')
@@ -489,6 +763,9 @@ class AudioTakeHistory:
         except BaseException:
             stream.close()
             raise
+
+    def _open_verified(self, row, *, cancel_check=None):
+        return self._open_verified_path(self._path(row), row, cancel_check=cancel_check)
 
     @staticmethod
     def _find(document, version, sha256, book_token=None, uid=None):
@@ -501,26 +778,53 @@ class AudioTakeHistory:
 
     def open(self, version, sha256, *, book_token=None, uid=None):
         with self._locked() as document:
-            row = self._find(document, version, sha256, book_token, uid)
-            if row['state'] != 'ready':
-                raise ValueError('Undo deletion or finish the snapshot before auditioning it.')
-            return self._open_verified(row), row['bytes'], row['suffix']
+            try:
+                row = self._find(document, version, sha256, book_token, uid)
+            except ValueError:
+                row = None
+            if row is not None:
+                if row['state'] != 'ready':
+                    raise ValueError('Undo deletion or finish the snapshot before auditioning it.')
+                return self._open_verified(row), row['bytes'], row['suffix']
+        bundle_dir, retired_row = self._find_retired(version, sha256, book_token, uid)
+        if retired_row is not None:
+            path = bundle_dir / (retired_row['version'] + retired_row['suffix'])
+            return self._open_verified_path(path, retired_row), retired_row['bytes'], retired_row['suffix']
+        raise ValueError('Saved snapshot changed or no longer exists. Refresh history.')
 
     def open_for_restore(self, version, sha256, book_token, uid, *, cancel_check=None):
         """Pin verified bytes and originating metadata under the archive lock."""
         with self._locked(cancel_check=cancel_check) as document:
-            if document['version'] != 2:
-                raise ValueError('This archive has no supported restoration evidence.')
-            row = self._find(document, version, sha256, book_token, uid)
-            if row['state'] != 'ready':
-                raise ValueError('Only a complete, undeleted snapshot can be restored.')
-            return copy.deepcopy(row), self._open_verified(row, cancel_check=cancel_check)
+            if document['version'] == 2:
+                try:
+                    row = self._find(document, version, sha256, book_token, uid)
+                except ValueError:
+                    row = None
+                if row is not None:
+                    if row['state'] != 'ready':
+                        raise ValueError('Only a complete, undeleted snapshot can be restored.')
+                    return copy.deepcopy(row), self._open_verified(row, cancel_check=cancel_check)
+            version_supported = document['version'] == 2
+        _bundle_dir, retired_row = self._find_retired(version, sha256)
+        if retired_row is not None:
+            if retired_row['book_token'] != book_token:
+                raise ValueError('Retired take belongs to another book and cannot be restored here.')
+            raise ValueError('Retired take is read-only and remains available for audition.')
+        if not version_supported:
+            raise ValueError('This archive has no supported restoration evidence.')
+        raise ValueError('Saved snapshot changed or no longer exists. Refresh history.')
 
     def change(self, version, sha256, action, is_referenced, *, book_token=None, uid=None):
         """Caller keeps current chunk references locked throughout mutation."""
         with self._locked() as document:
             self._ensure_inventory(document)
-            row = self._find(document, version, sha256, book_token, uid)
+            try:
+                row = self._find(document, version, sha256, book_token, uid)
+            except ValueError:
+                _bundle_dir, retired_row = self._find_retired(version, sha256, book_token, uid)
+                if retired_row is not None:
+                    raise ValueError('Retired take bundles are read-only and cannot be modified.') from None
+                raise
             path = self._path(row)
             if action in ('delete', 'purge') and (row['protected'] or is_referenced(path)):
                 raise ValueError('Current, referenced or protected take snapshots cannot be removed.')

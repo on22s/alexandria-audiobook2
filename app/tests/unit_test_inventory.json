@@ -4727,7 +4727,8 @@
     , "tests.test_content_repair_membership.EmptyDirectionPreviewTests.test_whitespace_only_directions_are_not_offered_as_empty_repairs"
   ]
   , "test_content_repair_transaction": [
-    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_busy_book_admission_refuses_without_touching_the_script"
+    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_brief_book_lock_release_under_one_second_succeeds"
+    , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_busy_book_admission_refuses_without_touching_the_script"
     , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_two_real_http_workers_serialize_token_check_backup_and_publication"
     , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_whole_script_token_rejects_changed_text_speaker_or_unselected_entry"
   ]
@@ -21628,6 +21629,17 @@
   ]
   , "test_take_retention_process_death": [
     "tests.test_take_retention_process_death.TakeRetentionProcessDeathTests.test_actual_process_death_preserves_original_take_and_allows_explicit_retry"
+  ]
+  , "test_takes_repair_bundle": [
+    "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_brief_script_file_lock_release_under_one_second_succeeds"
+    , "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_constant_is_one_second_and_busy_book_still_refuses_after_deadline"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_preserves_unseen_warning_and_next_publication_keeps_it"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_removes_stale_report_and_carries_corrupt_report"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_multiple_changes_create_one_bundle_per_change_and_keep_mutable_history_intact"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_bundle_ignores_pending_crash_leftovers_and_blocks_traversal"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_publication_rows_excludes_kept_takes_and_failed_publish_creates_no_bundle"
   ]
   , "test_task_claim_ownership": [
     "tests.test_task_claim_ownership.TaskClaimOwnershipTests.test_actual_book_load_keeps_started_export_reserved_after_legacy_flag_clears"
