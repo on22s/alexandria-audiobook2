@@ -300,6 +300,7 @@ class QuoteGate3260Tests(unittest.TestCase):
             "She wrote:",
             "She wrote thus:",
             "He wrote to his mother:",
+            "The man who had waited all morning paused. He wrote to his mother:",
             "He wrote to the old squire as follows:",
             "He sat down and wrote as follows:",
             "I sat down and wrote Mr. Hale as follows:",
