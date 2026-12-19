@@ -3117,44 +3117,59 @@ _AUTO_LOCATION_PREP = r"(?:on|at|in|by|near|beside|above|over|under|behind|insid
 _AUTO_NP_WORD = rf"(?!(?i:{_AUTO_LOCATION_PREP}|of|with|through|across|towards?|and|the|an?)\b)[\w’'-]+"
 _AUTO_NOMINAL = rf"(?:{_AUTO_NP_WORD}\s+){{0,3}}?{_AUTO_NP_WORD}"
 _AUTO_WRITTEN_DOCUMENT = (
-    r"(?:letter|note|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript|inventory)"
+    r"(?:letter|missive|epistle|dispatch|document|memo|diary|journal|notice|manuscript|inventory)"
 )
 _AUTO_RECIPIENT_PRONOUN = r"(?:me|him|her|us|them|you)"
 _AUTO_PROPER_RECIPIENT = r"(?-i:[A-Z])[\w’'.-]*(?:\s+(?-i:[A-Z])[\w’'.-]*){0,2}"
 _AUTO_DETERMINED_NP = rf"{_AUTO_DISPLAY_DETERMINER}\s+(?:{_AUTO_NP_WORD}\s+){{0,2}}{_AUTO_NP_WORD}"
+_AUTO_DOC_SUBJECT_PREFIX = (
+    rf"(?:{_AUTO_DISPLAY_DETERMINER}|(?:(?-i:[A-Z])[\w’'.-]*\s+){{1,2}}[\w’'-]+[’']s)"
+)
 _AUTO_DOC_PREP_PHRASE = (
     rf"(?:(?:from|to)\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT})|"
     rf"of\s+(?:{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
 )
-_AUTO_WROTE_RECIPIENT = (
-    rf"(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT}|"
-    rf"to\s+(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_DETERMINED_NP}|{_AUTO_PROPER_RECIPIENT}))"
-)
-_AUTO_WROTE_LEAD = re.compile(
-    rf"\bwrote(?:\s+{_AUTO_WROTE_RECIPIENT})?(?:,?\s*(?:as\s+follows|thus))?\s*[:,]\s*$",
+_AUTO_CLAUSE_BREAK = r"[.!?;,\n]"
+_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)\s*:\s*$", re.I)
+_AUTO_READ_IN_DOC_LEAD = re.compile(
+    rf"\bread\s+in\s+{_AUTO_DOC_SUBJECT_PREFIX}\s+{_AUTO_WRITTEN_DOCUMENT}\s*:\s*$",
     re.I,
 )
-_AUTO_READ_LEAD = re.compile(r"\breads?,?\s+(?:as\s+follows|thus)\s*[:,]\s*$", re.I)
+_AUTO_WROTE_LEAD = re.compile(
+    rf"\bwrote\s+(?:to\s+)?(?:{_AUTO_RECIPIENT_PRONOUN}|{_AUTO_PROPER_RECIPIENT})\s*:\s*$",
+    re.I,
+)
 _AUTO_RESTRICTIVE_RELATIVE = re.compile(r"\S+\s+(?:who|whom|whose|that|which)\b", re.I)
+_AUTO_CONTACT_RELATIVE = re.compile(
+    rf"\b{_AUTO_DISPLAY_DETERMINER}\s+\S+\s+{_PERSONAL_PRONOUN_SUBJECT}\s*$",
+    re.I,
+)
 _AUTO_LETTER_DOC_LEAD = re.compile(
-    rf"(?:^|[.!?;,\n])\s*(?:{_AUTO_DISPLAY_DETERMINER}|(?:(?-i:[A-Z])[\w’'.-]*\s+){{1,2}}[\w’'-]+[’']s)\s+"
+    rf"(?:^|{_AUTO_CLAUSE_BREAK})\s*{_AUTO_DOC_SUBJECT_PREFIX}\s+"
     rf"(?:(?!(?:on|in|at|by|of|with|from|to|for|as|the|an?)\b)[\w’'-]+\s+){{0,2}}{_AUTO_WRITTEN_DOCUMENT}"
     rf"(?:\s+{_AUTO_DOC_PREP_PHRASE})?"
     rf"(?:\s+(?:ran(?:\s+thus)?|stated|began|went|contained\s+(?:these\s+words|the\s+following)|"
     rf"(?:is|was|were)\s+(?:this|these|as\s+follows|worded\s+thus))|"
-    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was|were)(?:,\s*word\s+for\s+word,)?\s+(?:as\s+follows|worded\s+thus))?\s*:\s*$",
+    rf"\s+[^.!?;:,\n]{{1,40}},\s*and\s+(?:is|was|were)(?:,\s*word\s+for\s+word,)?\s+(?:as\s+follows|worded\s+thus))\s*:\s*$",
     re.I,
 )
 
 
 def _is_auto_letter_lead(prefix):
-    if _AUTO_READ_LEAD.search(prefix) or _AUTO_LETTER_DOC_LEAD.search(prefix):
+    if (
+        _AUTO_READ_LEAD.search(prefix)
+        or _AUTO_READ_IN_DOC_LEAD.search(prefix)
+        or _AUTO_LETTER_DOC_LEAD.search(prefix)
+    ):
         return True
     wrote = _AUTO_WROTE_LEAD.search(prefix)
     if not wrote:
         return False
-    clause_before = re.split(r"[.!?;,\n]", prefix[:wrote.start()])[-1]
-    return not _AUTO_RESTRICTIVE_RELATIVE.search(clause_before)
+    clause_before = re.split(_AUTO_CLAUSE_BREAK, prefix[:wrote.start()])[-1]
+    return not (
+        _AUTO_RESTRICTIVE_RELATIVE.search(clause_before)
+        or _AUTO_CONTACT_RELATIVE.search(clause_before)
+    )
 
 
 def _get_auto_location_pattern(nominal, prepositions):
@@ -3282,7 +3297,7 @@ def _has_auto_speech_structure(body):
     # "Yes! We Have No Bananas") have no lowercase content words.
     return any(
         word[0].islower() and word not in _AUTO_TITLE_MINOR_WORDS
-        for word in re.findall(r"[^\W\d_]+", body)
+        for word in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", body)
     )
 
 
