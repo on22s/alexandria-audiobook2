@@ -494,9 +494,9 @@ def run_client_worker(directory):
                 response['capabilities'] = external_tts_capabilities.make_unknown_capability_report(request['url'], external_tts_capabilities.UNAVAILABLE_ERROR)
             else:
                 response.update(error=redact_text(str(error)), type=type(error).__name__)
-        if 'clone_delivery' in response and len(json.dumps(response).encode('utf-8')) > MAX_RESPONSE_BYTES:
+        if 'clone_delivery' in response and external_tts_capabilities.get_protocol_document_bytes(response) > MAX_RESPONSE_BYTES:
             del response['clone_delivery']  # Never at the cost of the report; the record stays unchecked.
-        if operation == 'capabilities' and len(json.dumps(response).encode('utf-8')) > MAX_RESPONSE_BYTES:
+        if operation == 'capabilities' and external_tts_capabilities.get_protocol_document_bytes(response) > MAX_RESPONSE_BYTES:
             response['capabilities'] = external_tts_capabilities.make_unknown_capability_report(request['url'], external_tts_capabilities.MALFORMED_ERROR)
         atomic_json_write(response, str(workspace / "response.json"), allow_nonatomic_fallback=False)
 
