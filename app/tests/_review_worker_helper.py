@@ -23,6 +23,7 @@ import selectors
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -31,6 +32,7 @@ from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT = 25
+STARTUP_TIMEOUT = 30.0
 
 
 def _legacy_factory(fixtures, payloads, fail=(), calls=None, failover_used=False):
@@ -95,7 +97,14 @@ def _make_earlier_instruct(orig_pick):
 
 def _execute_worker_request(req, worker, llm_provider, fixtures):
     """Execute one worker request inside a dedicated OS child process."""
+    env = req.get('env')
+    if env is not None:
+        os.environ.clear()
+        os.environ.update(env)
     os.environ['ALEXANDRIA_DATA_DIR'] = req['root']
+    core_mod = sys.modules.get('core')
+    if core_mod is not None:
+        core_mod.DATA_DIR = os.path.abspath(req['root'])
     sys.argv = ['three_pass_generate.py', *req['command_args']]
 
     failure = req.get('failure', '')
@@ -339,33 +348,103 @@ class _ForkWorkerServer:
         self._lock = threading.Lock()
         self._proc = None
         self._parent_pid = None
+        self._stderr_file = None
+
+    @staticmethod
+    def _read_stderr_tail(stderr_file, limit=2000):
+        if stderr_file is None:
+            return ''
+        with suppress(OSError, ValueError):
+            stderr_file.flush()
+            stderr_file.seek(0)
+            data = stderr_file.read()
+            if len(data) > limit:
+                return data[-limit:].strip()
+            return data.strip()
+        return ''
+
+    @staticmethod
+    def _cleanup_failed_start(proc, stderr_file):
+        if proc.stdin is not None and not proc.stdin.closed:
+            with suppress(OSError):
+                proc.stdin.close()
+        if proc.stdout is not None and not proc.stdout.closed:
+            with suppress(OSError):
+                proc.stdout.close()
+        if proc.poll() is None:
+            with suppress(OSError):
+                proc.kill()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+        if stderr_file is not None:
+            with suppress(OSError):
+                stderr_file.close()
 
     def _start_locked(self):
         self._shutdown_locked()
         env = dict(os.environ)
         env.pop('ALEXANDRIA_DATA_DIR', None)
-        proc = subprocess.Popen(
-            [sys.executable, '-m', 'tests._review_worker_helper', '--serve'],
-            cwd=str(APP_DIR),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding='utf-8',
-            bufsize=1,
-            env=env,
-        )
-        ready_line = proc.stdout.readline() if proc.stdout is not None else ''
-        if not ready_line:
-            proc.wait(timeout=5)
-            raise RuntimeError(f'Fork worker server failed to start (rc={proc.returncode})')
-        ready = json.loads(ready_line)
-        if not ready.get('ready'):
-            err = ready.get('error', 'unknown startup error')
-            proc.wait(timeout=5)
-            raise RuntimeError(f'Fork worker server startup error: {err}')
+        stderr_file = tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace')
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, '-m', 'tests._review_worker_helper', '--serve'],
+                cwd=str(APP_DIR),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr_file,
+                text=True,
+                encoding='utf-8',
+                bufsize=1,
+                env=env,
+            )
+        except Exception:
+            with suppress(OSError):
+                stderr_file.close()
+            raise
+
+        try:
+            assert proc.stdout is not None
+            selector = selectors.DefaultSelector()
+            try:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                ready_events = selector.select(timeout=STARTUP_TIMEOUT)
+            finally:
+                selector.close()
+            if not ready_events:
+                err_tail = self._read_stderr_tail(stderr_file)
+                suffix = f': {err_tail}' if err_tail else ''
+                raise RuntimeError(
+                    f'Fork worker server timed out after {STARTUP_TIMEOUT:.0f}s during startup{suffix}'
+                )
+            ready_line = proc.stdout.readline()
+            if not ready_line:
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+                err_tail = self._read_stderr_tail(stderr_file)
+                suffix = f': {err_tail}' if err_tail else ''
+                raise RuntimeError(f'Fork worker server failed to start (rc={proc.returncode}){suffix}')
+            try:
+                ready = json.loads(ready_line)
+            except json.JSONDecodeError as exc:
+                err_tail = self._read_stderr_tail(stderr_file)
+                suffix = f'\nstderr:\n{err_tail}' if err_tail else ''
+                raise RuntimeError(
+                    f'Fork worker server returned invalid startup JSON ({exc}): {ready_line!r}{suffix}'
+                ) from exc
+            if not ready.get('ready'):
+                err = ready.get('error', 'unknown startup error')
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+                err_tail = self._read_stderr_tail(stderr_file)
+                suffix = f'\nstderr:\n{err_tail}' if err_tail else ''
+                raise RuntimeError(f'Fork worker server startup error: {err}{suffix}')
+        except BaseException:
+            self._cleanup_failed_start(proc, stderr_file)
+            raise
+
         self._proc = proc
         self._parent_pid = os.getpid()
+        self._stderr_file = stderr_file
 
     def _ensure_running_locked(self):
         if (
@@ -390,18 +469,35 @@ class _ForkWorkerServer:
 
     def _shutdown_locked(self):
         proc = self._proc
+        owner_pid = self._parent_pid
+        stderr_file = self._stderr_file
         self._proc = None
         self._parent_pid = None
+        self._stderr_file = None
         if proc is None:
+            if stderr_file is not None:
+                with suppress(OSError):
+                    stderr_file.close()
+            return
+        if owner_pid != os.getpid():
+            proc._child_created = False
+            if proc.stdin is not None and not proc.stdin.closed:
+                with suppress(OSError):
+                    proc.stdin.close()
+            if proc.stdout is not None and not proc.stdout.closed:
+                with suppress(OSError):
+                    proc.stdout.close()
+            if stderr_file is not None:
+                with suppress(OSError):
+                    stderr_file.close()
             return
         try:
             if proc.stdin is not None and not proc.stdin.closed:
-                try:
+                with suppress(OSError):
                     proc.stdin.write(json.dumps({'cmd': 'shutdown'}) + '\n')
                     proc.stdin.flush()
-                except OSError:
-                    pass
-                proc.stdin.close()
+                with suppress(OSError):
+                    proc.stdin.close()
         finally:
             try:
                 proc.wait(timeout=2)
@@ -409,7 +505,11 @@ class _ForkWorkerServer:
                 proc.kill()
                 proc.wait(timeout=5)
             if proc.stdout is not None and not proc.stdout.closed:
-                proc.stdout.close()
+                with suppress(OSError):
+                    proc.stdout.close()
+            if stderr_file is not None:
+                with suppress(OSError):
+                    stderr_file.close()
 
     def shutdown(self):
         with self._lock:
@@ -444,8 +544,10 @@ def run_worker(
     timeout=DEFAULT_TIMEOUT,
 ):
     """Run ``three_pass_generate.main`` in a real OS child process."""
+    env = dict(os.environ, ALEXANDRIA_DATA_DIR=str(h.root))
     req = {
         'root': str(h.root),
+        'env': env,
         'command_args': list(command_args),
         'failure': failure,
         'boundary': boundary,
@@ -477,7 +579,6 @@ def run_worker(
             stderr=resp['stderr'],
         )
 
-    env = dict(os.environ, ALEXANDRIA_DATA_DIR=str(h.root))
     proc = subprocess.run(
         [sys.executable, '-m', 'tests._review_worker_helper', '--run-once'],
         input=json.dumps(req),
