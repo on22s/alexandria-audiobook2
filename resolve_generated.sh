@@ -61,6 +61,8 @@ if printf '%s\n' "$real" | grep -qx "GOALS.md"; then
             && [ "$bases" = "0" ] \
             && grep -qE "^<<<<<<< HEAD${cr}?$" "$REPO/GOALS.md" \
             && grep -qE "^=======${cr}?$" "$REPO/GOALS.md" \
+            && grep -qE "^>>>>>>> " "$REPO/GOALS.md" \
+            && { ! tail -n 1 "$REPO/GOALS.md" | grep -qE '^>>>>>>> ' || [ "$(tail -c 1 "$REPO/GOALS.md" | wc -l)" -eq 1 ]; } \
             && [ "$(printf '%s\n' "$left" | wc -l)" -eq 1 ] \
             && [ "$(printf '%s\n' "$right" | wc -l)" -eq 1 ] \
             && printf '%s\n' "$left" | grep -q 'met goals begin at line' \

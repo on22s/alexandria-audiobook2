@@ -17,6 +17,7 @@ Usage:
     python3 -c "import json,os;p='graphify-out/graph.json';g=json.load(open(p));g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)"
     rm graphify-out/.graphify_build_state.json
     graphify update . --force
+    graphify cluster-only .
     python3 tools/label_graphify_opencode.py
 
 Note: Graph output is a first list of callers. Confirm with grep before
@@ -49,7 +50,8 @@ _DIRECTED_BUILD_GUIDE = (
     "python3 -c \"import json,os;p='graphify-out/graph.json';g=json.load(open(p));"
     "g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)\" && "
     "rm graphify-out/.graphify_build_state.json && "
-    "graphify update . --force"
+    "graphify update . --force && "
+    "graphify cluster-only ."
 )
 
 

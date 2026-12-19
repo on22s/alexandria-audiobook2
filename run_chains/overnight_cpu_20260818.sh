@@ -34,6 +34,10 @@ note() { echo "[$(date -u +%FT%TZ)] $*"; }
 arm_running() {
     local arm="$1" pidfile pid found=1
     pidfile=$(mktemp) || return 0
+    trap 'rm -f "${pidfile:-}"; trap - INT TERM HUP RETURN' RETURN
+    trap 'rm -f "${pidfile:-}"; trap - INT TERM HUP RETURN; kill -INT "${BASHPID:-$$}"' INT
+    trap 'rm -f "${pidfile:-}"; trap - INT TERM HUP RETURN; kill -TERM "${BASHPID:-$$}"' TERM
+    trap 'rm -f "${pidfile:-}"; trap - INT TERM HUP RETURN; kill -HUP "${BASHPID:-$$}"' HUP
     pgrep -f "[e]-spelling $arm " > "$pidfile" 2>/dev/null || true
     while IFS= read -r pid; do
         [ -n "$pid" ] || continue
@@ -42,6 +46,7 @@ arm_running() {
         break
     done < "$pidfile"
     rm -f "$pidfile"
+    trap - INT TERM HUP RETURN
     return "$found"
 }
 

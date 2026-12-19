@@ -8,11 +8,16 @@ evidence to it in Part I. Taking either side alone would have lost work.
 
 So the refusal is the load-bearing behaviour, and it is tested first.
 """
-from tests.test_support import get_bash_path, get_isolated_git_environment, run_bash_fixture
+from tests.test_support import (
+    copy_bash_fixture,
+    get_bash_path,
+    get_isolated_git_environment,
+    run_bash_fixture,
+    write_bash_fixture,
+    write_python_bash_launcher,
+)
 import os
-import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -120,25 +125,25 @@ class ResolveGeneratedTest(unittest.TestCase):
 
     def _install_stub_regen(self, repo):
         fake_py = os.path.join(repo, "fake-python")
-        py_exec = sys.executable.replace("\\", "/")
-        with open(fake_py, "w", encoding="utf-8") as fh:
-            fh.write(f'#!/bin/sh\nexec "{py_exec}" "$@"\n')
-        os.chmod(fake_py, 0o755)
+        write_python_bash_launcher(fake_py)
         regen_path = os.path.join(repo, "tools", "regen_derived.sh")
         os.makedirs(os.path.dirname(regen_path), exist_ok=True)
-        marker_log = os.path.join(repo, "regen_called").replace("\\", "/")
-        with open(regen_path, "w", encoding="utf-8") as fh:
-            fh.write(
-                "#!/bin/bash\n"
-                f"echo \"$*\" >> '{marker_log}'\n"
-                'if [ "${1:-}" = "--metadata" ]; then\n'
-                f"  printf '%s\\nRESULTS_INDEX.md\\n' '{fake_py.replace(chr(92), '/')}'\n"
-                "  exit 0\n"
-                "fi\n"
-                "exit 0\n"
-            )
-        os.chmod(regen_path, 0o755)
-        shutil.copy2(os.path.join(REPO, "tools", "stage_derived.sh"), os.path.join(repo, "tools", "stage_derived.sh"))
+        marker_log = get_bash_path(os.path.join(repo, "regen_called"))
+        fake_py_bash = get_bash_path(fake_py)
+        write_bash_fixture(
+            regen_path,
+            "#!/bin/bash\n"
+            f'echo "$*" >> \'{marker_log}\'\n'
+            'if [ "${1:-}" = "--metadata" ]; then\n'
+            f"  printf '%s\\nRESULTS_INDEX.md\\n' '{fake_py_bash}'\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 0\n",
+        )
+        copy_bash_fixture(
+            os.path.join(REPO, "tools", "stage_derived.sh"),
+            os.path.join(repo, "tools", "stage_derived.sh"),
+        )
 
     def test_goals_pointer_conflict_with_non_head_labels_is_refused(self):
         cases = [
@@ -209,6 +214,44 @@ class ResolveGeneratedTest(unittest.TestCase):
                     self.assertIn("REFUSING", result.stdout + result.stderr)
                     self.assertFalse(os.path.exists(os.path.join(tmp, "regen_called")))
                     self.assertIn("GOALS.md", self.git("diff", "--name-only", "--diff-filter=U").stdout)
+                finally:
+                    self.repo = orig
+
+    def test_goals_pointer_conflict_with_malformed_closing_marker_at_eof_is_refused(self):
+        cases = [
+            ("bare_gt", "<<<<<<< HEAD\nmet goals begin at line 12\n=======\nmet goals begin at line 11\n>>>>>>>\n"),
+            ("no_space", "<<<<<<< HEAD\nmet goals begin at line 12\n=======\nmet goals begin at line 11\n>>>>>>>side\n"),
+            ("no_newline", "<<<<<<< HEAD\nmet goals begin at line 12\n=======\nmet goals begin at line 11\n>>>>>>> side"),
+        ]
+        for label, body in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    regen_path = os.path.join(tmp, "tools", "regen_derived.sh")
+                    os.makedirs(os.path.dirname(regen_path), exist_ok=True)
+                    marker_log = get_bash_path(os.path.join(tmp, "regen_called"))
+                    write_bash_fixture(
+                        regen_path,
+                        "#!/bin/bash\n"
+                        f'echo "$*" >> \'{marker_log}\'\n'
+                        'echo "no interpreter found" >&2\n'
+                        "exit 1\n",
+                    )
+                    self.write("RESULTS_INDEX.md", "ok\n")
+                    self._goals_pointer_conflict_with_labels("HEAD", "side")
+                    with open(os.path.join(tmp, "GOALS.md"), "wb") as fh:
+                        fh.write(body.encode("utf-8"))
+                    result = self.run_script()
+                    self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                    self.assertIn("REFUSING", result.stdout + result.stderr)
+                    self.assertFalse(os.path.exists(os.path.join(tmp, "regen_called")))
+                    self.assertIn("GOALS.md", self.git("diff", "--name-only", "--diff-filter=U").stdout)
+                    with open(os.path.join(tmp, "GOALS.md"), "rb") as fh:
+                        self.assertEqual(body.encode("utf-8"), fh.read())
                 finally:
                     self.repo = orig
 

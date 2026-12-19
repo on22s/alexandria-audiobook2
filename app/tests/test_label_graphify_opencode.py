@@ -1,7 +1,9 @@
 import importlib.util
 import json
 import os
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,21 +141,76 @@ class LabelGraphifyOpenCodeTests(unittest.TestCase):
         dups = mod.find_duplicate_labels({"0": "Audio Export", "1": "GPU Locks", "2": "Audio Export"})
         self.assertEqual(dups, {"Audio Export": ["0", "2"]})
 
+    def _assert_directed_build_steps_in_order(self, text):
+        required_steps = (
+            "graphify update .",
+            "g['directed']=True",
+            "rm graphify-out/.graphify_build_state.json",
+            "graphify update . --force",
+            "graphify cluster-only .",
+        )
+        pos = 0
+        for step in required_steps:
+            idx = text.find(step, pos)
+            self.assertNotEqual(-1, idx, f"missing or out-of-order step {step!r} in:\n{text}")
+            pos = idx + len(step)
+
     def test_directed_build_guidance_replaces_extract_in_script_and_ignore_file(self):
         script_text = _SCRIPT_PATH.read_text(encoding="utf-8")
         ignore_text = (_SCRIPT_PATH.parents[1] / ".graphifyignore").read_text(encoding="utf-8")
         for text in (script_text, ignore_text):
             self.assertNotIn("graphify extract . --code-only", text)
-            self.assertIn("graphify update .", text)
-            self.assertIn("g['directed']=True", text)
-            self.assertIn("rm graphify-out/.graphify_build_state.json", text)
-            self.assertIn("graphify update . --force", text)
+            self._assert_directed_build_steps_in_order(text)
             self.assertIn("first list of callers", text)
             self.assertIn("grep", text.lower())
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(FileNotFoundError, r"graphify update \. --force") as ctx:
+            with self.assertRaises(FileNotFoundError) as ctx:
                 mod.run_labeling(Path(tmp))
-            self.assertNotIn("graphify extract", str(ctx.exception))
+            message = str(ctx.exception)
+            self.assertNotIn("graphify extract", message)
+            self._assert_directed_build_steps_in_order(message)
+
+    def test_missing_analysis_file_reports_directed_build_steps_and_cluster_only_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            out_dir = repo / "graphify-out"
+            out_dir.mkdir()
+            # Layout produced by graphify 0.9.129 `graphify update . --force`: no .graphify_analysis.json.
+            (out_dir / "graph.json").write_text(
+                json.dumps({"directed": True, "nodes": [], "links": []}),
+                encoding="utf-8",
+            )
+            (out_dir / "GRAPH_REPORT.md").write_text("# report\n", encoding="utf-8")
+            (out_dir / ".graphify_labels.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError) as ctx:
+                mod.run_labeling(repo, dry_run=True)
+            message = str(ctx.exception)
+            self.assertNotIn("graphify extract", message)
+            self._assert_directed_build_steps_in_order(message)
+        graphify_bin = shutil.which("graphify")
+        if graphify_bin:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "a.py").write_text("from b import beta\ndef alpha():\n    return beta()\n", encoding="utf-8")
+                (repo / "b.py").write_text("from a import alpha\ndef beta():\n    return alpha()\n", encoding="utf-8")
+                env = os.environ.copy()
+                env["PATH"] = os.path.dirname(graphify_bin) + os.pathsep + env.get("PATH", "")
+                res = subprocess.run(
+                    ["bash", "-c", mod._DIRECTED_BUILD_GUIDE],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                out_dir = repo / "graphify-out"
+                self.assertTrue((out_dir / ".graphify_analysis.json").is_file())
+                graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
+                self.assertTrue(graph.get("directed"))
+                edges = {(e["source"], e["target"]) for e in graph.get("links", []) if e.get("relation") == "calls"}
+                self.assertTrue({("a_alpha", "b_beta"), ("b_beta", "a_alpha")}.issubset(edges), edges)
+                self.assertEqual({}, mod.run_labeling(repo, dry_run=True))
 
     def test_bidirectional_calls_both_survive_degree_count_and_labeling(self):
         graph = {

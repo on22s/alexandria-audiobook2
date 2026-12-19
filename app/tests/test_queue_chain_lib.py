@@ -183,6 +183,23 @@ score_arms
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertEqual([], scored)
 
+    def test_arm_running_cleans_up_pidfile_when_interrupted_during_pgrep(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "arm.pid"
+            script = self.SCRIPT.read_text(encoding="utf-8")
+            start = script.index("arm_running() {")
+            end = script.index("\nscore_arms() {", start)
+            body = f"""set -uo pipefail
+mktemp() {{ : > "{pidfile.as_posix()}"; printf '%s\\n' "{pidfile.as_posix()}"; }}
+pgrep() {{ kill -TERM "${{BASHPID:-$$}}"; }}
+{script[start:end]}
+arm_running e
+"""
+            res = run_bash_fixture(["-c", body], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(0, res.returncode)
+            self.assertFalse(pidfile.exists(), "pidfile leaked after SIGTERM during pgrep")
+
 
 if __name__ == "__main__":
     unittest.main()

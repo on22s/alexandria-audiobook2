@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import threading
@@ -381,6 +382,64 @@ class SoundDesignDecodeTests(unittest.TestCase):
                 self.assertNotIn('-f', probe_cmds[0])
                 self.assertEqual(1, len(ffmpeg_cmds))
                 self.assertNotIn('-f', ffmpeg_cmds[0][:ffmpeg_cmds[0].index('-i')])
+
+    def test_partial_riff_or_wave_headers_do_not_force_wav_container_hint(self):
+        for label, payload in (
+            ('avi', b'RIFF' + struct.pack('<I', 12) + b'AVI ' + b'\x00' * 8),
+            ('webp', b'RIFF' + struct.pack('<I', 12) + b'WEBP' + b'\x00' * 8),
+            ('gt_riff_wave', b'XRIF' + struct.pack('<I', 12) + b'WAVE' + b'\x00' * 8),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                (root / 'source.bin').write_bytes(payload)
+                run, commands = decoder._run_owned_check, []
+                def record(command, *args, _commands=commands, _run=run, **kwargs):
+                    _commands.append(command)
+                    return _run(command, *args, **kwargs)
+                with patch.object(decoder, '_run_owned_check', side_effect=record), \
+                        self.assertRaises(Exception):
+                    self.decode(root, 'source.bin')
+                probe_cmds = [c for c in commands if c[0] == 'ffprobe']
+                self.assertEqual(1, len(probe_cmds))
+                self.assertNotIn('-f', probe_cmds[0])
+                for cmd in commands:
+                    if cmd[0] == 'ffmpeg' and '-i' in cmd:
+                        self.assertNotIn('-f', cmd[:cmd.index('-i')])
+        with self.subTest(case='id3_mp3_wave_at_8'), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            signal = 0.1 * np.sin(np.arange(24000) * 2 * np.pi * 440 / 24000)
+            sf.write(root / 'base.mp3', signal, 24000, format='MP3', subtype='MPEG_LAYER_III')
+            # ID3v2.3 header whose syncsafe size bytes 8..9 ('WA') and frame start 10..11 ('VE') spell b'WAVE'.
+            tag_size = (0x57 << 7) | 0x41
+            id3_header = b'ID3\x03\x00\x00\x00\x00\x57\x41' + b'VE' + b'\x00' * (tag_size - 2)
+            self.assertNotEqual(b'RIFF', id3_header[:4])
+            self.assertEqual(b'WAVE', id3_header[8:12])
+            (root / 'id3_wave.mp3').write_bytes(id3_header + (root / 'base.mp3').read_bytes())
+            run, commands = decoder._run_owned_check, []
+            def record(command, *args, _commands=commands, _run=run, **kwargs):
+                _commands.append(command)
+                return _run(command, *args, **kwargs)
+            with patch.object(decoder, '_run_owned_check', side_effect=record):
+                result = self.decode(root, 'id3_wave.mp3')
+            self.assertEqual('mp3', result['format'])
+            probe_cmds = [c for c in commands if c[0] == 'ffprobe']
+            ffmpeg_cmds = [c for c in commands if c[0] == 'ffmpeg' and '-i' in c]
+            self.assertEqual(1, len(probe_cmds))
+            self.assertNotIn('-f', probe_cmds[0])
+            self.assertEqual(1, len(ffmpeg_cmds))
+            self.assertNotIn('-f', ffmpeg_cmds[0][:ffmpeg_cmds[0].index('-i')])
+
+    def test_swr3_fallback_floors_single_high_rate_frame_to_one_output_frame(self):
+        for rate in (96000, 192000):
+            with self.subTest(rate=rate), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                sf.write(root / 'one.wav', np.array([0], dtype='<i4'), rate, subtype='PCM_32')
+                with patch.object(decoder, 'get_sound_design_resampler', return_value='swr3'):
+                    result = self.decode(root, 'one.wav')
+                raw = (root / 'asset.pcm').read_bytes()
+                self.assertEqual((1, 24000), (result['frames'], result['frame_rate']))
+                self.assertEqual(f'{decoder.CONVERSION}:swr3', result['conversion'])
+                self.assertEqual(b'\x00\x00\x00\x00', raw)
 
     def test_swr3_fallback_pads_short_cues_and_preserves_projected_length(self):
         cases = [

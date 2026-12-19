@@ -6,6 +6,7 @@
 #   python3 -c "import json,os;p='graphify-out/graph.json';g=json.load(open(p));g['directed']=True;json.dump(g,open(p+'.tmp','w'));os.replace(p+'.tmp',p)"
 #   rm graphify-out/.graphify_build_state.json
 #   graphify update . --force
+#   graphify cluster-only .
 # Treat graph output as a first list of callers and confirm with grep before
 # relying on completeness (especially for test files with function-local imports).
 ab_test_runtime/
