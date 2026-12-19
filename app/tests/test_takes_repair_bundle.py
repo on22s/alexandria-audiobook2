@@ -141,6 +141,40 @@ class DeliveryRetryPronunciationWarningTests(unittest.TestCase):
             losses, _ = ssb.get_publication_rule_report(str(root), token)
             self.assertEqual([{'reason': 'unavailable'}], losses)
 
+    def test_carry_publication_rule_report_merges_distinct_uids_and_unbound_new_losses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'state.json').write_text(json.dumps({'active_book_id': 'b1', 'book_generation': 'g1'}))
+            old_bytes = json.dumps([{'speaker': 'NARRATOR', 'text': 'Line one.', 'instruct': 'Calm.'}]).encode()
+            (root / 'annotated_script.json').write_bytes(old_bytes)
+            token = get_book_operation_token(str(root))
+            (root / ssb.RULE_LOSSES_NAME).write_text(json.dumps({
+                'book_token': token,
+                'script_sha256': hashlib.sha256(old_bytes).hexdigest(),
+                'pronunciation_rule_losses': [{'line': 1, 'uid': 'uid-1', 'reason': 'no_unique_match'}],
+            }))
+            new_bytes = json.dumps([{'speaker': 'NARRATOR', 'text': 'Line two.', 'instruct': 'Calm.'}]).encode()
+            rep, rem = ssb.carry_publication_rule_report_locked(
+                str(root), new_bytes, token=token,
+                new_losses=[{'line': 2, 'uid': 'uid-2', 'reason': 'no_prior_binding'}])
+            self.assertEqual([], rem)
+            saved = json.loads(rep[ssb.RULE_LOSSES_NAME])
+            self.assertEqual(2, len(saved['pronunciation_rule_losses']))
+            self.assertEqual({'uid-1', 'uid-2'}, {row['uid'] for row in saved['pronunciation_rule_losses']})
+
+            # Unbound publication passes new_losses from chunks with pronunciation_rules.
+            (root / ssb.RULE_LOSSES_NAME).unlink()
+            (root / 'chunks.json').write_text(json.dumps([
+                {'id': 0, 'uid': 'uid-p1', 'speaker': 'NARRATOR', 'text': 'Line one.',
+                 'instruct': 'Calm.', 'status': 'pending', 'audio_path': None,
+                 'pronunciation_rules': [{'word': 'foo', 'spoken': 'bar'}]},
+            ]))
+            with reuse_book_state(str(root)):
+                ssb._apply_active_publication_locked(
+                    str(root), {'annotated_script.json': new_bytes}, None)
+            losses_after, _ = ssb.get_publication_rule_report(str(root), token)
+            self.assertEqual([{'line': 1, 'uid': 'uid-p1', 'reason': 'no_prior_binding'}], losses_after)
+
 
 class RetiredTakeHistoryTests(unittest.TestCase):
     """#3097: retired takes go to a separate read-only bundle per book change."""
@@ -208,7 +242,28 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             self.assertEqual('uid-a0', rec['uid'])
             self.assertEqual('retired', rec['state'])
             self.assertTrue(rec['read_only'])
-            self.assertFalse(rec['has_restore_evidence'])
+            self.assertIs(False, rec['has_restore_evidence'])
+            self.assertEqual(bundle['bundle_id'], rec['bundle_id'])
+            self.assertEqual('book_load', rec['retired_reason'])
+            self.assertEqual(1, rec['take'])
+            self.assertEqual('rev1', rec['audio_revision'])
+            self.assertIsInstance(rec['shape'], dict)
+            self.assertEqual('bookA', bundle['book_label'])
+            self.assertEqual('bookA', rec['book_label'])
+
+            # Filtering list_retired_bundles and list by book_token and uid
+            self.assertEqual(1, len(history.list_retired_bundles(book_token=old_token, uid='uid-a0')))
+            self.assertEqual(0, len(history.list_retired_bundles(book_token=new_token)))
+            self.assertEqual(0, len(history.list_retired_bundles(book_token=old_token, uid='uid-other')))
+            self.assertEqual(1, history.list(book_token=old_token, uid='uid-a0')['total'])
+            self.assertEqual(0, history.list(book_token=old_token, uid='uid-other')['total'])
+            self.assertIsNone(history.list(book_token=old_token)['next_offset'])
+
+            # Wrong book_token or uid on open() refuses to open retired audio
+            with self.assertRaises(ValueError):
+                history.open(rec['version'], rec['sha256'], book_token=new_token, uid='uid-a0')
+            with self.assertRaises(ValueError):
+                history.open(rec['version'], rec['sha256'], book_token=old_token, uid='uid-other')
 
             # Listed via AudioTakeHistory.list and editor_take_history.get_editor_takes
             manager = ProjectManager(str(data_dir))
@@ -370,11 +425,72 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                 [{'uid': 'p1', 'status': 'pending', 'audio_path': None}], token))
             self.assertEqual(1, len(history.list_retired_bundles()))
 
-            # Corrupt committed bundle is skipped safely without hiding valid bundles
-            bad_bundle = project_root / RETIRED_HISTORY_DIR / ('c' * 32)
+            # Corrupt committed bundle sorted BEFORE a valid bundle does not stop loading valid bundles
+            bad_bundle = project_root / RETIRED_HISTORY_DIR / ('0' * 32)
             bad_bundle.mkdir(parents=True)
             (bad_bundle / 'manifest.json').write_text('{"version": 999}')
             self.assertEqual(1, len(history.list_retired_bundles()))
+
+            # Invalid book_token is rejected by archive_retired_takes
+            for bad_token in (None, 123, 'not-a-digest'):
+                with self.assertRaises(ValueError):
+                    history.archive_retired_takes([], bad_token)
+
+            # Invalid/pending rows before a valid row are skipped rather than breaking the loop
+            bundle2 = history.archive_retired_takes([
+                'not-a-dict',
+                {'uid': 'p-skip', 'status': 'pending', 'audio_path': 'voicelines/ok.wav'},
+                {'uid': 'bad-ext', 'status': 'done', 'audio_path': 'voicelines/ok.txt'},
+                {'uid': 'good-after-skips', 'status': 'done', 'audio_path': 'voicelines/ok.wav',
+                 'text': 'After skips', 'speaker': 'NARRATOR', 'take': 2, 'audio_revision': 'rev2'},
+            ], token, book_label='MyBook', reason='script_publication')
+            self.assertIsNotNone(bundle2)
+            self.assertEqual('script_publication', bundle2['reason'])
+            self.assertEqual('MyBook', bundle2['book_label'])
+            self.assertEqual(['good-after-skips'], [r['uid'] for r in bundle2['records']])
+
+            # v1 mutable archive with non-existent version reports unsupported restoration evidence
+            with self.assertRaisesRegex(ValueError, 'no supported restoration evidence'):
+                history.open_for_restore('f' * 32, 'e' * 64, token, 'missing-uid')
+
+    def test_validate_retired_manifest_rejects_malformed_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history = AudioTakeHistory(tmp)
+            bid = 'a' * 32
+            tok = 'b' * 64
+            ver = 'c' * 32
+            sha = 'd' * 64
+            valid_rec = dict(
+                version=ver, bundle_id=bid, book_token=tok, book_label='L', uid='u1',
+                sha256=sha, bytes=128, suffix='.wav', state='retired', read_only=True,
+                protected=True, created=100.0, captured={}, take=1, audio_revision='r1', shape={},
+            )
+            valid_doc = dict(
+                version=1, bundle_id=bid, read_only=True, created=100.0, reason='book_load',
+                book_token=tok, book_label='L', records=[valid_rec],
+            )
+            self.assertEqual(valid_doc, history._validate_retired_manifest(valid_doc, bid))
+
+            bad_docs = [
+                {**valid_doc, 'version': 2},
+                {**valid_doc, 'read_only': False},
+                {**valid_doc, 'bundle_id': 'f' * 32},
+                {**valid_doc, 'book_token': 'short'},
+                {**valid_doc, 'reason': ''},
+                {**valid_doc, 'created': -1},
+                {**valid_doc, 'records': 'not-a-list'},
+                {**valid_doc, 'records': [{**valid_rec, 'state': 'ready'}]},
+                {**valid_doc, 'records': [{**valid_rec, 'read_only': False}]},
+                {**valid_doc, 'records': [{**valid_rec, 'protected': False}]},
+                {**valid_doc, 'records': [{**valid_rec, 'book_token': 'e' * 64}]},
+                {**valid_doc, 'records': [{**valid_rec, 'uid': ''}]},
+                {**valid_doc, 'records': [{**valid_rec, 'bytes': 0}]},
+                {**valid_doc, 'records': [{**valid_rec, 'suffix': '.exe'}]},
+                {**valid_doc, 'records': [valid_rec, dict(valid_rec)]},
+            ]
+            for bad in bad_docs:
+                with self.assertRaises(ValueError):
+                    history._validate_retired_manifest(bad, bid)
 
     def test_retired_publication_rows_excludes_kept_takes_and_failed_publish_creates_no_bundle(self):
         rows = [
@@ -385,6 +501,7 @@ class RetiredTakeHistoryTests(unittest.TestCase):
         ]
         planned = [
             {'uid': 'u1', 'status': 'done', 'audio_path': 'voicelines/1.wav'},
+            {'uid': 'u2', 'status': 'pending', 'audio_path': 'voicelines/2.wav'},
         ]
         retired = ssb._get_retired_publication_rows(rows, planned)
         self.assertEqual(['u2'], [r['uid'] for r in retired])
@@ -420,7 +537,9 @@ class ContentRepairDeadlineTests(unittest.TestCase):
     """#2752: content-repair lock deadline is 1.0 s, busy book still refuses."""
 
     def test_constant_is_one_second_and_busy_book_still_refuses_after_deadline(self):
+        import inspect
         self.assertEqual(1.0, scripts_library.CONTENT_REPAIR_LOCK_TIMEOUT)
+        self.assertEqual(0.25, inspect.signature(scripts_library._saved_mutation_admission).parameters['timeout'].default)
         rows = [{'speaker': 'NARRATOR', 'text': 'Copyright Publisher', 'instruct': ' Neutral. '},
                 {'speaker': 'NARRATOR', 'text': 'The story began.', 'instruct': ' Calm. '}]
         app = FastAPI()

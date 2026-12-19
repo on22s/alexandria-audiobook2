@@ -21633,6 +21633,7 @@
   , "test_takes_repair_bundle": [
     "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_brief_script_file_lock_release_under_one_second_succeeds"
     , "tests.test_takes_repair_bundle.ContentRepairDeadlineTests.test_constant_is_one_second_and_busy_book_still_refuses_after_deadline"
+    , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_carry_publication_rule_report_merges_distinct_uids_and_unbound_new_losses"
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_preserves_unseen_warning_and_next_publication_keeps_it"
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_removes_stale_report_and_carries_corrupt_report"
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
@@ -21640,6 +21641,7 @@
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_multiple_changes_create_one_bundle_per_change_and_keep_mutable_history_intact"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_bundle_ignores_pending_crash_leftovers_and_blocks_traversal"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_publication_rows_excludes_kept_takes_and_failed_publish_creates_no_bundle"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_validate_retired_manifest_rejects_malformed_fields"
   ]
   , "test_task_claim_ownership": [
     "tests.test_task_claim_ownership.TaskClaimOwnershipTests.test_actual_book_load_keeps_started_export_reserved_after_legacy_flag_clears"
