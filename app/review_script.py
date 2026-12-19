@@ -418,6 +418,13 @@ def _wire_authorization_digest(profile):
     })
 
 
+def _has_bracket_role_entries(entries):
+    return any(
+        isinstance(entry, dict) and entry.get(BRACKET_ROLE_FIELD) in ('system', 'speech')
+        for entry in (entries or ())
+    )
+
+
 def get_completed_review_fingerprint(config, llm_config, params, args, client, model_name, source_text=None,
                                       *, entries=(), legacy=False, companions=None):
     generation_config = config.get('generation') or {}
@@ -472,6 +479,11 @@ def get_completed_review_fingerprint(config, llm_config, params, args, client, m
         identity['algorithm'] = REVIEW_SOURCE_SPAN_ALGORITHM_VERSION
         identity['review_source_sha256'] = (get_review_entries_fingerprint(source_text)
                                             if source_text is not None else None)
+    # Bind the bracket-role prompt rule only for books that carry bracket_role
+    # rows so plain books keep their exact default fingerprint while bracket
+    # books never resume or reuse a pre-fix checkpoint/receipt (#2989).
+    if _has_bracket_role_entries(entries):
+        identity['review_bracket_role_rule'] = REVIEW_BRACKET_ROLE_RULE
     if not legacy:
         # Bind the current identity to the credential that actually goes on the
         # wire. Rotating a referenced secret must invalidate receipts and
@@ -1875,20 +1887,26 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
     for variant, root in resolved_roots.items():
         if variant not in cfg or variant == root:
             continue
+        changed = False
         variant_cfg = copy.deepcopy(result[variant]) if variant in preserved else result[variant]
         if root not in result:
             result[root] = variant_cfg
+            changed = True
         else:
             existing = result[root]
             if isinstance(existing, dict) and isinstance(variant_cfg, dict):
                 for key, value in variant_cfg.items():
                     if key not in existing:
                         existing[key] = value
+                        changed = True
             elif isinstance(variant_cfg, dict):
                 result[root] = variant_cfg
+                changed = True
         if variant not in preserved:
             result.pop(variant, None)
-        moved += 1
+            changed = True
+        if changed:
+            moved += 1
     return result, moved
 
 
@@ -2925,6 +2943,8 @@ def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annota
             annotations.pop('spoken', None)
         result['speaker'] = SYSTEM_SPEAKER
         if get_case_folded(proposed) != get_case_folded(SYSTEM_SPEAKER):
+            for field in REVIEW_SPEAKER_FIELDS:
+                annotations.pop(field, None)
             return result, annotations, {
                 'code': 'review_bracket_role_preserved',
                 'message': (f"Bracket system row kept speaker {SYSTEM_SPEAKER} "
@@ -2947,6 +2967,8 @@ def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annota
         )
         if original_speaker:
             result['speaker'] = original_speaker
+            for field in REVIEW_SPEAKER_FIELDS:
+                annotations.pop(field, None)
             return result, annotations, {
                 'code': 'review_bracket_role_preserved',
                 'message': (f"Bracket speech row kept speaker {original_speaker} "
@@ -3724,8 +3746,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
             REVIEW_LABEL_SCHEMA, range(len(batch_entries))))
     else:
         user_prompt = usr_template.format(context=context, batch=batch_json)
-    if any(isinstance(entry, dict) and entry.get(BRACKET_ROLE_FIELD) in ('system', 'speech')
-           for entry in batch_entries):
+    if _has_bracket_role_entries(batch_entries):
         sys_prompt += '\n\n' + REVIEW_BRACKET_ROLE_RULE
 
     candidate = None

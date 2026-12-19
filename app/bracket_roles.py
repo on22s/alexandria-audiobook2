@@ -122,7 +122,7 @@ def _get_whole_bracket_shape_or_reason(paragraph):
     and excluded by the detector (#2988).
     """
     if is_damaged_html_tag(paragraph.strip()):
-        return None, "html_markup"
+        return "angle", "html_markup"
     spans = sorted((match.start(), match.end(), shape)
                    for shape, pattern in _SPAN_PATTERNS for match in pattern.finditer(paragraph))
     kept, last = [], -1
@@ -146,7 +146,11 @@ def _get_whole_bracket_shape_or_reason(paragraph):
         return None, None
     shape = shapes.pop()
     if has_non_alnum:
-        return shape, ("html_markup" if shape == "angle" and get_html_tag(paragraph.strip()) else "ornament")
+        is_html = shape == "angle" and all(
+            get_html_tag(paragraph[start:end]) or is_damaged_html_tag(paragraph[start:end])
+            for start, end, _ in kept
+        )
+        return shape, ("html_markup" if is_html else "ornament")
     return shape, None
 
 
@@ -262,20 +266,13 @@ def get_excluded_bracket_paragraph_counts(chunk, quote_analysis, roles, *, syste
     for start, end in _iter_paragraphs(chunk):
         text = chunk[start:end]
         shape, excluded = _get_whole_bracket_shape_or_reason(text)
-        if excluded == "html_markup":
-            if roles.get("angle", "narration") != "narration":
-                counts["html_markup"] += 1
-            continue
         role = roles.get(shape, "narration") if shape else "narration"
         if role == "narration":
-            continue
-        if excluded == "ornament":
-            counts["ornament"] += 1
             continue
         if not any(low <= start and end <= high for low, high in narration):
             counts["inside_quotation"] += 1
             continue
-        if shape == "angle" and "<" in text:
+        if shape == "angle" and "<" in text and "\n" in text:
             for line in re.finditer(r"[^\n]+", text):
                 left = start + line.start() + len(line[0]) - len(line[0].lstrip())
                 right = start + line.start() + len(line[0].rstrip())
@@ -286,6 +283,13 @@ def get_excluded_bracket_paragraph_counts(chunk, quote_analysis, roles, *, syste
                     _, line_excluded = _get_whole_bracket_shape_or_reason(chunk[left:right])
                     if line_excluded in ("html_markup", "ornament"):
                         counts[line_excluded] += 1
+            continue
+        if excluded in ("html_markup", "ornament"):
+            counts[excluded] += 1
+            continue
+        if shape == "angle" and "<" in text:
+            if html.get(start, "story") == "markup":
+                counts["html_markup"] += 1
     counts["total"] = counts["html_markup"] + counts["inside_quotation"] + counts["ornament"]
     return counts
 
