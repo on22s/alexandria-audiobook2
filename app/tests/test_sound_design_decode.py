@@ -13,6 +13,7 @@ import soundfile as sf
 from sound_design_decode import decode_sound_design_asset
 import sound_design_decode as decoder
 from audio_validation import GeneratedAudioError
+from media_process import MediaProcessError
 from tts import ExportCancelled
 
 
@@ -397,7 +398,7 @@ class SoundDesignDecodeTests(unittest.TestCase):
                     _commands.append(command)
                     return _run(command, *args, **kwargs)
                 with patch.object(decoder, '_run_owned_check', side_effect=record), \
-                        self.assertRaises(Exception):
+                        self.assertRaises((MediaProcessError, ValueError)):
                     self.decode(root, 'source.bin')
                 probe_cmds = [c for c in commands if c[0] == 'ffprobe']
                 self.assertEqual(1, len(probe_cmds))
