@@ -106,7 +106,7 @@ def truncate_for_supervision(prompt_ids, answer_ids, max_len):
             [-100] * len(kept_prompt) + kept_answer)
 
 
-def build_examples(paths, tokenizer_name=None, label_field="teacher"):
+def build_examples(paths, label_field="teacher"):
     """One (prompt, completion) pair per teacher-labelled row.
 
     The prompt mirrors what attribute_batch builds so the adapter transfers to

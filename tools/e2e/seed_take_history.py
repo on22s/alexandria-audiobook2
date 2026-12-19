@@ -19,7 +19,12 @@ import soundfile as sf
 from project import ProjectManager
 from book_state_transaction import ensure_book_state
 from take_retention import get_take_history_policy, set_take_history_policy
-from tests.test_take_restoration import TakeRestorationTests
+from take_history_fixture import (
+    build_fixture_engine,
+    capture_fixture_admission,
+    render_fixture_audio,
+    use_fixture_owner,
+)
 
 
 def main(data_dir):
@@ -40,9 +45,8 @@ def main(data_dir):
     manager.save_chunks([dict(id=0, uid='line', text='Original synthetic words.',
         speaker='NARRATOR', instruct='', take=2, status='done',
         audio_path='voicelines/prior.wav', audio_revision='original-revision')])
-    case = TakeRestorationTests()
-    with case.owner():
-        engine = case.engine()
+    with use_fixture_owner():
+        engine = build_fixture_engine()
         (target / 'config.json').write_text(json.dumps({'tts': {
             **engine.get_model_settings(), 'synthesis_recovery': engine._synthesis_recovery}}))
         manager.invalidate_config_cache()
@@ -52,8 +56,8 @@ def main(data_dir):
             set_take_history_policy(manager, True,
                                     get_take_history_policy(str(target))['revision'])
         chunk = manager.load_chunks()[0]
-        parent, admitted = case.admission(manager, engine, chunk)
-        pcm, _, synthesis, observed = case.render(target, engine, parent, chunk)
+        parent, admitted = capture_fixture_admission(manager, engine, chunk)
+        pcm, _, synthesis, observed = render_fixture_audio(target, engine, parent, chunk)
         manager._publish_generated_chunk_audio(
             {**chunk, '_synthesis_receipt': synthesis, '_speech_input': observed},
             str(pcm), 'NARRATOR', recovery_parent=parent, publication_admission=admitted)

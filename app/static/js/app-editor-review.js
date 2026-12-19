@@ -499,8 +499,10 @@ function createReviewAction(review, key, label, message, post, failure) {
         try {
             await post();
         } catch (error) {
-            showActionError(failure, error,
-                t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+            if (review.book_token === chunkSnapshotBookToken) {
+                showActionError(failure, error,
+                    t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+            }
         } finally {
             pendingReviewActions.delete(button.value);
             if (review.book_token === chunkSnapshotBookToken) { await refreshEditorReview(); }
@@ -516,9 +518,15 @@ function renderPronunciationDismissal(list, review) {
     list.appendChild(createReviewAction(review, [revision],
         t('editor.review.queue.pronunciation-dismiss', 'Dismiss pronunciation warnings'),
         t('editor.review.queue.pronunciation-confirm', 'Dismiss these warnings? This will not restore the lost pronunciation rules.'),
-        () => API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
-            expected_book_token: review.book_token, expected_revision: revision
-        }), t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
+        async () => {
+            const result = await API.post('/api/chunks/quality/dismiss-pronunciation-losses', {
+                expected_book_token: review.book_token, expected_revision: revision
+            });
+            if (result?.dismissed !== true && review.book_token === chunkSnapshotBookToken) {
+                showToast(t('editor.review.queue.pronunciation-refused',
+                    'Pronunciation warnings were not dismissed because they changed, are already cleared or unavailable, or this book is no longer active. Refresh Editor if needed and check the current warnings.'), 'warning');
+            }
+        }, t('editor.review.queue.pronunciation-failed', 'Could not dismiss the pronunciation warnings.')));
 }
 
 function renderMissingDeliveryClips(list, review) {

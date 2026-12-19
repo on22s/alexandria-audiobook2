@@ -195,8 +195,10 @@ Resource ceilings. `sandbox.py run` re-executes itself (same PID) through
 unless its cgroup already has ceilings at least that tight, and checks the ceilings it
 gets with the same `limits_ok()`. Full runs on the same commit peaked at 649 to 913 MiB
 in that scope over five measurements (page cache included), so 2 GiB is at least 2.2
-times the need. They peaked at 27 or 28 tasks, threads included. 128 leaves room for
-anyio's 40-thread pool and asyncio's default executor on top of that. With no swap, the kernel stops
+times the need. They peaked at 27 or 28 tasks, threads included, before `serve.sh` set
+`OPENBLAS_NUM_THREADS=1` so OpenBLAS does not spawn one thread per CPU (not yet re-measured
+after the pin). 128 leaves room for anyio's 40-thread pool and asyncio's default executor
+(at most 32) on top of that. With no swap, the kernel stops
 the sandbox at the ceiling instead of swapping it out. `CPUWeight=idle` lets the desktop
 go first, as `nice 19` did when everything shared one cgroup.
 

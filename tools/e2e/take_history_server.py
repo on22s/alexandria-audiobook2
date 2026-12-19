@@ -28,9 +28,9 @@ def main():
     _require_fixture(os.environ['ALEXANDRIA_DATA_DIR'])
     from project import ProjectManager
     from synthesis_recovery_serving import NativeRecoveryServingIdentity
-    from tests.test_take_restoration import TakeRestorationTests
+    from take_history_fixture import build_fixture_engine
 
-    engine = TakeRestorationTests().engine()
+    engine = build_fixture_engine()
     ProjectManager.get_engine = lambda self, *args, **kwargs: engine
     identity = NativeRecoveryServingIdentity('b' * 64, 'c' * 64, 'd' * 64)
     import synthesis_recovery_serving as serving
