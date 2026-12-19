@@ -66,6 +66,7 @@ class LocalUiAssetTests(unittest.TestCase):
                           '/static/js/app-casting-research.js?v=__APP_BUILD__',
                           '/static/css/casting.css?v=__APP_BUILD__',
                           '/static/css/navbar-theme.css?v=__APP_BUILD__',
+                          '/static/css/pc98-theme.css?v=__APP_BUILD__',
                           '/static/css/phone-layout.css?v=__APP_BUILD__',
                           '/static/js/app-phone-layout.js?v=__APP_BUILD__',
                           '/static/js/app-publication.js?v=__APP_BUILD__',
@@ -122,7 +123,7 @@ class LocalUiAssetTests(unittest.TestCase):
     def test_all_referenced_fonts_and_pinned_provenance_files_are_delivered(self):
         vendor = STATIC / 'vendor'
         manifest = json.loads((vendor / 'provenance.json').read_text())['assets']
-        self.assertEqual(17, len(manifest))
+        self.assertEqual(22, len(manifest))
         app = FastAPI()
         app.mount('/static', StaticFiles(directory=STATIC), name='static')
         with TestClient(app) as client:

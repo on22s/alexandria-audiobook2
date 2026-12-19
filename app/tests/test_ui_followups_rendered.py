@@ -66,8 +66,8 @@ def get_rendered_cases(width):
     data = get_browser_result(source, width)
     if data.get('error'):
         raise RuntimeError(data['error'])
-    if len(data['rows']) != 6:
-        raise RuntimeError('All six themes must render')
+    if len(data['rows']) != 8:
+        raise RuntimeError('All eight themes must render')
     return data['rows']
 
 
