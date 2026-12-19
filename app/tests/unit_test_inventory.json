@@ -2172,7 +2172,8 @@
     , "tests.test_book_preflight_ownership.BookPreflightOwnershipTests.test_real_child_cancel_keeps_claim_until_child_reaped"
   ]
   , "test_book_read_faults": [
-    "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_distinguishes_missing_files_from_book_faults"
+    "tests.test_book_read_faults.BookReadFaultTests.test_audiobook_download_returns_409_immediately_under_book_lock_contention"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_distinguishes_missing_files_from_book_faults"
     , "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_logs_validation_reason_and_keeps_valid_pending_as_409"
     , "tests.test_book_read_faults.BookReadFaultTests.test_download_and_export_reads_report_damaged_journal_without_recovery"
     , "tests.test_book_read_faults.BookReadFaultTests.test_export_reader_admission_timeout_is_409_and_body_transaction_error_propagates"
@@ -4550,7 +4551,13 @@
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_a_name_off_the_list_is_not_followed"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_a_reassigned_alias_is_not_assumed_to_be_a_section"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_a_tracked_name_is_assumed_to_be_its_section"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_alias_cancel_and_bind_branches"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_aliases_respect_lexical_scope"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_chained_and_subscript_reads_require_a_config_receiver"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_class_body_alias_does_not_leak_into_methods"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_comprehension_and_class_header_scoping"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_every_read_config_key_is_declared"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_nonlocal_global_match_and_import_rebindings"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_profile_subscript_is_not_a_config_key"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_receiver_call_arguments_are_not_followed"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_scan_detects_a_get_keyword_read"
@@ -4559,6 +4566,7 @@
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_scan_follows_a_chained_get_receiver"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_scan_follows_a_chained_subscript_receiver"
     , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_scan_follows_a_plain_alias"
+    , "tests.test_config_key_coverage.ConfigReadCoverageTests.test_starred_targets_tuple_unpacking_and_chained_assign"
     , "tests.test_config_key_coverage.ScanScopeTests.test_scan_reads_our_modules_and_not_a_virtualenv_beside_them"
   ]
   , "test_config_numbers_js": [
@@ -16464,6 +16472,7 @@
     , "tests.test_release_verifier.ReleaseVerifierTests.test_keyboard_interrupt_stops_child_group_before_propagating"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_non_utf8_child_output_is_shown_not_fatal"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_python_compilation_includes_nonignored_untracked_files"
+    , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_applies_to_post_loop_wait_after_stdout_closes"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_stops_noisy_loop_and_rejects_invalid_timeout"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_shard_unit_gate_timeout_fails_with_shard_named_and_stops_process_tree"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_stalled_git_fsmonitor_fails_with_bounded_owned_cleanup"
