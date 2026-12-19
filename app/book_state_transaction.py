@@ -97,6 +97,26 @@ BOOK_JOURNAL_UNCERTAIN_DETAIL = (
 BOOK_EXCHANGE_DIVERGED_DETAIL = (
     'The book journal names changed during an exchange; inspect it with the book recovery tool before retrying.')
 BOOK_STORAGE_FAILURE_DETAIL = 'Book storage could not be accessed; check the server log and retry.'
+BOOK_DISK_FULL_KEY = 'error.voice.disk_full'
+BOOK_DISK_FULL_DETAIL = 'The disk is full. Free up space and try again.'
+_WINERROR_DISK_FULL = 112
+
+
+def _is_disk_full_error(error):
+    """True when error or its exception chain is an OS disk-full failure."""
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and (
+                current.errno == errno.ENOSPC
+                or getattr(current, 'winerror', None) == _WINERROR_DISK_FULL):
+            return True
+        next_error = current.__cause__
+        if next_error is None and not current.__suppress_context__:
+            next_error = current.__context__
+        current = next_error
+    return False
 
 
 @dataclass(frozen=True)
@@ -127,6 +147,8 @@ def get_book_fault_response(error):
         return BookFaultResponse(409, BOOK_JOURNAL_UNCERTAIN_DETAIL)
     if isinstance(error, BookExchangeDiverged):
         return BookFaultResponse(409, BOOK_EXCHANGE_DIVERGED_DETAIL)
+    if isinstance(error, OSError) and _is_disk_full_error(error):
+        return BookFaultResponse(507, BOOK_DISK_FULL_DETAIL, BOOK_DISK_FULL_KEY)
     if isinstance(error, (OSError, RecursionError)):
         return BookFaultResponse(409, BOOK_STORAGE_FAILURE_DETAIL)
     return None

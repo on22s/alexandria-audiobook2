@@ -1,0 +1,569 @@
+"""Tests for #3442 (HTTP 507 on disk-full book faults) and #3422 (Rule 18 JS braces)."""
+import errno
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import book_state_transaction as books
+import core
+from routers import editor
+from tests.test_chunk_lock_journal_safety import editor_http_fixture
+import voice_storage
+
+JS_DIR = Path(__file__).resolve().parent.parent / 'static' / 'js'
+
+_REGEX_PREV_KEYWORDS = frozenset({
+    'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
+    'new', 'instanceof', 'yield', 'await', 'else', 'do',
+})
+_REGEX_PREV_PUNCT = frozenset('(,=[!&|?{};:+-*%~^<>')
+_COND_KEYWORDS = frozenset({'if', 'for', 'while', 'with'})
+
+
+def _scan_template_tail(source, start, line, tokens, template_brace_stack):
+    """Continue scanning a template literal after opening ` or interpolation }."""
+    n = len(source)
+    i = start
+    start_line = line
+    while i < n:
+        c = source[i]
+        if c == '\\':
+            if i + 1 < n and source[i + 1] == '\n':
+                line += 1
+            i += 2
+            continue
+        if c == '\n':
+            line += 1
+            i += 1
+            continue
+        if c == '`':
+            i += 1
+            tokens.append(('literal', '`', start_line))
+            return i, line, ('literal', '`', False)
+        if c == '$' and i + 1 < n and source[i + 1] == '{':
+            tokens.append(('punct', '${', line))
+            template_brace_stack.append(0)
+            return i + 2, line, ('punct', '{', False)
+        i += 1
+    return i, line, ('literal', '`', False)
+
+
+def tokenize_js(source):
+    """Tokenize JS source into (kind, value, line) tuples, ignoring comments and literal bodies."""
+    tokens = []
+    n = len(source)
+    i = 0
+    line = 1
+    template_brace_stack = []
+    paren_stack = []
+    prev_kind = None
+    prev_val = None
+    prev_closed_cond = False
+
+    def _can_start_regex():
+        if prev_kind is None:
+            return True
+        if prev_kind == 'word':
+            return prev_val in _REGEX_PREV_KEYWORDS
+        if prev_kind == 'punct':
+            if prev_val == ')':
+                return prev_closed_cond
+            if prev_val in ('++', '--'):
+                return False
+            return prev_val in _REGEX_PREV_PUNCT or prev_val == '=>'
+        return False
+
+    while i < n:
+        ch = source[i]
+        if ch == '\n':
+            line += 1
+            i += 1
+            continue
+        if ch in ' \t\r\f\v':
+            i += 1
+            continue
+        if ch == '/' and i + 1 < n and source[i + 1] == '/':
+            i += 2
+            while i < n and source[i] != '\n':
+                i += 1
+            continue
+        if ch == '/' and i + 1 < n and source[i + 1] == '*':
+            i += 2
+            while i + 1 < n and not (source[i] == '*' and source[i + 1] == '/'):
+                if source[i] == '\n':
+                    line += 1
+                i += 1
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            start_line = line
+            i += 1
+            while i < n:
+                c = source[i]
+                if c == '\\':
+                    if i + 1 < n and source[i + 1] == '\n':
+                        line += 1
+                    i += 2
+                    continue
+                if c == '\n':
+                    line += 1
+                if c == quote:
+                    i += 1
+                    break
+                i += 1
+            tokens.append(('literal', quote, start_line))
+            prev_kind, prev_val, prev_closed_cond = 'literal', quote, False
+            continue
+        if ch == '`':
+            i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
+                source, i + 1, line, tokens, template_brace_stack)
+            continue
+        if ch == '/' and _can_start_regex():
+            start_line = line
+            i += 1
+            in_class = False
+            while i < n:
+                c = source[i]
+                if c == '\\':
+                    i += 2
+                    continue
+                if c == '[':
+                    in_class = True
+                    i += 1
+                    continue
+                if c == ']' and in_class:
+                    in_class = False
+                    i += 1
+                    continue
+                if c == '/' and not in_class:
+                    i += 1
+                    while i < n and source[i].isalpha():
+                        i += 1
+                    break
+                if c == '\n':
+                    line += 1
+                    break
+                i += 1
+            tokens.append(('literal', '/', start_line))
+            prev_kind, prev_val, prev_closed_cond = 'literal', '/', False
+            continue
+        if ch.isalpha() or ch in ('_', '$'):
+            start = i
+            i += 1
+            while i < n and (source[i].isalnum() or source[i] in ('_', '$')):
+                i += 1
+            word = source[start:i]
+            tokens.append(('word', word, line))
+            prev_kind, prev_val, prev_closed_cond = 'word', word, False
+            continue
+        if ch.isdigit():
+            start = i
+            i += 1
+            while i < n and (source[i].isalnum() or source[i] in ('_', '.')):
+                i += 1
+            tokens.append(('literal', source[start:i], line))
+            prev_kind, prev_val, prev_closed_cond = 'literal', '0', False
+            continue
+        if ch == '}' and template_brace_stack:
+            if template_brace_stack[-1] == 0:
+                template_brace_stack.pop()
+                tokens.append(('punct', '}$', line))
+                i, line, (prev_kind, prev_val, prev_closed_cond) = _scan_template_tail(
+                    source, i + 1, line, tokens, template_brace_stack)
+                continue
+            template_brace_stack[-1] -= 1
+        elif ch == '{' and template_brace_stack:
+            template_brace_stack[-1] += 1
+
+        two = source[i:i + 2]
+        if two in ('=>', '++', '--') or (
+                two == '?.' and (i + 2 >= n or not source[i + 2].isdigit())):
+            tokens.append(('punct', two, line))
+            prev_kind, prev_val, prev_closed_cond = 'punct', two, False
+            i += 2
+            continue
+
+        closed_cond = False
+        if ch == '(':
+            is_cond = (
+                (prev_kind == 'word' and prev_val in _COND_KEYWORDS)
+                or (
+                    prev_kind == 'word' and prev_val == 'await'
+                    and len(tokens) >= 2 and tokens[-2][:2] == ('word', 'for')
+                )
+            )
+            paren_stack.append(is_cond)
+        elif ch == ')':
+            closed_cond = paren_stack.pop() if paren_stack else False
+
+        tokens.append(('punct', ch, line))
+        prev_kind, prev_val, prev_closed_cond = 'punct', ch, closed_cond
+        i += 1
+
+    return tokens
+
+
+def find_unbraced_control_flow(source):
+    """Return [(line, keyword), ...] for unbraced if/else/for/while bodies (Rule 18)."""
+    tokens = tokenize_js(source)
+    violations = []
+    n = len(tokens)
+    brace_depth = 0
+    do_brace_depths = []
+    expect_do_while_after_close = False
+
+    i = 0
+    while i < n:
+        kind, val, line = tokens[i]
+        prev = tokens[i - 1] if i > 0 else None
+        nxt = tokens[i + 1] if i + 1 < n else None
+
+        if kind == 'punct' and val == '{':
+            brace_depth += 1
+            expect_do_while_after_close = False
+            i += 1
+            continue
+        if kind == 'punct' and val == '}':
+            if do_brace_depths and do_brace_depths[-1] == brace_depth:
+                do_brace_depths.pop()
+                expect_do_while_after_close = True
+            else:
+                expect_do_while_after_close = False
+            brace_depth = max(0, brace_depth - 1)
+            i += 1
+            continue
+
+        is_prop = prev is not None and prev[0] == 'punct' and prev[1] in ('.', '?.')
+        is_key = nxt is not None and nxt[0] == 'punct' and nxt[1] == ':'
+
+        if kind == 'word' and not is_prop and not is_key:
+            if val == 'do':
+                if nxt is not None and nxt[:2] == ('punct', '{'):
+                    do_brace_depths.append(brace_depth + 1)
+                expect_do_while_after_close = False
+                i += 1
+                continue
+
+            if val == 'while' and expect_do_while_after_close:
+                expect_do_while_after_close = False
+                i += 1
+                continue
+
+            expect_do_while_after_close = False
+
+            if val == 'else':
+                if nxt is not None and nxt[:2] not in (('punct', '{'), ('word', 'if')):
+                    violations.append((line, 'else'))
+                i += 1
+                continue
+
+            if val in ('if', 'for', 'while'):
+                j = i + 1
+                if val == 'for' and j < n and tokens[j][:2] == ('word', 'await'):
+                    j += 1
+                if j < n and tokens[j][:2] == ('punct', '('):
+                    depth = 1
+                    j += 1
+                    while j < n and depth > 0:
+                        if tokens[j][:2] == ('punct', '('):
+                            depth += 1
+                        elif tokens[j][:2] == ('punct', ')'):
+                            depth -= 1
+                        j += 1
+                    if j < n and tokens[j][:2] != ('punct', '{'):
+                        violations.append((line, val))
+                i += 1
+                continue
+
+        expect_do_while_after_close = False
+        i += 1
+
+    return violations
+
+
+def _make_winerror_oserror(winerror, err=None, message='There is not enough space on the disk'):
+    exc = OSError(err, message)
+    exc.winerror = winerror
+    return exc
+
+
+class BookDiskFullFaultTests(unittest.TestCase):
+    """#3442: ENOSPC / Windows ERROR_DISK_FULL maps to HTTP 507 across book faults."""
+
+    def test_direct_enospc_matches_translate_disk_full(self):
+        err = OSError(errno.ENOSPC, 'No space left on device', '/synthetic/book/chunks.json')
+        fault = books.get_book_fault_response(err)
+        self.assertEqual(
+            books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+            fault,
+        )
+        self.assertEqual('The disk is full. Free up space and try again.', fault.detail)
+        self.assertEqual('error.voice.disk_full', fault.key)
+        self.assertNotIn('/synthetic/book', fault.detail)
+
+        with self.assertRaises(core.AppError) as raised_book:
+            voice_storage.raise_book_fault(err)
+        with self.assertRaises(core.AppError) as raised_voice:
+            with voice_storage.translate_disk_full():
+                raise err
+
+        self.assertEqual(raised_voice.exception.status_code, raised_book.exception.status_code)
+        self.assertEqual(raised_voice.exception.detail, raised_book.exception.detail)
+        self.assertEqual(raised_voice.exception.message_key, raised_book.exception.message_key)
+        self.assertEqual(507, raised_book.exception.status_code)
+
+    def test_winerror_112_maps_to_507_and_other_winerrors_stay_409(self):
+        for err_code in (None, errno.EIO, errno.ENOSPC):
+            win_full = _make_winerror_oserror(112, err=err_code)
+            with self.subTest(err_code=err_code):
+                fault = books.get_book_fault_response(win_full)
+                self.assertEqual(
+                    books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+                    fault,
+                )
+                with self.assertRaises(core.AppError) as raised:
+                    voice_storage.raise_book_fault(win_full)
+                self.assertEqual(507, raised.exception.status_code)
+                self.assertEqual('error.voice.disk_full', raised.exception.message_key)
+
+        win_denied = _make_winerror_oserror(5, err=errno.EACCES, message='Access is denied')
+        self.assertEqual(
+            books.BookFaultResponse(409, books.BOOK_STORAGE_FAILURE_DETAIL),
+            books.get_book_fault_response(win_denied),
+        )
+
+    def test_chained_cause_and_context_disk_full_map_to_507(self):
+        # Explicit __cause__ chain (direct and multi-hop)
+        try:
+            try:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            except OSError as cause:
+                raise OSError(errno.EIO, 'Book write failed') from cause
+        except OSError as wrapped:
+            self.assertEqual(
+                books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+                books.get_book_fault_response(wrapped),
+            )
+
+        try:
+            try:
+                try:
+                    raise _make_winerror_oserror(112, err=None)
+                except OSError as cause:
+                    raise RuntimeError('intermediate failure') from cause
+            except RuntimeError as mid:
+                raise OSError(errno.EIO, 'outer storage failure') from mid
+        except OSError as multi_hop:
+            self.assertEqual(
+                books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+                books.get_book_fault_response(multi_hop),
+            )
+
+        # Implicit __context__ chain (without explicit __cause__)
+        contextual = OSError(errno.EIO, 'Secondary cleanup failure')
+        contextual.__context__ = OSError(errno.ENOSPC, 'No space left on device')
+        self.assertEqual(
+            books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
+            books.get_book_fault_response(contextual),
+        )
+
+        # Explicitly suppressed context (`from None`) does NOT inherit ENOSPC
+        try:
+            try:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            except OSError:
+                raise OSError(errno.EIO, 'Unrelated storage failure') from None
+        except OSError as suppressed:
+            self.assertEqual(
+                books.BookFaultResponse(409, books.BOOK_STORAGE_FAILURE_DETAIL),
+                books.get_book_fault_response(suppressed),
+            )
+
+    def test_cyclic_cause_chain_terminates_as_409(self):
+        first = OSError(errno.EIO, 'first')
+        second = OSError(errno.EACCES, 'second')
+        first.__cause__ = second
+        second.__cause__ = first
+        self.assertEqual(
+            books.BookFaultResponse(409, books.BOOK_STORAGE_FAILURE_DETAIL),
+            books.get_book_fault_response(first),
+        )
+
+    def test_non_enospc_oserrors_and_other_book_faults_unchanged(self):
+        for err_code in (errno.EACCES, errno.ENOENT, errno.EIO):
+            err = OSError(err_code, 'synthetic storage fault', '/synthetic/book/state.json')
+            with self.subTest(err_code=err_code):
+                self.assertEqual(
+                    books.BookFaultResponse(409, books.BOOK_STORAGE_FAILURE_DETAIL),
+                    books.get_book_fault_response(err),
+                )
+                with self.assertRaises(core.AppError) as raised:
+                    voice_storage.raise_book_fault(err)
+                self.assertEqual(409, raised.exception.status_code)
+                self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, raised.exception.detail)
+                self.assertEqual('safety.generation.book_recovery_detail', raised.exception.message_key)
+
+        self.assertEqual(
+            books.BookFaultResponse(409, books.BOOK_STORAGE_FAILURE_DETAIL),
+            books.get_book_fault_response(RecursionError('synthetic')),
+        )
+        self.assertEqual(
+            books.BookFaultResponse(409, books.BOOK_STATE_BUSY_DETAIL, books.BOOK_STATE_BUSY_KEY),
+            books.get_book_fault_response(TimeoutError('busy')),
+        )
+
+        # Uncertain publication caused by ENOSPC must stay 409 uncertain, never masked as 507
+        uncertain = books.BookJournalPublicationUncertain('uncertain')
+        uncertain.__cause__ = OSError(errno.ENOSPC, 'No space left on device')
+        self.assertEqual(
+            books.BookFaultResponse(409, books.BOOK_JOURNAL_UNCERTAIN_DETAIL),
+            books.get_book_fault_response(uncertain),
+        )
+
+        # Plain ValueError with ENOSPC cause stays caller-owned refusal (None)
+        val_err = ValueError('invalid input')
+        val_err.__cause__ = OSError(errno.ENOSPC, 'No space left on device')
+        self.assertIsNone(books.get_book_fault_response(val_err))
+
+
+class EditorDiskFullRouteTests(unittest.TestCase):
+    """#3442: FastAPI TestClient routes return HTTP 507 with zero leaked paths on ENOSPC."""
+
+    def _build_client(self):
+        app = FastAPI()
+        app.include_router(editor.router)
+        app.add_exception_handler(core.AppError, core.handle_app_error)
+        return TestClient(app, raise_server_exceptions=False)
+
+    def test_post_chunk_update_enospc_and_winerror_112_return_507_without_paths(self):
+        with editor_http_fixture() as (root, _, _, _):
+            book_token = 'a' * 64
+            url = f'/api/chunks/0?expected_book_token={book_token}&expected_uid=line-0'
+            leaked_path = str(root / 'chunks.json')
+
+            enospc = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
+            win_full = _make_winerror_oserror(112, err=None, message=f'disk full at {leaked_path}')
+            chained = OSError(errno.EIO, f'write failed at {leaked_path}')
+            chained.__cause__ = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
+
+            with self._build_client() as client:
+                for label, exc in (('enospc', enospc), ('winerror_112', win_full), ('chained', chained)):
+                    with self.subTest(case=label), patch.object(
+                            editor, 'apply_chunk_update', side_effect=exc):
+                        response = client.post(url, json={'text': 'Updated synthetic sentence.'})
+                    self.assertEqual(507, response.status_code, response.text)
+                    self.assertEqual(
+                        {'detail': books.BOOK_DISK_FULL_DETAIL, 'message_key': books.BOOK_DISK_FULL_KEY},
+                        response.json(),
+                    )
+                    self.assertNotIn(str(root), response.text)
+
+                for label, exc in (
+                        ('eacces', OSError(errno.EACCES, 'Permission denied', leaked_path)),
+                        ('eio', OSError(errno.EIO, 'I/O error', leaked_path))):
+                    with self.subTest(case=label), patch.object(
+                            editor, 'apply_chunk_update', side_effect=exc):
+                        response = client.post(url, json={'text': 'Updated synthetic sentence.'})
+                    self.assertEqual(409, response.status_code, response.text)
+                    body = response.json()
+                    self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, body['detail'])
+                    self.assertNotIn(str(root), response.text)
+
+    def test_get_chunks_enospc_returns_507_and_eio_returns_409_without_paths(self):
+        with editor_http_fixture() as (root, _, _, _):
+            leaked_path = str(root / 'annotated_script.json')
+            enospc = OSError(errno.ENOSPC, 'No space left on device', leaked_path)
+            chained = OSError(errno.EIO, f'read failed at {leaked_path}')
+            chained.__cause__ = _make_winerror_oserror(112, err=None, message=leaked_path)
+
+            with self._build_client() as client:
+                for label, exc in (('enospc', enospc), ('chained_win112', chained)):
+                    with self.subTest(case=label), patch.object(
+                            editor, '_ensure_editor_chunks', side_effect=exc):
+                        response = client.get('/api/chunks')
+                    self.assertEqual(507, response.status_code, response.text)
+                    self.assertEqual(
+                        {'detail': books.BOOK_DISK_FULL_DETAIL, 'message_key': books.BOOK_DISK_FULL_KEY},
+                        response.json(),
+                    )
+                    self.assertNotIn(str(root), response.text)
+
+                with patch.object(
+                        editor, '_ensure_editor_chunks',
+                        side_effect=OSError(errno.EIO, 'I/O error', leaked_path)):
+                    response = client.get('/api/chunks')
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertEqual(books.BOOK_STORAGE_FAILURE_DETAIL, response.json()['detail'])
+                self.assertNotIn(str(root), response.text)
+
+
+class JsRule18CurlyEnforcementTests(unittest.TestCase):
+    """#3422: Enforce CLAUDE Rule 18 (braces on if/else/for/while) across app/static/js/*.js."""
+
+    def test_all_frontend_js_files_enforce_rule_18_braces(self):
+        js_files = sorted(JS_DIR.glob('*.js'))
+        names = {path.name for path in js_files}
+        self.assertGreater(len(js_files), 0)
+        for required in (
+                'app-sound-assets.js',
+                'app-translated-edition.js',
+                'app-scripts.js',
+                'app-reports.js'):
+            self.assertIn(required, names)
+
+        violations = []
+        for path in js_files:
+            source = path.read_text(encoding='utf-8')
+            for line, keyword in find_unbraced_control_flow(source):
+                violations.append(f'{path.name}:{line} ({keyword})')
+        self.assertEqual(
+            [],
+            violations,
+            'Rule 18 violation: unbraced JS control-flow body:\n' + '\n'.join(violations),
+        )
+
+    def test_checker_rejects_unbraced_control_flow_bodies(self):
+        bad_cases = [
+            ('single_line_if', 'if (x) return;', [(1, 'if')]),
+            ('multiline_if', 'if (x)\n  return;', [(1, 'if')]),
+            ('unbraced_else', 'if (x) { a(); } else return;', [(1, 'else')]),
+            ('unbraced_for', 'for (const a of b) f(a);', [(1, 'for')]),
+            ('unbraced_for_await', 'async function g(b) { for await (const a of b) f(a); }', [(1, 'for')]),
+            ('unbraced_while', 'while (x) step();', [(1, 'while')]),
+            ('while_after_do_while', 'do { step(); } while (a); while (b) step();', [(1, 'while')]),
+            ('unbraced_in_template_expr', 'const s = `${(() => { if (x) return 1; })()}`;', [(1, 'if')]),
+            ('unbraced_regex_body', 'if (x) /abc/.test(y);', [(1, 'if')]),
+            ('unbraced_else_if_tail', 'if (a) { b(); } else if (c) d();', [(1, 'if')]),
+        ]
+        for label, snippet, expected in bad_cases:
+            with self.subTest(case=label):
+                self.assertEqual(expected, find_unbraced_control_flow(snippet))
+
+    def test_checker_allows_valid_braced_and_non_control_flow_syntax(self):
+        good_cases = [
+            ('braced_if_else_if_else', 'if (a) { x(); } else if (b) { y(); } else { z(); }'),
+            ('do_while', 'do { step(); } while (running);'),
+            ('nested_do_while', 'do { if (a) { do { b(); } while (c); } } while (d);'),
+            ('line_comment', '// if (x) return;\n// for (const a of b) f(a);\n'),
+            ('block_comment', '/* if (x) return;\n else return;\n while (y) step(); */'),
+            ('single_quoted_string', "const s = 'if (x) return; else return; \\' while (y) step();';"),
+            ('double_quoted_string', 'const s = "for (const a of b) f(a); \\" if (x) return;";'),
+            ('template_literal', 'const s = `if (x) return; ${a ? 1 : 2} while (y) step();`;'),
+            ('nested_template', 'const s = `outer ${`inner if (x) return;`} tail`;'),
+            ('regex_literal', 'const r = /if (x) return;/g; const r2 = /[/*]/;'),
+            ('division_not_regex', 'const n = (a + b) / 2;\nif (n > 1) { return n; }'),
+            ('property_access', 'obj.if(x); obj?.for(y); obj.while(z); const e = obj.else;'),
+            ('object_keys', 'const o = { if: 1, else: 2, for: 3, while: 4 };'),
+            ('braced_for_await', 'async function g(b) { for await (const a of b) { f(a); } }'),
+        ]
+        for label, snippet in good_cases:
+            with self.subTest(case=label):
+                self.assertEqual([], find_unbraced_control_flow(snippet))
+
+
+if __name__ == '__main__':
+    unittest.main()
