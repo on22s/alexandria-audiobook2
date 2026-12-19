@@ -16,6 +16,10 @@ class ExternalDesignAudioError(RuntimeError):
     """The server answered the design call but its audio was not usable."""
 
 
+class ExternalDesignEncodeError(RuntimeError):
+    """The server returned usable audio, but encoding the local preview WAV failed."""
+
+
 class ExternalDesignCapabilityError(RuntimeError):
     """The server schema could not be inspected or identified."""
 
@@ -63,10 +67,15 @@ def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
     target_path = os.path.join(previews_dir, filename)
     staging_path = os.path.join(previews_dir, f".{filename}.{uuid.uuid4().hex}.tmp.wav")
     try:
-        sf.write(staging_path, audio, target_rate, format="WAV", subtype="PCM_16")
+        try:
+            sf.write(staging_path, audio, target_rate, format="WAV", subtype="PCM_16")
+        except OSError:
+            raise
+        except Exception as error:
+            raise ExternalDesignEncodeError("Local design preview audio encoding failed.") from error
         validate_generated_audio(staging_path, "external TTS design preview")
         os.replace(staging_path, target_path)
-    except ExternalDesignAudioError:
+    except (ExternalDesignAudioError, ExternalDesignEncodeError):
         raise
     except OSError:
         # Local storage failures (such as ENOSPC at rename) must reach the

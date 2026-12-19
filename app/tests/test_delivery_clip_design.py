@@ -375,10 +375,39 @@ class PreviewAdmissionTests(unittest.TestCase):
     def test_a_row_without_language_lets_the_engine_choose_and_records_it(self):
         with design_book(rows=[{k: v for k, v in designed_row().items() if k != "language"}]) as book:
             book.engine._language = "Chinese"
-            preview = book.preview_file()
+            response = book.preview()
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual("Chinese", response.json()["language"])
+            preview = response.json()["preview_file"]
             self.assertIsNone(book.engine.calls[0]["language"])
             self.assertEqual(200, book.freeze(preview).status_code)
             self.assertEqual("Chinese", book.rows()[0]["delivery_clips"]["whisper"]["language"])
+
+    def test_preview_response_reports_dispatched_language_instead_of_neutral_voice_language(self):
+        cases = (
+            ("neutral-english-dispatched-spanish", "English", "Spanish"),
+            ("neutral-none-dispatched-auto", None, "Auto"),
+            ("neutral-english-dispatched-none", "English", None),
+        )
+        for label, neutral_language, dispatched_language in cases:
+            row = designed_row() if neutral_language is not None else {k: v for k, v in designed_row().items() if k != "language"}
+            if neutral_language is not None:
+                row["language"] = neutral_language
+            with self.subTest(case=label), design_book(rows=[row]) as book:
+                def fake_external(engine, *, description, sample_text, language, language_hint, seed, previews_dir,
+                                  _dispatched=dispatched_language, _previews=book.designed / "previews"):
+                    output = _previews / f"preview_{uuid.uuid4().hex[:8]}.wav"
+                    write_tone(output, description, seed)
+                    return str(output), _dispatched
+
+                with patch("external_tts_design.is_external_design_engine", return_value=True), \
+                        patch("external_tts_design.generate_external_design", side_effect=fake_external):
+                    response = book.preview()
+                self.assertEqual(200, response.status_code, response.text)
+                body = response.json()
+                self.assertEqual(dispatched_language, body["language"])
+                receipt = voice_design._load_preview_receipt(body["preview_file"])
+                self.assertEqual(dispatched_language, receipt["language"])
 
 
 class VoiceStorageTests(unittest.TestCase):

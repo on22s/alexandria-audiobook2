@@ -295,22 +295,79 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                 (reference, "reference", "target", "English", False, "1.7B", 200, 0),
                 {"api_name": "/generate_voice_clone"})
 
-    def test_new_clone_field_without_default_is_reported_as_build_limitation(self):
-        metadata = schema(clone_entries=clone_parameters() + [parameter("speaker", "str")])
-        report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
-        # Main treats it as a required unknown parameter.
-        self.assertEqual("unsupported", report["status"])
-        self.assertNotIn("speaker", report["parameters"])
-        self.assertEqual(["speaker"], report["missing"])
-        self.assertNotIn("optional_parameters", report)
-        self.assertIn("required unknown parameters", report["error"])
+    def test_optional_clone_delivery_fields_without_defaults_stay_supported(self):
         reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
-        for extra in ({}, {"speaker": "Alice"}):
-            with self.assertRaisesRegex(ValueError, "required unknown parameters"):
-                capabilities.build_compatible_call(
-                    "http://fixture", metadata,
-                    (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3),
-                    dict({"api_name": "/generate_voice_clone"}, **extra))
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        base_kwargs = {
+            "ref_audio": reference, "ref_text": "reference", "text": "target",
+            "language": "English", "use_xvector_only": False, "model_size": "1.7B",
+            "max_chunk_chars": 200, "chunk_gap": 0, "seed": 3,
+            "api_name": "/generate_voice_clone",
+        }
+        cases = (
+            ("speaker", [("speaker", "str")], ["speaker"], {"speaker": "Riley"}, {"speaker": "Riley"}, ("speaker",)),
+            ("instruct", [("instruct", "str")], ["instruct"], {"instruct": "Whispering."}, {"instruct": "Whispering."}, ("instruct",)),
+            ("character_style", [("character_style", "str")], ["character_style"], {"character_style": "Dry and low."}, {"character_style": "Dry and low."}, ("character_style",)),
+            ("all-three", [("speaker", "str"), ("instruct", "str"), ("character_style", "str")],
+             ["speaker", "instruct", "character_style"],
+             {"speaker": "Riley", "instruct": "Whispering.", "character_style": "Dry and low."},
+             {"speaker": "Riley", "instruct": "Whispering.", "character_style": "Dry and low."},
+             ("speaker", "instruct", "character_style")),
+            ("instruct_text-alias", [("instruct_text", "str")], ["instruct"], {"instruct": "Softly."}, {"instruct_text": "Softly."}, ("instruct_text",)),
+        )
+        for label, fields, expected_fields, submitted, sent_kwargs, omitted_names in cases:
+            with self.subTest(case=label):
+                extras = [parameter(name, kind) for name, kind in fields]
+                self.assertTrue(all("parameter_has_default" not in entry for entry in extras))
+                metadata = schema(clone_entries=clone_parameters() + extras)
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"]["clone"]
+                self.assertEqual("supported", report["status"])
+                self.assertEqual([], report["missing"])
+                self.assertEqual(expected_fields, report["optional_parameters"])
+                self.assertEqual(expected_fields, capabilities.get_clone_delivery_fields("http://fixture", metadata))
+                self.assertEqual("instruct" in expected_fields, report["features"]["per_line_instruct"])
+                self.assertEqual("speaker" in expected_fields, report["features"]["speaker_name"])
+                # Absent and empty delivery values are omitted.
+                for empty_payload in ({}, {key: "" for key in submitted}):
+                    call_args, call_kwargs = capabilities.build_compatible_call(
+                        "http://fixture", metadata, legacy_args, dict({"api_name": "/generate_voice_clone"}, **empty_payload))
+                    self.assertEqual((), call_args)
+                    self.assertEqual(base_kwargs, call_kwargs)
+                    for name in omitted_names:
+                        self.assertNotIn(name, call_kwargs)
+                # Non-empty delivery values are sent under the server's declared name.
+                call_args, call_kwargs = capabilities.build_compatible_call(
+                    "http://fixture", metadata, legacy_args, dict({"api_name": "/generate_voice_clone"}, **submitted))
+                self.assertEqual((), call_args)
+                self.assertEqual(dict(base_kwargs, **sent_kwargs), call_kwargs)
+
+    def test_required_non_delivery_and_unusable_delivery_fields_without_defaults_stay_unsupported(self):
+        reference = {"path": "synthetic.wav", "meta": {"_type": "gradio.FileData"}}
+        legacy_args = (reference, "reference", "target", "English", False, "1.7B", 200, 0, 3)
+        cases = (
+            ("unknown-required", clone_parameters() + [parameter("mystery", "str")], ["mystery"], "clone"),
+            ("delivery-plus-unknown-required", clone_parameters() + [parameter("instruct", "str"), parameter("mystery", "str")], ["mystery"], "clone"),
+            ("duplicate-instruct-alias", clone_parameters() + [parameter("instruct", "str"), parameter("instruct_text", "str")], ["instruct_text"], "clone"),
+            ("int-instruct", clone_parameters() + [parameter("instruct", "int")], ["instruct"], "clone"),
+            ("enum-speaker", clone_parameters() + [parameter("speaker", "str", enum=["Ryan", "Vivian"])], ["speaker"], "clone"),
+            ("list-character-style", clone_parameters() + [parameter("character_style", "list[str]")], ["character_style"], "clone"),
+            ("custom-extra-character-style", None, ["character_style"], "custom"),
+        )
+        for label, clone_entries, expected_missing, operation in cases:
+            with self.subTest(case=label):
+                if operation == "clone":
+                    metadata = schema(clone_entries=clone_entries)
+                else:
+                    metadata = schema(custom_entries=custom_parameters() + [parameter("character_style", "str")])
+                report = capabilities.build_capability_report("http://fixture", metadata)["operations"][operation]
+                self.assertEqual("unsupported", report["status"])
+                self.assertEqual(expected_missing, report["missing"])
+                if operation == "clone":
+                    self.assertEqual([], capabilities.get_clone_delivery_fields("http://fixture", metadata))
+                    with self.assertRaisesRegex(ValueError, "required unknown parameters"):
+                        capabilities.build_compatible_call(
+                            "http://fixture", metadata, legacy_args,
+                            {"api_name": "/generate_voice_clone", "instruct": "Whispering."})
 
     def test_clone_delivery_features_follow_declared_fields(self):
         metadata = schema(clone_entries=clone_parameters(optional_clone=True),

@@ -1128,6 +1128,50 @@ class ExternalDesignPreviewTests(unittest.TestCase):
         receipts = self.root / "design_preview_receipts"
         self.assertFalse(receipts.exists() and any(receipts.iterdir()))
 
+    def test_local_libsndfile_encode_failure_returns_local_error_without_provider_guidance(self):
+        from audio_validation import GeneratedAudioError
+        secret_path = str(self.root / "private-staging.wav")
+        client = FakeClient(make_report(), str(self.audio_source))
+        engine = FakeExternalEngine(client)
+        with patch("soundfile.write", side_effect=sf.LibsndfileError(1, "System error writing " + secret_path)):
+            response = self._post(engine, "/api/voice_design/preview", self._payload())
+        self.assertEqual(500, response.status_code, response.text)
+        detail = response.json()["detail"]
+        self.assertNotIn("External", detail)
+        self.assertNotIn("TTS server", detail)
+        self.assertNotIn("provider", detail.lower())
+        self.assertNotIn(str(self.root), response.text)
+        self.assertNotIn("private-staging.wav", response.text)
+        self.assertNotEqual("error.voice.design.external_failed", response.json().get("message_key"))
+        self.assertTrue(client.predictions[0].closed)
+        self.assertEqual([], engine.local_calls)
+        self.assertFalse(self.previews.exists() and any(self.previews.iterdir()))
+        receipts = self.root / "design_preview_receipts"
+        self.assertFalse(receipts.exists() and any(receipts.iterdir()))
+        # Disk full from sf.write still maps to 507.
+        disk_client = FakeClient(make_report(), str(self.audio_source))
+        with patch("soundfile.write", side_effect=OSError(errno.ENOSPC, "fixture disk full")):
+            disk_response = self._post(FakeExternalEngine(disk_client), "/api/voice_design/preview", self._payload())
+        self.assertEqual(507, disk_response.status_code, disk_response.text)
+        self.assertEqual("error.voice.disk_full", disk_response.json()["message_key"])
+        # Genuine upstream / validation errors still return 502 provider guidance.
+        for label, ctx in (
+            ("provider-predict", None),
+            ("validation-error", patch("external_tts_design.validate_generated_audio", side_effect=GeneratedAudioError("silent provider audio"))),
+        ):
+            with self.subTest(label=label):
+                err_client = FakeClient(
+                    make_report(), str(self.audio_source),
+                    predict_error=RuntimeError("provider failed") if ctx is None else None)
+                if ctx is None:
+                    err_response = self._post(FakeExternalEngine(err_client), "/api/voice_design/preview", self._payload())
+                else:
+                    with ctx:
+                        err_response = self._post(FakeExternalEngine(err_client), "/api/voice_design/preview", self._payload())
+                self.assertEqual(502, err_response.status_code, err_response.text)
+                self.assertEqual("error.voice.design.external_failed", err_response.json()["message_key"])
+                self.assertIn("TTS server logs", err_response.json()["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -192,7 +192,8 @@ def _analyze_single(operation, endpoint, parameters):
         ambiguous = True
     present = [item for item in canonical_parameters if item in mapping or (item == "model_size" and model_id_detail is not None)]
     missing = [item for item in canonical_parameters if item not in present]
-    missing.extend(item["name"] for item in extras if not item["has_default"])
+    accepted_delivery = get_clone_delivery_parameters({"extras": extras}) if operation == "clone" else {}
+    missing.extend(item["name"] for item in extras if not item["has_default"] and item["name"] not in accepted_delivery)
     if ambiguous:
         return _operation_report("unsupported", endpoint, present, missing, "External TTS endpoint has an ambiguous parameter alias."), None
     for canonical, parameter in mapping.items():
@@ -794,8 +795,8 @@ def get_clone_delivery_parameters(clone_internal):
     The one answer shared by the capability report (and so the editor's
     delivery box) and the clone call builder. A field counts only when the
     server declares it as free text: a string type and no choice list. (It
-    has a default, or the endpoint would not be supported.) An alias repeating
-    a field already accepted is left alone.
+    either has a default or is accepted without one under the #3029 contract.)
+    An alias repeating a field already accepted is left alone.
     """
     if clone_internal is None:
         return {}
