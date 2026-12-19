@@ -1112,6 +1112,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE OTHER OF THE BROTHERS", "THE OTHER OF THE TWO", "THE OTHER MAN",
             "THE MOST FAMOUS DETECTIVE", "THE CAPTAIN'S WIFE", "THE BOYS' MOTHER",
             "THE KING'S MESSENGER", "THE BOYS' OF ENGLAND", "THE CAPTAIN'S MR. FRIENDS",
+            "TOM TWO MAN", "THE NUMBER TWO", "TOM BENNETS",
         ):
             self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
         for is_group in (
