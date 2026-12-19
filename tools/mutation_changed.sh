@@ -133,6 +133,9 @@ die() { echo "mutation_changed: $*" >&2; exit 2; }
 fatal() { echo "mutation_changed: $*" >&2; exit 1; }
 say() { echo "mutation_changed: $*" >&2; }
 
+# shellcheck source=tools/mutation_copy_common.sh
+source "$HERE/mutation_copy_common.sh"
+
 usage() {
     sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     echo "See the header of tools/mutation_changed.sh for the environment variables." >&2
@@ -412,42 +415,12 @@ OUT=$WORK/report
 mkdir -p "$REPO/app" "$OUT" "$WORK/tmp"
 export TMPDIR=$WORK/tmp
 
-# Copy tracked files only (same rules as tools/mutation_check.sh).
-git -C "$ROOT" ls-files -z > "$WORK/tracked-files" || fatal "cannot list tracked files"
-while IFS= read -r -d '' f; do
-    case "$f" in
-        app/env/*|app/venv/*|app/.venv/*|app/uploads/*|app/logs/*| \
-        app/output_audio/*|app/output_audio_cloned/*| \
-        ab_test_runtime/*|docs/*|codebase-analysis-docs/*|run_chains/*| \
-        fork-adoption-evidence/*|reports/*|.github/*|.githooks/*| \
-        .claude/*|tools/listening_lab/*) continue ;;
-    esac
-    if [ ! -e "$ROOT/$f" ] && [ ! -L "$ROOT/$f" ]; then
-        "$TOOLS_PY" -c '
-import os, sys
-try:
-    os.lstat(sys.argv[1])
-except FileNotFoundError:
-    sys.exit(0)
-sys.exit(1)
-' "$ROOT/$f" || fatal "cannot copy tracked file: $f"
-        continue
-    fi
-    dir=$(dirname "$f")
-    [ "$dir" = . ] || mkdir -p "$REPO/$dir"
-    cp -a "$ROOT/$f" "$REPO/$f" || fatal "cannot copy tracked file: $f"
-done < "$WORK/tracked-files"
+# Copy tracked files only (shared with tools/mutation_check.sh).
+copy_tracked_repo_files "$ROOT" "$REPO" "$WORK/tracked-files" "$TOOLS_PY" fatal
 find "$REPO" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$REPO" \( -name '*.pyc' -o -name '.coverage' -o -name '.pytest_cache' \) -delete 2>/dev/null || true
 # Small tracked data files the selected tests name literally.
-for t in "${test_modules[@]}"; do
-    while IFS= read -r ref; do
-        [ -f "$ROOT/$ref" ] || continue
-        git -C "$ROOT" ls-files --error-unmatch -- "$ref" >/dev/null 2>&1 || continue
-        mkdir -p "$REPO/$(dirname "$ref")"
-        cp -p "$ROOT/$ref" "$REPO/$ref"
-    done < <(grep -oE 'ab_test_runtime/[A-Za-z0-9_./-]+' "$ROOT/app/tests/${t#tests.}.py" | sort -u)
-done
+copy_named_ab_test_runtime_files "$ROOT" "$REPO" "${test_modules[@]}"
 
 # Two-commit history: base versions of the named modules, then the head.
 mkdir -p "$WORK/head"
