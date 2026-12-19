@@ -3833,3 +3833,152 @@ class EpubStructureTests(unittest.TestCase):
             '<h1 xmlns="http://example.com">Fake</h1><ol><li><a href="one.xhtml">One</a></li></ol></nav>')
         self.assertTrue(_repair_toc_list(lt_ns_nav))
         self.assertIsNone(_get_toc_list_error(lt_ns_nav))
+
+    def test_svg_nested_html_title_preserved_and_title_skip_state_hardening(self):
+        # F1 + N1: consolidated _get_title_skip_state tracks (outside_body, in_svg)
+        # so nested <html> inside <svg> never suppresses <title> in text/html.
+        from epub_readaloud import (
+            _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element,
+            _direct_pieces, _get_extracted_segment_texts, _get_loose_flow_root,
+            _get_title_skip_state, _get_visible_label_text, _has_mixed_flow,
+            _inline_events, _visible_pieces, _visible_text, get_normalized_words,
+        )
+        from tests.test_epub_hidden_attribute import _load_bytes
+        svg = 'http://www.w3.org/2000/svg'
+
+        # 1. Direct state-transition table for _get_title_skip_state.
+        self.assertEqual((True, False), _get_title_skip_state('html', _EXCLUDE_METADATA, False, False))
+        self.assertEqual((False, True), _get_title_skip_state('svg', _EXCLUDE_METADATA, True, False))
+        self.assertEqual((False, True), _get_title_skip_state('html', _EXCLUDE_METADATA, False, True))
+        self.assertEqual((False, False), _get_title_skip_state('body', _EXCLUDE_METADATA, True, False))
+        self.assertEqual((False, True), _get_title_skip_state('body', _EXCLUDE_METADATA, False, True))
+        self.assertEqual((True, False), _get_title_skip_state('div', _EXCLUDE_METADATA, True, False))
+        self.assertEqual((False, False), _get_title_skip_state('html', _XHTML_EXCLUDE, False, False))
+        self.assertEqual((True, False), _get_title_skip_state('svg', _XHTML_EXCLUDE, True, False))
+
+        # 2. All 10 nested <svg><foreignObject><html><title> / <svg><html><title> shapes:
+        # 3-way parity + unmocked CPU (and aligned where supported) export & validation.
+        svg_html_cases = (
+            ('in_body', True,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject><html><title>FoHtmlTitle</title></html></foreignObject></svg><p>Body.</p></body></html>'),
+            ('in_body_with_ns', True,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject><html xmlns="{X}"><title>FoHtmlTitle</title></html></foreignObject></svg><p>Body.</p></body></html>'),
+            ('before_body', True,
+             f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject><html><title>FoHtmlTitle</title></html></foreignObject></svg><body><p>Body.</p></body></html>'),
+            ('after_body', True,
+             f'<html xmlns="{X}"><body><p>Body.</p></body><svg xmlns="{svg}"><foreignObject><html><title>FoHtmlTitle</title></html></foreignObject></svg></html>'),
+            ('bodyless', True,
+             f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject><html><title>FoHtmlTitle</title></html></foreignObject></svg></html>'),
+            ('plus_p_in_body', False,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject><html xmlns="{X}"><title>FoHtmlTitle</title><p>FoP.</p></html></foreignObject></svg><p>Body.</p></body></html>'),
+            ('plus_p_before_body', False,
+             f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject><html xmlns="{X}"><title>FoHtmlTitle</title><p>FoP.</p></html></foreignObject></svg><body><p>Body.</p></body></html>'),
+            ('with_text_in_body', True,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject><html xmlns="{X}"><title>FoHtmlTitle</title>Text.</html></foreignObject></svg><p>Body.</p></body></html>'),
+            ('direct_svg_html_in_body', True,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><html><title>SvgHtmlTitle</title></html></svg><p>Body.</p></body></html>'),
+            ('direct_svg_html_text_in_body', True,
+             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><html><title>SvgHtmlTitle</title><span>Hi</span></html></svg><p>Body.</p></body></html>'),
+        )
+        for name, check_aligned, doc in svg_html_cases:
+            with self.subTest(svg_html_case=name):
+                raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
+                path = get_spine_documents(raw)[4][0]['path']
+                ext_text = extract_epub_text('s.epub', archive_bytes=raw)
+                chunks = [line for line in ext_text.splitlines() if line.strip()]
+                script = chunks[1:] if chunks and chunks[0] == 'Zq' else chunks
+                ext_w = get_normalized_words(' '.join(script))
+                load_w = get_normalized_words(_load_bytes(raw))
+                self.assertEqual(ext_w, load_w)
+                _, seg_t, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=True)
+                self.assertEqual(ext_w, get_normalized_words(' '.join(s['text'] for s in seg_t)))
+                if check_aligned:
+                    _, seg_f, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=False)
+                    self.assertEqual(ext_w, get_normalized_words(' '.join(s['text'] for s in seg_f)))
+                for qwen in ((False, True) if check_aligned else (False,)):
+                    built, _ = _build(raw, script, qwen=qwen)
+                    validate_epub_readaloud(built)
+
+        # 3. Head-nested <body> inside <head> still suppresses <title> inside <svg><foreignObject><html>.
+        head_svg_html = (
+            f'<html xmlns="{X}"><head><body><svg xmlns="{svg}"><foreignObject>'
+            f'<html xmlns="{X}"><title>SkipMe</title></html></foreignObject></svg>'
+            '<p>Spoken.</p></body></head></html>')
+        raw_hsh = make_epub('', media_type='text/html', raw_document=head_svg_html, toc_links=[])
+        path_hsh = get_spine_documents(raw_hsh)[4][0]['path']
+        _, segs_hsh, _ = get_xhtml_segments(raw_hsh, path_hsh, legacy_bodyless_root=False)
+        self.assertEqual(['spoken'], get_normalized_words(' '.join(s['text'] for s in segs_hsh)))
+
+        # 4. Direct propagation of in_svg across walkers, ruby, mixed-flow, CDATA, label, and aligned E2E.
+        nested_html_el = ET.fromstring(f'<html xmlns="{X}"><title>KeepInSvg</title>Hi.</html>')
+        self.assertEqual('Hi.', _visible_text(nested_html_el, _EXCLUDE_METADATA, in_svg=False))
+        self.assertEqual('KeepInSvgHi.', _visible_text(nested_html_el, _EXCLUDE_METADATA, in_svg=True))
+        self.assertEqual('Hi.', ''.join(_visible_pieces(nested_html_el, _EXCLUDE_METADATA, in_svg=False)))
+        self.assertEqual('KeepInSvgHi.', ''.join(_visible_pieces(nested_html_el, _EXCLUDE_METADATA, in_svg=True)))
+        self.assertEqual('Hi.', _direct_pieces(nested_html_el, excluded_tags=_EXCLUDE_METADATA, in_svg=False))
+        self.assertEqual('KeepInSvgHi.', _direct_pieces(nested_html_el, excluded_tags=_EXCLUDE_METADATA, in_svg=True))
+
+        ruby_svg_html = ET.fromstring(
+            f'<ruby xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
+            f'<html xmlns="{X}"><title>RubySvgTitle</title></html>'
+            '</foreignObject></svg>山</ruby>')
+        self.assertEqual(
+            'RubySvgTitle山',
+            _collect_ruby_element(ruby_svg_html, _EXCLUDE_METADATA, outside_body=True).get_spoken_text())
+        self.assertEqual(
+            'RubySvgTitle山',
+            _visible_text(ruby_svg_html, _EXCLUDE_METADATA, outside_body=True))
+        ruby_html_only = ET.fromstring(f'<ruby xmlns="{X}"><html xmlns="{X}"><title>Rt</title></html>山</ruby>')
+        self.assertEqual('山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=False).get_spoken_text())
+        self.assertEqual('Rt山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=True).get_spoken_text())
+        p_ruby_html = ET.fromstring(f'<p xmlns="{X}"><ruby><html xmlns="{X}"><title>Rt</title></html>山</ruby></p>')
+        self.assertEqual('山', _visible_text(p_ruby_html, _EXCLUDE_METADATA, in_svg=False))
+        self.assertEqual('Rt山', _visible_text(p_ruby_html, _EXCLUDE_METADATA, in_svg=True))
+
+        mixed_div = ET.fromstring(
+            f'<div xmlns="{X}"><html xmlns="{X}"><title>KeepMix</title></html><p>P.</p></div>')
+        self.assertFalse(_has_mixed_flow(mixed_div, _EXCLUDE_METADATA, in_svg=False))
+        self.assertTrue(_has_mixed_flow(mixed_div, _EXCLUDE_METADATA, in_svg=True))
+        proj_svg = _get_loose_flow_root(
+            ET.fromstring(f'<html xmlns="{X}"><title>KeepRoot</title><p>P.</p></html>'),
+            _EXCLUDE_METADATA, in_svg=True)
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_svg])
+
+        # Segment inside <svg><foreignObject><div id="d"> carries segment["in_svg"]=True into
+        # _visible_text, _get_visible_label_text, _get_extracted_segment_texts, and _sentence_rows_for_segment.
+        svg_div_doc = (
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>First sentence.</title></html>'
+            '<ruby>Second<rt>reading</rt></ruby> sentence.</div>'
+            '</foreignObject></svg><p>After.<![CDATA[x]]></p></body></html>')
+        raw_sd = make_epub('', media_type='text/html', raw_document=svg_div_doc, toc_links=[])
+        path_sd = get_spine_documents(raw_sd)[4][0]['path']
+        root_sd, segs_sd, _ = get_xhtml_segments(raw_sd, path_sd, legacy_bodyless_root=False)
+        self.assertEqual(2, len(segs_sd))
+        self.assertTrue(segs_sd[0].get('in_svg'))
+        self.assertIn('First sentence.', segs_sd[0]['text'])
+        self.assertIn('First sentence.', _get_visible_label_text(segs_sd[0], 'text/html'))
+        with zipfile.ZipFile(io.BytesIO(raw_sd)) as archive:
+            raw_sd_bytes = archive.read(path_sd)
+        ext_map = _get_extracted_segment_texts(raw_sd_bytes, path_sd, root_sd, segs_sd)
+        self.assertIn('First sentence.', ext_map[segs_sd[0]['element']])
+        ev_in_svg = _inline_events(segs_sd[0]['element'], _EXCLUDE_METADATA, in_svg=True)
+        self.assertIn('First sentence.', ''.join(v for k, v in ev_in_svg if k == 'text'))
+        # Aligned E2E multi-sentence build on segment with in_svg=True:
+        # assert sentence spans wrap the nested <html><title> sentence (kills HM43).
+        svg_div_e2e = (
+            f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
+            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>First sentence. Second sentence.</title></html>'
+            ' Third sentence.</div>'
+            '</foreignObject></svg><p>After.</p></body></html>')
+        raw_sde = make_epub('', media_type='text/html', raw_document=svg_div_e2e, toc_links=[('ch1.xhtml', 'Zq')])
+        chunks_sde = [line for line in extract_epub_text('s.epub', archive_bytes=raw_sde).splitlines() if line.strip()]
+        script_sde = chunks_sde[1:] if chunks_sde and chunks_sde[0] == 'Zq' else chunks_sde
+        for qwen in (False, True):
+            built_sde, _ = _build(raw_sde, script_sde, qwen=qwen)
+            validate_epub_readaloud(built_sde)
+            if qwen:
+                with zipfile.ZipFile(io.BytesIO(built_sde)) as archive:
+                    ch1_out = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+                self.assertIn('<span id="aa2-p-0001"><html><title>First sentence.</title></html></span>', ch1_out)
+                self.assertIn('id="aa2-p-0003"', ch1_out)

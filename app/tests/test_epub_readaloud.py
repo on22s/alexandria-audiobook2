@@ -4220,6 +4220,59 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
                 retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
 
+    def test_inline_events_label_spacing_and_ruby_title_skip_witnesses(self):
+        # F2: pin _inline_events ruby outside_body/in_svg forwarding and
+        # mark_empty_boundaries title-skip and depth+1 label spacing behavior.
+        import xml.etree.ElementTree as ET
+
+        x = 'http://www.w3.org/1999/xhtml'
+        svg = 'http://www.w3.org/2000/svg'
+
+        def flat(el, excluded, **kwargs):
+            events = er._inline_events(el, excluded, **kwargs)
+            return ''.join(
+                value if kind == 'text' else ' '
+                for kind, value in events if kind in ('text', 'break', 'space'))
+
+        # HM33 / L2378: ruby inside _inline_events must forward outside_body
+        # so a title-only ruby outside <body> does not clear ForeignLabelSpacing._after_label.
+        ruby_out = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha</text></svg>'
+            '<ruby><title>OnlyTitle</title></ruby>'
+            f'<svg xmlns="{svg}"><text>Beta</text></svg></p>')
+        self.assertEqual('Alpha Beta', flat(ruby_out, er._EXCLUDE_METADATA, outside_body=True))
+
+        # Forwarding in_svg into _collect_ruby_element keeps nested <html><title> spoken.
+        ruby_in_svg = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha</text></svg>'
+            f'<ruby><html xmlns="{x}"><title>OnlyTitle</title></html></ruby>'
+            f'<svg xmlns="{svg}"><text>Beta</text></svg></p>')
+        self.assertEqual(
+            'AlphaOnlyTitleBeta',
+            flat(ruby_in_svg, er._EXCLUDE_METADATA, in_svg=True))
+
+        # HM32 / L2333: mark_empty_boundaries only skips <title>, not arbitrary
+        # empty SVG children like <g/>, when skip_titles=True.
+        empty_g = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan><g/></tspan>Beta</text></svg></p>')
+        self.assertEqual(
+            'Alpha Beta',
+            flat(empty_g, er._EXCLUDE_METADATA, skip_titles=True, outside_body=False))
+
+        # L2336 Witness A: mark_empty_boundaries must recurse with depth + 1 (not depth + 0,
+        # depth | 1, depth / 1, depth // 1, depth * 1, or depth ** 1).
+        nested_svg = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan>'
+            f'<span xmlns="{x}"><svg xmlns="{svg}"/></span>'
+            '</tspan>Beta</text></svg></p>')
+        self.assertEqual('AlphaBeta', flat(nested_svg, er._XHTML_BODY_EXCLUDE))
+
+        # L2336 Witness B: mark_empty_boundaries must recurse with depth + 1 (not depth ^ 1).
+        nested_tspan = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan><tspan/></tspan></text>'
+            '<tspan>Beta</tspan></svg></p>')
+        self.assertEqual('Alpha Beta', flat(nested_tspan, er._EXCLUDE_METADATA))
+
 
 if __name__ == "__main__":
     unittest.main()
