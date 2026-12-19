@@ -2173,6 +2173,10 @@
   ]
   , "test_book_read_faults": [
     "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_distinguishes_missing_files_from_book_faults"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_chapter_listing_logs_validation_reason_and_keeps_valid_pending_as_409"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_download_and_export_reads_report_damaged_journal_without_recovery"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_export_reader_admission_timeout_is_409_and_body_transaction_error_propagates"
+    , "tests.test_book_read_faults.BookReadFaultTests.test_readaloud_epub_routes_translate_mid_download_book_faults"
     , "tests.test_book_read_faults.BookReadFaultTests.test_reads_report_busy_and_damaged_books_and_recover_after_release"
   ]
   , "test_book_recovery_archive": [
@@ -3258,6 +3262,7 @@
     "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
+    , "tests.test_casting_api.CastingApiTests.test_catalog_member_unreadable_marks_logs_cause_without_leaking_path"
     , "tests.test_casting_api.CastingApiTests.test_clone_config_for_a_voice_with_audio_and_refusals"
     , "tests.test_casting_api.CastingApiTests.test_collection_refusals_preserve_library"
     , "tests.test_casting_api.CastingApiTests.test_collection_saves_clone_and_applies_through_existing_book_fence"
@@ -11776,6 +11781,7 @@
     , "tests.test_log_privacy_followups.EditorLogs.test_report_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_restore_refusal_has_frame_evidence_without_a_traceback"
     , "tests.test_log_privacy_followups.EditorLogs.test_word_timing_and_speech_keep_the_http_detail"
+    , "tests.test_log_privacy_followups.RouteRedactionTests.test_local_optimize_failure_redacts_response_and_logs_excerpt"
     , "tests.test_log_privacy_followups.RouteRedactionTests.test_preparer_batch_logs_only_file_names_and_keeps_disk_lookup"
     , "tests.test_log_privacy_followups.RouteRedactionTests.test_remote_optimize_502_reports_category_and_keeps_bounded_diagnostic"
     , "tests.test_log_privacy_followups.WorkerLogs.test_alias_refusals_keep_the_reason_without_the_proposal"
