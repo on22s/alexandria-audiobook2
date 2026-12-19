@@ -2906,6 +2906,21 @@
     , "tests.test_bracket_setup_js.BracketSetupTests.test_restart_help_and_per_book_recommendation"
     , "tests.test_bracket_setup_js.BracketSetupTests.test_unknown_server_shape_has_a_readable_label_and_keeps_its_choice"
   ]
+  , "test_bracket_soxr_bundle": [
+    "tests.test_bracket_soxr_bundle.BracketHtmlDeclarationAndBrTests.test_bare_void_tags_adjacent_to_paired_blocks_are_markup"
+    , "tests.test_bracket_soxr_bundle.BracketHtmlDeclarationAndBrTests.test_declaration_regex_has_no_catastrophic_backtracking"
+    , "tests.test_bracket_soxr_bundle.BracketHtmlDeclarationAndBrTests.test_declarations_do_not_swallow_intervening_text_or_second_declaration"
+    , "tests.test_bracket_soxr_bundle.BracketHtmlDeclarationAndBrTests.test_non_void_or_parent_required_tags_inside_blocks_keep_existing_classification"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_character_does_not_inherit_stale_traits_from_system_bracket_row"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_labelled_entries_end_to_end_system_bracket_and_system_character"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_main_prints_no_duplicate_message_only_when_speakers_merged_is_zero"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_system_bracket_row_is_skipped_as_donor_so_character_system_has_no_conflict"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_system_bracket_row_keeps_non_conflicting_spoken_false"
+    , "tests.test_bracket_soxr_bundle.ReviewBracketSystemTraitTests.test_system_bracket_row_never_receives_character_traits_and_strips_disallowed_ones"
+    , "tests.test_bracket_soxr_bundle.SoundDesignSoxrShortCueTests.test_normal_rate_cues_preserve_length_and_waveform_on_both_resamplers"
+    , "tests.test_bracket_soxr_bundle.SoundDesignSoxrShortCueTests.test_soxr_pads_only_when_rounded_target_frames_is_zero"
+    , "tests.test_bracket_soxr_bundle.SoundDesignSoxrShortCueTests.test_ultra_short_high_rate_cues_succeed_on_soxr_and_swr3"
+  ]
   , "test_bug_report_logging": [
     "tests.test_bug_report_logging.BugReportLoggingTests.test_background_failure_retains_history_and_releases_state"
     , "tests.test_bug_report_logging.BugReportLoggingTests.test_current_review_correlation_is_retained"
