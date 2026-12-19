@@ -18,7 +18,9 @@ module that imports a sibling test must say `from tests.test_support import ...`
 rather than `from test_support import ...`.
 """
 
+import atexit
 import os
+import sys
 import tempfile
 
 # macOS hands out temporary folders under /var, a link to /private/var, while
@@ -29,3 +31,37 @@ _resolved = os.path.realpath(tempfile.gettempdir())
 if os.name != 'nt' and _resolved != tempfile.gettempdir():
     os.environ['TMPDIR'] = _resolved
     tempfile.tempdir = _resolved
+
+# Point the GPU lock at a private temp file for the test process so unit tests
+# never take the real queue lock or fail while a GPU job is running (#3439).
+# Keep a lock explicitly inherited from a test parent or CPU fixture context so
+# subprocess lock checks see the parent's choice without leaking temp folders.
+# Tests that check gpu_job.sh's own default pop GPU_LOCK inside a patch.dict().
+_TEST_GPU_LOCK_MARKER = 'AA2_TEST_GPU_LOCK_SET'
+
+
+def _is_inherited_test_gpu_lock():
+    env_lock = os.environ.get('GPU_LOCK')
+    if not (env_lock and os.environ.get(_TEST_GPU_LOCK_MARKER) == '1'):
+        return False
+    repo_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    lock_module = sys.modules.get('alexandria_file_lock')
+    if lock_module is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'alexandria_file_lock', os.path.join(repo_dir, 'alexandria_file_lock.py'))
+        if spec is None or spec.loader is None:
+            raise ImportError(f'Cannot load alexandria_file_lock.py from {repo_dir}')
+        lock_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lock_module)
+    queue_lock = lock_module.get_default_gpu_lock_path(repo_dir)
+    return os.path.realpath(env_lock) != os.path.realpath(queue_lock)
+
+
+if not _is_inherited_test_gpu_lock():
+    _gpu_lock_dir = tempfile.TemporaryDirectory(prefix='aa2-test-gpu-lock-')
+    atexit.register(_gpu_lock_dir.cleanup)
+    os.environ['GPU_LOCK'] = os.path.join(_gpu_lock_dir.name, 'gpu.lock')
+    os.environ[_TEST_GPU_LOCK_MARKER] = '1'
+    if 'experiments.gpu_guard' in sys.modules:
+        sys.modules['experiments.gpu_guard'].default_lock.cache_clear()

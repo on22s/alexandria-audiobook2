@@ -305,6 +305,7 @@ class UnseenCampaignTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             gates, _ = self._pair(root, 0.6, 0.5)
             with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", promote_adapters.GATE_PREFIX), \
                  patch.object(sys, "argv", ["promote_adapters.py", "--gate-campaign", "unseen", "--dry-run"]), \
                  patch.object(promote_adapters, "promote", return_value=0) as run:
                 promote_adapters.main()

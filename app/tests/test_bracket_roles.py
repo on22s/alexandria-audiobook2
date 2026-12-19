@@ -10,6 +10,9 @@ import contextlib
 import copy
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import typing
 import unittest
@@ -1028,6 +1031,7 @@ class BatchTests(unittest.TestCase):
                     (core, "process_state", states), (script, "process_state", states),
                     (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                     (script, "UPLOADS_DIR", str(root)), (script, "SCRIPTS_DIR", str(root)),
+                    (core, "DATA_DIR", str(data)),
                     (script, "DATA_DIR", str(data)), (scripts_library, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
@@ -1055,6 +1059,110 @@ class BatchTests(unittest.TestCase):
         self.assertEqual({"book-1.txt": br.get_bracket_roles({"square": "speech"}),
                           "book-2.txt": br.get_bracket_roles({"lenticular": "system"}),
                           "book-3.txt": None}, chosen)
+
+    def test_each_book_runs_with_its_own_choice_ignores_real_task_lock(self):
+        from task_ownership import acquire_task_lease
+
+        def stat_key(path):
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                return None
+            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+        real_data_dir = os.path.realpath(core.DATA_DIR)
+        real_lock = Path(real_data_dir) / ".task_ownership" / "task-batch_script.lock"
+        before_lock = stat_key(real_lock)
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            shared_lock = Path(shared_tmp) / ".task_ownership" / "task-batch_script.lock"
+            with patch.object(core, "DATA_DIR", shared_tmp):
+                self.assertEqual(os.path.realpath(shared_tmp), os.path.realpath(core.DATA_DIR))
+                with acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
+                    self.assertTrue(shared_lock.exists())
+                    self.test_each_book_runs_with_its_own_choice()
+        self.assertEqual(before_lock, stat_key(real_lock))
+
+    def test_two_copies_run_at_once_without_task_lock_collision(self):
+        app_dir = str(Path(__file__).resolve().parents[1])
+        child_code = """
+import contextlib
+import os
+from pathlib import Path
+import sys
+import time
+import unittest
+from tests import test_bracket_roles as module
+
+rendezvous = Path(os.environ['RENDEZVOUS_DIR'])
+slot = int(os.environ['COPY_SLOT'])
+arrived = rendezvous / f'arrived-{slot}'
+peer_arrived = rendezvous / f'arrived-{1 - slot}'
+failed = rendezvous / f'failed-{slot}'
+peer_failed = rendezvous / f'failed-{1 - slot}'
+original_ensure = module.script.ensure_saved_book_state
+entered = False
+
+@contextlib.contextmanager
+def barrier_ensure(data_dir, scripts_dir):
+    global entered
+    if not entered:
+        entered = True
+        arrived.touch()
+        deadline = time.monotonic() + 20.0
+        while not peer_arrived.exists():
+            if peer_failed.exists():
+                raise AssertionError(f'peer {1 - slot} failed before overlapping')
+            if time.monotonic() >= deadline:
+                raise AssertionError('copies did not overlap while holding task lease')
+            time.sleep(0.02)
+    with original_ensure(data_dir, scripts_dir) as value:
+        yield value
+
+module.script.ensure_saved_book_state = barrier_ensure
+suite = unittest.defaultTestLoader.loadTestsFromName(
+    'tests.test_bracket_roles.BatchTests.test_each_book_runs_with_its_own_choice'
+)
+try:
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+except BaseException:
+    failed.touch()
+    raise
+if not result.wasSuccessful():
+    failed.touch()
+    sys.exit(1)
+"""
+        with tempfile.TemporaryDirectory() as shared_tmp, \
+                tempfile.TemporaryDirectory() as rendezvous_tmp:
+            rendezvous = Path(rendezvous_tmp)
+            command = [sys.executable, "-c", child_code]
+            procs = [
+                subprocess.Popen(
+                    command, cwd=app_dir,
+                    env=dict(os.environ, ALEXANDRIA_DATA_DIR=shared_tmp,
+                             RENDEZVOUS_DIR=rendezvous_tmp, COPY_SLOT=str(slot)),
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for slot in range(2)
+            ]
+            try:
+                outputs = [proc.communicate(timeout=60) for proc in procs]
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None and not stream.closed:
+                            stream.close()
+            failures = [
+                f"copy {slot} rc={proc.returncode}:\n{out}{err}"
+                for slot, (proc, (out, err)) in enumerate(zip(procs, outputs, strict=True))
+                if proc.returncode != 0
+            ]
+            self.assertEqual([], failures, "\n---\n".join(failures))
+            self.assertTrue((rendezvous / "arrived-0").exists())
+            self.assertTrue((rendezvous / "arrived-1").exists())
+            self.assertFalse((rendezvous / "failed-0").exists())
+            self.assertFalse((rendezvous / "failed-1").exists())
 
 
 class BatchOutputTests(unittest.TestCase):

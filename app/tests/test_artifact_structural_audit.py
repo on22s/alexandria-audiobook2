@@ -126,7 +126,8 @@ class IndexableArtifactTests(unittest.TestCase):
     def test_a_directory_without_git_refuses_unknown_membership(self):
         self._write("a.json")
         self._write("b.json")
-        with patch.object(audit, "REPO", self.tmp.name):
+        with patch.object(audit, "REPO", self.tmp.name), \
+             patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root.resolve().parent)}):
             with self.assertRaisesRegex(RuntimeError, "Cannot determine tracked"):
                 audit.indexable_artifacts(self.tmp.name)
 

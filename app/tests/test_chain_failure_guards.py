@@ -381,9 +381,14 @@ class QueueRepositoryInspectionTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(valid), "add", "."], check=True, env=get_isolated_git_environment())
             subprocess.run(["git", "-C", str(valid), "-c", "user.name=fixture", "-c",
                             "user.email=fixture@example.test", "commit", "-qm", "fixture"], check=True, env=get_isolated_git_environment())
-            def inspect(repo, env=None):
-                return run_bash_fixture(["-c", 'set -euo pipefail; source "$1"; refuse_if_dirty "$2"',
-                                       "fixture", str(helper), str(repo)], capture_output=True, text=True, env=env)
+            def inspect(repo, env=None, ceiling=None):
+                snippet = 'set -euo pipefail; '
+                args = ["fixture", str(helper), str(repo)]
+                if ceiling is not None:
+                    snippet += 'export GIT_CEILING_DIRECTORIES="$3"; '
+                    args.append(str(ceiling))
+                snippet += 'source "$1"; refuse_if_dirty "$2"'
+                return run_bash_fixture(["-c", snippet, *args], capture_output=True, text=True, env=env)
             self.assertEqual(0, inspect(valid).returncode)
             (valid / "ab_test_runtime").mkdir()
             (valid / "ab_test_runtime/untracked.txt").write_text("generated runtime")
@@ -392,9 +397,10 @@ class QueueRepositoryInspectionTests(unittest.TestCase):
             tracked.write_text("original = False\n")
             self.assertNotEqual(0, inspect(valid).returncode)
             tracked.write_text("original = True\n")
+            ceiling = root.resolve().parent
             for repo in (root / "missing", root):
                 with self.subTest(repo=repo):
-                    result = inspect(repo)
+                    result = inspect(repo, ceiling=ceiling)
                     self.assertNotEqual(0, result.returncode, result.stdout)
                     self.assertIn("REFUSING", result.stdout + result.stderr)
             index = valid / ".git/index"
