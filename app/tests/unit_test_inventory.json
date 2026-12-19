@@ -22634,6 +22634,7 @@
     , "tests.test_triage_label_audit.CommandLineTests.test_pull_request_event_checks_the_pull_request"
     , "tests.test_triage_label_audit.CommandLineTests.test_sweep_requires_a_repository"
     , "tests.test_triage_label_audit.CommandLineTests.test_sweep_uses_one_paginated_listing_for_issues_and_pull_requests"
+    , "tests.test_triage_label_audit.CommandLineTests.test_workflow_event_keeps_raw_titles_and_table_out_of_stdout"
     , "tests.test_triage_label_audit.CommandLineTests.test_workflow_sweep_keeps_raw_titles_and_table_out_of_stdout"
     , "tests.test_triage_label_audit.ItemParsingTests.test_closed_items_are_not_audited_on_label_events"
     , "tests.test_triage_label_audit.ItemParsingTests.test_event_payload_recognizes_issues_and_pull_requests"

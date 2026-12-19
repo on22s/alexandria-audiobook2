@@ -16,4 +16,4 @@
 
 ---
 
-> **Reminder:** PRs target the `main` branch. See [CONTRIBUTING.md](/.github/CONTRIBUTING.md) for guidelines and [Labels](/.github/CONTRIBUTING.md#labels) for required labels.
+> **Reminder:** PRs target the `main` branch. See [CONTRIBUTING.md](https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md) for guidelines and [Labels](https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md#labels) for required labels.

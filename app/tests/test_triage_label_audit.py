@@ -385,6 +385,43 @@ class CommandLineTests(unittest.TestCase):
                 else:
                     self.assertEqual("", summary)
 
+    def test_workflow_event_keeps_raw_titles_and_table_out_of_stdout(self):
+        raw_title = "Bad\n::error::inject\r100% | " + "x" * 70
+        payload = {
+            "issue": issue(17, raw_title, "bug"),
+        }
+        cases = (
+            (True, None, True),
+            (None, "true", False),
+            ("   ", "true", False),
+        )
+        for step_summary, github_actions, expects_file in cases:
+            with self.subTest(step_summary=step_summary, github_actions=github_actions):
+                code, out, summary = self.run_main(
+                    ["--event"],
+                    payload,
+                    step_summary=step_summary,
+                    github_actions=github_actions,
+                )
+                self.assertEqual(0, code)
+                out_lines = out.splitlines()
+                self.assertEqual(2, len(out_lines))
+                self.assertTrue(out_lines[0].startswith("::warning title=Missing labels on #17::"))
+                self.assertIn("Bad%0A::error::inject%0D100%25 | ", out_lines[0])
+                self.assertIn("\u2026'", out_lines[0])
+                self.assertEqual("The checked item is missing a required label.", out_lines[1])
+                self.assertNotIn(raw_title, out)
+                self.assertNotIn("\n::error::inject", out)
+                self.assertNotIn("100% |", out)
+                self.assertNotIn("x" * 70, out)
+                self.assertNotIn("| # | type | title | missing |", out)
+                self.assertNotIn("| #17 |", out)
+                if expects_file:
+                    escaped_row_title = raw_title.replace("\r", "\n").replace("|", "\\|")
+                    self.assertIn(f"| #17 | issue | {escaped_row_title} | area: *, priority: * |", summary)
+                else:
+                    self.assertEqual("", summary)
+
     def test_large_sweep_keeps_every_finding_in_job_summary(self):
         items = [issue(number, f"Item {number}", "bug") for number in range(1, 56)]
         with mock.patch.object(audit, "open_items", return_value=items):
@@ -453,12 +490,15 @@ class WorkflowConfigTests(unittest.TestCase):
         # PR #2649 moved from pull_request_target + ref: default_branch to
         # pull_request + event ref because GitHub blocks pull_request_target
         # on public repositories and test_merge_group_workflows forbids ref:.
-        steps = self._load_workflow()["jobs"]["audit"]["steps"]
+        workflow = self._load_workflow()
+        self.assertNotIn("env", workflow)
+        audit_job = workflow["jobs"]["audit"]
+        self.assertNotIn("env", audit_job)
+        steps = audit_job["steps"]
         checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual("actions/checkout@v6", checkout["uses"])
-        checkout_with = checkout["with"]
-        self.assertEqual("false", checkout_with["persist-credentials"])
-        self.assertNotIn("ref", checkout_with)
+        self.assertEqual({"persist-credentials": "false"}, checkout["with"])
+        self.assertNotIn("env", checkout)
 
         event_step = next(step for step in steps if "--event" in step.get("run", ""))
         self.assertEqual(
@@ -479,6 +519,9 @@ class WorkflowConfigTests(unittest.TestCase):
             {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
             sweep_step["env"],
         )
+        for step in steps:
+            if step is not sweep_step:
+                self.assertNotIn("env", step)
 
 
 if __name__ == "__main__":
