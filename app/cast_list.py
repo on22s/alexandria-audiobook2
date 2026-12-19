@@ -105,6 +105,14 @@ _GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
     "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
 })
 _GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
+_GROUP_PAREN_TAG_RE = re.compile(
+    r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
+)
+_GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
+_GROUP_SINGULAR_MEN_WORDS = frozenset({
+    "specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
+    "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen",
+})
 _GROUP_SINGULAR_S_ENDINGS = ("ss", "us", "is", "os", "as")
 _GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens"})
 _GROUP_SINGULAR_S_NAMES = frozenset({
@@ -128,14 +136,19 @@ def _is_cast_group_or_plural_label(name):
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
+    if "/" in cleaned or "&" in cleaned or "+" in cleaned or _GROUP_PAREN_TAG_RE.search(cleaned):
+        return True
     matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
     if not matches:
-        return is_group_speaker_label(cleaned)
+        return False
     tokens = [match.group(0).lower() for match in matches]
     prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
     head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
     possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
     if possessives:
+        if _GROUP_CROSS_POSSESSIVE_AND_RE.search(
+                head_text[possessives[0].end():possessives[-1].start()]):
+            return True
         head_text = head_text[possessives[-1].end():]
     if is_group_speaker_label(head_text):
         return True
@@ -150,11 +163,13 @@ def _is_cast_group_or_plural_label(name):
         return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    if (phrase[0] == "the"
-            and any(tok in (_GROUP_PLURAL_DETERMINERS - {"other", "most"}) for tok in phrase[1:-1])):
+    if not (possessives or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS):
+        return False
+    if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    return ((phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS)
-            and len(head) >= 4 and head.endswith("s")
+    last_word = head_text.split()[-1].lower()
+    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
+    return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
             and head not in _GROUP_SINGULAR_S_NAMES
             and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
@@ -961,7 +976,11 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
         for raw_alias in aliases:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key == name_key or alias_key in existing_alias_keys:
+            if not alias_key or alias_key == name_key:
+                continue
+            if alias_key in existing_alias_keys:
+                if _is_cast_group_or_plural_label(alias):
+                    group_names.add(name)
                 continue
             if alias_key in contested_in:
                 dropped.append((alias, name, "contested in an earlier window"))

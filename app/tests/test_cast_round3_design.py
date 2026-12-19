@@ -1113,10 +1113,20 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE MOST FAMOUS DETECTIVE", "THE CAPTAIN'S WIFE", "THE BOYS' MOTHER",
             "THE KING'S MESSENGER", "THE BOYS' OF ENGLAND", "THE CAPTAIN'S MR. FRIENDS",
             "TOM TWO MAN", "THE NUMBER TWO", "TOM BENNETS",
+            "THE TWINS\u2019 MOTHER", "THE BOYS\u2019 OF ENGLAND",
+            "MR. O'SULLIVAN BOYS", "DR. D'SOUZA FRIENDS",
+            "THE TWO-FACED MAN", "THE FIVE-YEAR-OLD BOY", "THE FOUR-STAR GENERAL",
+            "THE ALL-POWERFUL KING", "THE THREE-EYED RAVEN", "THE TWO-HEADED GIANT",
+            "THE MANY-FACED GOD",
+            "THE SPECIMEN", "THE ABDOMEN", "THE REGIMEN", "THE STAMEN", "THE ACUMEN",
+            "THE BITUMEN", "THE CYCLAMEN", "THE DOLMEN", "THE FORAMEN", "THE ALBUMEN",
+            "THE BRAHMEN", "THE CARMEN", "THE LUMEN", "THE RAMEN", "JOHN HORSEMEN",
+            "ALICE AND BOB'S MOTHER", "ALICE'S AND BOB'S MOTHER", "THE KING'S GUARD",
+            "THE EX-WIFE'S", "THE (YES)", "THE A-S",
         ):
             self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
         for is_group in (
-            "/", "&", "TWO CATS", "THESE YOUNG BENNETS", "THE CHORUS", "THE WOMEN",
+            "/", "&", "+", "TWO CATS", "THESE YOUNG BENNETS", "THE CHORUS", "THE WOMEN",
             "THE COURT", "THE CLERGY", "THE POLICE", "PRIESTS", "BANDITS",
             "TWO OF THE MEN", "THREE OF THE SOLDIERS", "BOTH OF THEM", "SEVERAL OF THEM",
             "ALL OF US", "SOME OF THE GUARDS", "MANY OF THE VILLAGERS",
@@ -1129,7 +1139,19 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE BOERS", "THE LILLIPUTIANS",
             "CAPTAIN HOOK'S CREW", "MR. BENNET\u2019S DAUGHTERS", "LORD VANE'S GUARDS",
             "LADY CATHERINE'S MAIDS", "THE CAPTAIN'S MEN", "FATHER'S FRIENDS",
-            "THE BOYS' CREW", "THE BOYS\u2019 CREW", "THE KING'S CAPTAIN'S CREW",
+            "THE BOYS' CREW", "THE BOYS\u2019 CREW", "CAPTAIN HOOKS\u2019 CREW",
+            "THE KING'S CAPTAIN'S CREW",
+            "THE HORSEMEN", "THE AIRMEN", "THE POLICEMEN", "THE WATCHMEN",
+            "THE FOOTMEN", "THE NOBLEWOMEN", "THE KING'S FOOTMEN",
+            "THE KING'S KNIGHTS", "CAPTAIN HOOK'S PIRATES", "THE DUKE'S THIEVES",
+            "ALICE'S CATS", "THE BOYS' DOGS",
+            "THE CAPTAIN OF THE GUARD / THE SERGEANT", "DUKE OF YORK & EARL OF KENT",
+            "BOY FROM LONDON + GIRL FROM PARIS",
+            "ALICE'S MOTHER AND BOB'S FATHER", "MR. BENNET'S WIFE & MR. DARCY'S SISTER",
+            "THE MAN IN BLACK (DUAL)", "VOICE IN THE DARK (CHORUS)",
+            "A VOICE FROM ABOVE (UNISON)", "MAN OF IRON (TOGETHER)",
+            "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
+            "THE CO-EDS", "THE A-BS",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
 
@@ -1395,6 +1417,14 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual([("ALICE BOB", ("CAROL",))], _rows_summary(merged_n15))
         self.assertEqual([("DAVE", "ALICE BOB", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_n15)
 
+        # R3-F3: repeated alias key whose prior spelling was non-group (THEMEN -> THE MEN) marks group.
+        merged_r3f3, dropped_r3f3, _ = cast_list.merge_cast_window(
+            [{"name": "ALICE", "aliases": ["THEMEN"]}],
+            [{"name": "ALICE", "aliases": ["THE MEN", "CAROL"]}],
+        )
+        self.assertEqual([("ALICE", ("THEMEN",))], _rows_summary(merged_r3f3))
+        self.assertEqual([("CAROL", "ALICE", cast_list._GROUP_MERGE_DROPPED_REASON)], dropped_r3f3)
+
         # R2-F2 end-to-end: singular prepositional / "other" rows pass; definite & possessive plurals refuse.
         r2_f2_refuse_cases = [
             ("the_three_musketeers", "The three musketeers, Athos and Porthos, drew swords.",
@@ -1405,6 +1435,16 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
              [{"name": "CAPTAIN HOOK'S CREW", "aliases": ["SMEE", "STARKEY"]}]),
             ("mr_bennets_daughters", "Mr. Bennet's daughters, Jane and Lizzy, smiled.",
              [{"name": "MR. BENNET'S DAUGHTERS", "aliases": ["JANE", "LIZZY"]}]),
+            ("the_horsemen", "The horsemen, War and Famine, rode west.",
+             [{"name": "THE HORSEMEN", "aliases": ["WAR", "FAMINE"]}]),
+            ("the_kings_knights", "The king's knights, Lancelot and Gawain, bowed.",
+             [{"name": "THE KING'S KNIGHTS", "aliases": ["LANCELOT", "GAWAIN"]}]),
+            ("prep_separator_slash", "The captain of the guard / the sergeant, Vane and Miller, spoke.",
+             [{"name": "THE CAPTAIN OF THE GUARD / THE SERGEANT", "aliases": ["VANE", "MILLER"]}]),
+            ("cross_possessive_and", "Alice's mother and Bob's father, Clara and Arthur, waved.",
+             [{"name": "ALICE'S MOTHER AND BOB'S FATHER", "aliases": ["CLARA", "ARTHUR"]}]),
+            ("the_co_eds", "The co-eds, Alice and Betty, studied together.",
+             [{"name": "THE CO-EDS", "aliases": ["ALICE", "BETTY"]}]),
         ]
         for tag, case_text, bad_rows in r2_f2_refuse_cases:
             for mode in ("--no-incremental", "--incremental"):
@@ -1426,6 +1466,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
              [{"name": "A MAN IN THE CROWD", "aliases": ["TOM", "THE TINKER"]}]),
             ("other_of_the_brothers", "The other of the brothers, John, called Jack, nodded.",
              [{"name": "THE OTHER OF THE BROTHERS", "aliases": ["JOHN", "JACK"]}]),
+            ("two_faced_man", "The two-faced man, Harvey, called Dent, laughed.",
+             [{"name": "THE TWO-FACED MAN", "aliases": ["HARVEY", "DENT"]}]),
+            ("the_specimen", "The specimen, Adam, called Subject One, stirred.",
+             [{"name": "THE SPECIMEN", "aliases": ["ADAM", "SUBJECT ONE"]}]),
         ]
         for tag, case_text, ok_rows in r2_f2_accept_cases:
             for mode in ("--no-incremental", "--incremental"):
