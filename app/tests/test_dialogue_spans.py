@@ -7755,9 +7755,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         single_para_src = '"The “padlock" she said.\n\n"Steady!" she said.'
         self.assertEqual(['The “padlock" she said.\n\n"Steady!'], _spoken_texts(single_para_src))
 
-        # 4. L3593 / L3595 / L3599: printed speaker label on a non-first line
-        # (and with guillemets) must still advance past the label prefix (#3384 i2).
-        for prefix in ('Intro.\n\nIVO: "A pebble."\n\n', 'Intro.\n\nIVO: «A pebble.»\n\n'):
+        # 4. L3593 / L3595: printed speaker label on a non-first line or with
+        # leading indentation must advance past the label prefix (#3384 i2, B16).
+        for prefix in ('Intro.\n\nIVO: "A pebble."\n\n', '  IVO: "A pebble."\n\n'):
             with self.subTest(label_prefix=prefix):
                 src = prefix + '「I can help.\n\nWe can wait.\n\nYou must stay.」'
                 rows = [dict(text=t, speaker="ELI", type="SPOKEN")
@@ -7845,6 +7845,151 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             with self.subTest(f4_keep=tail):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
+
+    def test_round5_score4_f1_to_f4_and_nit_guards(self):
+        from pass_quality import analyze_outer_quote_regions
+
+        # F1: is_inch_mark No. guard must not cross newlines/paragraphs, must not
+        # truncate balanced inside-speech measurements, and must respect explicit
+        # measurement continuations, while preserving Q1464 flipped-parity No. 3".
+        f1_cases = (
+            (
+                'She answered No.\n6" pipe lay beside "the door."',
+                ["the door."],
+                [("NARRATOR", 'She answered No.\n6" pipe lay beside'), ("SPOKEN", "the door.")],
+            ),
+            (
+                'She answered No.\n\n6" boards lay beside "the door."',
+                ["the door."],
+                [("NARRATOR", 'She answered No.\n\n6" boards lay beside'), ("SPOKEN", "the door.")],
+            ),
+            (
+                'She shook her head. "No. 6" nails won\'t hold."',
+                ['No. 6" nails won\'t hold.'],
+                [("NARRATOR", "She shook her head."), ("SPOKEN", 'No. 6" nails won\'t hold.')],
+            ),
+            (
+                'He said, "No. 6" pipe is too wide."',
+                ['No. 6" pipe is too wide.'],
+                [("NARRATOR", "He said,"), ("SPOKEN", 'No. 6" pipe is too wide.')],
+            ),
+        )
+        for src, expected_spans, expected_regions in f1_cases:
+            with self.subTest(f1_src=src):
+                self.assertEqual(expected_spans, _spoken_texts(src))
+                regions = [
+                    (r["type"], r["text"].strip())
+                    for r in analyze_outer_quote_regions(src)["regions"]
+                    if r["text"].strip()
+                ]
+                self.assertEqual(expected_regions, regions)
+        # Explicit measurement continuation after No. outside speech stays inch mark.
+        meas_src = 'No. 6" wide board'
+        self.assertTrue(dialogue_spans.is_inch_mark(meas_src, meas_src.index('"'), '"', False))
+        # Q1464-shaped flipped-parity ordinal reference still returns False (and kills B04).
+        ord_src = 'Prefix No. 3" end'
+        self.assertFalse(dialogue_spans.is_inch_mark(ord_src, ord_src.index('"'), '"', False))
+        q1464_src = '"Unclosed earlier.\n\n"No. 1 is clear. No. 3"   I paused   "here is No. 2."'
+        self.assertEqual(
+            ['Unclosed earlier.\n\n"No. 1 is clear. No. 3', 'here is No. 2.'],
+            _spoken_texts(q1464_src),
+        )
+
+        # F2: reject possessive inanimate subjects, contractions, pluralized acronyms,
+        # malformed apostrophe/hyphen parts, and duplicate/incompatible honorifics.
+        for tail in (
+                "Mr. Vale's Note said.", "Mr. Vale's Sign said.", "Mr. Vale's Letter said.",
+                "Mr. Vale’s Notice said.", "Dr. Smith's Report said.", "Lady Grey's Book said.",
+                "Mr. Vale's Friend said.", "Mr. Vale's called.", "Mr. Vale's said.",
+                "Dr. Smith's asked.", "Mr. Vale'S said.", "Mr. Vale’S said.",
+                "Mr. A'a said.", "Mr. A-a said.",
+                "Mr. PhDs said.", "Dr. MDs said.", "Mr. URLs said.",
+                "Mr. VALEs said.", "Mr. OKs said.", "Mr. ABCde said.",
+                "Mr. Sir Vale said.", "Miss Mr. Vale said.", "Mr. Mr. Vale said.",
+                "Dr. Dr. Vale said.", "Lady Capt. Vale said.",
+                # C05 & C06: 3-title and 3-name-token caps.
+                "Rev. Dr. Prof. Vale said.", "Mr. John Paul Vale said."):
+            with self.subTest(f2_reject=tail):
+                self.assertIsNone(dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+                self._assert_keeps_main(tail, '"Steady!" she said.')
+                self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
+
+        # Keep genuine titled shapes, mixed-case surnames, and valid stacked titles working.
+        for tail in (
+                "Mr. O'Brien said.", "Mrs. Smith-Jones said.", "Msgr. Vale asked.",
+                "Comdr. Vale replied.", "Mme. Vale murmured.", "M. Vale muttered.",
+                "Sra. Vale whispered.", "Hr. Vale shouted.",
+                "Mr. McDonald said.", "Mr. DeVries said.", "Mr. D'Arcy said.",
+                "Rev. Dr. Vale said.", "Lt. Col. Vale said.", "Det. Insp. Vale asked."):
+            with self.subTest(f2_accept=tail):
+                self.assertEqual(len(tail), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+
+        # F3: article-prefixed reserved labels never enter corroborated_names.
+        self.assertEqual(
+            frozenset(),
+            dialogue_spans._get_corroborated_names((
+                "THE NARRATOR", "THE UNKNOWN", "THE NARRATION", "THE NARRATIVE",
+                "A NARRATOR", "AN UNKNOWN",
+            )),
+        )
+        for tail, names in (
+                ("The Narrator said.", ("THE NARRATOR",)),
+                ("The Unknown said.", ("THE UNKNOWN",)),
+                ("The Narration said.", ("THE NARRATION",)),
+                ("The Narrative said.", ("THE NARRATIVE",))):
+            with self.subTest(f3_reject=tail):
+                src_r = f'{self._REPLY_LEAD} {tail}\n\n"Steady!" she said.'
+                self.assertEqual(
+                    _spoken_texts(src_r),
+                    [src_r[a:b] for a, b in dialogue_spans.spoken_spans(
+                        src_r, "paired_quotes", speaker_names=names)],
+                )
+                src_p = f'{self._REPLY_LEAD} they asked.\n\n"West Pier!" {tail}'
+                self.assertEqual(
+                    _spoken_texts(src_p),
+                    [src_p[a:b] for a, b in dialogue_spans.spoken_spans(
+                        src_p, "paired_quotes", speaker_names=names)],
+                )
+                rows = [dict(text=t, speaker=names[0], type="SPOKEN")
+                        for t in ("The “padlock", tail, "Steady!", "she said.")]
+                after, _ = apply_source_narration(mark_entries(rows, src_r, "paired_quotes"))
+                self.assertEqual(names[0], after[1]["speaker"])
+
+        # F4: remaining non-equivalent mutation survivor guards (B05, B06, B09, B13).
+        # B05: U+0300 combining grave accent in _LABEL_COMBINING_MARKS.
+        self.assertEqual(
+            [(9, "He\u0301le\u0300ne")],
+            dialogue_spans.speaker_labels(
+                "He\u0301le\u0300ne “Bonjour.”", minimum_repeats=1, speaker_names=["Hélène"]
+            ),
+        )
+        # B06: is_speaker_merge_allowed(name, name) with group labels.
+        self.assertEqual(
+            frozenset({"crowd", "everyone"}),
+            dialogue_spans._get_corroborated_names(("CROWD", "EVERYONE")),
+        )
+        # B09: paired curly quotes inside the reply prevent mixed-reprise split.
+        b09_src = '"The tide was rising.\n\n"I saw “reef" she said.\n\n"Step “back” now!" he said.'
+        self.assertEqual(1, len(_spoken_texts(b09_src)))
+        # B13: odd index == 1 mixed reprise still releases.
+        b13_src = '"First." "The tide.\n\n"I saw “reef" she said.\n\n"Step back!"'
+        self.assertEqual(['First.', 'The tide.\n\n"I saw “reef', 'Step back!'], _spoken_texts(b13_src))
+
+        # Nit 2: 1-consonant Indic Mc + ZWJ asymmetry in speaker_labels.
+        self.assertEqual(
+            [],
+            dialogue_spans.speaker_labels("ക\u0d3e “ഹലോ.”", minimum_repeats=1, speaker_names=["ക\u0d3e"]),
+        )
+        self.assertEqual(
+            [],
+            dialogue_spans.speaker_labels(
+                "ക\u0d3e\u200d “ഹലോ.”", minimum_repeats=1, speaker_names=["ക\u0d3e\u200d"]
+            ),
+        )
+        self.assertEqual(
+            [(6, "പാല്\u200d")],
+            dialogue_spans.speaker_labels("പാല്‍ “ഹലോ.”", minimum_repeats=1, speaker_names=["പാൽ"]),
+        )
 
     def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
         # The paragraph starts with a curly quote, but the speech with

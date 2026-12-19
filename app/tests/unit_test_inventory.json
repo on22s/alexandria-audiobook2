@@ -6030,6 +6030,7 @@
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_frozen_reply_controls"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round3_hf_mutation_survivor_guards"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round4_frozen_score3_f1_to_f4_controls"
+    , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_round5_score4_f1_to_f4_and_nit_guards"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_score13_witnesses_keep_main_with_the_original_lead"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_shapes_the_old_pairing_reads_consistently_are_unchanged"
     , "tests.test_dialogue_spans.QuoteLineBreakRegionTests.test_straight_text_with_one_paragraph_per_line_reopens_at_the_line"

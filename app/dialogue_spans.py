@@ -1913,12 +1913,17 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     """
     if position <= 0 or not is_number_char(text[position - 1]):
         return False
-    # An ordinal item reference (`No. 3"`) is never an inch measurement.
-    digit_start = position
-    while digit_start > 0 and text[digit_start - 1].isdigit():
-        digit_start -= 1
-    if digit_start < position and re.search(r"(?:^|\W)No\.\s+$", text[max(0, digit_start - 10):digit_start]):
-        return False
+    # An ordinal item reference (`No. 3"`) is not an inch measurement when
+    # outside speech (e.g. flipped-parity unclosed-paragraph reprise) and not
+    # followed by an explicit measurement continuation.
+    if not inside_speech:
+        digit_start = position
+        while digit_start > 0 and text[digit_start - 1].isdigit():
+            digit_start -= 1
+        if (digit_start < position
+                and re.search(r"(?:^|\W)No\.[ \t]+$", text[max(0, digit_start - 10):digit_start])
+                and not is_measurement_continuation(text, position, allow_unfinished=True)):
+            return False
     if mark == "“":
         # German low-high (`„…“`) shares `“` with the English opener `“…”`:
         # delegate to the single shared classifier so `_ambiguous_mark_roles`,
@@ -2177,6 +2182,16 @@ _REPLY_HONORIFICS = frozenset((
     "Lt.", "Col.", "Insp.", "Det.", "Sen.", "Sir", "Lady", "Lord",
     "Msgr.", "Comdr.", "Fr.", "Mme.", "M.", "Sra.", "Sr.", "Hr.",
 ))
+_REPLY_STACKED_HONORIFICS = frozenset((
+    ("Rev.", "Dr."),
+    ("Rev.", "Fr."),
+    ("Rev.", "Mr."),
+    ("Rev.", "Msgr."),
+    ("Prof.", "Dr."),
+    ("Lt.", "Col."),
+    ("Lt.", "Comdr."),
+    ("Det.", "Insp."),
+))
 # Owner Decision 1 default: role-noun replies (`said the foreman.`) require
 # speaker_names corroboration. Populate this frozenset to re-enable stateless
 # role nouns without touching any other code.
@@ -2203,18 +2218,33 @@ _REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
 
 def _is_capitalized_name(token):
     nfc = unicodedata.normalize("NFC", token)
-    return bool(nfc) and nfc[0].isupper() and any(ch.islower() for ch in nfc)
+    if not nfc or not nfc[0].isupper() or not any(ch.islower() for ch in nfc):
+        return False
+    if any(a.isupper() and b.isupper() for a, b in zip(nfc, nfc[1:])):
+        return False
+    if len(nfc) >= 2 and nfc[-2].isupper() and nfc[-1] == "s":
+        return False
+    for part in re.split(r"['’-]", nfc)[1:]:
+        if not part or not part[0].isupper() or not any(ch.islower() for ch in part):
+            return False
+    return True
 
 
 def _get_corroborated_names(speaker_names):
     if not speaker_names:
         return frozenset()
-    return frozenset(
-        _fold_speaker_label_key(name)
-        for name in speaker_names
-        if isinstance(name, str) and get_speaker_identity_key(name)
-        and is_speaker_merge_allowed(name, name)
-    )
+    allowed = set()
+    for name in speaker_names:
+        if not isinstance(name, str) or not get_speaker_identity_key(name):
+            continue
+        if not is_speaker_merge_allowed(name, name):
+            continue
+        folded = _fold_speaker_label_key(name)
+        bare = re.sub(r"^(?:the|a|an) ", "", folded)
+        if bare != folded and not is_speaker_merge_allowed(bare, bare):
+            continue
+        allowed.add(folded)
+    return frozenset(allowed)
 
 
 def _is_corroborated_reply_role(role, corroborated_names):
@@ -2245,10 +2275,13 @@ def _match_reply_core(text, pos, limit, corroborated_names=None):
         return role_sub.end()
     titled = _REPLY_TITLED_SUBJECT_RE.match(text, pos, limit)
     if titled is not None:
-        titles = titled.group(1).split()
+        titles = tuple(titled.group(1).split())
         name = titled.group(2)
-        if (all(title in _REPLY_HONORIFICS for title in titles)
-                and all(_is_capitalized_name(part) for part in name.split())):
+        valid_titles = (
+            (len(titles) == 1 and titles[0] in _REPLY_HONORIFICS)
+            or titles in _REPLY_STACKED_HONORIFICS
+        )
+        if valid_titles and all(_is_capitalized_name(part) for part in name.split()):
             return titled.end()
     if corroborated_names:
         bare = _REPLY_BARE_NAME_RE.match(text, pos, limit)
@@ -2325,7 +2358,7 @@ def _is_independent_quote_turn(text, pairs, index, corroborated_names=None):
         index += 1
 
 
-def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts,
+def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
                             corroborated_names=None):
     """Can the straight close stand despite the stray curly opener (#3092, #3384)?
 
@@ -2565,7 +2598,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
             if release_mixed and claimed:
                 for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
-                            text, pairs, index, get_marks(), line_starts, paragraph_starts,
+                            text, pairs, index, get_marks(), paragraph_starts,
                             corroborated_names):
                         # Save the two turns. Let the normal repairs and the
                         # low-high vote see exactly the original pairs.
@@ -4109,7 +4142,7 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
         name = remove_silent_word_characters(" ".join(m.group(1).split()))
         visible = sum(
             1 for ch in unicodedata.normalize("NFC", name)
-            if unicodedata.category(ch) not in ("Cf", "Mn")
+            if unicodedata.category(ch) not in ("Cf", "Mn", "Mc")
         )
         if visible < 2:
             continue
