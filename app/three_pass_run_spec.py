@@ -102,9 +102,11 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
         resolved_params = replace(resolved_params, literal_source_preserving=bool(
             (options or {}).get('literal_source_preserving')))
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, resolved_params)
-    records = get_segment_chunk_records(prepared_text, chunk_size, resolved_params,
-                                        relocate_source_cuts=relocate_source_cuts,
-                                        count_unspaced_scripts=count_unspaced_scripts)
+    records = get_segment_chunk_records(
+        prepared_text, chunk_size, resolved_params,
+        relocate_source_cuts=relocate_source_cuts,
+        count_unspaced_scripts=count_unspaced_scripts,
+        context_windows=(context_rescue or {}).get('context_rescue_windows'))
     if fingerprint is None:
         fingerprint = three_pass_fingerprint(
             prepared_text, model_name or '', chunk_size, resolved_params,

@@ -2047,6 +2047,82 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual([(a[1], a[2], a[3]) for a in alerts], [(1, 40, "Unslop.Dashes")])
         self.assertNotIn("only]", alerts[0][4])
 
+    def test_newline_html_entity_in_link_title_keeps_line_and_column(self):
+        # #3540: newline entities must advance inside title bounds without dropping text
+        # or jumping past the closing delimiter onto the next line.
+        cases = (
+            ('See [x](https://a.b "a&#10;b - c") now.\n', {1}, [(1, 30, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#x0a;b - c") now.\n', {1}, [(1, 31, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&NewLine;b - c") now.\n', {1}, [(1, 34, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#13;&#10;b - c") now.\n', {1}, [(1, 35, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#10;    b - c") now.\n', {1}, [(1, 34, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#10;&#32;&#32;b - c") now.\n', {1}, [(1, 40, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#10;\n   b - c") now.\n', {1, 2}, [(2, 6, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#10;   &#10;b - c") now.\n', {1}, [(1, 38, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;&#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n\t&#10;b - c") now.\n', {1, 2}, [(2, 9, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n&#32;\nb - c"\n', {3, 4, 5}, [(5, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n    &#32;\nb - c") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n    &#32;\nb - c"\n', {3, 4, 5}, [(5, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#9;&#9;b\nc - d") now.\n', {1, 2, 3}, [(3, 3, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#32;&#10;b - c") now.\n', {1, 2}, [(2, 13, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a\n&#32;&#10;b - c"\n', {3, 4}, [(4, 13, "Unslop.Dashes")]),
+            (
+                'See [x](https://a.b "a\n&#32;&#32;&#32;b - c&#10;d - e") now.\n',
+                {1, 2},
+                [(2, 18, "Unslop.Dashes"), (2, 28, "Unslop.Dashes")],
+            ),
+            ('See [x](https://a.b "a\n&#9;&#9;b - c") now.\n', {1, 2}, [(2, 11, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a\n&#x20;&#x20;b - c") now.\n', {1, 2}, [(2, 15, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a&#10;b - c")\nand next line here.\n', {1, 2}, [(1, 30, "Unslop.Dashes")]),
+            ('See [x](https://a.b "a \\"q\\"&#10;b - c") now.\n', {1}, [(1, 36, "Unslop.Dashes")]),
+            ('See [x][r].\n\n[r]: https://a.b "a&#10;b - c"\n', {3}, [(3, 27, "Unslop.Dashes")]),
+        )
+        for text, wanted, expected in cases:
+            with self.subTest(text=text):
+                alerts = self._lint(text, wanted)
+                self.assertEqual([(a[1], a[2], a[3]) for a in alerts], expected, text)
+                self.assertNotIn("only]", alerts[0][4], text)
+        # Direct error paths: never scan past title end or accept missing opener/closer.
+        multi = 'See [x](https://a.b "axb")\nand next line.'
+        multi_lc = [(0, i + 1) for i in range(26)] + [(1, i + 1) for i in range(14)]
+        with self.assertRaisesRegex(tool.CheckError, "link title newline"):
+            tool._split_title_lines(multi, 21, "a\nb", multi_lc)
+        with self.assertRaisesRegex(tool.CheckError, "link title newline"):
+            tool._split_title_lines('See [x](https://a.b "a&newline;b")', 21, "a\nb", multi_lc)
+        with self.assertRaisesRegex(tool.CheckError, "link title opener"):
+            tool._split_title_lines('See [x](https://a.b "ab")', 0, "ab", multi_lc)
+        with self.assertRaisesRegex(tool.CheckError, "closing delimiter"):
+            tool._split_title_lines('See [x](https://a.b "ab)', 21, "ab", multi_lc)
+        with self.assertRaisesRegex(tool.CheckError, "source position"):
+            tool._split_title_lines('See [x](https://a.b "a&#10;   b")', 21, "a\n   b", multi_lc[:27])
+        self.assertEqual(
+            tool._split_title_lines('See [x](https://a.b "a&#10;   ")', 21, "a\n   ", multi_lc[:27]),
+            [(1, 22, "a", (22,))],
+        )
+        self.assertEqual(tool._advance_title_newline('See [x](https://a.b "a\n   ")', 22, 24), 24)
+        # A case-sensitive non-newline entity inside a single-line title does not break splitting.
+        self.assertEqual(self._lint('See [x](https://a.b "a&newline;b, c") now.\n', {1}), [])
+
+    def test_reference_link_label_with_escaped_closing_bracket_colon_keeps_title(self):
+        # #3541: backslash escapes inside reference labels must not stop _find_ref_title_positions early.
+        cases = (
+            ('See [x][a\\]:b].\n\n[a\\]:b]: https://a.b "B - title"\n', 3, 25),
+            ('See [x][a\\\\].\n\n[a\\\\]: https://a.b "B - title"\n', 3, 23),
+            ('See [x][a\\\\\\]:b].\n\n[a\\\\\\]:b]: https://a.b "B - title"\n', 3, 27),
+            ('See [x][a\\]:b].\n\n[a\n\\]:b]: https://a.b "B - title"\n', 4, 23),
+        )
+        for text, line, col in cases:
+            with self.subTest(text=text):
+                alerts = self._lint(text, {line})
+                self.assertEqual([(a[1], a[2], a[3]) for a in alerts], [(line, col, "Unslop.Dashes")], text)
+                self.assertNotIn("only]", alerts[0][4], text)
+        self.assertEqual(tool._find_ref_label_end("no brackets here"), -1)
+        self.assertEqual(tool._find_ref_label_end("[a\\]:b"), -1)
+        self.assertEqual(tool._find_ref_label_end("[a]"), -1)
+        self.assertEqual(tool._find_ref_label_end("[a\\"), -1)
+
     def test_symlinked_vale_home_runs_check_sh(self):
         # #3475 N12: symlinked AA2_VALE_HOME must resolve via realpath and exit 1 (not 2).
         real_home = tool.get_vale_home()

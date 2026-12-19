@@ -12,6 +12,7 @@ import generation_checkpoint_deltas
 
 from experiments import asr_backends, background_speakers, character_style_selector, character_traits
 from experiments import library_voice_fidelity, library_voice_fidelity_resume_20260831, trait_usage
+from tests.test_support import apply_test_module_providers
 
 
 class TraitCohortTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class TraitCohortTests(unittest.TestCase):
             _infer_character_traits=lambda *_: {"gender": "female"})}
         contexts = contextlib.ExitStack()
         self.addCleanup(contexts.close)
-        contexts.enter_context(patch.dict(sys.modules, modules))
+        contexts.enter_context(apply_test_module_providers(modules))
         self.score_cast = contexts.enter_context(
             patch.object(character_traits, "score_cast_traits", wraps=character_traits.score_cast_traits)
         )
@@ -574,7 +575,7 @@ class ExperimentCacheTests(unittest.TestCase):
             return SimpleNamespace(generate=lambda **request: [{"text": f"{model} {request['language']}"}])
 
         loader = Mock(side_effect=load)
-        with patch.dict(sys.modules, {"funasr": SimpleNamespace(AutoModel=loader)}):
+        with apply_test_module_providers({"funasr": SimpleNamespace(AutoModel=loader)}):
             for model, language in (("synthetic/first", "en"), ("synthetic/second", "ja"),
                                     ("synthetic/first", "zh")):
                 text, segments = asr_backends.run_sensevoice("synthetic.wav", model, language)

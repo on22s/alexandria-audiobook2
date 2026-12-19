@@ -1,0 +1,640 @@
+"""Regression, security, determinism, and performance tests for log redaction (#3256, #3257, #3262, #3266, #3276).
+
+All host names, user names, addresses, and paths in this file are synthetic.
+"""
+import os
+import subprocess
+import sys
+import time
+import unittest
+from unittest import mock
+
+import review_startup
+from review_startup import (
+    get_path_free_text,
+    get_path_free_traceback,
+    redact_known_tokens,
+)
+
+
+class LogRedactionSecurityTests(unittest.TestCase):
+    """Tests for #3256, #3257, #3262, #3266, and #3276."""
+
+    def test_3256_peer_and_server_prefixed_hosts_are_redacted(self):
+        cases = [
+            ('Connection closed by server-2 port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by peer-1 port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by server.lan port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection closed by peer.internal port 22',
+             'Connection closed by <redacted> port 22'),
+            ('Connection reset by server-2 port 22; retry server-2',
+             'Connection reset by <redacted> port 22; retry <redacted>'),
+            # Controls: plain prose stays readable.
+            ('Connection closed by peer', 'Connection closed by peer'),
+            ('Connection closed by peer.', 'Connection closed by peer.'),
+            ('Connection closed by server', 'Connection closed by server'),
+            ('Connection closed by server.', 'Connection closed by server.'),
+            ('Connection closed by remote host', 'Connection closed by remote host'),
+            ('Connection closed by remote host:22', 'Connection closed by remote <redacted>'),
+            ('Connection closed by remote host-2 port 22', 'Connection closed by remote host-2 port 22'),
+            ('Connection closed by remote host.lan', 'Connection closed by remote host.lan'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_curly_quoted_hosts_are_redacted(self):
+        cases = [
+            ('Connection to \u2018atlas\u2019 failed',
+             'Connection to <redacted> failed'),
+            ('Connection to \u201catlas\u201d failed',
+             'Connection to <redacted> failed'),
+            ('Connection to \u2018atlas\u2019 failed; retry atlas',
+             'Connection to <redacted> failed; retry <redacted>'),
+            ('Failed to resolve \u2018nodezq7.lan\u2019',
+             'Failed to resolve <redacted>'),
+            # Controls: curly-quoted paths and multi-word prose stay handled by path/prose rules.
+            ('Connection to \u2018/srv/Zq7Secret/file.py\u2019 failed',
+             'Connection to file.py\u2019 failed'),
+            ('Connection to \u2018the server\u2019 failed',
+             'Connection to \u2018the server\u2019 failed'),
+            ('Connection to host \u201c42\u201d/',
+             'Connection to host <redacted>'),
+            ('host=\u201c42\u201d/sub',
+             '<redacted>'),
+            ('Connection to host \u201842\u2019/',
+             'Connection to host <redacted>'),
+            ('host=\u201842\u2019/sub',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien\u2019',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien Jr\u2019',
+             '<redacted>'),
+            ('user=\u2018O\u2019Brien',
+             '<redacted>'),
+            ('host=\u2018atlas\u2019.internal',
+             '<redacted>'),
+            ('host=\u201catlas\u201d.lan',
+             '<redacted>'),
+            ('host=\u201catlas\u201dsecret',
+             '<redacted>'),
+            ('user=\u2018alice\u2019bob',
+             '<redacted>'),
+            ('Closed by host: \u2018timeout\u2019',
+             'Closed by <redacted>'),
+            ('Closed by host: \u201ctimeout\u201d',
+             'Closed by <redacted>'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_dotted_host_after_user_is_redacted(self):
+        cases = [
+            ('Connection closed by user nodezq7.lan.',
+             'Connection closed by user <redacted>.'),
+            ('Connection reset by user nodezq7.lan!; retry nodezq7.lan',
+             'Connection reset by user <redacted>!; retry <redacted>'),
+            ('Connection closed by user node1.lan; Connection closed by user node2.lan',
+             'Connection closed by user <redacted>; Connection closed by user <redacted>'),
+            # Controls: prose after user stays readable; non-host labels stay unchanged.
+            ('Connection closed by user during startup',
+             'Connection closed by user during startup'),
+            ('Connection closed by user v1.2: ok',
+             'Connection closed by <redacted> v1.2: ok'),
+            ('Connection closed by user error: denied',
+             'Connection closed by <redacted> error: denied'),
+            ('Connection closed by user a.b = 1',
+             'Connection closed by <redacted> a.b = 1'),
+            ('Connection closed by user alice @atlas.lan; retry atlas.lan',
+             'Connection closed by user <redacted> <redacted>; retry <redacted>'),
+            ('Connection closed by user alice error: denied',
+             'Connection closed by <redacted> alice error: denied'),
+            ('Connection closed by user alice 10.0.0.1; Connection closed by user bob 10.0.0.2',
+             'Connection closed by user <redacted> <redacted>; Connection closed by user <redacted> <redacted>'),
+            ('Connection closed by user.',
+             'Connection closed by user.'),
+            ('Connection closed by user n\u00f6de2 host: 2001:db8::7',
+             'Connection closed by <redacted> n\u00f6de2 <redacted>'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_host_after_closing_paren_or_comma_is_redacted(self):
+        cases = [
+            ('Connection closed by user)zq7',
+             'Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)atlas!; retry atlas',
+             'Connection closed by <redacted>)<redacted>!; retry <redacted>'),
+            ('Connection closed by user)atlas.',
+             'Connection closed by <redacted>)<redacted>.'),
+            ('Connection closed by user,zq7 host=atlas',
+             'Connection closed by <redacted>,<redacted> <redacted>'),
+            ('Connection closed by user)atlas; Connection closed by host1)beta',
+             'Connection closed by <redacted>)<redacted>; Connection closed by <redacted>)<redacted>'),
+            ('Connection closed by user)@atlas.lan; retry atlas.lan',
+             'Connection closed by <redacted>)<redacted>; retry <redacted>'),
+            ('Connection closed by user',
+             'Connection closed by user'),
+            ('Connection closed by user)error: denied',
+             'Connection closed by <redacted>)error: denied'),
+            ('Connection closed by user,port = 22',
+             'Connection closed by <redacted>,port = 22'),
+            ('Connection closed by invalid user zq7,atlas7 port 22',
+             'Connection closed by invalid user <redacted>,<redacted> port 22'),
+            ('Connection closed by invalid user zq7,atlas7 port 22; retry atlas7',
+             'Connection closed by invalid user <redacted>,<redacted> port 22; retry <redacted>'),
+            ('Connection closed by invalid user zq7)atlas7 port 22',
+             'Connection closed by invalid user <redacted>)<redacted> port 22'),
+            # Controls: key=value or port after comma is not over-redacted.
+            ('Connection closed by invalid user zq7,port=22',
+             'Connection closed by invalid user <redacted>,port=22'),
+            ('Connection closed by invalid user zq7,port = 22',
+             'Connection closed by invalid user <redacted>,port = 22'),
+            ('Connection closed by invalid user zq7, error: denied',
+             'Connection closed by invalid user <redacted>, error: denied'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3256_parenthesized_address_after_count_is_redacted(self):
+        cases = [
+            ('Connecting to 2 workers (10.0.7.7)',
+             'Connecting to 2 workers (<redacted>)'),
+            ('Connecting to 1 worker (10.0.7.7); retry 10.0.7.7',
+             'Connecting to 1 worker (<redacted>); retry <redacted>'),
+            ('Connecting to 1 worker(10.0.7.7)',
+             'Connecting to <redacted> worker(<redacted>)'),
+            ('Connecting to alpha1 (10.0.7.7)',
+             'Connecting to <redacted> (<redacted>)'),
+            ('Connection closed by peer 10.0.7.7',
+             'Connection closed by peer <redacted>'),
+            ('Connection refused by 3 hosts (2001:db8::7)',
+             'Connection refused by 3 hosts (<redacted>)'),
+            # Controls: non-IP parenthesized text and unrelated parenthesized versions stay readable.
+            ('Connecting to 2 nodes (retry)',
+             'Connecting to 2 nodes (retry)'),
+            ('Connecting to alpha1, version (1.2.3.4)',
+             'Connecting to <redacted>, version (1.2.3.4)'),
+            ('App (10.0.7.7)',
+             'App (10.0.7.7)'),
+            ('App version (1.2.3.4)',
+             'App version (1.2.3.4)'),
+            ('host=atlas.lan version (1.2.3.4)\nApp 1.2.3.4 ready',
+             '<redacted> version (1.2.3.4)\nApp 1.2.3.4 ready'),
+            ('Connecting to alpha1 version (1.2.3.4)',
+             'Connecting to <redacted> version (1.2.3.4)'),
+            ('alice@atlas.lan build (1.2.3.4)',
+             '<redacted> build (1.2.3.4)'),
+            ('atlas.lan:443 release (1.2.3.4)',
+             '<redacted> release (1.2.3.4)'),
+            ('Connecting to 2 version (1.2.3.4)',
+             'Connecting to <redacted> version (1.2.3.4)'),
+            ("Connecting to '2' workers (1.2.3.4)",
+             'Connecting to <redacted> workers (1.2.3.4)'),
+            ('Connecting to 2: workers (1.2.3.4)',
+             'Connecting to <redacted>: workers (1.2.3.4)'),
+            ('Connecting to 2. workers (1.2.3.4)',
+             'Connecting to <redacted>. workers (1.2.3.4)'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3257_long_adversarial_lines_stay_fast_and_linear(self):
+        cases = [
+            ('conn_hyphen', 'Connection to ' + 'a-' * 50000 + 'b'),
+            ('invalid_user_dots', 'Connection closed by invalid user zq7 ' + 'a.' * 50000 + "'"),
+            ('resolve_unclosed', "Failed to resolve '" + 'a-' * 50000 + 'b'),
+            ('many_hosts', ' '.join(f'host=h{i}.x' for i in range(9000))),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = get_path_free_text(line)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 2.0, f'{name} took {elapsed:.3f}s on 100 KB line')
+                if name == 'many_hosts':
+                    self.assertNotIn('h0.x', out)
+                    self.assertNotIn('h8999.x', out)
+        # Verify URL redaction still works after digit-hyphen or dotted scheme boundaries.
+        self.assertEqual('1-<redacted>', get_path_free_text('1-http://example.invalid/a'))
+        self.assertEqual('<redacted>', get_path_free_text('prefix.https://example.invalid/b'))
+
+    def test_3257_periodic_dotted_hosts_stay_linear(self):
+        path_cases = [
+            ('periodic_2k_absent', 'host=' + '1.' * 2000 + 'b ' + '1.' * 10000),
+            ('periodic_3k_absent', 'host=' + '1.' * 3000 + 'b ' + '1.' * 15000),
+            ('periodic_2k_present', 'host=' + '1.' * 2000 + '1 ' + '1.' * 10000),
+        ]
+        for name, line in path_cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = get_path_free_text(line)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
+                self.assertTrue(out.startswith('<redacted> '))
+        token_cases = [
+            ('tok_absent', 'a.' * 10000, ['a.' * 2000 + 'b'], 'a.' * 10000),
+            ('tok_present', 'a.' * 10000, ['a.' * 2000 + 'a'], None),
+        ]
+        for name, text, tokens, expected in token_cases:
+            with self.subTest(case=name):
+                started = time.perf_counter()
+                out = redact_known_tokens(text, tokens)
+                elapsed = time.perf_counter() - started
+                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
+                if expected is not None:
+                    self.assertEqual(expected, out)
+                else:
+                    self.assertEqual('<redacted>.', out)
+
+    def test_3262_traceback_redacts_folder_containing_newline(self):
+        code = compile('raise RuntimeError("boom")', '/srv/Zq7Private\nHiddenFolder/Zq7Secret.py', 'exec')
+        try:
+            exec(code, {})
+        except RuntimeError as error:
+            rendered = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered)
+        self.assertNotIn('HiddenFolder', rendered)
+        self.assertIn('File "Zq7Secret.py", line 1, in <module>', rendered)
+
+    def test_3262_traceback_redacts_filename_with_newline_and_preserves_source(self):
+        # Filename itself containing a newline becomes <redacted>.
+        code = compile('raise ValueError("bad")', '/srv/Zq7Private/Zq7Secret\nEvil.py', 'exec')
+        try:
+            exec(code, {})
+        except ValueError as error:
+            rendered = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered)
+        self.assertNotIn('Zq7Secret', rendered)
+        self.assertNotIn('Evil.py', rendered)
+        self.assertIn('File "<redacted>", line 1, in <module>', rendered)
+
+        # SyntaxError with a newline in the folder name still strips the folder.
+        try:
+            compile('def broken(:\n', '/srv/Zq7Private\nHiddenFolder/Zq7Syntax.py', 'exec')
+        except SyntaxError as error:
+            rendered_syntax = get_path_free_traceback(error)
+        self.assertNotIn('Zq7Private', rendered_syntax)
+        self.assertNotIn('HiddenFolder', rendered_syntax)
+        self.assertIn('File "Zq7Syntax.py", line 1', rendered_syntax)
+
+        # Non-greedy match stops at the real frame header, not a fake `", line 99` in source.
+        fake_chunk = '  File "/srv/Zq7Private\nDir/Zq7Real.py", line 1, in <module>\n    msg = ", line 99\n'
+        frame = review_startup._TRACEBACK_FILE.match(fake_chunk)
+        self.assertIsNotNone(frame)
+        self.assertEqual('/srv/Zq7Private\nDir/Zq7Real.py', frame.group(2))
+
+    def test_3266_overlapping_equal_length_hosts_do_not_leak_and_are_deterministic(self):
+        sample = 'host=q1.q2 server_hostname=q2.q3 x q1.q2.q3'
+        expected = '<redacted> <redacted> x <redacted>'
+        self.assertEqual(expected, get_path_free_text(sample))
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('q1.q2.q3', ['q1.q2', 'q2.q3']),
+        )
+        # Chain of three overlapping tokens merges completely.
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q2.q3', 'q3.q4']),
+        )
+        # Non-overlapping adjacent tokens stay separate; touching spans stay separate.
+        self.assertEqual(
+            '<redacted>.<redacted>',
+            redact_known_tokens('q1.q2.q3.q4', ['q1.q2', 'q3.q4']),
+        )
+        self.assertEqual(
+            '<redacted><redacted>',
+            redact_known_tokens('a..b', ['a.', '.b']),
+        )
+        # Replacement containing shorter tokens keeps longest-first sequential behavior.
+        self.assertEqual(
+            '<<redacted>> <redacted>',
+            redact_known_tokens('longtoken redacted', ['longtoken', 'redacted']),
+        )
+        self.assertEqual(
+            '<<redacted>>',
+            redact_known_tokens('longtoken', ['longtoken', 'redacted', 'act']),
+        )
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('a', ['a', 'redacted']),
+        )
+        self.assertEqual(
+            '\u017f x x',
+            redact_known_tokens('abc', ['abc', 's'], '\u017f x'),
+        )
+        # Longest-first replacement order, non-whole-token skip, repeated hits, and multi-pass f_cur.
+        self.assertEqual(
+            'a zz a zz zz',
+            redact_known_tokens('long1234', ['long1234', 'zz', 'a'], 'a zz'),
+        )
+        self.assertEqual(
+            'redacted redacted x',
+            redact_known_tokens('longtoken', ['longtoken', 'act', 'x'], 'redacted x'),
+        )
+        self.assertEqual(
+            'a x a x a x a',
+            redact_known_tokens('longtoken', ['longtoken', 'a'], 'a x a'),
+        )
+        self.assertEqual(
+            'a bb a a bb a bb a bb a a bb a',
+            redact_known_tokens('longtoken', ['longtoken', 'bb', 'a'], 'a bb a'),
+        )
+        self.assertEqual(
+            'bb x bb bb x bb c x bb x bb bb x bb c bb x bb c',
+            redact_known_tokens('longtoken', ['longtoken', 'bb', 'c'], 'bb x bb c'),
+        )
+        # Overlapping merge preserves max(prev_len, tok_len) when a later overlapping token is longer.
+        self.assertEqual(
+            'abcd z z',
+            redact_known_tokens('a.b.c.d', ['a.b', 'b.c.d', 'abcd'], 'abcd z'),
+        )
+        # Aho-Corasick: spans.sort() merges an earlier-starting longer match ending after a shorter match.
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.c', 'b']),
+        )
+        # Aho-Corasick: failure-link transition and dict_link fallback (prefix & left-edge).
+        self.assertEqual(
+            'a.<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.x', 'b.c']),
+        )
+        self.assertEqual(
+            'a.<redacted>',
+            redact_known_tokens('a.b', ['a.b.c', 'b']),
+        )
+        self.assertEqual(
+            'zx.<redacted>',
+            redact_known_tokens('zx.a', ['x.a', 'a']),
+        )
+        self.assertEqual(
+            '<redacted>.b',
+            redact_known_tokens('c.d.b', ['a.b', 'c.d']),
+        )
+        self.assertEqual(
+            '.b',
+            redact_known_tokens('.b', ['a.b']),
+        )
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('x.a.b.z', ['x.a.b', 'a.y', 'b.z']),
+        )
+        self.assertEqual(
+            '.c',
+            redact_known_tokens('.c', ['a.c', 'z.a']),
+        )
+
+        # Subprocess check across multiple PYTHONHASHSEED values.
+        app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
+        script = (
+            'import review_startup as rs\n'
+            'print(rs.get_path_free_text("host=q1.q2 server_hostname=q2.q3 x q1.q2.q3"))\n'
+        )
+        outputs = set()
+        for seed in ('0', '1', '7', '42', '12345', '999999'):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            completed = subprocess.run(
+                [sys.executable, '-c', script],
+                cwd=app_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            outputs.add(completed.stdout.strip())
+        self.assertEqual({expected}, outputs)
+
+    def test_3276_thousands_of_repeated_iota_usernames_are_fast_and_exact(self):
+        names_1fbe = [f'\u1fbe{i}' for i in range(5500)]
+        line_1fbe = ' '.join(f'user={n}' for n in names_1fbe) + ' tail ' + ' '.join(names_1fbe)
+        started = time.perf_counter()
+        out = get_path_free_text(line_1fbe)
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 1.5, f'5500 iota usernames took {elapsed:.3f}s')
+        self.assertNotIn('\u1fbe0', out)
+        self.assertNotIn('\u1fbe5499', out)
+        self.assertIn(' tail ', out)
+
+        # Cross-spelling iota match (U+0345 <-> U+03B9 <-> U+1FBE) via trie path (>32 tokens).
+        tokens = [f'\u0345{i}' for i in range(50)]
+        text = ' '.join(f'\u1fbe{i}' for i in range(50)) + ' x\u1fbe1 \u1fbe1extra keep_me'
+        redacted = redact_known_tokens(text, tokens)
+        self.assertEqual(' '.join(['<redacted>'] * 50) + ' x\u1fbe1 \u1fbe1extra keep_me', redacted)
+
+        # Fallback full-scan path (non-13.0.0 Unicode) agrees exactly with 13.0.0 fast path.
+        fast_rules = review_startup._build_ignorecase_fold_rules()
+        for non_13_version in ('0.0.0', '15.0.0'):
+            with mock.patch.object(review_startup.unicodedata, 'unidata_version', non_13_version):
+                with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
+                    fallback_rules = review_startup._build_ignorecase_fold_rules()
+            self.assertEqual(fast_rules, fallback_rules)
+        with mock.patch.object(review_startup.unicodedata, 'unidata_version', '13.0.0'):
+            with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
+                self.assertEqual(({}, {}, {}), review_startup._build_ignorecase_fold_rules())
+
+        # Cold-start fold table build in a fresh process is well under 100 ms.
+        app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
+        script = (
+            'import time, review_startup as rs\n'
+            't0 = time.perf_counter()\n'
+            'rs._get_ignorecase_fold_rules()\n'
+            'print(f"{time.perf_counter() - t0:.6f}")\n'
+        )
+        completed = subprocess.run(
+            [sys.executable, '-c', script],
+            cwd=app_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cold_s = float(completed.stdout.strip())
+        self.assertLess(cold_s, 0.05, f'cold fold build took {cold_s:.3f}s')
+
+    def test_round3_curly_close_end_glued_tails_and_clean_controls(self):
+        glued_cases = (
+            ('host=\u2018atlas\u2019;secret', '<redacted>'),
+            ('host=\u201catlas\u201d;secret', '<redacted>'),
+            ('user=\u2018alice\u2019;pass=zq7', '<redacted>'),
+            ('host=\u2018atlas\u2019!secret', '<redacted>'),
+            ('user=\u201calice\u201d!token', '<redacted>'),
+            ('host=\u2018atlas\u2019?secret', '<redacted>'),
+            ('host=\u201catlas\u201d?key=123', '<redacted>'),
+            ('host=\u2018atlas\u2019..secret', '<redacted>'),
+            ('host=\u201catlas\u201d..secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.-secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.$secret', '<redacted>'),
+            ('host=\u2018atlas\u2019.[secret]', '<redacted>'),
+            ('host=\u2018atlas\u2019./dir/secret', '<redacted>'),
+            ('host=\u2018atlas\u2019:22', '<redacted>'),
+            ('host=\u2018atlas\u2019::', '<redacted>'),
+            ('SSH to \u2018atlas\u2019;secret', 'SSH to <redacted>'),
+            ('SSH to \u2018atlas\u2019..secret', 'SSH to <redacted>'),
+            ('hostname: \u2018atlas\u2019;secret', '<redacted>'),
+            ('server_hostname=\u2018atlas\u2019;secret', '<redacted>'),
+            ('remote_host=\u201catlas\u201d?token=Zq7Tok', '<redacted>'),
+            ('host_name=\u2018atlas\u2019!Zq7Tok', '<redacted>'),
+            (
+                'Proxy error for host=\u2018proxy.internal\u2019;token=zq7 https://user:pw@atlas.lan:8443/api',
+                'Proxy error for <redacted> <redacted>',
+            ),
+        )
+        for sample, expected in glued_cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(expected, get_path_free_text(sample))
+
+        clean_controls = (
+            ('host=\u2018atlas\u2019; ok', '<redacted>; ok'),
+            ('host=\u2018atlas\u2019. ok', '<redacted>. ok'),
+            ('host=\u2018atlas\u2019: ok', '<redacted>: ok'),
+            ('host=\u2018atlas\u2019! ok', '<redacted>! ok'),
+            ('host=\u2018atlas\u2019? ok', '<redacted>? ok'),
+            ('(host=\u2018atlas\u2019) ok', '(<redacted>) ok'),
+            ('host=\u2018atlas\u2019, ok', '<redacted>, ok'),
+            ('host=\u2018atlas\u2019:', '<redacted>:'),
+            ('host=\u2018atlas\u2019: retry atlas now', '<redacted>: retry <redacted> now'),
+            ('host=\u201catlas\u201d; retry atlas now', '<redacted>; retry <redacted> now'),
+        )
+        for sample, expected in clean_controls:
+            with self.subTest(sample=sample):
+                self.assertEqual(expected, get_path_free_text(sample))
+
+    def test_round3_redact_known_tokens_custom_replacement_cascade(self):
+        # Single-step cascade: replacing long12345 -> b.aaaa.b -> b.b.aaaa.b.b -> redacts b.b.
+        self.assertEqual(
+            'b.aaaa.b.aaaa.b.aaaa.b',
+            redact_known_tokens('long12345', ['long12345', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+        # Multi-step cascade: long12345 -> c.b.aaaa.b.c -> expands aaaa -> b.b -> c.c.
+        multi = redact_known_tokens(
+            'long12345',
+            ['long12345', 'aaaa', 'b.b', 'c.c'],
+            'c.b.aaaa.b.c',
+        )
+        self.assertNotIn('long12345', multi)
+        self.assertNotIn('b.b', multi)
+        self.assertNotIn('c.c', multi)
+        # Shorter token matched directly when replacement contains a longer token does not over-expand.
+        self.assertEqual(
+            'b.aaaa.b',
+            redact_known_tokens('b.b', ['long12345', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+
+    def test_round3_mutant_guards_aho_corasick_count_paren_and_ssh_shapes(self):
+        # S2_05: dict_link hopping through a non-output fail state.
+        self.assertEqual(
+            'a.b.<redacted>',
+            redact_known_tokens('a.b.c', ['a.b.c.d', 'b.c.x', 'c']),
+        )
+        # S2_08: multi-hop fail chain during Aho-Corasick scan.
+        self.assertEqual(
+            'a.b.c.<redacted>',
+            redact_known_tokens('a.b.c.d', ['a.b.c.x', 'b.c.y', 'c.z', 'd']),
+        )
+        # S2_22: non-count text between host and parenthesized version must not redact version.
+        self.assertEqual(
+            '<redacted> ! (1.2.3.4)',
+            get_path_free_text('host=atlas.lan ! (1.2.3.4)'),
+        )
+        # S2_26: attached host after `)` preserves trailing letters like `X` inside the redacted token.
+        self.assertEqual(
+            'Connection closed by <redacted>)<redacted>',
+            get_path_free_text('Connection closed by user)atlasX'),
+        )
+        # S2_27 & S2_29: Shape B host detection accepts digit-bearing and dotted non-digit hosts.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice host2'),
+        )
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice box.lan'),
+        )
+        # S2_28: Shape B strips trailing sentence punctuation so repeat tracking catches bare IP.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>.; retry <redacted>',
+            get_path_free_text('Connection closed by user alice 10.0.0.1.; retry 10.0.0.1'),
+        )
+        # S2_30: malformed unclosed `[` is not treated as a bracketed host; valid IPv6 bracketed host is.
+        self.assertEqual(
+            'Connection closed by <redacted> alice [notahost',
+            get_path_free_text('Connection closed by user alice [notahost'),
+        )
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice [2001:db8::1]'),
+        )
+
+    def test_round3_hf_mutation_survivor_guards(self):
+        # L821: _find_token_spans returns [] (not None) when no token matches.
+        self.assertEqual([], review_startup._find_token_spans('abc', 'abc', ['zzz']))
+
+        # L869: unmatched shorter token in _effective_replacement must continue, not break.
+        self.assertEqual(
+            'b.aaaa.b.aaaa.b.aaaa.b',
+            redact_known_tokens('long12345', ['long12345', 'zzzzz', 'aaaa', 'b.b'], 'b.aaaa.b'),
+        )
+
+        # L1027: attached host right before another redacted marker stops at end_limit.
+        self.assertEqual(
+            'Connection closed by <redacted>)<redacted><redacted>',
+            get_path_free_text('Connection closed by user)[2001:db8::1]http://atlas.lan'),
+        )
+
+        # L1097: empty/invalid brackets that fail _BRACKET_HOST_RE must not over-redact.
+        self.assertEqual(
+            'Connection closed by <redacted> alice []',
+            get_path_free_text('Connection closed by user alice []'),
+        )
+
+        # L1098: Shape B host detection recognizes `:@%` without digits/dots and rejects plain `MAX`.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice fe::ab'),
+        )
+        self.assertEqual(
+            'Connection closed by <redacted> alice MAX',
+            get_path_free_text('Connection closed by user alice MAX'),
+        )
+
+        # L1103: Shape B rstrip must not strip trailing letters like `X`.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>',
+            get_path_free_text('Connection closed by user alice host2X'),
+        )
+
+        # L1106: Shape B port-anchored plain-word host must track repeats with implicit=False.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted> port 22; retry <redacted>',
+            get_path_free_text('Connection closed by user alice alpha port 22; retry alpha'),
+        )
+
+        # L1171: _is_count_slot keeps its keyword-only boolean/suffix parameters.
+        with self.assertRaises(TypeError):
+            review_startup._is_count_slot('Connecting to ', '2', True, False, '')
+
+        # L1178: non-count SSH prefix (`SSH to`) must not restore `2` or treat following IP as count-paren.
+        self.assertEqual(
+            'SSH to <redacted> workers (10.0.7.7)',
+            get_path_free_text('SSH to 2 workers (10.0.7.7)'),
+        )
+
+        # L1234 & L1235: count restoration requires had_colon=False and suffix=''.
+        self.assertEqual(
+            'Connecting to <redacted>: workers',
+            get_path_free_text('Connecting to 2: workers'),
+        )
+        self.assertEqual(
+            'Connecting to <redacted>. workers',
+            get_path_free_text('Connecting to 2. workers'),
+        )
+
+
+if __name__ == '__main__':
+    unittest.main()

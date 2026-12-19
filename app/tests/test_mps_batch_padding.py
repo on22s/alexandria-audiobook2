@@ -8,7 +8,6 @@ runs MPS inference.
 import contextlib
 import io
 from pathlib import Path
-import sys
 import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -16,8 +15,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import soundfile as sf
-# Imported up front: patch.dict(sys.modules) below would otherwise drop a
-# torch first imported inside it, and re-importing its C extension crashes.
+# Imported up front so torch is already initialized before
+# apply_test_module_providers temporarily swaps sys.modules['torch'] below.
 import torch
 
 import device_utils
