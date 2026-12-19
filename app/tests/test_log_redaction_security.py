@@ -168,6 +168,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'Connecting to 2 workers (<redacted>)'),
             ('Connecting to 1 worker (10.0.7.7); retry 10.0.7.7',
              'Connecting to 1 worker (<redacted>); retry <redacted>'),
+            ('Connecting to 1 worker(10.0.7.7)',
+             'Connecting to <redacted> worker(<redacted>)'),
             ('Connecting to alpha1 (10.0.7.7)',
              'Connecting to <redacted> (<redacted>)'),
             ('Connection closed by peer 10.0.7.7',
@@ -379,6 +381,14 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual(
             '.b',
             redact_known_tokens('.b', ['a.b']),
+        )
+        self.assertEqual(
+            '<redacted>',
+            redact_known_tokens('x.a.b.z', ['x.a.b', 'a.y', 'b.z']),
+        )
+        self.assertEqual(
+            '.c',
+            redact_known_tokens('.c', ['a.c', 'z.a']),
         )
 
         # Subprocess check across multiple PYTHONHASHSEED values.
