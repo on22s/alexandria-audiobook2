@@ -6718,6 +6718,7 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_reorder_resolves_current_uid_and_drafts_focus_original_controls"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_replaced_uid_clears_selection_and_old_finding_cannot_target_replacement"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_error_toast_checks_in_flight_book_token"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_review_action_suppresses_toasts_and_refresh_during_book_switch_before_load_chunks"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_review_queue_routes_to_read_only_candidates_and_rejects_old_revision"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_serialized_latest_request_wins_and_late_book_reply_cannot_paint"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_speech_evidence_separates_selected_take_and_rejected_attempt_without_html"
@@ -8501,6 +8502,17 @@
     , "tests.test_export_task_results.ExportTaskResultTests.test_ready_export_refuses_undo_before_reservation"
     , "tests.test_export_task_results.ExportTaskResultTests.test_ready_workers_refuse_undo_after_reservation"
     , "tests.test_export_task_results.ExportTaskResultTests.test_real_audacity_archive_and_chapter_pcm_match_native_success_results"
+  ]
+  , "test_ext_ui_med": [
+    "tests.test_ext_ui_med.ExternalTtsIndentedRequestSizeTests.test_exact_indented_boundary_and_non_ascii_utf8_match_atomic_json_write"
+    , "tests.test_ext_ui_med.ExternalTtsIndentedRequestSizeTests.test_postcheck_exact_boundary_allows_equal_and_rejects_one_byte_over"
+    , "tests.test_ext_ui_med.ExternalTtsIndentedRequestSizeTests.test_postcheck_rejects_after_copy_external_inputs_before_writing_request_json"
+    , "tests.test_ext_ui_med.ExternalTtsIndentedRequestSizeTests.test_precheck_rejects_when_compact_fits_but_indented_exceeds_limit"
+    , "tests.test_ext_ui_med.ScriptCancellationFailureJsTests.test_failed_cancel_network_and_http_400_503_keep_timer_and_polling_alive"
+    , "tests.test_ext_ui_med.ScriptCancellationFailureJsTests.test_stalled_cancel_post_times_out_restores_button_and_allows_retry"
+    , "tests.test_ext_ui_med.ScriptCancellationFailureJsTests.test_successful_cancel_preserves_normal_and_published_cleanup_hints"
+    , "tests.test_ext_ui_med.WorkingDesignCompactRowTests.test_compact_working_design_row_validates_and_renders_in_setup_js"
+    , "tests.test_ext_ui_med.WorkingDesignCompactRowTests.test_working_design_row_compacts_instead_of_dropping_design_from_report"
   ]
   , "test_external_batch_cancellation": [
     "tests.test_external_batch_cancellation.ExternalBatchCancellationTests.test_already_cancelled_owner_submits_no_provider_work"
