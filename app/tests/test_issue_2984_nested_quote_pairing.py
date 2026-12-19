@@ -126,10 +126,13 @@ class NestedQuotePairingTests(unittest.TestCase):
         saved = rows("Run!", "she called. It was late.")
         self.assertTrue(pq.is_completed_prefix_matching(saved, chunks, 2, auto_quote_roles=True))
         self.assertFalse(pq.is_completed_prefix_matching(saved, chunks, 1, auto_quote_roles=True))
-        for damaged in ('"Go, he said. "Stop.', '"We read "home" today," he said.', '"One.\n\n"Two.\n\n"Three."'):
+        for damaged in ('"Go, he said. "Stop.', '"We read "home" today," he said.'):
             with self.subTest(damaged=damaged):
                 self.assertEqual((None, None), tp.quote_regions_decision(
                     "auto", damaged, pq.analyze_outer_quote_regions(damaged)))
+        reopened = '"One.\n\n"Two.\n\n"Three."'
+        self.assertEqual(([{"type": "SPOKEN", "text": t} for t in ("One.", "Two.", "Three.")], "quote_presegmented"),
+                         tp.quote_regions_decision("auto", reopened, pq.analyze_outer_quote_regions(reopened)))
         named = 'He was known as "the Butcher" in the north. "Run," Mara said.'
         self.assertEqual(["NARRATOR", "SPOKEN"],
                          [role for _, _, role in pq.analyze_outer_quote_regions(named)["auto_quote_spans"]])

@@ -1913,6 +1913,17 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     """
     if position <= 0 or not is_number_char(text[position - 1]):
         return False
+    # An ordinal item reference (`No. 3"`) is not an inch measurement when
+    # outside speech (e.g. flipped-parity unclosed-paragraph reprise) and not
+    # followed by an explicit measurement continuation.
+    if not inside_speech:
+        digit_start = position
+        while digit_start > 0 and text[digit_start - 1].isdigit():
+            digit_start -= 1
+        if (digit_start < position
+                and re.search(r"(?:^|\W)No\.[ \t]+$", text[max(0, digit_start - 10):digit_start])
+                and not is_measurement_continuation(text, position, allow_unfinished=True)):
+            return False
     if mark == "“":
         # German low-high (`„…“`) shares `“` with the English opener `“…”`:
         # delegate to the single shared classifier so `_ambiguous_mark_roles`,
@@ -2077,44 +2088,245 @@ def _get_low_high_pairs(text, closes, inches):
 
 # The only attributions the #3092 release trusts (Rule 15: one table). Each
 # is a subject pronoun and a reporting verb that agree, written subject first
-# ("she said") or in the French verb-hyphen-pronoun form ("dit-il"). Names,
-# titles, inverted English, other languages and every other shape keep main.
+# Reply attribution shapes for mixed-mark reprise release (#3092, #3383, #3384).
 _REPLY_ENGLISH_VERBS = ("said", "asked", "answered", "replied", "called", "shouted",
-                        "whispered", "cried", "added")
+                        "whispered", "cried", "added", "murmured", "muttered")
 _REPLY_FRENCH_VERBS = {
     # 3rd person singular takes il/elle; a vowel ending needs the -t- link.
     "singular": ("dit", "répondit", "reprit", "demanda-t", "cria-t", "ajouta-t",
                  "murmura-t", "répliqua-t"),
+    "singular_plain": ("dit", "répondit", "reprit", "demanda", "cria", "ajouta",
+                       "murmura", "répliqua"),
     "plural": ("dirent", "répondirent", "reprirent", "demandèrent", "crièrent",
                "ajoutèrent", "murmurèrent", "répliquèrent"),
 }
+_REPLY_OTHER_LANG_PAIRS = (
+    # Spanish (number-agreed, both orders + sentence-initial capitalized subject)
+    [f"{p} {v}" for p in ("él", "ella", "Él", "Ella")
+     for v in ("dijo", "preguntó", "respondió", "contestó", "susurró", "gritó", "añadió", "murmuró")]
+    + [f"{v} {p}" for p in ("él", "ella")
+       for v in ("dijo", "preguntó", "respondió", "contestó", "susurró", "gritó", "añadió", "murmuró")]
+    + [f"{p} {v}" for p in ("ellos", "ellas", "Ellos", "Ellas")
+       for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
+    + [f"{v} {p}" for p in ("ellos", "ellas")
+       for v in ("dijeron", "preguntaron", "respondieron", "contestaron", "susurraron", "gritaron", "añadieron", "murmuraron")]
+    # German (number-agreed, both orders + inverted 1sg; capitalized Sie is plural-only)
+    + [f"{p} {v}" for p in ("er", "sie", "Er")
+       for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
+    + [f"{v} {p}" for p in ("er", "sie", "ich")
+       for v in ("sagte", "fragte", "antwortete", "rief", "flüsterte", "erwiderte", "murmelte")]
+    + [f"{p} {v}" for p in ("wir", "sie", "Wir", "Sie")
+       for v in ("sagten", "fragten", "antworteten", "riefen", "flüsterten", "erwiderten", "murmelten")]
+    + [f"{v} {p}" for p in ("wir", "sie")
+       for v in ("sagten", "fragten", "antworteten", "riefen", "flüsterten", "erwiderten", "murmelten")]
+    # Russian (gender/number-agreed, both orders + sentence-initial capitalized subject)
+    + [f"{p} {v}" for p in ("он", "Он")
+       for v in ("сказал", "спросил", "ответил", "прошептал", "крикнул", "добавил", "пробормотал")]
+    + [f"{v} он" for v in ("сказал", "спросил", "ответил", "прошептал", "крикнул", "добавил", "пробормотал")]
+    + [f"{p} {v}" for p in ("она", "Она")
+       for v in ("сказала", "спросила", "ответила", "прошептала", "крикнула", "добавила", "пробормотала")]
+    + [f"{v} она" for v in ("сказала", "спросила", "ответила", "прошептала", "крикнула", "добавила", "пробормотала")]
+    + [f"{p} {v}" for p in ("они", "Они")
+       for v in ("сказали", "спросили", "ответили", "прошептали", "крикнули", "добавили", "пробормотали")]
+    + [f"{v} они" for v in ("сказали", "спросили", "ответили", "прошептали", "крикнули", "добавили", "пробормотали")]
+    # Italian (both orders + sentence-initial capitalized subject)
+    + [f"{p} {v}" for p in ("lui", "lei", "ella", "Lui", "Lei", "Ella")
+       for v in ("disse", "chiese", "rispose", "sussurrò", "mormorò", "gridò", "aggiunse")]
+    + [f"{v} {p}" for p in ("lui", "lei", "ella")
+       for v in ("disse", "chiese", "rispose", "sussurrò", "mormorò", "gridò", "aggiunse")]
+    # Portuguese (both orders + sentence-initial capitalized subject)
+    + [f"{p} {v}" for p in ("ele", "ela", "Ele", "Ela")
+       for v in ("disse", "perguntou", "respondeu", "sussurrou", "murmurou", "gritou", "acrescentou")]
+    + [f"{v} {p}" for p in ("ele", "ela")
+       for v in ("disse", "perguntou", "respondeu", "sussurrou", "murmurou", "gritou", "acrescentou")]
+    # Dutch (both orders + sentence-initial capitalized subject)
+    + [f"{p} {v}" for p in ("hij", "zij", "ze", "Hij", "Zij", "Ze")
+       for v in ("zei", "vroeg", "antwoordde", "fluisterde", "riep", "mompelde")]
+    + [f"{v} {p}" for p in ("hij", "zij", "ze")
+       for v in ("zei", "vroeg", "antwoordde", "fluisterde", "riep", "mompelde")]
+    # Polish (gender-agreed, both orders + sentence-initial capitalized subject)
+    + [f"{p} {v}" for p in ("on", "On")
+       for v in ("powiedział", "zapytał", "odpowiedział", "szepnął", "krzyknął", "dodał")]
+    + [f"{v} on" for v in ("powiedział", "zapytał", "odpowiedział", "szepnął", "krzyknął", "dodał")]
+    + [f"{p} {v}" for p in ("ona", "Ona")
+       for v in ("powiedziała", "zapytała", "odpowiedziała", "szepnęła", "krzyknęła", "dodała")]
+    + [f"{v} ona" for v in ("powiedziała", "zapytała", "odpowiedziała", "szepnęła", "krzyknęła", "dodała")]
+)
 _REPLY_ATTRIBUTIONS = frozenset(
-    [f"{pronoun} {verb}" for pronoun in ("he", "she", "they", "I", "we", "you")
+    [f"{pronoun} {verb}" for pronoun in ("he", "she", "they", "I", "we", "you",
+                                         "He", "She", "They", "We", "You")
      for verb in _REPLY_ENGLISH_VERBS]
+    # Exclude inverted `verb + you` because `you` is also an object pronoun (`called you.`).
+    + [f"{verb} {pronoun}" for pronoun in ("he", "she", "they", "I", "we")
+       for verb in _REPLY_ENGLISH_VERBS]
     + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["singular"] for pronoun in ("il", "elle")]
-    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["plural"] for pronoun in ("ils", "elles")])
-_REPLY_ATTRIBUTION = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+[.!?]")
+    + [f"{verb}-{pronoun}" for verb in _REPLY_FRENCH_VERBS["plural"] for pronoun in ("ils", "elles")]
+    + [f"{pronoun} {verb}" for pronoun in ("il", "elle", "Il", "Elle") for verb in _REPLY_FRENCH_VERBS["singular_plain"]]
+    + [f"{pronoun} {verb}" for pronoun in ("ils", "elles", "Ils", "Elles") for verb in _REPLY_FRENCH_VERBS["plural"]]
+    + _REPLY_OTHER_LANG_PAIRS)
+_LABEL_COMBINING_MARKS = "".join(
+    chr(cp) for cp in range(0x0300, 0x10000)
+    if unicodedata.category(chr(cp)) in ("Mn", "Mc")
+)
 
 
-def _read_reply_attribution(text, start, limit):
-    """-> the end of a tabled attribution starting at `start`, or None.
+def _fold_speaker_label_key(name):
+    """Single NFC + case-fold key for speaker_labels and reply corroboration (Rule 15)."""
+    from speaker_identity import get_case_folded
+    collapsed = remove_silent_word_characters(" ".join(name.split()))
+    return get_case_folded(unicodedata.normalize("NFC", collapsed))
 
-    The attribution is one entry of `_REPLY_ATTRIBUTIONS` with a single
-    final `.`, `!` or `?`, followed by whitespace or `limit`.
+
+_REPLY_HONORIFICS = frozenset((
+    "Mr.", "Mrs.", "Ms.", "Miss", "Dr.", "Prof.", "Capt.", "Rev.",
+    "Lt.", "Col.", "Insp.", "Det.", "Sen.", "Sir", "Lady", "Lord",
+    "Msgr.", "Comdr.", "Fr.", "Mme.", "M.", "Sra.", "Sr.", "Hr.",
+))
+_REPLY_STACKED_HONORIFICS = frozenset((
+    ("Rev.", "Dr."),
+    ("Rev.", "Fr."),
+    ("Rev.", "Mr."),
+    ("Rev.", "Msgr."),
+    ("Prof.", "Dr."),
+    ("Lt.", "Col."),
+    ("Lt.", "Comdr."),
+    ("Det.", "Insp."),
+))
+# Owner Decision 1 default: role-noun replies (`said the foreman.`) require
+# speaker_names corroboration. Populate this frozenset to re-enable stateless
+# role nouns without touching any other code.
+_REPLY_STATELESS_ROLE_NOUNS = frozenset()
+_REPLY_PAIR_RE = re.compile(r"[^\W\d_]+(?: |-t-|-)[^\W\d_]+")
+_REPLY_NAME_PART = rf"[^\W\d_](?:[^\W\d_]|[{_LABEL_COMBINING_MARKS}])*"
+_REPLY_NAME_TOKEN = rf"{_REPLY_NAME_PART}(?:['’-]{_REPLY_NAME_PART})*"
+_REPLY_ENGLISH_VERB_ALT = "|".join(_REPLY_ENGLISH_VERBS)
+_REPLY_TITLED_SUBJECT_RE = re.compile(
+    rf"((?:(?:[^\W\d_]{{1,5}}\.|Miss|Sir|Lady|Lord) ){{1,2}})"
+    rf"({_REPLY_NAME_TOKEN}(?: {_REPLY_NAME_TOKEN})?) ({_REPLY_ENGLISH_VERB_ALT})\b"
+)
+_REPLY_BARE_NAME_RE = re.compile(
+    rf"({_REPLY_NAME_TOKEN}(?: {_REPLY_NAME_TOKEN})?) ({_REPLY_ENGLISH_VERB_ALT})\b"
+)
+_REPLY_ROLE_SUBJECT_RE = re.compile(
+    rf"(the|a|an|The|A|An) ([a-z]+(?:[- ][a-z]+)?) ({_REPLY_ENGLISH_VERB_ALT})\b"
+)
+_REPLY_ROLE_INVERTED_RE = re.compile(
+    rf"({_REPLY_ENGLISH_VERB_ALT}) (the|a|an) ([a-z]+(?:[- ][a-z]+)?)\b"
+)
+_REPLY_TERMINAL_RE = re.compile(r"(?:[!?]+|\.(?!\.))")
+
+
+def _is_capitalized_name(token):
+    nfc = unicodedata.normalize("NFC", token)
+    if not nfc or not nfc[0].isupper() or not any(ch.islower() for ch in nfc):
+        return False
+    if any(a.isupper() and b.isupper() for a, b in zip(nfc, nfc[1:], strict=False)):
+        return False
+    if len(nfc) >= 2 and nfc[-2].isupper() and nfc[-1] == "s":
+        return False
+    for part in re.split(r"['’-]", nfc)[1:]:
+        if not part or not part[0].isupper() or not any(ch.islower() for ch in part):
+            return False
+    return True
+
+
+def _get_corroborated_names(speaker_names):
+    if not speaker_names:
+        return frozenset()
+    allowed = set()
+    for name in speaker_names:
+        if not isinstance(name, str) or not get_speaker_identity_key(name):
+            continue
+        if not is_speaker_merge_allowed(name, name):
+            continue
+        folded = _fold_speaker_label_key(name)
+        bare = re.sub(r"^(?:the|a|an) ", "", folded)
+        if bare != folded and not is_speaker_merge_allowed(bare, bare):
+            continue
+        allowed.add(folded)
+    return frozenset(allowed)
+
+
+def _is_corroborated_reply_role(role, corroborated_names):
+    if not is_speaker_merge_allowed(role, role):
+        return False
+    if _REPLY_STATELESS_ROLE_NOUNS and role in _REPLY_STATELESS_ROLE_NOUNS:
+        return True
+    if not corroborated_names:
+        return False
+    return (
+        role in corroborated_names
+        or f"the {role}" in corroborated_names
+        or f"a {role}" in corroborated_names
+        or f"an {role}" in corroborated_names
+    )
+
+
+def _match_reply_core(text, pos, limit, corroborated_names=None):
+    """-> end offset of a closed-evidence attribution core at `pos`, or None."""
+    pair = _REPLY_PAIR_RE.match(text, pos, limit)
+    if pair is not None and pair.group() in _REPLY_ATTRIBUTIONS:
+        return pair.end()
+    role_inv = _REPLY_ROLE_INVERTED_RE.match(text, pos, limit)
+    if role_inv is not None and _is_corroborated_reply_role(role_inv.group(3), corroborated_names):
+        return role_inv.end()
+    role_sub = _REPLY_ROLE_SUBJECT_RE.match(text, pos, limit)
+    if role_sub is not None and _is_corroborated_reply_role(role_sub.group(2), corroborated_names):
+        return role_sub.end()
+    titled = _REPLY_TITLED_SUBJECT_RE.match(text, pos, limit)
+    if titled is not None:
+        titles = tuple(titled.group(1).split())
+        name = titled.group(2)
+        valid_titles = (
+            (len(titles) == 1 and titles[0] in _REPLY_HONORIFICS)
+            or titles in _REPLY_STACKED_HONORIFICS
+        )
+        if valid_titles and all(_is_capitalized_name(part) for part in name.split()):
+            return titled.end()
+    if corroborated_names:
+        bare = _REPLY_BARE_NAME_RE.match(text, pos, limit)
+        if bare is not None:
+            name = bare.group(1)
+            if (all(_is_capitalized_name(part) for part in name.split())
+                    and _fold_speaker_label_key(name) in corroborated_names):
+                return bare.end()
+    return None
+
+
+def _read_reply_attribution(text, start, limit, corroborated_names=None):
+    """-> the end of a strict closed-pattern attribution starting at `start`, or None.
+
+    Accepts closed-table pronoun/verb pairs (in English, French, Spanish, German,
+    Russian, Italian, Portuguese, Dutch and Polish), titled English speakers,
+    and speaker-corroborated bare names or role NPs, followed directly by
+    terminal punctuation (single `.` or stacked `!`/`?`).
     """
-    match = _REPLY_ATTRIBUTION.match(text, start, limit)
-    if (match is None or match.group()[:-1] not in _REPLY_ATTRIBUTIONS
-            or (match.end() < limit and not text[match.end()].isspace())):
+    core_end = _match_reply_core(text, start, limit, corroborated_names)
+    if core_end is None:
         return None
-    return match.end()
+    term = _REPLY_TERMINAL_RE.match(text, core_end, limit)
+    if term is None:
+        return None
+    stop = term.end()
+    if stop < limit and not text[stop].isspace():
+        return None
+    return stop
 
 
-def _is_independent_quote_turn(text, pairs, index):
+def _is_turn_opener_char(char):
+    """True when `char` can open an independent reply (uppercase or caseless letter)."""
+    return char.isupper() or unicodedata.category(char) == "Lo"
+
+
+def _is_independent_quote_turn(text, pairs, index, corroborated_names=None):
     """Check each adjacent reply through to its attribution or paragraph end."""
     limit = _paragraph_end(text, pairs[index][1])
     while True:
         start, end = pairs[index]
-        if not (is_speech_opener_shaped(text, start - 1) and text[start].isupper()
+        body = text[start:end].strip()
+        is_lone_ellipsis = body in ("…", "...")
+        if not (is_speech_opener_shaped(text, start - 1)
+                and (_is_turn_opener_char(text[start]) or is_lone_ellipsis)
                 and _is_closer_shaped(text, end) and end < limit):
             return False
         punctuation = text[end - 1]
@@ -2132,13 +2344,13 @@ def _is_independent_quote_turn(text, pairs, index):
                 return False
             index += 1
             continue
-        # Release only an attribution the table accounts for in full.
-        stop = _read_reply_attribution(text, after, limit)
+        # Release only an attribution the closed rules account for in full.
+        stop = _read_reply_attribution(text, after, limit, corroborated_names)
         if stop is None:
             return False
         while stop < limit and text[stop].isspace():
             stop += 1
-        if stop == limit or text[stop].isupper():
+        if stop == limit or _is_turn_opener_char(text[stop]):
             # A verb cannot be an abbreviation, so its mark ends the sentence.
             return True
         if index + 1 == len(pairs) or stop != pairs[index + 1][0] - 1:
@@ -2146,37 +2358,36 @@ def _is_independent_quote_turn(text, pairs, index):
         index += 1
 
 
-def _is_mixed_reprise_close(text, pairs, index, marks, line_starts, paragraph_starts):
-    """Can the straight close stand despite the stray curly opener (#3092)?
+def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
+                            corroborated_names=None):
+    """Can the straight close stand despite the stray curly opener (#3092, #3384)?
 
-    The first pair ends at a line start. Two more pairs follow on that
-    line. The last reopens at a paragraph break, has a curly mark inside,
-    then closes before a reporting tag and a separate turn.
+    The pair reopens at a paragraph break, has a stray mid-paragraph curly
+    opener inside, then closes before a reporting tag and a separate turn.
     """
-    if index < 2 or index + 1 == len(pairs):
+    if index + 1 == len(pairs):
         return False
-    first_end = pairs[index - 2][1]
     start, end = pairs[index]
     following, last = pairs[index + 1]
-    if not line_starts[first_end] or following - 1 not in paragraph_starts:
+    if following - 1 not in paragraph_starts:
         return False
     at = bisect_left(marks, end)
-    middle, middle_end = pairs[index - 1]
-    if (at < 6 or marks[at - 6:at - 2] != [first_end, middle - 1, middle_end, start - 1]
-            or marks[at + 1:at + 3] != [following - 1, last]):
+    if at < 2 or marks[at + 1:at + 3] != [following - 1, last]:
         return False
     reopen, curly = marks[at - 2:at]
-    # The report is one tabled attribution after a single space (#3092).
-    report = _read_reply_attribution(text, end + 2, following - 1)
+    if not (start - 1 < reopen < curly < end):
+        return False
+    # The report is one evidenced attribution after a single space (#3092, #3383).
+    report = _read_reply_attribution(text, end + 2, following - 1, corroborated_names)
     return (text[reopen] == text[end] and reopen in paragraph_starts
             and text[curly] == "“" and curly not in paragraph_starts
-            and not _LINE_BREAK_RE.search(text, first_end + 1, start)
             and _is_closer_shaped(text, end) and text[end + 1] == " "
             and report is not None and not text[report:following - 1].strip()
-            and _is_independent_quote_turn(text, pairs, index + 1))
+            and _is_independent_quote_turn(text, pairs, index + 1, corroborated_names))
 
 
-def _paired_spans(text, *, release_mixed=True):
+def _paired_spans(text, *, release_mixed=True, speaker_names=None):
+    corroborated_names = _get_corroborated_names(speaker_names) if release_mixed else frozenset()
     spans = []
     split_pairs = {}
     used_de = set()  # a `„` consumed by one closer convention is not reused
@@ -2387,7 +2598,8 @@ def _paired_spans(text, *, release_mixed=True):
             if release_mixed and claimed:
                 for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
-                            text, pairs, index, get_marks(), line_starts, paragraph_starts):
+                            text, pairs, index, get_marks(), paragraph_starts,
+                            corroborated_names):
                         # Save the two turns. Let the normal repairs and the
                         # low-high vote see exactly the original pairs.
                         split_pairs[start, pairs[index + 1][1]] = pairs[index:index + 2]
@@ -3182,7 +3394,7 @@ def _dash_line_spans(text, convention=None, weak_dash=None):
     ]
 
 
-def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
+def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True, speaker_names=None):
     """-> sorted, non-overlapping (start, end) offsets of spoken text.
 
     `weak_dash` is the whole-book `--` decision for a chunk that cannot see
@@ -3199,7 +3411,8 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
     if convention is None:
         return []
     if convention == "paired_quotes":
-        spans = _paired_spans(text)
+        spans = (_paired_spans(text, speaker_names=speaker_names)
+                 if speaker_names else _paired_spans(text))
     elif convention == "dash_lines":
         spans = _dash_line_spans(text, convention, weak_dash)
     elif convention == "label_lines":
@@ -3405,6 +3618,23 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
             if normalized_source[cursor] == needle[0]:
                 break
             cursor += 1
+        if not normalized_source.startswith(needle, cursor):
+            # A printed speaker label (`IVO: "A pebble."`) is stripped from
+            # the lexical region text; advance past that label prefix only (#3384).
+            if cursor < len(raw_offsets):
+                raw_pos = raw_offsets[cursor]
+                line_start = text.rfind("\n", 0, raw_pos) + 1
+                label_match = LABEL_LINE.match(text, line_start)
+                if label_match and label_match.start() <= raw_pos < label_match.start(2):
+                    label_norm = _normalize(label_match.group(1) + ":")
+                    if normalized_source.startswith(label_norm, cursor):
+                        after_label = cursor + len(label_norm)
+                        while after_label < len(normalized_source) and normalized_source[after_label] in " «»":
+                            if normalized_source[after_label] == needle[0]:
+                                break
+                            after_label += 1
+                        if normalized_source.startswith(needle, after_label):
+                            cursor = after_label
         if not normalized_source.startswith(needle, cursor):
             break
         if region["type"] == "SPOKEN":
@@ -3682,7 +3912,11 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
     # `dash_lines` too (#2447 gate 3 blocker 1).
     weak_dash = (convention == "dash_lines"
                  and _weak_dash_dialogue_established(source_text))
-    spans = spoken_spans(source_text, convention, weak_dash)
+    entries = list(entries)
+    if speaker_names is None:
+        speaker_names = {str(entry.get('speaker') or '') for entry in entries}
+    speaker_names = tuple(speaker_names)
+    spans = spoken_spans(source_text, convention, weak_dash, speaker_names=speaker_names)
     ambiguities = get_interior_dash_ambiguities(source_text, convention)
     unverified_tails = (dash_line_unverified_tails(
                             source_text, convention, weak_dash)
@@ -3705,10 +3939,6 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
     # get_other_speech_spans returns, not what reaches the audio. Those ranges
     # are not returned by get_other_speech_spans, so they are tested here.
     other_speech = other_speech + no_body_openers
-    entries = list(entries)
-    if speaker_names is None:
-        speaker_names = {str(entry.get('speaker') or '') for entry in entries}
-    speaker_names = tuple(speaker_names)
     # Printed speaker labels, keyed by where their quote begins. Only for books
     # that use the convention as a rule: three stray matches in a book that
     # does not would attribute three lines from noise.
@@ -3873,14 +4103,17 @@ def apply_source_narration(entries):
 # Where that answer is printed, copying it is free and deterministic, and it
 # needs no model call at all.
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
+_LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200d" + r"-"
+_LABEL_COMB_RE = r"[" + _LABEL_COMBINING_MARKS + r"]*"
+_LABEL_TOKEN_RE = (
+    r"[^\W\d_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){1,20}"
+)
 LABEL_BEFORE_QUOTE = re.compile(
-    # A label may begin with an invisible character (#2316); allow those before
-    # the name and fold the captured name below.
-    r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*([^\W\d_][\w.\'’'
-    + _SILENT_IN_WORD +
-    r'-]{1,20}(?:[ \t]+[^\W\d_][\w.\'’'
-    + _SILENT_IN_WORD +
-    r'-]{1,20}){0,2})'
+    # A label may begin with an invisible character (#2316) and include Unicode
+    # combining marks (NFD Latin, Indic/Malayalam abugidas + ZWJ chillu); fold below.
+    r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE
+    + r'(?:[ \t]+' + _LABEL_TOKEN_RE + r'){0,2})'
     r'[ \t]+(?=[' + QUOTE_OPENERS + '])')
 
 
@@ -3899,18 +4132,28 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
     # recur before quotes too. Require a corroborated cast name rather than
     # trying to enumerate every word that could be narration.
     from speaker_identity import get_normalized_speaker_label
-    known = {remove_silent_word_characters(' '.join(name.split())).casefold()
-             for name in speaker_names
-             if isinstance(name, str) and get_normalized_speaker_label(name)}
-    hits = [(m.end(), remove_silent_word_characters(" ".join(m.group(1).split())))
-            for m in LABEL_BEFORE_QUOTE.finditer(text)]
-    hits = [(pos, name) for pos, name in hits
-            if name.casefold() in known]
+    known = {
+        _fold_speaker_label_key(name)
+        for name in speaker_names
+        if isinstance(name, str) and get_normalized_speaker_label(name)
+    }
+    matched = []
+    for m in LABEL_BEFORE_QUOTE.finditer(text):
+        name = remove_silent_word_characters(" ".join(m.group(1).split()))
+        visible = sum(
+            1 for ch in unicodedata.normalize("NFC", name)
+            if unicodedata.category(ch) not in ("Cf", "Mn", "Mc")
+        )
+        if visible < 2:
+            continue
+        folded = _fold_speaker_label_key(name)
+        if folded in known:
+            matched.append((m.end(), name, folded))
     counts = {}
-    for _, name in hits:
-        counts[name] = counts.get(name, 0) + 1
-    return [(pos, name) for pos, name in hits
-            if counts[name] >= minimum_repeats]
+    for _, _, folded in matched:
+        counts[folded] = counts.get(folded, 0) + 1
+    return [(pos, name) for pos, name, folded in matched
+            if counts[folded] >= minimum_repeats]
 
 
 def uses_speaker_labels(text, threshold=0.3, speaker_names=()):

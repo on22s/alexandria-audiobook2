@@ -691,8 +691,8 @@
                     refAudio.value = '';
                     refText.value = '';
                 }
-                if (playBtn) playBtn.style.display = 'none';
-                if (deleteBtn) deleteBtn.style.display = 'none';
+                if (playBtn) { playBtn.style.display = 'none'; }
+                if (deleteBtn) { deleteBtn.style.display = 'none'; }
                 window.stopOrphanedVoicePreview?.();
                 refAudio.focus();
                 return;
