@@ -1,4 +1,4 @@
-"""Static and contrast contracts for the PC-98 Light and PC-98 Dark themes (#3490).
+"""Static, contrast, and rendered contracts for the PC-98 themes (#3490).
 
 Every rule that guards the shipped PC-98 CSS and tokens is paired with a
 negative case (Rule 21) so a validator bug cannot make the suite pass
@@ -8,26 +8,39 @@ vacuously. Every test names the behaviour it verifies (Rule 12):
    colours, all 12-bit (#RRGGBB with doubled hex digits per channel).
 2. Every style selector in pc98-theme.css starts with an exact PC-98
    html[data-theme] scope (only @font-face and @media/@supports wrappers
-   around scoped rules are exempt), guaranteeing switching away leaves no
-   style leftovers.
-3. pc98-theme.css names no literal colours outside pixel SVG data URIs and
-   #000 mask values.
+   around scoped rules are exempt; @import and other at-rules are rejected),
+   guaranteeing switching away leaves no style leftovers.
+3. pc98-theme.css names no literal colours (hex, functional, or CSS named
+   colours) outside pixel SVG data URIs and #000 mask values.
 4. Every WCAG contrast pair from the design palette check passes against
    the real tokens parsed from index.html, navbar-theme.css and
    pc98-theme.css (including the Light title-bar rescope).
 5. Every @font-face URL in pc98-theme.css resolves to a tracked entry in
    app/static/vendor/provenance.json.
+6. Rendered Chromium checks prove button variants, disabled fallback,
+   tooltip/popover and locale font stacks, trash-icon override, close-button
+   filter, 16 px type scale, toast frames, voices header uniformity, and
+   palette checkbox ticks match the design in both PC-98 themes.
 """
+import html
 import json
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+
+from PIL import ImageColor
+
+from tests.test_dropdown_layers import find_browser
 
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 INDEX_PATH = STATIC / "index.html"
+CASTING_CSS_PATH = STATIC / "css" / "casting.css"
 NAVBAR_CSS_PATH = STATIC / "css" / "navbar-theme.css"
 PC98_CSS_PATH = STATIC / "css" / "pc98-theme.css"
+BOOTSTRAP_CSS_PATH = STATIC / "vendor" / "bootstrap-5.3.0" / "bootstrap.min.css"
 PROVENANCE_PATH = STATIC / "vendor" / "provenance.json"
 
 ALLOWED_SCOPES = (
@@ -35,12 +48,16 @@ ALLOWED_SCOPES = (
     'html[data-theme="pc98"]',
     'html[data-theme="pc98-dark"]',
 )
-ALLOWED_WRAPPERS = ("@media", "@supports")
+_ALLOWED_WRAPPER_RE = re.compile(r"^@(?:media|supports)(?:\s|\()")
+CSS_NAMED_COLOURS = frozenset(name.lower() for name in ImageColor.colormap)
 
 _COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 _SVG_URI_RE = re.compile(r'url\(\s*["\']?data:image/svg\+xml[^)]*\)', re.I)
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 _FUNC_COLOR_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\s*\(", re.I)
+_QUOTED_STR_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_URL_CALL_RE = re.compile(r"url\([^)]*\)", re.I)
+_BARE_IDENT_RE = re.compile(r"(?<![-\w])([a-zA-Z]+)(?![-\w(])")
 
 
 def strip_comments(css_text):
@@ -119,8 +136,8 @@ def _split_top_level_commas(selector_text):
     return parts
 
 
-def _parse_css_blocks(css_text):
-    """Yield `(prelude, body)` pairs for top-level blocks in `css_text`."""
+def _parse_css_items(css_text):
+    """Yield `(prelude, body)` for top-level blocks and `(stmt, None)` for `;` statements."""
     cleaned = strip_comments(css_text)
     i = 0
     n = len(cleaned)
@@ -131,6 +148,7 @@ def _parse_css_blocks(css_text):
             break
         start = i
         quote = None
+        is_statement = False
         while i < n:
             ch = cleaned[i]
             if quote:
@@ -144,9 +162,19 @@ def _parse_css_blocks(css_text):
             elif ch == "{":
                 break
             elif ch == ";":
-                start = i + 1
+                is_statement = True
+                break
             i += 1
+        if is_statement:
+            stmt = cleaned[start:i].strip()
+            i += 1
+            if stmt:
+                yield stmt, None
+            continue
         if i >= n:
+            tail = cleaned[start:n].strip()
+            if tail:
+                yield tail, None
             break
         prelude = cleaned[start:i].strip()
         i += 1
@@ -175,17 +203,30 @@ def _parse_css_blocks(css_text):
         yield prelude, body
 
 
+def _parse_css_blocks(css_text):
+    """Yield `(prelude, body)` pairs for top-level `{...}` blocks in `css_text`."""
+    for prelude, body in _parse_css_items(css_text):
+        if body is not None:
+            yield prelude, body
+
+
 def validate_css_scoping(css_text):
-    """Return errors for any selector in `css_text` outside an exact PC-98 scope."""
+    """Return errors for any selector or at-rule outside exact PC-98 rules."""
     errors = []
     scoped_rule_count = 0
 
     def walk(text):
         nonlocal scoped_rule_count
-        for prelude, body in _parse_css_blocks(text):
-            if prelude.startswith("@font-face"):
+        for prelude, body in _parse_css_items(text):
+            if body is None:
+                if prelude.startswith("@"):
+                    errors.append(f"disallowed at-rule: {prelude}")
+                else:
+                    errors.append(f"unexpected top-level statement: {prelude}")
                 continue
-            if prelude.startswith(ALLOWED_WRAPPERS):
+            if prelude == "@font-face":
+                continue
+            if _ALLOWED_WRAPPER_RE.match(prelude):
                 walk(body)
                 continue
             if prelude.startswith("@"):
@@ -208,7 +249,7 @@ def validate_css_scoping(css_text):
 
 
 def validate_no_literal_colours(css_text):
-    """Return errors for literal colours outside pixel SVG data URIs and #000 masks."""
+    """Return errors for hex, functional, or CSS named colours outside SVG/masks."""
     cleaned = _SVG_URI_RE.sub("url(SVG)", strip_comments(css_text))
     errors = []
     for match in _FUNC_COLOR_RE.finditer(cleaned):
@@ -218,6 +259,28 @@ def validate_no_literal_colours(css_text):
             if hexcode.lower() == "#000" and any(kw in line for kw in ("mask", "gradient")):
                 continue
             errors.append(f"literal hex colour outside SVG/mask: {hexcode} in {line.strip()!r}")
+
+    def walk_named(text):
+        for prelude, body in _parse_css_blocks(text):
+            if prelude == "@font-face":
+                continue
+            if _ALLOWED_WRAPPER_RE.match(prelude):
+                walk_named(body)
+                continue
+            for chunk in body.split(";"):
+                if ":" not in chunk:
+                    continue
+                prop, value = chunk.split(":", 1)
+                scrubbed = _URL_CALL_RE.sub(" ", _QUOTED_STR_RE.sub(" ", value))
+                for match in _BARE_IDENT_RE.finditer(scrubbed):
+                    token = match.group(1).lower()
+                    if token in CSS_NAMED_COLOURS:
+                        errors.append(
+                            f"literal named colour outside SVG: {match.group(1)} in "
+                            f"{prop.strip()}: {value.strip()!r}"
+                        )
+
+    walk_named(cleaned)
     return errors
 
 
@@ -468,24 +531,44 @@ class Pc98ThemeCssTests(unittest.TestCase):
         self.assertEqual([], validate_css_scoping(self.pc98_css))
 
     def test_scope_validator_rejects_unscoped_rules(self):
-        """Rule 21 negative cases: unscoped selectors (top-level, comma-listed, or in @media) fail."""
+        """Rule 21 negative cases: unscoped selectors and disallowed at-rules (incl. @import) fail."""
         self.assertTrue(validate_css_scoping(".btn { padding: 0; }"))
         self.assertTrue(validate_css_scoping('html[data-theme^="pc98"] .a, .btn { padding: 0; }'))
         self.assertTrue(validate_css_scoping("@media (min-width: 992px) { .navbar { margin: 0; } }"))
         self.assertTrue(validate_css_scoping("@keyframes leak { from { opacity: 0; } to { opacity: 1; } }"))
+        self.assertTrue(
+            any("@import" in err for err in validate_css_scoping('@import url("/static/css/casting.css");\nhtml[data-theme^="pc98"] .a { color: inherit; }'))
+        )
+        self.assertTrue(
+            any("@charset" in err for err in validate_css_scoping('@charset "utf-8";\nhtml[data-theme^="pc98"] .a { color: inherit; }'))
+        )
+        self.assertTrue(
+            any("@layer" in err for err in validate_css_scoping('@layer base { html[data-theme^="pc98"] .a { color: inherit; } }'))
+        )
 
     def test_pc98_stylesheet_has_no_literal_colours_outside_svg_or_masks(self):
-        """pc98-theme.css reads tokens only; no literal hex or rgb() leaks into chrome rules."""
+        """pc98-theme.css reads tokens only; no literal hex, rgb(), or named colour leaks."""
         self.assertEqual([], validate_no_literal_colours(self.pc98_css))
 
     def test_literal_colour_validator_rejects_hardcoded_colours(self):
-        """Rule 21 negative cases: literal hex or rgb() outside SVG/masks fails."""
+        """Rule 21 negative cases: literal hex, rgb(), or CSS named colours fail; keywords pass."""
         self.assertTrue(validate_no_literal_colours('html[data-theme^="pc98"] .btn { color: #ff0000; }'))
         self.assertTrue(validate_no_literal_colours('html[data-theme^="pc98"] .btn { background: rgba(0, 0, 0, 0.5); }'))
+        self.assertTrue(
+            any("red" in err for err in validate_no_literal_colours('html[data-theme^="pc98"] .casting-tag-purple { color: red; }'))
+        )
+        self.assertTrue(
+            any("navy" in err for err in validate_no_literal_colours('html[data-theme^="pc98"] .btn { border: 1px solid navy; }'))
+        )
+        self.assertTrue(
+            any("black" in err for err in validate_no_literal_colours('html[data-theme^="pc98"] .x { background: linear-gradient(black, white); }'))
+        )
         self.assertEqual(
             [],
             validate_no_literal_colours(
-                'html[data-theme^="pc98"] .x { background: url("data:image/svg+xml,%3Cpath fill=\'%23fff\'/%3E"); }'
+                'html[data-theme^="pc98"] .x { background: transparent; color: currentColor; '
+                'border-color: inherit; outline-color: Highlight; '
+                'background-image: url("data:image/svg+xml,%3Cpath fill=\'%23fff\'/%3E"); }'
             ),
         )
 
@@ -519,6 +602,397 @@ class Pc98ThemeCssTests(unittest.TestCase):
         self.assertTrue(validate_font_provenance(rogue, self.provenance))
         remote = '@font-face { font-family: "X"; src: url("https://example.com/x.woff2") format("woff2"); }'
         self.assertTrue(validate_font_provenance(remote, self.provenance))
+
+    def test_font_stacks_and_bootstrap_sans_serif_are_declared(self):
+        """Root sets --bs-font-sans-serif, body sets var(--pc98-font), and zh puts Han before Dot."""
+        root_decls = {}
+        zh_decls = {}
+        body_has_font = False
+        for prelude, body in _parse_css_blocks(self.pc98_css):
+            if prelude == 'html[data-theme^="pc98"]':
+                root_decls.update(_parse_declarations(body))
+            elif prelude == 'html[data-theme^="pc98"]:lang(zh)':
+                zh_decls.update(_parse_declarations(body))
+            elif 'html[data-theme^="pc98"] body' in _split_top_level_commas(prelude):
+                if re.search(r"font-family\s*:\s*var\(--pc98-font\)\s*;", body):
+                    body_has_font = True
+        self.assertEqual("var(--pc98-font)", root_decls.get("--bs-font-sans-serif"))
+        self.assertEqual("var(--pc98-font)", root_decls.get("--bs-body-font-family"))
+        self.assertEqual("var(--pc98-font)", root_decls.get("--bs-font-monospace"))
+        self.assertTrue(body_has_font, "body rule must declare font-family: var(--pc98-font)")
+        zh_font = zh_decls.get("--pc98-font", "")
+        self.assertIn('"PC98 Dot Latin"', zh_font)
+        self.assertIn('"PC98 Han"', zh_font)
+        self.assertIn('"PC98 Dot"', zh_font)
+        self.assertLess(zh_font.index('"PC98 Dot Latin"'), zh_font.index('"PC98 Han"'))
+        self.assertLess(zh_font.index('"PC98 Han"'), zh_font.index('"PC98 Dot"'))
+
+    def test_chrome_guard_declarations_match_design(self):
+        """Static checks pin 16 px text scale, trash-icon override, and uninverted .btn-close."""
+        trash_override = False
+        close_filter = None
+        has_16px_rule = False
+        for prelude, body in _parse_css_blocks(self.pc98_css):
+            if prelude == 'html[data-theme^="pc98"] .chunk-action-btn .fa-trash':
+                trash_override = bool(re.search(r"color\s*:\s*var\(--danger\)\s*!important\s*;", body))
+            elif prelude == 'html[data-theme^="pc98"] .btn-close':
+                match = re.search(r"filter\s*:\s*([^;]+);", body)
+                close_filter = match.group(1).strip() if match else None
+            elif prelude.startswith('html[data-theme^="pc98"] body :where(:not('):
+                has_16px_rule = bool(re.search(r"font-size\s*:\s*16px\s*!important\s*;", body))
+        self.assertTrue(trash_override, ".chunk-action-btn .fa-trash must override inline colour with var(--danger) !important")
+        self.assertEqual("none", close_filter, ".btn-close must keep filter: none (never invert the bevelled face)")
+        self.assertTrue(has_16px_rule, "universal PC-98 text rule must enforce font-size: 16px !important")
+
+
+def _hex_to_rgb(hex_color):
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgb({r}, {g}, {b})"
+
+
+def render_pc98_chrome_cases():
+    """Render shipped index.html + Bootstrap + PC-98 CSS in headless Chromium."""
+    source = INDEX_PATH.read_text(encoding="utf-8")
+    source = re.sub(r"<script\b[^>]*>.*?</script>", "", source, flags=re.S | re.I)
+    source = re.sub(r"<link\b[^>]*>", "", source, flags=re.I)
+    bootstrap = BOOTSTRAP_CSS_PATH.read_text(encoding="utf-8")
+    casting = CASTING_CSS_PATH.read_text(encoding="utf-8")
+    navbar = NAVBAR_CSS_PATH.read_text(encoding="utf-8")
+    pc98 = PC98_CSS_PATH.read_text(encoding="utf-8")
+    source = source.replace(
+        "<style>",
+        "<style>" + bootstrap + "</style><style>" + casting + "</style><style>" + navbar + "</style><style>",
+        1,
+    )
+    source = source.replace("</head>", "<style>" + pc98 + "</style></head>", 1)
+
+    probe = r"""
+(() => {
+    const out = {};
+    const variants = [
+        'btn', 'btn-primary', 'btn-success', 'btn-danger', 'btn-warning', 'btn-info',
+        'btn-secondary', 'btn-light', 'btn-dark',
+        'btn-outline-secondary', 'btn-outline-light', 'btn-outline-dark',
+        'btn-outline-primary', 'btn-outline-info', 'btn-outline-success',
+        'btn-outline-danger', 'btn-outline-warning', 'btn-link'
+    ];
+    const solidVariants = ['btn-primary', 'btn-success', 'btn-danger', 'btn-warning', 'btn-info'];
+    const setupTab = document.getElementById('setup-tab');
+    const voicesTab = document.getElementById('voices-tab');
+    const editorTab = document.getElementById('editor-tab');
+    const scriptTab = document.getElementById('script-tab');
+    for (const tab of [setupTab, voicesTab, editorTab, scriptTab]) {
+        if (tab) { tab.style.display = 'block'; }
+    }
+    const modal = document.getElementById('confirmModal');
+    if (modal) { modal.style.display = 'block'; modal.classList.add('show'); }
+
+    const host = document.createElement('div');
+    host.id = 'pc98-probe-host';
+    (setupTab.querySelector('.card-body') || document.body).appendChild(host);
+
+    const tooltip = document.createElement('div');
+    tooltip.className = 'tooltip bs-tooltip-auto fade show';
+    tooltip.innerHTML = '<div class="tooltip-inner">Help text</div>';
+    document.body.appendChild(tooltip);
+
+    const popover = document.createElement('div');
+    popover.className = 'popover bs-popover-auto fade show';
+    popover.innerHTML = '<div class="popover-body">Popover text</div>';
+    document.body.appendChild(popover);
+
+    const toast = document.createElement('div');
+    toast.className = 'toast align-items-center text-white bg-danger border-0 show';
+    toast.innerHTML = '<div class="d-flex"><div class="toast-body">Saved</div></div>';
+    document.body.appendChild(toast);
+
+    const trashBtn = document.createElement('button');
+    trashBtn.type = 'button';
+    trashBtn.className = 'btn btn-sm chunk-action-btn';
+    trashBtn.innerHTML = '<i class="fas fa-trash" style="color:#dc3545;"></i>';
+    editorTab.appendChild(trashBtn);
+
+    const inlineSmall = document.createElement('span');
+    inlineSmall.setAttribute('style', 'font-size: 0.78rem;');
+    inlineSmall.textContent = 'Inline small';
+    host.appendChild(inlineSmall);
+
+    const heading2 = document.createElement('h2');
+    heading2.textContent = 'Heading';
+    host.appendChild(heading2);
+
+    const confirmOk = document.getElementById('confirmModalOk');
+    confirmOk.classList.remove('btn-primary');
+    confirmOk.classList.add('btn-danger');
+
+    for (const theme of ['pc98', 'pc98-dark']) {
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.lang = 'en';
+        const row = { variants: {}, disabledSolids: {}, langFonts: {} };
+        for (const cls of variants) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = cls === 'btn' ? 'btn' : 'btn ' + cls;
+            btn.textContent = 'Action';
+            host.appendChild(btn);
+            const cs = getComputedStyle(btn);
+            row.variants[cls] = {
+                bg: cs.backgroundColor,
+                color: cs.color,
+                decoration: cs.textDecorationLine,
+            };
+            btn.remove();
+        }
+        for (const cls of solidVariants) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn ' + cls;
+            btn.disabled = true;
+            btn.textContent = 'Disabled';
+            host.appendChild(btn);
+            const cs = getComputedStyle(btn);
+            row.disabledSolids[cls] = {
+                bg: cs.backgroundColor,
+                color: cs.color,
+                opacity: cs.opacity,
+            };
+            btn.remove();
+        }
+        const okStyle = getComputedStyle(confirmOk);
+        row.confirmModalDanger = { bg: okStyle.backgroundColor, color: okStyle.color };
+
+        for (const lang of ['en', 'ja', 'zh-CN']) {
+            document.documentElement.lang = lang;
+            row.langFonts[lang] = {
+                body: getComputedStyle(document.body).fontFamily,
+                tooltip: getComputedStyle(tooltip).fontFamily,
+                tooltipInner: getComputedStyle(tooltip.querySelector('.tooltip-inner')).fontFamily,
+                popover: getComputedStyle(popover).fontFamily,
+            };
+        }
+        document.documentElement.lang = 'en';
+
+        const trashIcon = trashBtn.querySelector('.fa-trash');
+        row.trashColor = getComputedStyle(trashIcon).color;
+
+        const closeBtn = modal.querySelector('.btn-close');
+        const closeStyle = getComputedStyle(closeBtn);
+        row.btnClose = {
+            filter: closeStyle.filter,
+            bg: closeStyle.backgroundColor,
+            closeBgVar: closeStyle.getPropertyValue('--bs-btn-close-bg').trim(),
+        };
+
+        const seriesSummary = document.querySelector('#series-cast-card > summary');
+        const ingestItem = document.querySelector('.script-ingest-steps-list > li');
+        row.fontSizes = {
+            body: getComputedStyle(document.body).fontSize,
+            inlineSmall: getComputedStyle(inlineSmall).fontSize,
+            smallBtn: getComputedStyle(confirmOk).fontSize,
+            h2: getComputedStyle(heading2).fontSize,
+            seriesAfter: seriesSummary ? getComputedStyle(seriesSummary, '::after').fontSize : null,
+            ingestBefore: ingestItem ? getComputedStyle(ingestItem, '::before').fontSize : null,
+        };
+
+        const toastStyle = getComputedStyle(toast);
+        row.toastBorder = {
+            width: toastStyle.borderTopWidth,
+            style: toastStyle.borderTopStyle,
+            color: toastStyle.borderTopColor,
+        };
+
+        row.voicesHeaderButtons = ['voices-expand-sections', 'voices-collapse-sections', 'voices-open-casting'].map((id) => {
+            const el = document.getElementById(id);
+            const s = getComputedStyle(el);
+            return { id, bg: s.backgroundColor, color: s.color };
+        });
+
+        const reviewCheck = document.getElementById('voices-show-reviews');
+        reviewCheck.checked = true;
+        const checkStyle = getComputedStyle(reviewCheck);
+        row.reviewCheckbox = {
+            appearance: checkStyle.appearance,
+            bg: checkStyle.backgroundColor,
+            bgImage: checkStyle.backgroundImage,
+            width: checkStyle.width,
+            height: checkStyle.height,
+        };
+
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.className = 'form-check-input';
+        radio.checked = true;
+        host.appendChild(radio);
+        row.checkedRadioBgVar = getComputedStyle(radio).getPropertyValue('--bs-form-check-bg-image').trim();
+        radio.remove();
+
+        const voiceBadge = document.createElement('span');
+        voiceBadge.className = 'badge bg-light text-dark';
+        voiceBadge.textContent = 'Script estimate';
+        document.getElementById('voices-list').appendChild(voiceBadge);
+        row.voiceBadgeWhiteSpace = getComputedStyle(voiceBadge).whiteSpace;
+        voiceBadge.remove();
+
+        out[theme] = row;
+    }
+
+    const pre = document.createElement('pre');
+    pre.id = 'pc98-rendered-results';
+    pre.textContent = JSON.stringify(out);
+    document.body.appendChild(pre);
+})();
+"""
+    source = source.replace("</body>", "<script>" + probe + "</script></body>")
+    with tempfile.TemporaryDirectory(prefix="aa2-pc98-chrome-") as directory:
+        fixture = Path(directory) / "fixture.html"
+        fixture.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [
+                find_browser(),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-background-networking",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--user-data-dir=" + str(Path(directory) / "profile"),
+                "--window-size=1280,900",
+                "--virtual-time-budget=3000",
+                "--dump-dom",
+                fixture.as_uri(),
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45,
+        )
+    if result.returncode:
+        raise RuntimeError(f"Browser failed ({result.returncode}): {result.stderr[-2000:]}")
+    match = re.search(r'<pre id="pc98-rendered-results">(.*?)</pre>', result.stdout, re.S)
+    if not match:
+        raise RuntimeError(f"Rendered PC-98 checks did not finish: {result.stderr[-2000:]}")
+    return json.loads(html.unescape(match.group(1)))
+
+
+class Pc98RenderedChromeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index_text = INDEX_PATH.read_text(encoding="utf-8")
+        cls.navbar_text = NAVBAR_CSS_PATH.read_text(encoding="utf-8")
+        cls.tokens = {
+            theme: parse_theme_tokens(cls.index_text, cls.navbar_text, theme)
+            for theme in ("pc98", "pc98-dark")
+        }
+        cls.rendered = render_pc98_chrome_cases()
+
+    def test_every_button_variant_matches_design_table_in_both_themes(self):
+        """Every Bootstrap button variant and the confirm danger button render their design colours."""
+        table = {
+            "btn": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-primary": ("--pc98-sel-bg", "--pc98-sel-ink"),
+            "btn-success": ("--success", "--pc98-fill-ink"),
+            "btn-danger": ("--danger", "--pc98-fill-ink"),
+            "btn-warning": ("--pc98-warning-fill", "--pc98-warning-fill-ink"),
+            "btn-info": ("--pc98-info-fill", "--pc98-info-fill-ink"),
+            "btn-secondary": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-light": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-dark": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-outline-secondary": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-outline-light": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-outline-dark": ("--pc98-face", "--pc98-btn-ink"),
+            "btn-outline-primary": ("--pc98-face", "--accent-strong"),
+            "btn-outline-info": ("--pc98-face", "--accent-strong"),
+            "btn-outline-success": ("--pc98-face", "--success"),
+            "btn-outline-danger": ("--pc98-face", "--danger"),
+            "btn-outline-warning": ("--pc98-face", "--warning"),
+        }
+        for theme in ("pc98", "pc98-dark"):
+            toks = self.tokens[theme]
+            row = self.rendered[theme]
+            for cls, (bg_tok, ink_tok) in table.items():
+                with self.subTest(theme=theme, variant=cls):
+                    got = row["variants"][cls]
+                    self.assertEqual(_hex_to_rgb(toks[bg_tok]), got["bg"], f"{theme} .{cls} bg")
+                    self.assertEqual(_hex_to_rgb(toks[ink_tok]), got["color"], f"{theme} .{cls} ink")
+            with self.subTest(theme=theme, variant="btn-link"):
+                link = row["variants"]["btn-link"]
+                self.assertEqual("rgba(0, 0, 0, 0)", link["bg"])
+                self.assertEqual(_hex_to_rgb(toks["--accent-strong"]), link["color"])
+                self.assertEqual("underline", link["decoration"])
+            with self.subTest(theme=theme, variant="confirmModalDanger"):
+                confirm = row["confirmModalDanger"]
+                self.assertEqual(_hex_to_rgb(toks["--danger"]), confirm["bg"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-fill-ink"]), confirm["color"])
+
+    def test_disabled_solid_buttons_fall_back_to_plain_face_and_disabled_ink(self):
+        """Disabled solid variants revert to --pc98-face and --pc98-disabled-ink at full opacity."""
+        for theme in ("pc98", "pc98-dark"):
+            toks = self.tokens[theme]
+            want_bg = _hex_to_rgb(toks["--pc98-face"])
+            want_ink = _hex_to_rgb(toks["--pc98-disabled-ink"])
+            for cls, got in self.rendered[theme]["disabledSolids"].items():
+                with self.subTest(theme=theme, variant=cls):
+                    self.assertEqual(want_bg, got["bg"])
+                    self.assertEqual(want_ink, got["color"])
+                    self.assertEqual("1", got["opacity"])
+
+    def test_body_tooltips_and_popovers_use_pc98_font_stacks_per_locale(self):
+        """Body, tooltips, and popovers use DotGothic16 in en/ja and Unifont-Han-first in zh-CN."""
+        for theme in ("pc98", "pc98-dark"):
+            lang_fonts = self.rendered[theme]["langFonts"]
+            for lang in ("en", "ja"):
+                for target, family in lang_fonts[lang].items():
+                    with self.subTest(theme=theme, lang=lang, target=target):
+                        self.assertIn("PC98 Dot", family)
+                        self.assertLess(family.index("PC98 Dot"), family.index("PC98 Han"))
+            for target, family in lang_fonts["zh-CN"].items():
+                with self.subTest(theme=theme, lang="zh-CN", target=target):
+                    self.assertIn("PC98 Dot Latin", family)
+                    self.assertIn("PC98 Han", family)
+                    self.assertIn("PC98 Dot", family)
+                    self.assertLess(family.index("PC98 Dot Latin"), family.index("PC98 Han"))
+                    self.assertLess(family.index("PC98 Han"), family.index('"PC98 Dot"'))
+
+    def test_trash_icon_close_button_type_scale_toasts_voices_header_and_checkbox(self):
+        """Rendered checks enforce trash override, uninverted close X, 16 px scale, toasts, voices bar, checkbox."""
+        for theme in ("pc98", "pc98-dark"):
+            toks = self.tokens[theme]
+            row = self.rendered[theme]
+            with self.subTest(theme=theme, check="trash-icon"):
+                self.assertEqual(_hex_to_rgb(toks["--danger"]), row["trashColor"])
+            with self.subTest(theme=theme, check="btn-close"):
+                self.assertEqual("none", row["btnClose"]["filter"])
+                self.assertEqual(_hex_to_rgb(toks["--pc98-face"]), row["btnClose"]["bg"])
+                self.assertIn("data:image/svg+xml", row["btnClose"]["closeBgVar"])
+            with self.subTest(theme=theme, check="type-scale"):
+                sizes = row["fontSizes"]
+                for key in ("body", "inlineSmall", "smallBtn", "seriesAfter", "ingestBefore"):
+                    self.assertEqual("16px", sizes[key], f"{theme} {key}")
+                self.assertEqual("32px", sizes["h2"])
+            with self.subTest(theme=theme, check="toast-frame"):
+                if theme == "pc98":
+                    self.assertEqual("1px", row["toastBorder"]["width"])
+                    self.assertEqual("solid", row["toastBorder"]["style"])
+                    self.assertEqual(_hex_to_rgb(toks["--pc98-frame"]), row["toastBorder"]["color"])
+                else:
+                    self.assertEqual("3px", row["toastBorder"]["width"])
+                    self.assertEqual("double", row["toastBorder"]["style"])
+                    self.assertEqual(_hex_to_rgb(toks["--border-color"]), row["toastBorder"]["color"])
+            with self.subTest(theme=theme, check="voices-header-uniform"):
+                styles = {(b["bg"], b["color"]) for b in row["voicesHeaderButtons"]}
+                self.assertEqual(1, len(styles), f"{theme} voices header buttons differ: {row['voicesHeaderButtons']}")
+            with self.subTest(theme=theme, check="review-checkbox-palette"):
+                chk = row["reviewCheckbox"]
+                self.assertEqual("none", chk["appearance"])
+                self.assertIn("data:image/svg+xml", chk["bgImage"])
+                self.assertEqual("44px", chk["width"])
+                self.assertEqual("44px", chk["height"])
+                want_bg = _hex_to_rgb(toks["--pc98-title-accent"] if theme == "pc98" else toks["--pc98-sel-bg"])
+                self.assertEqual(want_bg, chk["bg"])
+            with self.subTest(theme=theme, check="radio-dot-and-voice-badge"):
+                self.assertIn("M4 3h4v1H4z", row["checkedRadioBgVar"])
+                self.assertEqual("normal", row["voiceBadgeWhiteSpace"])
 
 
 if __name__ == "__main__":
