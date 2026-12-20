@@ -1220,8 +1220,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         prior_alias = dict.fromkeys(
             ("alice", "themen"),
             ("alice", frozenset({"themen"}), frozenset({"ALICE", "THEMEN"})))
+        same_name = "THE MEN"
+        same_alias = same_name.encode().decode()
+        self.assertEqual(same_name, same_alias)
+        self.assertIsNot(same_name, same_alias)
         self.assertIsNone(cast_list._get_group_rows_refusal_reason(
-            [{"name": "BOB", "aliases": ["THEMEN", "CAROL"]}, {"name": "THE MEN", "aliases": ["THE MEN"]}],
+            [{"name": "BOB", "aliases": ["THEMEN", "CAROL"]}, {"name": same_name, "aliases": [same_alias]}],
             "Bob met Themen and Carol. The men spoke.", set(prior_alias), prior_alias))
 
         # A protected group spelling cannot contribute evidence even on an established prior alias.
@@ -1327,6 +1331,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE MRS. SMITHS", "THE TWO DR. SMITHS", "THE TWO MR. SMITHS",
             "TWO MR. SMITHS", "THE TWO EX-MR.", "THE OTHER EX-MRS",
             "THE MOST FAMOUS EX-MRS", "THE TWO-FACED EX-MRS", "THE NUMBER TWO EX-MRS",
+            "BOB'S NUMBER TWO EX-MRS", "BOB'S UNIT TWO EX-MRS",
         ):
             self.assertIs(False, cast_list._is_cast_group_or_plural_label(non_group), repr(non_group))
         for is_group in (
