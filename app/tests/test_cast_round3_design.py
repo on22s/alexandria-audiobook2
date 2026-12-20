@@ -1091,6 +1091,102 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     self.assertEqual(3, len(client.requests))
                     self.assertFalse(out.exists())
 
+    def test_hyphenated_singulars_keep_both_aliases_in_merge_and_cli(self):
+        for label in ("THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
+                      "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE", "THE WES--IN-RED"):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                rows = [{"name": label, "aliases": ["ALICE", "CLARA"]}]
+                merged, dropped, _ = cast_list.merge_cast_window([], rows)
+                self.assertEqual(rows, merged)
+                self.assertEqual([], dropped)
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(f"Then {label} met Alice and Clara.", encoding="utf-8")
+                client = Client([rows] * 3)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client)
+                self.assertEqual(0, code)
+                self.assertEqual(1, len(client.requests))
+                self.assertEqual(merged, json.loads(out.read_bytes())["cast"])
+
+    def test_same_key_group_alias_survives_attestation_only_for_prior_allowed_variants(self):
+        for name, alias, prior, expected in (
+            ("THEMEN", "THE MEN", True, ["THE MEN"]),
+            ("THEMEN", "THE MEN", False, []),
+            ("THE MEN", "THE MEN", True, []),
+            ("THEMEN", "THE-MEN", True, ["THE-MEN"]),
+            ("ALICE", "ALI CE", True, []),
+            ("THECROWD", "THE CROWD", True, []),
+        ):
+            with self.subTest(name=name, alias=alias, prior=prior):
+                self.assertEqual(K(name), K(alias))
+                rows = [{"name": name, "aliases": [alias]}]
+                kept, dropped, refused = cast_list.get_cast_attested_in_source(
+                    rows, f"Then {name} spoke to {alias}.", prior_keys={K(name)} if prior else ())
+                self.assertEqual([{"name": name, "aliases": expected}], kept)
+                self.assertEqual(([], []), (dropped, refused))
+
+    def test_group_spelling_is_evidence_but_a_self_alias_is_not_a_new_claim(self):
+        # A self echo alone must not reopen an earlier cast with two aliases.
+        person = ("alice", frozenset({"themen", "beth"}), frozenset({"ALICE", "THEMEN", "BETH"}))
+        prior = dict.fromkeys(("alice", "themen", "beth"), person)
+        name, alias = "THEMEN", "THE MEN"
+        keys = {label: K(label).encode().decode() for label in (name, alias)}
+        self.assertEqual(keys[name], keys[alias])
+        self.assertIsNot(keys[name], keys[alias])
+        with patch.object(cast_list, "get_speaker_identity_key", side_effect=keys.__getitem__):
+            self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+                [{"name": name, "aliases": [alias]}], "", set(prior), prior))
+
+        # Without prior keys, both spellings must be attested before the group can block a merge.
+        rows = [{"name": "ALICE", "aliases": [name, "CAROL"]}, {"name": name, "aliases": [alias]}]
+        text = "Alice met Themen and Carol."
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, text, set()))
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(rows, text + " The men spoke.", set()))
+
+        # A protected group spelling cannot contribute evidence even when the text mentions it.
+        protected = [{"name": "ALICE", "aliases": ["THECROWD", "CAROL"]},
+                     {"name": "THECROWD", "aliases": ["THE CROWD"]}]
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+            protected, "Alice met Thecrowd and Carol. The crowd spoke.", set()))
+
+    def test_prior_spaced_group_alias_blocks_second_person_in_merge_and_incremental_cli(self):
+        first = "Alice, called Themen, waited at the window by the empty street.\n\n"
+        second = "Alice, called Themen and the men, spoke with Carol."
+        previous = [{"name": "ALICE", "aliases": ["THEMEN"]}]
+        rows = [{"name": "THEMEN", "aliases": ["THE MEN", "CAROL"]}]
+        person = ("alice", frozenset({"themen"}), frozenset({"ALICE", "THEMEN"}))
+        prior = dict.fromkeys(("alice", "themen"), person)
+        for text in (second, "Then Carol spoke."):
+            self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                             cast_list._get_group_rows_refusal_reason(rows, text, set(prior), prior))
+        direct = cast_list.merge_cast_window(previous, rows)
+        self.assertEqual(previous, direct[0])
+        self.assertEqual([("CAROL", "ALICE", "group label cannot merge multiple people")], direct[1])
+        kept, _, _ = cast_list.get_cast_attested_in_source(rows, second, prior_keys=prior)
+        self.assertEqual(direct, cast_list.merge_cast_window(previous, kept))
+
+        for recover in (False, True):
+            with self.subTest(recover=recover), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(first + second, encoding="utf-8")
+                client = Client([previous, rows, previous] if recover else [previous, rows, rows, rows])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", str(len(first)))
+                if recover:
+                    self.assertEqual(0, code)
+                    saved = json.loads(out.read_bytes())
+                    self.assertEqual(2, saved["provenance"]["windows"][1]["attempts"])
+                    self.assertEqual(direct[0], saved["cast"])
+                else:
+                    self.assertEqual(1, code)
+                    self.assertEqual(4, len(client.requests))
+                    self.assertFalse(out.exists())
+
     def test_group_or_plural_list_rows_merging_multiple_people_are_refused(self):
         # #3481: attested group/plural list rows with >=2 aliases refuse and retry; valid single-person rows pass.
         # Direct unit pins for _is_cast_group_or_plural_label boundaries.
@@ -1106,6 +1202,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE OLD MOSES", "THE OLD JACQUES", "THE OLD GEORGES", "THE YOUNG HANS",
             "THE OLD LARS", "THE YOUNG NIELS", "THE OLD JENS", "THE YOUNG ANDERS",
             "OUR JAMES", "THEIR CHARLES", "THE QUEEN OF HEARTS", "THE CAPTAIN OF THE GUARDS",
+            "THE LEADER OF THE CHORUS", "THE MAN OF MANY VOICES", "THE FRIEND OF EVERYONE",
+            "THE LEADER OF THE CHORUS)", "THE FRIEND OF (EVERYONE",
             "THE HEAD OF THE FAMILY", "THE LEADER OF THE GANG", "THE MAN IN GLASSES",
             "THE GIRL WITH BLUE EYES", "THE OLDEST OF THE COLTS", "THE YOUNGEST OF THE GANG",
             "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE TWINS' MOTHER",
@@ -1151,19 +1249,24 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE MAN IN BLACK (DUAL)", "VOICE IN THE DARK (CHORUS)",
             "A VOICE FROM ABOVE (UNISON)", "MAN OF IRON (TOGETHER)",
             "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
-            "THE CO-EDS", "THE A-BS",
+            "THE CO-EDS", "THE A-BS", "THE EX-GUARDS", "THE CO-WORKERS", "THE WELL-WISHERS",
+            "THE MRS. AND MR. SMITHS", "THE BROTHERS", "THE MEN", "THE CO-EDS-OF-YORK",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
 
         text = ("The twins Fred and George laughed. The women Alice and Carol spoke. "
                 "The chorus sang with Alice and Carol. The crowd cheered nearby. "
                 "The family met Alice and Bob. The court, the clergy, and the police heard Alice and Bob. "
+                "The ex-guards, the co-workers and the well-wishers waved. "
                 "Elizabeth Bennet, called Lizzy and Miss Bennet, smiled. "
                 "Mr. Holmes, called Sherlock and the detective, nodded. "
                 "The princess, called Elena and Her Highness, waved. "
                 "The Queen of Hearts, called the Queen and Her Majesty, shouted. "
                 "The Captain of the Guards, Captain Vane, called Vane, gave the order.")
         group_cases = [
+            ("ex_guards", [{"name": "THE EX-GUARDS", "aliases": ["ALICE", "BOB"]}]),
+            ("co_workers", [{"name": "THE CO-WORKERS", "aliases": ["ALICE", "BOB"]}]),
+            ("well_wishers", [{"name": "THE WELL-WISHERS", "aliases": ["ALICE", "BOB"]}]),
             ("the_twins", [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}]),
             ("the_women", [{"name": "THE WOMEN", "aliases": ["ALICE", "CAROL"]}]),
             ("the_women_three_aliases", [{"name": "THE WOMEN", "aliases": ["ALICE", "BOB", "CAROL"]}]),

@@ -155,7 +155,7 @@ def _is_cast_group_or_plural_label(name):
     phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
     if not phrase:
         return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
+    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
         return False
     head = phrase[-1]
     if (prep_index < len(tokens) and tokens[prep_index] == "of"
@@ -167,7 +167,7 @@ def _is_cast_group_or_plural_label(name):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1].lower()
+    last_word = head_text.split()[-1].rstrip("-").lower()
     head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
@@ -503,12 +503,13 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
         alias_keys = set()
         for alias in row.get("aliases") or ():
             alias_key = get_speaker_identity_key(alias)
-            if (alias_key and alias_key != name_key
-                    and is_cast_alias_allowed(alias, "CHARACTER")
+            if (alias_key and is_cast_alias_allowed(alias, "CHARACTER")
                     and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
-                alias_keys.add(alias_key)
+                # A spaced spelling can reveal a group without adding a distinct alias.
                 if _is_cast_group_or_plural_label(alias):
                     group_alias_keys.add(alias_key)
+                if alias_key != name_key:
+                    alias_keys.add(alias_key)
         parsed_rows.append((name, name_key, alias_keys))
     for component_names, combined in _resolve_person_combined_aliases(parsed_rows, prior_persons).values():
         if len(combined) >= 2 and (
@@ -547,7 +548,13 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
         for raw_alias in item["aliases"]:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key == name_key:
+            if not alias_key:
+                continue
+            # The row name may resolve to another person's prior alias at merge time.
+            if alias_key == name_key and not (
+                    alias_key in prior_set and alias != name
+                    and is_cast_alias_allowed(alias, "CHARACTER")
+                    and _is_cast_group_or_plural_label(alias)):
                 continue
             aliases.append((alias, alias_key))
             claims.setdefault(alias_key, set()).add(idx)
