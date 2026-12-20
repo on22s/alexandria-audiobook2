@@ -12,7 +12,7 @@
 # Only seed 20260905. A third arm answers a new question; a second seed adds
 # repeats to one already answered.
 #
-# Resumable: an existing gate artifact is skipped. Never write "rc=$?" after a
+# Resume only from verified selection gates. Never write "rc=$?" after a
 # command substitution - $(date) resets $? (see the repo lint).
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,6 +34,7 @@ export ALEXANDRIA_SIBLING_PYTHON="${ALEXANDRIA_SIBLING_PYTHON:-/home/fakemitch/p
 [ -x "$ALEXANDRIA_SIBLING_PYTHON" ] || { echo "no speechbrain interpreter" >&2; exit 1; }
 echo "interpreter: $PY"; echo "ecapa: $ALEXANDRIA_SIBLING_PYTHON"
 
+GATE_LINES=6
 EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 
 mapfile -t ENTRIES <<< "$rows"
@@ -41,14 +42,11 @@ echo "datasets: ${#ENTRIES[@]}"
 
 for entry in "${ENTRIES[@]}"; do
     IFS=$'\t' read -r dataset zip book <<< "$entry"
-    tag="$(printf '%s' "${dataset%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${SEED}"
+    plan=$("$PY" app/tight_selection.py "$dataset" "$ZIPS/_deduped/$zip" \
+        "$ZIPS/$book" "$SEED" "$GATE_LINES" half) || exit 1
+    read -r tag pending <<< "$plan"
+    [ -n "$pending" ] || { echo "SKIP $tag"; continue; }
     art="$R/ab_test_runtime/experiments/tight_gate__${tag}__half.json"
-    [ -s "$art" ] && { echo "SKIP $tag"; continue; }
-    # The middle arm is only meaningful beside the two it sits between.
-    if [ ! -s "$R/ab_test_runtime/experiments/tight_gate__${tag}__tight.json" ]; then
-        echo "SKIP $tag - no tight arm to place a middle between yet"
-        continue
-    fi
     if [ ! -d "$WORK/$tag/half" ]; then
         "$PY" -u app/experiments/build_half_arm.py \
             --trained-zip "$ZIPS/_deduped/$zip" --source-dir "$ZIPS/$book" \
@@ -69,7 +67,7 @@ for entry in "${ENTRIES[@]}"; do
         [ -f "$out/adapter_model.safetensors" ] || { echo "  no adapter"; continue; }
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
-        --dataset "$WORK/$tag/half" --lines 6 --out "$art" \
+        --dataset "$WORK/$tag/half" --lines "$GATE_LINES" --out "$art" \
         > "/tmp/half_${tag}_gate.log" 2>&1
     grc=$?; gs="$(date -Is)"
     echo "[$gs] GATE  $tag/half rc=$grc"
