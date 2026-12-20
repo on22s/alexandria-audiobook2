@@ -14124,7 +14124,8 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
   , "test_pip_audit": [
-    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
+    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
+    , "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
     , "tests.test_pip_audit.AuditReviewTests.test_audit_errors_cannot_look_clean"
     , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
@@ -23419,7 +23420,10 @@
     , "tests.test_ui_contract.UIContractTests.test_casting_review_badges_override_bootstrap_utilities"
     , "tests.test_ui_contract.UIContractTests.test_dark_navbar_focus_rings_use_a_light_outline"
     , "tests.test_ui_contract.UIContractTests.test_error_toasts_are_assertive_but_other_toasts_are_polite"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_checks_all_controls_and_surrounding_surface"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_evaluates_composite_halo_and_single_collector"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_fails_when_required_selector_matches_zero"
+    , "tests.test_ui_contract.UIContractTests.test_focus_collar_contrast_matches_chrome_pixels"
     , "tests.test_ui_contract.UIContractTests.test_hover_fill_colors_and_all_theme_audit_coverage"
     , "tests.test_ui_contract.UIContractTests.test_keyboard_skip_link_targets_single_focusable_main"
     , "tests.test_ui_contract.UIContractTests.test_light_surface_outline_buttons_use_aa_colors"
@@ -23433,6 +23437,9 @@
     , "tests.test_ui_contract.UIContractTests.test_system_status_preserves_navigation_list_semantics"
     , "tests.test_ui_contract.UIContractTests.test_tab_panels_are_labelled_regions_matching_nav_links"
     , "tests.test_ui_contract.UIContractTests.test_task_guide_and_help_disabled_focus_outlines_meet_contrast"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_scripts_use_shared_seeding_and_syntax_check"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_seed_helper_is_isolated_synthetic_and_accepted_by_api"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_tab_revisit_and_stale_node_recovery"
     , "tests.test_ui_contract.UIContractTests.test_theme_text_and_input_border_contrast"
     , "tests.test_ui_contract.UIContractTests.test_ui_docs_cover_required_review_dimensions"
   ]
