@@ -1098,7 +1098,11 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     self.assertFalse(out.exists())
 
     def test_hyphenated_singulars_keep_both_aliases_in_merge_and_cli(self):
-        for label in ("THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
+        # A title before a surname still wins, even after a count (base #3577 behavior).
+        for label in ("BOB'S OTHER EX-MRS", "BOB’S MOST FAMOUS EX-MRS", "BOB'S TWO-FACED EX-MRS",
+                      "THE TWENTY-TWO-YEAR-OLD EX-MRS", "THE ONLY TWO-FACED EX-MRS",
+                      "THE NUMBER TWO EX-MRS", "BOB'S UNIT TWO EX-MRS", "THE 1 EX-MRS",
+                      "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
                       "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE", "THE WES--IN-RED",
                       "THE EX-MS-OF-ASH", "THE OTHER EX-MRS", "THE MOST FAMOUS EX-MRS",
                       "THE TWO-FACED EX-MRS", "THE TWO DR. SMITHS", "THE TWO MR. SMITHS",
@@ -1120,11 +1124,17 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 self.assertEqual(merged, json.loads(out.read_bytes())["cast"])
 
     def test_counted_plurals_refuse_two_person_merge_in_merge_and_incremental_cli(self):
-        first = "Dora waited at the old market beside the quiet lane.\n\n"
+        first = "Dora waited at the old market beside the quiet lane and watched the clock.\n\n"
         previous = [{"name": "DORA", "aliases": []}]
         for label in ("THE TWO EX-MRS", "TWO EX-MRS", "THE THREE EX-MS", "ALL EX-MRS",
                       "BOTH EX-MRS.", "BOB'S TWO EX-MRS", "THE TWO WES-OF-YORK",
-                      "TWO WES-OF-YORK", "THE TWO MRS.-OF-YORK"):
+                      "TWO WES-OF-YORK", "THE TWO MRS.-OF-YORK", "THE ONLY TWO EX-MRS",
+                      "BOB'S ONLY TWO EX-MRS", "HER TWO EX-MRS", "THE ONLY TWO WES--IN-RED",
+                      "THE TWENTY-TWO EX-MRS", "TWENTY-TWO EX-MRS", "THE TWO, EX-MRS",
+                      "(TWO) EX-MRS", "THE OTHER TWO EX-MS", "THE LAST SIX EX-MRS",
+                      "HER 2 EX-MRS", "THE TWENTY EX-MS", "HER ONLY 12 EX-MS", "THE NINETY-NINE WES-OF-YORK", "THE EIGHTEEN EX-MRS",
+                      "THE TWENTY-ONE EX-MRS", "THE ONLY TWO: EX-MRS", "BOB’S LAST SEVEN EX-MRS",
+                      "THE ONLY TWO FORMER EX-MS", "THE FEW REMAINING EX-MRS"):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 self.assertTrue(cast_list._is_cast_group_or_plural_label(label))
                 rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
@@ -1251,6 +1261,76 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
                          cast_list._get_group_rows_refusal_reason(
                              fresh_group, "Alice met Carol. The men spoke.", set()))
+
+    def test_contested_and_protected_prior_spellings_save_the_direct_merge_without_retry(self):
+        for label, spelling, protected in (
+            ("THEMEN", "THE MEN", False), ("Thémen", "The-Men", False),
+            ("T. HEMEN", "THE MEN", False), ("THEGUARDS", "THE GUARDS", False),
+            ("THECROWD", "THE CROWD", True), ("ThéCrowd", "THE-CROWD", True),
+            ("TheTwins", "THE TWINS", True),
+        ):
+            first = f"Alice, called {label}, waited at the market beside the quiet lane. " * 2 + "\n\n"
+            second = f"Then Alice, Bob, {label} and Carol met. Later {spelling} spoke."
+            previous = [{"name": "ALICE", "aliases": [label.upper()]}]
+            person = ("alice", frozenset({K(label)}), frozenset({"ALICE", label.upper()}))
+            prior = dict.fromkeys(("alice", K(label)), person)
+            echo = {"name": label, "aliases": [spelling]}
+            bob = {"name": "BOB", "aliases": [label, "CAROL"]}
+            replies = [[bob, echo], [echo, bob]]
+            if protected:
+                for owner in (label, "ALICE"):
+                    replies.extend([[{"name": owner, "aliases": aliases}]
+                                    for aliases in ([spelling, "CAROL"], ["CAROL", spelling])])
+            for reply in replies:
+                with self.subTest(reply=reply), tempfile.TemporaryDirectory() as directory:
+                    rows = cast_list.parse_cast_list(json.dumps(reply))
+                    self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, second, set(prior), prior))
+                    direct = cast_list.merge_cast_window(previous, rows)
+                    if len(rows) == 2:
+                        self.assertEqual({K(label)}, direct[2])
+                        self.assertEqual([{"name": "ALICE", "aliases": []},
+                                          {"name": "BOB", "aliases": ["CAROL"]}], direct[0])
+                    else:
+                        self.assertEqual(set(), direct[2])
+                        self.assertEqual([{"name": "ALICE", "aliases": [label.upper(), "CAROL"]}], direct[0])
+                    kept, _, _ = cast_list.get_cast_attested_in_source(rows, second, prior_keys=prior)
+                    # Attestation can strip a protected self-echo before it reaches drop reporting.
+                    filtered = cast_list.merge_cast_window(previous, kept)
+                    self.assertEqual((direct[0], direct[2]), (filtered[0], filtered[2]))
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(first + second, encoding="utf-8")
+                    client = Client([previous, reply, reply, reply])
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(
+                            self, source, out, client, "--incremental", "--source-chars", str(len(first)))
+                    self.assertEqual(0, code)
+                    self.assertEqual(2, len(client.requests))
+                    self.assertEqual(direct[0], json.loads(out.read_bytes())["cast"])
+
+    def test_protected_claim_contests_prior_alias_before_merge_discards_the_spelling(self):
+        previous = [{"name": "ALICE", "aliases": ["THECROWD"]}]
+        rows = [{"name": "BOB", "aliases": ["THE CROWD", "CAROL"]}]
+        merged, dropped, conflicts = cast_list.merge_cast_window(previous, rows)
+        self.assertEqual({"thecrowd"}, conflicts)
+        self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": ["CAROL"]}], merged)
+        self.assertEqual(["THECROWD", "THE CROWD"], [alias for alias, _, _ in dropped])
+
+    def test_contest_removes_prior_group_spelling_and_count_only_for_attested_claims(self):
+        previous = [{"name": "ALICE", "aliases": ["THE MEN"]}]
+        person = ("alice", frozenset({"themen"}), frozenset({"ALICE", "THE MEN"}))
+        prior = dict.fromkeys(("alice", "themen"), person)
+        for aliases in (["CAROL", "DAVE"], ["THE WOMEN"]):
+            rows = [{"name": "ALICE", "aliases": aliases}, {"name": "BOB", "aliases": ["THEMEN"]}]
+            text = "Alice met Carol, Dave and the women."
+            with self.subTest(aliases=aliases):
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                                 cast_list._get_group_rows_refusal_reason(rows, text, set(prior), prior))
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+                    rows, text + " Bob waited.", set(prior), prior))
+                merged, _, conflicts = cast_list.merge_cast_window(previous, rows)
+                self.assertEqual({"themen"}, conflicts)
+                self.assertEqual([rows[0], {"name": "BOB", "aliases": []}], merged)
 
     def test_prior_spaced_group_alias_blocks_second_person_in_merge_and_incremental_cli(self):
         for canonical, prior_label, group_alias in (

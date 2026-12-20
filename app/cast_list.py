@@ -95,6 +95,11 @@ _GROUP_PLURAL_DETERMINERS = frozenset({
     "all", "both", "two", "three", "four", "five", "some", "several", "many",
     "most", "few", "these", "those", "other",
 })
+_GROUP_COUNT_RE = re.compile(
+    r"[2-9]|[1-9][0-9]+|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+    r"sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+    r"(?:-(?:one|two|three|four|five|six|seven|eight|nine))?"
+)
 _GROUP_PREPOSITIONS = frozenset({
     "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
     "into", "onto", "upon", "over", "under", "near", "behind", "beside",
@@ -158,10 +163,12 @@ def _is_cast_group_or_plural_label(name):
     if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
         return False
     head_words = head_text.lower().split()
-    has_plural_determiner = (
-        head_words[0] in _GROUP_PLURAL_DETERMINERS
-        or (head_words[0] == "the"
-            and any(word in (_GROUP_PLURAL_DETERMINERS - {"other", "most"}) for word in head_words[1:2]))
+    # Scan whole modifiers: "only twenty-two" counts, "two-faced" and "unit two" do not.
+    modifiers = re.findall(r"[^\W_]+(?:-[^\W_]+)*", head_text.lower())[:-1]
+    has_plural_determiner = any(
+        (word in _GROUP_PLURAL_DETERMINERS - {"other", "most"} or _GROUP_COUNT_RE.fullmatch(word))
+        and not (i and modifiers[i - 1] in {"number", "unit"})
+        for i, word in enumerate(modifiers)
     )
     head = phrase[-1]
     if head in _GROUP_EXCLUDED_PERSONAL_TITLES and not has_plural_determiner:
@@ -171,7 +178,8 @@ def _is_cast_group_or_plural_label(name):
         return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    if not (possessives or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS):
+    if not (possessives or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
+            or (has_plural_determiner and "-" in head_words[-1])):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
@@ -420,7 +428,7 @@ def get_cast_label_attestation(label, source_text):
     return _is_single_word_attested_by_mid_sentence_capital(cleaned_text, spans)
 
 
-def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
+def _resolve_person_combined_aliases(parsed_rows, prior_persons=None, *, contested=frozenset()):
     """Order-independently group reply aliases by canonical person key (#3526, #3481).
 
     Returns ``{canonical_key: (component_names, combined_alias_keys)}`` where
@@ -428,7 +436,8 @@ def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
     resolved to ``canonical_key``, and ``combined_alias_keys`` unions reply
     aliases with prior aliases and excludes ``canonical_key`` itself. Contested
     or cyclic reply-only claims never redirect a key away from itself, so key
-    order cannot drop distinct aliases.
+    order cannot drop distinct aliases. Group checks omit lost prior aliases
+    from both the count and the spellings that can identify a group.
     """
     prior_map = prior_persons or {}
     reply_alias_claimants = {}
@@ -464,14 +473,15 @@ def _resolve_person_combined_aliases(parsed_rows, prior_persons=None):
             if isinstance(prior_labels, str):
                 labels.add(prior_labels)
             else:
-                labels.update(prior_labels)
+                labels.update(label for label in prior_labels
+                              if not contested or get_speaker_identity_key(label) not in contested)
         if alias_keys:
             person_new_aliases.setdefault(canonical_key, set()).update(alias_keys)
 
     combined_by_person = {}
     for canonical_key, new_aliases in person_new_aliases.items():
         prior_alias_keys = prior_map[canonical_key][1] if canonical_key in prior_map else frozenset()
-        combined = (new_aliases | prior_alias_keys) - {canonical_key}
+        combined = (new_aliases | prior_alias_keys) - {canonical_key} - contested
         combined_by_person[canonical_key] = (frozenset(person_labels[canonical_key]), combined)
     return combined_by_person
 
@@ -496,12 +506,30 @@ def _get_mapping_rows_refusal_reason(rows, source_text, prior_set, prior_persons
     return None
 
 
+def _get_alias_claimants(prior_owners, owner_aliases, contested=()):
+    """Count claims by resolved person before protected spellings are discarded."""
+    claimants = {key: {owner} for key, owner in prior_owners.items()}
+    for owner, owner_key, aliases in owner_aliases:
+        for alias in aliases:
+            key = get_speaker_identity_key(remove_silent_word_characters(alias.strip().upper()))
+            if key and key != owner_key and key not in contested:
+                claimants.setdefault(key, set()).add(owner)
+    return claimants
+
+
+def _is_cast_group_alias(alias):
+    """Only an admissible spelling can supply group evidence for an alias key."""
+    from three_pass_generate import is_cast_alias_allowed
+    return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
+
+
 def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None):
     """Return a refusal reason when an attested group/plural row merges two or more aliases (#3481)."""
     from three_pass_generate import is_cast_alias_allowed
     prior_map = prior_persons or {}
     parsed_rows = []
     group_alias_keys = set()
+    attested = []
     for row in rows:
         name = row["name"]
         name_key = get_speaker_identity_key(name)
@@ -509,21 +537,29 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
             continue
         if not (name_key in prior_set or get_cast_label_attestation(name, source_text)):
             continue
+        owner = prior_map[name_key][0] if name_key in prior_map else name_key
+        attested.append((name, name_key, owner, row.get("aliases") or ()))
+    prior_owners = {key: person[0] for key, person in prior_map.items() if key != person[0]}
+    # A prior alias claimed by another person leaves both owners before group checks.
+    claimants = _get_alias_claimants(prior_owners, ((owner, owner, aliases) for _, _, owner, aliases in attested))
+    contested = {key for key in prior_owners if len(claimants[key]) > 1}
+    for name, name_key, owner, aliases in attested:
         alias_keys = set()
-        for alias in row.get("aliases") or ():
+        for alias in aliases:
             alias_key = get_speaker_identity_key(alias)
-            if (alias_key and is_cast_alias_allowed(alias, "CHARACTER")
-                    and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
-                if alias_key != name_key:
-                    alias_keys.add(alias_key)
-                    if _is_cast_group_or_plural_label(alias):
-                        group_alias_keys.add(alias_key)
-                elif (alias_key in prior_map and prior_map[alias_key][0] != alias_key
-                      and alias != name and _is_cast_group_or_plural_label(alias)):
-                    # A spaced spelling on a prior alias row can reveal a group without adding a new key.
+            if not alias_key or alias_key in contested:
+                continue
+            if alias_key == name_key:
+                if owner != name_key and alias != name and _is_cast_group_alias(alias):
+                    group_alias_keys.add(alias_key)
+            elif (is_cast_alias_allowed(alias, "CHARACTER")
+                  and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
+                alias_keys.add(alias_key)
+                if _is_cast_group_or_plural_label(alias):
                     group_alias_keys.add(alias_key)
         parsed_rows.append((name, name_key, alias_keys))
-    for component_names, combined in _resolve_person_combined_aliases(parsed_rows, prior_persons).values():
+    combined_rows = _resolve_person_combined_aliases(parsed_rows, prior_persons, contested=contested)
+    for component_names, combined in combined_rows.values():
         if len(combined) >= 2 and (
             any(_is_cast_group_or_plural_label(label) for label in component_names)
             or any(key in group_alias_keys for key in combined)
@@ -565,8 +601,7 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
             # The row name may resolve to another person's prior alias at merge time.
             if alias_key == name_key and not (
                     alias_key in prior_set and alias != name
-                    and is_cast_alias_allowed(alias, "CHARACTER")
-                    and _is_cast_group_or_plural_label(alias)):
+                    and _is_cast_group_alias(alias)):
                 continue
             aliases.append((alias, alias_key))
             claims.setdefault(alias_key, set()).add(idx)
@@ -958,15 +993,11 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             merged.append(by_name[name])
         resolved_rows.append((name, label, row["aliases"]))
     prior_owner_by_key = dict(alias_owner_by_key)
-    claimants = {key: {owner} for key, owner in prior_owner_by_key.items()}
-    for name, _, aliases in resolved_rows:
-        name_key = get_speaker_identity_key(name)
-        for raw_alias in aliases:
-            alias = remove_silent_word_characters(raw_alias.strip().upper())
-            alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key == name_key or alias_key in contested_in:
-                continue
-            claimants.setdefault(alias_key, set()).add(name)
+    claimants = _get_alias_claimants(
+        prior_owner_by_key,
+        ((name, get_speaker_identity_key(name), aliases) for name, _, aliases in resolved_rows),
+        contested_in,
+    )
     dropped_contested = set()
     for alias_key, prior_owner in prior_owner_by_key.items():
         if len(claimants.get(alias_key, ())) > 1:
@@ -998,7 +1029,7 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             if not alias_key or alias_key == name_key:
                 continue
             if alias_key in existing_alias_keys:
-                if _is_cast_group_or_plural_label(alias):
+                if _is_cast_group_alias(alias):
                     group_names.add(name)
                 continue
             if alias_key in contested_in:
