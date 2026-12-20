@@ -7718,6 +7718,7 @@
     , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_mutation_hardening"
     , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_phase2_mutation_kills"
     , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_round2_regressions_and_hardening"
+    , "tests.test_epub_structure.EpubStructureTests.test_readalong_edge_round4_unicode_toc_href_and_h37"
     , "tests.test_epub_structure.EpubStructureTests.test_rebuilt_nav_warning_names_every_unused_navigation_file"
     , "tests.test_epub_structure.EpubStructureTests.test_removing_a_broken_landmarks_nav_keeps_wrapper_content"
     , "tests.test_epub_structure.EpubStructureTests.test_repaired_list_text_appears_once_in_source_order"

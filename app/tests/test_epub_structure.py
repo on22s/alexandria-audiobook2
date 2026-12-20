@@ -4039,3 +4039,147 @@ class EpubStructureTests(unittest.TestCase):
         div_l1193 = root_l1193.find(f'.//{{{X}}}div')
         self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in div_l1193])
         self.assertEqual(['mixsvgtitle', 'p'], get_normalized_words(' '.join(s['text'] for s in segs_l1193)))
+
+    def test_readalong_edge_round4_unicode_toc_href_and_h37(self):
+        """Preserve live Unicode-only TOC hrefs (U+00A0/U+2003) while refusing ASCII-blank hrefs (F1 & H37)."""
+        from urllib.parse import quote
+        from epub_package import EpubResourceResolver, split_epub_navigation_href
+        from epub_readaloud import (
+            _get_toc_href_target, _get_toc_list_error, _prepare_fallback_toc_list,
+            _repair_leaf_toc_spans, _repair_recovered_nav_links, _repair_toc_list,
+            _resolve_uri_path, get_toc_navigation,
+        )
+        from routers.script import extract_epub_text
+        from tests.test_epub_readaloud_title_prefix import _chapter, _make_epub
+
+        X = 'http://www.w3.org/1999/xhtml'
+        ops = 'http://www.idpf.org/2007/ops'
+
+        # 1. Helper contract: empty/missing/ASCII-whitespace -> ''; Unicode whitespace & raw spaces preserved.
+        for attrs in ({}, {'href': ''}, {'href': '   '}, {'href': '\t\n\f\r '}):
+            self.assertEqual('', _get_toc_href_target(ET.Element('a', attrs)))
+        self.assertEqual('\u00a0', _get_toc_href_target(ET.Element('a', {'href': '\u00a0'})))
+        self.assertEqual('\u2003', _get_toc_href_target(ET.Element('a', {'href': '\u2003'})))
+        self.assertEqual(' one.xhtml ', _get_toc_href_target(ET.Element('a', {'href': ' one.xhtml '})))
+
+        # 2. Full E2E CPU & aligned export for literal/percent-encoded U+00A0, U+2003, and ordinary targets
+        #    across ordered (<ol>) and list-free TOCs, asserting exact exported href and resolved path.
+        for member in ('\u00a0', '\u2003', 'two.xhtml'):
+            for style in ('literal', 'percent'):
+                for nav_structure in ('ol', 'list_free'):
+                    href = member if style == 'literal' else quote(member)
+                    raw = _make_epub(
+                        {'one.xhtml': _chapter('<p>Opening.</p>'), member: _chapter('<p>Second scene.</p>')},
+                        [('one.xhtml', 'First'), (href, 'Second')],
+                    )
+                    if nav_structure == 'list_free':
+                        buf = io.BytesIO()
+                        with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(buf, 'w') as dst:
+                            for info in src.infolist():
+                                content = src.read(info)
+                                if info.filename == 'OEBPS/nav.xhtml':
+                                    for tag in (b'<ol>', b'<li>', b'</li>', b'</ol>'):
+                                        content = content.replace(tag, b'')
+                                dst.writestr(info, content)
+                        raw = buf.getvalue()
+                    script = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                    for qwen in (False, True):
+                        with self.subTest(member=repr(member), style=style, nav=nav_structure, qwen=qwen):
+                            built, _ = _build(raw, script.split('\n\n'), qwen=qwen)
+                            summary = validate_epub_readaloud(built)
+                            self.assertEqual(2, summary['toc_links'])
+                            self.assertEqual(2, summary['labelled_toc_entries'])
+                            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                                toc = get_toc_navigation(ET.fromstring(archive.read('OEBPS/nav.xhtml')))
+                            links = [(a.get('href'), ''.join(a.itertext())) for a in toc.findall('.//{*}a')]
+                            self.assertEqual([('one.xhtml', 'First'), (href, 'Second')], links)
+                            resolved = [
+                                _resolve_uri_path(split_epub_navigation_href(link_href).path, 'OEBPS', 'nav href')
+                                for link_href, _ in links
+                            ]
+                            self.assertEqual(['OEBPS/one.xhtml', f'OEBPS/{member}'], resolved)
+
+        # 3. Validator & _get_toc_list_error controls: ASCII-blank -> empty href, padded -> Invalid URI, NBSP -> OK.
+        valid_book = _make_epub(
+            {'one.xhtml': _chapter('<p>Opening.</p>'), '\u00a0': _chapter('<p>Second scene.</p>')},
+            [('one.xhtml', 'First'), ('\u00a0', 'Second')],
+        )
+        valid_built, _ = _build(valid_book, extract_epub_text('u.epub', archive_bytes=valid_book).split('\n\n'))
+        with zipfile.ZipFile(io.BytesIO(valid_built)) as archive:
+            good_nav = archive.read('OEBPS/nav.xhtml')
+        for bad_href, expected_msg in (
+            (b'   ', 'Built EPUB toc link has an empty href.'),
+            (b'\t\n', 'Built EPUB toc link has an empty href.'),
+            (b' one.xhtml ', 'Invalid URI in nav href'),
+        ):
+            tampered = _put_member(
+                valid_built, 'OEBPS/nav.xhtml',
+                good_nav.replace(b'href="one.xhtml"', b'href="' + bad_href + b'"'),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                validate_epub_readaloud(tampered)
+            self.assertIn(expected_msg, str(ctx.exception))
+        nbsp_list = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><a href="\u00a0">Nbsp</a></li></ol></nav>')
+        self.assertIsNone(_get_toc_list_error(nbsp_list))
+        ascii_blank_list = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><a href=" \t ">Blank</a></li></ol></nav>')
+        self.assertEqual('Built EPUB toc link has an empty href.', _get_toc_list_error(ascii_blank_list))
+
+        # 4. _repair_leaf_toc_spans: nested, previous, and upcoming live Unicode hrefs bind; ASCII-blank does not.
+        leaf_nested = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><span><a href="   ">B</a><a href="\u00a0">N</a></span></li></ol></nav>')
+        _repair_leaf_toc_spans(leaf_nested)
+        self.assertEqual(['\u00a0'], [a.get('href') for a in leaf_nested.findall(f'.//{{{X}}}a')])
+
+        leaf_prev_next = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><span>Before</span></li><li><a href="\u2003">Mid</a></li>'
+            '<li><span>After</span></li></ol></nav>')
+        _repair_leaf_toc_spans(leaf_prev_next)
+        self.assertEqual(['\u2003', '\u2003', '\u2003'], [a.get('href') for a in leaf_prev_next.findall(f'.//{{{X}}}a')])
+
+        # 5. _repair_toc_list call sites preserve literal U+00A0 while converting ASCII-blank hrefs to <span>.
+        for snippet in (
+            '<h2><a href="\u00a0">Head</a><a href="   ">Blank</a></h2><ul><li><a href="one.xhtml">One</a></li></ul>',
+            '<div><a href="\u00a0">Direct</a><a href="   ">Blank</a></div><ul><li><a href="one.xhtml">One</a></li></ul>',
+            '<ul><li><em><a href="\u00a0">Wrap</a></em></li><li><em><a href="   ">Blank</a></em></li></ul>',
+            '<h1><a href="\u00a0">H1</a></h1><h2><a href="   ">H2</a></h2><ul><li><a href="one.xhtml">One</a></li></ul>',
+        ):
+            node = ET.fromstring(f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">{snippet}</nav>')
+            self.assertTrue(_repair_toc_list(node, repair_leaf_spans=False))
+            hrefs = [a.get('href') for a in node.findall(f'.//{{{X}}}a')]
+            self.assertIn('\u00a0', hrefs)
+            self.assertNotIn('   ', hrefs)
+        empty_ol_nbsp = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<a href="\u00a0">Nbsp</a><ol id="drop-me"></ol></nav>')
+        self.assertTrue(_repair_toc_list(empty_ol_nbsp))
+        self.assertIsNone(empty_ol_nbsp.find(f'{{{X}}}ol'))
+        self.assertEqual(['\u00a0'], [a.get('href') for a in empty_ol_nbsp.findall(f'.//{{{X}}}a')])
+
+        # 6. _prepare_fallback_toc_list removes live U+00A0 links (not turned into <span>) and keeps ASCII-blank as <span>.
+        fb_unicode = ET.fromstring(
+            f'<nav xmlns="{X}" xmlns:epub="{ops}" epub:type="toc">'
+            '<ol><li><a href="\u00a0">Live</a></li><li><a href="   ">Blank</a></li></ol></nav>')
+        _prepare_fallback_toc_list(fb_unicode)
+        self.assertEqual(['Blank'], [sp.text for sp in fb_unicode.findall(f'.//{{{X}}}span')])
+
+        # 7. _repair_recovered_nav_links direct H37 witness: ASCII-blank href in list-free TOC becomes <span>
+        #    (raw truthiness mutant raises Invalid URI), while literal U+00A0 stays a live <a>.
+        nav_xml = (
+            f'<?xml version="1.0" encoding="UTF-8"?>'
+            f'<html xmlns="{X}" xmlns:epub="{ops}"><body>'
+            '<nav epub:type="toc"><a href="   ">Blank</a><a href="\u00a0">Nbsp</a>'
+            '<a href="one.xhtml">One</a></nav></body></html>'
+        ).encode('utf-8')
+        retained = {'OEBPS/nav.xhtml', 'OEBPS/one.xhtml', 'OEBPS/\u00a0'}
+        resolver = EpubResourceResolver(retained, {})
+        repaired_bytes = _repair_recovered_nav_links(
+            nav_xml, 'OEBPS/nav.xhtml', resolver, retained_names=retained, fallback_chapters=())
+        repaired_toc = get_toc_navigation(ET.fromstring(repaired_bytes))
+        self.assertEqual(['Blank'], [sp.text for sp in repaired_toc.findall(f'.//{{{X}}}span')])
+        self.assertEqual(['\u00a0', 'one.xhtml'], [a.get('href') for a in repaired_toc.findall(f'.//{{{X}}}a')])

@@ -3280,8 +3280,8 @@ def validate_epub_readaloud(archive_bytes):
             raise ValueError(toc_error)
         for a in toc_nav.iter():
             if _local(a.tag) == 'a':
-                href = a.get('href') or ''
-                if not href.strip():
+                href = _get_toc_href_target(a)
+                if not href:
                     raise ValueError("Built EPUB toc link has an empty href.")
                 validate_readaloud_link(nav_path, href, names)
                 toc_links += 1
@@ -3609,6 +3609,12 @@ def _remove_keeping_tail(parent, child):
     parent.remove(child)
 
 
+def _get_toc_href_target(element):
+    """Return a TOC link's raw href when it carries a target under the EPUB URI contract."""
+    href = element.get('href') or ''
+    return href if href.strip(_ASCII_WHITESPACE) else ''
+
+
 def _has_toc_label_content(element):
     """Whether a TOC label element holds visible text or a graphic alternative."""
     if ''.join(element.itertext()).strip():
@@ -3635,7 +3641,7 @@ def _get_toc_list_error(toc):
                         and _local(children[1].tag) == 'ol'))):
         return "Built EPUB toc must use an ordered list."
     for parent in toc.iter():
-        if _local(parent.tag) == 'a' and not (parent.get('href') or '').strip():
+        if _local(parent.tag) == 'a' and not _get_toc_href_target(parent):
             return "Built EPUB toc link has an empty href."
         if _local(parent.tag) == 'li':
             if (parent.text or '').strip() or not len(parent) or _local(parent[0].tag) not in ('a', 'span'):
@@ -3689,7 +3695,7 @@ def _repair_leaf_toc_spans(toc):
         nested_links = [desc for desc in node.iter() if _local(desc.tag) == 'a']
         nested_by_span[node] = nested_links
         nested_href = next(
-            ((desc.get('href') or '').strip() for desc in nested_links if (desc.get('href') or '').strip()),
+            (href for desc in nested_links if (href := _get_toc_href_target(desc))),
             '')
         if nested_href:
             _promote(node, nested_href)
@@ -3707,7 +3713,7 @@ def _repair_leaf_toc_spans(toc):
         if node in leaf_spans:
             prev_href[node] = last
         elif node not in inside_leaf and _local(node.tag) == 'a':
-            href = (node.get('href') or '').strip()
+            href = _get_toc_href_target(node)
             if href:
                 last = href
     next_href = {}
@@ -3716,7 +3722,7 @@ def _repair_leaf_toc_spans(toc):
         if node in leaf_spans:
             next_href[node] = upcoming
         elif node not in inside_leaf and _local(node.tag) == 'a':
-            href = (node.get('href') or '').strip()
+            href = _get_toc_href_target(node)
             if href:
                 upcoming = href
     for node in nodes:
@@ -3755,7 +3761,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
     def repair_empty_links(root_el):
         for parent in reversed(list(root_el.iter())):
             for child in list(parent):
-                if _local(child.tag) == 'a' and not (child.get('href') or '').strip():
+                if _local(child.tag) == 'a' and not _get_toc_href_target(child):
                     if _has_toc_label_content(child):
                         child.tag = ns + 'span'
                         child.attrib.pop('href', None)
@@ -3813,7 +3819,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
                 parts.extend(contents.pop(child))
             elif _local(child.tag) == 'a':
                 if _has_toc_label_content(child):
-                    if not (child.get('href') or '').strip():
+                    if not _get_toc_href_target(child):
                         child.tag = ns + 'span'
                         child.attrib.pop('href', None)
                     parts.append(child)
@@ -3821,7 +3827,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
                 parts.append(child)
             elif is_single_link(child):
                 if _has_toc_label_content(child[0]):
-                    if not (child[0].get('href') or '').strip():
+                    if not _get_toc_href_target(child[0]):
                         child[0].tag = ns + 'span'
                         child[0].attrib.pop('href', None)
                     parts.append(child[0])
@@ -3843,7 +3849,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
             if lists and ordered is None:
                 non_lists = [el for el in parts if el not in lists]
                 if not keep_empty_list and any(
-                        _local(desc.tag) == 'a' and (desc.get('href') or '').strip()
+                        _local(desc.tag) == 'a' and _get_toc_href_target(desc)
                         and _has_toc_label_content(desc)
                         for el in non_lists for desc in el.iter()):
                     # With only empty lists, keep the original list-free links.
@@ -3862,7 +3868,7 @@ def _repair_toc_list(toc, *, repair_leaf_spans=True, keep_empty_list=False):
                 if _local(el.tag) in headings:
                     if is_single_link(el):
                         el = el[0]
-                        if not (el.get('href') or '').strip():
+                        if not _get_toc_href_target(el):
                             el.tag = ns + 'span'
                             el.attrib.pop('href', None)
                     else:
@@ -3903,7 +3909,7 @@ def _prepare_fallback_toc_list(toc):
     for parent in reversed(list(toc.iter())):
         before = len(parent)
         for child in list(parent):
-            if _local(child.tag) == 'a' and not (child.get('href') or '').strip():
+            if _local(child.tag) == 'a' and not _get_toc_href_target(child):
                 child.tag = ns + 'span'
                 child.attrib.pop('href', None)
             elif _local(child.tag) == 'a' or child in emptied:
@@ -3969,7 +3975,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
                         _remove_keeping_tail(container, child)
                     elif _local(child.tag) == 'a':
                         href = child.get('href') or ''
-                        if nav is toc and not href.strip():
+                        if nav is toc and not _get_toc_href_target(child):
                             if _has_toc_label_content(child):
                                 child.tag = f'{{{XHTML_NS}}}span'
                                 child.attrib.pop('href', None)
