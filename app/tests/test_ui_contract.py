@@ -379,6 +379,9 @@ async function runScenario(name, scenario) {
               },
             }),
             evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                return true;
+              }
               if (typeof arg === 'string' && fn.toString().includes('data-theme')) {
                 currentTheme = arg;
                 return undefined;
@@ -470,8 +473,14 @@ async function runScenario(name, scenario) {
     missingNodeId: (_theme, _tab, ctrl) => ctrl.selector === '.task-guide-card',
   });
   assert.strictEqual(unauditedNode.exitCode, 1);
-  assert.strictEqual(unauditedNode.report.findings.length, unauditedNode.audit.THEMES.length);
-  assert(unauditedNode.report.findings.every((f) => f.control.selector === '.task-guide-card'));
+  assert.strictEqual(unauditedNode.report.checked, 0);
+  for (const theme of unauditedNode.audit.THEMES) {
+    const findings = unauditedNode.report.findings.filter((f) => f.theme === theme);
+    assert(findings.some((f) => f.tab === 'home' && /3 attempts.*stale node ID/.test(f.reason)));
+    for (const selector of unauditedNode.audit.REQUIRED_FOCUS_SELECTORS) {
+      assert(findings.some((f) => f.control.selector === selector));
+    }
+  }
 
   const allPresent = await runScenario('all_present', {
     elements: (_theme, tab, sel) => {
@@ -632,6 +641,9 @@ async function runMockAudit(name, { elementsByTab, requireSeeded }) {
               },
             }),
             evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                return true;
+              }
               if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
                 currentTab = arg;
                 return undefined;
@@ -949,7 +961,8 @@ assert(darkOnDarkHalo.ratio < 3);
 for (const badShadow of [
   'rgb(255, 238, 102) 0px 0px 4px 6px',
   'rgb(255, 238, 102) 2px 2px 0px 6px',
-  'rgb(255, 238, 102) 0px 0px 0px 4px',
+  'rgb(255, 238, 102) 0px 2px 0px 6px',
+  'rgb(255, 238, 102) 0px 0px 0px 1px',
   'rgb(255, 238, 102) 0px 0px 0px 6px inset',
 ]) {
   const res = audit.evaluateFocusStyle({
@@ -998,6 +1011,64 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
                 check=False,
             )
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_focus_collar_contrast_matches_chrome_pixels(self):
+        """#3520: only shadow bands visible next to the outline can supply contrast."""
+        import subprocess
+        import tempfile
+
+        from PIL import Image
+
+        from tests.test_dropdown_layers import find_browser
+
+        black = 'rgb(0, 0, 0)'
+        yellow = 'rgb(255, 238, 102)'
+        cases = [
+            (0, f'{yellow} 0 0 0 3px', False),
+            (0, f'{yellow} 0 0 0 4px', True),
+            (2, f'{yellow} 0 0 0 1px', False),  # stops before the inner edge
+            (2, f'{yellow} 0 0 0 2px', True),
+            (2, f'{yellow} 0 0 0 4px', True),
+            (2, f'{yellow} 0 0 0 6px', True),
+            (0, f'{black} 0 0 0 5px, {yellow} 0 0 0 4px', False),
+            (2, f'{black} 0 0 0 5px, {yellow} 0 0 0 6px', True),
+            (2, f'{yellow} 0 0 0 2px, {black} 0 0 0 6px', True),
+        ]
+        styles = []
+        markup = ['<style>body{background:black}button{position:absolute;top:40px;'
+                  'width:40px;height:40px;background:black;border:0;border-radius:0;outline:3px solid black}</style>']
+        for i, (offset, shadow, _) in enumerate(cases):
+            markup.append(f'<button style="left:{20 + i * 70}px;outline-offset:{offset}px;box-shadow:{shadow}"></button>')
+            styles.append(dict(outlineStyle='solid', outlineColor=black, outlineWidth='3px',
+                               outlineOffset=f'{offset}px', boxShadow=shadow, surfaceBg=black))
+        audit = STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js'
+        result = subprocess.run(
+            ['node', '-e', 'const audit = require(process.argv[1]);'
+             'console.log(JSON.stringify(JSON.parse(process.argv[2]).map(audit.evaluateFocusStyle)));',
+             str(audit), json.dumps(styles)], capture_output=True, text=True, check=True, timeout=15,
+        )
+        scores = json.loads(result.stdout)
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'collars.html'
+            fixture.write_text(''.join(markup), encoding='utf-8')
+            screenshot = Path(directory) / 'collars.png'
+            subprocess.run([
+                find_browser(), '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+                '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
+                f'--user-data-dir={directory}/profile', '--window-size=800,300', '--force-device-scale-factor=1',
+                f'--screenshot={screenshot}', fixture.as_uri(),
+            ], capture_output=True, check=True, timeout=45)
+            with Image.open(screenshot) as image:
+                for i, (offset, shadow, visible) in enumerate(cases):
+                    with self.subTest(offset=offset, shadow=shadow):
+                        right = 60 + i * 70
+                        edges = [right + offset + 3]
+                        if offset:
+                            edges.append(right + offset - 1)
+                        pixels = [image.getpixel((x, 60))[:3] for x in edges]
+                        self.assertEqual(visible, (255, 238, 102) in pixels)
+                        self.assertEqual(visible, scores[i]['ok'])
+                        self.assertAlmostEqual(17.67 if visible else 1, scores[i]['ratio'], places=2)
 
     def test_theme_contrast_tab_revisit_and_stale_node_recovery(self):
         """#3520: prepareSeededTab waits for delayed revisits and focus/hover audits recover or report stale nodes."""
@@ -1063,6 +1134,22 @@ async function testDelayedTabRevisit() {
     assert.strictEqual(refreshFinished, true, 'prepareSeededTab must wait for delayed refresh to finish');
     assert.strictEqual(originalCard.isConnected, false, 'pre-existing stale card must be replaced before returning');
     assert.strictEqual(cards[0].id, 'new-1');
+    window.loadReports = () => new Promise(() => {});
+    await seeder.activateAuditTab(fakePage, 'reports');
+    await assert.rejects(seeder.prepareSeededTab(fakePage, 'reports', { timeoutMs: 25, quietMs: 0 }),
+      /Timed out waiting for reports/);
+    window.__aa2AuditTabState.pendingLoads.clear();
+    window.fetch = () => new Promise(() => {});
+    await seeder.activateAuditTab(fakePage, 'home');
+    window.fetch();
+    await assert.rejects(seeder.waitForTabSettle(fakePage, { timeoutMs: 25, quietMs: 0 }), /Timed out/);
+    window.__aa2AuditTabState.inFlightFetches = 0;
+    await assert.rejects(seeder.waitForTabSettle(fakePage, { timeoutMs: 25, quietMs: 1000 }), /Timed out/);
+    cards = [];
+    process.env.AA2_REQUIRE_SEEDED = '1';
+    await assert.rejects(seeder.prepareSeededTab(fakePage, 'reports', { timeoutMs: 25, quietMs: 0 }), /Timed out/);
+    process.env.AA2_REQUIRE_SEEDED = '0';
+    await seeder.prepareSeededTab(fakePage, 'reports', { timeoutMs: 25, quietMs: 0 });
   } finally {
     global.window = origWindow;
     global.document = origDocument;
@@ -1129,9 +1216,14 @@ async function testFocusStaleNode(mode) {
                 }
                 if (method === 'DOM.querySelector') {
                   const m = /data-focus-audit-id="(\d+)"/.exec(params.selector || '');
+                  if (currentTab === 'reports' && m && m[1] === '1' &&
+                      (mode === 'zero' || (mode === 'replace' && staleCount === 0))) {
+                    staleCount++;
+                    return { nodeId: 0 };
+                  }
                   return { nodeId: m ? Number(m[1]) + 10 : 0 };
                 }
-                if (method === 'CSS.forcePseudoState' && currentTab === 'home') {
+                if (method === 'CSS.forcePseudoState' && currentTab === 'reports') {
                   const isClear = Array.isArray(params.forcedPseudoClasses) && params.forcedPseudoClasses.length === 0;
                   if (mode === 'transient' && isClear && staleCount === 0) {
                     staleCount += 1;
@@ -1145,6 +1237,15 @@ async function testFocusStaleNode(mode) {
               },
             }),
             evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                if (mode === 'error') {
+                  throw new Error('browser disconnected');
+                }
+                return mode !== 'deadline' || currentTab !== 'reports';
+              }
+              if (arg && arg.list && currentTab === 'reports') {
+                return { '#reports-list .report-list-item': 1 };
+              }
               if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
                 currentTab = arg;
                 return undefined;
@@ -1153,7 +1254,7 @@ async function testFocusStaleNode(mode) {
                 tagged.clear();
                 global.document = {
                   querySelectorAll: (sel) => {
-                    if (currentTab !== 'home') {
+                    if (currentTab !== 'reports') {
                       return [];
                     }
                     if (sel === '.task-guide-card') {
@@ -1197,13 +1298,23 @@ async function testFocusStaleNode(mode) {
   try {
     const report = await focusAudit.runAudit();
     assert(fs.existsSync(outFile), `focus report must be written for ${mode}`);
-    if (mode === 'transient') {
+    if (mode === 'deadline') {
+      assert.strictEqual(process.exitCode, 1);
+      assert(report.findings.some((f) => /Timed out waiting for reports/.test(f.reason)));
+      assert.strictEqual(report.seededCoverage['#reports-list .report-list-item'], 0);
+    } else if (mode === 'transient' || mode === 'replace') {
       assert.strictEqual(process.exitCode, 0);
       assert.strictEqual(report.checked, 2 * focusAudit.THEMES.length);
+      assert.strictEqual(report.seededCoverage['#reports-list .report-list-item'], focusAudit.THEMES.length);
       assert.strictEqual(report.findings.length, 0);
     } else {
       assert.strictEqual(process.exitCode, 1);
       assert(report.findings.some((f) => /stale node ID/.test(f.reason)));
+      assert.strictEqual(report.seededCoverage['#reports-list .report-list-item'], 0);
+      if (mode === 'zero') {
+        assert.strictEqual(staleCount, 3 * focusAudit.THEMES.length);
+        assert.strictEqual(report.checked, 0);
+      }
     }
   } finally {
     Module._load = origLoad;
@@ -1234,6 +1345,10 @@ async function testHoverStaleNode(mode) {
                 }
                 if (method === 'DOM.querySelector') {
                   const m = /data-hover-audit-id="(\d+)"/.exec(params.selector || '');
+                  if (mode === 'zero') {
+                    staleCount++;
+                    return { nodeId: 0 };
+                  }
                   return { nodeId: m ? Number(m[1]) + 20 : 0 };
                 }
                 if (method === 'CSS.forcePseudoState' && currentTab === 'reports') {
@@ -1250,16 +1365,28 @@ async function testHoverStaleNode(mode) {
               },
             }),
             evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                if (mode === 'error') {
+                  throw new Error('browser disconnected');
+                }
+                return mode !== 'deadline' || currentTab !== 'reports';
+              }
+              if (arg && arg.list && currentTab === 'reports') {
+                return { '#reports-list .report-list-item': 1 };
+              }
               const src = fn.toString();
               if (typeof arg === 'string' && src.includes('.tab-content')) {
                 currentTab = arg;
                 return undefined;
               }
               if (src.includes('data-hover-audit-id') && !src.includes('createTreeWalker')) {
+                if (currentTab === 'reports' && mode === 'partial') {
+                  return [{ id: 'missing' }, { id: 'later' }];
+                }
                 return currentTab === 'reports' ? [{ id: 'rep-1', tag: 'button', text: 'Open report' }] : [];
               }
               if (src.includes("new Set(['A', 'BUTTON', 'SUMMARY'])")) {
-                return currentTab === 'reports' ? 1 : 0;
+                return currentTab === 'reports' ? (['partial', 'untagged'].includes(mode) ? 2 : 1) : 0;
               }
               if (typeof arg === 'number' && src.includes('createTreeWalker')) {
                 return arg > 0 ? [{ colors: ['rgb(0, 0, 0)'], layers: ['rgb(255, 255, 255)'] }] : [];
@@ -1282,7 +1409,15 @@ async function testHoverStaleNode(mode) {
       assert.strictEqual(report.summary.controls_measured, 2 * hoverAudit.THEMES.length);
     } else {
       assert.strictEqual(process.exitCode, 1);
-      assert(report.results.some((r) => !r.pass && /stale node ID/.test(r.completeness_error || '')));
+      const expected = mode === 'partial' ? /1 measured . 2 tagged . 2 eligible/
+        : mode === 'untagged' ? /1 measured . 1 tagged . 2 eligible/
+        : mode === 'deadline' ? /Timed out waiting for reports/ : /stale node ID/;
+      assert(report.results.some((r) => !r.pass && expected.test(r.completeness_error || '')));
+      assert.strictEqual(report.summary.controls_measured, 0);
+      assert.strictEqual(report.seededCoverage['#reports-list .report-list-item'], 0);
+      if (mode === 'zero') {
+        assert.strictEqual(staleCount, 3 * hoverAudit.THEMES.length);
+      }
     }
   } finally {
     Module._load = origLoad;
@@ -1291,10 +1426,19 @@ async function testHoverStaleNode(mode) {
 
 (async () => {
   await testDelayedTabRevisit();
-  await testFocusStaleNode('transient');
+  await assert.doesNotReject(testFocusStaleNode('transient'));
   await testFocusStaleNode('persistent');
-  await testHoverStaleNode('transient');
+  await assert.doesNotReject(testFocusStaleNode('replace'));
+  await testFocusStaleNode('zero');
+  await testFocusStaleNode('deadline');
+  await assert.doesNotReject(testHoverStaleNode('transient'));
   await testHoverStaleNode('persistent');
+  await testHoverStaleNode('partial');
+  await testHoverStaleNode('untagged');
+  await testHoverStaleNode('zero');
+  await testHoverStaleNode('deadline');
+  await assert.rejects(testFocusStaleNode('error'), /browser disconnected/);
+  await assert.rejects(testHoverStaleNode('error'), /browser disconnected/);
   process.exitCode = 0;
 })().catch((err) => { console.error(err); process.exit(1); });
 """

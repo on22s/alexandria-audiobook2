@@ -315,7 +315,20 @@ function findMissingSeededSelectors(theme, requiredSelectors, countsBySelector) 
   return missing;
 }
 
+class MissingTaggedNode extends Error {}
+
+async function queryTaggedNode(cdp, root, selector) {
+  const result = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  if (!result?.nodeId) {
+    throw new MissingTaggedNode(`Tagged control disappeared: ${selector}`);
+  }
+  return result.nodeId;
+}
+
 function isStaleNodeError(error) {
+  if (error instanceof MissingTaggedNode) {
+    return true;
+  }
   const message = String((error && error.message) || error || '');
   return /Could not find node with given id|No node with given id found|Node with given id does not belong to the document/i.test(message);
 }
@@ -430,65 +443,45 @@ async function activateAuditTab(page, tab) {
   }, tab);
 }
 
+class TabSettleTimeout extends Error {}
+
 async function waitForTabSettle(page, options = {}) {
-  const timeoutMs = options.timeoutMs || 3000;
-  const quietMs = options.quietMs != null ? options.quietMs : 50;
-  await page.evaluate(({ waitMs, quietWindowMs }) => new Promise((resolve) => {
-    const deadline = Date.now() + waitMs;
+  const { tab, timeoutMs = 3000, quietMs = 50 } = options;
+  const selector = SEEDED_TABS[tab]?.[0];
+  const settled = await page.evaluate(({ selector, tab, timeoutMs, quietMs, requireRows }) => new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
     const poll = () => {
       const state = typeof window !== 'undefined' ? window.__aa2AuditTabState : null;
       const pendingCount = state ? (state.pendingLoads.size + state.inFlightFetches) : 0;
-      const quietElapsed = state ? (Date.now() - state.lastActivityAt) : quietWindowMs;
-      if (pendingCount === 0 && quietElapsed >= quietWindowMs) {
-        resolve();
+      const now = Date.now();
+      const quiet = !state || now - state.lastActivityAt >= quietMs;
+      const hasRows = !selector || document.querySelectorAll(selector).length > 0;
+      // An unseeded project may be empty. It must still finish refreshing.
+      if (pendingCount === 0 && quiet && (hasRows || (!requireRows && now >= deadline))) {
+        if (tab === 'voices') {
+          document.querySelectorAll('#voices-list .voice-card-advanced').forEach((el) => {
+            el.open = true;
+          });
+        }
+        resolve(true);
         return;
       }
-      if (Date.now() >= deadline) {
-        resolve();
+      if (now >= deadline) {
+        resolve(false);
         return;
       }
       setTimeout(poll, 25);
     };
     poll();
-  }), { waitMs: timeoutMs, quietWindowMs: quietMs });
+  }), { selector, tab, timeoutMs, quietMs, requireRows: process.env.AA2_REQUIRE_SEEDED === '1' });
+  if (!settled) {
+    throw new TabSettleTimeout(`Timed out waiting for ${tab || 'tab'} to settle after ${timeoutMs} ms`);
+  }
 }
 
 async function prepareSeededTab(page, tab, options = {}) {
-  const selectors = SEEDED_TABS[tab];
-  if (!selectors || !selectors.length) {
-    return;
-  }
-  const timeoutMs = options.timeoutMs || 5000;
-  const quietMs = options.quietMs != null ? options.quietMs : 50;
-  const primarySelector = selectors[0];
-  await page.evaluate(({ selector, tabName, waitMs, quietWindowMs }) => new Promise((resolve) => {
-    const expandVoiceDetails = () => {
-      if (tabName === 'voices') {
-        document.querySelectorAll('#voices-list .voice-card-advanced').forEach((el) => {
-          el.open = true;
-        });
-      }
-    };
-    const deadline = Date.now() + waitMs;
-    const poll = () => {
-      const state = typeof window !== 'undefined' ? window.__aa2AuditTabState : null;
-      const pendingCount = state ? (state.pendingLoads.size + state.inFlightFetches) : 0;
-      const quietElapsed = state ? (Date.now() - state.lastActivityAt) : quietWindowMs;
-      const hasRows = document.querySelectorAll(selector).length > 0;
-      if (pendingCount === 0 && quietElapsed >= quietWindowMs && hasRows) {
-        expandVoiceDetails();
-        resolve();
-        return;
-      }
-      if (Date.now() >= deadline) {
-        expandVoiceDetails();
-        resolve();
-        return;
-      }
-      setTimeout(poll, 25);
-    };
-    poll();
-  }), { selector: primarySelector, tabName: tab, waitMs: timeoutMs, quietWindowMs: quietMs });
+  const timeoutMs = options.timeoutMs ?? (SEEDED_TABS[tab] ? 5000 : 1000);
+  await waitForTabSettle(page, { ...options, tab, timeoutMs });
 }
 
 async function collectSeededCoverage(page, tab) {
@@ -557,8 +550,10 @@ module.exports = {
   buildSyntheticProject,
   seedProject,
   isStaleNodeError,
+  queryTaggedNode,
   findMissingSeededSelectors,
   activateAuditTab,
+  TabSettleTimeout,
   waitForTabSettle,
   prepareSeededTab,
   collectSeededCoverage,

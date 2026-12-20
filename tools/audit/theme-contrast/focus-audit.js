@@ -13,8 +13,9 @@ const {
   collectSeededCoverage,
   findMissingSeededSelectors,
   isStaleNodeError,
+  queryTaggedNode,
   prepareSeededTab,
-  waitForTabSettle,
+  TabSettleTimeout,
 } = require('./seed-project');
 
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
@@ -212,38 +213,27 @@ function evaluateFocusStyle(style) {
   if (!outlineRgba || outlineRgba.a < 0.5) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
   }
-  let evaluatedSurfaceBg = surfaceBg;
-  let r = null;
-  const coveringShadows = outlineOffset >= 0
+  // The outline hides its own band. Sample just outside each visible edge,
+  // compositing matching shadows front to back in CSS paint order.
+  const shadows = outlineOffset >= 0
     ? parseBoxShadows(style.boxShadow).filter(
-      (shadow) => !shadow.inset
-        && shadow.offsetX === 0
-        && shadow.offsetY === 0
-        && shadow.blur === 0
-        && shadow.spread >= outlineOffset + outlineWidth
-        && shadow.color.a > 0
+      (shadow) => !shadow.inset && shadow.offsetX === 0 && shadow.offsetY === 0 && shadow.blur === 0
     )
     : [];
-  if (coveringShadows.length > 0) {
-    const haloSurfaceBg = flattenLayers([...coveringShadows.map((shadow) => shadow.color), surfaceBg]);
-    const effectiveOutlineOnHalo = haloSurfaceBg ? compositeColor(outlineRgba, haloSurfaceBg) : null;
-    const haloRatio = haloSurfaceBg ? ratio(effectiveOutlineOnHalo, haloSurfaceBg) : null;
-    const effectiveOutlineOnSurface = compositeColor(outlineRgba, surfaceBg);
-    const outlineVsSurface = ratio(effectiveOutlineOnSurface, surfaceBg);
-    const haloVsSurface = haloSurfaceBg ? ratio(haloSurfaceBg, surfaceBg) : null;
-    const outerRatio = outlineVsSurface != null && haloVsSurface != null
-      ? Math.min(outlineVsSurface, haloVsSurface)
-      : null;
-    if (haloRatio != null && (outerRatio == null || haloRatio >= outerRatio)) {
-      evaluatedSurfaceBg = haloSurfaceBg;
-      r = haloRatio;
-    } else if (outerRatio != null) {
-      evaluatedSurfaceBg = surfaceBg;
-      r = outerRatio;
+  const outerEdge = outlineOffset + outlineWidth;
+  const adjacent = [shadows.filter((shadow) => shadow.spread > outerEdge)];
+  if (outlineOffset > 0) {
+    adjacent.push(shadows.filter((shadow) => shadow.spread >= outlineOffset));
+  }
+  let evaluatedSurfaceBg = surfaceBg;
+  let r = null;
+  for (const band of adjacent) {
+    const bg = band.length ? flattenLayers([...band.map((shadow) => shadow.color), surfaceBg]) : surfaceBg;
+    const contrast = ratio(compositeColor(outlineRgba, bg), bg);
+    if (contrast != null && (r == null || contrast > r)) {
+      evaluatedSurfaceBg = bg;
+      r = contrast;
     }
-  } else {
-    const effectiveOutline = compositeColor(outlineRgba, surfaceBg);
-    r = ratio(effectiveOutline, surfaceBg);
   }
   if (r == null) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg: evaluatedSurfaceBg, ratio: null };
@@ -343,27 +333,20 @@ async function runAudit() {
       for (const tab of TABS) {
         await activateAuditTab(page, tab);
         const isSeededTab = Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab);
-        if (isSeededTab) {
-          const waitMs = theme === THEMES[0] ? 5000 : 3000;
-          await prepareSeededTab(page, tab, { timeoutMs: waitMs });
-          const tabCoverage = await collectSeededCoverage(page, tab);
-          for (const [sel, count] of Object.entries(tabCoverage)) {
-            themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
-            seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
-          }
-        } else {
-          await waitForTabSettle(page, { timeoutMs: 1000 });
-        }
-
         let scanCompleted = false;
+        let timeoutReason = null;
         for (let attempt = 1; attempt <= MAX_TAB_SCAN_ATTEMPTS; attempt++) {
-          if (attempt > 1) {
-            if (isSeededTab) {
-              await prepareSeededTab(page, tab, { timeoutMs: 3000 });
-            } else {
-              await waitForTabSettle(page, { timeoutMs: 1000 });
+          const waitMs = attempt === 1 && theme === THEMES[0] ? 5000 : 3000;
+          try {
+            await prepareSeededTab(page, tab, { timeoutMs: isSeededTab ? waitMs : 1000 });
+          } catch (error) {
+            if (!(error instanceof TabSettleTimeout)) {
+              throw error;
             }
+            timeoutReason = error.message;
+            break;
           }
+          const tabCoverage = await collectSeededCoverage(page, tab);
           const controls = await page.evaluate((requiredSelectors) => {
             for (const el of document.querySelectorAll('[data-focus-audit-id]')) {
               el.removeAttribute('data-focus-audit-id');
@@ -415,19 +398,13 @@ async function runAudit() {
           for (let i = 0; i < controls.length; i++) {
             let nodeId = 0;
             try {
-              const queried = await cdp.send('DOM.querySelector', {
-                nodeId: root.nodeId, selector: `[data-focus-audit-id="${i}"]`,
-              });
-              nodeId = queried && queried.nodeId ? queried.nodeId : 0;
+              nodeId = await queryTaggedNode(cdp, root, `[data-focus-audit-id="${i}"]`);
             } catch (error) {
               if (isStaleNodeError(error)) {
                 staleDuringTab = true;
                 break;
               }
               throw error;
-            }
-            if (!nodeId) {
-              continue;
             }
             let forced = false;
             let style = null;
@@ -500,6 +477,10 @@ async function runAudit() {
           }
 
           if (!staleDuringTab) {
+            for (const [sel, count] of Object.entries(tabCoverage)) {
+              themeSeededCoverage[sel] += count;
+              seededCoverage[sel] += count;
+            }
             checked += tabChecked;
             checkedByTab[tab] += tabChecked;
             for (const [sel, count] of Object.entries(tabRequiredCounts)) {
@@ -517,7 +498,7 @@ async function runAudit() {
             theme,
             tab,
             control: { tag: 'tab-scan', id: null, selector: null, text: '' },
-            reason: `DOM replaced during focus scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
+            reason: timeoutReason || `DOM replaced during focus scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
           });
         }
       }

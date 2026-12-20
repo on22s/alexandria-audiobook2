@@ -11,8 +11,9 @@ const {
   collectSeededCoverage,
   findMissingSeededSelectors,
   isStaleNodeError,
+  queryTaggedNode,
   prepareSeededTab,
-  waitForTabSettle,
+  TabSettleTimeout,
 } = require('./seed-project');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
@@ -98,27 +99,20 @@ async function runAudit() {
       for (const tab of TABS) {
         await activateAuditTab(page, tab);
         const isSeededTab = Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab);
-        if (isSeededTab) {
-          const waitMs = theme === THEMES[0] ? 5000 : 3000;
-          await prepareSeededTab(page, tab, { timeoutMs: waitMs });
-          const tabCoverage = await collectSeededCoverage(page, tab);
-          for (const [sel, count] of Object.entries(tabCoverage)) {
-            themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
-            seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
-          }
-        } else {
-          await waitForTabSettle(page, { timeoutMs: 1000 });
-        }
-
         let scanCompleted = false;
+        let scanError = null;
         for (let attempt = 1; attempt <= MAX_TAB_SCAN_ATTEMPTS; attempt++) {
-          if (attempt > 1) {
-            if (isSeededTab) {
-              await prepareSeededTab(page, tab, { timeoutMs: 3000 });
-            } else {
-              await waitForTabSettle(page, { timeoutMs: 1000 });
+          const waitMs = attempt === 1 && theme === THEMES[0] ? 5000 : 3000;
+          try {
+            await prepareSeededTab(page, tab, { timeoutMs: isSeededTab ? waitMs : 1000 });
+          } catch (error) {
+            if (!(error instanceof TabSettleTimeout)) {
+              throw error;
             }
+            scanError = error.message;
+            break;
           }
+          const tabCoverage = await collectSeededCoverage(page, tab);
           const controls = await page.evaluate(() => {
             for (const el of document.querySelectorAll('[data-hover-audit-id]')) {
               el.removeAttribute('data-hover-audit-id');
@@ -173,6 +167,7 @@ async function runAudit() {
           });
 
           const tabResults = [];
+          scanError = null;
           let staleDuringTab = false;
           const { root } = await cdp.send('DOM.getDocument');
           for (const pseudo of ['hover', 'active']) {
@@ -180,13 +175,9 @@ async function runAudit() {
             let measured = [];
             try {
               for (let i = 0; i < controls.length; i++) {
-                const q = await cdp.send('DOM.querySelector', {
-                  nodeId: root.nodeId, selector: `[data-hover-audit-id="${i}"]`,
-                });
-                if (q && q.nodeId) {
-                  await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: [pseudo] });
-                  forced.push(q.nodeId);
-                }
+                const nodeId = await queryTaggedNode(cdp, root, `[data-hover-audit-id="${i}"]`);
+                await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [pseudo] });
+                forced.push(nodeId);
               }
               // Inherited colors can lag one frame after a forced pseudo-class.
               await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)));
@@ -252,8 +243,9 @@ async function runAudit() {
             if (staleDuringTab) {
               break;
             }
-            if ((measured.length !== controls.length || controls.length !== expectedCount)
-                && attempt < MAX_TAB_SCAN_ATTEMPTS) {
+            // Never pair a shortened measurement list with the original tags.
+            if (measured.length !== controls.length || controls.length !== expectedCount) {
+              scanError = `${measured.length} measured / ${controls.length} tagged / ${expectedCount} eligible (${pseudo})`;
               staleDuringTab = true;
               break;
             }
@@ -266,16 +258,13 @@ async function runAudit() {
                 pass: r != null && r >= 4.5,
               });
             }
-            if (measured.length !== controls.length || controls.length !== expectedCount) {
-              tabResults.push({
-                theme, tab, pseudo,
-                completeness_error: `${measured.length} measured / ${controls.length} tagged / ${expectedCount} eligible`,
-                pass: false,
-              });
-            }
           }
 
           if (!staleDuringTab) {
+            for (const [sel, count] of Object.entries(tabCoverage)) {
+              themeSeededCoverage[sel] += count;
+              seededCoverage[sel] += count;
+            }
             results.push(...tabResults);
             scanCompleted = true;
             break;
@@ -287,7 +276,7 @@ async function runAudit() {
             theme,
             tab,
             pseudo: 'scan',
-            completeness_error: `DOM replaced during hover scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
+            completeness_error: scanError || `DOM replaced during hover scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
             pass: false,
           });
         }
