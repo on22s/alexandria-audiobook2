@@ -510,6 +510,152 @@ class LegacyAttributionAuditTests(unittest.TestCase):
                 self.assertEqual("0", run.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"])
                 self.assertEqual(10, run.call_args.kwargs["timeout"])
 
+    @isolate_git_environment()
+    def test_forged_ancestor_commit_cannot_bypass_harness_provenance(self):
+        from experiments.provenance import get_harness_sha256_at_commit
+        structural = json.loads(Path(audit.STRUCTURAL).read_text(encoding="utf-8"))
+        name = next(row["artifact"] for row in structural["artifacts"]
+                    if row["classification"] == "provisional")
+        base_doc = json.loads(Path(audit.EXPERIMENTS, name).read_text(encoding="utf-8"))
+        base_doc["meta"]["validation"] = "ok"
+        base_doc["meta"].pop("gold_path", None)
+        base_doc["meta"]["git"].pop("rewritten_from", None)
+        base_doc["meta"]["git"].pop("ancestry_rewritten_to", None)
+        base_doc["meta"]["git"]["untracked_harness_files"] = None
+        base_doc["meta"]["git"]["modified_tracked_files"] = None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            harness_dir = root / "app" / "experiments"
+            harness_dir.mkdir(parents=True)
+            (harness_dir / "runner.py").write_text("VALUE = 1\n", encoding="utf-8")
+            _git(root, "init", "-q", "-b", "main")
+            _git(root, "add", "app/experiments/runner.py")
+            _git(root, "commit", "-qm", "harness v1")
+            c1 = _git(root, "rev-parse", "HEAD")
+            h1 = get_harness_sha256_at_commit(str(root), c1, "app/experiments", None)
+            (harness_dir / "runner.py").write_text("VALUE = 2\n", encoding="utf-8")
+            _git(root, "add", "app/experiments/runner.py")
+            _git(root, "commit", "-qm", "harness v2")
+            c2 = _git(root, "rev-parse", "HEAD")
+            h2 = get_harness_sha256_at_commit(str(root), c2, "app/experiments", None)
+            self.assertNotEqual(h1, h2)
+
+            def inspect_variant(git_fields):
+                doc = json.loads(json.dumps(base_doc))
+                doc["meta"]["git"].update(git_fields)
+                Path(root, name).write_text(json.dumps(doc), encoding="utf-8")
+                with mock.patch.object(audit, "REPO", str(root)), \
+                        mock.patch.object(audit, "EXPERIMENTS", str(root)):
+                    return audit.inspect_artifact(name)
+
+            # Matching clean ancestor commit passes provenance verification.
+            valid = inspect_variant({"commit": c1, "dirty": False, "harness_sha256": h1})
+            self.assertFalse(any("harness provenance" in p for p in valid["problems"]),
+                             valid["problems"])
+
+            # Forged clean ancestor whose harness differs fails closed as exploratory.
+            forged_clean = inspect_variant({"commit": c2, "dirty": False, "harness_sha256": h1})
+            self.assertEqual("exploratory", forged_clean["classification"])
+            self.assertTrue(any("harness provenance is not verified (inconsistent:" in p
+                                for p in forged_clean["problems"]), forged_clean["problems"])
+
+            # Forged dirty ancestor whose harness is absent from commit..HEAD fails closed.
+            forged_dirty = inspect_variant({"commit": c2, "dirty": True, "harness_sha256": h1})
+            self.assertEqual("exploratory", forged_dirty["classification"])
+            self.assertTrue(any("harness provenance is not verified (unverifiable:" in p
+                                for p in forged_dirty["problems"]), forged_dirty["problems"])
+
+            # Removing harness_sha256 on a claimed ancestor fails closed.
+            no_hash_doc = json.loads(json.dumps(base_doc))
+            no_hash_doc["meta"]["git"].update({"commit": c1, "dirty": False})
+            no_hash_doc["meta"]["git"].pop("harness_sha256", None)
+            Path(root, name).write_text(json.dumps(no_hash_doc), encoding="utf-8")
+            with mock.patch.object(audit, "REPO", str(root)), \
+                    mock.patch.object(audit, "EXPERIMENTS", str(root)):
+                no_hash = audit.inspect_artifact(name)
+            self.assertEqual("exploratory", no_hash["classification"])
+            self.assertTrue(any("no harness fingerprint was recorded" in p
+                                for p in no_hash["problems"]), no_hash["problems"])
+
+            # A dirty run that matches only uncommitted worktree edits is refused.
+            (harness_dir / "runner.py").write_text("VALUE = 3\n", encoding="utf-8")
+            from experiments.manifest import _source_fingerprint
+            h_wt = _source_fingerprint(str(harness_dir), None)
+            wt_only = inspect_variant({"commit": c2, "dirty": True, "harness_sha256": h_wt})
+            self.assertEqual("exploratory", wt_only["classification"])
+            self.assertTrue(any("uncommitted worktree" in p
+                                for p in wt_only["problems"]), wt_only["problems"])
+            (harness_dir / "runner.py").write_text("VALUE = 2\n", encoding="utf-8")
+
+            # ancestry_rewritten_to bound to committed history_rewrite.json skips the
+            # local harness check, because from_commit is intentionally outside HEAD.
+            old_commit = "a" * 40
+            rewrite_path = root / "ab_test_runtime" / "audit" / "history_rewrite.json"
+            rewrite_path.parent.mkdir(parents=True)
+            map_sha = "b" * 64
+            rewrite_doc = {
+                "schema_version": 1,
+                "map_sha256": map_sha,
+                "ancestry_mappings": [{"from_commit": old_commit, "commit": c2}],
+                "reanchored_blocks": 1,
+            }
+            rewrite_path.write_text(json.dumps(rewrite_doc), encoding="utf-8")
+            _git(root, "add", "ab_test_runtime/audit/history_rewrite.json")
+            _git(root, "commit", "-qm", "rewrite record")
+            vouched_git = {
+                "commit": old_commit,
+                "dirty": True,
+                "harness_sha256": "c" * 64,
+                "ancestry_rewritten_to": {
+                    "commit": c2,
+                    "from_commit": old_commit,
+                    "map_sha256": map_sha,
+                },
+            }
+            vouched = inspect_variant(vouched_git)
+            self.assertFalse(any("harness provenance" in p for p in vouched["problems"]),
+                             vouched["problems"])
+            self.assertNotIn("recorded commit ancestry is not verified in current history",
+                             vouched["problems"])
+
+            # ancestry_rewritten_to must NEVER exempt non-dirty (False, None, omitted,
+            # or non-bool truthy) blocks from ancestry or harness provenance checks.
+            for label, override in (
+                ("dirty=False", {"dirty": False}),
+                ("dirty=None", {"dirty": None}),
+                ("dirty=1", {"dirty": 1}),
+                ("dirty omitted", None),
+            ):
+                with self.subTest(case=label):
+                    doc = json.loads(json.dumps(base_doc))
+                    doc["meta"]["git"].update(vouched_git)
+                    if override is None:
+                        doc["meta"]["git"].pop("dirty", None)
+                    else:
+                        doc["meta"]["git"].update(override)
+                    Path(root, name).write_text(json.dumps(doc), encoding="utf-8")
+                    with mock.patch.object(audit, "REPO", str(root)), \
+                            mock.patch.object(audit, "EXPERIMENTS", str(root)):
+                        self.assertFalse(audit._git_commit_is_in_history(doc["meta"]["git"]))
+                        rejected = audit.inspect_artifact(name)
+                    self.assertEqual("exploratory", rejected["classification"])
+                    self.assertIn("recorded commit ancestry is not verified in current history",
+                                  rejected["problems"])
+
+            # Defense-in-depth: even if ancestry passed, non-dirty ancestry_rewritten_to
+            # must still run harness provenance verification and fail closed.
+            clean_vouched = json.loads(json.dumps(base_doc))
+            clean_vouched["meta"]["git"].update(vouched_git)
+            clean_vouched["meta"]["git"]["dirty"] = False
+            Path(root, name).write_text(json.dumps(clean_vouched), encoding="utf-8")
+            with mock.patch.object(audit, "REPO", str(root)), \
+                    mock.patch.object(audit, "EXPERIMENTS", str(root)), \
+                    mock.patch.object(audit, "_git_commit_is_in_history", return_value=True):
+                defense = audit.inspect_artifact(name)
+            self.assertEqual("exploratory", defense["classification"])
+            self.assertTrue(any("harness provenance is not verified" in p
+                                for p in defense["problems"]), defense["problems"])
+
 
 if __name__ == "__main__":
     unittest.main()

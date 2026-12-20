@@ -54,9 +54,16 @@ def iter_json_array_items(text: str, key: str):
         yield obj
 
 
+def _repo_rel(module: str) -> str:
+    rel = Path(module).as_posix()
+    if rel.startswith(("app/", "tools/")):
+        return rel
+    return f"app/{rel}"
+
+
 def read_fermut(path: Path, repo: Path, modules: list[str]) -> dict:
     text = path.read_text(encoding="utf-8")
-    wanted = {f"app/{m}" for m in modules}
+    wanted = {_repo_rel(m) for m in modules}
     counts: dict[str, int] = defaultdict(int)
     skipped_on_modules: dict[str, int] = defaultdict(int)
     survivors = []
@@ -183,7 +190,7 @@ def read_cosmic_ray(path: Path, first_kills: Path | None = None) -> dict:
         # The session stores the enum NAMES (NORMAL, SKIPPED, KILLED, ...).
         worker = worker.lower() if worker else None
         test = test.lower() if test else None
-        file = "app/" + Path(module_path).as_posix().removeprefix("./")
+        file = _repo_rel(module_path)
         final[job] = (file, int(line), f"{op} #{occ}", "pending" if worker is None else test or worker)
         if worker is None:
             counts["pending"] += 1
@@ -350,7 +357,7 @@ def build_report(args, fermut: dict | None, cr: dict | None, found: list[str]) -
         f"base ref:   {args.base_ref}",
         f"merge base: {args.merge_base}",
         f"head:       {args.head} (working tree)",
-        f"modules:    {' '.join('app/' + m for m in args.modules)}",
+        f"modules:    {' '.join(_repo_rel(m) for m in args.modules)}",
         f"tests:      {args.tests}",
         f"tools:      fermut {args.fermut_version}, cosmic-ray {args.cosmic_ray_version}",
         f"times:      {args.times}",
@@ -401,7 +408,7 @@ def main(argv=None) -> int:
     p.add_argument("--times", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--json-out", type=Path, required=True)
-    p.add_argument("modules", nargs="+", help="module paths relative to app/")
+    p.add_argument("modules", nargs="+", help="module paths under app/ or tools/ (bare paths are relative to app/)")
     args = p.parse_args(argv)
     fermut = cr = None
     if _counted(args.fermut_status) and args.fermut_json.is_file():

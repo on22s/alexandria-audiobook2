@@ -135,6 +135,41 @@ async function clickAction(selector) {
     await loadVoices();
     check(details().open, 'detached toggle events must not overwrite state');
     result.detached = true;
+    const parseRgba = color => {
+        const match = String(color || '').match(/rgba?\(([^)]+)\)/);
+        if (!match) {
+            return null;
+        }
+        const parts = match[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) {
+            return null;
+        }
+        return [parts[0], parts[1], parts[2], parts.length > 3 && !Number.isNaN(parts[3]) ? parts[3] : 1];
+    };
+    const effectiveBackground = element => {
+        const layers = [];
+        let node = element;
+        while (node && node.nodeType === 1) {
+            const rgba = parseRgba(getComputedStyle(node).backgroundColor);
+            if (rgba && rgba[3] > 0) {
+                layers.push(rgba);
+                if (rgba[3] >= 0.999) {
+                    break;
+                }
+            }
+            node = node.parentElement;
+        }
+        let result = [255, 255, 255];
+        for (let idx = layers.length - 1; idx >= 0; idx--) {
+            const [r, g, b, a] = layers[idx];
+            result = [
+                r * a + result[0] * (1 - a),
+                g * a + result[1] * (1 - a),
+                b * a + result[2] * (1 - a),
+            ];
+        }
+        return `rgb(${result.map(Math.round).join(', ')})`;
+    };
     const luminance = color => {
         const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
             value /= 255;
@@ -148,7 +183,7 @@ async function clickAction(selector) {
             const rect = button.getBoundingClientRect();
             check(rect.width >= 44 && rect.height >= 44, theme.key + ': touch target');
             const foreground = luminance(getComputedStyle(button).color);
-            const background = luminance(getComputedStyle(button.closest('.card-header')).backgroundColor);
+            const background = luminance(effectiveBackground(button));
             check((Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) >= 4.5, theme.key + ': contrast');
         }
     }
