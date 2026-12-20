@@ -1506,6 +1506,7 @@
   "editor.review.queue.binding-none": "Book/revision evidence has not been loaded.",
   "editor.review.queue.binding-saved": "Saved snapshot",
   "editor.review.queue.binding-stale": "Stale or pending-edit snapshot",
+  "editor.review.queue.busy": "Wait for the running task to finish, then try again.",
   "editor.review.queue.changed": "Review snapshot changed or edits are pending. Save or discard edits, then refresh review.",
   "editor.review.queue.delivery-clear": "Clear {clip} for {speaker} · missing line {line} · UID {uid}",
   "editor.review.queue.delivery-confirm": "Clear {clip} for {speaker} from missing line {line} (UID {uid})? Restoring the line will no longer restore this assignment.",
