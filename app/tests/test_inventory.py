@@ -3,6 +3,7 @@ import ast
 import atexit
 import importlib
 import inspect
+import io
 import json
 import os
 from pathlib import Path
@@ -321,6 +322,23 @@ _tracked_llama_null_handles = []
 _llama_null_cleanup_registered = False
 
 
+def _is_protected_standard_stream(handle):
+    """Return True when handle is a live or original process standard stream."""
+    return handle is not None and any(
+        handle is stream
+        for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
+    )
+
+
+def _is_llama_null_handle(handle):
+    """Return True only for a real os.devnull IOBase handle outside stdio."""
+    return (
+        isinstance(handle, io.IOBase)
+        and getattr(handle, "name", None) == os.devnull
+        and not _is_protected_standard_stream(handle)
+    )
+
+
 def _collect_llama_null_handles():
     """Record any live llama_cpp._utils /dev/null handles not yet tracked."""
     module = sys.modules.get("llama_cpp._utils")
@@ -328,7 +346,11 @@ def _collect_llama_null_handles():
         return
     for attr in _LLAMA_NULL_HANDLE_ATTRS:
         handle = getattr(module, attr, None)
-        if handle is not None and not any(handle is item for item in _tracked_llama_null_handles):
+        if (
+            _is_llama_null_handle(handle)
+            and not handle.closed
+            and not any(handle is item for item in _tracked_llama_null_handles)
+        ):
             _tracked_llama_null_handles.append(handle)
 
 
@@ -340,10 +362,11 @@ def _close_llama_null_handles():
     _tracked_llama_null_handles.clear()
     _llama_null_cleanup_registered = False
     for handle in pending:
-        if handle is sys.stdout or handle is sys.stderr:
-            _tracked_llama_null_handles.append(handle)
+        if _is_protected_standard_stream(handle):
+            if isinstance(handle, io.IOBase) and not handle.closed:
+                _tracked_llama_null_handles.append(handle)
             continue
-        if not handle.closed:
+        if _is_llama_null_handle(handle) and not handle.closed:
             handle.close()
 
 
@@ -1732,20 +1755,248 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
 
     def test_llama_null_cleanup_skips_active_standard_streams(self):
         inventory_module = sys.modules[__name__]
-        fake_utils, outnull, errnull = self._make_fake_llama_utils()
+        for stream_name in ("stdout", "stderr", "__stdout__", "__stderr__"):
+            with self.subTest(phase="at_close", stream=stream_name):
+                fake_utils, outnull, errnull = self._make_fake_llama_utils()
+                tracked = []
+                with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                        patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                        patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                        patch.object(inventory_module.atexit, "register"):
+                    _register_llama_null_cleanup()
+                    with patch.object(sys, stream_name, outnull):
+                        _close_llama_null_handles()
+                        self.assertFalse(outnull.closed)
+                        self.assertTrue(errnull.closed)
+                    _close_llama_null_handles()
+                    self.assertTrue(outnull.closed)
+                    self.assertEqual([], tracked)
+            with self.subTest(phase="at_collect", stream=stream_name):
+                fake_utils, outnull, errnull = self._make_fake_llama_utils()
+                tracked = []
+                with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                        patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                        patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                        patch.object(inventory_module.atexit, "register"):
+                    with patch.object(sys, stream_name, outnull):
+                        _register_llama_null_cleanup()
+                        self.assertEqual([errnull], tracked)
+                        fake_utils.outnull_file = None
+                    _close_llama_null_handles()
+                    self.assertFalse(outnull.closed)
+                    self.assertTrue(errnull.closed)
+                    self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_deduplicates_atexit_registration_and_skips_closed(self):
+        import types
+
+        class CountedNull(io.FileIO):
+            def __init__(self):
+                super().__init__(os.devnull, "w")
+                self.closes = 0
+
+            def close(self):
+                self.closes += 1
+                super().close()
+
+        class Small(unittest.TestCase):
+            def test_example(self):
+                pass
+
+        Small.__module__ = "tests.test_small"
+        fake_test = types.ModuleType("tests.test_small")
+        fake_test.Small = Small
+
+        inventory_module = sys.modules[__name__]
+        outnull = CountedNull()
+        already_closed = CountedNull()
+        closed_before_exit = CountedNull()
+        replacement = CountedNull()
+        for handle in (outnull, already_closed, closed_before_exit, replacement):
+            self.addCleanup(handle.close)
+        already_closed.close()
+        fake_utils = types.ModuleType("llama_cpp._utils")
+        fake_utils.outnull_file = outnull
+        fake_utils.errnull_file = already_closed
         tracked = []
-        with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
-                patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
-                patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
-                patch.object(inventory_module.atexit, "register"):
-            _register_llama_null_cleanup()
-            with patch.object(sys, "stdout", outnull):
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test_small.py").touch()
+            with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                    patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                    patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                    patch.object(inventory_module.atexit, "register") as register, \
+                    patch(__name__ + "._tracked_test_modules", return_value={"test_small"}), \
+                    patch("importlib.import_module", return_value=fake_test):
+                get_unit_test_inventory(root, module_names=["test_small"])
+                get_unit_test_inventory(root, module_names=["test_small"])
+                register.assert_called_once_with(_close_llama_null_handles)
+                self.assertEqual([outnull], tracked)
+                fake_utils.outnull_file = replacement
+                fake_utils.errnull_file = closed_before_exit
+                get_unit_test_inventory(root, module_names=["test_small"])
+                register.assert_called_once_with(_close_llama_null_handles)
+                closed_before_exit.close()
                 _close_llama_null_handles()
-                self.assertFalse(outnull.closed)
-                self.assertTrue(errnull.closed)
-            _close_llama_null_handles()
-            self.assertTrue(outnull.closed)
-            self.assertEqual([], tracked)
+                _close_llama_null_handles()
+                self.assertTrue(outnull.closed)
+                self.assertTrue(replacement.closed)
+                self.assertEqual(1, outnull.closes)
+                self.assertEqual(1, replacement.closes)
+                self.assertEqual(1, already_closed.closes)
+                self.assertEqual(1, closed_before_exit.closes)
+                self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_ignores_foreign_files_and_non_file_objects_on_exit(self):
+        import types
+
+        app = Path(__file__).parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture_dir = root / "tests"
+            fixture_dir.mkdir()
+            (fixture_dir / "test_small.py").write_text(
+                "import unittest\nclass Small(unittest.TestCase):\n    def test_ok(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            marker_path = root / "foreign_owner_marker.txt"
+            code = (
+                "import atexit, json, os, sys\n"
+                "from pathlib import Path\n"
+                "from types import ModuleType, SimpleNamespace\n"
+                "import tests\n"
+                "import tests.test_inventory as inventory\n"
+                "mode, fixture_arg, marker_arg = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+                "tests.__path__ = [fixture_arg]\n"
+                "peer = open(os.devnull, 'w')\n"
+                "module = ModuleType('llama_cpp._utils')\n"
+                "foreign = None\n"
+                "duck = None\n"
+                "if mode == 'foreign_file':\n"
+                "    foreign = Path(marker_arg).open('w', encoding='utf-8')\n"
+                "    candidate = foreign\n"
+                "elif mode == 'non_file_placeholder':\n"
+                "    candidate = SimpleNamespace(name='foreign placeholder')\n"
+                "elif mode == 'non_iobase_devnull_no_attrs':\n"
+                "    candidate = SimpleNamespace(name=os.devnull)\n"
+                "else:\n"
+                "    class DuckDevNull:\n"
+                "        name = os.devnull\n"
+                "        closed = False\n"
+                "        def close(self):\n"
+                "            self.closed = True\n"
+                "    duck = DuckDevNull()\n"
+                "    candidate = duck\n"
+                "module.outnull_file = candidate\n"
+                "module.errnull_file = peer\n"
+                "sys.modules['llama_cpp._utils'] = module\n"
+                "def _owner_exit():\n"
+                "    payload = {'peer_closed': peer.closed}\n"
+                "    if foreign is not None:\n"
+                "        payload['foreign_open'] = not foreign.closed\n"
+                "        try:\n"
+                "            foreign.write('owner completed shutdown\\n')\n"
+                "        finally:\n"
+                "            foreign.close()\n"
+                "    if duck is not None:\n"
+                "        payload['duck_closed'] = duck.closed\n"
+                "    peer.close()\n"
+                "    print('EXIT_REPORT=' + json.dumps(payload))\n"
+                "atexit.register(_owner_exit)\n"
+                "found = inventory.get_unit_test_inventory(Path(fixture_arg), module_names=['test_small'])\n"
+                "assert list(found) == ['test_small'], found\n"
+                "assert not peer.closed\n"
+                "if foreign is not None:\n"
+                "    assert not foreign.closed\n"
+            )
+            environment = get_isolated_git_environment()
+            environment.update(
+                PYTHONPATH=str(app),
+                PYTHONDONTWRITEBYTECODE="1",
+                GIT_CEILING_DIRECTORIES=str(root.resolve().parent),
+            )
+            for mode in (
+                "foreign_file",
+                "non_file_placeholder",
+                "non_iobase_devnull_no_attrs",
+                "non_iobase_devnull_duck",
+            ):
+                with self.subTest(mode=mode):
+                    if marker_path.exists():
+                        marker_path.unlink()
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            "-W",
+                            "error::ResourceWarning",
+                            "-c",
+                            code,
+                            mode,
+                            str(fixture_dir),
+                            str(marker_path),
+                        ],
+                        cwd=str(app),
+                        env=environment,
+                        input="",
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertNotIn("ResourceWarning", result.stderr)
+                    self.assertNotIn("Exception ignored", result.stderr)
+                    reports = [
+                        line.removeprefix("EXIT_REPORT=")
+                        for line in result.stdout.splitlines()
+                        if line.startswith("EXIT_REPORT=")
+                    ]
+                    self.assertEqual(1, len(reports), result.stdout + result.stderr)
+                    report = json.loads(reports[0])
+                    self.assertTrue(report["peer_closed"], report)
+                    if mode == "foreign_file":
+                        self.assertTrue(report["foreign_open"], report)
+                        self.assertEqual(
+                            "owner completed shutdown\n",
+                            marker_path.read_text(encoding="utf-8"),
+                        )
+                    elif mode == "non_iobase_devnull_duck":
+                        self.assertFalse(report["duck_closed"], report)
+
+            # Defensive check: even pre-tracked foreign/non-IOBase entries cannot
+            # be closed or abort closing a valid /dev/null peer in _close_llama_null_handles.
+            inventory_module = sys.modules[__name__]
+
+            class DuckDevNull:
+                name = os.devnull
+                closed = False
+
+                def close(self):
+                    self.closed = True
+
+            foreign_path = root / "direct_foreign.txt"
+            with foreign_path.open("w", encoding="utf-8") as foreign_file:
+                peer = open(os.devnull, "w")
+                self.addCleanup(peer.close)
+                duck = DuckDevNull()
+                tracked = [
+                    foreign_file,
+                    duck,
+                    types.SimpleNamespace(name=os.devnull),
+                    peer,
+                ]
+                with patch.dict(sys.modules, {}, clear=False), \
+                        patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                        patch.object(inventory_module, "_llama_null_cleanup_registered", True):
+                    sys.modules.pop("llama_cpp._utils", None)
+                    try:
+                        _close_llama_null_handles()
+                    except AttributeError as exc:
+                        self.fail(f"_close_llama_null_handles raised AttributeError on non-file entry: {exc}")
+                    self.assertFalse(foreign_file.closed)
+                    self.assertFalse(duck.closed)
+                    self.assertTrue(peer.closed)
+                    self.assertEqual([], tracked)
 
     def test_llama_null_cleanup_closes_replaced_handles_and_unloaded_module(self):
         inventory_module = sys.modules[__name__]
