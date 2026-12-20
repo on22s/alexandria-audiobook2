@@ -16255,6 +16255,7 @@
   , "test_reasoning_effort": [
     "tests.test_reasoning_effort.ReasoningEffortTests.test_connection_test_returns_safe_keyed_feedback"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_before_retry_pause_or_failover"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_for_declared_charset_json_refusal"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_levels_come_only_from_the_refusal_and_other_500s_still_retry"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_off_preserves_sampling_and_distinct_wire_values"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_serving_cli_forwards_off_and_uses_provider_retry_policy"

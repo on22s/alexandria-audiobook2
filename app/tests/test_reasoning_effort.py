@@ -150,6 +150,49 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                 self.assertEqual("error.llm." + key, attempts[0]["message_key"])
                 self.assertIn(expected, log.getvalue())
 
+    def test_generation_stops_for_declared_charset_json_refusal(self):
+        cases = (
+            ("iso-2022-jp", {"error": "reasoning_effort high is not supported by 日本語モデル"}),
+            ("iso-2022-jp", "reasoning_effort high is not supported by 日本語モデル"),
+            ("cp932", {"error": "reasoning_effort high is not supported by ﾂ―model"}),
+        )
+        for charset, payload in cases:
+            body = json.dumps(payload, ensure_ascii=False).encode(charset)
+            for max_retries in (0, 1):
+                calls, attempts = [], []
+
+                def respond(request, calls=calls, body=body, charset=charset):
+                    calls.append(request)
+                    if len(calls) == 1:
+                        return httpx2.Response(
+                            500, content=body,
+                            headers={"Content-Type": f"application/json; charset={charset}"},
+                        )
+                    return httpx2.Response(503, text="gateway temporarily unavailable")
+
+                with self.subTest(charset=charset, scalar=isinstance(payload, str), max_retries=max_retries), \
+                        httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, \
+                        patch("time.sleep"), redirect_stdout(io.StringIO()):
+                    client = llm_provider.OpenAI(
+                        api_key="fixture", http_client=transport, max_retries=max_retries)
+                    params = LLMGenParams(
+                        reasoning_effort="high", api_retry_limit=1,
+                        on_api_exhaustion="pause", response_schema={"schema": {"type": "array"}})
+                    with patch.object(client, "failover", create=True, return_value=False) as switch, \
+                            patch("generate_script.pause_for_operator", return_value=False) as pause:
+                        result = call_llm_for_entries(
+                            client, "qwen4", "System", "Hello", params,
+                            "effort.log", "fixture", attempt_observer=attempts.append)
+                    self.assertEqual([], result)
+                    self.assertEqual(1, len(calls))
+                    self.assertEqual(1, len(attempts))
+                    switch.assert_not_called()
+                    pause.assert_not_called()
+                    self.assertFalse(attempts[0]["retryable"])
+                    self.assertEqual(500, attempts[0]["http_status"])
+                    self.assertEqual("reasoning_effort", attempts[0]["error_category"])
+                    self.assertEqual("error.llm.effort_unsupported", attempts[0]["message_key"])
+
     def test_levels_come_only_from_the_refusal_and_other_500s_still_retry(self):
         from types import SimpleNamespace
         for suffix, levels in [(", supported levels: high, off", "high, off"),

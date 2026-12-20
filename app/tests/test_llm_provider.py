@@ -53,8 +53,10 @@ class ServerErrorRetryTests(unittest.TestCase):
         for body in (b"[" * 5000 + b"]" * 5000, b"not JSON", b'{"error":',
                      b'{"error":{"message":[]}}', b'{"error":null}', b'{"message":"busy"}',
                      b'{"message":"reasoning_effort low is not supported.\xff"}',
+                     b'{"message":"reasoning_effort low is not supported\\\xff"}',
                      b'reasoning_effort low is not supported.\xff',
                      b'{"message":"reasoning_effort low is not supported.\xed\xa0\x80"}',
+                     b'{"error":"reasoning_effort low is not supported\\n\xed\xa0\x80"}',
                      b'reasoning_effort low is not supported.\xed\xa0\x80',
                      b'{"message":"busy","message":"reasoning_effort low is not supported"}'):
             with self.subTest(body=body[:80]), llm_provider.apply_script_split_policy():
@@ -130,13 +132,38 @@ class ServerErrorRetryTests(unittest.TestCase):
 
         message = "reasoning_effort high is not supported by modèle"
         envelope = json.dumps({"error": {"message": message}}, ensure_ascii=False)
+        jp_message = "reasoning_effort high is not supported by 日本語モデル"
+        cp932_message = "reasoning_effort high is not supported by ﾂ―model"
         refusal_cases = (
             ("latin1-json", envelope.encode("latin-1"),
              {"content-type": "application/json; charset=iso-8859-1"}),
+            ("iso2022-jp-json-envelope",
+             json.dumps({"error": {"message": jp_message}}, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("iso2022-jp-error-string",
+             json.dumps({"error": jp_message}, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("iso2022-jp-json-string",
+             json.dumps(jp_message, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("cp932-json-envelope",
+             json.dumps({"error": {"message": cp932_message}}, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("cp932-error-string",
+             json.dumps({"error": cp932_message}, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("cp932-json-string",
+             json.dumps(cp932_message, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("euc-jp-error-string",
+             json.dumps({"error": jp_message}, ensure_ascii=False).encode("euc-jp"),
+             {"content-type": "application/json; charset=euc-jp"}),
             ("utf8-bom-declared", message.encode("utf-8-sig"),
              {"content-type": "text/plain; charset=utf-8"}),
             ("utf8-bom-only", message.encode("utf-8-sig"), {}),
             ("utf8-json-bom", envelope.encode("utf-8-sig"), {}),
+            ("utf8-json-bom-declared", envelope.encode("utf-8-sig"),
+             {"content-type": "application/json; charset=utf-8"}),
             ("latin1-text",
              message.encode("latin-1"),
              {"content-type": "text/plain; charset=iso-8859-1"}),
@@ -148,30 +175,52 @@ class ServerErrorRetryTests(unittest.TestCase):
              {}),
         )
         for label, body, headers in refusal_cases:
-            with self.subTest(case=label):
-                requests = []
-                first = httpx2.Response(500, content=body, headers=headers)
-                handler = make_handler(
-                    requests,
-                    [first, httpx2.Response(503, content=b"gateway temporarily busy")],
-                )
-                with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
-                        patch("time.sleep"):
-                    client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
-                    with self.assertRaises(InternalServerError) as ctx:
-                        client.chat.completions.create(model="model", messages=[])
-                self.assertEqual(1, len(requests))
-                self.assertEqual(500, ctx.exception.status_code)
-                response_diagnostic = llm_provider.get_reasoning_effort_error(first)
-                self.assertIsNotNone(response_diagnostic)
-                self.assertEqual("error.llm.effort_unsupported", response_diagnostic["message_key"])
-                self.assertEqual(response_diagnostic, llm_provider.get_reasoning_effort_error(ctx.exception))
-                self.assertFalse(classify_llm_error(ctx.exception)["retryable"])
+            for max_retries in (0, 1):
+                with self.subTest(case=label, max_retries=max_retries):
+                    requests = []
+                    first = httpx2.Response(500, content=body, headers=headers)
+                    handler = make_handler(
+                        requests,
+                        [first, httpx2.Response(503, content=b"gateway temporarily busy")],
+                    )
+                    with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
+                            patch("time.sleep"):
+                        client = llm_provider.OpenAI(
+                            api_key="fixture", http_client=transport, max_retries=max_retries)
+                        with self.assertRaises(InternalServerError) as ctx:
+                            client.chat.completions.create(model="model", messages=[])
+                    self.assertEqual(1, len(requests))
+                    self.assertEqual(500, ctx.exception.status_code)
+                    response_diagnostic = llm_provider.get_reasoning_effort_error(first)
+                    self.assertIsNotNone(response_diagnostic)
+                    self.assertEqual("error.llm.effort_unsupported", response_diagnostic["message_key"])
+                    self.assertEqual(response_diagnostic, llm_provider.get_reasoning_effort_error(ctx.exception))
+                    classification = classify_llm_error(ctx.exception)
+                    self.assertEqual("reasoning_effort", classification["category"])
+                    self.assertFalse(classification["retryable"])
 
         retry_cases = (
             ("latin1-duplicate",
              b'{"message":"occup\xe9","message":"reasoning_effort high is not supported"}',
              {"content-type": "application/json; charset=iso-8859-1"}),
+            ("iso2022-jp-duplicate",
+             ('{"error":"busy 日本語モデル","error":"' + jp_message + '"}').encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("cp932-duplicate",
+             ('{"message":"busy ﾂ―model","message":"' + cp932_message + '"}').encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("iso2022-jp-deep-json",
+             ('{"note":"日本語モデル","deep":' + "[" * 5000 + "]" * 5000 + "}").encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("malformed-utf8-after-escape",
+             b'{"message":"reasoning_effort high is not supported\\\xff"}',
+             {}),
+            ("malformed-utf8-after-escape-declared",
+             b'{"message":"reasoning_effort high is not supported\\\xff"}',
+             {"content-type": "application/json; charset=utf-8"}),
+            ("literal-surrogate-after-escape",
+             b'{"error":"reasoning_effort high is not supported\\n\xed\xa0\x80"}',
+             {"content-type": "application/json; charset=utf-8"}),
             ("utf8-text-invalid-ascii", message.encode("utf-8"),
              {"content-type": "text/plain; charset=ascii"}),
             ("latin1-invalid-ascii", envelope.encode("latin-1"),

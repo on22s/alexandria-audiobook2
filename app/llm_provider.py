@@ -82,13 +82,16 @@ def get_reasoning_effort_error(error):
             # Decode strictly before parsing. json.loads(bytes) accepts
             # surrogate bytes that are invalid in UTF-8.
             try:
-                text = raw.decode(json.detect_encoding(raw))
-            except UnicodeDecodeError:
+                body = json.loads(
+                    raw.decode(json.detect_encoding(raw)),
+                    object_pairs_hook=get_unique_json_object,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 text = raw.decode(charset)
-            try:
-                body = json.loads(text, object_pairs_hook=get_unique_json_object)
-            except json.JSONDecodeError:
-                body = raw.decode(charset).removeprefix("\ufeff")
+                try:
+                    body = json.loads(text, object_pairs_hook=get_unique_json_object)
+                except json.JSONDecodeError:
+                    body = text.removeprefix("\ufeff")
         except (ValueError, RuntimeError, LookupError):
             # Closed streams can still be unread. Missing, malformed, or
             # unknown-charset bodies give us no evidence to override retry.
