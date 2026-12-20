@@ -1777,6 +1777,289 @@ assert(obscuredSrgbGlow.ratio < 1.1, `expected ~1.00 obscured srgb glow, got ${o
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_focus_audit_handles_transforms_sharp_midpoints_and_blend_curve(self):
+        """#3621 round 4: layout box for transforms, sampled midpoint for sharp shadows, and 1D blend curve."""
+        import os
+        import subprocess
+        import tempfile
+
+        script = r"""
+const assert = require('assert');
+const Module = require('module');
+const path = require('path');
+
+const audit = require(process.env.FOCUS_AUDIT_PATH);
+const outDir = process.env.AUDIT_OUT_DIR;
+
+const white = 'rgb(255, 255, 255)';
+const black = 'rgb(0, 0, 0)';
+const gray = 'rgb(136, 136, 136)';
+const red = 'rgb(255, 0, 0)';
+const lime = 'rgb(0, 255, 0)';
+const yellow = 'rgb(255, 255, 0)';
+const blue = 'rgb(0, 0, 255)';
+
+function evalStyle(boxShadow, extra = {}) {
+  return audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: black,
+    boxShadow,
+    bg: white,
+    surfaceLayers: [white],
+    ...extra,
+  });
+}
+
+// 1. Sharp shadows test coverage at the sampled side midpoint, not any corner along the side.
+const cornerOnly = `65px 35px 0 -20px ${black}, -65px -35px 0 -20px ${black}`;
+assert.strictEqual(evalStyle(cornerOnly, { width: 100, height: 60 }).ratio, 21);
+assert.strictEqual(
+  evalStyle('65px 35px 0 -20px oklch(0 0 0), -65px -35px 0 -20px oklch(0 0 0)', { width: 100, height: 60 }).ratio,
+  21
+);
+assert.strictEqual(
+  evalStyle(`0 41px 0 10px ${black}, 0 -41px 0 10px ${black}`, { width: 100, height: 60 }).ratio,
+  21
+);
+// Negative controls: covering pair, seam-touching pair at the midpoint, and asymmetric sharp pair still fail.
+assert.strictEqual(
+  evalStyle(`9px 0 0 6px ${black}, -9px 0 0 6px ${black}`, { width: 32, height: 24 }).ratio,
+  1
+);
+assert.strictEqual(
+  evalStyle(`0 40px 0 10px ${black}, 0 -40px 0 10px ${black}`, { width: 100, height: 60 }).ratio,
+  1
+);
+const asymSharp = evalStyle(`34px 11px 0 7px ${black}, -26px -3px 0 7px rgb(68, 68, 68)`, { width: 64, height: 28 });
+assert.strictEqual(asymSharp.ok, false);
+assert(asymSharp.ratio > 2.1 && asymSharp.ratio < 2.2, `expected ~2.16, got ${asymSharp.ratio}`);
+// A sharp collar ending halfway through the outer adjacent pixel must not get full 1px credit.
+assert.strictEqual(
+  evalStyle(`0 0 0 3.5px ${yellow}`, { width: 32, height: 24, outlineOffset: '0px', surfaceLayers: [black] }).ratio,
+  1
+);
+
+// 2. Dimensionless contrast bound preserves shared opacity along the RGB blend curve.
+const redLimeMeasured = evalStyle(`0 0 24px 22px ${lime}`, { width: 64, height: 32, bg: red, surfaceLayers: [red] });
+assert.strictEqual(redLimeMeasured.ok, true);
+assert(redLimeMeasured.ratio > 13.8 && redLimeMeasured.ratio < 13.9, `expected ~13.84, got ${redLimeMeasured.ratio}`);
+
+const redLimeDimless = evalStyle(`0 0 24px 22px ${lime}`, { bg: red, surfaceLayers: [red] });
+assert.strictEqual(redLimeDimless.ok, true);
+assert(redLimeDimless.ratio > 3.93 && redLimeDimless.ratio < 3.95, `expected ~3.94, got ${redLimeDimless.ratio}`);
+
+const redLimeYellowDimless = evalStyle(`0 0 24px 22px ${lime}, 0 0 24px 22px ${yellow}`, { bg: red, surfaceLayers: [red] });
+assert.strictEqual(redLimeYellowDimless.ok, true);
+assert(redLimeYellowDimless.ratio > 3.93 && redLimeYellowDimless.ratio < 3.95, `expected ~3.94, got ${redLimeYellowDimless.ratio}`);
+
+// Negative dimensionless controls: gray over black blur crosses ink; red+blue passes through dark purple; white ink over lime fails.
+assert.strictEqual(evalStyle(`0 0 96px 43px ${black}`, { outlineColor: gray }).ratio, 1);
+const redBlueDimless = evalStyle(`0 0 24px 22px ${blue}`, { bg: red, surfaceLayers: [red] });
+assert.strictEqual(redBlueDimless.ok, false);
+assert(redBlueDimless.ratio > 1.9 && redBlueDimless.ratio < 2.1, `expected ~1.96, got ${redBlueDimless.ratio}`);
+const redLimeWhiteInk = evalStyle(`0 0 24px 22px ${lime}`, { bg: red, surfaceLayers: [red], outlineColor: white });
+assert.strictEqual(redLimeWhiteInk.ok, false);
+assert(redLimeWhiteInk.ratio < 2, `expected <2 for white outline over lime blur, got ${redLimeWhiteInk.ratio}`);
+// Two blurred layers where a back bright blur can appear without the front dark blur must still fail against white ink.
+const darkOverLightBlur = evalStyle(`0 0 24px 22px ${black}, 0 0 24px 22px ${white}`, {
+  bg: black,
+  surfaceLayers: [black],
+  outlineColor: white,
+});
+assert.strictEqual(darkOverLightBlur.ok, false);
+assert(darkOverLightBlur.ratio < 1.5, `expected <1.5 when back white blur reaches white outline, got ${darkOverLightBlur.ratio}`);
+// >4 bounded layers fall back conservatively and still catch gray crossing.
+const fiveLayers = Array(5).fill(`0 0 96px 43px ${black}`).join(', ');
+assert.strictEqual(evalStyle(fiveLayers, { outlineColor: gray }).ratio, 1);
+
+// 3. runAudit uses pre-transform layout offsetWidth/offsetHeight when available and falls back to rect for SVG/unlaid-out nodes.
+function makeControl(id, boxShadow, parent, dims) {
+  const attrs = new Map();
+  const control = {
+    tagName: 'BUTTON',
+    id,
+    textContent: id,
+    parentElement: parent,
+    _computedStyle: {
+      visibility: 'visible',
+      display: 'block',
+      backgroundColor: white,
+      outlineStyle: 'solid',
+      outlineWidth: '3px',
+      outlineColor: black,
+      outlineOffset: '2px',
+      boxShadow,
+    },
+    getBoundingClientRect: () => ({ width: dims.rectW, height: dims.rectH }),
+    closest: () => null,
+    removeAttribute: (k) => attrs.delete(k),
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+  };
+  if (dims.offsetW !== undefined) {
+    control.offsetWidth = dims.offsetW;
+  }
+  if (dims.offsetH !== undefined) {
+    control.offsetHeight = dims.offsetH;
+  }
+  return control;
+}
+
+async function runMockAudit(controls, required) {
+  process.env.AA2_FOCUS_OUT = path.join(outDir, 'transforms.json');
+  process.env.AA2_REQUIRE_SEEDED = '0';
+  process.exitCode = 0;
+  audit.THEMES.splice(0, audit.THEMES.length, 'light');
+  const tagged = new Map();
+  let currentTab = 'home';
+  const origLoad = Module._load;
+  const origDocument = global.document;
+  const origGetComputedStyle = global.getComputedStyle;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'puppeteer-core') {
+      return {
+        launch: async () => ({
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => ({ ok: () => true, status: () => 200 }),
+            createCDPSession: async () => ({
+              send: async (method, params) => {
+                if (method === 'DOM.getDocument') {
+                  return { root: { nodeId: 1 } };
+                }
+                if (method === 'DOM.querySelector') {
+                  const m = /data-focus-audit-id="(\d+)"/.exec(params.selector || '');
+                  return { nodeId: m ? Number(m[1]) + 10 : 0 };
+                }
+                return {};
+              },
+            }),
+            evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                return true;
+              }
+              if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
+                currentTab = arg;
+                return undefined;
+              }
+              if (arg && typeof arg === 'object' && Array.isArray(arg.list)) {
+                return Object.fromEntries(arg.list.map((sel) => [sel, 0]));
+              }
+              const elementsBySel = (tab, sel) => {
+                if (tab !== 'home') {
+                  return [];
+                }
+                if (sel === '.task-guide-card') {
+                  return [required[0]];
+                }
+                if (sel === '.help-disabled-control') {
+                  return [required[1]];
+                }
+                if (sel.includes('a[href]')) {
+                  return controls;
+                }
+                return [];
+              };
+              if (Array.isArray(arg)) {
+                tagged.clear();
+                global.document = {
+                  documentElement: { removeAttribute() {}, setAttribute() {} },
+                  querySelectorAll: (sel) => {
+                    if (sel === '[data-focus-audit-id]') {
+                      return [];
+                    }
+                    return elementsBySel(currentTab, sel);
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                const found = fn(arg);
+                for (const sel of [...arg, 'a[href], button, input, select, textarea, summary, [tabindex]']) {
+                  for (const el of elementsBySel(currentTab, sel)) {
+                    const id = el.getAttribute('data-focus-audit-id');
+                    if (id !== null) {
+                      tagged.set(id, el);
+                    }
+                  }
+                }
+                return found;
+              }
+              if (typeof arg === 'number') {
+                global.document = {
+                  querySelector: (sel) => {
+                    const m = /data-focus-audit-id="(\d+)"/.exec(sel);
+                    return m ? tagged.get(m[1]) || null : null;
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                return fn(arg);
+              }
+              return undefined;
+            },
+          }),
+          close: async () => {},
+        }),
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const report = await audit.runAudit();
+    return { exitCode: process.exitCode || 0, report };
+  } finally {
+    Module._load = origLoad;
+    global.document = origDocument;
+    global.getComputedStyle = origGetComputedStyle;
+  }
+}
+
+(async () => {
+  const plate = { tagName: 'DIV', parentElement: null, _computedStyle: { backgroundColor: white } };
+  const required = [
+    makeControl('guide', 'none', plate, { rectW: 80, rectH: 32, offsetW: 80, offsetH: 32 }),
+    makeControl('help', 'none', plate, { rectW: 80, rectH: 32, offsetW: 80, offsetH: 32 }),
+  ];
+  const wideBlur = `${black} 0px 0px 160px 80px`;
+  const narrowVisible = `${black} 0px 0px 180px 82px`;
+  const run = await runMockAudit([
+    makeControl('scaled-down-hidden', wideBlur, plate, { rectW: 50, rectH: 36, offsetW: 100, offsetH: 72 }),
+    makeControl('unscaled-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 100, offsetH: 72 }),
+    makeControl('rotated-visible', narrowVisible, plate, { rectW: 24.04, rectH: 24.04, offsetW: 20, offsetH: 14 }),
+    makeControl('svg-fallback-visible', wideBlur, plate, { rectW: 20, rectH: 14 }),
+    makeControl('zero-offset-fallback-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 0, offsetH: 0 }),
+  ], required);
+  assert.strictEqual(run.exitCode, 1);
+  const byId = new Map(run.report.findings.map((f) => [f.control.id, f]));
+  assert.deepStrictEqual(
+    [...byId.keys()],
+    ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden']
+  );
+  for (const id of ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden']) {
+    const ratio = byId.get(id).ratio;
+    assert(ratio > 2.50 && ratio < 2.55, `expected ~2.52 for ${id}, got ${ratio}`);
+  }
+  process.exitCode = 0;
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        audit_dir = STATIC.parent.parent / 'tools/audit/theme-contrast'
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env['FOCUS_AUDIT_PATH'] = str(audit_dir / 'focus-audit.js')
+            env['AUDIT_OUT_DIR'] = tmp
+            result = subprocess.run(
+                ['node', '-e', script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
 
     def test_theme_contrast_tab_revisit_and_stale_node_recovery(self):
         """#3520: prepareSeededTab waits for delayed revisits and focus/hover audits recover or report stale nodes."""

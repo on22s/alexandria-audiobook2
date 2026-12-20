@@ -413,10 +413,13 @@ function getShadowCoverage(shadow, side, edge, distance) {
   const halfSpan = side.length / 2 + spread;
   const support = Math.ceil(1.5 * blur);
   if (start >= end || halfSpan <= 0 || !edge.reaches(end + support)
-      || start - support >= edge.far || Math.abs(tangent) >= halfSpan + side.length / 2 + support) {
+      || start - support >= edge.far || Math.abs(tangent) > halfSpan + support) {
     return 0;
   }
-  if (blur === 0 || shadow.unparseable) {
+  if (blur === 0) {
+    return start <= distance && distance <= end ? 1 : 0;
+  }
+  if (shadow.unparseable) {
     return 1;
   }
   // Integrate the separable Gaussian over both finite axes of the box.
@@ -428,16 +431,162 @@ function getShadowCoverage(shadow, side, edge, distance) {
   return Math.min(1, Math.max(0, coverage));
 }
 
+function luminanceGradient(color) {
+  const deriv = (v) => {
+    const c = v / 255;
+    if (c <= 0.04045) {
+      return 1 / (12.92 * 255);
+    }
+    return (2.4 / (1.055 * 255)) * (((c + 0.055) / 1.055) ** 1.4);
+  };
+  return {
+    r: 0.2126 * deriv(color.r),
+    g: 0.7152 * deriv(color.g),
+    b: 0.0722 * deriv(color.b),
+  };
+}
+
+function minSegmentLuminance(a, b) {
+  const phi = (Math.sqrt(5) - 1) / 2;
+  const blend = (t) => ({
+    r: a.r + (b.r - a.r) * t,
+    g: a.g + (b.g - a.g) * t,
+    b: a.b + (b.b - a.b) * t,
+    a: 1,
+  });
+  let lo = 0;
+  let hi = 1;
+  let t1 = hi - phi * (hi - lo);
+  let t2 = lo + phi * (hi - lo);
+  let l1 = luminance(blend(t1));
+  let l2 = luminance(blend(t2));
+  for (let i = 0; i < 40; i++) {
+    if (l1 < l2) {
+      hi = t2;
+      t2 = t1;
+      l2 = l1;
+      t1 = hi - phi * (hi - lo);
+      l1 = luminance(blend(t1));
+    } else {
+      lo = t1;
+      t1 = t2;
+      l1 = l2;
+      t2 = lo + phi * (hi - lo);
+      l2 = luminance(blend(t2));
+    }
+  }
+  const mid = (lo + hi) / 2;
+  const candidates = [a, b, blend(mid)];
+  let bestColor = candidates[0];
+  let bestLum = luminance(bestColor);
+  for (let i = 1; i < candidates.length; i++) {
+    const candidateLum = luminance(candidates[i]);
+    if (candidateLum < bestLum) {
+      bestLum = candidateLum;
+      bestColor = candidates[i];
+    }
+  }
+  return { color: bestColor, lum: bestLum };
+}
+
+function minPolytopeLuminance(vertices) {
+  if (vertices.length === 1) {
+    return luminance(vertices[0]);
+  }
+  if (vertices.length === 2) {
+    return minSegmentLuminance(vertices[0], vertices[1]).lum;
+  }
+  let current = vertices[0];
+  let currentLum = luminance(current);
+  for (let i = 1; i < vertices.length; i++) {
+    const vLum = luminance(vertices[i]);
+    if (vLum < currentLum) {
+      current = vertices[i];
+      currentLum = vLum;
+    }
+  }
+  for (let iter = 0; iter < 24; iter++) {
+    const grad = luminanceGradient(current);
+    let target = vertices[0];
+    let bestDot = grad.r * target.r + grad.g * target.g + grad.b * target.b;
+    for (let i = 1; i < vertices.length; i++) {
+      const v = vertices[i];
+      const dot = grad.r * v.r + grad.g * v.g + grad.b * v.b;
+      if (dot < bestDot) {
+        bestDot = dot;
+        target = v;
+      }
+    }
+    const step = minSegmentLuminance(current, target);
+    if (currentLum - step.lum < 1e-9) {
+      break;
+    }
+    current = step.color;
+    currentLum = step.lum;
+  }
+  return currentLum;
+}
+
 // Without dimensions the Gaussian integral only bounds opacity from above.
-// Propagate channel bounds back to front, allowing each blur to range from
-// zero to its bound. The closest luminance can lie inside that interval.
+// Preserve each layer's shared scalar opacity across RGB channels by tracking
+// reachable composite vertices back to front and bounding the convex relative
+// luminance over their blend segment or convex hull.
 function getBoundedContrast(layers, surfaceBg, outline) {
-  let low = typeof surfaceBg === 'string' ? parseRgba(surfaceBg) : surfaceBg;
-  if (!low) {
+  const base = typeof surfaceBg === 'string' ? parseRgba(surfaceBg) : surfaceBg;
+  if (!base) {
     return 1;
   }
-  let high = low;
-  for (const layer of layers.slice().reverse()) {
+  const backToFront = layers.slice().reverse();
+  let boundedCount = 0;
+  for (const layer of backToFront) {
+    if (layer.bounded) {
+      boundedCount += 1;
+    }
+  }
+  if (boundedCount <= 4) {
+    let vertices = [{ r: base.r, g: base.g, b: base.b, a: 1 }];
+    for (const layer of backToFront) {
+      if (layer.bounded) {
+        const next = [];
+        for (const v of vertices) {
+          next.push(v);
+          next.push(compositeColor(layer, v));
+        }
+        vertices = next;
+      } else {
+        vertices = vertices.map((v) => compositeColor(layer, v));
+      }
+    }
+    const minBgLum = minPolytopeLuminance(vertices);
+    let maxBgLum = luminance(vertices[0]);
+    for (let i = 1; i < vertices.length; i++) {
+      const vLum = luminance(vertices[i]);
+      if (vLum > maxBgLum) {
+        maxBgLum = vLum;
+      }
+    }
+    const inkVertices = outline.a >= 0.999
+      ? [{ r: outline.r, g: outline.g, b: outline.b, a: 1 }]
+      : vertices.map((v) => compositeColor(outline, v));
+    const minInkLum = minPolytopeLuminance(inkVertices);
+    let maxInkLum = luminance(inkVertices[0]);
+    for (let i = 1; i < inkVertices.length; i++) {
+      const vLum = luminance(inkVertices[i]);
+      if (vLum > maxInkLum) {
+        maxInkLum = vLum;
+      }
+    }
+    if (minInkLum > maxBgLum) {
+      return (minInkLum + 0.05) / (maxBgLum + 0.05);
+    }
+    if (maxInkLum < minBgLum) {
+      return (minBgLum + 0.05) / (maxInkLum + 0.05);
+    }
+    return 1;
+  }
+  let low = base;
+  let high = base;
+  for (const layer of backToFront) {
     const darker = compositeColor(layer, low);
     const lighter = compositeColor(layer, high);
     if (layer.bounded) {
@@ -776,6 +925,10 @@ async function runAudit() {
                   return null;
                 }
                 const rect = el.getBoundingClientRect();
+                const hasOffsetBox = Number.isFinite(el.offsetWidth) && el.offsetWidth > 0
+                  && Number.isFinite(el.offsetHeight) && el.offsetHeight > 0;
+                const width = hasOffsetBox ? el.offsetWidth : rect.width;
+                const height = hasOffsetBox ? el.offsetHeight : rect.height;
                 const s = getComputedStyle(el);
                 const collector = (typeof window !== 'undefined' && window.__aa2FocusAuditHelpers)
                   ? window.__aa2FocusAuditHelpers.collectBackgroundLayers
@@ -784,8 +937,8 @@ async function runAudit() {
                 const ownLayers = collector(el, getComputedStyle, { includeSelf: true });
                 const surfaceLayers = collector(el, getComputedStyle, { includeSelf: outlineOffsetValue < 0 });
                 return {
-                  width: rect.width,
-                  height: rect.height,
+                  width,
+                  height,
                   outlineStyle: s.outlineStyle,
                   outlineWidth: s.outlineWidth,
                   outlineOffset: s.outlineOffset,
