@@ -200,56 +200,55 @@ function parseBoxShadows(boxShadow) {
 
 function evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge) {
   const collarColors = [];
+  const occludingColors = [];
   let interrupted = false;
   for (const shadow of shadows) {
     if (shadow.inset) {
       continue;
     }
     if (shadow.unparseable) {
-      collarColors.length = 0;
-      interrupted = true;
-      break;
+      return { bg: surfaceBg, contrast: 1, obscured: true };
     }
     if (shadow.color.a <= 0) {
       continue;
     }
-    if (shadow.offsetX !== 0 || shadow.offsetY !== 0 || shadow.blur !== 0) {
+    if (shadow.blur !== 0) {
+      // Chromium/Skia expands a CSS blur radius (2 * sigma) by ~3 * sigma = 1.5 * blur.
+      const maxBlurReach = shadow.spread
+        + Math.ceil(shadow.blur * 1.5)
+        + Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
+      if (!reachesEdge(maxBlurReach)) {
+        continue;
+      }
+      return { bg: surfaceBg, contrast: 1, obscured: true };
+    }
+    if (!interrupted && (shadow.offsetX !== 0 || shadow.offsetY !== 0)) {
       collarColors.length = 0;
       interrupted = true;
-      break;
     }
-    if (!reachesEdge(shadow.spread)) {
+    const minReach = shadow.spread - Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
+    if (!reachesEdge(minReach)) {
       continue;
     }
-    collarColors.push(shadow.color);
+    if (!interrupted) {
+      collarColors.push(shadow.color);
+    }
+    occludingColors.push(shadow.color);
     if (shadow.color.a >= 0.999) {
       break;
     }
   }
   let bestBg = collarColors.length ? flattenLayers([...collarColors, surfaceBg]) : surfaceBg;
   let bestContrast = ratio(compositeColor(outlineRgba, bestBg), bestBg);
-  if (interrupted) {
-    const occludingColors = [];
-    for (const shadow of shadows) {
-      if (shadow.unparseable || shadow.inset || shadow.color.a <= 0 || shadow.blur !== 0) {
-        continue;
-      }
-      const minReach = shadow.spread - Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
-      if (!reachesEdge(minReach)) {
-        continue;
-      }
-      occludingColors.push(shadow.color);
-    }
-    if (occludingColors.length > 0) {
-      const occludingBg = flattenLayers([...occludingColors, surfaceBg]);
-      const occludingContrast = ratio(compositeColor(outlineRgba, occludingBg), occludingBg);
-      if (occludingContrast != null && (bestContrast == null || occludingContrast < bestContrast)) {
-        bestBg = occludingBg;
-        bestContrast = occludingContrast;
-      }
+  if (interrupted && occludingColors.length > 0) {
+    const occludingBg = flattenLayers([...occludingColors, surfaceBg]);
+    const occludingContrast = ratio(compositeColor(outlineRgba, occludingBg), occludingBg);
+    if (occludingContrast != null && (bestContrast == null || occludingContrast < bestContrast)) {
+      bestBg = occludingBg;
+      bestContrast = occludingContrast;
     }
   }
-  return { bg: bestBg, contrast: bestContrast };
+  return { bg: bestBg, contrast: bestContrast, obscured: false };
 }
 
 function evaluateFocusStyle(style) {
@@ -274,8 +273,9 @@ function evaluateFocusStyle(style) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
   }
   // The outline hides its own band. Sample just outside each visible edge,
-  // walking shadows front to back in CSS paint order so earlier offset,
-  // blurred, or unparseable outer shadows fail closed against later collars.
+  // walking shadows front to back in CSS paint order so reaching blurred or
+  // unparseable outer shadows fail closed (1.00:1) instead of falling back to
+  // the parent surface, and earlier offset shadows fail closed against later collars.
   const shadows = outlineOffset >= 0 ? parseBoxShadows(style.boxShadow) : [];
   const outerEdge = outlineOffset + outlineWidth;
   const edgeChecks = [(reach) => reach > outerEdge];
@@ -284,20 +284,25 @@ function evaluateFocusStyle(style) {
   }
   let evaluatedSurfaceBg = surfaceBg;
   let r = null;
+  let obscured = false;
   for (const reachesEdge of edgeChecks) {
-    const { bg, contrast } = evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge);
-    if (contrast != null && (r == null || contrast > r)) {
-      evaluatedSurfaceBg = bg;
-      r = contrast;
+    const band = evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge);
+    if (band.contrast != null && (r == null || band.contrast > r)) {
+      evaluatedSurfaceBg = band.bg;
+      r = band.contrast;
+      obscured = Boolean(band.obscured);
     }
   }
   if (r == null) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg: evaluatedSurfaceBg, ratio: null };
   }
   if (r < 3) {
+    const reason = obscured
+      ? `outline band obscured by blurred or unparseable outer shadow (worst-case contrast ${r.toFixed(2)} < 3)`
+      : `outline contrast ${r.toFixed(2)} < 3 against surrounding surface`;
     return {
       ok: false,
-      reason: `outline contrast ${r.toFixed(2)} < 3 against surrounding surface`,
+      reason,
       surfaceBg: evaluatedSurfaceBg,
       ratio: r,
     };

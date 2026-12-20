@@ -1202,6 +1202,319 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
                         self.assertEqual(visible, scores[i]['ok'])
                         self.assertAlmostEqual(17.67 if visible else 1, scores[i]['ratio'], places=2)
 
+    def test_focus_audit_fails_closed_on_white_bg_blurred_and_modern_shadows(self):
+        """#3621: blurred or unparseable outer shadows on white surfaces must fail closed instead of scoring 21.00:1."""
+        import os
+        import subprocess
+        import tempfile
+
+        script = r"""
+const assert = require('assert');
+const Module = require('module');
+const path = require('path');
+const audit = require(process.env.FOCUS_AUDIT_PATH);
+const outDir = process.env.FOCUS_OUT_DIR;
+
+const white = 'rgb(255, 255, 255)';
+const black = 'rgb(0, 0, 0)';
+const yellow = 'rgb(255, 238, 102)';
+
+function evalWhite(boxShadow, extra = {}) {
+  return audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: black,
+    boxShadow,
+    bg: black,
+    surfaceLayers: [white],
+    ...extra,
+  });
+}
+
+// Blurred or unparseable reaching outer shadows on white must fail closed at 1.00:1.
+for (const badShadow of [
+  `${black} 0px 0px 4px 16px`,
+  `${black} 0px 0px 4px 0px`,
+  'rgba(0, 0, 0, 0.5) 0px 0px 4px 16px',
+  `${black} 0px 0px 4px 16px, ${yellow} 0px 0px 0px 2px`,
+  `${black} 1px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
+  `${black} 1px 0px 0px 1px, oklch(0 0 0) 1px 0px 0px 8px`,
+  'oklch(0 0 0) 1px 0px 0px 8px',
+  'lab(0 0 0) 1px 0px 0px 8px',
+  'color(srgb 0 0 0) 1px 0px 0px 8px',
+  `${black} 0px 0px 0px 1rem`,
+  'rgb(bad) 0px 0px 0px 8px',
+  'rgba(255, 255, 255, 0.5) 0px 0px 0px 8px, oklch(0 0 0) 0px 0px 0px 8px',
+  `rgba(255, 255, 255, 0.5) 0px 0px 0px 8px, ${black} 0px 0px 4px 16px`,
+  `${yellow} 0px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
+  `${yellow} 0px 0px 0px 1px, oklch(0 0 0) 1px 0px 0px 8px`,
+]) {
+  const res = evalWhite(badShadow);
+  assert.strictEqual(res.ok, false, `expected fail on white for ${badShadow}`);
+  assert.strictEqual(res.ratio, 1, `expected 1.00 on white for ${badShadow}, got ${res.ratio}`);
+  assert.strictEqual(res.surfaceBg, white, `unexpected surfaceBg on white for ${badShadow}`);
+  assert(String(res.reason || '').includes('obscured'), `expected obscured reason for ${badShadow}, got ${res.reason}`);
+}
+
+// Zero outline-offset still fails closed when blur reaches past the outer edge.
+const zeroOffsetBlur = evalWhite(`${black} 0px 0px 4px 16px`, { outlineOffset: '0px' });
+assert.strictEqual(zeroOffsetBlur.ok, false);
+assert.strictEqual(zeroOffsetBlur.ratio, 1);
+assert(String(zeroOffsetBlur.reason || '').includes('obscured'));
+
+// Negative controls on white: unshadowed, inset modern/blurred, transparent outer, non-reaching blur,
+// sharp offset shielded by opaque white, and one-sided sharp offset must keep passing at 21.00:1.
+for (const safeWhiteShadow of [
+  'none',
+  'inset 0 0 0 4px oklch(0 0 0)',
+  '0 0 0 4px oklch(0 0 0) inset',
+  'inset 0 0 0 4px lab(0 0 0)',
+  '0 0 0 4px color(srgb 0 0 0) inset',
+  `inset 0 0 4px 16px ${black}`,
+  'rgba(0, 0, 0, 0) 0px 0px 4px 16px',
+  'rgba(0, 0, 0, 0) 1px 0px 0px 8px',
+  `${black} 0px 0px 4px -20px`,
+  `${black} 1px 0px 0px 1px, ${white} 0px 0px 0px 8px, oklch(0 0 0) 0px 0px 0px 8px`,
+  `${black} 1px 0px 0px 1px, ${white} 0px 0px 0px 8px, ${black} 0px 0px 4px 16px`,
+  `${black} 8px 0px 0px 6px`,
+]) {
+  const res = evalWhite(safeWhiteShadow);
+  assert.strictEqual(res.ok, true, `expected pass on white for ${safeWhiteShadow}`);
+  assert(res.ratio > 20.9, `expected ~21.00 on white for ${safeWhiteShadow}, got ${res.ratio}`);
+}
+
+const zeroOffsetNonReaching = evalWhite(`${black} 0px 0px 4px -20px`, { outlineOffset: '0px' });
+assert.strictEqual(zeroOffsetNonReaching.ok, true);
+assert(zeroOffsetNonReaching.ratio > 20.9);
+
+// Opaque sharp yellow collar in front of blurred or modern outer shadows must pass at ~17.67:1 on both white and black.
+for (const shieldedCollar of [
+  `${yellow} 0px 0px 0px 2px, ${black} 0px 0px 4px 16px`,
+  `${yellow} 0px 0px 0px 2px, oklch(0 0 0) 1px 0px 0px 8px`,
+]) {
+  for (const surface of [white, black]) {
+    const res = audit.evaluateFocusStyle({
+      outlineStyle: 'solid',
+      outlineWidth: '3px',
+      outlineOffset: '2px',
+      outlineColor: black,
+      boxShadow: shieldedCollar,
+      bg: surface,
+      surfaceLayers: [surface],
+    });
+    assert.strictEqual(res.ok, true, `expected pass on ${surface} for ${shieldedCollar}`);
+    assert.strictEqual(res.surfaceBg, yellow);
+    assert(res.ratio > 17 && res.ratio < 18, `expected ~17.67 for ${shieldedCollar}, got ${res.ratio}`);
+  }
+}
+
+// Inset or transparent shadows before a 2px yellow collar must pass at ~17.67:1 on black (and 21.00:1 on white outer edge).
+for (const ignoredBeforeCollar of [
+  `inset 0 0 0 4px oklch(0 0 0), ${yellow} 0px 0px 0px 2px`,
+  `0 0 0 4px oklch(0 0 0) inset, ${yellow} 0px 0px 0px 2px`,
+  `inset 0 0 4px 16px ${black}, ${yellow} 0px 0px 0px 2px`,
+  `rgba(0, 0, 0, 0) 0px 0px 4px 16px, ${yellow} 0px 0px 0px 2px`,
+]) {
+  const onBlack = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: black,
+    boxShadow: ignoredBeforeCollar,
+    bg: black,
+    surfaceLayers: [black],
+  });
+  assert.strictEqual(onBlack.ok, true, `expected pass on black for ${ignoredBeforeCollar}`);
+  assert.strictEqual(onBlack.surfaceBg, yellow);
+  assert(onBlack.ratio > 17 && onBlack.ratio < 18, `expected ~17.67 on black for ${ignoredBeforeCollar}, got ${onBlack.ratio}`);
+
+  const onWhite = evalWhite(ignoredBeforeCollar);
+  assert.strictEqual(onWhite.ok, true, `expected pass on white for ${ignoredBeforeCollar}`);
+  assert.strictEqual(onWhite.surfaceBg, white);
+  assert(onWhite.ratio > 20.9, `expected ~21.00 on white for ${ignoredBeforeCollar}, got ${onWhite.ratio}`);
+}
+
+function makeControl(id, boxShadow, parentElement) {
+  const attrs = new Map();
+  return {
+    tagName: 'BUTTON',
+    id,
+    textContent: id,
+    parentElement,
+    _computedStyle: {
+      visibility: 'visible',
+      display: 'block',
+      backgroundColor: black,
+      outlineStyle: 'solid',
+      outlineWidth: '3px',
+      outlineOffset: '2px',
+      outlineColor: black,
+      boxShadow,
+    },
+    getBoundingClientRect: () => ({ width: 94, height: 38 }),
+    closest: () => null,
+    removeAttribute: (k) => attrs.delete(k),
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+  };
+}
+
+async function runMockAudit(name, controls, required) {
+  process.env.AA2_FOCUS_OUT = path.join(outDir, name + '.json');
+  process.env.AA2_REQUIRE_SEEDED = '0';
+  process.exitCode = 0;
+  audit.THEMES.splice(0, audit.THEMES.length, 'light');
+  const tagged = new Map();
+  let currentTab = 'home';
+  const origLoad = Module._load;
+  const origDocument = global.document;
+  const origGetComputedStyle = global.getComputedStyle;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'puppeteer-core') {
+      return {
+        launch: async () => ({
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => ({ ok: () => true, status: () => 200 }),
+            createCDPSession: async () => ({
+              send: async (method, params) => {
+                if (method === 'DOM.getDocument') {
+                  return { root: { nodeId: 1 } };
+                }
+                if (method === 'DOM.querySelector') {
+                  const m = /data-focus-audit-id="(\d+)"/.exec(params.selector || '');
+                  return { nodeId: m ? Number(m[1]) + 10 : 0 };
+                }
+                return {};
+              },
+            }),
+            evaluate: async (fn, arg) => {
+              if (arg && typeof arg.timeoutMs === 'number') {
+                return true;
+              }
+              if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
+                currentTab = arg;
+                return undefined;
+              }
+              if (arg && typeof arg === 'object' && Array.isArray(arg.list)) {
+                return Object.fromEntries(arg.list.map((sel) => [sel, 0]));
+              }
+              const elementsBySel = (tab, sel) => {
+                if (tab !== 'home') {
+                  return [];
+                }
+                if (sel === '.task-guide-card') {
+                  return [required[0]];
+                }
+                if (sel === '.help-disabled-control') {
+                  return [required[1]];
+                }
+                if (sel.includes('a[href]')) {
+                  return controls;
+                }
+                return [];
+              };
+              if (Array.isArray(arg)) {
+                tagged.clear();
+                global.document = {
+                  documentElement: { removeAttribute() {}, setAttribute() {} },
+                  querySelectorAll: (sel) => {
+                    if (sel === '[data-focus-audit-id]') {
+                      return [];
+                    }
+                    return elementsBySel(currentTab, sel);
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                const found = fn(arg);
+                for (const sel of [...arg, 'a[href], button, input, select, textarea, summary, [tabindex]']) {
+                  for (const el of elementsBySel(currentTab, sel)) {
+                    const id = el.getAttribute('data-focus-audit-id');
+                    if (id !== null) {
+                      tagged.set(id, el);
+                    }
+                  }
+                }
+                return found;
+              }
+              if (typeof arg === 'number') {
+                global.document = {
+                  querySelector: (sel) => {
+                    const m = /data-focus-audit-id="(\d+)"/.exec(sel);
+                    return m ? tagged.get(m[1]) || null : null;
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                return fn(arg);
+              }
+              return undefined;
+            },
+          }),
+          close: async () => {},
+        }),
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const report = await audit.runAudit();
+    return { exitCode: process.exitCode || 0, report };
+  } finally {
+    Module._load = origLoad;
+    global.document = origDocument;
+    global.getComputedStyle = origGetComputedStyle;
+  }
+}
+
+(async () => {
+  const plate = { tagName: 'DIV', parentElement: null, _computedStyle: { backgroundColor: white } };
+  const required = [
+    makeControl('guide', 'none', plate),
+    makeControl('help', 'none', plate),
+  ];
+  const failingRun = await runMockAudit('white_bg_fail', [
+    makeControl('blur-white', `${black} 0px 0px 4px 16px`, plate),
+    makeControl('oklch-white', 'oklch(0 0 0) 1px 0px 0px 8px', plate),
+    makeControl('lab-white', 'lab(0 0 0) 1px 0px 0px 8px', plate),
+    makeControl('safe-white', 'none', plate),
+  ], required);
+  assert.strictEqual(failingRun.exitCode, 1);
+  assert.deepStrictEqual(
+    failingRun.report.findings.map((f) => f.control.id),
+    ['blur-white', 'oklch-white', 'lab-white']
+  );
+
+  const passingRun = await runMockAudit('white_bg_pass', [
+    makeControl('unshadowed-white', 'none', plate),
+    makeControl('inset-oklch', 'inset 0 0 0 4px oklch(0 0 0)', plate),
+    makeControl('inset-blur', `inset 0 0 4px 16px ${black}`, plate),
+    makeControl('collar-before-blur', `${yellow} 0px 0px 0px 2px, ${black} 0px 0px 4px 16px`, plate),
+    makeControl('transparent-outer', 'rgba(0, 0, 0, 0) 0px 0px 4px 16px', plate),
+  ], required);
+  assert.strictEqual(passingRun.exitCode, 0);
+  assert.strictEqual(passingRun.report.findings.length, 0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        audit_dir = STATIC.parent.parent / 'tools/audit/theme-contrast'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = dict(os.environ)
+            env['FOCUS_AUDIT_PATH'] = str(audit_dir / 'focus-audit.js')
+            env['FOCUS_OUT_DIR'] = tmpdir
+            result = subprocess.run(
+                ['node', '-e', script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+
     def test_theme_contrast_tab_revisit_and_stale_node_recovery(self):
         """#3520: prepareSeededTab waits for delayed revisits and focus/hover audits recover or report stale nodes."""
         import os
