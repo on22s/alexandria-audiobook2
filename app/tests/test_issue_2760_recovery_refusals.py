@@ -269,6 +269,86 @@ class CancelledRunTests(RecoveryCase):
         self.assertEqual([], self.scheduled)
         self.assertEqual(before, self.run_files())
 
+    def upload_and_get_confirmation(self):
+        response = self.client.post('/api/upload', files={'file': ('other.txt', OTHER_SOURCE, 'text/plain')})
+        self.assertEqual(200, response.status_code, response.text)
+        token = response.json()['book_identity_token']
+        self.assertNotEqual(self.token, token)
+        before = self.run_files()
+        response = self.generate()
+        self.assertEqual(409, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual('safety.generation.recovery_evidence_refusal', body['message_key'])
+        self.assertIn('checkpoint was preserved', body['detail'])
+        self.assertIn('Start over discards the saved progress', body['detail'])
+        self.assertIn('discard_confirmation', body.get('data', {}))
+        proof = body['data']['discard_confirmation']
+        self.assertEqual(token, proof['book_token'])
+        self.assertRegex(proof['checkpoint_token'], r'^[0-9a-f]{64}$')
+        self.assertEqual(before, self.run_files())
+        self.assertEqual([], self.scheduled)
+        return {'start_over': True, 'legacy_book_token': token,
+                'legacy_checkpoint_token': proof['checkpoint_token']}
+
+    def assert_confirmed_start_over(self):
+        from tests.test_support import capture_script_worker_starts
+        checkpoint = Path(script.three_pass_checkpoint_path(str(self.output)))
+        previous = checkpoint.read_bytes()
+        options = self.upload_and_get_confirmation()
+        self.assertEqual(previous, checkpoint.read_bytes())
+        with capture_script_worker_starts(lambda *_: 0) as worker:
+            response = self.client.post('/api/generate_script', json=options)
+        self.assertEqual(200, response.status_code, response.text)
+        worker.assert_called_once()
+        state = json.loads((self.root / 'state.json').read_bytes())
+        self.assertEqual(options['legacy_book_token'], state['script_generation_selection']['book_token'])
+        self.assertEqual('other.txt', Path(state['script_generation_input_file']).name)
+        self.assertNotEqual(previous, checkpoint.read_bytes())
+        self.assertEqual('segment', json.loads(checkpoint.read_bytes())['stage'])
+
+    def test_generate_after_cancel_preserves_progress_until_confirmed(self):
+        self.assert_confirmed_start_over()
+
+    def test_generate_after_cancel_without_selection_uses_the_same_confirmation(self):
+        path = self.root / 'state.json'
+        state = json.loads(path.read_bytes())
+        del state['script_generation_selection']
+        atomic_json_write(state, path)
+        self.assert_confirmed_start_over()
+
+    def assert_discard_refused(self, options):
+        before = self.run_files()
+        with patch.object(core, 'start_claimed_task_thread') as start:
+            response = self.client.post('/api/generate_script', json=options)
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual('safety.generation.restart_selection_changed', response.json()['message_key'])
+        self.assertEqual(before, self.run_files())
+        start.assert_not_called()
+
+    def test_confirmation_expires_on_changed_run_or_destination_bytes(self):
+        options = self.upload_and_get_confirmation()
+        state_path = self.root / 'state.json'
+        state = json.loads(state_path.read_bytes())
+        for path, replacement in (
+                (state_path, json.dumps({**state, 'script_generation_cancel_requested_run_id': 'c' * 32})),
+                (Path(state['input_file_path']), CHANGED_SOURCE)):
+            with self.subTest(file=path.name):
+                old = path.read_bytes()
+                path.write_text(replacement, encoding='utf-8')
+                self.assert_discard_refused(options)
+                path.write_bytes(old)
+
+    def test_stale_or_partial_discard_confirmation_preserves_progress(self):
+        options = self.upload_and_get_confirmation()
+        for key in ('legacy_book_token', 'legacy_checkpoint_token'):
+            for value in (None, '0' * 64):
+                with self.subTest(key=key, value=value):
+                    self.assert_discard_refused({**options, key: value})
+        checkpoint = Path(script.three_pass_checkpoint_path(str(self.output)))
+        checkpoint.write_text('{"stage": "segment", "chunks_done": 2}', encoding='utf-8')
+        self.assert_discard_refused(options)
+        self.assertEqual([], self.scheduled)
+
     def test_another_upload_still_refuses(self):
         (self.root / 'uploads' / 'other.txt').write_text(OTHER_SOURCE, encoding='utf-8')
         self.assertNotEqual(self.token, self.select('other.txt'))

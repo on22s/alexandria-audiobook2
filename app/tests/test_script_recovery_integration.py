@@ -103,6 +103,69 @@ assert.deepStrictEqual(unhandled,[]);
                 RESULTS.append(json.loads(line[len('RESULT '):]))
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_generate_conflict_requires_current_consent_for_one_start_over(self):
+        for scenario in ('accept', 'decline', 'book', 'epoch', 'batch', 'run', 'wrong-book',
+                         'missing-proof', 'invalid-book', 'invalid-checkpoint', 'stale-response', 'wrong-key', 'wrong-status',
+                         'start-over', 'second-refusal'):
+            with self.subTest(scenario=scenario):
+                self.run_js('const scenario = ' + json.dumps(scenario) + ';' + r"""
+const book = 'b'.repeat(64), checkpoint = 'c'.repeat(64);
+context._selectedUploadIdentity = {token: book};
+context.tSafety = (key, english) => ({primary: english, secondary: null});
+el('script-first-person-narrator').value = 'Alex';
+context._isLiteralSourcePreservingChecked = () => true;
+context._scriptStartOver = scenario === 'start-over';
+const prompts = [], requests = [];
+context.showConfirm = async (message, options) => {
+    prompts.push({message, options});
+    if (scenario === 'book') { context._selectedUploadIdentity = {token: book}; }
+    if (scenario === 'epoch') { context._bookSelectionEpoch++; }
+    if (scenario === 'batch') { el('script-batch-mode').checked = true; }
+    if (scenario === 'run') { context._scriptRecoveryRunToken++; }
+    return scenario !== 'decline';
+};
+context.API.post = async (path, payload) => {
+    assert.strictEqual(path, '/api/generate_script');
+    requests.push({...payload});
+    if (requests.length > 1 && scenario !== 'second-refusal') { return {task_claim_id:'d'.repeat(32)}; }
+    const proof = {book_token:scenario === 'wrong-book' ? 'e'.repeat(64) : book, checkpoint_token:checkpoint};
+    if (scenario === 'invalid-checkpoint') { proof.checkpoint_token = 'bad'; }
+    if (scenario === 'invalid-book') { proof.book_token = 'invalid'; context._selectedUploadIdentity.token = 'invalid'; }
+    if (scenario === 'stale-response') { context._bookSelectionEpoch++; }
+    throw Object.assign(Error('Saved progress was preserved. Start over discards it.'), {
+        status:scenario === 'wrong-status' ? 400 : 409,
+        messageKey:scenario === 'wrong-key' ? 'safety.generation.recovery_changed'
+            : 'safety.generation.recovery_evidence_refusal',
+        data:scenario === 'missing-proof' ? {} : {discard_confirmation:proof},
+    });
+};
+await el('btn-gen-script').listeners.click();
+const offered = ['accept','decline','book','epoch','batch','run','second-refusal'].includes(scenario);
+const confirmed = ['accept','second-refusal'].includes(scenario);
+assert.strictEqual(prompts.length, Number(offered));
+if (offered) {
+    assert.match(prompts[0].message, /progress was preserved.*Start over discards/);
+    assert.match(prompts[0].options.title, /book-A/);
+    assert.strictEqual(prompts[0].options.actionLabel, 'Start over');
+    assert.strictEqual(prompts[0].options.danger, true);
+}
+assert.strictEqual(requests.length, confirmed ? 2 : 1);
+assert.strictEqual(requests[0].start_over, scenario === 'start-over');
+if (confirmed) {
+    assert.deepStrictEqual(requests[1], {...requests[0], start_over:true,
+        legacy_checkpoint_token:checkpoint, legacy_book_token:book});
+}
+assert.strictEqual(context._scriptGeneratePending, false);
+if (scenario === 'accept') {
+    assert.strictEqual(context._scriptRecoveryRunActive, true);
+    assert.strictEqual(effects.polls.length, 1);
+} else if (scenario !== 'run') {
+    assert.strictEqual(el('btn-gen-script').disabled, false);
+    assert.strictEqual(effects.polls.length, 0);
+}
+if (scenario === 'decline') { assert.match(el('upload-status').innerHTML, /Start over/); }
+""")
+
     def test_panel_pairs_each_rule_with_its_code_and_explains_the_stop(self):
         self.run_js(r"""
 const code = 'quote_region_misclassified';

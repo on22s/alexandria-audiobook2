@@ -3784,14 +3784,40 @@
                 if (replacement) { replacement.restartPredecessor = predecessor; }
             }
             try {
-                const result = await API.post('/api/generate_script', {
+                const options = {
                     strip_front_matter: _isStripFrontMatterChecked(),
                     ...(_isLiteralSourcePreservingChecked() ? {literal_source_preserving: true} : {}),
                     first_person_narrator:
                         document.getElementById('script-first-person-narrator').value.trim() || null,
                     start_over: startOver,
                     ...(expectedRestartClaimId ? {expected_restart_claim_id: expectedRestartClaimId} : {}),
-                });
+                };
+                let result;
+                try {
+                    result = await API.post('/api/generate_script', options);
+                } catch (error) {
+                    const proof = error?.data?.discard_confirmation;
+                    const isCurrent = () => isCurrentScriptRecoveryRun(runToken)
+                        && scriptRecoverySelectionMatches(submittedSelection)
+                        && confirmedEpoch === window._bookSelectionEpoch
+                        && !document.getElementById('script-batch-mode').checked;
+                    if (startOver || error?.status !== 409
+                        || error.messageKey !== 'safety.generation.recovery_evidence_refusal'
+                        || !/^[0-9a-f]{64}$/.test(proof?.checkpoint_token)
+                        || !/^[0-9a-f]{64}$/.test(proof?.book_token)
+                        || (submittedSelection.selection && submittedSelection.selection.token !== proof.book_token)
+                        || !isCurrent()) { throw error; }
+                    const actionLabel = t('safety.script.run.start-over', 'Start over');
+                    const discard = await showConfirm(describeApiError(error), {
+                        title: `${actionLabel}: ${submittedSelection.book}`, actionLabel, danger: true,
+                    });
+                    if (!discard || !isCurrent()) { throw error; }
+                    result = await API.post('/api/generate_script', {
+                        ...options, start_over: true,
+                        legacy_checkpoint_token: proof.checkpoint_token,
+                        legacy_book_token: proof.book_token,
+                    });
+                }
                 const record = window.getScriptAdmissionByToken?.(runToken);
                 const restartClaimId = record?.restartClaimId;
                 const stop = record?.restartStop;
