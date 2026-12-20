@@ -1358,13 +1358,18 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                                      get_speaker_label_head(prefix + " CHORUS IN THE HALL"))
                     self.assertTrue(is_group_speaker_label(prefix + " SQUAD"))
                     self.assertFalse(is_group_speaker_label(prefix + " GUIDE IN THE CROWD"))
-            for tail in ("JUST OUTSIDE TOWN", "RIGHT INSIDE TOWN", "STILL OUTSIDE TOWN",
+            for tail in ("JUST OUTSIDE TOWN", "RIGHT INSIDE TOWN", "STILL OUTSIDE TOWN", "FAR OUTSIDE TOWN",
                          "DIRECTLY BEHIND TOWN", "NEARBY", "FROM TOWN", "BACKSTAGE"):
                 label = "THE GUIDE-FOR-THE-GROUP".replace("-", mark) + " " + tail
                 with self.subTest(label=label):
                     self.assertEqual(("THE GUIDE" + mark, "for"), get_speaker_label_head(label))
                     self.assertFalse(is_group_speaker_label(label))
             self.assertFalse(is_group_speaker_label("THE CO-EDS-OF-THE-WEST".replace("-", mark)))
+        # The possessive determines LAST FEW. Only OF introduces the partitive.
+        self.assertEqual(("ALICE'S LAST FEW ", "of"),
+                         get_speaker_label_head("ALICE'S LAST FEW OF-AGE SAILORS"))
+        self.assertEqual(("ALICE'S LAST FEW ON-CALL SAILORS", None),
+                         get_speaker_label_head("ALICE'S LAST FEW ON-CALL SAILORS"))
         self.assertTrue(is_group_speaker_label("THE ONE-OF-A-KIND FAMILY IN TOWN"))
         self.assertTrue(is_group_speaker_label("OFF-DUTY GUARDS"))
         self.assertTrue(is_group_speaker_label("THE CO-EDS IN THE HALL"))
@@ -1382,6 +1387,10 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         for role in ("LEADER", "CAPTAIN", "OFFICER", "DOCTOR", "GUIDE", "DIRECTOR",
                      "SINGER", "SPOKESPERSON", "REPRESENTATIVE", "COMMANDER", "SERGEANT"):
             self.assertFalse(is_group_speaker_label(f"THE CHORUS {role} ASLEEP IN THE HALL"))
+        # A role before the collective modifies it. A role after it names a person.
+        self.assertTrue(is_group_speaker_label("THE NIGHT GUARD SQUAD ASLEEP"))
+        self.assertFalse(is_group_speaker_label("THE NIGHT CREW LEADER"))
+        self.assertTrue(is_group_speaker_label("HIKERS BACKSTAGE IN THE HALL"))
         for label in ("THE FAMILY FRIEND", "THE CREW SOUND ENGINEER", "THE CHORUS LEAD SINGER"):
             self.assertFalse(is_group_speaker_label(label))
         for label in ("THE SQUAD", "TWO DOCTORS", "AN ON-STAGE CHOIR", "AT-LARGE PANEL",
@@ -1408,6 +1417,24 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertTrue(is_group_speaker_label("THE LATE DR. ELIAS WATERS FRIENDS IN THE HALL"))
         self.assertTrue(is_group_speaker_label("THE LATE DR. ELIAS WATERS ADMIRERS FROM TOWN"))
         self.assertTrue(is_group_speaker_label("THE LATE DR. WATERS AND DR. LIN"))
+        # The initial after the period is still part of the name.
+        self.assertTrue(is_group_speaker_label("THE DR.X FAN CLUBS"))
+
+    def test_only_bare_labels_keep_the_single_alias_exception(self):
+        for label in ("EX-GUARDS", "THE EX-GUARDS", "THE GUARDS"):
+            with self.subTest(bare=label):
+                self.assertIs(is_group_speaker_label(label), False)
+                self.assertTrue(is_speaker_merge_allowed(label, "NORA"))
+        for label in ("TWO GUARDS", "TWO EX-GUARDS", "THE SEASONED EX-GUARDS",
+                      "THREE IN THE HALL", "FOUR IN THE HALL", "FIVE IN THE HALL"):
+            with self.subTest(qualified=label):
+                self.assertTrue(is_group_speaker_label(label))
+                self.assertFalse(is_speaker_merge_allowed(label, "NORA"))
+        # A truncated label can end at the article.
+        try:
+            self.assertIs(is_group_speaker_label("THE"), False)
+        except IndexError:
+            self.fail("A lone article has no following noun to inspect")
 
     def test_bare_and_titled_heads_before_complements(self):
         for head in ("THE LADY GUARDS", "LADY GUARDS", "LORD GUARDS", "THE LADY KNIGHTS",
