@@ -991,16 +991,44 @@ def _is_extended_person_name(first, second):
             and not any(word.isdigit() or word in relation_words for word in longer))
 
 
+_GROUP_PREPOSITIONS = frozenset({
+    "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
+    "into", "onto", "upon", "over", "under", "near", "behind", "beside",
+    "about", "around", "between", "through",
+})
+_GROUP_PAREN_TAG_RE = re.compile(
+    r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
+)
+
+
+def get_speaker_label_head(label):
+    """Return the phrase before the first preposition and the preposition itself."""
+    for match in re.finditer(r"[^\W_]+", label):
+        word = match.group().lower()
+        if word in _GROUP_PREPOSITIONS:
+            return label[:match.start()], word
+    return label, None
+
+
+def has_group_speaker_marker(label):
+    """Check separators and explicit performance tags anywhere in an uppercase label."""
+    return "/" in label or "&" in label or "+" in label or bool(_GROUP_PAREN_TAG_RE.search(label))
+
+
 def is_group_speaker_label(name):
     """True if a speaker label denotes multiple characters speaking together
     (e.g. 'RAM AND REM', 'EMILIA/PUCK (DUAL)', 'TWINS', 'CROWD'). Such labels must
     never be merged into a single character — that would collapse two voices into one."""
     n = (name or "").upper()
-    if "/" in n or "&" in n or "+" in n:
+    if has_group_speaker_marker(n):
         return True
     if re.search(r"\bAND\b", n):
         return True
-    if re.search(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b", n):
+    head, _ = get_speaker_label_head(n)
+    # A standalone direction such as "IN UNISON" has no speaker before the preposition.
+    if not re.search(r"\w", head):
+        head = n
+    if re.search(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b", head):
         return True
     return False
 

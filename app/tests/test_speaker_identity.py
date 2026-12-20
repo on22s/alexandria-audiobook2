@@ -1166,6 +1166,27 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             candidates,
         )
 
+    def test_group_keywords_describe_the_speaker_only_in_the_head_phrase(self):
+        for prep in ("of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
+                     "into", "onto", "upon", "over", "under", "near", "behind", "beside",
+                     "about", "around", "between", "through"):
+            with self.subTest(preposition=prep):
+                self.assertFalse(is_group_speaker_label(f"A SCOUT {prep} THE CROWD"))
+        for label in ("THE MOTHER OF THE TWINS", "a man in the crowd",
+                      "THE LEADER OF THE CHORUS", "A GUIDE-FOR-THE-GROUP"):
+            with self.subTest(label=label):
+                self.assertFalse(is_group_speaker_label(label))
+                self.assertTrue(is_speaker_merge_allowed(label, "CLARA"))
+                self.assertTrue(is_speaker_merge_allowed("CLARA", label))
+        for label in ("THE TWINS OF VERONA", "THE CROWD IN THE SQUARE", "THE TOWN CHORUS",
+                      "THE VOICES IN THE HALL", "BOTH", "EVERYONE", "UNISON", "TOGETHER",
+                      "IN UNISON", "(IN CHORUS)", "THE GROUP FROM TOWN", "A MAN IN BLACK (DUAL)",
+                      "ANN OF YORK AND BOB", "ANN OF YORK / BOB",
+                      "ANN OF YORK & BOB", "ANN OF YORK + BOB"):
+            with self.subTest(label=label):
+                self.assertTrue(is_group_speaker_label(label))
+                self.assertFalse(is_speaker_merge_allowed(label, "CLARA"))
+
     def test_group_labels_and_protected_narration_merge_rules(self):
         for label in ("ALICE/BOB", "ALICE & BOB", "ALICE + BOB",
                       "RAM AND REM", "TWINS", "EMILIA (DUAL)", "CROWD"):

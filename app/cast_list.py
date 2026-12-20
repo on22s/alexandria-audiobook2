@@ -95,19 +95,11 @@ _GROUP_PLURAL_DETERMINERS = frozenset({
     "all", "both", "two", "three", "four", "five", "some", "several", "many",
     "most", "few", "these", "those", "other",
 })
-_GROUP_PREPOSITIONS = frozenset({
-    "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
-    "into", "onto", "upon", "over", "under", "near", "behind", "beside",
-    "about", "around", "between", "through",
-})
 _GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
     "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
     "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
 })
 _GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
-_GROUP_PAREN_TAG_RE = re.compile(
-    r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
-)
 _GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
 _GROUP_SINGULAR_MEN_WORDS = frozenset({
     "specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
@@ -132,18 +124,13 @@ def _is_utf8_encodable(text):
 
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
-    from speaker_identity import is_group_speaker_label
+    from speaker_identity import get_speaker_label_head, has_group_speaker_marker, is_group_speaker_label
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
-    if "/" in cleaned or "&" in cleaned or "+" in cleaned or _GROUP_PAREN_TAG_RE.search(cleaned):
+    if has_group_speaker_marker(cleaned):
         return True
-    matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
-    if not matches:
-        return False
-    tokens = [match.group(0).lower() for match in matches]
-    prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
-    head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
+    head_text, preposition = get_speaker_label_head(cleaned)
     possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
     if possessives:
         if _GROUP_CROSS_POSSESSIVE_AND_RE.search(
@@ -155,11 +142,10 @@ def _is_cast_group_or_plural_label(name):
     phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
     if not phrase:
         return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
+    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
         return False
     head = phrase[-1]
-    if (prep_index < len(tokens) and tokens[prep_index] == "of"
-            and head in (_GROUP_PLURAL_DETERMINERS - {"other"})):
+    if preposition == "of" and head in (_GROUP_PLURAL_DETERMINERS - {"other"}):
         return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
@@ -167,7 +153,7 @@ def _is_cast_group_or_plural_label(name):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1].lower()
+    last_word = head_text.split()[-1].rstrip("-")
     head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
@@ -503,12 +489,13 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
         alias_keys = set()
         for alias in row.get("aliases") or ():
             alias_key = get_speaker_identity_key(alias)
-            if (alias_key and alias_key != name_key
-                    and is_cast_alias_allowed(alias, "CHARACTER")
+            if (alias_key and is_cast_alias_allowed(alias, "CHARACTER")
                     and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
-                alias_keys.add(alias_key)
+                # A spaced spelling can identify a prior group without adding a new alias.
                 if _is_cast_group_or_plural_label(alias):
                     group_alias_keys.add(alias_key)
+                if alias_key != name_key:
+                    alias_keys.add(alias_key)
         parsed_rows.append((name, name_key, alias_keys))
     for component_names, combined in _resolve_person_combined_aliases(parsed_rows, prior_persons).values():
         if len(combined) >= 2 and (
@@ -547,7 +534,13 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
         for raw_alias in item["aliases"]:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key == name_key:
+            if not alias_key:
+                continue
+            # A prior alias can resolve to a different canonical name in merge_cast_window.
+            if alias_key == name_key and not (
+                    alias_key in prior_set and alias != name
+                    and is_cast_alias_allowed(alias, "CHARACTER")
+                    and _is_cast_group_or_plural_label(alias)):
                 continue
             aliases.append((alias, alias_key))
             claims.setdefault(alias_key, set()).add(idx)
