@@ -11006,6 +11006,17 @@
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_possessive_before_multi_clause_speech_accepts_both_and_keeps_scare_quotes_narrated"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_written_objects_titles_ship_names_and_terms_keep_narrator"
   ]
+  , "test_issue_3632_persona_recovery_nested_json": [
+    "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_depth_diagnostics_distinguish_refusal_from_fallback"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_script_lookups_keep_their_missing_speaker_responses"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_voice_reads_match_malformed_config_without_overwriting_it"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_keeps_input_validation_and_journal_faults_separate"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_reads_utf8_even_with_an_ascii_locale"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_refuses_deep_malformed_and_unreadable_scripts_then_saves"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recursion_outside_the_decoder_propagates"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_second_script_reads_handle_replacement_after_initial_validation"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_suggestions_refuse_deep_scripts_before_applying_any_voice"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
@@ -16724,6 +16735,7 @@
     , "tests.test_release_verifier.ReleaseVerifierTests.test_non_utf8_child_output_is_shown_not_fatal"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_python_compilation_includes_nonignored_untracked_files"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_capture_output_passes_unittest_shard_to_validator"
+    , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_capture_output_rejects_skips_and_pins_single_shard_wording"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_applies_to_post_loop_wait_after_stdout_closes"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_stops_noisy_loop_and_rejects_invalid_timeout"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_shard_unit_gate_timeout_fails_with_shard_named_and_stops_process_tree"
@@ -18288,6 +18300,7 @@
     "tests.test_run_info_logging.AppVersionTests.test_checkout_reports_commit_and_dirty_flag"
     , "tests.test_run_info_logging.AppVersionTests.test_failing_or_hung_git_gives_unknown_without_sleeping"
     , "tests.test_run_info_logging.AppVersionTests.test_missing_checkout_or_git_gives_unknown_and_the_run_continues"
+    , "tests.test_run_info_logging.AppVersionTests.test_one_fresh_git_status_per_call_even_across_roots"
     , "tests.test_run_info_logging.AppVersionTests.test_run_continues_without_git"
     , "tests.test_run_info_logging.GenerationRunInfoTests.test_fresh_then_resumed_runs_record_the_path_taken"
     , "tests.test_run_info_logging.GenerationRunInfoTests.test_modes_without_the_auto_classifier_log_no_classifier_or_parser"
