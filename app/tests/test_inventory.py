@@ -1,5 +1,6 @@
 from tests.test_support import get_isolated_git_environment, isolate_git_environment
 import ast
+import atexit
 import importlib
 import inspect
 import json
@@ -315,25 +316,56 @@ def _import_failure_reason(error):
     return f"{type(error).__name__}: {error}"
 
 
-def get_unit_test_inventory(test_directory=None, *, module_names=None):
-    """Return every discoverable unittest module and its stable test IDs."""
-    directory = get_test_directory(test_directory)
-    tracked = _tracked_test_modules(directory)
-    modules = sorted(
-        path.stem for path in directory.glob("test*.py")
-        if path.stem not in EXCLUDED_TEST_MODULES
-        # Fall back to the filesystem when git cannot answer (a source export,
-        # a container without git) rather than reporting an empty inventory.
-        and (tracked is None or path.stem in tracked)
-    )
-    if module_names is not None:
-        requested = set(module_names)
-        if not requested or any(not isinstance(name, str) or not name for name in requested):
-            raise ValueError('Targeted inventory requires at least one nonempty tracked module name')
-        unknown = requested - set(modules)
-        if unknown:
-            raise ValueError('Unknown tracked test modules: ' + ', '.join(repr(name) for name in sorted(unknown)))
-        modules = [name for name in modules if name in requested]
+_LLAMA_NULL_HANDLE_ATTRS = ("outnull_file", "errnull_file")
+_tracked_llama_null_handles = []
+_llama_null_cleanup_registered = False
+
+
+def _collect_llama_null_handles():
+    """Record any live llama_cpp._utils /dev/null handles not yet tracked."""
+    module = sys.modules.get("llama_cpp._utils")
+    if module is None:
+        return
+    for attr in _LLAMA_NULL_HANDLE_ATTRS:
+        handle = getattr(module, attr, None)
+        if handle is not None and not any(handle is item for item in _tracked_llama_null_handles):
+            _tracked_llama_null_handles.append(handle)
+
+
+def _close_llama_null_handles():
+    """Close tracked llama_cpp._utils /dev/null handles unless still active."""
+    global _llama_null_cleanup_registered
+    _collect_llama_null_handles()
+    pending = list(_tracked_llama_null_handles)
+    _tracked_llama_null_handles.clear()
+    _llama_null_cleanup_registered = False
+    for handle in pending:
+        if handle is sys.stdout or handle is sys.stderr:
+            _tracked_llama_null_handles.append(handle)
+            continue
+        if not handle.closed:
+            handle.close()
+
+
+def _register_llama_null_cleanup():
+    """Close llama_cpp._utils' import-time /dev/null handles at process exit.
+
+    llama_cpp._utils (0.3.23) opens outnull_file and errnull_file at import
+    time without registering cleanup, so discovery importing modules that pull
+    in llama_cpp (such as alexandria_preparer_rocm_compatible via
+    test_preparer_run_state) emits ResourceWarning at shutdown. Keeping the
+    handles open until atexit preserves llama_cpp.suppress_stdout_stderr for
+    the rest of the process while closing them before shutdown GC.
+    """
+    global _llama_null_cleanup_registered
+    _collect_llama_null_handles()
+    if _tracked_llama_null_handles and not _llama_null_cleanup_registered:
+        atexit.register(_close_llama_null_handles)
+        _llama_null_cleanup_registered = True
+
+
+def _import_and_collect_inventory(directory, modules):
+    """Import tracked test modules and verify unittest discovery on each."""
     inventory = {}
     failures = []
     loaded = []
@@ -364,6 +396,31 @@ def get_unit_test_inventory(test_directory=None, *, module_names=None):
     if failures:
         raise InventoryUnavailable(failures)
     return inventory
+
+
+def get_unit_test_inventory(test_directory=None, *, module_names=None):
+    """Return every discoverable unittest module and its stable test IDs."""
+    directory = get_test_directory(test_directory)
+    tracked = _tracked_test_modules(directory)
+    modules = sorted(
+        path.stem for path in directory.glob("test*.py")
+        if path.stem not in EXCLUDED_TEST_MODULES
+        # Fall back to the filesystem when git cannot answer (a source export,
+        # a container without git) rather than reporting an empty inventory.
+        and (tracked is None or path.stem in tracked)
+    )
+    if module_names is not None:
+        requested = set(module_names)
+        if not requested or any(not isinstance(name, str) or not name for name in requested):
+            raise ValueError('Targeted inventory requires at least one nonempty tracked module name')
+        unknown = requested - set(modules)
+        if unknown:
+            raise ValueError('Unknown tracked test modules: ' + ', '.join(repr(name) for name in sorted(unknown)))
+        modules = [name for name in modules if name in requested]
+    try:
+        return _import_and_collect_inventory(directory, modules)
+    finally:
+        _register_llama_null_cleanup()
 
 
 class TestInventoryTests(unittest.TestCase):
@@ -1574,6 +1631,144 @@ class UncollectedTestGuardTests(unittest.TestCase):
             finally:
                 tests_package.__path__ = original
                 sys.modules.pop("tests.test_zz_guard_real", None)
+
+
+class ResourceHygieneInventoryTests(unittest.TestCase):
+    def test_unit_test_inventory_exits_without_resource_warnings(self):
+        app = Path(__file__).parent.parent
+        code = (
+            "import atexit, gc, io, json, os, sys\n"
+            "import tests.test_inventory as inventory\n"
+            "def _report():\n"
+            "    mod = sys.modules.get('llama_cpp._utils')\n"
+            "    open_llama = []\n"
+            "    if mod is not None:\n"
+            "        for attr in ('outnull_file', 'errnull_file'):\n"
+            "            handle = getattr(mod, attr, None)\n"
+            "            if handle is not None and not getattr(handle, 'closed', True):\n"
+            "                open_llama.append(attr)\n"
+            "    gc.collect()\n"
+            "    null_paths = {'/dev/null', os.devnull}\n"
+            "    unclosed = []\n"
+            "    for obj in gc.get_objects():\n"
+            "        if type(obj) in (io.TextIOWrapper, io.FileIO):\n"
+            "            if getattr(obj, 'name', None) in null_paths and not obj.closed:\n"
+            "                unclosed.append(repr(obj))\n"
+            "    print('INVENTORY_HYGIENE_REPORT=' + json.dumps({\n"
+            "        'llama_loaded': mod is not None,\n"
+            "        'open_llama_handles': open_llama,\n"
+            "        'unclosed_devnull': unclosed,\n"
+            "    }))\n"
+            "atexit.register(_report)\n"
+            "inventory.get_unit_test_inventory()\n"
+        )
+        environment = get_isolated_git_environment()
+        environment.update(PYTHONPATH=str(app), PYTHONDONTWRITEBYTECODE="1")
+        result = subprocess.run(
+            [sys.executable, "-W", "error::ResourceWarning", "-c", code],
+            cwd=str(app),
+            env=environment,
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("ResourceWarning", result.stderr)
+        self.assertNotIn("Exception ignored", result.stderr)
+        lines = [
+            line.removeprefix("INVENTORY_HYGIENE_REPORT=")
+            for line in result.stdout.splitlines()
+            if line.startswith("INVENTORY_HYGIENE_REPORT=")
+        ]
+        self.assertEqual(1, len(lines), result.stdout + result.stderr)
+        report = json.loads(lines[0])
+        self.assertEqual([], report["open_llama_handles"])
+        self.assertEqual([], report["unclosed_devnull"])
+
+    def _make_fake_llama_utils(self):
+        import types
+        module = types.ModuleType("llama_cpp._utils")
+        outnull = open(os.devnull, "w")
+        errnull = open(os.devnull, "w")
+        self.addCleanup(outnull.close)
+        self.addCleanup(errnull.close)
+        module.outnull_file = outnull
+        module.errnull_file = errnull
+        return module, outnull, errnull
+
+    def test_llama_null_cleanup_closes_handles_on_exception_path_after_exit(self):
+        import types
+        inventory_module = sys.modules[__name__]
+        fake_utils, outnull, errnull = self._make_fake_llama_utils()
+        fake_test = types.ModuleType("tests.test_small")
+        tracked = []
+
+        def fail_load(_module):
+            sys.modules["llama_cpp._utils"] = fake_utils
+            raise RuntimeError("boom")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test_small.py").touch()
+            with patch.dict(sys.modules, {}, clear=False), \
+                    patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                    patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                    patch.object(inventory_module.atexit, "register") as register, \
+                    patch(__name__ + "._tracked_test_modules", return_value={"test_small"}), \
+                    patch("importlib.import_module", return_value=fake_test), \
+                    patch.object(unittest.defaultTestLoader, "loadTestsFromModule", side_effect=fail_load):
+                sys.modules.pop("llama_cpp._utils", None)
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    get_unit_test_inventory(root, module_names=["test_small"])
+                self.assertFalse(outnull.closed)
+                self.assertFalse(errnull.closed)
+                register.assert_called_once_with(_close_llama_null_handles)
+                _close_llama_null_handles()
+                self.assertTrue(outnull.closed)
+                self.assertTrue(errnull.closed)
+                _close_llama_null_handles()
+                self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_skips_active_standard_streams(self):
+        inventory_module = sys.modules[__name__]
+        fake_utils, outnull, errnull = self._make_fake_llama_utils()
+        tracked = []
+        with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                patch.object(inventory_module.atexit, "register"):
+            _register_llama_null_cleanup()
+            with patch.object(sys, "stdout", outnull):
+                _close_llama_null_handles()
+                self.assertFalse(outnull.closed)
+                self.assertTrue(errnull.closed)
+            _close_llama_null_handles()
+            self.assertTrue(outnull.closed)
+            self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_closes_replaced_handles_and_unloaded_module(self):
+        inventory_module = sys.modules[__name__]
+        for label in ("replaced", "removed"):
+            with self.subTest(case=label):
+                fake_utils, outnull, errnull = self._make_fake_llama_utils()
+                replacement = open(os.devnull, "w")
+                self.addCleanup(replacement.close)
+                tracked = []
+                with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                        patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                        patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                        patch.object(inventory_module.atexit, "register"):
+                    _register_llama_null_cleanup()
+                    if label == "replaced":
+                        fake_utils.outnull_file = replacement
+                    else:
+                        sys.modules.pop("llama_cpp._utils", None)
+                    _close_llama_null_handles()
+                self.assertTrue(outnull.closed)
+                self.assertTrue(errnull.closed)
+                self.assertEqual(label == "replaced", replacement.closed)
+                self.assertEqual([], tracked)
 
 
 if __name__ == "__main__":
