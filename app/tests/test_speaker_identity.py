@@ -1245,6 +1245,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 self.assertFalse(is_speaker_merge_allowed(label, "CLARA"))
 
     def test_compound_boundaries_before_and_after_the_head(self):
+        self.assertIs(False, _is_compound_modifier_preposition("THE CREW ON-CALL", 9, 11))
         for hyphen in ("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2212"):
             for label, head, prep in (
                 ("THE IN-HOUSE CHORUS", "THE IN-HOUSE CHORUS", None),
@@ -1253,6 +1254,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 ("AN IN-CROWD", "AN IN-CROWD", None),
                 ("A BY-STANDER", "A BY-STANDER", None),
                 ("TWO IN-GROUPS", "TWO IN-GROUPS", None),
+                ("TWO-OF-THE-GROUP", "TWO-", "of"),
                 ("THE CREW ON-CALL TONIGHT IN THE CROWD", "THE CREW ", "on"),
                 ("THE OUT-OF-TOWN CROWD", "THE OUT-OF-TOWN CROWD", None),
                 ("THE CREW ON-CALL IN THE CROWD", "THE CREW ", "on"),
@@ -1291,6 +1293,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertFalse(is_plural_speaker_head("HIKERS"))
 
     def test_plural_and_quantified_heads_before_group_prepositional_phrase(self):
+        self.assertTrue(is_group_speaker_label("ALICE'S LAST TWO IN THE CROWD"))
+        self.assertFalse(is_group_speaker_label("ALICE'S LAST GUIDE IN THE CROWD"))
         for word in (
             "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet",
             "quintet", "people", "folk", "folks", "men", "women", "gentlemen", "ladies",
