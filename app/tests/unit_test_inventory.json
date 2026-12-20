@@ -9482,6 +9482,8 @@
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_failed_untracked_query_is_dirty_unknown_and_temp_is_owned"
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_get_source_state_avoids_bash4_only_features"
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_source_state_is_stable_without_writing_to_tmpdir"
+    , "tests.test_gpu_job.SourceStatePortabilityTest.test_state_only_handles_large_untracked_and_unknown_branches"
+    , "tests.test_gpu_job.SourceStatePortabilityTest.test_tree_state_handles_large_dirty_status_without_broken_pipe"
     , "tests.test_gpu_job.TerminalMarkerTest.test_a_failing_run_records_exactly_one_terminal_line"
     , "tests.test_gpu_job.TerminalMarkerTest.test_a_normal_run_records_exactly_one_terminal_line"
     , "tests.test_gpu_job.TerminalMarkerTest.test_an_interrupted_job_still_records_a_terminal_line"
