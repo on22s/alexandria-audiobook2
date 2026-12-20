@@ -149,6 +149,12 @@ class LogRedactionSecurityTests(unittest.TestCase):
             f'{prefix}demo.json.lock within 0.25 seconds.',
             get_path_free_text(f'{prefix}Private Folder/Archive/demo.json.lock within 0.25 seconds.'),
         )
+        self.assertEqual(
+            f'Note: {prefix}demo.json.lock within 0.25 seconds.',
+            get_path_free_text(
+                f'Note: {prefix}within 2 Sample Collection {prefix}Archive/demo.json.lock within 0.25 seconds.'
+            ),
+        )
 
     def test_3595_each_relative_lock_timeout_keeps_intervening_text(self):
         prefix = 'Could not acquire file lock on '
@@ -157,6 +163,12 @@ class LogRedactionSecurityTests(unittest.TestCase):
             get_path_free_text(
                 f'{prefix}First Folder/Archive/first.json.lock within 1 seconds. Retry later. '
                 f'{prefix}Second Folder/Archive/second.json.lock within 2 seconds.'
+            ),
+        )
+        self.assertEqual(
+            f'{prefix}first.json.lock within 1 seconds. Note: spare.lock within 2 seconds.',
+            get_path_free_text(
+                f'{prefix}Private Folder/first.json.lock within 1 seconds. Note: spare.lock within 2 seconds.'
             ),
         )
         for gap in ('; ', '. ', ' | ', ' '):
