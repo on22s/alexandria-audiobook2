@@ -474,7 +474,9 @@ class NativeResumeParityTests(unittest.TestCase):
                     "generation": {"max_tokens": 8192},
                 }
                 (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-                self._run_cli(root, source, output, mode, interrupt_at_chunk=2)
+                with patch.object(tp, "get_three_pass_planned_calls", wraps=tp.get_three_pass_planned_calls) as plan:
+                    self._run_cli(root, source, output, mode, interrupt_at_chunk=2)
+                self.assertFalse(plan.call_args.args[1]["saved_layout"])
                 cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
                 self.assertEqual(expected_field[1], cp["fingerprint"].get(expected_field[0]))
                 self.assertEqual(1, cp["chunks_done"])
@@ -852,11 +854,102 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(TokenBudgetError, "One attribute"):
                     tp.build_three_pass_request_preflight(text, legacy, 1500, 1, interrupted_checkpoint=saved)
         # Fresh native quotes also use False. A saved context-sized plan already budgets reasoning.
-        for plan, checkpoint in ((False, None), (True, saved), (tp.NATIVE_CONTEXT_CUT_PLAN, saved)):
+        for plan, checkpoint in ((False, None), (True, saved), (tp.NATIVE_CONTEXT_CUT_PLAN, saved), (None, saved)):
             with self.subTest(plan=plan), self.assertRaisesRegex(TokenBudgetError, "One instruct"):
                 tp.build_three_pass_request_preflight(
-                    text, dict(settings, segmentation="quotes", relocate_source_cuts=plan),
+                    text, dict(settings, segmentation="quotes", **(
+                        {"relocate_source_cuts": plan} if plan is not None else {})),
                     1850, 1, interrupted_checkpoint=checkpoint)
+
+    def test_resume_sizing_marks_the_saved_layout_during_admission(self):
+        from tests.test_issue_3250_3098_step1_recovery import (
+            PARA_A, PARA_B, _Step1CancelHarness, _exact_regions)
+
+        harness = _Step1CancelHarness(PARA_A + "\n\n" + PARA_B, config_overrides={"three_pass_segmentation": "llm"})
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(_exact_regions)
+        self.assertTrue(cancelled)
+        self.assertEqual(1, checkpoint["chunks_done"])
+        with patch.object(script, "build_three_pass_request_preflight",
+                          wraps=tp.build_three_pass_request_preflight) as preview:
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self.assertTrue(preview.call_args.args[1]["saved_layout"])
+        self.assertEqual(2, len(harness.scheduled))
+
+    def test_partial_sizing_inputs_bind_context_only_for_active_controls(self):
+        def identity(settings, context):
+            try:
+                return script.get_batch_script_sizing_identity("Text.", settings, None, context)
+            except TypeError as error:
+                self.fail(f"Optional sizing fields should have numeric defaults: {error}")
+
+        self.assertEqual(identity({}, 0), identity({}, 4096))
+        for field, value in (("reasoning_effort", "high"), ("attribute_context_chars", 20001),
+                             ("attribute_target_chars", 1000), ("instruct_target_chars", 1000)):
+            with self.subTest(field=field):
+                self.assertNotEqual(identity({field: value}, 0), identity({field: value}, 4096))
+
+    def test_sizing_uses_one_profile_snapshot_for_settings_and_worker_prompts(self):
+        with patch.object(tp, "load_default_model_profiles", wraps=tp.load_default_model_profiles) as load:
+            settings = script.get_script_sizing_settings(self._config(reasoning_effort="high"))
+        self.assertEqual("high", settings["reasoning_effort"])
+        load.assert_called_once_with()
+
+    def test_checkpoint_sizing_identity_binds_output_and_digest(self):
+        settings = script.get_script_sizing_settings(self._config())
+        text = "A bell rang."
+        checkpoint = {"fingerprint": {}, "stage": "segment", "chunks_done": 0, "segmented": []}
+        with patch.object(script, "get_output_source_cut_plan", return_value=(False, checkpoint, "a" * 64)):
+            try:
+                _, identity = script.get_batch_script_sizing(
+                    {"output_path": "book.json"}, text, settings, 8192, [500], None)
+            except KeyError as error:
+                self.fail(f"Valid checkpoint job rejected: {error}")
+        self.assertEqual(("book.json", "a" * 64), identity[1:])
+
+    def test_cached_sizing_matches_fresh_capacity_and_checks_rescue_windows(self):
+        settings = script.get_script_sizing_settings(self._config())
+        text = "A bell rang."
+        report, identity = script.get_batch_script_sizing({}, text, settings, 8192, [500], None)
+        job = {"prepared_source": {"preflight": {"report": report, "identity": identity}}}
+        with patch.object(script, "build_three_pass_request_preflight",
+                          wraps=tp.build_three_pass_request_preflight) as scan:
+            cached, key = script.get_batch_script_sizing(job, text, settings, 8192, [500], None)
+            self.assertEqual((report, identity), (cached, key))
+            scan.assert_not_called()
+            changed, new_key = script.get_batch_script_sizing(job, text, settings, 8192, [250, 500], None)
+            self.assertNotEqual(identity, new_key)
+            self.assertEqual(1, scan.call_count)
+            self.assertEqual(2, sum(r["stage"] == "segment_context_rescue" for r in changed["requests"]))
+
+    def test_deterministic_cache_reuse_requires_a_single_fitting_chunk_and_matching_inputs(self):
+        settings = dict(script.get_script_sizing_settings(self._config()), segmentation="quotes", chunk_size=600)
+        text = '"Come home."'
+
+        def check(source, delta, old_windows, new_windows, reuse):
+            report, key = script.get_batch_script_sizing({}, source, settings, 0, old_windows, None)
+            context = report["worst_predicted_tokens"] + delta
+            job = {"prepared_source": {"preflight": {"report": report, "identity": key}}}
+            with patch.object(script, "build_three_pass_request_preflight",
+                              wraps=tp.build_three_pass_request_preflight) as scan:
+                try:
+                    result, _ = script.get_batch_script_sizing(job, source, settings, context, new_windows, None)
+                except KeyError as error:
+                    self.fail(f"Complete sizing receipt rejected: {error}")
+                except TokenBudgetError:
+                    self.assertLess(delta, 0)
+                else:
+                    self.assertEqual(context, result["context_length"])
+                    self.assertGreaterEqual(delta, 0)
+                self.assertEqual(int(not reuse), scan.call_count)
+
+        for delta in (-1, 0, 1):
+            with self.subTest(delta=delta):
+                check(text, delta, [500], [500], delta >= 0)
+        check("", 8192, [500], [500], False)
+        check((text + "\n\n") * 80, 8192, [500], [500], False)
+        for before, after in (([500], [250]), ([250], [500])):
+            check(text, 8192, before, after, False)
 
     def test_batch_dispatch_replans_cuts_and_rescues_after_context_discovery(self):
         cfg = self._config()
