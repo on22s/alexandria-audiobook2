@@ -1600,3 +1600,336 @@ class BatchReasoningPreflightTests(unittest.TestCase):
                 text, 12000, tight_params, legacy_records,
                 {"stage": "segment", "chunks_done": 1, "segmented": context_seg0,
                  "resolutions": ["clean"], "segment_chunk_counts": [len(context_seg0)]})
+
+    def test_phase2_survivor_edge_guards_and_receipt_resume_sizing(self):
+        from tests.test_issue_3250_3098_step1_recovery import (
+            PARA_A, PARA_B, _Step1CancelHarness, _exact_regions)
+
+        # 1. Single-book resume sizing forwards saved_receipt and saved_checkpoint to get_resume_sizing_settings.
+        harness = _Step1CancelHarness(PARA_A + "\n\n" + PARA_B, config_overrides={"three_pass_segmentation": "llm"})
+        self.addCleanup(harness.close)
+        _, _, cancelled = harness.run_and_cancel(_exact_regions)
+        self.assertTrue(cancelled)
+        fake_receipt = {"spec": {"relocate_source_cuts": tp.BINARY_TAIL_RANK_CUT_PLAN}}
+        with patch.object(script, "_load_recovery_receipt", return_value=fake_receipt), \
+                patch.object(script, "_get_recovery_provenance"), \
+                patch.object(script, "build_three_pass_request_preflight",
+                             wraps=tp.build_three_pass_request_preflight) as preview, \
+                contextlib.suppress(script.AppError):
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self.assertTrue(preview.called)
+        self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, preview.call_args.args[1].get("relocate_source_cuts"))
+
+        fake_cp = {"stage": "segment", "chunks_done": 1, "segmented": [],
+                   "fingerprint": {"relocate_source_cuts": tp.BINARY_TAIL_RANK_CUT_PLAN}}
+        with patch.object(script, "_load_recovery_receipt", return_value=None), \
+                patch.object(script, "get_current_generation_checkpoint", return_value=fake_cp), \
+                patch.object(script, "_get_recovery_provenance"), \
+                patch.object(script, "_get_interrupted_legacy_cut", return_value=None), \
+                patch.object(script, "build_three_pass_request_preflight",
+                             wraps=tp.build_three_pass_request_preflight) as preview, \
+                contextlib.suppress(script.AppError):
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self.assertTrue(preview.called)
+        self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, preview.call_args.args[1].get("relocate_source_cuts"))
+
+        # 2. Exact refusal messages, stage/pass comparisons, failure bounds, and non-interned strings.
+        text = "\n\n".join(
+            f"Mira visited gate {i}. "
+            + "The river rose above the stone bridge before the fox came back. " * 6
+            for i in range(78)
+        ).strip()
+        params = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="llm", reasoning_effort="high")
+        legacy_records = tp.get_segment_chunk_records(text, 12000, params, relocate_source_cuts=False)
+        context_records = tp.get_segment_chunk_records(text, 12000, params, relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN)
+        legacy_seg0 = [{"type": "NARRATOR", "text": s} for s in re.split(r"(?<=\.)\s+", legacy_records[0]["text"])]
+        context_seg0 = [{"type": "NARRATOR", "text": s} for s in re.split(r"(?<=\.)\s+", context_records[0]["text"])]
+        gate_seg0 = list(legacy_seg0)
+        gate_seg0[0] = {"type": "NARRATOR", "text": gate_seg0[0]["text"].replace("visited", "approached", 1)}
+
+        def assert_accepts(src, size, call_params, recs, cp, **kw):
+            try:
+                tp._verify_unmarked_checkpoint_layout(src, size, call_params, recs, cp, **kw)
+            except (ValueError, TokenBudgetError, TypeError) as exc:
+                self.fail(f"Expected unmarked checkpoint layout to be accepted: {exc}")
+
+        def assert_refuses_exact(src, size, call_params, recs, cp, expected_msg, **kw):
+            try:
+                tp._verify_unmarked_checkpoint_layout(src, size, call_params, recs, cp, **kw)
+            except ValueError as exc:
+                self.assertEqual(expected_msg, str(exc))
+            except (TypeError, IndexError, KeyError, RuntimeError, TokenBudgetError) as exc:
+                self.fail(f"Expected ValueError({expected_msg!r}), got {type(exc).__name__}: {exc}")
+            else:
+                self.fail(f"Expected ValueError({expected_msg!r}) was not raised")
+
+        msg_cp = "Saved checkpoint does not match this cut plan; saved progress was preserved."
+        msg_seg = "Saved segmentation does not match this cut plan; saved progress was preserved."
+
+        # Exact error strings + chunks_total < len(chunks) + chunks_total > 256 (non-cached int identity)
+        # + chunk=0 with source==chunks[-1] + chunk==len(chunks) (upper bound & chunk_num - 1 vs >> 1)
+        # + equal non-identical source string + source > chunks[0].
+        base_failed = {"stage": "segment_failed", "chunks_done": 0, "segmented": [], "resolutions": []}
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {**base_failed, "failed": {"pass": "segment", "chunk": 1, "chunks_total": 2,
+                                       "source": legacy_records[0]["text"]}},
+            msg_cp)
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {**base_failed, "failed": {"pass": "segment", "chunk": 0, "chunks_total": 3,
+                                       "source": legacy_records[-1]["text"]}},
+            msg_cp)
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {**base_failed, "failed": {"pass": "segment", "chunk": 1, "chunks_total": 3,
+                                       "source": legacy_records[0]["text"] + " extra"}},
+            msg_cp)
+        assert_accepts(
+            text, 12000, params, legacy_records,
+            {**base_failed, "failed": {"pass": "segment", "chunk": 3, "chunks_total": 3,
+                                       "source": "".join(list(legacy_records[2]["text"]))}})
+        # Non-cached int (>256) kills `chunks_total is not len(chunks)`.
+        many_records = [{"text": f"Chunk {i}."} for i in range(260)]
+        assert_accepts(
+            text, 12000, params, many_records,
+            {**base_failed, "failed": {"pass": "segment", "chunk": 1, "chunks_total": int("260"),
+                                       "source": many_records[0]["text"]}})
+
+        # Stage and pass string equality (<, >, is) and `and isinstance(failed, dict)` vs `or`.
+        for non_failed_stage in ("segment", "segment_incomplete"):
+            assert_accepts(
+                text, 12000, params, legacy_records,
+                {"stage": non_failed_stage, "chunks_done": 0, "segmented": [], "resolutions": [],
+                 "failed": {"pass": "segment", "chunks_total": 99}})
+        non_interned_stage = "".join(["segment", "_failed"])
+        non_interned_pass = "".join(["seg", "ment"])
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": non_interned_stage, "chunks_done": 0, "segmented": [], "resolutions": [],
+             "failed": {"pass": non_interned_pass, "chunks_total": 99}},
+            msg_cp)
+        for non_seg_pass in ("attribute", "step2"):
+            assert_accepts(
+                text, 12000, params, legacy_records,
+                {**base_failed, "failed": {"pass": non_seg_pass, "chunks_total": 99}})
+            assert_accepts(
+                text, 12000, params, legacy_records,
+                {"stage": "segment", "chunks_done": 0, "segmented": [], "resolutions": [],
+                 "diagnostic_failures": [{"pass": non_seg_pass, "chunk": 1, "source": "bad"}]})
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 1, "segmented": [], "resolutions": ["fail"],
+             "diagnostic_failures": [{"pass": non_interned_pass, "chunk": 1, "source": "bad"}],
+             "diagnostic_segment_resume": {"chunks_done": 0, "segmented_entries": 0}},
+            msg_cp)
+
+        # Gate-path resolutions, segment_chunk_counts, missing/invalid resolutions, and diagnostic rollback defaults.
+        assert_accepts(
+            text, 12000, params, legacy_records,
+            {"stage": "segment", "chunks_done": 1, "segmented": gate_seg0,
+             "resolutions": ["clean"], "segment_chunk_counts": [len(gate_seg0)]})
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment", "chunks_done": 1, "segmented": gate_seg0,
+             "resolutions": ["fail"], "segment_chunk_counts": [len(gate_seg0)]},
+            msg_seg)
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment", "chunks_done": 1, "segmented": gate_seg0,
+             "resolutions": None, "segment_chunk_counts": [len(gate_seg0)]},
+            msg_seg)
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment", "chunks_done": 1, "segmented": legacy_seg0,
+             "resolutions": ["clean"], "segment_chunk_counts": [len(legacy_seg0) + 1]},
+            msg_seg)
+
+        # diagnostic_segment_resume omitted (defaults to 0/0), partial (missing segmented_entries), trailing entry slice,
+        # gate-path resolutions, mismatched segment_chunk_counts, and resolutions=None.
+        assert_accepts(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 1, "segmented": legacy_seg0,
+             "resolutions": ["fail"], "diagnostic_failures": [{"pass": "segment", "chunk": 1,
+                                                               "source": legacy_records[0]["text"]}],
+             "diagnostic_segment_resume": None})
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 2,
+             "segmented": [{"type": "NARRATOR", "text": legacy_records[0]["text"]},
+                           {"type": "NARRATOR", "text": "trailing"}],
+             "resolutions": ["clean", "fail"],
+             "diagnostic_failures": [{"pass": "segment", "chunk": 2, "source": legacy_records[1]["text"]}],
+             "diagnostic_segment_resume": {"chunks_done": 1}},
+            msg_seg)
+        assert_accepts(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 2,
+             "segmented": gate_seg0 + [{"type": "NARRATOR", "text": "trailing"}],
+             "resolutions": ["clean", "fail"], "segment_chunk_counts": [len(gate_seg0), 1],
+             "diagnostic_failures": [{"pass": "segment", "chunk": 2, "source": legacy_records[1]["text"]}],
+             "diagnostic_segment_resume": {"chunks_done": 1, "segmented_entries": len(gate_seg0)}})
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 2, "segmented": legacy_seg0,
+             "resolutions": ["clean", "fail"], "segment_chunk_counts": [len(legacy_seg0) + 1, 0],
+             "diagnostic_failures": [{"pass": "segment", "chunk": 2, "source": legacy_records[1]["text"]}],
+             "diagnostic_segment_resume": {"chunks_done": 1, "segmented_entries": len(legacy_seg0)}},
+            msg_seg)
+        assert_refuses_exact(
+            text, 12000, params, legacy_records,
+            {"stage": "segment_incomplete", "chunks_done": 2, "segmented": gate_seg0,
+             "resolutions": None,
+             "diagnostic_failures": [{"pass": "segment", "chunk": 2, "source": legacy_records[1]["text"]}],
+             "diagnostic_segment_resume": {"chunks_done": 1, "segmented_entries": len(gate_seg0)}},
+            msg_seg)
+
+        # chunks < fresh_chunks (strict prefix) must still run validation and refuse mismatched rows (kills == -> <=).
+        assert_refuses_exact(
+            text, 12000, params, [{"text": context_records[0]["text"]}],
+            {"stage": "segment", "chunks_done": 1, "segmented": [{"type": "NARRATOR", "text": "wrong"}],
+             "resolutions": ["clean"]},
+            msg_seg)
+
+        # 3. NATIVE_AUTO_QUOTE_PLAN branch when chunk_size > 30000 and reasoning_effort is unset.
+        auto_large = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="auto", auto_quote_roles=False)
+        auto_large_legacy = tp.get_segment_chunk_records(text, 35000, auto_large, relocate_source_cuts=False)
+        with patch.object(tp, "_get_segment_chunk_plan", wraps=tp._get_segment_chunk_plan) as plan_spy:
+            assert_refuses_exact(
+                text, 35000, auto_large, [{"text": "short prefix"}],
+                {"stage": "segment", "chunks_done": 1, "segmented": [{"type": "NARRATOR", "text": "wrong"}],
+                 "resolutions": ["clean"]},
+                msg_seg)
+            self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, plan_spy.call_args.kwargs["relocate_source_cuts"])
+        llm_large = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="llm")
+        with patch.object(tp, "_get_segment_chunk_plan",
+                          side_effect=AssertionError("llm >30k without reasoning has no fresh native plan")):
+            assert_accepts(
+                text, 35000, llm_large, auto_large_legacy,
+                {"stage": "segment", "chunks_done": 1, "segmented": context_seg0, "resolutions": ["clean"]})
+
+        # 4. Prefix matcher kwarg forwarding (auto_quote_roles, bracket_roles, model_system, segment_chunk_counts).
+        ctrl_params = LLMGenParams(
+            context_length=8192, max_tokens=8192, segmentation="auto", reasoning_effort="high",
+            auto_quote_roles=True, bracket_roles={"square": "narrator"}, model_system=True)
+        with patch.object(tp, "is_completed_prefix_matching", wraps=tp.is_completed_prefix_matching) as match_spy:
+            assert_accepts(
+                text, 12000, ctrl_params, legacy_records,
+                {"stage": "segment", "chunks_done": 1, "segmented": legacy_seg0,
+                 "resolutions": ["clean"], "segment_chunk_counts": [len(legacy_seg0)]})
+        kw = match_spy.call_args.kwargs
+        self.assertIs(True, kw.get("auto_quote_roles"))
+        self.assertEqual({"square": "narrator"}, kw.get("bracket_roles"))
+        self.assertIs(True, kw.get("model_system"))
+        self.assertEqual([len(legacy_seg0)], kw.get("segment_chunk_counts"))
+
+        # 5. count_unspaced_scripts default and forwarding in helper, preflight, and run_three_pass.
+        cjk = _synthetic_cjk_book(30)
+        cjk_params = LLMGenParams(context_length=4500, max_tokens=8192, segmentation="llm")
+        cjk_legacy = tp.get_segment_chunk_records(cjk, 12000, cjk_params, relocate_source_cuts=False,
+                                                  count_unspaced_scripts=False)
+        cjk_unspaced = tp.get_segment_chunk_records(cjk, 12000, cjk_params,
+                                                    relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN,
+                                                    count_unspaced_scripts=True)
+        cjk_spaced = tp.get_segment_chunk_records(cjk, 12000, cjk_params,
+                                                  relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN,
+                                                  count_unspaced_scripts=False)
+        self.assertEqual(len(cjk_legacy), len(cjk_spaced))
+        self.assertGreater(len(cjk_unspaced), len(cjk_legacy))
+        bad_cjk_cp = {"stage": "segment", "chunks_done": 1,
+                      "segmented": [{"type": "NARRATOR", "text": cjk_unspaced[0]["text"]}],
+                      "resolutions": ["clean"]}
+        assert_refuses_exact(cjk, 12000, cjk_params, cjk_legacy, bad_cjk_cp, msg_seg)
+        assert_accepts(cjk, 12000, cjk_params, cjk_legacy, bad_cjk_cp, count_unspaced_scripts=False)
+        cjk_settings = script.get_script_sizing_settings(self._config())
+        cjk_settings.update(chunk_size=12000, max_tokens=8192, relocate_source_cuts=False)
+        with self.assertRaises(ValueError) as caught_cjk:
+            tp.build_three_pass_request_preflight(cjk, cjk_settings, 4500, 1, interrupted_checkpoint=bad_cjk_cp)
+        self.assertEqual(msg_seg, str(caught_cjk.exception))
+        try:
+            tp.build_three_pass_request_preflight(
+                cjk, {**cjk_settings, "count_unspaced_scripts": False}, 4500, 1, interrupted_checkpoint=bad_cjk_cp)
+        except ValueError as exc:
+            self.fail(f"Preflight with count_unspaced_scripts=False should skip identical-layout check: {exc}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for count_flag, expect_refusal in ((True, True), (False, False)):
+                out = root / f"cjk_{count_flag}.json"
+                fp = tp.get_native_three_pass_fingerprint(
+                    cjk, "fixture", 12000, replace(cjk_params, auto_quote_roles=False),
+                    {"attribute_batch_size": tp.BATCH_SIZE, "attribute_context_chars": 0,
+                     "attribute_target_chars": 0, "instruct_target_chars": 0, "instruct_context_chars": 0},
+                    keep_scope="line")
+                fp.update(tp.get_output_estimate_fields(count_flag, cjk))
+                Path(tp.three_pass_checkpoint_path(str(out))).write_text(
+                    json.dumps({**bad_cjk_cp, "fingerprint": fp, "named": [], "annotated": []}), encoding="utf-8")
+                with patch.object(tp, "segment_chunk_adaptively",
+                                  side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
+                        patch.object(tp, "instruct_batch",
+                                     side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    if expect_refusal:
+                        with self.assertRaises(RuntimeError) as caught_run:
+                            tp.run_three_pass(_answering_client(), "fixture", cjk, cjk_params, 12000,
+                                              output_path=str(out), relocate_source_cuts=False,
+                                              count_unspaced_scripts=True)
+                        self.assertEqual(msg_seg, str(caught_run.exception))
+                    else:
+                        try:
+                            tp.run_three_pass(_answering_client(), "fixture", cjk, cjk_params, 12000,
+                                              output_path=str(out), relocate_source_cuts=False,
+                                              count_unspaced_scripts=False)
+                        except RuntimeError as exc:
+                            self.fail(f"run_three_pass with count_unspaced_scripts=False should accept: {exc}")
+
+            # 6. run_three_pass guard runs ONLY when run_spec_receipt is None and not plan.
+            marked_out = root / "marked.json"
+            marked_fp = tp.get_native_three_pass_fingerprint(
+                text, "fixture", 12000, replace(params, auto_quote_roles=False),
+                {"attribute_batch_size": tp.BATCH_SIZE, "attribute_context_chars": 0,
+                 "attribute_target_chars": 0, "instruct_target_chars": 0, "instruct_context_chars": 0},
+                keep_scope="line")
+            marked_fp.update(tp.get_saved_plan_fields(tp.NATIVE_CONTEXT_CUT_PLAN, params=params))
+            Path(tp.three_pass_checkpoint_path(str(marked_out))).write_text(
+                json.dumps({"fingerprint": marked_fp, "stage": "segment", "chunks_done": 1,
+                            "segmented": context_seg0, "named": [], "annotated": [], "resolutions": ["clean"]}),
+                encoding="utf-8")
+            with patch.object(tp, "_verify_unmarked_checkpoint_layout",
+                              side_effect=AssertionError("must not run on marked plan")), \
+                    patch.object(tp, "segment_chunk_adaptively",
+                                 side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
+                    patch.object(tp, "instruct_batch",
+                                 side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(_answering_client(), "fixture", text, params, 12000,
+                                  output_path=str(marked_out), relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN)
+
+            receipt_out = root / "receipt.json"
+            receipt_fp = tp.get_native_three_pass_fingerprint(
+                text, "fixture", 12000, replace(params, auto_quote_roles=False),
+                {"attribute_batch_size": tp.BATCH_SIZE, "attribute_context_chars": 0,
+                 "attribute_target_chars": 0, "instruct_target_chars": 0, "instruct_context_chars": 0},
+                keep_scope="line")
+            receipt_obj = {
+                "run_id": "a" * 32,
+                "fingerprint": receipt_fp,
+                "prepared_text_sha256": receipt_fp["source_sha256"],
+                "chunk_count": len(legacy_records),
+                "spec": {"relocate_source_cuts": False,
+                         "chunk_digests": tp.get_segment_chunk_digests(legacy_records)},
+            }
+            Path(tp.three_pass_checkpoint_path(str(receipt_out))).write_text(
+                json.dumps({"fingerprint": receipt_fp, tp.CHECKPOINT_DIGEST: tp.get_checkpoint_spec_digest(receipt_obj),
+                            "stage": "segment", "chunks_done": 1, "segmented": legacy_seg0,
+                            "named": [], "annotated": [], "resolutions": ["clean"]}),
+                encoding="utf-8")
+            with patch.object(tp, "_verify_unmarked_checkpoint_layout",
+                              side_effect=AssertionError("must not run on receipt-bound plan")), \
+                    patch.object(tp, "segment_chunk_adaptively",
+                                 side_effect=lambda _c, _m, chunk, _p, **_k: [{"type": "NARRATOR", "text": chunk}]), \
+                    patch.object(tp, "instruct_batch",
+                                 side_effect=lambda _c, _m, batch, *_a, **_k: [{**e, "instruct": "Ok."} for e in batch]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(_answering_client(), "fixture", text, params, 12000,
+                                  output_path=str(receipt_out), run_spec_receipt=receipt_obj)
