@@ -605,6 +605,60 @@ What to check before assuming something's a bug:
   is the deliberate, simpler stand-in. It warns about cost, it doesn't
   compute it.
 
+### Inspecting live slow or stuck jobs with py-spy
+
+When logs and `/api/status/eta` do not show where a running job spends its time,
+use `py-spy` (pinned in `app/requirements-debug.txt`, installed outside
+`app/env`). It samples from outside the process with no app code changes and
+without restarting the job.
+
+Find the target PID safely by reading the process list (never match a command
+line with `pgrep -f` or `pkill -f`, per Rule 22):
+
+```bash
+pgrep -a python
+```
+
+Pick the numeric PID for the exact AA2 process, then inspect or record it:
+
+```bash
+# Quick snapshot of every thread's current stack ("stuck or slow?")
+py-spy dump --pid <pid>
+
+# Flame graph over 60 seconds without restarting the job (3 seconds works for a smoke check)
+py-spy record --pid <pid> --duration 60 -o profile.svg
+```
+
+On Linux, check `cat /proc/sys/kernel/yama/ptrace_scope` before attaching.
+Verified on Linux with `py-spy 0.4.4` and `ptrace_scope=1`:
+
+- Running `py-spy dump --pid <pid>` or `py-spy record --pid <pid>` from another
+  terminal, from a sibling command in the same shell, or against a detached
+  `systemd-run --user` process fails with exit 1 and
+  `Permission Denied: Try running again with elevated permissions by going 'sudo env "PATH=$PATH" !!'`.
+  Under `ptrace_scope=1`, the tracer must be an ancestor of the target process
+  (unless the target calls `prctl(PR_SET_PTRACER, ...)`).
+- To attach to an already-running AA2 job on Linux when `ptrace_scope=1`, use
+  one of these options (none of these three elevated options were run during
+  verification):
+  - `sudo env "PATH=$PATH" py-spy dump --pid <pid>` (or `record` with the same
+    prefix). Passing `PATH` lets `root` find a user-installed `py-spy` in
+    `~/.local/bin`.
+  - Grant `CAP_SYS_PTRACE` to the resolved `py-spy` binary. Keep access tight,
+    because that capability lets the binary inspect other processes.
+  - Temporarily set `sudo sysctl kernel.yama.ptrace_scope=0`, then restore `1`
+    when done. This weakens ptrace isolation for same-UID processes while active.
+- Two unprivileged paths work even with `ptrace_scope=1` (both verified with
+  exit 0 on Linux):
+  - Launch a reproducible command under `py-spy record` so `py-spy` is the
+    parent process (for unit tests, run from `app/`):
+    `py-spy record --duration 60 -o profile.svg -- python -m unittest tests.test_script_preflight`
+    (verified with `--duration 3`, which wrote a flame graph with 299 samples
+    and 0 errors).
+  - Inside the subshell or script that launched a direct child, replace the
+    parent shell process with `exec` so `py-spy` inherits the parent PID:
+    `exec py-spy dump --pid <child_pid>`.
+
 ### Report an ETA without being asked
 
 When a GPU/LLM job is running, **give the ETA in the same message that reports
