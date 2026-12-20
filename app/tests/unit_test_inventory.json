@@ -15337,6 +15337,7 @@
     , "tests.test_publication_keeps_work.PublicationTests.test_changed_source_or_old_binding_never_lends_its_rows"
     , "tests.test_publication_keeps_work.PublicationTests.test_damaged_warning_can_be_dismissed_safely_and_refuses_races_and_busy_audio"
     , "tests.test_publication_keeps_work.PublicationTests.test_damaged_warning_is_unavailable_and_does_not_expose_its_contents"
+    , "tests.test_publication_keeps_work.PublicationTests.test_damaged_warning_stays_non_dismissible_when_active_script_is_unreadable"
     , "tests.test_publication_keeps_work.PublicationTests.test_dismissal_requires_the_same_book_and_warning_list"
     , "tests.test_publication_keeps_work.PublicationTests.test_dismissal_route_holds_book_lock_and_refuses_while_audio_runs"
     , "tests.test_publication_keeps_work.PublicationTests.test_editor_duplicate_resets_both_rows"

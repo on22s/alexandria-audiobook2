@@ -996,12 +996,23 @@ def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
         return None
 
 
+def _has_readable_active_script(data_dir):
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+
+    try:
+        _, raw = capture_scope_file(
+            data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES, include_bytes=True)
+        _validated_script_entries(raw)
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 def get_publication_rule_report(data_dir, token):
     """Return warnings and a dismissal revision for a readable report under the book lock."""
     from project_scope_files import capture_scope_file, MAX_SCRIPT_BYTES
 
     report_revision = None
-    script_failed = False
     try:
         proof, raw = capture_scope_file(data_dir, RULE_LOSSES_NAME, include_bytes=True)
         if raw is None:
@@ -1016,7 +1027,7 @@ def get_publication_rule_report(data_dir, token):
         try:
             script, _ = capture_scope_file(data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES)
         except (OSError, ValueError, RecursionError):
-            script_failed = True
+            report_revision = None
             raise
         if not script['exists'] or script['sha256'] != expected_script:
             return [], None
@@ -1032,7 +1043,9 @@ def get_publication_rule_report(data_dir, token):
     except (OSError, ValueError, RecursionError):
         pass
     logging.getLogger(__name__).warning('Cannot verify saved publication pronunciation warnings.')
-    return [{'reason': 'unavailable'}], None if script_failed else report_revision
+    if report_revision is not None and not _has_readable_active_script(data_dir):
+        report_revision = None
+    return [{'reason': 'unavailable'}], report_revision
 
 
 def _get_unbound_rule_losses(manager):
