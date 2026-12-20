@@ -2327,6 +2327,12 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # One accidental pair (С… in cp1251 or Å followed by NBSP in
         # cp1252) can spell a plausible character. Require two before
         # overruling legacy evidence. Unrelated scripts like ß… never vote.
+        # In cp1251, Р or С before punctuation can spell a UTF-8 Cyrillic
+        # letter repeatedly. В before NBSP spells NBSP. Discount isolated
+        # pairs only beside independent legacy letters in this run. Keep
+        # consecutive UTF-8 letters and mixed title delimiters as evidence.
+        if name == 'cp1251' and target is None and re.search(r'[\udcc0-\udcff]', text):
+            text = re.sub(r'(?<![\u0400-\u04ff])[\u0400-\u04ff\xa0](?![\u0400-\u04ff])', ' ', text)
         plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(text)
                      if _is_epub_utf8_reading_plausible(m[0], name))
         suspect = target is None and next(plausible, None) is not None and next(plausible, None) is not None
@@ -2547,12 +2553,17 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
         if not label or not raw.startswith(b'<?xml'):
             return raw, []
         try:
-            codecs.lookup(label)
+            codec = codecs.lookup(label)
         except LookupError:
             pass
         except ValueError:
             return raw, []
         else:
+            # An ASCII XML prefix rules out both byte orders of UTF-16.
+            if codec.name.startswith('utf-16'):
+                raise EpubMarkupRefusal(
+                    f'EPUB resource declares {label} but lacks UTF-16 markup bytes. '
+                    f'Correct the XML encoding declaration: {resource!r}')
             return raw, []
     try:
         _check_retained_epub_xml_declaration(raw)
@@ -2582,9 +2593,9 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
         utf8 = None
 
     if declared is not None and (utf8 is None or refusal is None):
-        if utf8 is not None and name in ('gbk', 'gb18030'):
+        if utf8 is not None and name in ('gbk', 'gb18030', 'shift_jis', 'cp932'):
             return _get_short_navigation_reading(
-                raw, resource, evidence, utf8, declared, exporting=exporting)
+                raw, resource, evidence, utf8, declared, name, exporting=exporting)
         # Expat cannot stream a multibyte NCX. Only its parser copy changes.
         if exporting:
             return raw, []
@@ -2592,17 +2603,19 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
     if name and not multibyte:
         if refusal is None or retained_only:
             return raw, []
-        # A lone Cyrillic character can be a capital and punctuation in
-        # genuine Windows-1251. Keep the declaration on that short tie.
-        if name == 'cp1251' and re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', utf8):
+        # A single sequence may be a Cyrillic capital and punctuation
+        # (С…) or two Cyrillic letters (Её). Keep Я… vs U+07C5 refused.
+        if name == 'cp1251' and re.fullmatch(r'[\x00-\x7f]*[^\x00-\x7f][\x00-\x7f]*', utf8):
             try:
                 declared = raw.decode(name)
             except UnicodeDecodeError:
                 pass  # Only UTF-8 decodes, for example И (D0 98).
             else:
-                if exporting:
-                    return raw, []
-                return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
+                if (re.search(r'[\u0400-\u04ff]', utf8)
+                        or re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff]{2}[\x00-\x7f]*', declared)):
+                    if exporting:
+                        return raw, []
+                    return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
         # A single cross-script pair can still be a coincidence. Require
         # independent Latin letters before accepting a Latin UTF-8 title.
         latin = (name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252')
@@ -2615,8 +2628,8 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
     return encode_epub_markup_as_utf8(utf8, preserve_declaration_limit=True), warnings
 
 
-def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, *, exporting):
-    """Resolve short Chinese labels when both readings are strict (#2957)."""
+def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name, *, exporting):
+    """Resolve short navigation labels when both readings are strict."""
     try:
         pairs = [(u, g) for u, g in zip(_get_navigation_labels(utf8),
                                         _get_navigation_labels(declared), strict=True)
@@ -2628,11 +2641,18 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, *, ex
             return raw, []
         return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
     labels = ''.join(u[0] for u, _ in pairs)
-    choice = evidence.get_heading_choice(resource, pairs) if evidence else None
-    if choice is None:
-        choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
-    if choice == 'tie':
-        choice = evidence.package_choice if evidence else None
+    if name in ('shift_jis', 'cp932'):
+        # Both codecs can read a short UTF-8 title such as はじめに.
+        # Never silently narrate the conflicting Japanese reading.
+        if re.search(r'[\u3040-\u30ff\u3400-\u9fff]', labels):
+            raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
+        choice = None
+    else:
+        choice = evidence.get_heading_choice(resource, pairs) if evidence else None
+        if choice is None:
+            choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
+        if choice == 'tie':
+            choice = evidence.package_choice if evidence else None
     warnings = []
     if choice in (None, 'declared_by_tier', 'utf-8_by_tier'):
         warnings.append({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
@@ -2647,16 +2667,19 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, *, ex
 
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
-    reading, warnings = _get_navigation_reading(raw, resource, evidence, exporting=False)
-    if warnings or reading != raw:
-        return reading, warnings
     labels = get_epub_mixed_navigation_labels(
         raw, resource, include_titles=True, include_ambiguous=True)
     warnings = [warning for *_, warning in labels if warning is not None]
     if any(warning['reason'] == 'mixed_navigation_label' for warning in warnings):
         return None, warnings
     titles = [row for row in labels if row[3] is None or row[3]['label_position'] is None]
-    return _replace_navigation_text(raw, titles, None), warnings
+    # As on export, decide the encoding after replacing damaged headings.
+    # The removed title may have held the last non-UTF-8 byte.
+    repaired = _replace_navigation_text(raw, titles, None)
+    reading, notices = _get_navigation_reading(repaired, resource, evidence, exporting=False)
+    if notices:
+        warnings = [w for w in warnings if w['reason'] != 'ambiguous_mixed_encoding']
+    return reading, warnings + notices
 
 
 def _replace_navigation_text(raw, labels, replacement_title):
