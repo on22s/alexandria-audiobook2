@@ -9,6 +9,9 @@ on:
       - 'app/requirements.txt'
       - 'app/constraints-fastapi.txt'
       - 'install.js'
+      - '.github/workflows/pip-audit.yml'
+      - '.github/pip-audit-exclusions.txt'
+      - 'tools/check_pip_audit.py'
 permissions:
   contents: read
 
@@ -24,19 +27,23 @@ jobs:
           python-version: '3.10'
       - name: Install pip-audit
         run: python -m pip install pip-audit==2.9.0
-      - name: Audit direct runtime requirements
+      - name: Audit runtime requirements
         shell: bash
         run: |
           set -euo pipefail
           cat .github/pip-audit-exclusions.txt
-          # Resolve ranges as well as pins. Resolving the entire dependency tree
-          # would select PyPI torch instead of the platform build from torch.js.
+          # Pin direct requirements first. pip-audit 2.9.0 still runs pip and
+          # includes transitive PyPI dependencies, even with --no-deps.
           # install.js also pins Qwen TTS and CMake directly in app/env.
           python -m pip install --dry-run --ignore-installed --no-deps --report resolved.json -r app/requirements.txt qwen-tts==0.1.1 cmake==3.31.10
           jq -er '.install[].metadata
             | select((.name | ascii_downcase | gsub("[-_.]+"; "-")) != "en-core-web-sm")
             | "\(.name)==\(.version)"' resolved.json > audit-pins.txt
-          python -m pip_audit --strict --no-deps --aliases -r audit-pins.txt 2>&1 | tee pip-audit.txt
+          # Keep all findings visible. --ignore-vuln alone matches IDs and aliases
+          # across packages and versions, even after a dependency changes.
+          status=0
+          python -m pip_audit --strict --no-deps --aliases -r audit-pins.txt --format json > pip-audit.json || status=$?
+          python tools/check_pip_audit.py .github/pip-audit-exclusions.txt pip-audit.json "$status"
       # Review the affected package and CVE aliases for reachability in AA2
       # before filing an issue or recording a reason it does not apply.
       - name: Upload audit results
@@ -46,7 +53,7 @@ jobs:
           name: pip-audit
           path: |
             audit-pins.txt
-            pip-audit.txt
+            pip-audit.json
             .github/pip-audit-exclusions.txt
           include-hidden-files: true
           if-no-files-found: warn
