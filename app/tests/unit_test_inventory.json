@@ -10916,6 +10916,13 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
   ]
+  , "test_issue_3278_voice_storage_book_faults": [
+    "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_only_admission_maps_generic_storage_errors"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_outcomes_match_the_shared_mapper"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_mixed_scopes_keep_caller_errors_and_non_book_modes"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_save_reports_journal_damage_and_preserves_both_files"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_script_and_scope_routes_keep_migration_actionable"
+  ]
   , "test_issue_3433_step1_estimate_resume": [
     "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_admits_progress_saved_before_3433_on_its_own_estimate"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_counts_every_chunk_of_progress_saved_under_other_settings"
