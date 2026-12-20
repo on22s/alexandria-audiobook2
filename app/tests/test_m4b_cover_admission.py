@@ -190,50 +190,86 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 loop_id = threading.get_ident()
                 tick_interval = 0.02
                 stop_heartbeat = threading.Event()
+                heartbeat_started = threading.Event()
+                heartbeat_error: list[BaseException] = []
                 ticks = 0
 
                 def beat():
                     nonlocal ticks
-                    while not stop_heartbeat.wait(tick_interval):
-                        ticks += 1
+                    try:
+                        while not stop_heartbeat.wait(tick_interval):
+                            ticks += 1
+                            if ticks == 1:
+                                heartbeat_started.set()
+                    except BaseException as exc:
+                        heartbeat_error.append(exc)
+                        raise
+
+                def wait_for_heartbeat():
+                    deadline = time.monotonic() + 10.0
+                    while not heartbeat_started.wait(tick_interval):
+                        if heartbeat_error or not heartbeat.is_alive() or time.monotonic() >= deadline:
+                            break
 
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
-                    task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
-                    arrived_wait = asyncio.create_task(asyncio.to_thread(arrived.wait, 10.0))
                     heartbeat = threading.Thread(target=beat, name='cover-heartbeat')
                     heartbeat.start()
                     try:
-                        while not task.done() and not arrived_wait.done():
-                            before = ticks
-                            await asyncio.wait(
-                                {task, arrived_wait},
-                                timeout=tick_interval,
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-                            # A process pause stops both threads. Only count ticks the
-                            # peer actually ran while the event loop could not respond.
-                            self.assertLess(ticks - before, 20, 'event loop stalled before decode')
-                        self.assertTrue(arrived.is_set())
-                        self.assertTrue(threads)
-                        self.assertNotIn(loop_id, threads)
-                        self.assertEqual(200, (await client.get('/ping')).status_code)
-                        self.assertFalse(release.is_set())
-                        self.assertFalse(task.done())
-                        self.assertNotIn(loop_id, threads)
+                        await asyncio.to_thread(wait_for_heartbeat)
+                        if heartbeat_error:
+                            raise heartbeat_error[0]
+                        self.assertTrue(heartbeat_started.is_set(), 'heartbeat did not start')
+                        self.assertTrue(heartbeat.is_alive(), 'heartbeat exited before upload')
+                        task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
+                        arrived_wait = asyncio.create_task(asyncio.to_thread(arrived.wait, 10.0))
+                        try:
+                            while not task.done() and not arrived_wait.done():
+                                before = ticks
+                                cpu_before = time.thread_time()
+                                await asyncio.wait(
+                                    {task, arrived_wait},
+                                    timeout=tick_interval,
+                                    return_when=asyncio.FIRST_COMPLETED,
+                                )
+                                if heartbeat_error:
+                                    raise heartbeat_error[0]
+                                self.assertTrue(heartbeat.is_alive(), 'heartbeat exited before decode')
+                                # A process pause stops both threads and burns no CPU on the
+                                # loop thread. Count peer ticks for GIL-releasing blocks and
+                                # loop-thread CPU time for GIL-holding blocks.
+                                self.assertLess(ticks - before, 20, 'event loop stalled before decode')
+                                self.assertLess(time.thread_time() - cpu_before, 0.4, 'event loop stalled before decode')
+                            if heartbeat_error:
+                                raise heartbeat_error[0]
+                            self.assertTrue(heartbeat.is_alive(), 'heartbeat exited before decode')
+                            self.assertTrue(arrived.is_set())
+                            self.assertTrue(threads)
+                            self.assertNotIn(loop_id, threads)
+                            self.assertEqual(200, (await client.get('/ping')).status_code)
+                            self.assertFalse(release.is_set())
+                            self.assertFalse(task.done())
+                            self.assertNotIn(loop_id, threads)
+                            if heartbeat_error:
+                                raise heartbeat_error[0]
+                            self.assertTrue(heartbeat.is_alive(), 'heartbeat exited during admission check')
+                        finally:
+                            stop_heartbeat.set()
+                            arrived.set()
+                            timer = stop_watchdog()
+                            try:
+                                await arrived_wait
+                            finally:
+                                try:
+                                    response = await task
+                                finally:
+                                    if timer is not None:
+                                        self.assertFalse(timer.is_alive())
                     finally:
                         stop_heartbeat.set()
-                        arrived.set()
-                        timer = stop_watchdog()
                         heartbeat.join(20.0)
-                        try:
-                            await arrived_wait
-                        finally:
-                            try:
-                                response = await task
-                            finally:
-                                self.assertFalse(heartbeat.is_alive())
-                                if timer is not None:
-                                    self.assertFalse(timer.is_alive())
+                        self.assertFalse(heartbeat.is_alive())
+                    if heartbeat_error:
+                        raise heartbeat_error[0]
                     self.assertNotIn(loop_id, threads)
                     self.assertEqual(200, response.status_code, response.text)
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
