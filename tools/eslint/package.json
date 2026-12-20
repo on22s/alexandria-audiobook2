@@ -1,0 +1,8 @@
+{
+  "name": "aa2-frontend-eslint",
+  "private": true,
+  "dependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-html": "8.2.1"
+  }
+}
