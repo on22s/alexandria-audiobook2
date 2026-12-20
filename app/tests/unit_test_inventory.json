@@ -22692,12 +22692,17 @@
   ]
   , "test_tight_selection": [
     "tests.test_tight_selection.TightSelectionTests.test_all_five_chains_dispatch_only_pending_arms_under_the_planned_key"
+    , "tests.test_tight_selection.TightSelectionTests.test_bad_build_receipts_preserve_the_reason_for_refusal"
     , "tests.test_tight_selection.TightSelectionTests.test_builder_records_full_archive_receipt"
+    , "tests.test_tight_selection.TightSelectionTests.test_cli_uses_the_legacy_alias_and_orders_fresh_arms"
+    , "tests.test_tight_selection.TightSelectionTests.test_extension_requires_its_own_build_record_even_with_a_valid_gate"
+    , "tests.test_tight_selection.TightSelectionTests.test_gate_replacement_between_reads_cannot_supply_a_score"
     , "tests.test_tight_selection.TightSelectionTests.test_keys_cover_complete_names_content_source_seed_and_line_count"
     , "tests.test_tight_selection.TightSelectionTests.test_missing_corrupt_and_ambiguous_receipts_cannot_select_a_score"
     , "tests.test_tight_selection.TightSelectionTests.test_only_matching_history_can_skip_including_measured_zero"
     , "tests.test_tight_selection.TightSelectionTests.test_resume_remeasures_only_invalid_arms_and_requires_tight_for_extensions"
     , "tests.test_tight_selection.TightSelectionTests.test_stale_or_ambiguous_gate_never_authorizes_history"
+    , "tests.test_tight_selection.TightSelectionTests.test_unreadable_measurement_evidence_leaves_its_arm_pending"
   ]
   , "test_time_skip_traits": [
     "tests.test_time_skip_traits.TimeSkipScorerTest.test_a_correct_timeline_passes_and_an_adult_mind_fails"

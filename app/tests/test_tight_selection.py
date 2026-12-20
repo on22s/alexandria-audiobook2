@@ -148,6 +148,96 @@ class TightSelectionTests(unittest.TestCase):
         doc = json.loads((output / "arms.json").read_text())
         self.assertEqual(hashlib.sha256(json.dumps(inputs).encode()).hexdigest(), doc.get("selection_input"))
 
+    def test_gate_replacement_between_reads_cannot_supply_a_score(self):
+        tag = self.legacy
+        self.record(tag)
+        self.assertEqual(0.8, selection._get_measured_score(self.root, tag, "control", 6))
+
+        def replace_gate(path, *args):
+            doc = json.loads(path.read_text())
+            doc.update(ecapa_scores=[0.7] * 6, median_ecapa=0.7)
+            path.write_text(json.dumps(doc))
+            return gate.get_completed_identity_gate(path, *args)
+
+        with patch.object(selection, "get_completed_identity_gate", side_effect=replace_gate):
+            self.assertIsNone(selection._get_measured_score(self.root, tag, "control", 6))
+        self.assertEqual(0.7, selection._get_measured_score(self.root, tag, "control", 6))
+
+    def test_unreadable_measurement_evidence_leaves_its_arm_pending(self):
+        tag, _ = self.plan()
+        self.record(tag)
+        metadata = self.work / tag / "control/val/metadata.jsonl"
+        artifact = self.gates / f"tight_gate__{tag}__control.json"
+        original = json.loads(artifact.read_text())
+        huge = dict(original, threshold=10**400)
+        for path, bad in ((artifact, None), (artifact, "[" * 3000),
+                          (artifact, json.dumps(huge)), (metadata, "{}"), (metadata, "null")):
+            with self.subTest(path=path.name, value=str(bad)[:20]):
+                previous = path.read_bytes()
+                if bad is None:
+                    path.unlink()
+                else:
+                    path.write_text(bad)
+                try:
+                    self.assertEqual((tag, ("control",)), self.plan())
+                except (KeyError, OSError, TypeError, OverflowError, RecursionError) as exc:
+                    self.fail(f"Unreadable evidence escaped the planner: {exc}")
+                finally:
+                    path.write_bytes(previous)
+        self.assertEqual((tag, ()), self.plan())
+
+    def test_bad_build_receipts_preserve_the_reason_for_refusal(self):
+        tag, _ = self.plan()
+        path = self.record(tag)
+        doc = json.loads(path.read_text())
+        for edit, reason in (({"selection_input": "other"}, "selection inputs do not match"),
+                             ({"arms": {"tight": {}}}, "invalid selection build")):
+            path.write_text(json.dumps(dict(doc, **edit)))
+            with self.assertRaises(SystemExit) as refusal:
+                self.plan()
+            self.assertIn(tag, str(refusal.exception))
+            self.assertEqual(reason, str(refusal.exception.__cause__))
+        path.write_text(json.dumps(dict(doc, seed=True)))
+        with self.assertRaisesRegex(ValueError, "invalid selection build"):
+            selection._read_build(path, 1)
+        path.unlink()
+        legacy = self.record(self.legacy)
+        legacy.write_text("[" * 3000)
+        try:
+            with self.assertRaisesRegex(SystemExit, "Refusing unverified"):
+                self.plan()
+        except RecursionError as exc:
+            self.fail(f"Malformed history blocked the fresh directory check: {exc}")
+
+    def test_extension_requires_its_own_build_record_even_with_a_valid_gate(self):
+        key, _ = self.plan()
+        receipt = self.record(key, ("middle",))
+        self.assertEqual((key, ()), self.plan(arm="middle"))
+        doc = json.loads(receipt.read_text())
+        del doc["arms"]["middle"]
+        receipt.write_text(json.dumps(doc))
+        self.assertEqual((key, ("middle",)), self.plan(arm="middle"))
+
+    def test_cli_uses_the_legacy_alias_and_orders_fresh_arms(self):
+        import subprocess
+
+        runtime = self.root / "ab_test_runtime"
+        runtime.mkdir()
+        self.work = runtime / "tight_selection"
+        self.gates = runtime / "experiments"
+        self.gates.mkdir()
+        alias = "Mix-42.zip"
+        tag = "Mix_42_s20260905"
+        self.record(tag)
+        key = self.plan(self.second)[0]
+        for archive, arm, expected in ((self.first, "pair", tag), (self.second, "half", key),
+                                       (self.second, "pair", key + " control tight")):
+            result = subprocess.run([sys.executable, selection.__file__, alias, str(archive),
+                                     str(self.book), "20260905", "6", arm], cwd=self.root,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(expected, result.stdout.strip())
+
     def test_all_five_chains_dispatch_only_pending_arms_under_the_planned_key(self):
         from tests.test_support import (copy_bash_fixture, get_bash_path, run_bash_fixture,
                                         write_python_bash_fixture)
