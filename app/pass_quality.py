@@ -3981,9 +3981,14 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
     if not prefix and not suffix:
         return {}
     whole = prefix + text + suffix
-    paired = _paired_quote_intervals(whole, 0, len(whole), [])
+    # A punctuation-only opener can look like a closer, especially when
+    # the next quote touches this one. The cut already gives us the pair.
+    carried = len(prefix) + len(leading) if prefix.startswith(("«", "»")) else 0
+    paired = _paired_quote_intervals(whole, carried, len(whole), [])
     if paired is None:
         return {}
+    if carried:
+        paired.insert(0, (0, carried - 1))
     singles = get_single_quoted_speech_spans(whole, mixed_siblings=mixed_siblings)
     bounds = _get_pause_bounds(before, whole, after)
     outer = _get_outer_quote_intervals(paired, _get_auto_pause_singles(whole, singles, *bounds))
@@ -4032,6 +4037,11 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis):
         local = {(a, b, "SPOKEN") for a, b in intervals
                  if _PAUSE_BODY.fullmatch(text, a + 1, b)}
         reading["auto_quote_pauses"] = sorted(local.union(analysis.get("auto_quote_pauses", ()), edges))
+        # Reading the closer as an opener can swallow narration after
+        # the pauses. Only offer a partition if every pair is a pause.
+        if (leading and intervals and intervals[0][0] == len(leading)
+                and len(local) == len(intervals) and not spans):
+            reading["auto_quote_spans"] = reading["auto_quote_pauses"]
     return reading
 
 
@@ -6673,10 +6683,10 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 continue
             same_row = offsets[index] < words if before else offsets[index + 1] > words
             expected, actual = punctuation(attached), punctuation(mark)
-            # A changed tail still belongs to its words if the reply
-            # supplies independent marks for every following pause.
-            separate = same_row and len(candidates) > count
-            if not separate and expected and actual and expected.isdisjoint(actual):
+            # Changing ? to ! cannot detach a tail from its words. Only
+            # a boundary above or another mark can prove the next pause.
+            reserved = same_row and (before or len(candidates) > count)
+            if not reserved and expected and actual and expected.isdisjoint(actual):
                 continue
             if spoken(rows[index]) and (same_row or len(candidates) > count):
                 if before:

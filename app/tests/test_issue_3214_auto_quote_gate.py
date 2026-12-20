@@ -1048,10 +1048,28 @@ class AutoQuoteGateTests(unittest.TestCase):
         spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
         self.assertFalse(worker.validate_segment_for_params(chunks[0], spoken, self.params, analysis)["passed"])
 
-    def test_changed_tail_can_still_hide_a_missing_pause(self):
-        # #3342 accepts a changed exclamation on the only remaining mark.
-        rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait…!"}, *narrated("he said.")]
-        self.assert_pause_reply("Tom looked over. “Wait…?” “…!” he said.", rows, True, exact=False)
+    def test_changed_worded_tail_cannot_supply_the_next_pause(self):
+        # #3342. Even when the changed mark now matches the pause, it
+        # still belongs to the words. Keep a separate spoken turn.
+        for system in (False, True):
+            for pair in ("“”", "«»", "‘’", '""', "「」"):
+                for old, new, pause in (("?", "!", "…!"), ("?", "!", "…"), ("!", "?", "…?"),
+                                        ("？", "！", "…！"), ("", "!", "…!")):
+                    first = "Wait…" + old
+                    chunk = f"Tom looked over. {pair[0]}{first}{pair[1]} {pair[0]}{pause}{pair[1]} he said."
+                    lead, tag = narrated("Tom looked over."), narrated("he said.")
+                    self.assert_pause_reply(chunk, [*lead, spoken("Wait…" + new), *tag], False, system=system)
+                    self.assert_pause_reply(chunk, [*lead, spoken(first), spoken(pause), *tag], True, system=system)
+
+    def test_changed_tail_keeps_a_separate_pause_on_retry(self):
+        chunks = ["Tom looked over. “Wait…?” “…!” he said."]
+        lead, tag = narrated("Tom looked over."), narrated("he said.")
+        bad = [*lead, spoken("Wait…!"), *tag]
+        good = [*lead, spoken("Wait…?"), spoken("…!"), *tag]
+        saved = self.assert_worker_prefix(chunks, good, system=True, retry=bad)
+        self.assertEqual(good, saved)
+        self.assert_worker_recovery(chunks, [bad], ["clean"], exact=False, counted=False)
+        self.assert_pause_reply(chunks[0], [*lead, spoken("Wait! …!"), *tag], True, exact=False)
 
     def test_conflicting_mark_still_attaches_to_first_ellipsis(self):
         # #3343 accepts a conflicting exclamation between two marks in one row.
@@ -1128,23 +1146,24 @@ class AutoQuoteGateTests(unittest.TestCase):
             rows = [{"type": "SPOKEN", "text": "‘…—’"}, tail[0], *narrated("Hold, hold!"), tail[2]]
             self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
 
-    def get_worker_batches(self, chunks, replies, *, system, retry=None):
+    def get_worker_batches(self, chunks, replies, *, system, retry=None, retry_index=0):
         self.params.model_system = system
         self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
         decisions = worker.get_step1_quote_decisions(chunks, self.params)
         analyses = iter(pq.iter_chunk_quote_analyses(chunks))
         batches, resolutions = [], []
         for index, rows in enumerate(replies):
+            attempt = retry if index == retry_index else None
             client = Mock()
             create = client.chat.completions.create
             create.side_effect = [SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content=json.dumps(reply)), finish_reason="stop")], usage=None)
-                for reply in ([retry] if retry else []) + [rows] * 5]
+                for reply in ([attempt] if attempt else []) + [rows] * 5]
             saved = worker.segment_chunk_adaptively(
                 client, "mock", chunks[index], self.params, quote_analysis=next(analyses),
                 quote_decision=decisions[index][:2], resolution_sink=resolutions)
             self.assertTrue(saved)
-            self.assertEqual(create.call_count, 0 if decisions[index][1] else 2 if retry else 1)
+            self.assertEqual(create.call_count, 0 if decisions[index][1] else 2 if attempt else 1)
             batches.append(saved)
         return batches, resolutions
 
@@ -1677,15 +1696,32 @@ class AutoQuoteGateTests(unittest.TestCase):
             pq.is_completed_prefix_matching(clean, chunks, 1, auto_quote_roles=True, model_system=True, **controls)
         )
 
-    def test_pause_after_a_guillemet_cut_still_allows_narration(self):
-        # #3368. The unresolved guillemet cut hides the complete pause.
+    def test_pause_after_a_guillemet_cut_retries_narration(self):
+        # #3368. Retry only the chunk that lost the complete spoken turn.
         chunks = ["«...", "—»‘?…’ The latch fell."]
-        for role in ("SPOKEN", "NARRATOR"):
-            rows = [[{"type": "SPOKEN", "text": "«..."}],
-                    [{"type": "SPOKEN", "text": "—»"}, {"type": role, "text": "‘?…’"}, *narrated("The latch fell.")]]
-            saved, resolutions = self.get_worker_batches(chunks, rows, system=True)
-            self.assertEqual(saved, rows)
+        good = [spoken("—»"), spoken("‘?…’"), *narrated("The latch fell.")]
+        bad = [good[0], *narrated("‘?…’", "The latch fell.")]
+        for system in (False, True):
+            first = [spoken("«...")]
+            saved, resolutions = self.get_worker_batches(chunks, [first, good], system=system,
+                                                         retry=bad, retry_index=1)
+            self.assertEqual(saved, [first, good])
+            self.assert_worker_recovery(chunks, [first, bad], resolutions, exact=False, counted=False)
             self.assert_worker_recovery(chunks, saved, resolutions)
+
+    def test_complete_pauses_after_a_cut_keep_the_following_narration(self):
+        for pair in ("«»", "»«", "“”", '""', "「」", "‘’"):
+            keep = pair in ("«»", "»«", "‘’")
+            left, right = pair[0] + "...", "—" + pair[1]
+            before = (left, [spoken(left if keep else "...")])
+            half = spoken(right if keep else "—")
+            for quote in ("‘?…’", "‘…’", "‘— …’", "“…?”", "「…！」", '"...!"', "«…!»"):
+                mark = quote if quote.startswith("‘") else quote[1:-1]
+                chunk = right + quote + " The latch fell."
+                for system in (False, True):
+                    for role in ("NARRATOR", "SPOKEN"):
+                        rows = [half, {"type": role, "text": mark}, *narrated("The latch fell.")]
+                        self.assert_pause_reply(chunk, rows, role == "SPOKEN", before=before, system=system)
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
