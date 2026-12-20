@@ -71,9 +71,9 @@ single promotion score.
 
 **Every adapter row below was trained on the DEFAULT prompt shape** unless its
 recipe says otherwise: `build_examples` renders each training row through
-`load_attribute_prompts()`, the shipped system prompt plus the
+`load_attribute_prompts()`, which returns the shipped system prompt and the
 `ESTABLISHED ROSTER: ... / ENTRIES: [{"n", "type", "text", previous_context,
-next_context}]` user format. The adapter learns that input shape along
+next_context}]` user template. The adapter learns that input shape along
 with the task. Serve it under a different prompt and the gain does not carry:
 the rights-clean adapter (+11.7 on its own prompt) under `--prompt-variant
 michel` with reasoning low: **75.8 to 72.9, −2.9** (+73/−95, p=0.10, four books;
@@ -141,7 +141,7 @@ still holds ~62 GB of bf16 experts.
 
 | mode (stored value) | name users see | what pass 1 does | evidence |
 |---|---|---|---|
-| `auto` (default; every three-pass result above was measured with it) | Quote marks first, model for the rest (recommended) | quote marks where they split the chunk into more than one region and the segment gate passes; the model for the rest, in practice ~7% of chunks and almost all narration-only | manifests `pipeline_repeats/run*.json.threepass_manifest.json`: 90/99 and 79/90 chunks `quote_presegmented` |
+| `auto` (default; every three-pass result above was measured with it) | Quote marks first, model for the rest (recommended) | quote marks where they split the chunk into more than one region and the segment gate passes; the model for the rest, in practice ~7% of chunks. Almost all of those fallback chunks are narration-only. | manifests `pipeline_repeats/run*.json.threepass_manifest.json`: 90/99 and 79/90 chunks `quote_presegmented` |
 | `quotes` (issue #588) | Quote marks only (no Step 1 model calls) | never the model: quoted text is dialogue, everything else narration, `quote_forced` in the manifest for chunks the gate did not vouch for; a targeted single-quoted chunk it cannot certify (sibling speeches the analyzer did not adopt, or an unresolved single-quote range that nests a paired quote) is returned `quote_forced`, not `quote_presegmented`; a run on a book with no quote marks in more than half its chunks is refused before it starts | a plain quote segmenter finds **99.84%** of PDNC's 44,812 hand-labelled quotation spans across all 28 novels (`quote_segmenter_pdnc_20260918.json`); 12k chars of Emma through DeepSeek: pass 1 in 0.06 s, four model calls total (`--segmentation quotes`) |
 | `lexical` | Quote-aware (quoted terms as narration) | the same deterministic quote split as `quotes`, but strongly signalled quoted terms (for example "known as X") are narration; in a chunk where a paired quote is nested inside single-quoted speech, or an unresolved single-quote range nests one, it abstains to the model like `auto` instead of pre-segmenting inside out | no measurement recorded in this table |
 | `llm` | Model only | always the model | the old `three_pass_presegment_quotes: false` |
@@ -277,8 +277,9 @@ served prompt:
 | narration entries | unmarked running text | **`[n] text`** |
 | expected answer | the spoken lines only (~7 objects) | **every entry (25), `NARRATOR` for narration** |
 
-So it was not a shorter preamble. It was a different task: name the speakers of
-the quoted lines, against label all 25 marked entries. The missing clause is
+So it was not a shorter preamble. It was a different task. The first build asked
+the model to name the speakers of the quoted lines. The shipped prompt asks it to
+label all 25 marked entries. The missing clause is
 exactly the one #616 added because models were dropping narration. `build_window25
 _michel2_full_20260924.py` now **imports** `MICHEL2_SYSTEM`, `MICHEL2_INSTRUCTION`
 and `surround_passage` from `attribution_prompt_variants` instead of carrying
@@ -754,7 +755,8 @@ names. Distinct speakers predicted are 45–51 against gold's 52, and prediction
 entropy 4.66–4.84 against gold's 4.82, at every rung and in both arms.
 
 So quantisation degrades *discrimination* diffusely, breaking nothing
-structural. What drops is picking among several plausible characters.
+structural. The lower-precision model gets worse at choosing among several
+plausible speakers.
 
 What the adapter does about that, splitting the 176 rows by what the BASE did at
 high versus low quant (Q4_K_M and IQ3_M, both from tnr-4, so no cross-GPU drift
@@ -1472,8 +1474,8 @@ than a null on every book, but the total is unchanged.
 So the reframing's effect is **base-dependent: +5.2 and +3.0 on two ~8B bases,
 0.0 on Muse.** The reading that fits is that #616 fixes a compliance failure the
 weak bases had and the strong one never did. `index_head_check` was rejecting
-dropped `[n]` entries from small models, not from Muse. That is an
-inference, and the mechanism above is still open.
+dropped `[n]` entries from small models, not from Muse. That compliance-failure
+explanation is an inference, and the mechanism above is still open.
 
 **The mechanism is NOT established, and the obvious explanation is false.** The
 natural reading is that the fix teaches the model to label narration, and

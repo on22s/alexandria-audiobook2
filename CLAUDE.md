@@ -638,7 +638,7 @@ the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; a full unsharded `ready.sh` run took about an hour in December 2026, not the 08-16 runs; run one shard instead |
+| full unit suite, unsharded (CPU) | **~1 hr** | At least 18,000 tests. A full unsharded `ready.sh` run took about an hour in December 2026. That measurement is not from the 08-16 runs. Run one shard instead. |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
