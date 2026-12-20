@@ -977,6 +977,13 @@ for (const badShadow of [
   assert.strictEqual(res.ok, false, `expected failure for shadow: ${badShadow}`);
 }
 
+for (const color of ['oklch(0 0 0)', 'color(srgb 0 0 0)', 'lab(0 0 0)']) {
+  for (const shadow of [`inset 0 0 0 4px ${color}`, `0 0 0 4px ${color} inset`]) {
+    assert.strictEqual(audit.parseBoxShadows(shadow)[0]?.inset, true, shadow);
+  }
+}
+assert.strictEqual(audit.parseBoxShadows('color(--inset 0 0 0) 0px 0px 0px 8px')[0]?.inset, false);
+
 // Earlier offset, blurred, or unparseable outer shadows must fail closed against later collars.
 for (const occludedStack of [
   'rgb(0, 0, 0) 1px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
@@ -984,6 +991,7 @@ for (const occludedStack of [
   'rgb(0, 0, 0) 0px 0px 4px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgb(0, 0, 0) 1px 0px 0px -10px, rgb(255, 238, 102) 0px 0px 0px 2px',
   'oklch(0 0 0) 0px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'oklch(0 0 0) 1px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
   '1px 0 0 8px black, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgb(0, 0, 0) 0px 0px 0px 1rem, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgb(0, 0, 0) 0px, rgb(255, 238, 102) 0px 0px 0px 2px',
@@ -1008,6 +1016,8 @@ for (const visibleStack of [
   'rgb(255, 238, 102) 0px 0px 0px 2px, rgb(0, 0, 0) 1px 0px 0px 8px',
   'rgb(255, 238, 102) 0px 0px 0px 2px, oklch(0 0 0) 0px 0px 0px 8px',
   'rgb(0, 0, 0) 0px 0px 0px 4px inset, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'inset 0 0 0 4px oklch(0 0 0), rgb(255, 238, 102) 0px 0px 0px 2px',
+  'oklch(0 0 0) 0px 0px 0px 4px inset, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgba(0, 0, 0, 0) 1px 0px 4px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgba(0, 0, 0, 0) 0px 0px 0px 2px, rgb(255, 238, 102) 0px 0px 0px 2px',
   'rgb(0, 0, 0) 0px 0px 0px -2px, rgb(255, 238, 102) 0px 0px 0px 2px',
@@ -1144,14 +1154,17 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
             (2, f'{black} 0 0 4px 8px, {yellow} 0 0 0 2px', False),
             (2, f'{yellow} 0 0 0 2px, {black} 1px 0 0 8px', True),
             (2, f'inset 0 0 0 4px {black}, {yellow} 0 0 0 2px', True),
+            (2, f'inset 0 0 0 4px oklch(0 0 0), {yellow} 0 0 0 2px', True),
+            (2, f'0 0 0 4px oklch(0 0 0) inset, {yellow} 0 0 0 2px', True),
+            (2, f'1px 0 0 8px oklch(0 0 0), {yellow} 0 0 0 2px', False),
             (2, f'rgba(0, 0, 0, 0) 1px 0 4px 8px, {yellow} 0 0 0 2px', True),
             (2, f'{black} 0 0 0 -2px, {yellow} 0 0 0 2px', True),
         ]
         styles = []
         markup = ['<style>body{background:black}button{position:absolute;top:40px;'
-                  'width:40px;height:40px;background:black;border:0;border-radius:0;outline:3px solid black}</style>']
+                  'width:94px;height:38px;background:black;border:0;border-radius:0;outline:3px solid black}</style>']
         for i, (offset, shadow, _) in enumerate(cases):
-            markup.append(f'<button style="left:{20 + i * 70}px;outline-offset:{offset}px;box-shadow:{shadow}"></button>')
+            markup.append(f'<button style="left:{20 + i * 124}px;outline-offset:{offset}px;box-shadow:{shadow}"></button>')
             styles.append(dict(outlineStyle='solid', outlineColor=black, outlineWidth='3px',
                                outlineOffset=f'{offset}px', boxShadow=shadow, surfaceBg=black))
         audit = STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js'
@@ -1168,18 +1181,24 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
             subprocess.run([
                 find_browser(), '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
                 '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
-                f'--user-data-dir={directory}/profile', '--window-size=1200,300', '--force-device-scale-factor=1',
+                f'--user-data-dir={directory}/profile', f'--window-size={40 + len(cases) * 124},300', '--force-device-scale-factor=1',
                 f'--screenshot={screenshot}', fixture.as_uri(),
             ], capture_output=True, check=True, timeout=45)
             with Image.open(screenshot) as image:
                 for i, (offset, shadow, visible) in enumerate(cases):
                     with self.subTest(offset=offset, shadow=shadow):
-                        right = 60 + i * 70
+                        left = 20 + i * 124
+                        right = left + 94
                         edges = [right + offset + 3]
                         if offset:
                             edges.append(right + offset - 1)
                         pixels = [image.getpixel((x, 60))[:3] for x in edges]
                         self.assertEqual(visible, (255, 238, 102) in pixels)
+                        if 'oklch(' in shadow:
+                            collar = image.crop((left - 2, 38, right + 2, 80)).convert('RGB')
+                            # The 2px collar covers 98 * 42 - 94 * 38 pixels.
+                            yellow_pixels = sum(n for n, rgb in collar.getcolors() if rgb == (255, 238, 102))
+                            self.assertEqual(544 if visible else 0, yellow_pixels)
                         self.assertEqual(visible, scores[i]['ok'])
                         self.assertAlmostEqual(17.67 if visible else 1, scores[i]['ratio'], places=2)
 

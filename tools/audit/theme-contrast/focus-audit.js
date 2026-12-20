@@ -150,8 +150,9 @@ function parseBoxShadows(boxShadow) {
     return [];
   }
   const shadows = [];
+  const insetToken = /(?:^|\s)inset(?=\s|$)/i;
   for (const raw of splitTopLevelCommas(boxShadow)) {
-    const inset = /\binset\b/i.test(raw);
+    const inset = insetToken.test(raw);
     const colorMatch = raw.match(/rgba?\([^)]+\)/i);
     if (!colorMatch) {
       shadows.push({ inset, unparseable: true });
@@ -164,7 +165,7 @@ function parseBoxShadows(boxShadow) {
     }
     const remainder = raw
       .replace(colorMatch[0], ' ')
-      .replace(/\binset\b/ig, ' ')
+      .replace(insetToken, ' ')
       .trim();
     const tokens = remainder ? remainder.split(/\s+/) : [];
     if (tokens.length < 2 || tokens.length > 4) {
@@ -201,12 +202,15 @@ function evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge) {
   const collarColors = [];
   let interrupted = false;
   for (const shadow of shadows) {
+    if (shadow.inset) {
+      continue;
+    }
     if (shadow.unparseable) {
       collarColors.length = 0;
       interrupted = true;
       break;
     }
-    if (shadow.inset || shadow.color.a <= 0) {
+    if (shadow.color.a <= 0) {
       continue;
     }
     if (shadow.offsetX !== 0 || shadow.offsetY !== 0 || shadow.blur !== 0) {
