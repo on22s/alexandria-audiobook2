@@ -16419,9 +16419,13 @@
   ]
   , "test_recovery_run_spec_matrix": [
     "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_admission_passes_receipt_seam_and_worker_uses_its_identity"
+    , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_batch_config_digest_binds_primary_and_failover_retry_keys"
     , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_before_replace_guard_refuses_live_selection_change"
+    , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_receipt_binds_every_safe_llm_profile_key_and_rejects_drift"
     , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_receipt_mutation_is_bounded_and_preserves_all_artifacts"
     , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_receipt_spec_matches_shared_resolver_and_survives_config_change"
+    , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_resume_refuses_when_any_retry_key_changes_in_config"
+    , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_retry_key_boundary_values_and_omission_change_receipt"
     , "tests.test_recovery_run_spec_matrix.RunSpecReceiptTests.test_secondary_provider_digest_binds_effective_failover_policy"
   ]
   , "test_recovery_validation_guards": [
