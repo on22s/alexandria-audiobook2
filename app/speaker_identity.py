@@ -1005,7 +1005,17 @@ _GROUP_KEYWORD_RE = re.compile(
 _GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
 _GROUP_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
 _COMPOUND_TAIL_WORD_RE = re.compile(r"\s+([^\W_]+)")
-_COMPOUND_MODIFIER_PREFIXES = frozenset({"out", "up", "down"})
+_GROUP_ARTICLES = frozenset({"a", "an", "the"})
+# Established one-alias cast labels (#1913, #3481). Only the bare definite
+# forms have this compatibility rule. The cast still refuses a second alias.
+_GROUP_LEGACY_BARE_ALIASES = frozenset({"men", "women", "family", "guards", "pupils", "class"})
+_GROUP_ROLE_NOUNS = frozenset("""
+    friend member leader captain officer doctor guide chief boss head pilot cook scout medic driver
+    soldier sailor guard singer player writer speaker voice man woman boy girl child person
+    agent worker manager director founder owner host guest client patient student teacher
+    master servant clerk porter assistant representative spokesperson commander lieutenant
+    sergeant conductor president secretary coach lawyer nurse engineer spokesman spokeswoman
+""".split())
 _GROUP_POSTNOMINAL_MODIFIERS = frozenset({
     "backstage", "upstairs", "downstairs", "abroad", "nearby",
     "present", "available", "tonight", "today",
@@ -1021,7 +1031,8 @@ _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "triplets", "quadruplets", "team", "crew", "gang", "band", "party", "committee",
     "council", "court", "jury", "audience", "mob", "staff", "class", "clan", "tribe",
     "household", "troop", "troops", "squad", "company", "assembly", "congregation",
-    "clergy", "police", "priests", "bandits",
+    "clergy", "police", "priests", "bandits", "choir", "panel", "chorus", "crowd",
+    "group", "voices", "twins", "fans", "supporters", "followers", "doctors",
 })
 _GROUP_PLURAL_DETERMINERS = frozenset({
     "all", "two", "three", "four", "five", "some", "several", "many",
@@ -1053,24 +1064,29 @@ def _is_compound_modifier_preposition(label, start, end):
     after_hyphen = end < len(label) and label[end] in _GROUP_HYPHENS
     if not before_hyphen and not after_hyphen:
         return False
-    prefix = _GROUP_WORD_TOKEN_RE.findall(label[:start].lower())
-    if before_hyphen and after_hyphen:
-        if not prefix or prefix[-1] not in _COMPOUND_MODIFIER_PREFIXES:
-            return False
-    else:
-        # A prefix can be part of the noun itself, as in THE IN-CROWD or THE OFF-DUTY CREW.
-        if not before_hyphen and all(
-                word in {"a", "an", "the"} or word in _GROUP_PLURAL_DETERMINERS
-                for word in prefix):
+    if not before_hyphen:
+        # IN-CROWD can itself be the noun. After an established plural head,
+        # ON-CALL or OUTSIDE-THE-GATE instead starts a description.
+        prefix = _GROUP_WORD_TOKEN_RE.findall(label[:start].lower())
+        if all(word in _GROUP_ARTICLES or word in _GROUP_PLURAL_DETERMINERS
+               for word in prefix):
             return True
         head_prefix, has_possessive, _ = get_speaker_head_after_possessive(label[:start])
         if is_plural_speaker_head(head_prefix, preposition=label[start:end].lower(),
                                   has_possessive=has_possessive):
             return False
-    # STAND-IN CHORUS and OUT-OF-TOWN CROWD have a following noun.
-    # CREW ON-CALL IN ... and THE STAND-IN end before another phrase or at EOL.
+    # Look beyond the whole hyphenated token. A following noun makes it
+    # pre-nominal, but a location (even JUST OUTSIDE ...) does not.
     following = _COMPOUND_TAIL_WORD_RE.search(label, end)
-    return bool(following and following.group(1).lower() not in _GROUP_PREPOSITIONS)
+    if not following:
+        return False
+    word = following.group(1).lower()
+    if word not in _GROUP_OR_PLURAL_HEAD_WORDS and (
+            word.endswith("ly") or word in {"just", "right", "still", "far"}):
+        location = _COMPOUND_TAIL_WORD_RE.match(label, following.end())
+        if location and location.group(1).lower() in _GROUP_PREPOSITIONS:
+            return False
+    return word not in _GROUP_PREPOSITIONS and word not in _GROUP_POSTNOMINAL_MODIFIERS
 
 
 def get_speaker_label_head(label):
@@ -1082,7 +1098,7 @@ def get_speaker_label_head(label):
         if _is_compound_modifier_preposition(label, match.start(), match.end()):
             continue
         prefix = _GROUP_WORD_TOKEN_RE.findall(label[:match.start()].lower())
-        if (prefix and all(tok in {"a", "an", "the"} for tok in prefix)
+        if (prefix and all(tok in _GROUP_ARTICLES for tok in prefix)
                 and _COMPOUND_TAIL_WORD_RE.search(label, match.end())):
             continue
         return label[:match.start()], word
@@ -1112,36 +1128,43 @@ def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
         return False
     while len(word_matches) > 1 and word_matches[-1].group().lower() in _GROUP_POSTNOMINAL_MODIFIERS:
         word_matches.pop()
+    bound_description = preposition and head_text[-1] in _GROUP_HYPHENS
     head_text = head_text[:word_matches[-1].end()]
     phrase = [match.group().lower() for match in word_matches]
     head = phrase[-1]
+    # A collective followed by a role names the role (CHORUS LEADER),
+    # otherwise the collective remains the subject even with a predicate
+    # of several words (CREW STILL FAST ASLEEP).
+    for i, subject in enumerate(phrase[:-1]):
+        if subject in _GROUP_OR_PLURAL_HEAD_WORDS:
+            return _GROUP_ROLE_NOUNS.isdisjoint(phrase[i + 1:])
     if head in _GROUP_EXCLUDED_PERSONAL_TITLES:
         return False
-    # FRIENDS and BOYS also occur as surnames in titled names. Other
-    # explicit collective nouns still count after a title (LADY GUARDS).
+    # Allow articles and modifiers before the title. FRIENDS and BOYS
+    # can be surnames, but a plural after a full name denotes a group.
+    title = next((match for match in reversed(word_matches)
+                  if match.group().lower() in _GROUP_EXCLUDED_PERSONAL_TITLES), None)
+    titled_name = title is not None and len(head_text[title.end():].lstrip(".").split()) <= 2
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
-        return not (head in {"friends", "boys"}
-                    and any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase))
+        return not (head in {"friends", "boys"} and titled_name)
     determined = has_possessive or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
-    if (determined and (preposition == "of" or any_preposition_quantifier)
+    if (determined and (preposition == "of" or any_preposition_quantifier
+                        or (preposition and head in {"two", "three", "four", "five"}))
             and head != "other" and head in _GROUP_PLURAL_DETERMINERS):
         return True
-    # Keep an unqualified name such as BENNETS singular, and keep an
-    # undeterminered titled name such as DR. ELIAS WATERS singular even with
-    # a given name before a surname ending in s. A complement supplies context
-    # for a bare plural such as HIKERS IN THE GROUP.
+    # Preserve bare titled names with initials or multiple given names.
     modifier = phrase[-2] if len(phrase) > 1 else None
-    first_title = phrase[1] if len(phrase) > 1 and phrase[0] == "ex" else phrase[0]
     if (modifier not in {"lady", "lord", "gentleman"}
-            and (modifier in _GROUP_EXCLUDED_PERSONAL_TITLES
-                 or (not determined and first_title in _GROUP_EXCLUDED_PERSONAL_TITLES)
+            and (titled_name or (title is not None and not determined)
                  or not (determined or preposition))):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
     last_word = head_text.split()[-1]
     compound = len(head) >= 2 and any(mark in last_word for mark in _GROUP_HYPHENS)
-    head_len = len(last_word) if compound else len(head)
+    # In a continuous name like WES-OF-THE-WEST a short final segment
+    # does not gain plural evidence from earlier hyphenated segments.
+    head_len = len(last_word) if compound and not bound_description else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
             and head not in _GROUP_SINGULAR_S_NAMES
@@ -1157,17 +1180,26 @@ def is_group_speaker_label(name):
         return True
     if re.search(r"\bAND\b", n):
         return True
-    if not _GROUP_KEYWORD_RE.search(n):
-        return False
     head, preposition = get_speaker_label_head(n)
-    if _GROUP_KEYWORD_RE.search(head):
-        return True
-    # A standalone direction such as "IN UNISON" has no speaker before the preposition.
     if not _GROUP_WORD_TOKEN_RE.search(head):
-        return True
+        # IN UNISON has no speaker before the preposition.
+        return bool(_GROUP_KEYWORD_RE.search(n))
     head, has_possessive, _ = get_speaker_head_after_possessive(head)
+    if re.search(r"\b(?:DUAL|UNISON|BOTH|EVERYONE|TOGETHER)\b", head):
+        return True
+    # A standalone hyphenated name need not denote its last segment.
+    # Keep explicit group keywords such as IN-CROWD protected.
+    tokens = head.split()
+    if (not preposition and not _GROUP_KEYWORD_RE.search(n) and tokens
+            and any(mark in tokens[-1] for mark in _GROUP_HYPHENS)
+            and (len(tokens) == 1 or (len(tokens) == 2 and tokens[0].lower() in _GROUP_ARTICLES))):
+        return False
+    if (not preposition and not has_possessive and len(tokens) == 2
+            and tokens[0] == "THE" and tokens[1].lower() in _GROUP_LEGACY_BARE_ALIASES):
+        return False
     return is_plural_speaker_head(
-        head, preposition=preposition, has_possessive=has_possessive, any_preposition_quantifier=True)
+        head, preposition=preposition, has_possessive=has_possessive,
+        any_preposition_quantifier=bool(_GROUP_KEYWORD_RE.search(n)))
 
 
 def is_speaker_merge_allowed(variant, canonical):

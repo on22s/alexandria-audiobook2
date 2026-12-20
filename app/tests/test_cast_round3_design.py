@@ -1179,6 +1179,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE LEADER OF THE CHORUS)", "THE LEADER OF THE (CHORUS",
             "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
+            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
             "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE TWINS' MOTHER",
             "THE OTHER OF THE BROTHERS", "THE OTHER OF THE TWO", "THE OTHER MAN",
             "THE MOST FAMOUS DETECTIVE", "THE CAPTAIN'S WIFE", "THE BOYS' MOTHER",
@@ -1222,10 +1223,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE MAN IN BLACK (DUAL)", "VOICE IN THE DARK (CHORUS)",
             "A VOICE FROM ABOVE (UNISON)", "MAN OF IRON (TOGETHER)",
             "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
-            "THE MAN IN BLACK ( DUAL )", "THE CO-EDS", "THE A-BS", "THE CO-EDS-OF-THE-WEST",
+            "THE MAN IN BLACK ( DUAL )", "THE CO-EDS", "THE A-BS",
             "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
             "LORD GUARDS IN THE HALL", "GENTLEMAN FARMERS", "GUARDS OF THE PALACE",
-            "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
+            "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE",
             "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
@@ -1660,6 +1661,53 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                      ("THE WOMEN", ())],
                     _rows_summary(saved["cast"]))
 
+    def test_qualified_aliases_match_across_cli_modes_and_file_loader(self):
+        from three_pass_generate import load_cast
+
+        groups = (
+            "THE ONE-OF-A-KIND CHORUS", "THE ON-AGAIN-OFF-AGAIN COUPLE IN THE CROWD",
+            "THE GUARDS OUTSIDE-THE-GATE", "THE SQUAD INSIDE-THE-HALL", "THE SAILORS ABOARD-THE-SHIP",
+            "THE FRIENDS OF THE MAYOR", "THE BOYS IN THE HALL", "THE LADIES OF THE TOWN",
+            "TWO DOCTORS IN THE HALL", "THE CREW ASLEEP IN THE CROWD", "THE CREW STILL ASLEEP IN THE CROWD",
+            "THE CHORUS STANDING IN THE HALL", "THE SQUAD WAITING OUTSIDE",
+            "THE LATE DR. ELIAS WATERS SUPPORTERS IN THE CROWD", "THE LATE DR. WATERS AND DR. LIN",
+        )
+        people = (
+            "THE ONE-OF-A-KIND GUIDE IN THE CROWD", "THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN",
+            "THE CREW MEMBER ASLEEP IN THE CROWD", "THE CHORUS LEADER", "THE SQUAD CAPTAIN",
+            "THE LATE DR. ELIAS WATERS FROM TOWN", "THE LATE DR. ELIAS WATERS IN THE CROWD",
+            "THE CO-EDS-OF-THE-WEST", "MRS. WATERS", "MISS BANKS",
+        )
+        for label in groups + people:
+            for aliases in (["NORA"], ["NORA", "IVO"]):
+                rows = [{"name": label, "aliases": aliases}]
+                with self.subTest(label=label, aliases=aliases), tempfile.TemporaryDirectory() as directory:
+                    folder = Path(directory)
+                    raw = folder / "raw.json"
+                    raw.write_text(json.dumps({"cast": rows}), encoding="utf-8")
+                    if label in groups:
+                        with self.assertRaisesRegex(ValueError, "protected cast alias"):
+                            load_cast(raw)
+                    else:
+                        self.assertEqual(dict.fromkeys(aliases, label), load_cast(raw)["alias_to_name"])
+                    source = folder / "book.txt"
+                    source.write_text(f"{label} spoke. Nora and Ivo replied.", encoding="utf-8")
+                    for mode in ("--incremental", "--no-incremental"):
+                        out = folder / f"{mode}.json"
+                        client = Client([rows] * cast_list.MAX_ATTEMPTS)
+                        with patch("generate_script.get_response_log_path",
+                                   return_value=str(folder / "responses.log")):
+                            code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                        if label in groups and len(aliases) == 2:
+                            self.assertEqual((1, cast_list.MAX_ATTEMPTS, False),
+                                             (code, len(client.requests), out.exists()))
+                        else:
+                            self.assertEqual((0, 1), (code, len(client.requests)))
+                            saved = json.loads(out.read_text(encoding="utf-8"))
+                            expected = [] if label in groups else aliases
+                            self.assertEqual([{"name": label, "aliases": expected}], saved["cast"])
+                            self.assertEqual(dict.fromkeys(expected, label), load_cast(out)["alias_to_name"])
+
     def test_compound_modifier_and_plural_prepositional_group_labels_reject_person_aliases(self):
         # Round 2 (#3576): compound modifiers and plural/quantified/direction heads before a
         # group-keyword prepositional phrase reject both single and double person aliases in
@@ -1731,6 +1779,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE POLICE OFFICER IN THE CROWD", "THE FAMILY DOCTOR IN THE CROWD",
             "DR. SMITH'S ASSISTANT IN THE GROUP", "MRS. VANCE OF THE COMMITTEE",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
+            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
         ):
             rows = [{"name": label, "aliases": ["CLARA", "MAYA"]}]
             text = f"{label}, called Clara and Maya, spoke.\n"
