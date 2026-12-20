@@ -2391,10 +2391,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if index in single_turn:
             if not depth:
                 flush()
-                open_outer(index)
                 depth, outer_opener, saw_quote = 1, char, True
-            elif outer_continuations is not None:
-                outer_continuations.append(index)
             current.append(char)
             continue
         if index in single_openers and depth == 0:
@@ -4014,6 +4011,9 @@ def _is_unsettled_pause_neighbor(text, start, end):
     return default or role != "SPOKEN"
 
 
+_SINGLE_QUOTE_OPENER_MARK = re.compile("[‘']")
+
+
 def _get_cut_single_source(chunks):
     """Keep source offsets but hide punctuation pairs from the sibling speech test."""
     def mask(match):
@@ -4022,22 +4022,68 @@ def _get_cut_single_source(chunks):
     return re.sub(rf"‘({_PAUSE_HALF})’", mask, " ".join(chunks))
 
 
-def _is_cut_single_closer(source, opener, pos):
-    # Only the next possible closer can establish a possessive. Do not
-    # recurse down a book's worth of consecutive possessive candidates.
-    limit = pos + 1
-    if _is_possessive_shaped_mark(source, pos):
-        if _is_mixed_sibling_reporting_tag(source[limit:limit + _ATTRIBUTION_WINDOW]):
+def _find_cut_single_closer(source, mark, start, cache=None):
+    """Return the next definite closer for `mark` at or after `start`, or the last possessive."""
+    if cache is not None:
+        cached = cache.get(mark)
+        if cached is not None and cached[0] <= start and (cached[1] < 0 or start <= cached[1]):
+            return cached[1]
+    later = source.find(mark, start)
+    fallback = -1
+    while later >= 0:
+        if _record_single_quote_closer(source, later):
+            if (not _is_possessive_shaped_mark(source, later)
+                    or _is_mixed_sibling_reporting_tag(source[later + 1:later + 1 + _ATTRIBUTION_WINDOW])):
+                break
+            fallback = later
+        later = source.find(mark, later + 1)
+    result = later if later >= 0 else fallback
+    if cache is not None:
+        cache[mark] = (start, result)
+    return result
+
+
+def _has_cut_sibling_opener(source, start, end, closer):
+    """True when a sibling single-quote opener starts inside `source[start:end]`."""
+    sentence_end = False
+    cursor = start
+    for match in _SINGLE_QUOTE_OPENER_MARK.finditer(source, start, end):
+        position = match.start()
+        if not _is_single_quote_opener(source, position):
+            continue
+        if not sentence_end:
+            sentence_end = any(char in _SENTENCE_END for char in source[cursor:position])
+            cursor = position
+        if sentence_end:
             return True
-        later = source.find(source[pos], limit)
-        while later >= 0 and not _record_single_quote_closer(source, later):
-            later = source.find(source[pos], later + 1)
-        if later >= 0:
-            limit = later + 1
-    return _record_single_quote_closer(source, pos, limit, opener)
+        other = _SINGLE_QUOTE_OPEN_CLOSE[match.group()]
+        if other == closer:
+            if _contains_paired_quote(source, position + 1, end):
+                return True
+        else:
+            own = source.find(other, position + 1, end)
+            while own >= 0 and not _record_single_quote_closer(source, own):
+                own = source.find(other, own + 1, end)
+            if own < 0:
+                return True
+    return False
 
 
-def _get_next_open_single_quote(open_single, text, source=None, offset=0):
+def _is_cut_single_closer(source, opener, pos, cache=None):
+    """True when `source[pos]` closes the single-quoted turn opened at `opener`."""
+    if not _is_possessive_shaped_mark(source, pos):
+        return _record_single_quote_closer(source, pos)
+    start = pos + 1
+    if _is_mixed_sibling_reporting_tag(source[start:start + _ATTRIBUTION_WINDOW]):
+        return True
+    mark = source[pos]
+    later = _find_cut_single_closer(source, mark, start, cache=cache)
+    if later < 0 or not _contains_paired_quote(source, opener + 1, later):
+        return True
+    return _has_cut_sibling_opener(source, start, later, mark)
+
+
+def _get_next_open_single_quote(open_single, text, source=None, offset=0, cache=None):
     """Return the single-quote opener left open at the end of `text`, or None."""
     if not text or (open_single is None and "‘" not in text and "'" not in text):
         return open_single
@@ -4050,17 +4096,17 @@ def _get_next_open_single_quote(open_single, text, source=None, offset=0):
         pos = text.find(closer)
         while pos >= 0:
             if (source[offset + pos] == closer and not any(a <= pos <= b for a, b in covered)
-                    and _is_cut_single_closer(source, opener, offset + pos)):
-                return _get_next_open_single_quote(None, text[pos + 1:], source, offset + pos + 1)
+                    and _is_cut_single_closer(source, opener, offset + pos, cache=cache)):
+                return _get_next_open_single_quote(None, text[pos + 1:], source, offset + pos + 1, cache=cache)
             pos = text.find(closer, pos + 1)
         return open_single
     # A local pair may end at a possessive before the nested pause
     # and the actual closer arrive in later chunks.
     for start, _, _, end in spans:
         if (_is_possessive_shaped_mark(source, offset + end)
-                and not _is_cut_single_closer(source, offset + start, offset + end)):
+                and not _is_cut_single_closer(source, offset + start, offset + end, cache=cache)):
             return _get_next_open_single_quote(
-                (offset + start, text[end]), text[end + 1:], source, offset + end + 1)
+                (offset + start, text[end]), text[end + 1:], source, offset + end + 1, cache=cache)
     for start, _ in failed:
         if source[offset + start] == text[start] and not _LOCAL_ELISION.match(text, start):
             return offset + start, _SINGLE_QUOTE_OPEN_CLOSE[text[start]]
@@ -4068,7 +4114,7 @@ def _get_next_open_single_quote(open_single, text, source=None, offset=0):
 
 
 def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, prev_open_single=None,
-                             source=None, offset=0):
+                             source=None, offset=0, cache=None):
     """True when an outer quotation is still open right before a cut pause."""
     head = before[:-len(prefix)] if prefix else ""
     if head:
@@ -4077,7 +4123,7 @@ def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, pre
             return True
     elif prev_depth:
         return True
-    return _get_next_open_single_quote(prev_open_single, head, source, offset) is not None
+    return _get_next_open_single_quote(prev_open_single, head, source, offset, cache=cache) is not None
 
 
 def _get_reopened_cut_singles(text, after, failed):
@@ -6172,8 +6218,10 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     unverified = False
     offset = 0
     single_source = None
+    closer_cache = None
     if auto_quote_roles is True and any(_TRAILING_PAUSE_HALF.search(c) for c in chunks):
         single_source = _get_cut_single_source(chunks)
+        closer_cache = {}
     open_single = None
     prev_depth, prev_opener, prev_open_single = 0, None, None
     for index, chunk in enumerate(chunks):
@@ -6185,7 +6233,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             if cut_prefix:
                 enclosing = _is_enclosing_cut_speech(
                     before, cut_prefix, prev_depth, prev_opener, prev_open_single,
-                    single_source if index else None, offset - len(before) - 1 if index else 0)
+                    single_source if index else None, offset - len(before) - 1 if index else 0,
+                    closer_cache if index else None)
         context = dict(initial_depth=depth, initial_outer_opener=outer_opener,
                        allow_open_end=allow_open_end or index + 1 < len(chunks),
                        unverified_continuation=unverified_parent or unverified, mixed_siblings=mixed_siblings,
@@ -6199,7 +6248,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         unverified = analysis.get("unverified_open_end", False)
         outer_opener = analysis.get("final_outer_opener")
         if single_source is not None:
-            open_single = _get_next_open_single_quote(open_single, chunk, single_source, offset)
+            open_single = _get_next_open_single_quote(open_single, chunk, single_source, offset, closer_cache)
             offset += len(chunk) + 1
 
 
