@@ -78,39 +78,6 @@ _GROUP_TOO_MANY_ALIASES_REASON = (
     "group or plural label has two or more distinct aliases; list each person separately"
 )
 _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
-_GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
-    "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
-    "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
-    "boys", "girls", "parents", "siblings", "brothers", "sisters", "sons", "daughters",
-    "cousins", "relatives", "friends", "neighbors", "neighbours", "strangers", "visitors",
-    "guests", "servants", "maids", "workers", "soldiers", "guards", "officers", "sailors",
-    "students", "pupils", "villagers", "citizens", "others", "elders", "members",
-    "passengers", "prisoners", "witnesses", "speakers", "onlookers", "bystanders",
-    "triplets", "quadruplets", "team", "crew", "gang", "band", "party", "committee",
-    "council", "court", "jury", "audience", "mob", "staff", "class", "clan", "tribe",
-    "household", "troop", "troops", "squad", "company", "assembly", "congregation",
-    "clergy", "police", "priests", "bandits",
-})
-_GROUP_PLURAL_DETERMINERS = frozenset({
-    "all", "both", "two", "three", "four", "five", "some", "several", "many",
-    "most", "few", "these", "those", "other",
-})
-_GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
-    "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
-    "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
-})
-_GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
-_GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
-_GROUP_SINGULAR_MEN_WORDS = frozenset({
-    "specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
-    "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen",
-})
-_GROUP_SINGULAR_S_ENDINGS = ("ss", "us", "is", "os", "as")
-_GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens"})
-_GROUP_SINGULAR_S_NAMES = frozenset({
-    "charles", "james", "agnes", "giles", "miles", "jules", "frances",
-    "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
-})
 
 
 def _is_utf8_encodable(text):
@@ -124,41 +91,20 @@ def _is_utf8_encodable(text):
 
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
-    from speaker_identity import get_speaker_label_head, has_group_speaker_marker, is_group_speaker_label
+    from speaker_identity import (get_speaker_head_after_possessive,
+                                  get_speaker_label_head, has_group_speaker_marker,
+                                  is_group_speaker_label, is_plural_speaker_head)
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
     if has_group_speaker_marker(cleaned):
         return True
     head_text, preposition = get_speaker_label_head(cleaned)
-    possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
-    if possessives:
-        if _GROUP_CROSS_POSSESSIVE_AND_RE.search(
-                head_text[possessives[0].end():possessives[-1].start()]):
-            return True
-        head_text = head_text[possessives[-1].end():]
-    if is_group_speaker_label(head_text):
+    head_text, has_possessive, has_cross_and = get_speaker_head_after_possessive(head_text)
+    if has_cross_and or is_group_speaker_label(head_text):
         return True
-    phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
-    if not phrase:
-        return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
-        return False
-    head = phrase[-1]
-    if preposition == "of" and head in (_GROUP_PLURAL_DETERMINERS - {"other"}):
-        return True
-    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
-        return True
-    if not (possessives or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS):
-        return False
-    if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
-        return True
-    last_word = head_text.split()[-1].rstrip("-")
-    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
-    return (head_len >= 4 and head.endswith("s")
-            and head not in _GROUP_SINGULAR_S_WORDS
-            and head not in _GROUP_SINGULAR_S_NAMES
-            and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
+    return is_plural_speaker_head(
+        head_text, preposition=preposition, has_possessive=has_possessive)
 
 
 def _print_safe(text, *, flush=False):

@@ -1170,13 +1170,47 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
     def test_group_keywords_describe_the_speaker_only_in_the_head_phrase(self):
         self.assertEqual(("THE TWINS", None), get_speaker_label_head("THE TWINS"))
         self.assertEqual(("THE TWINS ", "of"), get_speaker_label_head("THE TWINS OF VERONA"))
+        for label, expected in (
+            ("THE IN-HOUSE CHORUS", ("THE IN-HOUSE CHORUS", None)),
+            ("THE IN-CROWD", ("THE IN-CROWD", None)),
+            ("THE OUT-OF-TOWN CROWD", ("THE OUT-OF-TOWN CROWD", None)),
+            ("AN ON-STAGE CHOIR", ("AN ON-STAGE CHOIR", None)),
+            ("AN ON-STAGE CHORUS", ("AN ON-STAGE CHORUS", None)),
+            ("THE STAND-IN CHORUS", ("THE STAND-IN CHORUS", None)),
+            ("IN-CROWD", ("IN-CROWD", None)),
+            ("THE IN-HOUSE LEADER OF THE CHORUS", ("THE IN-HOUSE LEADER ", "of")),
+            ("THE OUT-OF-TOWN LEADER OF THE CHORUS", ("THE OUT-OF-TOWN LEADER ", "of")),
+            ("A GUIDE-FOR-THE-GROUP", ("A GUIDE-", "for")),
+            ("THE WES-OF-THE-WEST", ("THE WES-", "of")),
+            ("THE MRS.-OF-THE-HOUSE", ("THE MRS.-", "of")),
+            ("THE CO-EDS-OF-THE-WEST", ("THE CO-EDS-", "of")),
+            ("THE STAND-IN", ("THE STAND-", "in")),
+            ("IN THE CROWD-", ("", "in")),
+            ("MAN OF", ("MAN ", "of")),
+        ):
+            with self.subTest(head_label=label):
+                self.assertEqual(expected, get_speaker_label_head(label))
         for prep in ("of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
                      "into", "onto", "upon", "over", "under", "near", "behind", "beside",
                      "about", "around", "between", "through"):
             with self.subTest(preposition=prep):
                 self.assertFalse(is_group_speaker_label(f"A SCOUT {prep} THE CROWD"))
         for label in ("THE MOTHER OF THE TWINS", "a man in the crowd",
-                      "THE LEADER OF THE CHORUS", "A GUIDE-FOR-THE-GROUP"):
+                      "THE LEADER OF THE CHORUS", "THE FRIEND OF EVERYONE",
+                      "THE MAN OF MANY VOICES", "A GUIDE-FOR-THE-GROUP",
+                      "THE IN-HOUSE LEADER OF THE CHORUS",
+                      "THE OUT-OF-TOWN LEADER OF THE CHORUS",
+                      "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
+                      "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
+                      "THE BOYS' MOTHER IN THE CROWD", "THE OTHER OF THE TWINS",
+                      "MAN TWO IN THE CROWD", "THE TWO-FACED MAN IN THE CROWD",
+                      "THE MOST FAMOUS LEADER OF THE CHORUS",
+                      "THE ALL-POWERFUL KING OF THE CROWD",
+                      "THE PRINCESS IN THE CROWD", "THE GENIUS IN THE CROWD",
+                      "THE MARQUIS IN THE CROWD", "THE CHAOS IN THE CROWD",
+                      "THE ATLAS IN THE CROWD",
+                      "THE WOMEN", "TWO MEN IN TOWN", "IN TOWN",
+                      "THE GUARDS OF THE GATE", "THE EX-GUARDS", "THE EX-SOLDIERS"):
             with self.subTest(label=label):
                 self.assertFalse(is_group_speaker_label(label))
                 self.assertTrue(is_speaker_merge_allowed(label, "CLARA"))
@@ -1185,10 +1219,51 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                       "THE VOICES IN THE HALL", "BOTH", "EVERYONE", "UNISON", "TOGETHER",
                       "IN UNISON", "(IN CHORUS)", "THE GROUP FROM TOWN", "A MAN IN BLACK (DUAL)",
                       "ANN OF YORK AND BOB", "ANN OF YORK / BOB",
-                      "ANN OF YORK & BOB", "ANN OF YORK + BOB"):
+                      "ANN OF YORK & BOB", "ANN OF YORK + BOB",
+                      "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
+                      "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
+                      "TWO MEN IN THE CROWD", "THE HIKERS IN THE GROUP", "ALL IN UNISON",
+                      "THE CO-EDS IN THE GROUP", "THE HORSEMEN IN THE CROWD",
+                      "CAPTAIN HOOK'S MEN IN THE CROWD", "THE KING'S KNIGHTS IN THE CROWD",
+                      "OTHER HIKERS IN THE CROWD", "THE TWO IN THE CROWD"):
             with self.subTest(label=label):
                 self.assertTrue(is_group_speaker_label(label))
                 self.assertFalse(is_speaker_merge_allowed(label, "CLARA"))
+
+    def test_plural_and_quantified_heads_before_group_prepositional_phrase(self):
+        for word in (
+            "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet",
+            "quintet", "people", "folk", "folks", "men", "women", "gentlemen", "ladies",
+            "children", "kids", "boys", "girls", "parents", "siblings", "brothers", "sisters",
+            "sons", "daughters", "cousins", "relatives", "friends", "neighbors", "neighbours",
+            "strangers", "visitors", "guests", "servants", "maids", "workers", "soldiers",
+            "guards", "officers", "sailors", "students", "pupils", "villagers", "citizens",
+            "others", "elders", "members", "passengers", "prisoners", "witnesses", "speakers",
+            "onlookers", "bystanders", "triplets", "quadruplets", "team", "crew", "gang", "band",
+            "party", "committee", "council", "court", "jury", "audience", "mob", "staff", "class",
+            "clan", "tribe", "household", "troop", "troops", "squad", "company", "assembly",
+            "congregation", "clergy", "police", "priests", "bandits",
+        ):
+            with self.subTest(collective=word):
+                self.assertTrue(is_group_speaker_label(f"{word.upper()} IN THE CROWD"))
+        for quantifier in ("all", "two", "three", "four", "five", "some", "several",
+                           "many", "most", "few", "these", "those"):
+            with self.subTest(quantifier=quantifier):
+                self.assertTrue(is_group_speaker_label(f"{quantifier.upper()} IN THE CROWD"))
+        for title in ("mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain",
+                      "major", "colonel", "general", "professor", "father", "mother",
+                      "uncle", "aunt"):
+            with self.subTest(title=title):
+                self.assertFalse(is_group_speaker_label(f"THE {title.upper()} FRIENDS IN THE CROWD"))
+        for singular_men in ("specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
+                             "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen"):
+            with self.subTest(singular_men=singular_men):
+                self.assertFalse(is_group_speaker_label(f"THE {singular_men.upper()} IN THE CROWD"))
+        for singular_s in ("corps", "series", "species", "news", "lens",
+                           "charles", "james", "agnes", "giles", "miles", "jules", "frances",
+                           "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders"):
+            with self.subTest(singular_s=singular_s):
+                self.assertFalse(is_group_speaker_label(f"THE {singular_s.upper()} IN THE CROWD"))
 
     def test_group_labels_and_protected_narration_merge_rules(self):
         for label in ("ALICE/BOB", "ALICE & BOB", "ALICE + BOB",

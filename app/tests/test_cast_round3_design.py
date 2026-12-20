@@ -1175,6 +1175,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE HEAD OF THE FAMILY", "THE LEADER OF THE GANG", "THE MAN IN GLASSES",
             "THE GIRL WITH BLUE EYES", "THE OLDEST OF THE COLTS", "THE YOUNGEST OF THE GANG",
             "THE LEADER OF THE CHORUS", "THE MAN OF MANY VOICES", "THE FRIEND OF EVERYONE",
+            "THE IN-HOUSE LEADER OF THE CHORUS", "THE OUT-OF-TOWN LEADER OF THE CHORUS",
             "THE LEADER OF THE CHORUS)", "THE LEADER OF THE (CHORUS",
             "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
@@ -1222,6 +1223,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "A VOICE FROM ABOVE (UNISON)", "MAN OF IRON (TOGETHER)",
             "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
             "THE MAN IN BLACK ( DUAL )", "THE CO-EDS", "THE A-BS", "THE CO-EDS-OF-THE-WEST",
+            "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
+            "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
 
@@ -1654,6 +1657,66 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                      ("THE TWINS", ()),
                      ("THE WOMEN", ())],
                     _rows_summary(saved["cast"]))
+
+    def test_compound_modifier_and_plural_prepositional_group_labels_reject_person_aliases(self):
+        # Round 2 (#3576): compound modifiers and plural/quantified/direction heads before a
+        # group-keyword prepositional phrase reject both single and double person aliases in
+        # both CLI modes, while singular prepositional descriptions and titles preserve aliases.
+        for label, expect_two_refused in (
+            ("THE IN-HOUSE CHORUS", True),
+            ("THE IN-CROWD", True),
+            ("THE OUT-OF-TOWN CROWD", True),
+            ("TWO MEN IN THE CROWD", True),
+            ("THE HIKERS IN THE GROUP", True),
+            ("ALL IN UNISON", False),
+            ("THE TWINS OF VERONA", True),
+            ("THE CROWD IN THE SQUARE", True),
+            ("IN UNISON", False),
+        ):
+            for aliases in (["CLARA"], ["CLARA", "MAYA"]):
+                rows = [{"name": label, "aliases": aliases}]
+                text = f"{label} arrived. {' and '.join(aliases)} answered.\n"
+                for mode in ("--no-incremental", "--incremental"):
+                    with self.subTest(group=label, aliases=aliases, mode=mode), \
+                            tempfile.TemporaryDirectory() as directory:
+                        source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                        source.write_text(text, encoding="utf-8")
+                        client = Client([rows] * cast_list.MAX_ATTEMPTS)
+                        with patch("generate_script.get_response_log_path",
+                                   return_value=str(Path(directory) / "responses.log")):
+                            code = inc_fixtures.IncrementalCastTests.run_main(
+                                self, source, out, client, mode)
+                        if len(aliases) == 2 and expect_two_refused:
+                            self.assertEqual(1, code)
+                            self.assertEqual(cast_list.MAX_ATTEMPTS, len(client.requests))
+                            self.assertFalse(out.exists())
+                        else:
+                            self.assertEqual(0, code)
+                            saved = json.loads(out.read_text(encoding="utf-8"))
+                            self.assertEqual([(label, ())], _rows_summary(saved["cast"]))
+
+        for label in (
+            "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE LEADER OF THE CHORUS",
+            "THE FRIEND OF EVERYONE", "THE MAN OF MANY VOICES", "A GUIDE-FOR-THE-GROUP",
+            "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
+            "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
+        ):
+            rows = [{"name": label, "aliases": ["CLARA", "MAYA"]}]
+            text = f"{label}, called Clara and Maya, spoke.\n"
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(singular=label, mode=mode), \
+                        tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    client = Client([rows])
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(
+                            self, source, out, client, mode)
+                    self.assertEqual(0, code)
+                    self.assertEqual(1, len(client.requests))
+                    saved = json.loads(out.read_text(encoding="utf-8"))
+                    self.assertEqual([(label, ("CLARA", "MAYA"))], _rows_summary(saved["cast"]))
 
 
 if __name__ == "__main__":

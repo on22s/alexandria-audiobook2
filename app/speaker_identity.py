@@ -999,13 +999,63 @@ _GROUP_PREPOSITIONS = frozenset({
 _GROUP_PAREN_TAG_RE = re.compile(
     r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
 )
+_GROUP_KEYWORD_RE = re.compile(
+    r"\b(?:DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b"
+)
+_GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
+_COMPOUND_TAIL_WORD_RE = re.compile(r"\s.*[^\W_]")
+_GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
+    "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
+    "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
+    "boys", "girls", "parents", "siblings", "brothers", "sisters", "sons", "daughters",
+    "cousins", "relatives", "friends", "neighbors", "neighbours", "strangers", "visitors",
+    "guests", "servants", "maids", "workers", "soldiers", "guards", "officers", "sailors",
+    "students", "pupils", "villagers", "citizens", "others", "elders", "members",
+    "passengers", "prisoners", "witnesses", "speakers", "onlookers", "bystanders",
+    "triplets", "quadruplets", "team", "crew", "gang", "band", "party", "committee",
+    "council", "court", "jury", "audience", "mob", "staff", "class", "clan", "tribe",
+    "household", "troop", "troops", "squad", "company", "assembly", "congregation",
+    "clergy", "police", "priests", "bandits",
+})
+_GROUP_PLURAL_DETERMINERS = frozenset({
+    "all", "two", "three", "four", "five", "some", "several", "many",
+    "most", "few", "these", "those", "other",
+})
+_GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
+    "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
+    "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
+})
+_GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
+_GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
+_GROUP_SINGULAR_MEN_WORDS = frozenset({
+    "specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
+    "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen",
+})
+_GROUP_SINGULAR_S_ENDINGS = ("ss", "us", "is", "os", "as")
+_GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens"})
+_GROUP_SINGULAR_S_NAMES = frozenset({
+    "charles", "james", "agnes", "giles", "miles", "jules", "frances",
+    "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
+})
+
+
+def _is_compound_modifier_preposition(label, start, end):
+    """True when a hyphen-attached preposition belongs to a compound modifier or prefix."""
+    before_hyphen = start > 0 and label[start - 1] == "-"
+    after_hyphen = end < len(label) and label[end] == "-"
+    if not before_hyphen and not after_hyphen:
+        return False
+    if not before_hyphen:
+        return True
+    return bool(_COMPOUND_TAIL_WORD_RE.search(label[end:]))
 
 
 def get_speaker_label_head(label):
     """Return the phrase before the first preposition and the preposition itself."""
-    for match in re.finditer(r"[^\W_]+", label):
+    for match in _GROUP_WORD_TOKEN_RE.finditer(label):
         word = match.group().lower()
-        if word in _GROUP_PREPOSITIONS:
+        if word in _GROUP_PREPOSITIONS and not _is_compound_modifier_preposition(
+                label, match.start(), match.end()):
             return label[:match.start()], word
     return label, None
 
@@ -1013,6 +1063,42 @@ def get_speaker_label_head(label):
 def has_group_speaker_marker(label):
     """Check separators and explicit performance tags anywhere in an uppercase label."""
     return "/" in label or "&" in label or "+" in label or bool(_GROUP_PAREN_TAG_RE.search(label))
+
+
+def get_speaker_head_after_possessive(head_text):
+    """Strip leading possessives from an uppercase head phrase and flag cross-possessive AND."""
+    possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
+    if not possessives:
+        return head_text, False, False
+    has_cross_and = bool(_GROUP_CROSS_POSSESSIVE_AND_RE.search(
+        head_text[possessives[0].end():possessives[-1].start()]))
+    return head_text[possessives[-1].end():], True, has_cross_and
+
+
+def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
+                           any_preposition_quantifier=False):
+    """True when an uppercase speaker head phrase denotes multiple or collective speakers."""
+    phrase = [tok.lower() for tok in _GROUP_WORD_TOKEN_RE.findall(head_text)]
+    if not phrase:
+        return False
+    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
+        return False
+    head = phrase[-1]
+    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
+        return True
+    if not (has_possessive or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS):
+        return False
+    if ((preposition == "of" or any_preposition_quantifier)
+            and head != "other" and head in _GROUP_PLURAL_DETERMINERS):
+        return True
+    if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
+        return True
+    last_word = head_text.split()[-1].rstrip("-")
+    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
+    return (head_len >= 4 and head.endswith("s")
+            and head not in _GROUP_SINGULAR_S_WORDS
+            and head not in _GROUP_SINGULAR_S_NAMES
+            and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
 
 
 def is_group_speaker_label(name):
@@ -1024,13 +1110,17 @@ def is_group_speaker_label(name):
         return True
     if re.search(r"\bAND\b", n):
         return True
+    if not _GROUP_KEYWORD_RE.search(n):
+        return False
     head, _ = get_speaker_label_head(n)
-    # A standalone direction such as "IN UNISON" has no speaker before the preposition.
-    if not re.search(r"\w", head):
-        head = n
-    if re.search(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b", head):
+    if _GROUP_KEYWORD_RE.search(head):
         return True
-    return False
+    # A standalone direction such as "IN UNISON" has no speaker before the preposition.
+    if not _GROUP_WORD_TOKEN_RE.search(head):
+        return True
+    head, has_possessive, _ = get_speaker_head_after_possessive(head)
+    return is_plural_speaker_head(
+        head, has_possessive=has_possessive, any_preposition_quantifier=True)
 
 
 def is_speaker_merge_allowed(variant, canonical):
