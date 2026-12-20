@@ -201,6 +201,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
             f'{earlier}{prefix}second.json.lock within 2 seconds.',
             get_path_free_text(f'{earlier}{prefix}Private Folder {prefix}Archive/second.json.lock within 2 seconds.'),
         )
+        self.assertEqual(
+            f'Note: {prefix}alpha.txt within 2 seconds.; {prefix}second.json.lock within 5 seconds.',
+            get_path_free_text(
+                f'Note: {prefix}alpha.txt within 2 seconds.; '
+                f'{prefix}Private Folder/second.json.lock within 5 seconds.'
+            ),
+        )
 
     def test_3595_lock_redactor_scales_linearly_on_partial_diagnostics(self):
         prefix = 'Could not acquire file lock on '
@@ -323,6 +330,12 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'RuntimeError (Connection closed by <redacted> [preauth])'),
             ('Connection closed by remote port 22',
              'RuntimeError (Connection closed by <redacted> port 22)'),
+            ('Connection closed by user srv7; Connection closed by remote node17.internal port 22',
+             'RuntimeError (Connection closed by user <redacted>; Connection closed by <redacted> <redacted> port 22)'),
+            ('Connection closed by alpha host.lan',
+             'RuntimeError (Connection closed by <redacted> host.lan)'),
+            ('Connection closed by worker host.lan',
+             'RuntimeError (Connection closed by <redacted> host.lan)'),
         ]
         for message, expected in cases:
             with self.subTest(message=message):
