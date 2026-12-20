@@ -751,6 +751,27 @@ class EslintGateTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode, result.stdout + result.stderr)
                 self.assertIn(leaf, result.stderr)
 
+    def test_malformed_installed_package_json_reports_path_and_repair_command(self):
+        for pkg_name in ("uri-js", "eslint"):
+            with self.subTest(package=pkg_name):
+                tampered = self._copy_tools_with_mutable_node_modules(expand=(pkg_name,))
+                pkg_json = tampered / "node_modules" / pkg_name / "package.json"
+                pkg_json.unlink()
+                pkg_json.write_text("{invalid json", encoding="utf-8")
+                output = self.check(SHARED, 2, tools=tampered)
+                self.assertIn(str(pkg_json), output)
+                self.assertIn("npm --prefix tools/eslint ci", output)
+
+    def test_shadowed_nested_install_fails_closed_with_repair_command(self):
+        shadowed = self._copy_tools_with_mutable_node_modules(expand=("ajv",))
+        nested_pkg = shadowed / "node_modules" / "ajv" / "node_modules" / "uri-js" / "package.json"
+        nested_pkg.parent.mkdir(parents=True)
+        nested_pkg.write_text(json.dumps({"version": "0.0.1"}), encoding="utf-8")
+        output = self.check(SHARED, 2, tools=shadowed)
+        self.assertIn(str(nested_pkg.parent), output)
+        self.assertIn("node_modules/uri-js", output)
+        self.assertIn("npm --prefix tools/eslint ci", output)
+
     def test_unlinted_target_eslint_exit_2_and_bad_reports_fail_closed(self):
         ignored = self.copy_tools(ignores='["app/static/js/b.js"]')
         output = self.check("if (ok) y();\n", 2, tools=ignored)

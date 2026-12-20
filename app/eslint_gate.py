@@ -31,6 +31,15 @@ def get_targets(root):
     return paths
 
 
+def _read_installed_manifest(package, key):
+    try:
+        return json.loads(package.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            f"Required version check failed: invalid JSON in {package} ({key}): {error}"
+        ) from error
+
+
 def _check_locked_dependencies(packages, lock_path, tools):
     """Follow required edges from the root, verifying lock and installed versions."""
     pending = [""]
@@ -43,13 +52,22 @@ def _check_locked_dependencies(packages, lock_path, tools):
         for name in dependencies:
             # A scoped name is one package. Ascend by node_modules boundaries.
             prefix = parent
+            shadow_candidates = []
             while True:
                 key = f"{prefix}/node_modules/{name}" if prefix else f"node_modules/{name}"
                 if key in packages:
                     break
+                shadow_candidates.append(key)
                 if not prefix:
                     raise ValueError(f"{lock_path} is missing {name} required by {parent or 'root'}")
                 prefix = prefix.rpartition("/node_modules/")[0]
+            for shadowed in shadow_candidates:
+                shadow_path = tools / shadowed
+                if shadow_path.exists():
+                    raise RuntimeError(
+                        f"Required version check failed: shadowed install at {shadow_path} "
+                        f"overrides locked {key}"
+                    )
             if key not in seen:
                 entry = packages[key]
                 version = entry.get("version") if isinstance(entry, dict) else None
@@ -58,7 +76,7 @@ def _check_locked_dependencies(packages, lock_path, tools):
                 package = tools / key / "package.json"
                 if not package.is_file():
                     raise FileNotFoundError(f"{key} is not installed in {tools}")
-                installed_manifest = json.loads(package.read_text(encoding="utf-8"))
+                installed_manifest = _read_installed_manifest(package, key)
                 installed = installed_manifest.get("version") if isinstance(installed_manifest, dict) else None
                 if installed != version:
                     raise RuntimeError(f"Required version: {key} {version}, installed {installed}")
@@ -79,7 +97,8 @@ def get_eslint(tools):
         package = tools / "node_modules" / name / "package.json"
         if not package.is_file():
             raise FileNotFoundError(f"{name} is not installed in {tools}")
-        installed = json.loads(package.read_text(encoding="utf-8"))["version"]
+        installed_manifest = _read_installed_manifest(package, f"node_modules/{name}")
+        installed = installed_manifest.get("version") if isinstance(installed_manifest, dict) else None
         if installed != pin:
             raise RuntimeError(f"Required version: {name} {pin}, installed {installed}")
     entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
