@@ -4435,6 +4435,7 @@
   "script.start-over.not-stopped": "The run has not stopped yet - try Start over again in a moment.",
   "script.start-over.single-book": "Start over applies to a single book. Turn off Batch Mode to use it.",
   "script.start-over.status-unavailable": "Script status could not be checked. Check that Alexandria is running, then try Start over again.",
+  "script.start.reselect-recovery": "Reselect the book file before clicking Generate Annotated Script again.",
   "script.start.restart-failed": "Start over could not be completed",
   "script.start.restart-queued": "Start over is queued until the current start finishes.",
   "script.start.restart-recovery": "Check the Script task state and start again after it stops.",
