@@ -31,8 +31,8 @@ def get_targets(root):
     return paths
 
 
-def _check_locked_dependencies(packages, lock_path):
-    """Follow required edges from the root, resolving the nearest npm install first."""
+def _check_locked_dependencies(packages, lock_path, tools):
+    """Follow required edges from the root, verifying lock and installed versions."""
     pending = [""]
     seen = {""}
     while pending:
@@ -55,6 +55,13 @@ def _check_locked_dependencies(packages, lock_path):
                 version = entry.get("version") if isinstance(entry, dict) else None
                 if not isinstance(version, str) or not version.strip():
                     raise ValueError(f"{lock_path} has no valid version for {key}")
+                package = tools / key / "package.json"
+                if not package.is_file():
+                    raise FileNotFoundError(f"{key} is not installed in {tools}")
+                installed_manifest = json.loads(package.read_text(encoding="utf-8"))
+                installed = installed_manifest.get("version") if isinstance(installed_manifest, dict) else None
+                if installed != version:
+                    raise RuntimeError(f"Required version: {key} {version}, installed {installed}")
                 seen.add(key)
                 pending.append(key)
 
@@ -75,6 +82,9 @@ def get_eslint(tools):
         installed = json.loads(package.read_text(encoding="utf-8"))["version"]
         if installed != pin:
             raise RuntimeError(f"Required version: {name} {pin}, installed {installed}")
+    entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
+    if not entry.is_file():
+        raise FileNotFoundError(f"ESLint executable is missing in {tools}")
     lock_path = tools / "package-lock.json"
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     packages = lock.get("packages") if isinstance(lock, dict) else None
@@ -91,10 +101,7 @@ def get_eslint(tools):
         locked = locked_entry.get("version") if isinstance(locked_entry, dict) else None
         if locked != pin:
             raise ValueError(f"{lock_path} locks {name} {locked}, expected {pin}")
-    _check_locked_dependencies(packages, lock_path)
-    entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
-    if not entry.is_file():
-        raise FileNotFoundError(f"ESLint executable is missing in {tools}")
+    _check_locked_dependencies(packages, lock_path, tools)
     node = shutil.which("node")
     if not node:
         raise FileNotFoundError("node is not on PATH")

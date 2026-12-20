@@ -2,7 +2,7 @@
 // if/for/while/do/else bodies). Run from the repository root;
 // app/eslint_gate.py invokes this config.
 import { DecodingMode, HtmlEntityDecoder } from "entities/decode";
-import { html, InsertionMode, Parser } from "parse5";
+import { html, InsertionMode, Parser, Token } from "parse5";
 
 // Complete WHATWG JavaScript MIME type essence list
 // (https://mimesniff.spec.whatwg.org/#javascript-mime-type),
@@ -158,19 +158,90 @@ function lineColAt(text, offset) {
   return { line, column: offset - lastBreakEnd + 1 };
 }
 
-// parse5 8 still discards shadow hosts in its legacy select modes. Parse
-// customizable select contents in body mode, including after </template>
-// resets the insertion mode. Keep the actual select node and source offsets.
+const TAG = html.TAG_ID;
+
+const SELECT_BODY_MODES = new Set([
+  InsertionMode.IN_BODY,
+  InsertionMode.IN_CAPTION,
+  InsertionMode.IN_CELL,
+  InsertionMode.IN_TABLE,
+  InsertionMode.IN_TABLE_BODY,
+  InsertionMode.IN_ROW,
+  InsertionMode.AFTER_BODY,
+  InsertionMode.AFTER_AFTER_BODY,
+]);
+
+const TABLE_HIDDEN_INPUT_MODES = new Set([
+  InsertionMode.IN_TABLE,
+  InsertionMode.IN_TABLE_BODY,
+  InsertionMode.IN_ROW,
+]);
+
+const SELECT_ANCESTOR_MODES = new Map([
+  [TAG.TR, InsertionMode.IN_ROW],
+  [TAG.TBODY, InsertionMode.IN_TABLE_BODY],
+  [TAG.THEAD, InsertionMode.IN_TABLE_BODY],
+  [TAG.TFOOT, InsertionMode.IN_TABLE_BODY],
+  [TAG.CAPTION, InsertionMode.IN_CAPTION],
+  [TAG.TABLE, InsertionMode.IN_TABLE],
+  [TAG.TD, InsertionMode.IN_CELL],
+  [TAG.TH, InsertionMode.IN_CELL],
+  [TAG.BODY, InsertionMode.IN_BODY],
+]);
+
+// parse5 8 still uses the legacy select modes that discard customizable select
+// children. Keep the enclosing insertion mode (matching WHATWG HTML
+// customizable <select>) while preserving in-scope implicit closes on <input>
+// and nested <select>, plus </select> closing past special elements.
 class FrontendParser extends Parser {
-  onStartTag(token) {
-    super.onStartTag(token);
+  _startTagOutsideForeignContent(token) {
+    if (SELECT_BODY_MODES.has(this.insertionMode) &&
+        this.openElements.hasInScope(TAG.SELECT)) {
+      if (token.tagID === TAG.SELECT) {
+        this.openElements.popUntilTagNamePopped(TAG.SELECT);
+        return;
+      }
+      if (token.tagID === TAG.INPUT &&
+          !(TABLE_HIDDEN_INPUT_MODES.has(this.insertionMode) &&
+            Token.getTokenAttr(token, html.ATTRS.TYPE)?.toLowerCase() === "hidden")) {
+        this.openElements.popUntilTagNamePopped(TAG.SELECT);
+      }
+    }
+    super._startTagOutsideForeignContent(token);
     if (this.insertionMode === InsertionMode.IN_SELECT ||
         this.insertionMode === InsertionMode.IN_SELECT_IN_TABLE) {
-      this._resetInsertionModeForSelect();
+      this._resetInsertionMode();
     }
   }
 
-  _resetInsertionModeForSelect() {
+  _endTagOutsideForeignContent(token) {
+    if (token.tagID === TAG.SELECT && SELECT_BODY_MODES.has(this.insertionMode)) {
+      if (this.openElements.hasInScope(TAG.SELECT)) {
+        this.openElements.popUntilTagNamePopped(TAG.SELECT);
+      }
+      return;
+    }
+    super._endTagOutsideForeignContent(token);
+  }
+
+  _resetInsertionModeForSelect(selectIdx) {
+    const { openElements, treeAdapter } = this;
+    for (let i = openElements.slotBelow(selectIdx); i >= 0; i = openElements.slotBelow(i)) {
+      const node = openElements.items[i];
+      if (treeAdapter.getNamespaceURI(node) !== html.NS.HTML) {
+        continue;
+      }
+      const tagID = openElements.tagIDs[i];
+      if (tagID === TAG.TEMPLATE) {
+        this.insertionMode = this.tmplInsertionModeStack[this.tmplInsertionModeStack.length - 1];
+        return;
+      }
+      const mode = SELECT_ANCESTOR_MODES.get(tagID);
+      if (mode !== undefined) {
+        this.insertionMode = mode;
+        return;
+      }
+    }
     this.insertionMode = InsertionMode.IN_BODY;
   }
 }

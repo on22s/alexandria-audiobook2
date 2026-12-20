@@ -364,6 +364,23 @@ class EslintGateTests(unittest.TestCase):
             ("open", "<table><tr><td><select><option><span>{}</span></option></select></td></tr></table>"),
             ("open", "<select><option><template></template><div>{}</div></option></select>"),
             ("open", "<div><select><option>one</select>{}</div>"),
+            ("open", "<div><select><input>{}</div>"),
+            ("open", '<div><select><input type="hidden">{}</div>'),
+            ("open", "<div><select><select>{}</div>"),
+            ("open", "<div><select><option><div><input>{}</div></option></select></div>"),
+            ("open", "<div><select><button><input>{}</button></select></div>"),
+            ("open", "<div><select><option><button></select>{}</div>"),
+            ("open", "<table><tr><td><div><select><input>{}</div></td></tr></table>"),
+            ("open", "<div><table><tr><td><select></table>{}</div>"),
+            ("open", "<table><tr><td><select><template></template></td><td><div>{}</div></td></tr></table>"),
+            ("open", '<table><tr><td><div><template shadowrootmode="open"><select><div><template></template>'
+                     '</td>{}</div></select></template></div></td></tr></table>'),
+            ("open", '<div><table><select><div><input type="HIDDEN">{}</div></select></table></div>'),
+            ("open", '<div><table><tbody><select><div><input type="hidden">{}</div></select></tbody></table></div>'),
+            ("open", '<div><table><tr><select><div><input type="hidden">{}</div></select></tr></table></div>'),
+            ("open", "<div><select></body><input>{}</div>"),
+            ("open", "<div><select></body><select>{}</div>"),
+            ("open", "<div><select></body></select>{}</div>"),
         ):
             with self.subTest(attached=markup):
                 page = markup.format(f'<template shadowrootmode="{mode}">'
@@ -372,17 +389,26 @@ class EslintGateTests(unittest.TestCase):
                 self.assertIn(f"index.html:1:{page.index('ping') + 1}: curly", self.check(SHARED, 1))
 
         for markup in (
-            '<option><span><template>{}</template></span></option>',
-            '<option><template shadowrootmode="open">{}</template></option>',
-            '<optgroup><template shadowrootmode="closed">{}</template></optgroup>',
-            '<template shadowrootmode="open">{}</template>',
-            '<option><span><template shadowrootmode="invalid">{}</template></span></option>',
-            '<option><div><template shadowrootmode="open"></template>'
-            '<template shadowrootmode="closed">{}</template></div></option>',
+            '<select><option><span><template>{}</template></span></option></select>',
+            '<select><option><template shadowrootmode="open">{}</template></option></select>',
+            '<select><optgroup><template shadowrootmode="closed">{}</template></optgroup></select>',
+            '<select><template shadowrootmode="open">{}</template></select>',
+            '<select><option><span><template shadowrootmode="invalid">{}</template></span></option></select>',
+            '<select><option><div><template shadowrootmode="open"></template>'
+            '<template shadowrootmode="closed">{}</template></div></option></select>',
+            '<div><select><textarea></textarea><template shadowrootmode="open">{}</template></div>',
+            '<div><select><keygen><template shadowrootmode="open">{}</template></div>',
+            '<div><select><select><select><template shadowrootmode="open">{}</template></div>',
+            '<button><select><option><div></select><template shadowrootmode="open">{}</template></button>',
+            '<div><select><table><tr><td></select><template shadowrootmode="open">{}</template>'
+            '</td></tr></table></select></div>',
+            '<div><table><caption><select><div></caption><template shadowrootmode="open">{}</template></table></div>',
+            '<div><select><template><input></template><template shadowrootmode="open">{}</template></div>',
+            '<div><select><svg><foreignObject><input><template shadowrootmode="open">{}</template>'
+            '</foreignObject></svg></div>',
         ):
             with self.subTest(inert=markup):
-                content = markup.format("<script>if (</script>")
-                self.write_page(raw_html=f"<select>{content}</select>")
+                self.write_page(raw_html=markup.format("<script>if (</script>"))
                 self.assertIn("0 findings", self.check(SHARED, 0))
 
     def test_mime_whitespace_is_ascii_only(self):
@@ -641,6 +667,54 @@ class EslintGateTests(unittest.TestCase):
         packages[""]["dependencies"]["missing-root-package"] = "1"
         self.assertIn("missing-root-package", self.check(SHARED, 2, tools=self.copy_tools(lock_override=lock)))
 
+    def _copy_tools_with_mutable_node_modules(self, *, lock_override=None, expand=(), omit=()):
+        tools = self.copy_tools(link_modules=False, lock_override=lock_override)
+        source_modules = eslint_gate.TOOLS / "node_modules"
+        target_modules = tools / "node_modules"
+        target_modules.mkdir()
+        expand_set = set(expand)
+        omit_set = set(omit)
+        for entry in source_modules.iterdir():
+            if entry.name in omit_set:
+                continue
+            dest = target_modules / entry.name
+            if entry.name in expand_set and entry.is_dir():
+                dest.mkdir()
+                for child in entry.iterdir():
+                    (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
+            else:
+                dest.symlink_to(entry, target_is_directory=entry.is_dir())
+        return tools
+
+    def test_installed_transitive_package_versions_match_lock(self):
+        base_lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        uri_version = base_lock["packages"]["node_modules/uri-js"]["version"]
+
+        bad_lock = json.loads(json.dumps(base_lock))
+        bad_lock["packages"]["node_modules/uri-js"]["version"] = "0.0.0"
+        output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=bad_lock))
+        self.assertIn(f"Required version: node_modules/uri-js 0.0.0, installed {uri_version}", output)
+        self.assertIn("npm --prefix tools/eslint ci", output)
+
+        missing_pkg = self._copy_tools_with_mutable_node_modules(omit=("uri-js",))
+        output = self.check(SHARED, 2, tools=missing_pkg)
+        self.assertIn("node_modules/uri-js is not installed", output)
+        self.assertIn("npm --prefix tools/eslint ci", output)
+
+        for manifest_body, expected in (
+            (json.dumps({"version": "9.9.9"}),
+             f"Required version: node_modules/uri-js {uri_version}, installed 9.9.9"),
+            ("[]", f"Required version: node_modules/uri-js {uri_version}, installed None"),
+        ):
+            with self.subTest(manifest_body=manifest_body):
+                tampered = self._copy_tools_with_mutable_node_modules(expand=("uri-js",))
+                pkg_json = tampered / "node_modules" / "uri-js" / "package.json"
+                pkg_json.unlink()
+                pkg_json.write_text(manifest_body, encoding="utf-8")
+                output = self.check(SHARED, 2, tools=tampered)
+                self.assertIn(expected, output)
+                self.assertIn("npm --prefix tools/eslint ci", output)
+
     def test_nested_and_hoisted_lock_dependencies(self):
         lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
         packages = lock["packages"]
@@ -650,15 +724,22 @@ class EslintGateTests(unittest.TestCase):
         packages[parent]["dependencies"]["@fixture/child"] = "1"
         packages[child] = {"version": "1", "dependencies": {"leaf": "1", "eslint": "*"}}
         packages[leaf] = {"version": "1"}
-        self.assertIn("0 findings", self.check(SHARED, 0, tools=self.copy_tools(lock_override=lock)))
+        nested_tools = self._copy_tools_with_mutable_node_modules(
+            lock_override=lock, expand=("eslint",))
+        for rel in (child, leaf):
+            pkg = nested_tools / rel / "package.json"
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text(json.dumps({"version": "1"}), encoding="utf-8")
+        self.assertIn("0 findings", self.check(SHARED, 0, tools=nested_tools))
 
         del packages[leaf]
-        self.assertIn("leaf", self.check(SHARED, 2, tools=self.copy_tools(lock_override=lock)))
+        (nested_tools / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+        self.assertIn("leaf", self.check(SHARED, 2, tools=nested_tools))
         # A malformed nearer entry must produce CLI exit 2 even with a valid fallback.
         packages["node_modules/leaf"] = {"version": "1"}
         tools = self.root / "tools" / "eslint"
         tools.parent.mkdir()
-        self.copy_tools().rename(tools)
+        nested_tools.rename(tools)
         cli = self.root / "app" / "eslint_gate.py"
         shutil.copyfile(eslint_gate.__file__, cli)
         for invalid in (None, {}, {"version": ""}, {"version": " "}, {"version": 1},
