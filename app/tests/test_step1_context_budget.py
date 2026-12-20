@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import hashlib
 import io
@@ -346,11 +347,12 @@ class NativeResumeParityTests(unittest.TestCase):
             for i in range(78)
         ).strip()
 
-    def _run_cli(self, root, source, output, mode, *, interrupt_at_chunk=None, extra_args=(), omit_output=False):
+    def _run_cli(self, root, source, output, mode, *, interrupt_at_chunk=None, extra_args=(),
+                 omit_output=False, chunk_size=12000, reply=None):
         args = ["three_pass_generate", str(source)]
         if not omit_output:
             args += ["--output", str(output)]
-        args += ["--segmentation", mode, "--chunk-size", "12000", *extra_args]
+        args += ["--segmentation", mode, "--chunk-size", str(chunk_size), *extra_args]
         client = _answering_client()
         top = tp.segment_chunk_adaptively
         seen_chunks = 0
@@ -371,7 +373,7 @@ class NativeResumeParityTests(unittest.TestCase):
                 patch.object(sys, "argv", args), \
                 patch.object(tp, "ensure_ideal_settings",
                              return_value=(False, {"context_length": 8192, "parallel": 1}, "fixture")), \
-                patch.object(tp, "segment_chunk", side_effect=part_reply), \
+                patch.object(tp, "segment_chunk", side_effect=reply or part_reply), \
                 patch.object(tp, "segment_chunk_adaptively", side_effect=segment), \
                 contextlib.redirect_stdout(stdout):
             try:
@@ -413,6 +415,49 @@ class NativeResumeParityTests(unittest.TestCase):
                 self.assertEqual(len(book.split()), len(joined.split()))
                 self.assertEqual(book.split(), joined.split())
                 self.assertEqual(1, joined.count("visited gate 15."))
+
+    def test_legacy_binary_cli_resumes_all_saved_cuts_with_learned_reasoning(self):
+        book = self._synthetic_gate_book()
+        paragraphs = [p.strip() for p in book.split("\n\n")]
+        cuts = ["\n\n".join(paragraphs[i:i + 16]).strip() for i in range(0, 78, 16)]
+        self.assertEqual(5928, len(book.split()))
+        requests = []
+
+        def reply(client, model, chunk, params, **kw):
+            requests.append((chunk, params.reasoning_allowance))
+            if observer := kw.get("attempt_observer"):
+                observer({"reasoning_tokens": 1600})
+            return [{"type": "NARRATOR", "text": chunk}]
+
+        for mode, plan in (("auto", tp.BINARY_TAIL_AUTO_CUT_PLAN), ("llm", tp.BINARY_TAIL_RANK_CUT_PLAN)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source, output = root / "book.txt", root / "book.json"
+                source.write_text(book, encoding="utf-8")
+                cfg = {"llm_mode": "local",
+                       "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                       "generation": {"max_tokens": 8192}}
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                requests.clear()
+                options = dict(chunk_size=30001, reply=reply,
+                               extra_args=("--relocate-source-cuts", "--reasoning-effort", "high"))
+                # Issue the old plan without running the new preview. Resume with both patches removed.
+                with patch.object(tp, "get_output_source_cut_plan", return_value=(plan, None, None)), \
+                        patch.object(tp, "get_three_pass_planned_calls", return_value={1: 5, 2: 1, 3: 1}):
+                    self._run_cli(root, source, output, mode, interrupt_at_chunk=2, **options)
+                cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
+                self.assertEqual(plan, cp["fingerprint"]["relocate_source_cuts"])
+                self.assertEqual((1, 1600), (cp["chunks_done"], cp["reasoning_allowance"]))
+                self.assertEqual([(cuts[0], 1024)], requests)
+                self.assertFalse(output.exists())
+                try:
+                    log = self._run_cli(root, source, output, mode, **options)
+                except TokenBudgetError as error:
+                    self.fail(f"Saved layout refused before publication: {error}")
+                self.assertIn("1/5 chunks already split", log)
+                self.assertEqual([(chunk, 1600) for chunk in cuts[1:]], requests[1:])
+                rows = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(book.split(), " ".join(row["text"] for row in rows).split())
 
     def test_fresh_native_cli_pins_context_cut_policy_fits_context_and_resumes_cleanly(self):
         book = self._synthetic_gate_book()
@@ -769,10 +814,10 @@ class BatchReasoningPreflightTests(unittest.TestCase):
             script.get_batch_script_sizing_identity(text, high, [500], 0),
             script.get_batch_script_sizing_identity(text, high, [500], 2126),
         )
-        # Context binding boundary on chunk_size (strictly > chunk_size) and instruct_context_chars.
+        # A target as large as the book can still need a smaller cut or lose a rescue.
         eq_settings = {"chunk_size": len(text)}
         gt_settings = {"chunk_size": len(text) - 1}
-        self.assertEqual(
+        self.assertNotEqual(
             script.get_batch_script_sizing_identity(text, eq_settings, [500], 4096),
             script.get_batch_script_sizing_identity(text, eq_settings, [500], 32768),
         )
@@ -792,6 +837,50 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         self.assertIs(True, traits_settings.get("speaker_traits"))
         self.assertNotEqual(tp.get_batch_config_digest(plain_cfg), tp.get_batch_config_digest(high_cfg))
         self.assertNotEqual(tp.get_batch_config_digest(high_cfg), tp.get_batch_config_digest(extra_cfg))
+
+    def test_only_historical_layouts_keep_the_original_indexed_admission_budget(self):
+        cfg = self._config(reasoning_effort="high")
+        settings = script.get_script_sizing_settings(cfg)
+        text = "A lamp stood on the north pier."
+        saved = {"stage": "segment", "chunks_done": 0, "segmented": [], "reasoning_allowance": 1600}
+        for plan in (False, tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, tp.BINARY_TAIL_RANK_CUT_PLAN):
+            with self.subTest(plan=plan):
+                legacy = dict(settings, relocate_source_cuts=plan)
+                report = tp.build_three_pass_request_preflight(text, legacy, 1850, 1, interrupted_checkpoint=saved)
+                totals = {r["stage"]: r["predicted_completion_tokens"] for r in report["requests"]}
+                self.assertEqual({"segment": 2112, "attribute": 1856, "instruct": 1856}, totals)
+                with self.assertRaisesRegex(TokenBudgetError, "One attribute"):
+                    tp.build_three_pass_request_preflight(text, legacy, 1500, 1, interrupted_checkpoint=saved)
+        # Fresh native quotes also use False. A saved context-sized plan already budgets reasoning.
+        for plan, checkpoint in ((False, None), (True, saved), (tp.NATIVE_CONTEXT_CUT_PLAN, saved)):
+            with self.subTest(plan=plan), self.assertRaisesRegex(TokenBudgetError, "One instruct"):
+                tp.build_three_pass_request_preflight(
+                    text, dict(settings, segmentation="quotes", relocate_source_cuts=plan),
+                    1850, 1, interrupted_checkpoint=checkpoint)
+
+    def test_batch_dispatch_replans_cuts_and_rescues_after_context_discovery(self):
+        cfg = self._config()
+        cfg["generation"].update(three_pass_chunk_size=12000, context_rescue_windows=[500])
+        long_text = "\n\n".join(
+            f"Gate {i}. " + "An owl saw the river before the moon rose. " * 6 for i in range(42)).strip()
+        for text, context, initial, chunks, worst in (
+                (long_text, 8192, 9248, 2, 7223),
+                ("A lamp stood on the north pier.", 1850, 1926, 1, 1788)):
+            with self.subTest(context=context), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(script, "UPLOADS_DIR", tmp), patch.object(script, "SCRIPTS_DIR", tmp), \
+                    patch.object(script, "load_app_config", return_value=cfg), \
+                    patch.object(script, "get_planned_request_context", return_value={
+                        "context": context, "parallel": 2, "known": True}):
+                Path(tmp, "book.txt").write_text(text, encoding="utf-8")
+                request = script.BatchScriptRequest(tasks=[{"filename": "book.txt"}])
+                jobs = script.get_prepared_batch_script_jobs(request)
+                prepared = jobs[0]["prepared_source"]["preflight"]["report"]
+                self.assertFalse(prepared["context_length"])
+                self.assertEqual((1, initial), (prepared["chunk_count"], prepared["worst_predicted_tokens"]))
+                dispatched = script.build_batch_script_preflight(jobs, config=cfg)
+                fresh = asyncio.run(script.generate_script_batch_preflight(request))
+                self.assertEqual((chunks, worst), (fresh["books"][0]["chunk_count"], fresh["worst_request_tokens"]))
+                self.assertEqual(fresh, dispatched)
 
     def test_batch_preflight_and_worker_agree_on_rescue_with_profile_reasoning(self):
         # 1. Context between plain rescue total (1926) and reasoning total (2950):

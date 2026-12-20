@@ -3874,7 +3874,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if not require_recovery:
                 if resumes_checkpoint:
                     _require_script_sizing(check_sizing(get_resume_sizing_settings(
-                        settings, saved_receipt, saved_checkpoint)))
+                        {**settings, "saved_layout": True}, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:
                     _require_script_sizing(check_sizing(settings))
             if saved_receipt is None and reads_recovery:
@@ -7711,7 +7711,8 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
     if settings.get("delivery_direction", "off") != "off":
         inputs["delivery_prompts"] = load_instruct_prompts(settings["delivery_direction"])
     chunk_size = settings.get("chunk_size", 0)
-    if ((chunk_size and len(text) > chunk_size) or settings.get("reasoning_effort")
+    # Even a single target can split or lose a rescue when context becomes known.
+    if (chunk_size or settings.get("reasoning_effort")
             or is_three_pass_context_required(
                 chunk_size, settings.get("attribute_context_chars", 0),
                 settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
@@ -7775,12 +7776,23 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
         plan, checkpoint, digest = get_output_source_cut_plan(job["output_path"], text, True)
         settings = ({**settings, "relocate_source_cuts": plan} if checkpoint is None
                     else get_resume_sizing_settings(settings, None, checkpoint))
-    identity = get_batch_script_sizing_identity(text, settings, context_windows, context)
-    if digest is not None:
-        identity = (identity, job["output_path"], digest)
+
+    def get_sizing_identity(length):
+        key = get_batch_script_sizing_identity(text, settings, context_windows, length)
+        return (key, job["output_path"], digest) if digest is not None else key
+
+    identity = get_sizing_identity(context)
     receipt = (job.get("prepared_source") or {}).get("preflight")
-    if receipt and receipt["identity"] == identity:
-        return get_three_pass_preflight_capacity(receipt["report"], context, 1), identity
+    if receipt:
+        report = receipt["report"]
+        # One deterministic chunk has no model split or rescue to reconsider.
+        # An unconstrained forecast stays valid if every later request fits.
+        if receipt["identity"] == identity or (
+                not report["context_length"] and report["chunk_count"] == 1
+                and not report["segmentation"]["llm_chunks"]
+                and report["worst_predicted_tokens"] <= (context or 0)
+                and receipt["identity"] == get_sizing_identity(0)):
+            return get_three_pass_preflight_capacity(report, context, 1), identity
     report = build_three_pass_request_preflight(
         text, settings, context, 1, context_windows=context_windows,
         **({"check_source_cuts": True, "interrupted_checkpoint": checkpoint} if job.get("output_path") else {}))

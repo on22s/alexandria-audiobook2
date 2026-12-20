@@ -3782,8 +3782,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                                         check_source_cuts=check_source_cuts,
                                         context_windows=context_windows))
     layout_params = params
-    params = copy_run_params(
-        params, reasoning_allowance=get_initial_reasoning_allowance(params, interrupted_checkpoint))
+    allowance = get_initial_reasoning_allowance(params, interrupted_checkpoint)
+    params = copy_run_params(params, reasoning_allowance=allowance)
 
     segmentation_report = {
         "mode": settings["segmentation"], "chunks": len(chunks),
@@ -3797,7 +3797,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
 
     def add_request(stage, system_prompt, user_prompt, completion_tokens):
         prompt_tokens = math.ceil((len(system_prompt) + len(user_prompt)) / 3)
-        completion_tokens = int(completion_tokens) + max(0, params.reasoning_allowance or 0)
+        completion_tokens = int(completion_tokens) + allowance
         total = prompt_tokens + completion_tokens + reserve
         if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
             raise TokenBudgetError(f"{stage} prompt estimate ({prompt_tokens}) exceeds the input ceiling ({params.max_input_tokens}). Reduce the source/context target or adjust the profile input ceiling.")
@@ -3852,6 +3852,14 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                     get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)
         requests.extend(_iter_planned_rescue_requests(
             chunks, index, segment_system, params, context_windows, reserve=reserve))
+
+    # Historical cuts were admitted before reasoning affected the Pass 2
+    # and 3 forecasts. Check predicted entries on their original budget.
+    # Report the full allowance above and let the worker size real entries.
+    plan = settings.get("relocate_source_cuts", True)
+    saved_layout = settings.get("saved_layout") or interrupted_checkpoint is not None
+    if saved_layout and plan is not True and plan not in _CONTEXT_SIZED_PLANS:
+        params = layout_params
 
     variant = settings.get("attribute_prompt_variant") or "default"
     texts = settings.get("attribute_prompt_texts")
@@ -6818,6 +6826,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"attribute_prompt_variant={attribute_prompt_variant}, "
           f"model={get_safe_model_name(model_name)}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
+    saved_checkpoint = None
     relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
     # The Step 1 estimate that plans this run's layout: the receipt's or saved
     # checkpoint's when one is replayed, else the new run's (#3433).
@@ -6872,6 +6881,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     })
     planning_settings = MappingProxyType({
         **generation_settings, **run_options,
+        'saved_layout': admitted_receipt is not None or saved_checkpoint is not None,
         'relocate_source_cuts': relocate, 'count_unspaced_scripts': count_unspaced,
     })
 
