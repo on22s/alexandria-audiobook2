@@ -345,6 +345,7 @@ class AppVersionTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
             git = ['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', '-C', tmp]
             subprocess.run(git + ['init', '-q'], check=True, env=env)
+            self.assertEqual({'app_commit': 'unknown', 'app_dirty': None}, review_startup.get_app_version(tmp))
             Path(tmp, 'a.txt').write_text('one')
             subprocess.run(git + ['add', 'a.txt'], check=True, env=env)
             subprocess.run(git + ['commit', '-qm', 'fixture'], check=True, env=env)
@@ -357,9 +358,57 @@ class AppVersionTests(unittest.TestCase):
             Path(tmp, 'a.txt').write_text('one')
             Path(tmp, 'b.txt').write_text('new')
             self.assertIs(False, review_startup.get_app_version(tmp)['app_dirty'])
+            subprocess.run(git + ['add', 'b.txt'], check=True, env=env)
+            self.assertEqual({'app_commit': head, 'app_dirty': True}, review_startup.get_app_version(tmp))
+            subprocess.run(git + ['commit', '-qm', 'second'], check=True, env=env)
+            second = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, env=env,
+                                    capture_output=True, text=True).stdout.strip()
+            self.assertNotEqual(head, second)
+            self.assertEqual({'app_commit': second, 'app_dirty': False}, review_startup.get_app_version(tmp))
+            subprocess.run(git + ['checkout', '-q', '--detach', head], check=True, env=env)
+            self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
             # An app folder without its own .git must not report the enclosing repository.
             Path(tmp, 'app').mkdir()
             self.assertEqual('unknown', review_startup.get_app_version(Path(tmp, 'app'))['app_commit'])
+
+    def test_one_fresh_git_status_per_call_even_across_roots(self):
+        first = '0123456789abcdef' * 2 + '01234567'
+        second = 'b' * 64
+        unknown = {'app_commit': 'unknown', 'app_dirty': None}
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            Path(tmp, '.git').mkdir()
+            Path(other, '.git').touch()  # Linked worktree
+            with patch('subprocess.Popen') as popen:
+                process = popen.return_value
+                process.returncode = 0
+                for root, output, expected in (
+                    (tmp, f'# branch.oid {first}\n# branch.head main\n# branch.ab +1 -2\n\n# future field\n',
+                     {'app_commit': first, 'app_dirty': False}),
+                    (other, f'# branch.oid {second}\n# branch.head (detached)\n1 M. tracked\n',
+                     {'app_commit': second, 'app_dirty': True}),
+                    (tmp, f'# branch.oid {second}\n# branch.head main\nu UU conflict\n',
+                     {'app_commit': second, 'app_dirty': True}),
+                    # Porcelain v2 permits headers in any order.
+                    (tmp, f'# branch.head main\n# branch.oid {first}\n',
+                     {'app_commit': first, 'app_dirty': False}),
+                    (tmp, '# branch.oid (initial)\n# branch.head main\n', unknown),
+                    (tmp, '# branch.head main\n', unknown),
+                    (tmp, f'# branch.oid {first}x\n', unknown),
+                    (tmp, f'# branch.oid {first[:-1]}z\n', unknown),
+                    (tmp, f'# branch.oid {first[:-1]}\n', unknown),
+                    (tmp, f'# branch.oid {first}\n#not-a-header\n',
+                     {'app_commit': first, 'app_dirty': True}),
+                ):
+                    with self.subTest(output=output):
+                        popen.reset_mock()
+                        process.communicate.return_value = (output, None)
+                        self.assertEqual(expected, review_startup.get_app_version(root))
+                        popen.assert_called_once()
+                        self.assertEqual(
+                            ('git', '--no-optional-locks', '-C', root, 'status', '--porcelain=v2',
+                             '--branch', '--no-ahead-behind', '--untracked-files=no'),
+                            popen.call_args.args[0],
+                        )
 
     def test_missing_checkout_or_git_gives_unknown_and_the_run_continues(self):
         unknown = {'app_commit': 'unknown', 'app_dirty': None}
@@ -374,13 +423,13 @@ class AppVersionTests(unittest.TestCase):
     def test_failing_or_hung_git_gives_unknown_without_sleeping(self):
         unknown = {'app_commit': 'unknown', 'app_dirty': None}
         real_popen = subprocess.Popen
-        commit = 'print("' + 'a' * 40 + '")'
+        status = 'print("# branch.oid ' + 'a' * 40 + '")'
         cases = {
             'fails': lambda argv: 'raise SystemExit(128)',
             'hangs': lambda argv: 'import time; time.sleep(30)',
             # Closes its output before it exits, so the parent must wait for the exit.
             'exits_late': lambda argv: 'import os, time; os.close(1); os.close(2); time.sleep(0.3); raise SystemExit(1)',
-            'status_fails': lambda argv: 'raise SystemExit(128)' if 'status' in argv else commit,
+            'partial_status': lambda argv: status + '; raise SystemExit(128)',
         }
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, '.git').mkdir()

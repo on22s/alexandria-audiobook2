@@ -1,0 +1,15 @@
+# On-demand live-process profiling tooling (py-spy).
+#
+# NOT installed by app/requirements.txt (Pinokio runtime),
+# app/requirements-test.txt (unit shards), or CI. Never install it into
+# app/env; install it into its own environment or uv tool directory.
+# Put ~/.local/bin on PATH.
+# With uv tool, run:
+#   uv tool install py-spy==0.4.4
+# With uv venv, run:
+#   mkdir -p ~/.local/bin && uv venv ~/.local/share/aa2-debug && uv pip install --python ~/.local/share/aa2-debug/bin/python -r app/requirements-debug.txt && ln -sf ~/.local/share/aa2-debug/bin/py-spy ~/.local/bin/py-spy
+# Without uv, run:
+#   mkdir -p ~/.local/bin && python -m venv ~/.local/share/aa2-debug && ~/.local/share/aa2-debug/bin/python -m pip install -r app/requirements-debug.txt && ln -sf ~/.local/share/aa2-debug/bin/py-spy ~/.local/bin/py-spy
+#
+# py-spy ships a compiled Rust binary with no Python runtime dependencies.
+py-spy==0.4.4

@@ -2,12 +2,23 @@
 // forced pseudo-class (it mixes the resting text color with the hover fill), so
 // this audit forces :hover/:active and computes the ratio from the *rendered*
 // computed styles instead. Run with `npm run hover` while the app is served.
-const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
+const {
+  REQUIRED_SEEDED_SELECTORS,
+  SEEDED_TABS,
+  activateAuditTab,
+  collectSeededCoverage,
+  findMissingSeededSelectors,
+  isStaleNodeError,
+  queryTaggedNode,
+  prepareSeededTab,
+  TabSettleTimeout,
+} = require('./seed-project');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
+const MAX_TAB_SCAN_ATTEMPTS = 3;
 
 function channels(css) {
   const m = css.match(/rgba?\(([^)]+)\)/);
@@ -38,154 +49,290 @@ function contrast(fgCss, bgLayers) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-(async () => {
+async function runAudit() {
+  const puppeteer = require('puppeteer-core');
   const browser = await puppeteer.launch({
     executablePath: process.env.AA2_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--no-sandbox', '--disable-gpu'],
   });
-  const page = await browser.newPage();
-  await page.setViewport({ width: 1600, height: 1200 });
-  const response = await page.goto(process.env.AA2_URL || 'http://127.0.0.1:8765/',
-    { waitUntil: 'networkidle2', timeout: 60000 });
-  if (!response.ok()) throw new Error(`app returned ${response.status()}`);
-  // Let async home/setup content settle before enumerating controls.
-  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
-  const cdp = await page.createCDPSession();
-  await cdp.send('DOM.enable');
-  await cdp.send('CSS.enable');
-  const settle = () => page.evaluate(() => new Promise((resolve) => {
-    if (typeof CSSTransition !== 'undefined') {
-      document.getAnimations().forEach((a) => {
-        const p = a.transitionProperty;
-        if (a instanceof CSSTransition && (p === 'color' || p.endsWith('-color') || p === 'box-shadow')) a.finish();
-      });
-    }
-    setTimeout(resolve, 350);
-  }));
+  const requireSeeded = process.env.AA2_REQUIRE_SEEDED === '1';
+  const seededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+  const seededFindings = [];
   const results = [];
 
-  for (const theme of THEMES) {
-    await page.evaluate((t) => {
-      const root = document.documentElement;
-      if (t === 'light') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
-    }, theme);
-    await settle();
-    for (const tab of TABS) {
-      await page.evaluate((tab) => {
-        document.querySelectorAll('.tab-content').forEach((el) =>
-          el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important'));
-      }, tab);
-      const controls = await page.evaluate(() => {
-        for (const el of document.querySelectorAll('[data-hover-audit-id]')) el.removeAttribute('data-hover-audit-id');
-        const out = [];
-        for (const el of document.querySelectorAll('.tab-content a[href], .tab-content button, .tab-content summary')) {
-          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-          if (r.width < 1 || r.height < 1 || s.visibility === 'hidden' || s.display === 'none') continue;
-          // Exclude disabled controls (including inherited fieldset[disabled])
-          // and content inside closed <details>, matching the project's
-          // disabled-control exemption and axe's own visibility rules.
-          // A <summary> stays visible and clickable while its <details> is
-          // closed, so only exclude other descendants of a closed details.
-          if (el.matches(':disabled') || el.closest('fieldset[disabled]') ||
-              (el.tagName.toLowerCase() !== 'summary' && el.closest('details:not([open])'))) continue;
-          if (!(el.textContent || '').trim()) continue;
-          el.setAttribute('data-hover-audit-id', String(out.length));
-          out.push({ id: el.id || null, tag: el.tagName.toLowerCase(), text: (el.textContent || '').trim().slice(0, 40) });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1600, height: 1200 });
+    const response = await page.goto(process.env.AA2_URL || 'http://127.0.0.1:8765/',
+      { waitUntil: 'networkidle2', timeout: 60000 });
+    if (!response.ok()) {
+      throw new Error(`app returned ${response.status()}`);
+    }
+    // Let async home/setup content settle before enumerating controls.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    const cdp = await page.createCDPSession();
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    const settle = () => page.evaluate(() => new Promise((resolve) => {
+      if (typeof CSSTransition !== 'undefined') {
+        document.getAnimations().forEach((a) => {
+          const p = a.transitionProperty;
+          if (a instanceof CSSTransition && (p === 'color' || p.endsWith('-color') || p === 'box-shadow')) {
+            a.finish();
+          }
+        });
+      }
+      setTimeout(resolve, 350);
+    }));
+
+    for (const theme of THEMES) {
+      const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+      await page.evaluate((t) => {
+        const root = document.documentElement;
+        if (t === 'light') {
+          root.removeAttribute('data-theme');
+        } else {
+          root.setAttribute('data-theme', t);
         }
-        return out;
-      });
-      // Independent visibility definition: enumerate all elements of the
-      // eligible tags and apply the same rules without the tagging selector,
-      // so a filter mistake cannot hide controls from the completeness guard.
-      const expectedCount = await page.evaluate(() => {
-        const tags = new Set(['A', 'BUTTON', 'SUMMARY']);
-        let count = 0;
-        for (const el of document.querySelectorAll('.tab-content *')) {
-          if (!tags.has(el.tagName) || (el.tagName === 'A' && !el.hasAttribute('href'))) continue;
-          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-          if (r.width < 1 || r.height < 1 || s.visibility === 'hidden' || s.display === 'none' ||
-              !(el.textContent || '').trim()) continue;
-          if (el.matches(':disabled') || el.closest('fieldset[disabled]')) continue;
-          if (el.tagName !== 'SUMMARY' && el.closest('details:not([open])')) continue;
-          count++;
-        }
-        return count;
-      });
-      const { root } = await cdp.send('DOM.getDocument');
-      for (const pseudo of ['hover', 'active']) {
-        const forced = [];
-        for (let i = 0; i < controls.length; i++) {
-          const q = await cdp.send('DOM.querySelector', {
-            nodeId: root.nodeId, selector: `[data-hover-audit-id="${i}"]`,
+      }, theme);
+      await settle();
+      for (const tab of TABS) {
+        await activateAuditTab(page, tab);
+        const isSeededTab = Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab);
+        let scanCompleted = false;
+        let scanError = null;
+        for (let attempt = 1; attempt <= MAX_TAB_SCAN_ATTEMPTS; attempt++) {
+          const waitMs = attempt === 1 && theme === THEMES[0] ? 5000 : 3000;
+          try {
+            await prepareSeededTab(page, tab, { timeoutMs: isSeededTab ? waitMs : 1000 });
+          } catch (error) {
+            if (!(error instanceof TabSettleTimeout)) {
+              throw error;
+            }
+            scanError = error.message;
+            break;
+          }
+          const tabCoverage = await collectSeededCoverage(page, tab);
+          const controls = await page.evaluate(() => {
+            for (const el of document.querySelectorAll('[data-hover-audit-id]')) {
+              el.removeAttribute('data-hover-audit-id');
+            }
+            const out = [];
+            for (const el of document.querySelectorAll('.tab-content a[href], .tab-content button, .tab-content summary')) {
+              const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+              if (r.width < 1 || r.height < 1 || s.visibility === 'hidden' || s.display === 'none') {
+                continue;
+              }
+              // Exclude disabled controls (including inherited fieldset[disabled])
+              // and content inside closed <details>, matching the project's
+              // disabled-control exemption and axe's own visibility rules.
+              // A <summary> stays visible and clickable while its <details> is
+              // closed, so only exclude other descendants of a closed details.
+              if (el.matches(':disabled') || el.closest('fieldset[disabled]') ||
+                  (el.tagName.toLowerCase() !== 'summary' && el.closest('details:not([open])'))) {
+                continue;
+              }
+              if (!(el.textContent || '').trim()) {
+                continue;
+              }
+              el.setAttribute('data-hover-audit-id', String(out.length));
+              out.push({ id: el.id || null, tag: el.tagName.toLowerCase(), text: (el.textContent || '').trim().slice(0, 40) });
+            }
+            return out;
           });
-          if (q.nodeId) {
-            await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: [pseudo] });
-            forced.push(q.nodeId);
+          // Independent visibility definition: enumerate all elements of the
+          // eligible tags and apply the same rules without the tagging selector,
+          // so a filter mistake cannot hide controls from the completeness guard.
+          const expectedCount = await page.evaluate(() => {
+            const tags = new Set(['A', 'BUTTON', 'SUMMARY']);
+            let count = 0;
+            for (const el of document.querySelectorAll('.tab-content *')) {
+              if (!tags.has(el.tagName) || (el.tagName === 'A' && !el.hasAttribute('href'))) {
+                continue;
+              }
+              const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+              if (r.width < 1 || r.height < 1 || s.visibility === 'hidden' || s.display === 'none' ||
+                  !(el.textContent || '').trim()) {
+                continue;
+              }
+              if (el.matches(':disabled') || el.closest('fieldset[disabled]')) {
+                continue;
+              }
+              if (el.tagName !== 'SUMMARY' && el.closest('details:not([open])')) {
+                continue;
+              }
+              count++;
+            }
+            return count;
+          });
+
+          const tabResults = [];
+          scanError = null;
+          let staleDuringTab = false;
+          const { root } = await cdp.send('DOM.getDocument');
+          for (const pseudo of ['hover', 'active']) {
+            const forced = [];
+            let measured = [];
+            try {
+              for (let i = 0; i < controls.length; i++) {
+                const nodeId = await queryTaggedNode(cdp, root, `[data-hover-audit-id="${i}"]`);
+                await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [pseudo] });
+                forced.push(nodeId);
+              }
+              // Inherited colors can lag one frame after a forced pseudo-class.
+              await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)));
+              measured = await page.evaluate((count) => {
+                const out = [];
+                for (let i = 0; i < count; i++) {
+                  const el = document.querySelector(`[data-hover-audit-id="${i}"]`);
+                  if (!el) {
+                    continue;
+                  }
+                  const layers = [];
+                  let node = el;
+                  while (node) {
+                    const bg = getComputedStyle(node).backgroundColor;
+                    if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) {
+                      layers.push(bg);
+                    }
+                    node = node.parentElement;
+                  }
+                  // Measure the actual rendered text, not the control's own color:
+                  // nested spans (e.g. .text-muted) can differ from the parent.
+                  const colors = new Set();
+                  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let textNode;
+                  while ((textNode = walker.nextNode())) {
+                    if (!textNode.nodeValue.trim()) {
+                      continue;
+                    }
+                    const parent = textNode.parentElement;
+                    const ps = getComputedStyle(parent);
+                    if (ps.display === 'none' || ps.visibility === 'hidden' ||
+                        parent.closest('.sr-only, .visually-hidden, [hidden]')) {
+                      continue;
+                    }
+                    colors.add(ps.color);
+                  }
+                  if (!colors.size) {
+                    colors.add(getComputedStyle(el).color);
+                  }
+                  out.push({ colors: [...colors], layers });
+                }
+                return out;
+              }, controls.length);
+            } catch (error) {
+              if (isStaleNodeError(error)) {
+                staleDuringTab = true;
+              } else {
+                throw error;
+              }
+            } finally {
+              for (const nodeId of forced) {
+                try {
+                  await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+                } catch (clearError) {
+                  if (isStaleNodeError(clearError)) {
+                    staleDuringTab = true;
+                  } else {
+                    throw clearError;
+                  }
+                }
+              }
+            }
+            if (staleDuringTab) {
+              break;
+            }
+            // Never pair a shortened measurement list with the original tags.
+            if (measured.length !== controls.length || controls.length !== expectedCount) {
+              scanError = `${measured.length} measured / ${controls.length} tagged / ${expectedCount} eligible (${pseudo})`;
+              staleDuringTab = true;
+              break;
+            }
+            for (let i = 0; i < measured.length; i++) {
+              const ratios = measured[i].colors.map((color) => contrast(color, measured[i].layers));
+              const r = ratios.length ? Math.min(...ratios) : null;
+              tabResults.push({
+                theme, tab, pseudo, control: controls[i],
+                colors: measured[i].colors, background_layers: measured[i].layers, ratio: r,
+                pass: r != null && r >= 4.5,
+              });
+            }
+          }
+
+          if (!staleDuringTab) {
+            for (const [sel, count] of Object.entries(tabCoverage)) {
+              themeSeededCoverage[sel] += count;
+              seededCoverage[sel] += count;
+            }
+            results.push(...tabResults);
+            scanCompleted = true;
+            break;
           }
         }
-        // Inherited colors can lag one frame after a forced pseudo-class.
-        await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 400)));
-        const measured = await page.evaluate((count) => {
-          const out = [];
-          for (let i = 0; i < count; i++) {
-            const el = document.querySelector(`[data-hover-audit-id="${i}"]`);
-            if (!el) continue;
-            const layers = [];
-            let node = el;
-            while (node) {
-              const bg = getComputedStyle(node).backgroundColor;
-              if (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) layers.push(bg);
-              node = node.parentElement;
-            }
-            // Measure the actual rendered text, not the control's own color:
-            // nested spans (e.g. .text-muted) can differ from the parent.
-            const colors = new Set();
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-            let textNode;
-            while ((textNode = walker.nextNode())) {
-              if (!textNode.nodeValue.trim()) continue;
-              const parent = textNode.parentElement;
-              const ps = getComputedStyle(parent);
-              if (ps.display === 'none' || ps.visibility === 'hidden' ||
-                  parent.closest('.sr-only, .visually-hidden, [hidden]')) continue;
-              colors.add(ps.color);
-            }
-            if (!colors.size) colors.add(getComputedStyle(el).color);
-            out.push({ colors: [...colors], layers });
-          }
-          return out;
-        }, controls.length);
-        for (const nodeId of forced) {
-          await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
-        }
-        for (let i = 0; i < measured.length; i++) {
-          const ratios = measured[i].colors.map(color => contrast(color, measured[i].layers));
-          const r = ratios.length ? Math.min(...ratios) : null;
-          results.push({ theme, tab, pseudo, control: controls[i],
-            colors: measured[i].colors, background_layers: measured[i].layers, ratio: r,
-            pass: r != null && r >= 4.5 });
-        }
-        if (measured.length !== controls.length || controls.length !== expectedCount) {
-          results.push({ theme, tab, pseudo, completeness_error:
-            `${measured.length} measured / ${controls.length} tagged / ${expectedCount} eligible`, pass: false });
+
+        if (!scanCompleted) {
+          results.push({
+            theme,
+            tab,
+            pseudo: 'scan',
+            completeness_error: scanError || `DOM replaced during hover scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
+            pass: false,
+          });
         }
       }
+      if (requireSeeded) {
+        seededFindings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
+      }
     }
+  } finally {
+    await browser.close();
   }
-  await browser.close();
-  const bad = results.filter(r => !r.pass);
+
+  const bad = results.filter((r) => !r.pass);
+  const measuredRatios = results.filter((r) => r.ratio != null).map((r) => r.ratio);
   const out = {
     tool: `CDP forced :hover/:active + computed-style WCAG ratio on Edge, live app; ${THEMES.length} themes x ${TABS.length} panels`,
     url: process.env.AA2_URL || 'http://127.0.0.1:8765/', date: new Date().toISOString(),
-    summary: { controls_measured: results.filter(r => r.ratio != null).length,
+    requireSeeded,
+    seededCoverage,
+    seededFindings,
+    summary: {
+      controls_measured: measuredRatios.length,
       failures: bad.length,
-      min_ratio: Math.min(...results.filter(r => r.ratio != null).map(r => r.ratio)).toFixed(4) },
+      missing_seeded: seededFindings.length,
+      min_ratio: measuredRatios.length ? Math.min(...measuredRatios).toFixed(4) : null,
+    },
     results,
   };
   const outPath = process.env.AA2_HOVER_OUT || path.join(__dirname, 'hover-results.json');
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
   console.log(JSON.stringify(out.summary));
-  for (const r of bad.slice(0, 20)) console.log(`${r.theme}/${r.tab}/${r.pseudo} ${r.control ? (r.control.id || r.control.tag) : 'INCOMPLETE'} ${r.ratio?.toFixed(2)} ${r.colors?.join(' / ')} on ${r.background_layers?.join(' + ')} ${r.completeness_error || ''}`);
+  if (!requireSeeded) {
+    const emptySeeded = REQUIRED_SEEDED_SELECTORS.filter((sel) => !(seededCoverage[sel] >= 1));
+    if (emptySeeded.length > 0) {
+      console.log(`WARNING: unseeded selectors with 0 elements: ${emptySeeded.join(', ')} (run npm run hover:seeded)`);
+    }
+  }
+  for (const r of bad.slice(0, 20)) {
+    console.log(`${r.theme}/${r.tab}/${r.pseudo} ${r.control ? (r.control.id || r.control.tag) : 'INCOMPLETE'} ${r.ratio?.toFixed(2)} ${r.colors?.join(' / ')} on ${r.background_layers?.join(' + ')} ${r.completeness_error || ''}`);
+  }
   console.log(`report: ${outPath}`);
-  process.exitCode = bad.length === 0 ? 0 : 1;
-})().catch((error) => { console.error(error); process.exit(1); });
+  process.exitCode = bad.length === 0 && seededFindings.length === 0 ? 0 : 1;
+  return out;
+}
+
+if (require.main === module) {
+  runAudit().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  THEMES,
+  TABS,
+  MAX_TAB_SCAN_ATTEMPTS,
+  contrast,
+  runAudit,
+};
