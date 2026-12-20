@@ -1934,6 +1934,126 @@ class AutoQuoteGateTests(unittest.TestCase):
             finally:
                 harness.close()
 
+    def test_cut_pause_enclosing_and_open_tail_boundaries(self):
+        # Direct analyze_outer_quote_regions defaults and guards.
+        plain_ctx = pq.analyze_outer_quote_regions("Hello.")["chunk_quote_context"]
+        self.assertEqual("", plain_ctx["previous_tail"])
+        self.assertEqual("", plain_ctx["next_head"])
+        self.assertIs(False, plain_ctx["enclosing_speech"])
+        self.assertIs(False, list(pq.iter_chunk_quote_analyses(["Hello."]))[0]["chunk_quote_context"]["enclosing_speech"])
+        self.assertIs(
+            False,
+            list(pq.iter_chunk_quote_analyses(
+                ["“Look here.", "«...", "—»‘?…’ And then I left.", "Done.”"], auto_quote_roles=False
+            ))[2]["chunk_quote_context"]["enclosing_speech"],
+        )
+        direct_open = pq.analyze_outer_quote_regions("—»‘?…’ The latch fell.", previous_tail="«...")
+        self.assertIn("auto_quote_spans", direct_open)
+        self.assertIs(False, direct_open["chunk_quote_context"]["enclosing_speech"])
+        self.assertEqual([{"type": "NARRATOR", "text": "—"}, {"type": "SPOKEN", "text": "‘?…’ The latch fell."}],
+                         pq._get_original_analysis(direct_open)["regions"])
+        unmarked = pq.analyze_outer_quote_regions("Hello.", initial_depth=1, unmarked_start=True)
+        self.assertIs(True, unmarked["chunk_quote_context"]["unmarked_start"])
+        legacy_off = pq.analyze_outer_quote_regions(
+            "—»‘?…’ Then “Wait", previous_tail="«...", next_head="here!” he said.", auto_quote_roles=False)
+        self.assertEqual([{"type": "NARRATOR", "text": "—"}, {"type": "SPOKEN", "text": "‘?…’ Then Wait"}],
+                         legacy_off["regions"])
+        carried_depth = pq.analyze_outer_quote_regions(
+            "—»‘?…’ Then “Wait", initial_depth=1, initial_outer_opener="“",
+            previous_tail="«...", next_head="here!” he said.")
+        self.assertEqual([{"type": "SPOKEN", "text": "—‘?…’ Then Wait"}], carried_depth["regions"])
+        non_guil_closer = pq.analyze_outer_quote_regions("—” Then “Wait", previous_tail="“...", next_head="here!”")
+        self.assertTrue(any(r["code"] == "ignored_unmatched_close_quote" for r in non_guil_closer["repairs"]))
+
+        # Reversed guillemets, multi-char leading halves, large offsets, closed worded, and paragraph continuations.
+        rev_cut = list(pq.iter_chunk_quote_analyses(["»...", "—«‘?…’ Then “Wait", "here!” he said."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "—«‘?…’ Then"}, {"type": "SPOKEN", "text": "Wait"}],
+                         rev_cut["regions"])
+        long_cut = list(pq.iter_chunk_quote_analyses(["«...", "...»«Wait", "here!» he said."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "...»"}, {"type": "SPOKEN", "text": "Wait"}], long_cut["regions"])
+        big_half = "." * 257 + "»"
+        big_cut = list(pq.iter_chunk_quote_analyses(["«...", big_half + "‘?…’ Then »Warte", "hier!« sagte er."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": big_half + "‘?…’ Then"}, {"type": "SPOKEN", "text": "Warte"}],
+                         big_cut["regions"])
+        closed_one = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then “I” he said."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "—»‘?…’ Then"}, {"type": "SPOKEN", "text": "I"},
+                          {"type": "NARRATOR", "text": "he said."}], closed_one["regions"])
+        cont_worded = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then “Run!\n\n“…” “Wait", "here!”"]))[1]
+        self.assertEqual({"type": "NARRATOR", "text": "—»‘?…’ Then"}, cont_worded["regions"][0])
+        for glued_chunks in (
+            ["«...", '—»Then "...""…!"'],
+            ["«...", "—»Hey“…”"],
+            ["«...", "—»‘?…’ “Run!\n\n“Go!\n\nShe left.” Tail."],
+        ):
+            self.assertEqual({"type": "NARRATOR", "text": "—"},
+                             list(pq.iter_chunk_quote_analyses(glued_chunks))[1]["regions"][0], glued_chunks)
+        zero_open = list(pq.iter_chunk_quote_analyses(["«...", '—»"I…', 'here!" he said.']))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "—»"}, {"type": "SPOKEN", "text": "I…"}], zero_open["regions"])
+
+        # Open worded tails: touching leading, 1-letter words, no-word straight/curly tails, broken mid-chunk opener.
+        touch_open = list(pq.iter_chunk_quote_analyses(["«...", "—»“Wait", "here!” he said."]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN")], touch_open.get("auto_quote_pauses"))
+        for chunks in (
+            ["«...", "—»‘?…’ Then “I", "here!” he said."],
+            ["«...", '—»‘?…’ Then "I', 'here!" he said.'],
+        ):
+            self.assertEqual([(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")],
+                             list(pq.iter_chunk_quote_analyses(chunks))[1].get("auto_quote_pauses"), chunks)
+        for bad_chunks in (
+            ["«...", '—»‘?…’ Then "…', "Next."],
+            ["«...", "—»‘?…’ Then“", "Next."],
+            ["«...", "—»‘?…’ “Run!\n\n“Go!\n\nShe left.” Tail.", "Next."],
+        ):
+            bad_analysis = list(pq.iter_chunk_quote_analyses(bad_chunks))[1]
+            self.assertNotIn("auto_quote_pauses", bad_analysis, bad_chunks)
+        padded_inside = list(pq.iter_chunk_quote_analyses(["«...", "—» Then “Wait ‘ ?… ’", "here!” he said."]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN")], padded_inside.get("auto_quote_pauses"))
+        elided_pause = list(pq.iter_chunk_quote_analyses(["«...", "—»\n\nGive ‘em all ‘?…’ “Wait", "\n\nNext.”"]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN"), (17, 20, "SPOKEN")], elided_pause.get("auto_quote_pauses"))
+        elided_open = list(pq.iter_chunk_quote_analyses(["«...", "—»\n\nGive ‘em all ‘?…’ “Wait ‘a’", "\n\nNext.”"]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN")], elided_open.get("auto_quote_pauses"))
+        elided_same_para = list(pq.iter_chunk_quote_analyses(["«...", "—» Give ‘em all ‘?…’"]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN")], elided_same_para.get("auto_quote_pauses"))
+        elided_para_break = list(pq.iter_chunk_quote_analyses(["«...", "—»\n\nGive ‘em all ‘?…’\n\n“Wait", "here!”"]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN"), (17, 20, "SPOKEN")], elided_para_break.get("auto_quote_pauses"))
+        elided_tail_none = list(pq.iter_chunk_quote_analyses(["«...", "—» ‘a’\n\nGive ‘em all ‘?…’"]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN"), (21, 24, "SPOKEN")], elided_tail_none.get("auto_quote_pauses"))
+        scene_text = "—» ‘One\n\n***\n\n“?…” Two.’ 'Hi.'"
+        self.assertEqual([(-1, 1, "SPOKEN")],
+                         pq.analyze_outer_quote_regions(scene_text, previous_tail="«...", mixed_siblings=True)
+                         .get("auto_quote_pauses"))
+        self.assertEqual([(-1, 1, "SPOKEN"), (14, 17, "SPOKEN")],
+                         pq.analyze_outer_quote_regions(scene_text, previous_tail="«...", mixed_siblings=False)
+                         .get("auto_quote_pauses"))
+
+        # Single-quote, German, and index-0/large-index enclosing carry boundaries.
+        for enclosed_chunks in (
+            ["'Look here.", "Still talking.", "«...", "—»‘?…’ And then I left.", "Done.' he said."],
+            ["'Look here.", " '?…'", "«...", "—»‘?…’ And then I left.", "Done.' he said."],
+            ["‘Look here.", "‘?…’", "«...", "—»‘?…’ And then I left.", "Done.’ he said."],
+            ["‘Look here.", "‘He said to ‘Bob’ then left.’", "«...", "—»‘?…’ And then I left.", "Done.’ he said."],
+            ["‘Look here.", "Don’t stop.", "«...", "—»‘?…’ And then I left.", "Done.’ he said."],
+            ["‘Look here.", "That was all.’‘Next", "«...", "—»‘?…’ And then I left.", "Done.’ he said."],
+            ["“«...", "—»‘?…’ And then I left.", "Done.”"],
+            ["“Look here.", "Still talking. «...", "—»‘?…’ And then I left.", "Done.” he said."],
+            ["„Look here.", "He read “Title” and left. «...", "—»‘?…’ And then I left.", "Done.“"],
+        ):
+            target = len(enclosed_chunks) - 2
+            self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(enclosed_chunks))[target],
+                             enclosed_chunks)
+        for open_chunks in (
+            ["‘Look here.", "’ he said.", "«...", "—»‘?…’ The latch fell."],
+            ["‘Look here.", "‘?…’ That was all.’ he said.", "«...", "—»‘?…’ The latch fell."],
+            ["‘Look here.", "‘?…’’ he said.", "«...", "—»‘?…’ The latch fell."],
+            ["‘Look here.", "'Open Done.’", "«...", "—»‘?…’ The latch fell."],
+            ["„Look here.", "Done.“", "«...", "—»‘?…’ The latch fell."],
+        ):
+            self.assertIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(open_chunks))[-1], open_chunks)
+        first_with_tail = next(pq.iter_chunk_quote_analyses(["—»‘?…’ The latch fell."], previous_tail="«..."))
+        self.assertIn("auto_quote_spans", first_with_tail)
+        many_chunks = ["A."] * 256 + ["«...", "—»‘?…’ The latch fell."]
+        self.assertIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(many_chunks))[-1])
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 
