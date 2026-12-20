@@ -1232,30 +1232,48 @@ function evalWhite(boxShadow, extra = {}) {
   });
 }
 
-// Blurred or unparseable reaching outer shadows on white must fail closed at 1.00:1.
-for (const badShadow of [
-  `${black} 0px 0px 4px 16px`,
-  `${black} 0px 0px 4px 0px`,
-  'rgba(0, 0, 0, 0.5) 0px 0px 4px 16px',
-  `${black} 0px 0px 4px 16px, ${yellow} 0px 0px 0px 2px`,
-  `${black} 1px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
+// Unparseable reaching outer shadows on white must fail closed at 1.00:1 with obscured reason.
+for (const unparseableShadow of [
   `${black} 1px 0px 0px 1px, oklch(0 0 0) 1px 0px 0px 8px`,
   'oklch(0 0 0) 1px 0px 0px 8px',
   'lab(0 0 0) 1px 0px 0px 8px',
-  'color(srgb 0 0 0) 1px 0px 0px 8px',
+  'oklab(0 0 0) 1px 0px 0px 8px',
+  'lch(0 0 0) 1px 0px 0px 8px',
+  'color(display-p3 0 0 0) 1px 0px 0px 8px',
+  'oklch(0 0 0 / 0.5) 0px 0px 4px 16px',
   `${black} 0px 0px 0px 1rem`,
   'rgb(bad) 0px 0px 0px 8px',
   'rgba(255, 255, 255, 0.5) 0px 0px 0px 8px, oklch(0 0 0) 0px 0px 0px 8px',
-  `rgba(255, 255, 255, 0.5) 0px 0px 0px 8px, ${black} 0px 0px 4px 16px`,
-  `${yellow} 0px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
   `${yellow} 0px 0px 0px 1px, oklch(0 0 0) 1px 0px 0px 8px`,
 ]) {
-  const res = evalWhite(badShadow);
-  assert.strictEqual(res.ok, false, `expected fail on white for ${badShadow}`);
-  assert.strictEqual(res.ratio, 1, `expected 1.00 on white for ${badShadow}, got ${res.ratio}`);
-  assert.strictEqual(res.surfaceBg, white, `unexpected surfaceBg on white for ${badShadow}`);
-  assert(String(res.reason || '').includes('obscured'), `expected obscured reason for ${badShadow}, got ${res.reason}`);
+  const res = evalWhite(unparseableShadow);
+  assert.strictEqual(res.ok, false, `expected fail on white for ${unparseableShadow}`);
+  assert.strictEqual(res.ratio, 1, `expected 1.00 on white for ${unparseableShadow}, got ${res.ratio}`);
+  assert.strictEqual(res.surfaceBg, white, `unexpected surfaceBg on white for ${unparseableShadow}`);
+  assert(String(res.reason || '').includes('obscured'), `expected obscured reason for ${unparseableShadow}, got ${res.reason}`);
 }
+
+// Reaching blurred dark shadows on white whose worst-case composited contrast drops < 3:1 must fail.
+for (const obscuredBlurShadow of [
+  `${black} 0px 0px 4px 16px`,
+  `${black} 0px 0px 4px 16px, ${yellow} 0px 0px 0px 2px`,
+  `${black} 1px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
+  `rgba(255, 255, 255, 0.2) 0px 0px 0px 8px, ${black} 0px 0px 4px 16px`,
+  `${yellow} 0px 0px 0px 1px, ${black} 0px 0px 4px 16px`,
+  'rgba(0, 0, 0, 0.75) 0px 0px 4px 16px',
+  `${black} 0px 0px 4px 6px`,
+]) {
+  const res = evalWhite(obscuredBlurShadow);
+  assert.strictEqual(res.ok, false, `expected blurred fail on white for ${obscuredBlurShadow}`);
+  assert(res.ratio < 3, `expected <3 on white for ${obscuredBlurShadow}, got ${res.ratio}`);
+  assert(String(res.reason || '').includes('obscured'), `expected obscured reason for ${obscuredBlurShadow}, got ${res.reason}`);
+}
+
+// Sharp reaching color(srgb 0 0 0) parses to exact black and fails at 1.00:1 on white.
+const srgbDark = evalWhite('color(srgb 0 0 0) 1px 0px 0px 8px');
+assert.strictEqual(srgbDark.ok, false);
+assert.strictEqual(srgbDark.ratio, 1);
+assert.strictEqual(srgbDark.surfaceBg, black);
 
 // Zero outline-offset still fails closed when blur reaches past the outer edge.
 const zeroOffsetBlur = evalWhite(`${black} 0px 0px 4px 16px`, { outlineOffset: '0px' });
@@ -1475,15 +1493,36 @@ async function runMockAudit(name, controls, required) {
   ];
   const failingRun = await runMockAudit('white_bg_fail', [
     makeControl('blur-white', `${black} 0px 0px 4px 16px`, plate),
-    makeControl('oklch-white', 'oklch(0 0 0) 1px 0px 0px 8px', plate),
+    makeControl('modern-white', 'oklch(0 0 0) 1px 0px 0px 8px', plate),
     makeControl('lab-white', 'lab(0 0 0) 1px 0px 0px 8px', plate),
+    makeControl('color-srgb-white', 'color(srgb 0 0 0) 1px 0px 0px 8px', plate),
+    makeControl('offset-before-blur-white', `${black} 1px 0px 0px 1px, ${black} 0px 0px 4px 16px`, plate),
+    makeControl('offset-before-modern-white', `${black} 1px 0px 0px 1px, oklch(0 0 0) 1px 0px 0px 8px`, plate),
+    makeControl('blur-before-collar-white', `${black} 0px 0px 4px 16px, ${yellow} 0px 0px 0px 2px`, plate),
     makeControl('safe-white', 'none', plate),
   ], required);
   assert.strictEqual(failingRun.exitCode, 1);
   assert.deepStrictEqual(
     failingRun.report.findings.map((f) => f.control.id),
-    ['blur-white', 'oklch-white', 'lab-white']
+    [
+      'blur-white',
+      'modern-white',
+      'lab-white',
+      'color-srgb-white',
+      'offset-before-blur-white',
+      'offset-before-modern-white',
+      'blur-before-collar-white',
+    ]
   );
+
+  const personaPlate = { tagName: 'DIV', parentElement: null, _computedStyle: { backgroundColor: 'rgb(248, 249, 250)' } };
+  const personaApproved = makeControl(
+    'persona-approved',
+    'color(srgb 0.105882 0.433333 0.287255) 0px 0px 0px 1px inset, color(srgb 0.105882 0.433333 0.287255) 0px 0px 10px 0px',
+    personaPlate
+  );
+  personaApproved._computedStyle.outlineColor = 'rgb(13, 110, 253)';
+  personaApproved._computedStyle.outlineOffset = '3px';
 
   const passingRun = await runMockAudit('white_bg_pass', [
     makeControl('unshadowed-white', 'none', plate),
@@ -1491,6 +1530,11 @@ async function runMockAudit(name, controls, required) {
     makeControl('inset-blur', `inset 0 0 4px 16px ${black}`, plate),
     makeControl('collar-before-blur', `${yellow} 0px 0px 0px 2px, ${black} 0px 0px 4px 16px`, plate),
     makeControl('transparent-outer', 'rgba(0, 0, 0, 0) 0px 0px 4px 16px', plate),
+    makeControl('transparent-modern', 'oklch(0 0 0 / 0) 0px 0px 4px 16px', plate),
+    makeControl('zero-reach-srgb', 'color(srgb 0 0 0) 0px 0px 0px 0px', plate),
+    makeControl('one-sided-blur', `${black} 18px 0px 4px 6px`, plate),
+    makeControl('faint-rgb-blur', 'rgba(0, 0, 0, 0.01) 0px 0px 4px 16px', plate),
+    personaApproved,
   ], required);
   assert.strictEqual(passingRun.exitCode, 0);
   assert.strictEqual(passingRun.report.findings.length, 0);
@@ -1513,6 +1557,159 @@ async function runMockAudit(name, controls, required) {
                 check=False,
             )
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_focus_audit_preserves_geometry_alpha_per_side_and_blur_attenuation(self):
+        """#3621 round 2: color(srgb), modern /alpha + geometry, per-side reach, and blur attenuation stay accurate."""
+        import os
+        import subprocess
+
+        script = r"""
+const assert = require('assert');
+const audit = require(process.env.FOCUS_AUDIT_PATH);
+
+const white = 'rgb(255, 255, 255)';
+const black = 'rgb(0, 0, 0)';
+
+function evalWhite(boxShadow, extra = {}) {
+  return audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: black,
+    boxShadow,
+    bg: black,
+    surfaceLayers: [white],
+    ...extra,
+  });
+}
+
+// 1. parseRgba supports color(srgb ...) numeric and percentage channels plus optional alpha, and rejects non-sRGB.
+const srgbParsed = audit.parseRgba('color(srgb 0.105882 0.433333 0.287255)');
+assert(srgbParsed && Math.abs(srgbParsed.r - 27) < 0.1 && Math.abs(srgbParsed.g - 110.5) < 0.1 && Math.abs(srgbParsed.b - 73.25) < 0.1 && srgbParsed.a === 1);
+assert.deepStrictEqual(audit.parseRgba('color(srgb 100% 50% 0% / 50%)'), { r: 255, g: 127.5, b: 0, a: 0.5 });
+assert.deepStrictEqual(audit.parseRgba('color(srgb 0 0 0 / 0)'), { r: 0, g: 0, b: 0, a: 0 });
+assert.deepStrictEqual(audit.parseRgba('rgb(0 0 0 / 0.01)'), { r: 0, g: 0, b: 0, a: 0.01 });
+assert.deepStrictEqual(audit.parseRgba('rgb(0 0 0 / 50%)'), { r: 0, g: 0, b: 0, a: 0.5 });
+assert.strictEqual(audit.parseRgba('color(display-p3 0 0 0)'), null);
+assert.strictEqual(audit.parseRgba('color(srgb-linear 0 0 0)'), null);
+assert.strictEqual(audit.parseRgba('color(srgb 0 0 0 / )'), null);
+assert.strictEqual(audit.parseRgba('rgb(0 0 0 / )'), null);
+
+// 2. parseBoxShadows preserves geometry and alpha on modern color functions and fails closed on malformed syntax.
+const zeroAlphaModern = audit.parseBoxShadows('0 0 4px 16px oklch(0 0 0 / 0)')[0];
+assert.strictEqual(zeroAlphaModern.inset, false);
+assert.strictEqual(zeroAlphaModern.hasGeometry, true);
+assert.strictEqual(zeroAlphaModern.alpha, 0);
+assert.strictEqual(zeroAlphaModern.blur, 4);
+assert.strictEqual(zeroAlphaModern.spread, 16);
+
+const zeroReachSrgb = audit.parseBoxShadows('0 0 0 0 color(srgb 0 0 0)')[0];
+assert.strictEqual(zeroReachSrgb.unparseable, false);
+assert.strictEqual(zeroReachSrgb.hasGeometry, true);
+assert.deepStrictEqual(zeroReachSrgb.color, { r: 0, g: 0, b: 0, a: 1 });
+assert.strictEqual(zeroReachSrgb.spread, 0);
+
+for (const malformed of [
+  'rgb(0, 0, 0) 0px 0px -4px 8px',
+  'rgb(0, 0, 0) 0px 0px 0px 1rem',
+  '0px 0px rgb(0, 0, 0) 0px 8px',
+  'inset inset 0px 0px 0px 8px rgb(0, 0, 0)',
+  'oklch(0 0 0 0px 0px 0px 8px',
+  '0px 0px 0px 0px oklch(0 0 0',
+]) {
+  const parsed = audit.parseBoxShadows(malformed)[0];
+  assert.strictEqual(parsed.hasGeometry, false, `expected hasGeometry=false for ${malformed}`);
+}
+
+// 3. All four Round 1 review visible false-failure cases must pass (both raw CSS and Chrome serialized forms).
+for (const visibleCase of [
+  '0 0 4px 16px oklch(0 0 0 / 0)',
+  'oklch(0 0 0 / 0) 0px 0px 4px 16px',
+  '0 0 4px 16px oklch(0 0 0 / 0%)',
+  '0 0 4px 16px lab(0 0 0 / 0)',
+  '0 0 4px 16px oklab(0 0 0 / 0)',
+  '0 0 4px 16px lch(0 0 0 / 0)',
+  '0 0 4px 16px color(display-p3 0 0 0 / 0)',
+  '0 0 0 0 color(srgb 0 0 0)',
+  'color(srgb 0 0 0) 0px 0px 0px 0px',
+  '0 0 0 0 oklch(0 0 0)',
+  'oklch(0 0 0) 0px 0px 0px 0px',
+  '18px 0 4px 6px black',
+  'rgb(0, 0, 0) 18px 0px 4px 6px',
+  'rgb(0, 0, 0) -18px 0px 4px 6px',
+  'rgb(0, 0, 0) 0px 18px 4px 6px',
+  'rgb(0, 0, 0) 0px -18px 4px 6px',
+  '18px 0 4px 6px oklch(0 0 0)',
+]) {
+  const res = evalWhite(visibleCase);
+  assert.strictEqual(res.ok, true, `expected pass for ${visibleCase}`);
+  assert(res.ratio > 20.9, `expected ~21.00 for ${visibleCase}, got ${res.ratio}`);
+}
+
+for (const faintBlur of [
+  '0 0 4px 16px rgb(0 0 0 / 0.01)',
+  'rgba(0, 0, 0, 0.01) 0px 0px 4px 16px',
+  'color(srgb 0 0 0 / 0.01) 0px 0px 4px 16px',
+]) {
+  const res = evalWhite(faintBlur);
+  assert.strictEqual(res.ok, true, `expected pass for ${faintBlur}`);
+  assert(res.ratio > 20.3 && res.ratio < 20.6, `expected ~20.47 for ${faintBlur}, got ${res.ratio}`);
+  assert.strictEqual(res.surfaceBg, 'rgb(252, 252, 252)');
+}
+
+// Paired negative control: opposing one-sided shadows covering all four sides must fail closed.
+const allFourCovered = evalWhite(`${black} 18px 0px 4px 6px, ${black} -18px 0px 4px 6px`);
+assert.strictEqual(allFourCovered.ok, false);
+assert(allFourCovered.ratio < 3, `expected <3 when all four sides covered, got ${allFourCovered.ratio}`);
+
+// 4. casting.css:35 Persona approved button (color(srgb ...) blurred glow) passes on all 6 themes.
+const personaThemes = [
+  ['light', 'rgb(13, 110, 253)', 'color(srgb 0.105882 0.433333 0.287255)', 'rgb(248, 249, 250)', 3.5],
+  ['night', 'rgb(110, 168, 254)', 'color(srgb 0.290196 0.619608 0.479412)', 'rgb(44, 48, 64)', 4.5],
+  ['super-night', 'rgb(138, 180, 248)', 'color(srgb 0.308824 0.636275 0.493137)', 'rgb(24, 24, 24)', 7.0],
+  ['cyberpunk', 'rgb(0, 240, 255)', 'color(srgb 0.298039 0.639216 0.497059)', 'rgb(23, 29, 44)', 10.0],
+  ['bread', 'rgb(170, 41, 77)', 'color(srgb 0.12451 0.445098 0.302941)', 'rgb(228, 221, 225)', 4.2],
+  ['leek', 'rgb(57, 197, 187)', 'color(srgb 0.295098 0.633333 0.482353)', 'rgb(36, 54, 61)', 4.9],
+];
+for (const [theme, outlineColor, glowColor, surfaceBg, minRatio] of personaThemes) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '3px',
+    outlineColor,
+    boxShadow: `${glowColor} 0px 0px 0px 1px inset, ${glowColor} 0px 0px 10px 0px`,
+    bg: surfaceBg,
+    surfaceLayers: ['rgba(0, 0, 0, 0)', surfaceBg],
+  });
+  assert.strictEqual(res.ok, true, `expected Persona approved pass in ${theme}`);
+  assert(res.ratio >= minRatio, `expected >=${minRatio} in ${theme}, got ${res.ratio}`);
+}
+
+// Paired negative control: wide-spread blurred color(srgb ...) matching outline color obscures both edges and fails.
+const obscuredSrgbGlow = audit.evaluateFocusStyle({
+  outlineStyle: 'solid',
+  outlineWidth: '3px',
+  outlineOffset: '3px',
+  outlineColor: 'rgb(13, 110, 253)',
+  boxShadow: 'color(srgb 0.05098 0.431373 0.992157) 0px 0px 10px 16px',
+  bg: 'rgb(248, 249, 250)',
+  surfaceLayers: ['rgb(248, 249, 250)'],
+});
+assert.strictEqual(obscuredSrgbGlow.ok, false);
+assert(obscuredSrgbGlow.ratio < 1.1, `expected ~1.00 obscured srgb glow, got ${obscuredSrgbGlow.ratio}`);
+"""
+        audit_dir = STATIC.parent.parent / 'tools/audit/theme-contrast'
+        env = dict(os.environ)
+        env['FOCUS_AUDIT_PATH'] = str(audit_dir / 'focus-audit.js')
+        result = subprocess.run(
+            ['node', '-e', script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
     def test_theme_contrast_tab_revisit_and_stale_node_recovery(self):

@@ -23419,6 +23419,7 @@
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_evaluates_composite_halo_and_single_collector"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_fails_closed_on_white_bg_blurred_and_modern_shadows"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_fails_when_required_selector_matches_zero"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_preserves_geometry_alpha_per_side_and_blur_attenuation"
     , "tests.test_ui_contract.UIContractTests.test_focus_collar_contrast_matches_chrome_pixels"
     , "tests.test_ui_contract.UIContractTests.test_hover_fill_colors_and_all_theme_audit_coverage"
     , "tests.test_ui_contract.UIContractTests.test_keyboard_skip_link_targets_single_focusable_main"

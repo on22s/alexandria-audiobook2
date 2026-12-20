@@ -25,16 +25,72 @@ const REQUIRED_FOCUS_SELECTORS = ['.task-guide-card', '.help-disabled-control'];
 const MAX_TAB_SCAN_ATTEMPTS = 3;
 
 function parseRgba(color) {
-  const m = String(color || '').match(/rgba?\(([^)]+)\)/i);
-  if (!m) {
-    return null;
+  const text = String(color || '').trim();
+  const numToken = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i;
+  const parseAlpha = (tok) => {
+    if (!numToken.test(tok)) {
+      return NaN;
+    }
+    const raw = tok.endsWith('%') ? parseFloat(tok) / 100 : parseFloat(tok);
+    return Math.min(1, Math.max(0, raw));
+  };
+  const rgbMatch = text.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgbMatch) {
+    const rgbBody = rgbMatch[1].trim();
+    if (/\/\s*$/.test(rgbBody)) {
+      return null;
+    }
+    const parts = rgbBody.split(/[,\s/]+/).filter(Boolean);
+    if (parts.length < 3 || parts.length > 4) {
+      return null;
+    }
+    const channels = [];
+    for (let i = 0; i < 3; i++) {
+      if (!numToken.test(parts[i])) {
+        return null;
+      }
+      const raw = parts[i].endsWith('%') ? parseFloat(parts[i]) * 2.55 : parseFloat(parts[i]);
+      channels.push(Math.min(255, Math.max(0, raw)));
+    }
+    const alpha = parts.length === 4 ? parseAlpha(parts[3]) : 1;
+    if (Number.isNaN(alpha)) {
+      return null;
+    }
+    return { r: channels[0], g: channels[1], b: channels[2], a: alpha };
   }
-  const parts = m[1].split(/[,\s/]+/).filter(Boolean).map((x) => parseFloat(x));
-  if (parts.length < 3 || parts.slice(0, 3).some((v) => Number.isNaN(v))) {
-    return null;
+  const srgbMatch = text.match(/^color\(\s*srgb\s+([^)]+)\)$/i);
+  if (srgbMatch) {
+    const body = srgbMatch[1].trim();
+    const slashParts = body.split('/');
+    if (slashParts.length > 2) {
+      return null;
+    }
+    const rgbTokens = slashParts[0].trim().split(/\s+/).filter(Boolean);
+    if (rgbTokens.length !== 3) {
+      return null;
+    }
+    const channels = [];
+    for (let i = 0; i < 3; i++) {
+      if (!numToken.test(rgbTokens[i])) {
+        return null;
+      }
+      const raw = rgbTokens[i].endsWith('%') ? parseFloat(rgbTokens[i]) / 100 : parseFloat(rgbTokens[i]);
+      channels.push(Math.min(1, Math.max(0, raw)) * 255);
+    }
+    let alpha = 1;
+    if (slashParts.length === 2) {
+      const alphaTok = slashParts[1].trim();
+      if (!alphaTok) {
+        return null;
+      }
+      alpha = parseAlpha(alphaTok);
+      if (Number.isNaN(alpha)) {
+        return null;
+      }
+    }
+    return { r: channels[0], g: channels[1], b: channels[2], a: alpha };
   }
-  const alpha = parts.length > 3 && !Number.isNaN(parts[3]) ? parts[3] : 1;
-  return { r: parts[0], g: parts[1], b: parts[2], a: alpha };
+  return null;
 }
 
 function compositeColor(fgColor, bgColor) {
@@ -145,89 +201,270 @@ function splitTopLevelCommas(value) {
   return parts;
 }
 
+function splitTopLevelTokens(value) {
+  const tokens = [];
+  let depth = 0;
+  let start = -1;
+  const text = String(value || '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      if (start === -1) {
+        start = i;
+      }
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) {
+        return null;
+      }
+    } else if (/\s/.test(ch) && depth === 0) {
+      if (start !== -1) {
+        tokens.push(text.slice(start, i));
+        start = -1;
+      }
+    } else if (start === -1) {
+      start = i;
+    }
+  }
+  if (depth !== 0) {
+    return null;
+  }
+  if (start !== -1) {
+    tokens.push(text.slice(start));
+  }
+  return tokens;
+}
+
+function parseModernColorAlpha(token) {
+  const m = String(token || '').trim().match(/^(?:oklch|oklab|lab|lch|color|hsla?|hwb)\(([^()]+)\)$/i);
+  if (!m) {
+    return null;
+  }
+  const body = m[1].trim();
+  const slashParts = body.split('/');
+  if (!slashParts[0].trim()) {
+    return null;
+  }
+  if (slashParts.length === 1) {
+    return 1;
+  }
+  if (slashParts.length !== 2) {
+    return null;
+  }
+  const alphaTok = slashParts[1].trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(alphaTok)) {
+    return null;
+  }
+  const raw = alphaTok.endsWith('%') ? parseFloat(alphaTok) / 100 : parseFloat(alphaTok);
+  return Math.min(1, Math.max(0, raw));
+}
+
+function erfc(x) {
+  const absX = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * absX);
+  const poly = t * (0.254829592
+    + t * (-0.284496736
+      + t * (1.421413741
+        + t * (-1.453152027 + t * 1.061405429))));
+  const tail = poly * Math.exp(-(absX * absX));
+  return x >= 0 ? tail : 2 - tail;
+}
+
 function parseBoxShadows(boxShadow) {
   if (!boxShadow || boxShadow === 'none') {
     return [];
   }
   const shadows = [];
-  const insetToken = /(?:^|\s)inset(?=\s|$)/i;
+  const lengthToken = /^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i;
   for (const raw of splitTopLevelCommas(boxShadow)) {
-    const inset = insetToken.test(raw);
-    const colorMatch = raw.match(/rgba?\([^)]+\)/i);
-    if (!colorMatch) {
-      shadows.push({ inset, unparseable: true });
+    const tokens = splitTopLevelTokens(raw);
+    if (!tokens || tokens.length === 0) {
+      shadows.push({ inset: false, unparseable: true, hasGeometry: false, alpha: null });
       continue;
     }
-    const color = parseRgba(colorMatch[0]);
-    if (!color) {
-      shadows.push({ inset, unparseable: true });
-      continue;
-    }
-    const remainder = raw
-      .replace(colorMatch[0], ' ')
-      .replace(insetToken, ' ')
-      .trim();
-    const tokens = remainder ? remainder.split(/\s+/) : [];
-    if (tokens.length < 2 || tokens.length > 4) {
-      shadows.push({ inset, unparseable: true });
-      continue;
-    }
+    let inset = false;
+    let duplicateInset = false;
     const lengths = [];
-    let validLengths = true;
+    let inLengths = false;
+    let finishedLengths = false;
+    let nonContiguousLengths = false;
+    const colorTokens = [];
     for (const token of tokens) {
-      if (!/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(token)) {
-        validLengths = false;
-        break;
+      if (token.toLowerCase() === 'inset') {
+        if (inset) {
+          duplicateInset = true;
+        }
+        inset = true;
+        if (inLengths) {
+          inLengths = false;
+          finishedLengths = true;
+        }
+        continue;
       }
-      lengths.push(parseFloat(token));
+      if (lengthToken.test(token)) {
+        if (finishedLengths) {
+          nonContiguousLengths = true;
+        }
+        inLengths = true;
+        lengths.push(parseFloat(token));
+        continue;
+      }
+      if (inLengths) {
+        inLengths = false;
+        finishedLengths = true;
+      }
+      colorTokens.push(token);
     }
-    if (!validLengths) {
-      shadows.push({ inset, unparseable: true });
+    if (duplicateInset || nonContiguousLengths || lengths.length < 2 || lengths.length > 4 || colorTokens.length > 1) {
+      shadows.push({ inset, unparseable: true, hasGeometry: false, alpha: null });
       continue;
     }
-    shadows.push({
-      inset,
-      unparseable: false,
-      color,
+    const blur = lengths.length >= 3 ? lengths[2] : 0;
+    if (blur < 0) {
+      shadows.push({ inset, unparseable: true, hasGeometry: false, alpha: null });
+      continue;
+    }
+    const geometry = {
       offsetX: lengths[0],
       offsetY: lengths[1],
-      blur: lengths.length >= 3 ? lengths[2] : 0,
+      blur,
       spread: lengths.length >= 4 ? lengths[3] : 0,
+    };
+    const colorToken = colorTokens.length === 1 ? colorTokens[0] : null;
+    if (colorToken && /^[+-]?(?:\d|\.)/.test(colorToken)) {
+      shadows.push({ inset, unparseable: true, hasGeometry: false, alpha: null });
+      continue;
+    }
+    if (colorToken && /^rgba?\(/i.test(colorToken)) {
+      const parsedRgb = parseRgba(colorToken);
+      if (!parsedRgb) {
+        shadows.push({ inset, unparseable: true, hasGeometry: false, alpha: null });
+        continue;
+      }
+      shadows.push({
+        inset,
+        unparseable: false,
+        hasGeometry: true,
+        color: parsedRgb,
+        alpha: parsedRgb.a,
+        ...geometry,
+      });
+      continue;
+    }
+    if (colorToken && colorToken.toLowerCase() === 'transparent') {
+      shadows.push({
+        inset,
+        unparseable: false,
+        hasGeometry: true,
+        color: { r: 0, g: 0, b: 0, a: 0 },
+        alpha: 0,
+        ...geometry,
+      });
+      continue;
+    }
+    const parsedColor = colorToken ? parseRgba(colorToken) : null;
+    if (parsedColor) {
+      shadows.push({
+        inset,
+        unparseable: false,
+        hasGeometry: true,
+        color: parsedColor,
+        alpha: parsedColor.a,
+        ...geometry,
+      });
+      continue;
+    }
+    const modernAlpha = colorToken ? parseModernColorAlpha(colorToken) : null;
+    shadows.push({
+      inset,
+      unparseable: true,
+      hasGeometry: true,
+      color: null,
+      alpha: modernAlpha,
+      ...geometry,
     });
   }
   return shadows;
 }
 
-function evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge) {
+const OUTLINE_SIDES = [
+  { xSign: -1, ySign: 0 },
+  { xSign: 1, ySign: 0 },
+  { xSign: 0, ySign: -1 },
+  { xSign: 0, ySign: 1 },
+];
+
+function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, reachesEdge, blurSampleDistance, side) {
   const collarColors = [];
   const occludingColors = [];
   let interrupted = false;
+  let usedBlur = false;
   for (const shadow of shadows) {
     if (shadow.inset) {
       continue;
     }
+    if (!shadow.hasGeometry) {
+      return { bg: surfaceBg, contrast: 1, obscured: true };
+    }
     if (shadow.unparseable) {
+      if (shadow.alpha === 0) {
+        continue;
+      }
+      const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
+      const reach = shadow.blur > 0
+        ? shadow.spread + sideOffset + Math.ceil(shadow.blur * 1.5)
+        : shadow.spread + sideOffset;
+      if (!reachesEdge(reach)) {
+        if (!interrupted && (shadow.offsetX !== 0 || shadow.offsetY !== 0)) {
+          collarColors.length = 0;
+          interrupted = true;
+        }
+        continue;
+      }
       return { bg: surfaceBg, contrast: 1, obscured: true };
     }
     if (shadow.color.a <= 0) {
       continue;
     }
-    if (shadow.blur !== 0) {
+    if (shadow.blur > 0) {
+      const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
+      const sideSpread = shadow.spread + sideOffset;
       // Chromium/Skia expands a CSS blur radius (2 * sigma) by ~3 * sigma = 1.5 * blur.
-      const maxBlurReach = shadow.spread
-        + Math.ceil(shadow.blur * 1.5)
-        + Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
+      const maxBlurReach = sideSpread + Math.ceil(shadow.blur * 1.5);
       if (!reachesEdge(maxBlurReach)) {
         continue;
       }
-      return { bg: surfaceBg, contrast: 1, obscured: true };
+      if (!interrupted) {
+        collarColors.length = 0;
+        interrupted = true;
+      }
+      // 1D infinite half-plane Gaussian CDF upper-bounds the 2D box-shadow blur alpha.
+      const sigma = shadow.blur / 2;
+      const blurFactor = 0.5 * erfc((blurSampleDistance - sideSpread) / (sigma * Math.SQRT2));
+      const effectiveAlpha = shadow.color.a * blurFactor;
+      if (effectiveAlpha <= 0) {
+        continue;
+      }
+      usedBlur = true;
+      occludingColors.push({
+        r: shadow.color.r,
+        g: shadow.color.g,
+        b: shadow.color.b,
+        a: effectiveAlpha,
+      });
+      if (effectiveAlpha >= 0.999) {
+        break;
+      }
+      continue;
     }
     if (!interrupted && (shadow.offsetX !== 0 || shadow.offsetY !== 0)) {
       collarColors.length = 0;
       interrupted = true;
     }
-    const minReach = shadow.spread - Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
-    if (!reachesEdge(minReach)) {
+    const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
+    const sideReach = shadow.spread + sideOffset;
+    if (!reachesEdge(sideReach)) {
       continue;
     }
     if (!interrupted) {
@@ -240,15 +477,41 @@ function evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge) {
   }
   let bestBg = collarColors.length ? flattenLayers([...collarColors, surfaceBg]) : surfaceBg;
   let bestContrast = ratio(compositeColor(outlineRgba, bestBg), bestBg);
+  let obscured = false;
   if (interrupted && occludingColors.length > 0) {
     const occludingBg = flattenLayers([...occludingColors, surfaceBg]);
     const occludingContrast = ratio(compositeColor(outlineRgba, occludingBg), occludingBg);
     if (occludingContrast != null && (bestContrast == null || occludingContrast < bestContrast)) {
       bestBg = occludingBg;
       bestContrast = occludingContrast;
+      obscured = usedBlur;
     }
   }
-  return { bg: bestBg, contrast: bestContrast, obscured: false };
+  return { bg: bestBg, contrast: bestContrast, obscured };
+}
+
+function evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge) {
+  let bestSide = null;
+  for (const side of OUTLINE_SIDES) {
+    let worstForSide = null;
+    for (const sampleDistance of edge.blurDistances) {
+      const candidate = evaluateBandSideAtDistance(
+        shadows,
+        surfaceBg,
+        outlineRgba,
+        edge.reaches,
+        sampleDistance,
+        side
+      );
+      if (worstForSide == null || (candidate.contrast != null && (worstForSide.contrast == null || candidate.contrast < worstForSide.contrast))) {
+        worstForSide = candidate;
+      }
+    }
+    if (worstForSide != null && (bestSide == null || (worstForSide.contrast != null && (bestSide.contrast == null || worstForSide.contrast > bestSide.contrast)))) {
+      bestSide = worstForSide;
+    }
+  }
+  return bestSide || { bg: surfaceBg, contrast: null, obscured: false };
 }
 
 function evaluateFocusStyle(style) {
@@ -273,20 +536,30 @@ function evaluateFocusStyle(style) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
   }
   // The outline hides its own band. Sample just outside each visible edge,
-  // walking shadows front to back in CSS paint order so reaching blurred or
-  // unparseable outer shadows fail closed (1.00:1) instead of falling back to
-  // the parent surface, and earlier offset shadows fail closed against later collars.
+  // walking shadows front to back in CSS paint order per side so reaching
+  // non-zero-alpha unparseable shadows fail closed, known blurred shadows
+  // composite with a Gaussian blur upper bound, and earlier offset shadows
+  // do not credit later collars.
   const shadows = outlineOffset >= 0 ? parseBoxShadows(style.boxShadow) : [];
   const outerEdge = outlineOffset + outlineWidth;
-  const edgeChecks = [(reach) => reach > outerEdge];
+  const edgeChecks = [
+    {
+      reaches: (reach) => reach > outerEdge,
+      blurDistances: [outerEdge, outerEdge + 0.5, outerEdge + 1],
+    },
+  ];
   if (outlineOffset > 0) {
-    edgeChecks.push((reach) => reach >= outlineOffset);
+    const innerNear = Math.max(0, outlineOffset - 1);
+    edgeChecks.push({
+      reaches: (reach) => reach >= outlineOffset,
+      blurDistances: [innerNear, (innerNear + outlineOffset) / 2, outlineOffset],
+    });
   }
   let evaluatedSurfaceBg = surfaceBg;
   let r = null;
   let obscured = false;
-  for (const reachesEdge of edgeChecks) {
-    const band = evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge);
+  for (const edge of edgeChecks) {
+    const band = evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge);
     if (band.contrast != null && (r == null || band.contrast > r)) {
       evaluatedSurfaceBg = band.bg;
       r = band.contrast;
