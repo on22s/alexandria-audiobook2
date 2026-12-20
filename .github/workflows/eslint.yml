@@ -1,0 +1,33 @@
+name: Frontend lint
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  eslint:
+    name: eslint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install pinned ESLint only
+        working-directory: tools/eslint
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Enforce CLAUDE.md Rule 18 (curly)
+        # curly (CLAUDE.md Rule 18) on app/static/js and inline scripts
+        # in app/static/index.html, with zero baselined violations.
+        run: python eslint_gate.py
+      - name: Exercise the gate with the pinned ESLint
+        run: python -m unittest -v tests.eslint_checks

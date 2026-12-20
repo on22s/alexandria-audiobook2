@@ -3855,7 +3855,7 @@
                     const restart = e?.messageKey && getStartOverRefusalKind(e.messageKey);
                     if (restart) {
                         const message = selectionUnverified
-                            ? `${describeApiError(e)} ${t('script.start.unconfirmed-recovery', 'Check the Script task state, selected book and Test Connection in Setup before starting again.')}`
+                            ? `${describeApiError(e)} ${t('script.start.reselect-recovery', 'Reselect the book file before clicking Generate Annotated Script again.')}`
                             : describeApiError(e);
                         statusEl.innerHTML = `<span class="text-danger" style="white-space: pre-line"><i class="fas fa-times me-1"></i>${escapeHtml(message)}</span>`;
                     } else if (detail.includes('No input file')) {
