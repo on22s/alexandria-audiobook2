@@ -10873,6 +10873,19 @@
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_refused_chunk_with_sixteen_system_bracket_holders_calls_gate_at_most_twice"
     , "tests.test_issue_3250_3098_step1_recovery.Step1SystemBracketHolderGateTests.test_tampered_checkpoint_with_system_bracket_paragraph_and_dropped_run_is_refused"
   ]
+  , "test_issue_3259_3263_recovery_roles": [
+    "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_bracket_role_survives_narration_splits_but_cannot_hide_a_type_edit"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_cancelled_auto_run_refuses_each_changed_type_even_with_a_stale_label"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_forced_quotes_with_system_enabled_still_use_the_book_roles"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_model_and_guessed_roles_stay_free"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_pause_and_model_continuation_do_not_hide_other_type_edits"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_quotes_only_and_lexical_use_the_worker_split"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_retained_model_marks_cannot_hide_a_neighboring_role_change"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_settled_roles_bind_beside_exact_and_accepted_model_rows"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_single_and_double_speech_keep_their_exact_roles"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_single_quote_mentions_and_possessives_keep_literal_marks"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_split_requires_complete_rows_and_backed_labels"
+  ]
   , "test_issue_3267_plain_skip": [
     "tests.test_issue_3267_plain_skip.PlainSkipTests.test_legacy_first_chunk_must_have_no_accepted_rows"
     , "tests.test_issue_3267_plain_skip.PlainSkipTests.test_only_an_unmarked_chunk_without_partial_entries_can_supply_a_missing_row"
