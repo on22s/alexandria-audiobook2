@@ -1,6 +1,126 @@
-Direct runtime requirements outside the PyPI audit
-* torch, torchaudio and pytorch-triton use platform builds from torch.js, including ROCm wheels.
-* llama_cpp (llama-cpp-python) uses a local HIP build. The PyPI wheel does not represent it.
-* en_core_web_sm is a spaCy model wheel from GitHub releases, outside the PyPI advisory service.
-* requirements-preparer.txt and requirements-diarization.txt install into the separate preparer_env.
-* requirements-mlx.txt installs into the separate mlx_env.
+# Direct runtime requirements outside the PyPI audit
+# torch.js installs platform builds of torch, torchaudio and pytorch-triton.
+# pip-audit can also resolve PyPI torch transitively. That does not cover ROCm wheels.
+# llama_cpp (llama-cpp-python) uses a local HIP build.
+# en_core_web_sm is a spaCy model wheel from GitHub releases.
+# requirements-preparer.txt and requirements-diarization.txt use preparer_env.
+# requirements-mlx.txt uses mlx_env.
+
+# Each review has four tab-separated fields. A changed pin or ID needs a new review.
+# package==version    advisory    review date    reason
+# A deferral leaves the risk open. See #3285. The workflow retains the full JSON.
+
+# filelock 4.2.1 through 4.3.0 need Python 3.11. install.js uses 3.10.
+# hf_utils and train_lora call Hub download helpers that use WeakFileLock.
+# It takes a synchronous FileLock and can fall back to SoftFileLock without flock.
+# Keep model caches private. AA2's own file_lock does not use this package.
+filelock==4.1.0	GHSA-2g95-wg33-c5x2	2026-12-20	Hub fallback can evict an incomplete soft marker during a slow write.
+filelock==4.1.0	GHSA-v4x8-3wr5-3wq8	2026-12-20	Hub locks skip the SQLite ReadWriteLock database path.
+filelock==4.1.0	GHSA-crv4-6mhj-j5jh	2026-12-20	Hub fallback can race a marker replacement during stale lock restoration.
+filelock==4.1.0	GHSA-9vhv-jxww-xfm5	2026-12-20	Hub locks skip Windows ReadWriteLock SQLite side files.
+filelock==4.1.0	GHSA-jqc4-5cvw-7w85	2026-12-20	Hub locks skip ReadWriteLock link directory cleanup.
+filelock==4.1.0	GHSA-567q-5qvw-pf92	2026-12-20	Windows uses native FileLock. The marker read needs a soft lock.
+filelock==4.1.0	GHSA-m462-7rxw-wvpg	2026-12-20	Hub locks skip StrictSoftFileLock directory validation.
+filelock==4.1.0	GHSA-8mx5-7m5m-r77g	2026-12-20	Windows Hub cache locks inherit directory permissions despite mode settings.
+filelock==4.1.0	GHSA-fj95-fr6c-h845	2026-12-20	Hub locks skip SoftReadWriteLock holder refresh.
+filelock==4.1.0	GHSA-69hj-f68j-2879	2026-12-20	Unix Hub locks can truncate an existing file at a shared cache lock path.
+filelock==4.1.0	GHSA-9c4x-gm8v-wgc4	2026-12-20	Hub uses neither strict nor reader/writer ownership directories.
+filelock==4.1.0	GHSA-rfpc-qcw5-3pc4	2026-12-20	Hub fallback can trust a stale owner record in a writable marker.
+filelock==4.1.0	GHSA-cwqr-hh33-gh44	2026-12-20	Hub locks skip ReadWriteLock schema loading during journal setup.
+filelock==4.1.0	GHSA-fq56-3cx3-fjxp	2026-12-20	Hub fallback can misidentify a replacement marker after inode reuse.
+filelock==4.1.0	GHSA-9j6q-wvj5-jgjg	2026-12-20	Hub fallback can follow a symlink in the writable marker check.
+filelock==4.1.0	GHSA-6627-m3xw-93mp	2026-12-20	Hub locks skip StrictSoftFileLock claim permissions.
+filelock==4.1.0	GHSA-wfhq-q4j2-c37m	2026-12-20	Hub locks skip SoftReadWriteLock protocol directory checks.
+filelock==4.1.0	GHSA-v72p-9mx4-gh3c	2026-12-20	Hub locks skip ReadWriteLock SQLite write format handling.
+filelock==4.1.0	GHSA-qg3h-xpfc-449f	2026-12-20	Hub locks skip ReadWriteLock schema parsing.
+filelock==4.1.0	GHSA-qhq2-c99f-cqjv	2026-12-20	Hub locks skip StrictSoftFileLock claim release on Windows.
+filelock==4.1.0	GHSA-q5j8-xrw5-8mhf	2026-12-20	Hub locks skip StrictSoftFileLock sentinel creation on POSIX.
+filelock==4.1.0	GHSA-jw9g-h6rh-jp8v	2026-12-20	Hub locks skip SoftReadWriteLock directory ownership checks.
+filelock==4.1.0	GHSA-x3f4-g3q6-f985	2026-12-20	Hub locks skip SoftReadWriteLock heartbeat writes.
+filelock==4.1.0	GHSA-vggp-mrgc-7g8j	2026-12-20	Hub locks skip the shared ReadWriteLock database.
+filelock==4.1.0	GHSA-f65c-c2qh-wf3m	2026-12-20	Hub locks skip StrictSoftFileLock claim enumeration.
+filelock==4.1.0	GHSA-7mx6-8qvh-pvc4	2026-12-20	Hub locks skip SoftReadWriteLock namespace owner comparisons.
+filelock==4.1.0	GHSA-cx2x-xp53-fq3w	2026-12-20	Hub uses synchronous locks and skips AsyncReadWriteLock fork handling.
+filelock==4.1.0	GHSA-jcqr-c9r9-vgjh	2026-12-20	Hub locks skip Windows StrictSoftFileLock claim acquisition.
+filelock==4.1.0	GHSA-22wc-j8c9-7gxg	2026-12-20	Hub locks skip ReadWriteLock database path resolution on POSIX.
+filelock==4.1.0	GHSA-6w8w-m5rc-xhvp	2026-12-20	Hub uses no strict client alongside its soft lock at the same path.
+filelock==4.1.0	GHSA-hjx8-83j4-9x3q	2026-12-20	Hub locks skip ReadWriteLock journal recovery.
+filelock==4.1.0	GHSA-fff3-xpx8-wvvv	2026-12-20	Hub locks skip SoftReadWriteLock protocol directory reuse.
+filelock==4.1.0	GHSA-c7vg-7rqj-fjhq	2026-12-20	Hub uses synchronous locks and skips AsyncSoftReadWriteLock executor waits.
+filelock==4.1.0	GHSA-j77v-qg7h-37qr	2026-12-20	Hub locks skip SoftReadWriteLock generation scans.
+filelock==4.1.0	GHSA-386w-3w6q-9c53	2026-12-20	Unix Hub locks can lose exclusion if another user owns the cache lock file.
+filelock==4.1.0	GHSA-8gxc-gmm5-cjc4	2026-12-20	Hub uses synchronous locks and skips async executor release.
+filelock==4.1.0	GHSA-h4mc-mqxc-5vrm	2026-12-20	Hub fallback can misread live PIDs across Linux namespaces.
+filelock==4.1.0	GHSA-6hxh-7x44-pwfg	2026-12-20	Windows uses native FileLock. The delay needs a stale soft marker.
+filelock==4.1.0	GHSA-f37p-fqrx-f498	2026-12-20	Hub locks skip StrictSoftFileLock sentinel access on Windows.
+filelock==4.1.0	GHSA-57mc-wxv7-332q	2026-12-20	Another local reader can delay native Windows Hub lock acquisition.
+filelock==4.1.0	GHSA-fmp2-7mgr-gp5h	2026-12-20	Windows uses native FileLock. The owner lookup affects soft markers.
+filelock==4.1.0	GHSA-5qxg-3g64-7g62	2026-12-20	Hub locks skip ReadWriteLock database initialization on POSIX.
+filelock==4.1.0	GHSA-gqj6-5294-r46r	2026-12-20	Hub locks skip StrictSoftFileLock coordination directory adoption.
+filelock==4.1.0	GHSA-8f2v-28m2-26xx	2026-12-20	Hub locks skip StrictSoftFileLock publication after import.
+
+# Pillow 13 requires Python 3.11. Gradio 6.17.3 requires Pillow below 13.
+# editor.upload_m4b_cover and epub_publication pass bytes to m4b_cover._get_cover_image.
+# Image.open detects the format before pixel checks. verify, load and exif_transpose
+# process the first frame. get_normalized_cover writes only JPEG or PNG.
+# Deferred decoder risks apply to untrusted covers even with byte and pixel limits.
+pillow==12.3.0	PYSEC-2026-4327	2026-12-20	Covers do not request raw P;2L or P;4L buffers. PCX uses its own decoder.
+pillow==12.3.0	PYSEC-2026-4328	2026-12-20	Cover output skips the libtiff memory encoder.
+pillow==12.3.0	PYSEC-2026-4326	2026-12-20	Cover processing skips rank filters.
+pillow==12.3.0	PYSEC-2026-4339	2026-12-20	Cover loading does not iterate to a wider frame.
+pillow==12.3.0	PYSEC-2026-4340	2026-12-20	Cover processing skips PILfont text measurement.
+pillow==12.3.0	PYSEC-2026-4343	2026-12-20	Windows cover loading can invoke the WMF and EMF renderer.
+pillow==12.3.0	PYSEC-2026-4334	2026-12-20	Cover output skips TIFF ColorMap encoding.
+pillow==12.3.0	PYSEC-2026-4337	2026-12-20	Cover loading does not seek later MPO or DCX frames.
+pillow==12.3.0	PYSEC-2026-4341	2026-12-20	Cover processing skips TarIO.
+pillow==12.3.0	PYSEC-2026-4330	2026-12-20	FlashPix cover decoding can reach JPEG tiles if olefile is installed.
+pillow==12.3.0	PYSEC-2026-4338	2026-12-20	Cover loading does not seek later Spider frames.
+pillow==12.3.0	PYSEC-2026-4335	2026-12-20	Image.open can parse an XBM cover header before size checks.
+pillow==12.3.0	PYSEC-2026-4336	2026-12-20	Covers do not export pixels to Arrow.
+pillow==12.3.0	PYSEC-2026-4331	2026-12-20	EXIF transpose does not use affine scaling or EXTENT.
+pillow==12.3.0	PYSEC-2026-4332	2026-12-20	Cover loading does not request JPEG draft scaling.
+pillow==12.3.0	PYSEC-2026-4329	2026-12-20	Cover processing skips ImageMorph operations.
+pillow==12.3.0	PYSEC-2026-4333	2026-12-20	IPTC cover loading can invoke Image.merge on decoded bands.
+pillow==12.3.0	PYSEC-2026-4342	2026-12-20	EXIF transpose can parse repeated markers in a PNG cover.
+pillow==12.3.0	PYSEC-2026-4363	2026-12-20	Cover output skips libtiff tag encoding.
+pillow==12.3.0	GHSA-p4wg-p73j-c528	2026-12-20	Cover output skips PDF append.
+pillow==12.3.0	GHSA-65qm-jvmh-6pqg	2026-12-20	Cover loading stops on a bomb error without seeking another GIF frame.
+pillow==12.3.0	GHSA-q45j-58j2-45rg	2026-12-20	Cover loading can decode short JPEG strips in TIFF.
+pillow==12.3.0	GHSA-462x-pgg6-55fp	2026-12-20	Cover loading can allocate TIFF tile buffers.
+pillow==12.3.0	GHSA-c6hw-5grf-ff96	2026-12-20	Cover loading can reach the TIFF tile and RGBA decoders.
+pillow==12.3.0	GHSA-vx6w-vv9f-6gvg	2026-12-20	Cover loading requests no EPS enlargement.
+pillow==12.3.0	GHSA-w889-685w-c8fh	2026-12-20	Cover input uses BytesIO without a user filename for Ghostscript.
+pillow==12.3.0	GHSA-j4m9-6w36-pw47	2026-12-20	Cover processing skips FreeType stroke drawing.
+pillow==12.3.0	GHSA-fc9g-5qg7-mf45	2026-12-20	Cover output skips GIF comment encoding.
+pillow==12.3.0	GHSA-22hg-r758-rrw9	2026-12-20	Cover loading does not count MIC frames.
+pillow==12.3.0	GHSA-74r2-7ff9-mjj2	2026-12-20	Image.open can concatenate GIF comments before size checks.
+pillow==12.3.0	GHSA-254f-3936-288h	2026-12-20	Cover output skips PDF object parsing for append.
+pillow==12.3.0	GHSA-jg86-v3jv-hrpm	2026-12-20	Cover output skips PDF save_all.
+pillow==12.3.0	GHSA-f2g6-542v-9j58	2026-12-20	Cover output skips PDF page tree rewriting.
+pillow==12.3.0	GHSA-5xm2-6676-qcp9	2026-12-20	Image.open can allocate the APNG disposal canvas before size checks.
+pillow==12.3.0	GHSA-gg2r-wvfm-q9rx	2026-12-20	Cover loading can expand MSP runs beyond the declared dimensions.
+pillow==12.3.0	GHSA-332p-7hrc-92wf	2026-12-20	Cover output skips TIFF writes to BytesIO.
+pillow==12.3.0	GHSA-24rc-8hj2-v98c	2026-12-20	Cover loading can expand BMP runs beyond the declared dimensions.
+pillow==12.3.0	GHSA-mrfp-p49p-3hf2	2026-12-20	Cover output skips the PDF append parser.
+pillow==12.3.0	GHSA-g7cr-3p24-7wf7	2026-12-20	JPEG cover output does not pass the ICC profile required with the comment.
+pillow==12.3.0	GHSA-78g4-xqwv-q3g8	2026-12-20	JPEG 2000 cover loading can invoke the bundled OpenJPEG decoder.
+pillow==12.3.0	GHSA-xcvg-w56q-r89m	2026-12-20	Cover output skips libtiff encoding.
+pillow==12.3.0	GHSA-wqgw-9xfh-qf2g	2026-12-20	Image.open and EXIF handling can parse overlapping TIFF tag data.
+
+# qwen-tts 0.1.1 pins Transformers 4.57.3 and Accelerate 1.12.0.
+# Qualify a new Qwen, Hub and Gradio stack on GPU before moving to Transformers 5.
+# Use trusted model repositories and training checkpoints.
+transformers==4.57.3	PYSEC-2025-217	2026-12-20	AA2 does not run the X-CLIP conversion script.
+transformers==4.57.3	PYSEC-2026-2290	2026-12-20	Qwen uses its own config. Generic AutoModel experiments could load LightGlue nested configs from a supplied model.
+transformers==4.57.3	PYSEC-2026-2288	2026-12-20	distill_train resumes Trainer RNG state. The advisory concerns Torch below 2.6.
+transformers==4.57.3	PYSEC-2026-2289	2026-12-20	Qwen3TTSModel and distill_eval use AutoModel loaders that can process attention kernel settings from a model config.
+transformers==4.57.3	PYSEC-2026-3929	2026-12-20	distill_train saves tokenizer chat templates from the selected model.
+transformers==4.57.3	PYSEC-2026-4174	2026-12-20	from_pretrained can cache custom generation code before consent when loading a generative model.
+accelerate==1.12.0	PYSEC-2026-3804	2026-12-20	Qwen and PEFT use Transformers loading. No call found to Accelerate load_checkpoint_in_model or load_checkpoint_and_dispatch. No fix listed.
+
+# Gradio depends on orjson. external_tts_client uses gradio_client without Gradio server routes.
+# AA2 uses FastAPI without ORJSONResponse. PyPI lists no fix for these four findings.
+orjson==3.13.0	PYSEC-2026-4404	2026-12-20	No compact orjson.dumps list or tuple serialization found on the client path.
+orjson==3.13.0	PYSEC-2026-4405	2026-12-20	No released memoryview passed to orjson.loads on the client path.
+orjson==3.13.0	PYSEC-2026-4403	2026-12-20	No orjson.loads object key cache on the client path.
+orjson==3.13.0	PYSEC-2026-4406	2026-12-20	No compact orjson.dumps nested array serialization found on the client path.
