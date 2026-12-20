@@ -222,10 +222,14 @@ class SavedBookSourceReselectionTests(SelectionFixture):
     def test_missing_library_or_unverifiable_companions_are_not_a_deletion(self):
         from book_state_transaction import _is_saved_book_deleted
         saved = str(self.library / 'Lost.json')
-        self.assertTrue(_is_saved_book_deleted(saved))
+        self.assertIs(_is_saved_book_deleted(saved), True)
+        binding = self.library / 'Lost.selection_binding.json'
+        binding.write_bytes(b'{}')
+        self.assertIs(_is_saved_book_deleted(saved), False)
+        binding.unlink()
         with patch.object(scripts_library, '_get_saved_book_companions',
                           side_effect=ValueError('invalid checkpoint')):
-            self.assertFalse(_is_saved_book_deleted(saved))
+            self.assertIs(_is_saved_book_deleted(saved), False)
 
         real_lstat = os.lstat
 
@@ -235,11 +239,29 @@ class SavedBookSourceReselectionTests(SelectionFixture):
             return real_lstat(path, *args, **kwargs)
 
         with patch('os.lstat', side_effect=deny_binding):
-            self.assertFalse(_is_saved_book_deleted(saved))
+            self.assertIs(_is_saved_book_deleted(saved), False)
         self.library.rmdir()
-        self.assertFalse(_is_saved_book_deleted(saved))
+        self.assertIs(_is_saved_book_deleted(saved), False)
         self.library.touch()
-        self.assertFalse(_is_saved_book_deleted(saved))
+        self.assertIs(_is_saved_book_deleted(saved), False)
+
+    def test_only_missing_source_is_routine_when_the_saved_copy_is_gone(self):
+        from book_state_transaction import _saved_book_origin_digest_locked
+        from script_selection_binding import SavedSourceResolutionError
+
+        saved = self.library / 'Gone.json'
+        digest = hashlib.sha256(self.script_bytes).hexdigest()
+        # A refusal can outlive the files that caused it. Compare codes by value.
+        for code, level in (('changed_source', 'WARNING'), ('outside_library', 'WARNING'),
+                            ('missing_source', 'INFO')):
+            error = SavedSourceResolutionError(code.encode().decode(), 'Saved copy unavailable.')
+            with self.subTest(code=code):
+                with patch('script_selection_binding.resolve_saved_book_reattachment',
+                           side_effect=error), \
+                        self.assertLogs('book_state_transaction', level='INFO') as logs:
+                    self.assertIsNone(_saved_book_origin_digest_locked(
+                        str(self.root), str(self.library), str(saved), digest, 'a' * 64))
+                self.assertEqual([level], [r.levelname for r in logs.records])
 
     def test_missing_parent_with_loaded_script_still_present_warns(self):
         from book_state_transaction import _saved_book_origin_digest_locked

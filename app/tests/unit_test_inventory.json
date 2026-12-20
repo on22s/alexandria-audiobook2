@@ -18491,6 +18491,7 @@
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_missing_saved_binding_warns_once_per_saved_book"
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_missing_script_with_remaining_binding_warns"
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_missing_script_with_remaining_metadata_warns"
+    , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_only_missing_source_is_routine_when_the_saved_copy_is_gone"
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_ordinary_upload_outside_library_logs_at_info"
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_origin_binding_outside_the_library_directory_is_not_trusted"
     , "tests.test_saved_book_source_reselection.SavedBookSourceReselectionTests.test_saved_binding_pointing_outside_the_library_logs_at_warning"
