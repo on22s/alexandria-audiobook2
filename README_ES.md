@@ -4,12 +4,28 @@
 
 # Alexandria Audiobook2
 
-[English](README.md) | [中文](README_CN.md) | [日本語](README_JA.md) | Español · [Escucha una muestra](https://github.com/user-attachments/files/25276110/sample.mp3)
+[![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#requisitos)
+[![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
+
+[English](README.md) | [中文](README_CN.md) | [日本語](README_JA.md) | Español · [**Escucha una muestra (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 convierte un libro en un audiolibro con una voz distinta para
 cada personaje. Le das un archivo `.txt`, `.md` o `.epub`; un modelo de lenguaje
 determina quién dice cada línea y cómo debería sonar; un modelo de texto a voz
 la lee; y obtienes un MP3 o un M4B con capítulos.
+
+- Anotación y revisión del guion con LLM en tres pasadas, con puntos de control, pausa y reanudación.
+- Qwen3-TTS local para voces CustomVoice, Clone, Voice Design y LoRA, además de grupos externos de Gradio para CustomVoice y Clone.
+- Herramientas de Voice Lab para alineación, creación de conjuntos de datos, entrenamiento LoRA, perfilado, nombrado y evaluación a ciegas.
+- Exportación a MP3 combinado, archivos por capítulo, M4B con capítulos, paquetes de Audacity y EPUB con lectura sincronizada.
+- Ediciones del README y localización de la interfaz en inglés, chino, japonés y español, con 10 idiomas de TTS.
+
+| Generación de guion | Voces de personajes y reparto de serie |
+| :---: | :---: |
+| <img width="100%" src="docs/screenshots/script.png" alt="Pestaña Script con carga de archivo, fusión de alias y opciones de revisión"> | <img width="100%" src="docs/screenshots/voices.png" alt="Pestaña Voices con generación de perfiles, sugerencias LoRA y reparto de serie"> |
 
 ## Dónde empezar
 

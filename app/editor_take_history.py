@@ -13,7 +13,10 @@ def capture_editor_take(manager, index, request):
         if get_book_operation_token(manager.root_dir) != request.expected_book_token:
             raise ValueError('Active book changed. Refresh Editor.')
         with manager._chunks_lock, file_lock(manager.chunks_path):
-            rows = manager._get_saved_chunks_locked()
+            try:
+                rows = manager._get_saved_chunks_locked()
+            except FileNotFoundError:
+                rows = []
             if not 0 <= index < len(rows):
                 raise ValueError('The selected Editor line no longer exists.')
             row = rows[index]
@@ -48,7 +51,10 @@ def change_editor_take(manager, request, extra_rows=None):
     with ensure_book_state(manager.root_dir), manager._chunks_lock, file_lock(manager.chunks_path):
         if get_book_operation_token(manager.root_dir) != request.expected_book_token:
             raise ValueError('Active book changed. Refresh Editor.')
-        rows = manager._get_saved_chunks_locked()
+        try:
+            rows = manager._get_saved_chunks_locked()
+        except FileNotFoundError:
+            rows = []
         if extra_rows is not None:
             rows = [*rows, *extra_rows()]
         references = {get_chunk_audio_key(manager.chunks_path, path) for row in rows

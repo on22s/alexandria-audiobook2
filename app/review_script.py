@@ -2881,13 +2881,19 @@ def get_review_speaker_bound_entry(entry, original_entries, reference_entries, b
     (#2036): they are the model's evidence, so the unresolved warning is only
     for a changed speaker that carries stale attributes and no explicit ones.
     """
+    if is_bracket_system_row(entry):
+        result = {key: value for key, value in entry.items()
+                  if key not in _BRACKET_SYSTEM_DISALLOWED_FIELDS
+                  and not (key == 'spoken' and value is True)}
+        return result, None
     target = get_case_folded(entry['speaker'].strip())
     if all(get_case_folded(str(original.get('speaker', '')).strip()) == target
            for original in original_entries):
         return entry, None
     def matching(rows):
         return [row for row in rows
-                if get_case_folded(str(row.get('speaker', '')).strip()) == target]
+                if not is_bracket_system_row(row)
+                and get_case_folded(str(row.get('speaker', '')).strip()) == target]
     donors = matching(reference_entries) or matching(batch_entries)
     states = [{key: copy.deepcopy(row[key]) for key in REVIEW_SPEAKER_FIELDS if key in row}
               for row in donors]
@@ -4951,6 +4957,8 @@ def main():
             all_corrected[idx][key] = new_value
         if speakers_merged > 0:
             print(f"Merged {len(dedupe_map)} alias label(s), updating {speakers_merged} entries.")
+        else:
+            print("No duplicate character names found.")
         if not active_review and not saved_review:
             if dedupe_alias_identity is None:
                 dedupe_alias_identity = get_locked_sidecar_identity(args.alias_registry)
@@ -4972,8 +4980,6 @@ def main():
                     companions['voice'] = voice_identity
                 if moved:
                     print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
-        else:
-            print("No duplicate character names found.")
 
     output_entries = all_corrected + unreviewed_remainder
     output_entries = retain_literal_policy(output_entries, literal_policy)

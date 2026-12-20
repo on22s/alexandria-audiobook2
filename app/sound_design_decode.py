@@ -193,15 +193,19 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
             [], min(rate * MAX_SECONDS, (maximum_frames + 1) * rate // TARGET_RATE), None)
     if resampler == 'none':
         filters = []
-    elif resampler == 'swr3':
-        # Without padding, swr3 drops short cues or truncates their tail flush.
-        # Match the mix path's pad-and-trim, rounding half up to match soxr.
-        projected = max(1, (source_frames * TARGET_RATE * 2 + rate) // (2 * rate))
-        filters = ['-af', ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
-                           + get_sound_design_filter(resampler, TARGET_RATE)
-                           + f',atrim=end_sample={projected}')]
     else:
-        filters = ['-af', get_sound_design_filter(resampler, TARGET_RATE)]
+        rounded = (source_frames * TARGET_RATE * 2 + rate) // (2 * rate)
+        if resampler == 'swr3' or rounded == 0:
+            # Without padding, swr3 drops short cues or truncates their tail
+            # flush, and soxr emits zero frames when the rounded target length
+            # is zero (e.g. 1 frame at 96 kHz or 1-3 frames at 192 kHz).
+            # Match the mix path's pad-and-trim, flooring to one output frame.
+            projected = max(1, rounded)
+            filters = ['-af', ('aformat=sample_fmts=dbl,apad=pad_len=4096,'
+                               + get_sound_design_filter(resampler, TARGET_RATE)
+                               + f',atrim=end_sample={projected}')]
+        else:
+            filters = ['-af', get_sound_design_filter(resampler, TARGET_RATE)]
     with output.open('xb') as destination:
         frames = run_decoder(filters, maximum_frames, destination)
         check()
