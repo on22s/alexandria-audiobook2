@@ -6564,6 +6564,7 @@
   "script.start-over.not-stopped": "実行はまだ停止していません。しばらくしてから、もう一度「最初からやり直す」を試してください。",
   "script.start-over.single-book": "「最初からやり直す」は 1 冊の本でのみ使えます。使用するにはバッチモードをオフにしてください。",
   "script.start-over.status-unavailable": "台本の状態を確認できませんでした。Alexandria が実行中であることを確認してから、もう一度「最初からやり直す」を試してください。",
+  "script.start.reselect-recovery": "本のファイルを選び直してから、もう一度「注釈付き台本を生成」をクリックしてください。",
   "script.start.restart-queued": "現在の開始が完了するまで再開を待機中です。",
   "script.start.restart-failed": "再開を完了できませんでした",
   "script.start.restart-recovery": "台本タスクの状態を確認し、停止後に再実行してください。",
