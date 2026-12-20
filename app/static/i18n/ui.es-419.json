@@ -1129,6 +1129,7 @@
   "editor.review.queue.binding-none": "La evidencia de libro/revisión aún no se ha cargado.",
   "editor.review.queue.binding-saved": "Instantánea guardada",
   "editor.review.queue.binding-stale": "Instantánea desactualizada o con cambios pendientes",
+  "editor.review.queue.busy": "Espera a que termine la tarea en ejecución y vuelve a intentarlo.",
   "editor.review.queue.changed": "La instantánea de revisión cambió o hay cambios pendientes. Guarda o descarta los cambios y actualiza la revisión.",
   "editor.review.queue.drafts": "Guarda o descarta los cambios pendientes antes de comparar tomas.",
   "editor.review.queue.empty": "No hay hallazgos guardados en esta vista. Esto no demuestra que todas las líneas sean correctas o estén comprobadas.",
