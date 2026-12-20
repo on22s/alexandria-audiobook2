@@ -5,6 +5,14 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
+const {
+  REQUIRED_SEEDED_SELECTORS,
+  SEEDED_TABS,
+  activateAuditTab,
+  collectSeededCoverage,
+  findMissingSeededSelectors,
+  prepareSeededTab,
+} = require('./seed-project');
 const AXE = path.join(__dirname, 'node_modules/axe-core/axe.min.js');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
@@ -31,18 +39,28 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
     setTimeout(resolve, 350);
   }));
 
+  const requireSeeded = process.env.AA2_REQUIRE_SEEDED === '1';
+  const seededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+  const seededFindings = [];
   const nodes = [];
   for (const theme of THEMES) {
+    const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
     await page.evaluate((t) => {
       const root = document.documentElement;
-      if (t === 'light') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+      if (t === 'light') { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', t); }
     }, theme);
     await settle();
     for (const tab of TABS) {
-      await page.evaluate((tab) => {
-        document.querySelectorAll('.tab-content').forEach((el) =>
-          el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important'));
-      }, tab);
+      await activateAuditTab(page, tab);
+      if (Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab)) {
+        const waitMs = theme === THEMES[0] ? 5000 : 1000;
+        await prepareSeededTab(page, tab, { timeoutMs: waitMs });
+        const tabCoverage = await collectSeededCoverage(page, tab);
+        for (const [sel, count] of Object.entries(tabCoverage)) {
+          themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
+          seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
+        }
+      }
       const axeResult = await page.evaluate(async () =>
         await window.axe.run(document, { runOnly: { type: 'rule', values: ['color-contrast'] } }));
       for (const incomplete of axeResult.incomplete) {
@@ -65,6 +83,9 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
           nodes.push({ theme, tab, target: n.target, reason, ...(measured || { missing: true }) });
         }
       }
+    }
+    if (requireSeeded) {
+      seededFindings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
     }
   }
   await browser.close();
@@ -90,13 +111,23 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
   const out = {
     tool: `axe-core ${require('axe-core/package.json').version} + CDP on Edge, live app`,
     url: process.env.AA2_URL || 'http://127.0.0.1:8765/', date: new Date().toISOString(),
+    requireSeeded,
+    seededCoverage,
+    seededFindings,
     summary: { total: nodes.length, measured: ratios.length,
+      missing_seeded: seededFindings.length,
       min_ratio: ratios.length ? Math.min(...ratios) : null },
     nodes,
   };
   const outPath = process.env.AA2_INCOMPLETE_OUT || path.join(__dirname, 'incomplete-results.json');
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
   console.log(JSON.stringify(out.summary));
+  if (!requireSeeded) {
+    const emptySeeded = REQUIRED_SEEDED_SELECTORS.filter((sel) => !(seededCoverage[sel] >= 1));
+    if (emptySeeded.length > 0) {
+      console.log(`WARNING: unseeded selectors with 0 elements: ${emptySeeded.join(', ')} (run npm run incomplete:seeded)`);
+    }
+  }
   console.log(`report: ${outPath}`);
-  process.exitCode = ratios.length === nodes.length ? 0 : 1;
+  process.exitCode = ratios.length === nodes.length && seededFindings.length === 0 ? 0 : 1;
 })().catch((error) => { console.error(error); process.exit(1); });

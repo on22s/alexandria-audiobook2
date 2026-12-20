@@ -132,7 +132,8 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                         request=script_router.GenerateScriptRequest(start_over=False),
                     )
             self.assertEqual(ctx.exception.status_code, 409)
-            self.assertIn("another or unverified selection", str(ctx.exception.detail))
+            self.assertIn("Start over discards the saved progress", ctx.exception.detail)
+            self.assertIn("discard_confirmation", ctx.exception.data)
 
     def test_legacy_checkpoint_without_selection_still_refuses_with_409(self):
         with tempfile.TemporaryDirectory() as tmp:
