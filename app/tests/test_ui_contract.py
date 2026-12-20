@@ -1777,6 +1777,84 @@ assert(obscuredSrgbGlow.ratio < 1.1, `expected ~1.00 obscured srgb glow, got ${o
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_focus_audit_bounds_fractional_shadow_pixels_and_layer_blends(self):
+        """#3621: check both adjacent pixels and attainable blends across the layer cutoff."""
+        import os
+        import subprocess
+
+        script = r"""
+const assert = require('node:assert/strict');
+const audit = require(process.env.FOCUS_AUDIT_PATH);
+const black = 'rgb(0,0,0)';
+const white = 'rgb(255,255,255)';
+const red = 'rgb(255,0,0)';
+const lime = 'rgb(0,255,0)';
+function score(boxShadow, extra = {}) {
+  return audit.evaluateFocusStyle({
+    outlineStyle: 'solid', outlineWidth: '3px', outlineOffset: '2px',
+    outlineColor: black, surfaceBg: white, boxShadow, ...extra,
+  }).ratio;
+}
+for (const [gap, expected] of [[0, 1], [0.1, 1.21], [0.25, 2.03], [0.4, 3.66], [1, 21]]) {
+  const y = 40 + gap;
+  const x = 60 + gap;
+  for (const pair of [
+    `0 ${y}px 0 10px ${black}, 0 -${y}px 0 10px ${black}`,
+    `-${x}px 0 0 10px ${black}, ${x}px 0 0 10px ${black}`,
+  ]) {
+    const actual = score(pair, { width: 100, height: 60 });
+    assert(Math.abs(actual - expected) < 0.02, `${pair} gave ${actual}`);
+  }
+}
+const seam = (y, other) => `0 ${y}px 0 10px ${black}, 0 -${other}px 0 10px ${black}`;
+const box = { width: 100, height: 60 };
+assert.equal(score(seam(40.1, 41), box), score(seam(41, 40.1), box));
+assert(score(seam(40.25, 40.25), { ...box, scaleX: 2, scaleY: 1 }) < 3);
+assert(score(seam(40.25, 40.25), { ...box, scaleX: 1, scaleY: 2 }) > 5);
+assert(score(seam(40.4, 40.4), { ...box, scaleY: 0.5 }) < 2);
+// A detached white layer starts halfway through the outer pixel.
+// It must not hide the underlying black layer at the near sample.
+assert.equal(score(`45.5px 0 0 8px ${white}, -45.5px 0 0 8px ${white}, 0 0 0 9px ${black}`,
+  { width: 32, height: 24, outlineOffset: '0px', outlineWidth: '5px' }), 1);
+
+const far = ['45.5px 0', '-45.5px 0', '0 37.5px', '0 -37.5px']
+  .map((offset) => `${offset} 0 8px ${black}`).join(', ');
+assert.equal(score(far, { width: 32, height: 24, outlineOffset: '0px', outlineWidth: '5px' }), 1);
+// An unknown blur off the tangent cannot obscure the midpoint pixel.
+assert.equal(score('0 65px 2px 10px oklch(0 0 0), 0 -65px 2px 10px oklch(0 0 0)', box), 21);
+// Neither endpoint matches the gray ink, but an intermediate opacity does.
+assert.equal(score(`0 0 160px 90px ${black}`, {
+  width: 24, height: 16, scaleX: 2, outlineColor: 'rgb(136,136,136)',
+}), 1);
+
+const blur = (color) => `0 0 24px 500px ${color}`;
+const mix = [blur('rgb(250,25,40)'), blur('rgb(30,190,50)')].join(', ');
+const bound = score(mix, { surfaceBg: 'rgb(176,81,73)', outlineColor: 'rgb(36,36,36)' });
+// A fully opaque back layer with front opacity 0.65149 is attainable.
+assert(bound > 2.96 && bound <= 2.987873334, `uncertified contrast ${bound}`);
+// Nearly opaque paint still transmits the layer beneath it.
+const faint = score(blur(lime), { surfaceBg: red, outlineColor: 'rgba(0,0,0,0.999)' });
+assert(faint > 3.934 && faint < 3.935);
+const backing = score(`0 0 0 10px rgba(255,255,255,0.999), ${blur(black)}`);
+assert(backing > 20.95 && backing < 20.96);
+const four = Array(4).fill(blur(lime)).join(', ');
+for (const stack of [four, `${four}, 0 0 0 10px ${red}`]) {
+  const actual = score(stack, { surfaceBg: red });
+  assert(actual > 3.9388 && actual <= 3.938903, `four bounded layers gave ${actual}`);
+}
+assert.equal(score(`${four}, ${blur(lime)}`, { surfaceBg: red }), 1);
+// A fixed backing behind a variable blur must be painted first.
+const whiteBacking = `0 0 0 10px ${white}`;
+assert.equal(score(`${blur(black)}, ${whiteBacking}`), 1);
+assert.equal(score(`${whiteBacking}, ${blur(black)}`), 21);
+"""
+        result = subprocess.run(
+            ['node', '-e', script],
+            env={**os.environ, 'FOCUS_AUDIT_PATH': str(STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js')},
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_focus_audit_handles_transforms_sharp_midpoints_and_blend_curve(self):
         """#3621 round 4: layout box for transforms, sampled midpoint for sharp shadows, and 1D blend curve."""
         import os
@@ -1874,7 +1952,7 @@ assert(darkOverLightBlur.ratio < 1.5, `expected <1.5 when back white blur reache
 const fiveLayers = Array(5).fill(`0 0 96px 43px ${black}`).join(', ');
 assert.strictEqual(evalStyle(fiveLayers, { outlineColor: gray }).ratio, 1);
 
-// 3. runAudit uses pre-transform layout offsetWidth/offsetHeight when available and falls back to rect for SVG/unlaid-out nodes.
+// 3. runAudit measures layout before projecting blur into device pixels.
 function makeControl(id, boxShadow, parent, dims) {
   const attrs = new Map();
   const control = {
@@ -1891,6 +1969,7 @@ function makeControl(id, boxShadow, parent, dims) {
       outlineColor: black,
       outlineOffset: '2px',
       boxShadow,
+      ...dims.css,
     },
     getBoundingClientRect: () => ({ width: dims.rectW, height: dims.rectH }),
     closest: () => null,
@@ -2022,20 +2101,68 @@ async function runMockAudit(controls, required) {
   ];
   const wideBlur = `${black} 0px 0px 160px 80px`;
   const narrowVisible = `${black} 0px 0px 180px 82px`;
+  global.DOMMatrixReadOnly = class {
+    constructor(text) {
+      const [a, b, c, d] = text.slice(7, -1).split(',').map(Number);
+      Object.assign(this, { a, b, c, d });
+    }
+  };
+  const small = { rectW: 48, rectH: 32, offsetW: 24, offsetH: 16 };
+  const scaled = { ...small, css: { scale: '2' } };
+  const parent = { ...plate, _computedStyle: { backgroundColor: white, scale: '2' } };
+  const svg = makeControl('scaled-svg', wideBlur, plate, {
+    rectW: 50, rectH: 36, css: { width: '100px', height: '72px' },
+  });
+  svg.tagName = 'svg';
+  const zoom = makeControl('zoom', narrowVisible, plate, small);
+  zoom.currentCSSZoom = 2;
+  const projection = (id, transform) => makeControl(id, narrowVisible, plate,
+    { ...small, css: { transform } });
   const run = await runMockAudit([
+    zoom,
+    projection('matrix-x', 'matrix(2,0,0,1,0,0)'),
+    projection('matrix-y', 'matrix(1,0,0,2,0,0)'),
+    projection('matrix-rotate', 'matrix(0,1,-1,0,0,0)'),
+    projection('rotate-x', 'matrix(0,2,-1,0,0,0)'),
+    projection('rotate-y', 'matrix(0,1,-2,0,0,0)'),
     makeControl('scaled-down-hidden', wideBlur, plate, { rectW: 50, rectH: 36, offsetW: 100, offsetH: 72 }),
     makeControl('unscaled-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 100, offsetH: 72 }),
     makeControl('rotated-visible', narrowVisible, plate, { rectW: 24.04, rectH: 24.04, offsetW: 20, offsetH: 14 }),
     makeControl('svg-fallback-visible', wideBlur, plate, { rectW: 20, rectH: 14 }),
     makeControl('zero-offset-fallback-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 0, offsetH: 0 }),
+    svg,
+    makeControl('mixed-width', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 20, offsetH: 0 }),
+    makeControl('mixed-height', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 0, offsetH: 14 }),
+    makeControl('inline', wideBlur, plate, {
+      rectW: 82, rectH: 57, offsetW: 100, offsetH: 0, css: { display: 'inline' },
+    }),
+    makeControl('unscaled', `0 0 160px 90px ${black}`, plate, { ...small, rectW: 24, rectH: 16 }),
+    makeControl('upscaled', `0 0 160px 90px ${black}`, plate, scaled),
+    makeControl('scale-x', narrowVisible, plate, { ...small, css: { scale: '2 1' } }),
+    makeControl('scale-y', narrowVisible, plate, { ...small, css: { scale: '1 2' } }),
+    makeControl('scaled-seam', `0 40.25px 0 10px ${black}, 0 -40.25px 0 10px ${black}`, plate,
+      { ...scaled, rectW: 200, rectH: 120, offsetW: 100, offsetH: 60 }),
+    makeControl('ancestor', `0 0 180px 90px ${black}`, parent, small),
+    makeControl('boundary', `0 0 128px 72px ${black}`, plate, { ...scaled, offsetW: 20, offsetH: 14 }),
+    makeControl('moderate', `0 0 96px 50px ${black}`, plate, scaled),
+    makeControl('horizontal', `0 50px 0 10px ${black}, 0 -50px 0 10px ${black}`, plate,
+      { rectW: 50, rectH: 30, offsetW: 100, offsetH: 60 }),
   ], required);
   assert.strictEqual(run.exitCode, 1);
   const byId = new Map(run.report.findings.map((f) => [f.control.id, f]));
   assert.deepStrictEqual(
     [...byId.keys()],
-    ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden']
+    ['zoom', 'matrix-x', 'matrix-y', 'rotate-x', 'rotate-y',
+      'scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
+      'scaled-svg', 'mixed-width', 'mixed-height', 'upscaled', 'scale-x', 'scale-y', 'ancestor']
   );
-  for (const id of ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden']) {
+  for (const finding of byId.values()) {
+    for (const key of ['width', 'height', 'scaleX', 'scaleY']) {
+      assert(!(key in finding.style), `internal geometry leaked: ${key}`);
+    }
+  }
+  for (const id of ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
+      'scaled-svg', 'mixed-width', 'mixed-height']) {
     const ratio = byId.get(id).ratio;
     assert(ratio > 2.50 && ratio < 2.55, `expected ~2.52 for ${id}, got ${ratio}`);
   }

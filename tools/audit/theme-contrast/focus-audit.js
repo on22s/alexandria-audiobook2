@@ -413,11 +413,21 @@ function getShadowCoverage(shadow, side, edge, distance) {
   const halfSpan = side.length / 2 + spread;
   const support = Math.ceil(1.5 * blur);
   if (start >= end || halfSpan <= 0 || !edge.reaches(end + support)
-      || start - support >= edge.far || Math.abs(tangent) > halfSpan + support) {
+      || start - support >= edge.far) {
     return 0;
   }
   if (blur === 0) {
-    return start <= distance && distance <= end ? 1 : 0;
+    if (distance < start || distance > end) {
+      return 0;
+    }
+    // Intersect the shadow with this device pixel along the tangent.
+    // Keep the two pixels separate so opposite edges composite in paint order.
+    const lo = Math.max(side.pixelStart, (tangent - halfSpan) * side.tangentScale);
+    const hi = Math.min(side.pixelStart + 1, (tangent + halfSpan) * side.tangentScale);
+    return Math.max(0, hi - lo);
+  }
+  if (Math.abs(tangent) > halfSpan + support) {
+    return 0;
   }
   if (shadow.unparseable) {
     return 1;
@@ -493,9 +503,6 @@ function minPolytopeLuminance(vertices) {
   if (vertices.length === 1) {
     return luminance(vertices[0]);
   }
-  if (vertices.length === 2) {
-    return minSegmentLuminance(vertices[0], vertices[1]).lum;
-  }
   let current = vertices[0];
   let currentLum = luminance(current);
   for (let i = 1; i < vertices.length; i++) {
@@ -505,6 +512,7 @@ function minPolytopeLuminance(vertices) {
       currentLum = vLum;
     }
   }
+  let lower = 0;
   for (let iter = 0; iter < 24; iter++) {
     const grad = luminanceGradient(current);
     let target = vertices[0];
@@ -517,17 +525,22 @@ function minPolytopeLuminance(vertices) {
         target = v;
       }
     }
-    const step = minSegmentLuminance(current, target);
-    if (currentLum - step.lum < 1e-9) {
+    // A feasible iterate is an upper bound. Minimize its supporting
+    // plane over the vertices to certify a lower bound even at the cap.
+    const gap = grad.r * current.r + grad.g * current.g + grad.b * current.b - bestDot;
+    lower = Math.max(lower, currentLum - gap);
+    if (gap < 1e-9) {
       break;
     }
+    const step = minSegmentLuminance(current, target);
     current = step.color;
     currentLum = step.lum;
   }
-  return currentLum;
+  // The rounded sRGB breakpoint has a jump of 2.33e-9 in linear light.
+  return Math.max(0, lower - 3e-9);
 }
 
-// Without dimensions the Gaussian integral only bounds opacity from above.
+// Unknown dimensions or very wide device blurs leave a range of opacities.
 // Preserve each layer's shared scalar opacity across RGB channels by tracking
 // reachable composite vertices back to front and bounding the convex relative
 // luminance over their blend segment or convex hull.
@@ -565,7 +578,7 @@ function getBoundedContrast(layers, surfaceBg, outline) {
         maxBgLum = vLum;
       }
     }
-    const inkVertices = outline.a >= 0.999
+    const inkVertices = outline.a === 1
       ? [{ r: outline.r, g: outline.g, b: outline.b, a: 1 }]
       : vertices.map((v) => compositeColor(outline, v));
     const minInkLum = minPolytopeLuminance(inkVertices);
@@ -576,6 +589,9 @@ function getBoundedContrast(layers, surfaceBg, outline) {
         maxInkLum = vLum;
       }
     }
+    // Allow for the same sRGB breakpoint when bounding vertex maxima.
+    maxBgLum += 3e-9;
+    maxInkLum += 3e-9;
     if (minInkLum > maxBgLum) {
       return (minInkLum + 0.05) / (maxBgLum + 0.05);
     }
@@ -633,12 +649,15 @@ function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, edge, dista
     if (shadow.unparseable) {
       return { bg: surfaceBg, contrast: 1, obscured: true };
     }
-    const bounded = !measured && shadow.blur > 0;
+    // Beyond 128 device pixels of sigma Chrome can paint a much denser
+    // blur. Bound the entire opacity range instead of assuming CSS sigma.
+    const wide = shadow.blur * side.scale > 256;
+    const bounded = wide || (!measured && shadow.blur > 0);
     interrupted ||= offset || bounded;
     usedBlur ||= shadow.blur > 0;
-    const a = shadow.alpha * coverage;
+    const a = wide ? shadow.alpha : shadow.alpha * coverage;
     layers.push({ ...shadow.color, a, bounded });
-    if (!bounded && a >= 0.999) {
+    if (!bounded && a === 1) {
       break;
     }
   }
@@ -646,7 +665,7 @@ function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, edge, dista
   const contrast = ratio(compositeColor(outlineRgba, bg), bg);
   if (interrupted) {
     const plain = ratio(compositeColor(outlineRgba, surfaceBg), surfaceBg);
-    if (!measured && usedBlur) {
+    if (layers.some((layer) => layer.bounded)) {
       const bound = getBoundedContrast(layers, surfaceBg, outlineRgba);
       if (bound < Math.min(plain, contrast)) {
         return { bg: surfaceBg, contrast: bound, obscured: true };
@@ -659,26 +678,27 @@ function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, edge, dista
   return { bg, contrast, obscured: usedBlur };
 }
 
-function evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge, { width = Infinity, height = Infinity }) {
+function evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge, {
+  width = Infinity, height = Infinity, scaleX = 1, scaleY = 1,
+}) {
   let bestSide = null;
   for (const direction of OUTLINE_SIDES) {
     const side = {
       ...direction,
+      scale: Math.max(scaleX, scaleY),
+      tangentScale: direction.xSign ? scaleY : scaleX,
       depth: direction.xSign ? width : height,
       length: direction.xSign ? height : width,
     };
     let worstForSide = null;
-    for (const sampleDistance of [edge.near, edge.mid, edge.far]) {
-      const candidate = evaluateBandSideAtDistance(
-        shadows,
-        surfaceBg,
-        outlineRgba,
-        edge,
-        sampleDistance,
-        side
-      );
-      if (worstForSide == null || (candidate.contrast != null && (worstForSide.contrast == null || candidate.contrast < worstForSide.contrast))) {
-        worstForSide = candidate;
+    for (const pixelStart of [-1, 0]) {
+      for (const sampleDistance of [edge.near, edge.mid, edge.far]) {
+        const candidate = evaluateBandSideAtDistance(
+          shadows, surfaceBg, outlineRgba, edge, sampleDistance, { ...side, pixelStart }
+        );
+        if (worstForSide == null || (candidate.contrast != null && (worstForSide.contrast == null || candidate.contrast < worstForSide.contrast))) {
+          worstForSide = candidate;
+        }
       }
     }
     if (worstForSide != null && (bestSide == null || (worstForSide.contrast != null && (bestSide.contrast == null || worstForSide.contrast > bestSide.contrast)))) {
@@ -925,11 +945,31 @@ async function runAudit() {
                   return null;
                 }
                 const rect = el.getBoundingClientRect();
-                const hasOffsetBox = Number.isFinite(el.offsetWidth) && el.offsetWidth > 0
-                  && Number.isFinite(el.offsetHeight) && el.offsetHeight > 0;
-                const width = hasOffsetBox ? el.offsetWidth : rect.width;
-                const height = hasOffsetBox ? el.offsetHeight : rect.height;
                 const s = getComputedStyle(el);
+                // Outer SVG has a CSS viewport but no HTML offsets. Its
+                // getBBox() describes the artwork, not the focus box.
+                const svg = el.tagName.toLowerCase() === 'svg';
+                const w = svg ? parseFloat(s.width) : el.offsetWidth;
+                const h = svg ? parseFloat(s.height) : el.offsetHeight;
+                const hasOffsetBox = Number.isFinite(w) && w > 0 && Number.isFinite(h)
+                  && (h > 0 || (h === 0 && s.display === 'inline'));
+                const width = hasOffsetBox ? w : rect.width;
+                const height = hasOffsetBox ? h : rect.height;
+                // A rotated bounding rectangle can grow without any scale.
+                // Project the layout axes through element and ancestor transforms.
+                const pixels = (el.currentCSSZoom || 1) * (globalThis.devicePixelRatio || 1);
+                let axes = [[pixels, 0], [0, pixels]];
+                for (let node = el; node; node = node.parentElement) {
+                  const css = getComputedStyle(node);
+                  if (css.transform && css.transform !== 'none') {
+                    const m = new DOMMatrixReadOnly(css.transform);
+                    axes = axes.map(([x, y]) => [m.a * x + m.c * y, m.b * x + m.d * y]);
+                  }
+                  if (css.scale && css.scale !== 'none') {
+                    const [sx, sy = sx] = css.scale.split(' ').map(Number);
+                    axes = axes.map(([x, y]) => [sx * x, sy * y]);
+                  }
+                }
                 const collector = (typeof window !== 'undefined' && window.__aa2FocusAuditHelpers)
                   ? window.__aa2FocusAuditHelpers.collectBackgroundLayers
                   : collectBackgroundLayers;
@@ -939,6 +979,8 @@ async function runAudit() {
                 return {
                   width,
                   height,
+                  scaleX: Math.hypot(...axes[0]),
+                  scaleY: Math.hypot(...axes[1]),
                   outlineStyle: s.outlineStyle,
                   outlineWidth: s.outlineWidth,
                   outlineOffset: s.outlineOffset,
@@ -978,7 +1020,7 @@ async function runAudit() {
             const evaluation = evaluateFocusStyle(style);
             if (!evaluation.ok) {
               // Keep the public finding format independent of sampling geometry.
-              const { width, height, ...reportedStyle } = style;
+              const { width, height, scaleX, scaleY, ...reportedStyle } = style;
               const finding = {
                 theme,
                 tab,

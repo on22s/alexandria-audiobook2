@@ -23415,6 +23415,7 @@
     , "tests.test_ui_contract.UIContractTests.test_casting_review_badges_override_bootstrap_utilities"
     , "tests.test_ui_contract.UIContractTests.test_dark_navbar_focus_rings_use_a_light_outline"
     , "tests.test_ui_contract.UIContractTests.test_error_toasts_are_assertive_but_other_toasts_are_polite"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_bounds_fractional_shadow_pixels_and_layer_blends"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_checks_all_controls_and_surrounding_surface"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_evaluates_composite_halo_and_single_collector"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_fails_closed_on_white_bg_blurred_and_modern_shadows"
