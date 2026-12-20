@@ -516,6 +516,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
             'TLS1.3 negotiation failed; retry <redacted>',
             get_path_free_text(chained),
         )
+        # C1 guard: _is_ssh_host keeps allow_digit keyword-only so callers cannot pass it positionally.
+        host_match = review_startup._SSH_SINGLE_HOST_RE.match(' host.lan')
+        with self.assertRaises(TypeError):
+            review_startup._is_ssh_host(' host.lan', host_match, False)
 
     def test_3595_traceback_keeps_distinct_same_basename_frames_and_compacts_recursion(self):
         def stop():
