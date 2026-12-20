@@ -281,8 +281,13 @@ def get_app_version(root=None):
         return output
 
     try:
-        commit = run('rev-parse', 'HEAD').strip()
-        dirty = bool(run('status', '--porcelain', '--untracked-files=no').strip())
+        # Porcelain v2 reports HEAD and tracked changes together. Headers
+        # can arrive in any order and never count as changes.
+        lines = run('status', '--porcelain=v2', '--branch', '--no-ahead-behind',
+                    '--untracked-files=no').split('\n')
+        commit = next((line.removeprefix('# branch.oid ') for line in lines
+                       if line.startswith('# branch.oid ')), '')
+        dirty = any(line and not line.startswith('# ') for line in lines)
     except (OSError, ValueError, subprocess.SubprocessError):
         return unknown
     if not _GIT_COMMIT.fullmatch(commit):
