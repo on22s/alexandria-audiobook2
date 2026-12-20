@@ -185,12 +185,17 @@ class SourceTagTests(unittest.TestCase):
             ('Ki\u00adt came.', 'Kit', {0: 'KIT'}),
             ('Ki\u2060t came.', 'Kit', {0: 'KIT'}),
             ('The chil\u2060d left.', 'Jo', {}),
-            # Prefix characters prevent matching a leading word boundary.
+            # Prefix and suffix word characters prevent matching a bare name.
             ('_Kit came.', 'Kit', {}),
             ('aKit came.', 'Kit', {}),
+            ('Jo_ came.', 'Jo', {}),
+            ('Jo2 came.', 'Jo', {}),
             # Initial capitalization, NFC normalization, and Unicode casefolding.
-            # Two dotted forms satisfy attestation, so only isupper() blocks "bill".
+            # Two dotted forms satisfy attestation, so only isupper() blocks "bill"
+            # and the titlecase (Lt) initial "ǅ" while Lu initials pass.
             ('The bill paid. Bill. Bill.', 'Bill', {}),
+            ('ǅo came. Ǆo. Ǆo.', 'Ǆo', {}),
+            ('Éd came.', 'Éd', {0: 'ÉD'}),
             ('KIT came.', 'Kit', {0: 'KIT'}),
             ('McLeod came.', 'McLeod', {0: 'MCLEOD'}),
             ('Jose\u0301 came.', 'José', {0: 'JOSÉ'}),
@@ -200,6 +205,10 @@ class SourceTagTests(unittest.TestCase):
             ('Ben .', 'Ben', {}),
             ('Ben\t.', 'Ben', {}),
             ('Ben\n.', 'Ben', {0: 'BEN'}),
+            ('Ben\r.', 'Ben', {0: 'BEN'}),
+            ('Ben\v.', 'Ben', {0: 'BEN'}),
+            ('Ben\f.', 'Ben', {0: 'BEN'}),
+            ('Ben\xa0.', 'Ben', {0: 'BEN'}),
             ('Ben. Ben arrived.', 'Ben', {0: 'BEN'}),
             ('Ben arrived. Ben.', 'Ben', {0: 'BEN'}),
             ('Ben, waiting.', 'Ben', {0: 'BEN'}),
@@ -216,10 +225,17 @@ class SourceTagTests(unittest.TestCase):
             f'‘{self.TEXT}’ Mara said.',
             f"'{self.TEXT}' Mara said.",
             f'“First. ‘Second.” Third.’ “{self.TEXT}” Mara said.',
+            f'“First. ‘Second.” Third.’ ‘{self.TEXT}’ Mara said.',
         ):
             with self.subTest(source=source):
                 self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
                     self.FROZEN, source, self.NAMES))
+        # A plural possessive inside a single-quoted line needs paired_openers
+        # to locate the following double-quoted speech span.
+        possessive_source = '‘Bring the boys’ silver lantern,’ Mara said. “Now.”'
+        possessive_frozen = [{'type': 'SPOKEN', 'text': 'Bring the boys’ silver lantern,'}]
+        self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+            possessive_frozen, possessive_source, self.NAMES))
 
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
@@ -419,7 +435,10 @@ class SourceTagTests(unittest.TestCase):
             {'type': 'SPOKEN', 'text': 'Stop.'},
         ]
         names = {'MARY', 'PORTER'}
-        for before, after in ((' ', ''), ('', ' '), ('', '\t')):
+        for before, after in (
+            (' ', ''), ('', ' '), ('\t', ''), ('', '\t'),
+            ('\xa0', ''), ('', '\xa0'), ('\u202f', ''), ('', '\u202f'),
+        ):
             source = f'Porter waited. “{before}Go,{after}” Mary said. “Stop.” End.'
             with self.subTest(before=before, after=after):
                 report = validate_attribution(
