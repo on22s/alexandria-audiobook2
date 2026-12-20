@@ -136,7 +136,7 @@ def _local(tag):
 
 
 def _flow_name(tag, excluded):
-    """HTMLParser folds names. Keep XML names and the retained tree intact."""
+    """HTMLParser folds names. XML names remain case-sensitive."""
     return get_foreign_tag_name(_local(tag), html=excluded is _EXCLUDE_METADATA)
 
 
@@ -1145,17 +1145,28 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         raise ValueError(f"Spine document is malformed: {path}") from error
     if _namespace(root.tag) != XHTML_NS:
         raise ValueError(f"Spine document is not in the XHTML namespace: {path}")
-    if not apply_hidden:
-        # The HTML hidden attribute applies only to strict XHTML. Keep
-        # aria-hidden for every downstream walker, including sentence spans.
-        for element in root.iter():
-            if not isinstance(element.tag, str):
-                continue
+    # The exporter publishes this same tree as case-sensitive XHTML. Normalize
+    # HTML once, before checking IDs or selecting any segment or SMIL target.
+    html = get_normalized_media_type(media_type) == 'text/html'
+    seen_ids = set()
+    for element in root.iter():
+        if html and _namespace(element.tag) == XHTML_NS:
+            name = element.tag.lower()
+            if name != element.tag:
+                element.tag = name
+            if any(not key.startswith('{') and key != key.lower() for key in element.attrib):
+                # XML preserves source order. HTML keeps the first spelling
+                # of a repeated attribute, even when its value is empty.
+                attrs = {}
+                for key, value in element.items():
+                    attrs.setdefault(key if key.startswith('{') else key.lower(), value)
+                element.attrib = attrs
+            # HTML extraction narrates hidden, but still honors aria-hidden.
+            element.attrib.pop('hidden', None)
+        elif not html and not apply_hidden:
             for key in [key for key in element.attrib
                         if key.rsplit(':', 1)[-1].rsplit('}', 1)[-1].lower() == 'hidden']:
                 del element.attrib[key]
-    seen_ids = set()
-    for element in root.iter():
         element_ids = {element.get('id'),
                        element.get('{http://www.w3.org/XML/1998/namespace}id')}
         for element_id in element_ids - {None, ""}:
@@ -2647,19 +2658,6 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
 
     def _prepare_group_target(target):
         nonlocal group_number
-        if excluded is _EXCLUDE_METADATA:
-            # Exported chapters are declared application/xhtml+xml, so HTML
-            # table/list groups must use lowercase XHTML local names while
-            # leaving foreign namespaces (SVG, MathML) untouched.
-            scope = target
-            for ancestor in reversed(_chain(target)):
-                if (_namespace(ancestor.tag) != XHTML_NS
-                        or _flow_name(ancestor.tag, excluded) not in _GROUP_CONTAINER_TAGS):
-                    break
-                scope = ancestor
-            for node in scope.iter():
-                if _namespace(node.tag) == XHTML_NS:
-                    node.tag = f"{{{XHTML_NS}}}{_local(node.tag).lower()}"
         fragment = target.get("id") or target.get(xml_id)
         if not fragment:
             group_number += 1
@@ -4441,12 +4439,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 row["fragment"] = frag
         # ElementTree drops the default namespace prefix on attributes
         # too. A qualified h:id would then collide with the SMIL target id.
-        if _get_excluded_tags(mtype) is _XHTML_EXCLUDE:
-            for el in root.iter():
-                for key in list(el.attrib):
-                    if key.startswith(f"{{{XHTML_NS}}}"):
-                        root.set("xmlns:aa2x", XHTML_NS)
-                        el.set("aa2x:" + _local(key), el.attrib.pop(key))
+        for el in root.iter():
+            for key in list(el.attrib):
+                if key.startswith(f"{{{XHTML_NS}}}"):
+                    root.set("xmlns:aa2x", XHTML_NS)
+                    el.set("aa2x:" + _local(key), el.attrib.pop(key))
         xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes
