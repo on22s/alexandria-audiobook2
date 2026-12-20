@@ -1,6 +1,7 @@
 from tests.test_support import get_isolated_git_environment, isolate_git_environment
 import ast
 import atexit
+import contextlib
 import importlib
 import inspect
 import io
@@ -319,7 +320,6 @@ def _import_failure_reason(error):
     return f"{type(error).__name__}: {error}"
 
 
-_logger = logging.getLogger(__name__)
 _LLAMA_NULL_HANDLE_ATTRS = ("outnull_file", "errnull_file")
 _tracked_llama_null_handles = []
 _llama_null_cleanup_registered = False
@@ -330,6 +330,66 @@ def _is_protected_standard_stream(handle):
     return handle is not None and any(
         handle is stream
         for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
+    )
+
+
+def _is_windows_null_device_fd(fd):
+    """Return True only when a Windows descriptor resolves to \\Device\\Null."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    import msvcrt
+
+    class _UnicodeString(ctypes.Structure):
+        _fields_ = [
+            ("Length", ctypes.c_uint16),
+            ("MaximumLength", ctypes.c_uint16),
+            ("Buffer", ctypes.c_void_p),
+        ]
+
+    handle = msvcrt.get_osfhandle(fd)
+    if handle in (0, -1, ctypes.c_void_p(-1).value):
+        return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [ctypes.c_void_p]
+    kernel32.GetFileType.restype = ctypes.c_uint32
+    if kernel32.GetFileType(handle) != 0x0002:  # FILE_TYPE_CHAR
+        return False
+    ntdll = ctypes.WinDLL("ntdll")
+    ntdll.NtQueryObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    ntdll.NtQueryObject.restype = ctypes.c_uint32
+    size = 1024
+    for _ in range(2):
+        buf = ctypes.create_string_buffer(size)
+        needed = ctypes.c_uint32(0)
+        status = ntdll.NtQueryObject(handle, 1, buf, size, ctypes.byref(needed))
+        if status == 0:
+            break
+        if (
+            status in (0xC0000004, 0x80000005, 0xC0000023)
+            and size < needed.value <= 65536
+        ):
+            size = needed.value
+            continue
+        return False
+    else:
+        return False
+    info = _UnicodeString.from_buffer(buf)
+    if not info.Buffer or info.Length % 2 != 0:
+        return False
+    buf_start = ctypes.addressof(buf)
+    if info.Buffer < buf_start or info.Buffer + info.Length > buf_start + size:
+        return False
+    offset = info.Buffer - buf_start
+    return (
+        buf.raw[offset : offset + info.Length].decode("utf-16-le").casefold()
+        == "\\device\\null"
     )
 
 
@@ -347,7 +407,16 @@ def _is_llama_null_handle(handle):
     if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
         return False
     actual = os.fstat(fd)
-    return stat.S_ISCHR(actual.st_mode) and os.path.samestat(actual, os.stat(os.devnull))
+    if not stat.S_ISCHR(actual.st_mode):
+        return False
+    if actual.st_dev == 0 and actual.st_ino == 0:
+        return _is_windows_null_device_fd(fd)
+    expected = os.stat(os.devnull)
+    return (
+        stat.S_ISCHR(expected.st_mode)
+        and os.path.samestat(actual, expected)
+        and getattr(actual, "st_rdev", None) == getattr(expected, "st_rdev", None)
+    )
 
 
 def _collect_llama_null_handles():
@@ -356,16 +425,13 @@ def _collect_llama_null_handles():
     if module is None:
         return
     for attr in _LLAMA_NULL_HANDLE_ATTRS:
-        try:
+        # Discovery calls this in finally. Preserve its error and inspect the peer.
+        with contextlib.suppress(Exception):
             handle = getattr(module, attr, None)
             if _is_llama_null_handle(handle) and not any(
                 handle is item for item in _tracked_llama_null_handles
             ):
                 _tracked_llama_null_handles.append(handle)
-        except Exception:
-            # Discovery calls this in finally. Preserve its error and inspect the peer.
-            if _logger.isEnabledFor(logging.DEBUG):
-                _logger.exception("Could not inspect llama_cpp %s", attr)
 
 
 def _close_llama_null_handles():
@@ -376,16 +442,13 @@ def _close_llama_null_handles():
     _tracked_llama_null_handles.clear()
     _llama_null_cleanup_registered = False
     for handle in pending:
-        try:
+        # A stale descriptor or a broken stream must not strand its peer.
+        with contextlib.suppress(Exception):
             if _is_protected_standard_stream(handle):
                 if isinstance(handle, io.IOBase) and not handle.closed:
                     _tracked_llama_null_handles.append(handle)
             elif _is_llama_null_handle(handle):
                 handle.close()
-        except Exception:
-            # A stale descriptor or a broken stream must not strand its peer.
-            if _logger.isEnabledFor(logging.DEBUG):
-                _logger.exception("Could not close a tracked llama_cpp stream")
 
 
 def _register_llama_null_cleanup():
@@ -1674,9 +1737,17 @@ class UncollectedTestGuardTests(unittest.TestCase):
                 sys.modules.pop("tests.test_zz_guard_real", None)
 
 
-def _run_llama_cleanup_fault(directory, phase, fault, error_type):
+def _run_llama_cleanup_fault(directory, phase, fault, error_type, failing_debug_log=False):
     """Exercise real atexit ordering in a child with one faulty stream."""
     import tests
+
+    if failing_debug_log:
+        logger = logging.getLogger(__name__)
+        logger.setLevel(logging.DEBUG)
+        log_dir = Path(directory) / "missing_logs"
+        log_dir.mkdir(exist_ok=True)
+        logger.addHandler(logging.FileHandler(log_dir / "inventory.log", delay=True))
+        log_dir.rmdir()
 
     class FaultyNull(io.FileIO):
         enabled = False
@@ -2180,6 +2251,364 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                     self.assertFalse(duck.closed)
                     self.assertTrue(peer.closed)
                     self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_isolates_faults_with_failing_debug_log_handler(self):
+        code = (
+            "import sys\n"
+            "from tests.test_inventory import _run_llama_cleanup_fault\n"
+            "_run_llama_cleanup_fault(*sys.argv[1:4], "
+            "OSError if sys.argv[4] == 'os' else RuntimeError, failing_debug_log=True)"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment = get_isolated_git_environment()
+            environment.update(
+                PYTHONDONTWRITEBYTECODE="1",
+                GIT_CEILING_DIRECTORIES=str(root.resolve().parent),
+            )
+            cases = [
+                ("import", "name", "runtime"),
+                ("exit", "name", "runtime"),
+                ("exit", "closing", "os"),
+            ]
+            for phase, fault, kind in cases:
+                source = (
+                    "raise ImportError('planned')\n" if phase == "import" else
+                    "import unittest\nclass Small(unittest.TestCase):\n    def test_ok(self): pass\n"
+                )
+                (root / "test_small.py").write_text(source, encoding="utf-8")
+                with self.subTest(phase=phase, fault=fault, kind=kind):
+                    result = subprocess.run(
+                        [sys.executable, "-W", "error::ResourceWarning", "-c", code,
+                         directory, phase, fault, kind],
+                        cwd=Path(__file__).parent.parent, env=environment,
+                        input="", capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertNotIn("ResourceWarning", result.stderr)
+                    self.assertNotIn("Exception ignored", result.stderr)
+                    self.assertEqual(
+                        {"peer_closed": True, "first_closed": False},
+                        json.loads(result.stdout),
+                    )
+        # BaseException (such as KeyboardInterrupt) must propagate rather than be suppressed.
+        inventory_module = sys.modules[__name__]
+        fake_utils, outnull, errnull = self._make_fake_llama_utils()
+        tracked = []
+        with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
+                patch.object(outnull, "fileno", side_effect=KeyboardInterrupt("collect")):
+            with self.assertRaises(KeyboardInterrupt):
+                _collect_llama_null_handles()
+        tracked.extend([outnull, errnull])
+        with patch.dict(sys.modules, {}, clear=False), \
+                patch.object(inventory_module, "_tracked_llama_null_handles", tracked), \
+                patch.object(inventory_module, "_llama_null_cleanup_registered", True), \
+                patch.object(outnull, "close", side_effect=KeyboardInterrupt("close")):
+            sys.modules.pop("llama_cpp._utils", None)
+            with self.assertRaises(KeyboardInterrupt):
+                _close_llama_null_handles()
+
+    def test_llama_null_cleanup_rejects_zero_identity_and_rdev_mismatch_metadata(self):
+        import types
+
+        module = sys.modules[__name__]
+        zero_stat = os.stat_result((stat.S_IFCHR, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        with io.FileIO(os.devnull, "w") as handle:
+            with patch.object(os, "name", "posix"), \
+                    patch("os.fstat", return_value=zero_stat), \
+                    patch("os.stat", return_value=zero_stat) as stat_call, \
+                    patch("os.path.samestat", return_value=True) as samestat_call:
+                self.assertFalse(_is_llama_null_handle(handle))
+                stat_call.assert_not_called()
+                samestat_call.assert_not_called()
+
+            for verified in (True, False):
+                with self.subTest(windows_verified=verified), \
+                        patch("os.fstat", return_value=zero_stat), \
+                        patch("os.stat", return_value=zero_stat) as stat_call, \
+                        patch("os.path.samestat", return_value=True) as samestat_call, \
+                        patch.object(module, "_is_windows_null_device_fd", return_value=verified) as win_check:
+                    self.assertEqual(verified, _is_llama_null_handle(handle))
+                    win_check.assert_called_once_with(handle.fileno())
+                    stat_call.assert_not_called()
+                    samestat_call.assert_not_called()
+
+            for st_dev, st_ino in ((0, 4), (6, 0), (6, 4)):
+                with self.subTest(st_dev=st_dev, st_ino=st_ino):
+                    matching = types.SimpleNamespace(
+                        st_mode=stat.S_IFCHR, st_dev=st_dev, st_ino=st_ino, st_rdev=259
+                    )
+                    with patch("os.fstat", return_value=matching), \
+                            patch("os.stat", return_value=matching):
+                        self.assertTrue(_is_llama_null_handle(handle))
+
+            actual_other_rdev = types.SimpleNamespace(
+                st_mode=stat.S_IFCHR, st_dev=6, st_ino=4, st_rdev=263
+            )
+            expected_null = types.SimpleNamespace(
+                st_mode=stat.S_IFCHR, st_dev=6, st_ino=4, st_rdev=259
+            )
+            with patch("os.fstat", return_value=actual_other_rdev), \
+                    patch("os.stat", return_value=expected_null):
+                self.assertFalse(_is_llama_null_handle(handle))
+
+            actual_non_chr = types.SimpleNamespace(
+                st_mode=stat.S_IFREG, st_dev=6, st_ino=4, st_rdev=259
+            )
+            with patch("os.fstat", return_value=actual_non_chr), \
+                    patch("os.stat", return_value=expected_null) as stat_call:
+                self.assertFalse(_is_llama_null_handle(handle))
+                stat_call.assert_not_called()
+
+            expected_non_chr = types.SimpleNamespace(
+                st_mode=stat.S_IFREG, st_dev=6, st_ino=4, st_rdev=259
+            )
+            with patch("os.fstat", return_value=expected_null), \
+                    patch("os.stat", return_value=expected_non_chr):
+                self.assertFalse(_is_llama_null_handle(handle))
+
+        # Subprocess proof: simulated zero-(st_dev, st_ino) metadata leaves a
+        # foreign character device open on real exit.
+        app = Path(__file__).parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture_dir = root / "tests"
+            fixture_dir.mkdir()
+            (fixture_dir / "test_small.py").write_text(
+                "import unittest\nclass Small(unittest.TestCase):\n    def test_ok(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            fallback_path = root / "foreign_dev.txt"
+            code = (
+                "import atexit, json, os, stat, sys\n"
+                "from pathlib import Path\n"
+                "from types import ModuleType\n"
+                "import tests\n"
+                "import tests.test_inventory as inventory\n"
+                "fixture_arg, fallback_arg = sys.argv[1], sys.argv[2]\n"
+                "tests.__path__ = [fixture_arg]\n"
+                "target = '/dev/full' if os.name == 'posix' and Path('/dev/full').exists() else fallback_arg\n"
+                "flags_override = os.O_WRONLY if target == '/dev/full' else (os.O_WRONLY | os.O_CREAT | os.O_TRUNC)\n"
+                "candidate = open(os.devnull, 'w', opener=lambda _p, _f: os.open(target, flags_override, 0o600))\n"
+                "peer = open(os.devnull, 'w')\n"
+                "cand_fd, peer_fd = candidate.fileno(), peer.fileno()\n"
+                "zero_chr = os.stat_result((stat.S_IFCHR, 0, 0, 0, 0, 0, 0, 0, 0, 0))\n"
+                "real_stat, real_fstat = os.stat, os.fstat\n"
+                "os.name = 'posix'\n"
+                "os.stat = lambda p, *a, **kw: zero_chr if p == os.devnull else real_stat(p, *a, **kw)\n"
+                "os.fstat = lambda fd: zero_chr if fd in (cand_fd, peer_fd) else real_fstat(fd)\n"
+                "mod = ModuleType('llama_cpp._utils')\n"
+                "mod.outnull_file = candidate\n"
+                "mod.errnull_file = peer\n"
+                "sys.modules['llama_cpp._utils'] = mod\n"
+                "def _report():\n"
+                "    print('WIN_ZERO_REPORT=' + json.dumps({'candidate_closed': candidate.closed, 'peer_closed': peer.closed}))\n"
+                "    candidate.close()\n"
+                "    peer.close()\n"
+                "atexit.register(_report)\n"
+                "inventory.get_unit_test_inventory(Path(fixture_arg), module_names=['test_small'])\n"
+            )
+            environment = get_isolated_git_environment()
+            environment.update(
+                PYTHONPATH=str(app),
+                PYTHONDONTWRITEBYTECODE="1",
+                GIT_CEILING_DIRECTORIES=str(root.resolve().parent),
+            )
+            result = subprocess.run(
+                [sys.executable, "-W", "error::ResourceWarning", "-c", code,
+                 str(fixture_dir), str(fallback_path)],
+                cwd=str(app), env=environment, input="",
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn("ResourceWarning", result.stderr)
+            self.assertNotIn("Exception ignored", result.stderr)
+            lines = [
+                line.removeprefix("WIN_ZERO_REPORT=")
+                for line in result.stdout.splitlines()
+                if line.startswith("WIN_ZERO_REPORT=")
+            ]
+            self.assertEqual(1, len(lines), result.stdout + result.stderr)
+            report = json.loads(lines[0])
+            self.assertFalse(report["candidate_closed"])
+            self.assertFalse(report["peer_closed"])
+
+    def test_windows_null_device_fd_verifies_kernel_object_name(self):
+        import ctypes
+        import types
+
+        class UnicodeString(ctypes.Structure):
+            _fields_ = [
+                ("Length", ctypes.c_uint16),
+                ("MaximumLength", ctypes.c_uint16),
+                ("Buffer", ctypes.c_void_p),
+            ]
+
+        def run_case(
+            *,
+            os_name="nt",
+            os_handle=0x1234,
+            file_type=0x0002,
+            query_steps=(),
+        ):
+            calls = {"get_file_type": [], "nt_query_object": []}
+
+            def fake_get_file_type(handle):
+                calls["get_file_type"].append(handle)
+                return file_type
+
+            step_iter = iter(query_steps)
+
+            def fake_nt_query_object(handle, info_class, buf, buf_size, needed_ref):
+                calls["nt_query_object"].append((handle, info_class, buf_size))
+                step = next(step_iter, {"status": 0, "name": "\\Device\\Null"})
+                if "needed" in step:
+                    needed_ref._obj.value = step["needed"]
+                status = step.get("status", 0)
+                if status == 0:
+                    buf_addr = ctypes.addressof(buf)
+                    header_size = ctypes.sizeof(UnicodeString)
+                    info = UnicodeString.from_buffer(buf)
+                    if "raw_info" in step:
+                        length, buffer_ptr = step["raw_info"](buf_addr, buf_size, header_size)
+                        info.Length = length
+                        info.MaximumLength = length
+                        info.Buffer = buffer_ptr
+                    else:
+                        encoded = step["name"].encode("utf-16-le")
+                        info.Length = len(encoded)
+                        info.MaximumLength = len(encoded) + 2
+                        info.Buffer = buf_addr + header_size
+                        ctypes.memmove(buf_addr + header_size, encoded, len(encoded))
+                return status
+
+            kernel32 = types.SimpleNamespace(GetFileType=fake_get_file_type)
+            ntdll = types.SimpleNamespace(NtQueryObject=fake_nt_query_object)
+
+            def fake_windll(name, **_kwargs):
+                if name == "kernel32":
+                    return kernel32
+                if name == "ntdll":
+                    return ntdll
+                raise AssertionError(f"unexpected dll {name}")
+
+            fake_msvcrt = types.SimpleNamespace(get_osfhandle=lambda _fd: os_handle)
+            with patch.object(os, "name", os_name), \
+                    patch.dict(sys.modules, {"msvcrt": fake_msvcrt}), \
+                    patch.object(ctypes, "WinDLL", side_effect=fake_windll, create=True):
+                return _is_windows_null_device_fd(7), calls
+
+        ok, calls = run_case(os_name="posix", query_steps=[{"status": 0, "name": "\\Device\\Null"}])
+        self.assertFalse(ok)
+        self.assertEqual([], calls["get_file_type"])
+        self.assertEqual([], calls["nt_query_object"])
+
+        for name in ("\\Device\\Null", "\\DEVICE\\NULL"):
+            with self.subTest(accepted_name=name):
+                ok, calls = run_case(query_steps=[{"status": 0, "name": name}])
+                self.assertTrue(ok)
+                self.assertEqual([0x1234], calls["get_file_type"])
+                self.assertEqual([(0x1234, 1, 1024)], calls["nt_query_object"])
+
+        for retry_status in (0xC0000004, 0x80000005, 0xC0000023):
+            with self.subTest(retry_status=hex(retry_status)):
+                ok, calls = run_case(
+                    query_steps=[
+                        {"status": retry_status, "needed": 2048},
+                        {"status": 0, "name": "\\Device\\Null"},
+                    ]
+                )
+                self.assertTrue(ok)
+                self.assertEqual(
+                    [(0x1234, 1, 1024), (0x1234, 1, 2048)],
+                    calls["nt_query_object"],
+                )
+
+        # Boundary: needed == 65536 is allowed; needed == 65537 or <= 1024 is rejected.
+        ok, calls = run_case(
+            query_steps=[
+                {"status": 0xC0000004, "needed": 65536},
+                {"status": 0, "name": "\\Device\\Null"},
+            ]
+        )
+        self.assertTrue(ok)
+        self.assertEqual([(0x1234, 1, 1024), (0x1234, 1, 65536)], calls["nt_query_object"])
+
+        for bad_needed in (0, 1024, 65537):
+            with self.subTest(bad_needed=bad_needed):
+                ok, calls = run_case(query_steps=[{"status": 0xC0000004, "needed": bad_needed}])
+                self.assertFalse(ok)
+                self.assertEqual(1, len(calls["nt_query_object"]))
+
+        # Two consecutive buffer-too-small statuses fail closed after the retry budget.
+        ok, calls = run_case(
+            query_steps=[
+                {"status": 0xC0000004, "needed": 2048},
+                {"status": 0xC0000004, "needed": 4096},
+            ]
+        )
+        self.assertFalse(ok)
+        self.assertEqual(2, len(calls["nt_query_object"]))
+
+        for rejected_name in ("\\Device\\ConDrv\\Output", "\\Device\\Serial0", "\\Device\\Null2"):
+            with self.subTest(rejected_name=rejected_name):
+                ok, _calls = run_case(query_steps=[{"status": 0, "name": rejected_name}])
+                self.assertFalse(ok)
+
+        for bad_handle in (0, -1, ctypes.c_void_p(-1).value):
+            with self.subTest(bad_handle=bad_handle):
+                ok, calls = run_case(os_handle=bad_handle)
+                self.assertFalse(ok)
+                self.assertEqual([], calls["get_file_type"])
+                self.assertEqual([], calls["nt_query_object"])
+
+        for bad_type in (0x0000, 0x0001, 0x0003):
+            with self.subTest(bad_type=bad_type):
+                ok, calls = run_case(file_type=bad_type)
+                self.assertFalse(ok)
+                self.assertEqual([0x1234], calls["get_file_type"])
+                self.assertEqual([], calls["nt_query_object"])
+
+        ok, _calls = run_case(query_steps=[{"status": 0xC0000008}])
+        self.assertFalse(ok)
+
+        # Exact upper buffer boundary (Buffer + Length == buf_start + size) is accepted.
+        def exact_end(addr, size, _hdr):
+            encoded = "\\Device\\Null".encode("utf-16-le")
+            pos = addr + size - len(encoded)
+            ctypes.memmove(pos, encoded, len(encoded))
+            return len(encoded), pos
+
+        ok, _calls = run_case(query_steps=[{"status": 0, "raw_info": exact_end}])
+        self.assertTrue(ok)
+
+        # Negative wrap-around pointer (before buf_start) must be rejected even
+        # when valid UTF-16LE "\\Device\\Null" sits at the wrapped slice offset.
+        def before_buffer_wrap(addr, size, hdr):
+            encoded = "\\Device\\Null".encode("utf-16-le")
+            ctypes.memmove(addr + hdr, encoded, len(encoded))
+            return len(encoded), addr - (size - hdr)
+
+        # Past-end slice must be rejected even if the truncated tail holds "\\Device\\Null".
+        def past_buffer_end_truncation(addr, size, _hdr):
+            encoded = "\\Device\\Null".encode("utf-16-le")
+            pos = addr + size - len(encoded)
+            ctypes.memmove(pos, encoded, len(encoded))
+            return len(encoded) + 2, pos
+
+        malformed_cases = {
+            "null_buffer": lambda _addr, _size, _hdr: (24, 0),
+            "zero_length": lambda addr, _size, hdr: (0, addr + hdr),
+            "odd_length": lambda addr, _size, hdr: (3, addr + hdr),
+            "before_buffer": before_buffer_wrap,
+            "past_buffer_end": past_buffer_end_truncation,
+        }
+        for label, builder in malformed_cases.items():
+            with self.subTest(malformed=label):
+                ok, _calls = run_case(query_steps=[{"status": 0, "raw_info": builder}])
+                self.assertFalse(ok)
 
     def test_llama_null_cleanup_closes_replaced_handles_and_unloaded_module(self):
         inventory_module = sys.modules[__name__]
