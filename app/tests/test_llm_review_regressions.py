@@ -412,10 +412,15 @@ class LlmReviewTests(unittest.TestCase):
     def test_corrupted_leading_array_is_discarded_not_refused(self):
         """#2336 behaviour change (pinned): a span that cannot parse is skipped.
 
-        `[{"speaker":}]` cannot be the answer, so the valid array after it is
-        accepted on the first call at both temperatures. On main the guard
-        returns [] at 0.0 and the all-or-nothing raw salvage returns [] at 0.7
-        after four calls (the malformed object poisons it). The caller's
+        `[{"speaker":}]` cannot be the answer, so clean_json_string skips it
+        and returns only the valid array after it, parsed as strict JSON on
+        the first call at both temperatures. Before #2376 (dd1fc73cd),
+        clean_json_string combined both spans and repair_json_array returned
+        None (malformed_json); at 0.0 the repeat guard stopped attempt 2 and
+        returned [] after 1 call, and at 0.7 codec.salvage
+        (salvage_json_entries, not raw_fallback) returned None so the call
+        returned [] after 4 calls because all-or-nothing
+        _extract_valid_json_objects rejects the malformed object. The caller's
         coverage/quality gate still decides whether the entries are committed.
         """
         entries = [{"speaker": "NARRATOR", "text": "one two three",
