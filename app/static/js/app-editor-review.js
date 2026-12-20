@@ -507,8 +507,12 @@ function createReviewAction(review, key, label, message, post, failure) {
             await post();
         } catch (error) {
             if (isEditorReviewBookCurrent(review)) {
-                showActionError(failure, error,
-                    t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.'), 'warning');
+                const busy = typeof error?.messageKey === 'string'
+                    && /^error\.task\.(?:already_running|gpu_busy)$/.test(error.messageKey);
+                const recovery = busy
+                    ? t('editor.review.queue.busy', 'Wait for the running task to finish, then try again.')
+                    : t('editor.review.queue.changed', 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.');
+                showActionError(failure, error, recovery, 'warning');
             }
         } finally {
             pendingReviewActions.delete(button.value);
