@@ -10034,6 +10034,8 @@
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_ignores_foreign_files_and_non_file_objects_on_exit"
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_isolates_faults_at_discovery_and_exit"
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_isolates_faults_with_failing_debug_log_handler"
+    , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_preserves_redirected_stdout_at_exit"
+    , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_protects_shared_standard_descriptors"
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_rechecks_the_descriptor_before_close"
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_rejects_zero_identity_and_rdev_mismatch_metadata"
     , "tests.test_inventory.ResourceHygieneInventoryTests.test_llama_null_cleanup_requires_the_named_device_descriptor"

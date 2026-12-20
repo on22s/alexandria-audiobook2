@@ -320,22 +320,39 @@ def _import_failure_reason(error):
     return f"{type(error).__name__}: {error}"
 
 
+_OS_NAME = os.name
 _LLAMA_NULL_HANDLE_ATTRS = ("outnull_file", "errnull_file")
 _tracked_llama_null_handles = []
 _llama_null_cleanup_registered = False
 
 
-def _is_protected_standard_stream(handle):
-    """Return True when handle is a live or original process standard stream."""
-    return handle is not None and any(
-        handle is stream
-        for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
-    )
+def _is_protected_standard_stream(handle, fd=None):
+    """Protect current and original streams and any wrapper sharing their fd.
+
+    A closed stream can leave 0, 1 or 2 free for an unrelated open, so use
+    the descriptors the streams still report, including redirected ones.
+    """
+    streams = tuple(getattr(sys, name, None) for name in (
+        "stdin", "stdout", "stderr", "__stdin__", "__stdout__", "__stderr__",
+    ))
+    if handle is None:
+        return False
+    if any(handle is stream for stream in streams):
+        return True
+    if fd is None:
+        if handle.closed:
+            return False
+        fd = handle.fileno()
+    for stream in streams:
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            if fd == stream.fileno():
+                return True
+    return False
 
 
 def _is_windows_null_device_fd(fd):
     """Return True only when a Windows descriptor resolves to \\Device\\Null."""
-    if os.name != "nt":
+    if _OS_NAME != "nt":
         return False
     import ctypes
     import msvcrt
@@ -397,7 +414,6 @@ def _is_llama_null_handle(handle):
     """Return True only for a real os.devnull IOBase handle outside stdio."""
     if (
         not isinstance(handle, io.IOBase)
-        or _is_protected_standard_stream(handle)
         or handle.closed
         or getattr(handle, "name", None) != os.devnull
     ):
@@ -405,6 +421,8 @@ def _is_llama_null_handle(handle):
     # An opener can return a regular file while preserving the requested name.
     fd = handle.fileno()
     if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
+        return False
+    if _is_protected_standard_stream(handle, fd):
         return False
     actual = os.fstat(fd)
     if not stat.S_ISCHR(actual.st_mode):
@@ -444,9 +462,10 @@ def _close_llama_null_handles():
     for handle in pending:
         # A stale descriptor or a broken stream must not strand its peer.
         with contextlib.suppress(Exception):
+            if handle.closed:
+                continue
             if _is_protected_standard_stream(handle):
-                if isinstance(handle, io.IOBase) and not handle.closed:
-                    _tracked_llama_null_handles.append(handle)
+                _tracked_llama_null_handles.append(handle)
             elif _is_llama_null_handle(handle):
                 handle.close()
 
@@ -1905,7 +1924,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
 
     def test_llama_null_cleanup_skips_active_standard_streams(self):
         inventory_module = sys.modules[__name__]
-        for stream_name in ("stdout", "stderr", "__stdout__", "__stderr__"):
+        for stream_name in ("stdin", "stdout", "stderr", "__stdin__", "__stdout__", "__stderr__"):
             with self.subTest(phase="at_close", stream=stream_name):
                 fake_utils, outnull, errnull = self._make_fake_llama_utils()
                 tracked = []
@@ -1937,6 +1956,54 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                     self.assertFalse(outnull.closed)
                     self.assertTrue(errnull.closed)
                     self.assertEqual([], tracked)
+
+    def test_llama_null_cleanup_protects_shared_standard_descriptors(self):
+        with io.FileIO(os.devnull, "w") as handle, \
+                io.FileIO(handle.fileno(), "w", closefd=False) as wrapper:
+            for name in ("stdin", "stdout", "stderr", "__stdin__", "__stdout__", "__stderr__"):
+                with self.subTest(stream=name), patch.object(sys, name, wrapper):
+                    self.assertTrue(_is_protected_standard_stream(wrapper))
+                    self.assertFalse(_is_llama_null_handle(handle))
+
+            # A missing, closed or unsupported stream must not mask later streams
+            # or reserve a descriptor that has since been reused.
+            with patch.object(sys, "stdin", None), patch.object(sys, "stdout", io.StringIO()), \
+                    patch.object(sys, "stderr", wrapper), patch.object(sys, "__stdin__", None), \
+                    patch.object(sys, "__stdout__", None), patch.object(sys, "__stderr__", handle):
+                wrapper.close()
+                self.assertTrue(_is_protected_standard_stream(wrapper))
+                with io.FileIO(handle.fileno(), "w", closefd=False) as other:
+                    self.assertTrue(_is_protected_standard_stream(other))
+                with patch.object(sys, "__stderr__", None):
+                    for fd in (0, 1, 2):
+                        self.assertFalse(_is_protected_standard_stream(handle, fd))
+            self.assertFalse(_is_protected_standard_stream(wrapper))
+
+    def test_llama_null_cleanup_preserves_redirected_stdout_at_exit(self):
+        code = (
+            "import atexit, io, os, sys, types\n"
+            "from tests import test_inventory as inventory\n"
+            "alias = io.FileIO(os.devnull, 'w', opener=lambda *_: 1)\n"
+            "peer = io.FileIO(os.devnull, 'w')\n"
+            "sys.modules['llama_cpp._utils'] = types.SimpleNamespace(outnull_file=alias, errnull_file=peer)\n"
+            "@atexit.register\n"
+            "def observe():\n"
+            "    sys.stdout.write('still writable')\n"
+            "    sys.stdout.flush()\n"
+            "    print(alias.closed, peer.closed, file=sys.stderr)\n"
+            "    saved = os.dup(1)\n"
+            "    alias.close()\n"
+            "    os.dup2(saved, 1)\n"
+            "    os.close(saved)\n"
+            "inventory._register_llama_null_cleanup()\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-W", "error::ResourceWarning", "-c", code],
+            cwd=Path(__file__).parent.parent, env=get_isolated_git_environment(),
+            input="", stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("False True", result.stderr.strip())
 
     def test_llama_null_cleanup_deduplicates_atexit_registration_and_skips_closed(self):
         import types
@@ -2316,7 +2383,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
         module = sys.modules[__name__]
         zero_stat = os.stat_result((stat.S_IFCHR, 0, 0, 0, 0, 0, 0, 0, 0, 0))
         with io.FileIO(os.devnull, "w") as handle:
-            with patch.object(os, "name", "posix"), \
+            with patch.object(module, "_OS_NAME", "posix"), \
                     patch("os.fstat", return_value=zero_stat), \
                     patch("os.stat", return_value=zero_stat) as stat_call, \
                     patch("os.path.samestat", return_value=True) as samestat_call:
@@ -2396,7 +2463,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 "cand_fd, peer_fd = candidate.fileno(), peer.fileno()\n"
                 "zero_chr = os.stat_result((stat.S_IFCHR, 0, 0, 0, 0, 0, 0, 0, 0, 0))\n"
                 "real_stat, real_fstat = os.stat, os.fstat\n"
-                "os.name = 'posix'\n"
+                "inventory._OS_NAME = 'posix'\n"
                 "os.stat = lambda p, *a, **kw: zero_chr if p == os.devnull else real_stat(p, *a, **kw)\n"
                 "os.fstat = lambda fd: zero_chr if fd in (cand_fd, peer_fd) else real_fstat(fd)\n"
                 "mod = ModuleType('llama_cpp._utils')\n"
@@ -2495,7 +2562,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 raise AssertionError(f"unexpected dll {name}")
 
             fake_msvcrt = types.SimpleNamespace(get_osfhandle=lambda _fd: os_handle)
-            with patch.object(os, "name", os_name), \
+            with patch.object(sys.modules[__name__], "_OS_NAME", os_name), \
                     patch.dict(sys.modules, {"msvcrt": fake_msvcrt}), \
                     patch.object(ctypes, "WinDLL", side_effect=fake_windll, create=True):
                 return _is_windows_null_device_fd(7), calls
@@ -2571,8 +2638,12 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 self.assertEqual([0x1234], calls["get_file_type"])
                 self.assertEqual([], calls["nt_query_object"])
 
-        ok, _calls = run_case(query_steps=[{"status": 0xC0000008}])
-        self.assertFalse(ok)
+        # STATUS_INVALID_HANDLE is terminal even if the buffer could grow.
+        for needed in (0, 2048):
+            with self.subTest(invalid_handle_needed=needed):
+                ok, calls = run_case(query_steps=[{"status": 0xC0000008, "needed": needed}])
+                self.assertFalse(ok)
+                self.assertEqual([(0x1234, 1, 1024)], calls["nt_query_object"])
 
         # Exact upper buffer boundary (Buffer + Length == buf_start + size) is accepted.
         def exact_end(addr, size, _hdr):
