@@ -10,7 +10,8 @@ import zipfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
+from epub_readaloud import (_apply_span_group_wrappers, build_epub_readaloud,
+                            get_xhtml_segments, map_spine_to_chunks,
                             validate_epub_readaloud)
 from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
 from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips
@@ -133,9 +134,47 @@ class StructuredChunkTests(unittest.TestCase):
                 self._check_targets(body, ['A B'], [tag], media='text/html')
                 with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization.*(table cells|list items)'):
                     self._export(body, ['A B'])
-        for opening, closing in (('<UL>', '</UL>'), ('<f:ul xmlns:f="urn:foreign">', '</f:ul>')):
+        for opening, closing in (('<UL>', '</UL>'),
+                                 ('<f:ul xmlns:f="urn:foreign">', '</f:ul>'),
+                                 ('<f:ul xmlns:f="http://example.org/">', '</f:ul>')):
             with self.assertRaisesRegex(ValueError, 'cannot be grouped under one wrapper'):
                 self._export(opening + '<li>A</li><li>B</li>' + closing, ['A B'])
+
+    def test_mismatch_names_the_audio_chunk_and_only_relevant_structures(self):
+        table = ' Split the chunk between table cells.'
+        items = ' Split the chunk between list items.'
+        for markup, suffix in (
+                (None, ''),
+                ('<p>A</p>', ''),
+                ('<td>A</td>', table),
+                ('<li>A</li>', items),
+                ('<li><table><tr><td>A</td></tr></table></li>', table + items),
+                ('<ul xmlns="">A</ul>', ''),
+                ('<table xmlns="urn:foreign">A</table>', '')):
+            with self.subTest(markup=markup):
+                segments = _spine('First', 'Second', 'Third', 'A')
+                if markup is not None:
+                    segments[-1]['element'] = ET.fromstring(_chapter(markup)).find(XHTML + 'body')[0]
+                entries = _script_entries(['First', 'Second', 'Third', 'Wrong'])
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization') as caught:
+                    map_spine_to_chunks(segments, entries, allow_span=True)
+                message = str(caught.exception)
+                self.assertTrue(message.endswith('at audio chunk 4 in book order)' + suffix), message)
+
+    def test_combined_row_preserves_chunk_range_text_and_reserved_fragment(self):
+        raw = _make_epub(_chapter('<p>Intro</p><ul><li>A</li><li>B C</li></ul>'), toc_label='Intro')
+        root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        entries = _script_entries(['Intro', 'A B', 'C'])
+        mapping, _, _ = map_spine_to_chunks(segments, entries, allow_span=True)
+        assigned = set()
+        rows = _apply_span_group_wrappers(root, segments, mapping, assigned)
+        self.assertEqual([mapping[0], {
+            'fragment': 'aa2-g-0001', 'text': 'A B C', 'segment_index': 1,
+            'chunk_indexes': [1, 2], 'span_group': 1,
+            'start_frame': entries[1]['start_frame'], 'end_frame': entries[2]['end_frame'],
+        }], rows)
+        self.assertEqual({'aa2-g-0001'}, assigned)
+        self.assertEqual(rows[1]['fragment'], root.find('.//' + XHTML + 'ul').get('id'))
 
     def test_mismatched_audio_still_refuses_before_grouping(self):
         with self.assertRaisesRegex(ValueError, 'spans multiple spine segments.*list items'):
