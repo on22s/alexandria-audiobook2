@@ -1071,6 +1071,22 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_worker_recovery(chunks, [bad], ["clean"], exact=False, counted=False)
         self.assert_pause_reply(chunks[0], [*lead, spoken("Wait! …!"), *tag], True, exact=False)
 
+    def test_pause_before_worded_speech_keeps_its_own_mark_and_retry_row(self):
+        # #3342. A mark before the words can belong to the pause. With an
+        # extra mark, reserve the last one for the worded turn instead.
+        lead, tag = narrated("Tom left."), narrated("he said.")
+        turn = spoken("…! Wait.")
+        self.assert_pause_reply("Tom left. “…” “…?Wait.” he said.", [*lead, turn, *tag], True, exact=False)
+        chunk = "Tom left. “…” … “…” “…?Wait.” he said."
+        rows = [*lead, spoken("…"), *narrated("…"), turn, *tag]
+        self.assert_pause_reply(chunk, rows, False, entry=4)
+        self.assert_pause_reply(chunk, [*rows[:3], spoken("…"), turn, *tag], True, exact=False)
+
+        # With too few marks, point to the missing pause beside Wait.
+        # The earlier exclamation is a separate, intact turn.
+        self.assert_pause_reply("Tom left. “!” “…” “…” “…?Wait.” he said.",
+                                [*lead, spoken("!"), turn, *tag], False, entry=3)
+
     def test_conflicting_mark_still_attaches_to_first_ellipsis(self):
         # #3343 accepts a conflicting exclamation between two marks in one row.
         rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait… !…"}, *narrated("he said.")]
@@ -1722,6 +1738,25 @@ class AutoQuoteGateTests(unittest.TestCase):
                     for role in ("NARRATOR", "SPOKEN"):
                         rows = [half, {"type": role, "text": mark}, *narrated("The latch fell.")]
                         self.assert_pause_reply(chunk, rows, role == "SPOKEN", before=before, system=system)
+
+    def test_cut_preserves_adjacent_pauses_before_continued_speech(self):
+        # #3368. A speech reopened in the next paragraph still counts
+        # as a worded neighbor. Only the two pauses have fixed positions.
+        chunks = ["«…", "?!»「…！」 “Run!\n\n“Go!” he said."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertEqual([(-1, 2, "SPOKEN"), (3, 6, "SPOKEN")], analysis.get("auto_quote_pauses"))
+        self.assertNotIn("auto_quote_spans", analysis)
+
+    def test_cut_and_pause_counts_compare_by_value(self):
+        # A long cut and a long run of complete pauses put both offsets
+        # and counts outside the small integer cache.
+        before = ("«...", [spoken("«...")])
+        for dots, count in ((1, 2), (257, 1), (1, 257)):
+            half = "." * dots + "»"
+            chunk = half + "「…！」" * count + " The latch fell."
+            rows = [spoken(half), *(spoken("…！") for _ in range(count)), *narrated("The latch fell.")]
+            self.assert_pause_reply(chunk, rows, True, before=before)
+            self.assert_pause_reply(chunk, [*rows[:count], *narrated("…！"), rows[-1]], False, before=before)
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
