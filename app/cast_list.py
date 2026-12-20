@@ -92,14 +92,31 @@ _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "clergy", "police", "priests", "bandits",
 })
 _GROUP_PLURAL_DETERMINERS = frozenset({
-    "all", "both", "two", "three", "four", "five", "some", "several", "many",
-    "most", "few", "these", "those", "other",
+    "all", "both", "some", "several", "many", "few", "these", "those",
 })
-_GROUP_COUNT_RE = re.compile(
-    r"[2-9]|[1-9][0-9]+|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
-    r"sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
-    r"(?:-(?:one|two|three|four|five|six|seven|eight|nine))?"
+_GROUP_LEADING_DETERMINERS_WITH_COUNT = frozenset({
+    "a", "my", "your", "his", "her", "its", "our", "their",
+})
+_GROUP_HYPHEN_RE = re.compile(r"[\u2010\u2011\u2012\u2013\u2014\u2212]")
+_GROUP_WORD_TOKEN_RE = re.compile(
+    r"(?:\d{1,3}(?:,\d{3})+(?![^\W_])|[^\W_]+)"
+    r"(?:-(?:\d{1,3}(?:,\d{3})+(?![^\W_])|[^\W_]+))*"
 )
+_GROUP_DIGIT_COUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
+_GROUP_CARDINAL_UNITS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_GROUP_CARDINAL_TENS = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_GROUP_CARDINAL_SCALES = {
+    "dozen": 12, "hundred": 100, "thousand": 1000, "million": 1_000_000,
+}
+_GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
 _GROUP_PREPOSITIONS = frozenset({
     "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
     "into", "onto", "upon", "over", "under", "near", "behind", "beside",
@@ -135,6 +152,120 @@ def _is_utf8_encodable(text):
     return True
 
 
+def _split_cardinal_token(word):
+    """Return cardinal atoms for one hyphen-normalized token, or None if not a pure cardinal."""
+    atoms = []
+    for part in word.split("-"):
+        if _GROUP_DIGIT_COUNT_RE.fullmatch(part):
+            atoms.append(int(part.replace(",", "")))
+        elif (part in _GROUP_CARDINAL_UNITS
+              or part in _GROUP_CARDINAL_TENS
+              or part in _GROUP_CARDINAL_SCALES):
+            atoms.append(part)
+        else:
+            return None
+    return tuple(atoms)
+
+
+def _eval_cardinal_atoms(atoms):
+    """Evaluate a cardinal atom sequence to a non-negative integer, or None when invalid."""
+    total = 0
+    current = 0
+    has_current = False
+    after_scale = False
+    for atom in atoms:
+        if isinstance(atom, int):
+            if has_current:
+                return None
+            current = atom
+            has_current = True
+            after_scale = False
+        elif atom in _GROUP_CARDINAL_TENS:
+            if has_current and current % 100 != 0:
+                return None
+            current += _GROUP_CARDINAL_TENS[atom]
+            has_current = True
+            after_scale = False
+        elif atom in _GROUP_CARDINAL_UNITS:
+            value = _GROUP_CARDINAL_UNITS[atom]
+            if has_current and not (
+                (current % 100 == 0 and value > 0)
+                or (current % 100 >= 20 and current % 10 == 0 and 1 <= value <= 9)
+            ):
+                return None
+            current += value
+            has_current = True
+            after_scale = False
+        else:
+            scale = _GROUP_CARDINAL_SCALES[atom]
+            multiplier = current if has_current else 1
+            if scale in (12, 100):
+                if has_current and (current >= 100 or after_scale):
+                    return None
+                current = multiplier * scale
+                has_current = True
+            else:
+                total += multiplier * scale
+                current = 0
+                has_current = False
+            after_scale = True
+    return total + current
+
+
+def _consume_cardinal_span(tokens, start):
+    """Consume the longest valid cardinal span at ``start``; return ``(value, end)`` or ``(None, start)``."""
+    first = _split_cardinal_token(tokens[start])
+    if first is None:
+        return None, start
+    best_val = _eval_cardinal_atoms(first)
+    if best_val is None:
+        return None, start
+    atoms = list(first)
+    end = start + 1
+    while end < len(tokens):
+        nxt = _split_cardinal_token(tokens[end])
+        if nxt is None:
+            break
+        candidate = atoms + list(nxt)
+        val = _eval_cardinal_atoms(candidate)
+        if val is None:
+            break
+        atoms = candidate
+        best_val = val
+        end += 1
+    return best_val, end
+
+
+def _iter_unprefixed_cardinal_spans(tokens):
+    """Yield ``(start, end, value)`` for maximal cardinal spans not preceded by ``number``/``unit``."""
+    i = 0
+    while i < len(tokens):
+        value, end = _consume_cardinal_span(tokens, i)
+        if value is not None:
+            if not (i and tokens[i - 1] in _GROUP_COUNT_LABEL_PREFIXES):
+                yield i, end, value
+            i = end
+        else:
+            i += 1
+
+
+def _has_plural_modifier(modifiers):
+    """Return ``(has_plural, starts_with_plural)`` for hyphen-normalized modifier tokens."""
+    has_plural = False
+    starts_with_plural = False
+    for start, _, value in _iter_unprefixed_cardinal_spans(modifiers):
+        if value >= 2:
+            has_plural = True
+            if start == 0:
+                starts_with_plural = True
+    for i, word in enumerate(modifiers):
+        if word in _GROUP_PLURAL_DETERMINERS:
+            has_plural = True
+            if i == 0:
+                starts_with_plural = True
+    return has_plural, starts_with_plural
+
+
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
     from speaker_identity import is_group_speaker_label
@@ -162,24 +293,28 @@ def _is_cast_group_or_plural_label(name):
         return False
     if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
         return False
-    head_words = head_text.lower().split()
-    # Scan whole modifiers: "only twenty-two" counts, "two-faced" and "unit two" do not.
-    modifiers = re.findall(r"[^\W_]+(?:-[^\W_]+)*", head_text.lower())[:-1]
-    has_plural_determiner = any(
-        (word in _GROUP_PLURAL_DETERMINERS - {"other", "most"} or _GROUP_COUNT_RE.fullmatch(word))
-        and not (i and modifiers[i - 1] in {"number", "unit"})
-        for i, word in enumerate(modifiers)
-    )
+    normalized_head = _GROUP_HYPHEN_RE.sub("-", head_text.lower())
+    head_words = [word for word in normalized_head.split() if _ATTESTATION_TOKEN_RE.search(word)]
+    # Normalize hyphens and comma-grouped digits before scanning modifiers so compound
+    # adjectives ("two-faced", "twenty-year-old") stay singular while counts >= 2 match.
+    head_tokens = _GROUP_WORD_TOKEN_RE.findall(normalized_head)
+    modifiers = head_tokens[:-1]
+    has_plural_determiner, starts_with_plural_count = _has_plural_modifier(modifiers)
     head = phrase[-1]
     if head in _GROUP_EXCLUDED_PERSONAL_TITLES and not has_plural_determiner:
         return False
-    if (prep_index < len(tokens) and tokens[prep_index] == "of"
-            and head in (_GROUP_PLURAL_DETERMINERS - {"other"})):
-        return True
+    if prep_index < len(tokens) and tokens[prep_index] == "of":
+        if (head in (_GROUP_PLURAL_DETERMINERS | {"most"})
+                or any(end == len(head_tokens) and value >= 2
+                       for _, end, value in _iter_unprefixed_cardinal_spans(head_tokens))):
+            return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    if not (possessives or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
-            or (has_plural_determiner and "-" in head_words[-1])):
+    if not (possessives or phrase[0] in ("the", "other", "most")
+            or starts_with_plural_count
+            or (has_plural_determiner and (
+                "-" in head_words[-1]
+                or phrase[0] in _GROUP_LEADING_DETERMINERS_WITH_COUNT))):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
@@ -517,13 +652,21 @@ def _get_alias_claimants(prior_owners, owner_aliases, contested=()):
     return claimants
 
 
+def _get_effective_alias_claims(prior_owners, owner_aliases, contested=()):
+    """Compute newly contested and effective contested keys shared by merge and admission."""
+    contested_in = frozenset(contested)
+    claimants = _get_alias_claimants(prior_owners, owner_aliases, contested_in)
+    newly_contested = frozenset(key for key, owners in claimants.items() if len(owners) > 1)
+    return newly_contested, contested_in | newly_contested
+
+
 def _is_cast_group_alias(alias):
     """Only an admissible spelling can supply group evidence for an alias key."""
     from three_pass_generate import is_cast_alias_allowed
     return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
 
 
-def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None):
+def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None, *, contested=()):
     """Return a refusal reason when an attested group/plural row merges two or more aliases (#3481)."""
     from three_pass_generate import is_cast_alias_allowed
     prior_map = prior_persons or {}
@@ -538,27 +681,34 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
         if not (name_key in prior_set or get_cast_label_attestation(name, source_text)):
             continue
         owner = prior_map[name_key][0] if name_key in prior_map else name_key
-        attested.append((name, name_key, owner, row.get("aliases") or ()))
+        attested_aliases = []
+        for alias in row.get("aliases") or ():
+            alias_key = get_speaker_identity_key(alias)
+            if alias_key and (alias_key in prior_set or get_cast_label_attestation(alias, source_text)):
+                attested_aliases.append((alias, alias_key))
+        attested.append((name, name_key, owner, attested_aliases))
     prior_owners = {key: person[0] for key, person in prior_map.items() if key != person[0]}
-    # A prior alias claimed by another person leaves both owners before group checks.
-    claimants = _get_alias_claimants(prior_owners, ((owner, owner, aliases) for _, _, owner, aliases in attested))
-    contested = {key for key in prior_owners if len(claimants[key]) > 1}
+    # Carried and fresh multi-owner contests leave all claimants before group checks.
+    _, effective_contested = _get_effective_alias_claims(
+        prior_owners,
+        ((owner, owner, (alias for alias, _ in aliases)) for _, _, owner, aliases in attested),
+        contested,
+    )
     for name, name_key, owner, aliases in attested:
         alias_keys = set()
-        for alias in aliases:
-            alias_key = get_speaker_identity_key(alias)
-            if not alias_key or alias_key in contested:
+        for alias, alias_key in aliases:
+            if alias_key in effective_contested:
                 continue
             if alias_key == name_key:
                 if owner != name_key and alias != name and _is_cast_group_alias(alias):
                     group_alias_keys.add(alias_key)
-            elif (is_cast_alias_allowed(alias, "CHARACTER")
-                  and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
+            elif is_cast_alias_allowed(alias, "CHARACTER"):
                 alias_keys.add(alias_key)
                 if _is_cast_group_or_plural_label(alias):
                     group_alias_keys.add(alias_key)
         parsed_rows.append((name, name_key, alias_keys))
-    combined_rows = _resolve_person_combined_aliases(parsed_rows, prior_persons, contested=contested)
+    combined_rows = _resolve_person_combined_aliases(
+        parsed_rows, prior_persons, contested=effective_contested)
     for component_names, combined in combined_rows.values():
         if len(combined) >= 2 and (
             any(_is_cast_group_or_plural_label(label) for label in component_names)
@@ -740,7 +890,7 @@ def _get_provider_errors():
 
 def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                       require_stop=False, limits=None, window=1, windows=1, on_discard=lambda reason: None,
-                      prior_keys=(), prior_persons=None):
+                      prior_keys=(), prior_persons=None, contested=()):
     """(cast, response, attempts) from one prompt, including retries.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -839,7 +989,7 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
                         raise ValueError(refusal_reason)
                 else:
                     refusal_reason = _get_group_rows_refusal_reason(
-                        parsed, text, prior_set, prior_persons)
+                        parsed, text, prior_set, prior_persons, contested=contested)
                     if refusal_reason is not None:
                         raise ValueError(refusal_reason)
                 for row in parsed:
@@ -993,14 +1143,14 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             merged.append(by_name[name])
         resolved_rows.append((name, label, row["aliases"]))
     prior_owner_by_key = dict(alias_owner_by_key)
-    claimants = _get_alias_claimants(
+    contested_claims, _ = _get_effective_alias_claims(
         prior_owner_by_key,
         ((name, get_speaker_identity_key(name), aliases) for name, _, aliases in resolved_rows),
         contested_in,
     )
     dropped_contested = set()
     for alias_key, prior_owner in prior_owner_by_key.items():
-        if len(claimants.get(alias_key, ())) > 1:
+        if alias_key in contested_claims:
             newly_contested.add(alias_key)
             remaining = []
             for existing_alias in by_name[prior_owner]["aliases"]:
@@ -1041,7 +1191,7 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             if alias_key in canonical_by_key and canonical_by_key[alias_key] != name:
                 dropped.append((alias, name, "it is another character's name"))
                 continue
-            if len(claimants.get(alias_key, ())) > 1:
+            if alias_key in contested_claims:
                 newly_contested.add(alias_key)
                 if (alias_key, name) not in dropped_contested:
                     dropped.append((alias, name, "more than one character claims it"))
@@ -1132,7 +1282,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             contribution, response, attempts = request_cast_list(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
                 window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
-                prior_persons=prior_persons)
+                prior_persons=prior_persons, contested=contested)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.

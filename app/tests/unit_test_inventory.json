@@ -3327,8 +3327,10 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_contested_and_protected_prior_spellings_save_the_direct_merge_without_retry"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_counted_plurals_refuse_two_person_merge_in_merge_and_incremental_cli"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_cyclic_and_contested_mapping_replies_are_order_independent"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_effective_claims_and_carried_contests_parity_across_all_three_shapes"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_extra_pronoun_keys_are_folded_and_disjoint_from_pass_quality"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_frozen_mapping_shape_table_through_request_cast_list"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_general_digit_and_word_cardinal_counts_and_boundaries"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_group_admission_skips_unusable_keys_and_checks_the_following_aliases"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_group_or_plural_list_rows_merging_multiple_people_are_refused"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_group_spelling_is_evidence_but_a_self_alias_is_not_a_new_claim"
@@ -3355,6 +3357,7 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_same_key_group_alias_survives_attestation_only_for_prior_allowed_variants"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_second_fenced_block_is_refused"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_single_key_wrappers_still_unwrap_and_invalid_objects_raise_value_error"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_typographic_hyphens_normalize_compound_adjectives_and_plural_heads"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_unrelated_contest_preserves_group_evidence_without_adding_an_alias"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout"
   ]

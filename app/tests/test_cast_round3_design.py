@@ -1468,6 +1468,276 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         self.assertEqual(4, len(client.requests))
                         self.assertFalse(out.exists())
 
+    def test_typographic_hyphens_normalize_compound_adjectives_and_plural_heads(self):
+        hyphens = ("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212")
+        for h in hyphens:
+            for template in (
+                f"THE TWO{h}FACED EX-MRS",
+                f"THE TWENTY{h}YEAR{h}OLD EX-MRS",
+                f"THE THREE{h}LEGGED EX-MRS",
+                f"THE ONE{h}ARMED EX-MRS",
+                f"THE 20{h}YEAR{h}OLD EX-MRS",
+                f"THE 1,000{h}YEAR{h}OLD EX-MRS",
+            ):
+                with self.subTest(singular=template):
+                    self.assertIs(False, cast_list._is_cast_group_or_plural_label(template))
+            for template in (
+                f"THE TWO{h}HUNDRED EX-MRS",
+                f"THE TWENTY{h}TWO EX-MRS",
+                f"THE TWO EX{h}MRS",
+                f"TWENTY-TWO EX{h}MRS",
+            ):
+                with self.subTest(plural=template):
+                    self.assertIs(True, cast_list._is_cast_group_or_plural_label(template))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label("THE WES\u2014IN RED"))
+        for plural_dash in (
+            "THE TWO WES\u2014IN-RED",
+            "THE TWO EX-MRS\u2014IN-RED",
+            "THE TWO EX-MRS \u2014 IN RED",
+            "THE TWENTY\u2009TWO EX-MRS",
+        ):
+            self.assertIs(True, cast_list._is_cast_group_or_plural_label(plural_dash), plural_dash)
+
+        for label in ("THE TWO\u2011FACED EX-MRS", "THE TWENTY\u2011YEAR\u2011OLD EX-MRS",
+                      "THE THREE\u2011LEGGED EX-MRS"):
+            with self.subTest(cli_singular=label), tempfile.TemporaryDirectory() as directory:
+                rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
+                text = f"Then {label} met Nadia and Clara."
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, text, set()))
+                direct = cast_list.merge_cast_window([], rows)
+                kept, _, _ = cast_list.get_cast_attested_in_source(rows, text)
+                self.assertEqual(direct, cast_list.merge_cast_window([], kept))
+                self.assertEqual(rows, direct[0])
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(text, encoding="utf-8")
+                client = Client([rows] * 3)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
+                self.assertEqual(0, code)
+                self.assertEqual(1, len(client.requests))
+                self.assertEqual(direct[0], json.loads(out.read_bytes())["cast"])
+
+    def test_general_digit_and_word_cardinal_counts_and_boundaries(self):
+        expected_words = {
+            "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+            "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+            "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+            "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+            "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+            "dozen": 12, "hundred": 100, "thousand": 1000, "million": 1_000_000,
+        }
+        for word, want in expected_words.items():
+            with self.subTest(word=word):
+                self.assertEqual((want, 1), cast_list._consume_cardinal_span([word], 0))
+
+        for tokens, want in (
+            (["0"], (0, 1)), (["1"], (1, 1)), (["01"], (1, 1)), (["02"], (2, 1)),
+            (["\uff12"], (2, 1)), (["1,000"], (1000, 1)), (["10,000"], (10_000, 1)),
+            (["12,345"], (12_345, 1)), (["1,000,000"], (1_000_000, 1)),
+            (["twenty-two"], (22, 1)), (["two-hundred"], (200, 1)), (["2-hundred"], (200, 1)),
+            (["one", "hundred"], (100, 2)), (["one", "hundred", "two"], (102, 3)),
+            (["one", "hundred", "twenty", "two"], (122, 4)),
+            (["one", "thousand", "two", "hundred"], (1200, 4)),
+            (["two", "hundred", "thousand"], (200_000, 3)),
+            (["two", "dozen"], (24, 2)), (["ninety", "nine", "hundred"], (9900, 3)),
+            (["zero", "hundred"], (0, 2)), (["zero", "thousand"], (0, 2)),
+            (["two", "three"], (2, 1)), (["one", "hundred", "zero"], (100, 2)),
+            (["two-faced"], (None, 0)), (["two-three"], (None, 0)), (["1-2"], (None, 0)),
+        ):
+            with self.subTest(tokens=tokens):
+                self.assertEqual(want, cast_list._consume_cardinal_span(tokens, 0))
+
+        for bad_atoms in (
+            (1, 2), ("twenty", "thirty"), ("two", "three"), ("two", "twelve"),
+            ("twenty", "zero"),
+        ):
+            with self.subTest(bad_atoms=bad_atoms):
+                self.assertIsNone(cast_list._eval_cardinal_atoms(bad_atoms))
+        for bad_span, want in (
+            (["hundred", "hundred"], (100, 1)),
+            (["two", "dozen", "hundred"], (24, 2)),
+            (["100", "hundred"], (100, 1)),
+            (["one", "hundred", "zero"], (100, 2)),
+        ):
+            with self.subTest(bad_span=bad_span):
+                self.assertEqual(want, cast_list._consume_cardinal_span(bad_span, 0))
+
+        for label in (
+            "THE ONE HUNDRED EX-MRS", "THE TWO-HUNDRED EX-MRS", "THE TWO\u2011HUNDRED EX-MRS",
+            "THE 1,000 EX-MRS", "THE 10,000 EX-MRS", "THE 12,345 EX-MRS", "THE 1,000,000 EX-MRS",
+            "THE ONE THOUSAND EX-MRS", "THE THREE THOUSAND EX-MRS", "THE MILLION EX-MRS",
+            "THE HUNDRED EX-MRS", "THE THOUSAND EX-MRS", "A DOZEN EX-MRS",
+            "THE ONE HUNDRED AND TWO EX-MRS", "THE 02 EX-MRS", "THE \uff12 EX-MRS",
+            "SIX MONTGOMERYS", "1,000 MONTGOMERYS", "ONE HUNDRED MONTGOMERYS",
+            "ONE HUNDRED OF THE SOLDIERS", "1,000 OF THEM", "TWENTY-TWO OF US", "A DOZEN OF THEM",
+            "OTHER KNIGHTS", "MOST KNIGHTS",
+            "A HUNDRED MONTGOMERYS", "MY TWO CATS", "YOUR SIX MONTGOMERYS", "HIS TWO CATS",
+            "HER SIX MONTGOMERYS", "ITS TWO CATS", "OUR SIX MONTGOMERYS", "THEIR TWO CATS",
+            "ALL MONTGOMERYS", "BOTH MONTGOMERYS", "SOME MONTGOMERYS", "SEVERAL MONTGOMERYS",
+            "MANY MONTGOMERYS", "FEW MONTGOMERYS", "THESE MONTGOMERYS", "THOSE MONTGOMERYS",
+            "THE ALL EX-MRS", "THE BOTH EX-MRS", "THE SOME EX-MRS", "THE SEVERAL EX-MRS",
+            "THE MANY EX-MRS", "THE FEW EX-MRS", "THE THESE EX-MRS", "THE THOSE EX-MRS",
+        ):
+            self.assertIs(True, cast_list._is_cast_group_or_plural_label(label), label)
+
+        for label in (
+            "THE 0 EX-MRS", "THE 1 EX-MRS", "THE 01 EX-MRS", "THE ONE EX-MRS",
+            "THE ZERO EX-MRS", "THE ZERO HUNDRED EX-MRS", "THE SINGLE EX-MRS",
+            "AN EX-MRS", "A EX-MRS", "THE 1,0000 EX-MRS",
+            "THE NUMBER ONE HUNDRED EX-MRS", "THE UNIT TWO HUNDRED EX-MRS",
+            "THE NUMBER TWO OF US", "THE ONE OF US", "THE TWO NUMBERED OF US",
+        ):
+            self.assertIs(False, cast_list._is_cast_group_or_plural_label(label), label)
+
+        for label in ("THE ONE HUNDRED EX-MRS", "THE TWO-HUNDRED EX-MRS", "THE 1,000 EX-MRS",
+                      "THE 10,000 EX-MRS", "THE ONE THOUSAND EX-MRS"):
+            with self.subTest(cli_plural=label), tempfile.TemporaryDirectory() as directory:
+                rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
+                text = f"Then {label} met Nadia and Clara."
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                                 cast_list._get_group_rows_refusal_reason(rows, text, set()))
+                direct = cast_list.merge_cast_window([], rows)
+                self.assertEqual([{"name": label, "aliases": []}], direct[0])
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text(text, encoding="utf-8")
+                client = Client([rows, rows, rows])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
+                self.assertEqual(1, code)
+                self.assertEqual(3, len(client.requests))
+                self.assertFalse(out.exists())
+
+    def test_effective_claims_and_carried_contests_parity_across_all_three_shapes(self):
+        newly, effective = cast_list._get_effective_alias_claims(
+            {"marta": "alice"}, [("bob", "bob", ["MARTA", "CLARA"]), ("carol", "carol", ["CLARA"])],
+            contested={"oldkey"},
+        )
+        self.assertEqual(frozenset({"marta", "clara"}), newly)
+        self.assertEqual(frozenset({"oldkey", "marta", "clara"}), effective)
+
+        def run_three_window_cli(w1_reply, w2_reply, w3_reply, parts):
+            width = 185
+            blocks = [(part + " " + "Soft rain fell. " * width)[:width - 2] + "\n\n" for part in parts]
+            with tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(blocks), encoding="utf-8")
+                client = Client([w1_reply, w2_reply, w3_reply, w3_reply, w3_reply])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", str(width))
+                saved = json.loads(out.read_bytes()) if out.exists() else None
+                return code, len(client.requests), saved
+
+        # Shape 1: previously contested key (MARTA) dropped by both admission and merge.
+        s1_parts = [
+            "Then Alice, known as Marta, waited.",
+            "Then Bob spoke to Marta.",
+            "Then the Guards told Marta, Clara and Eve to wait.",
+        ]
+        w1 = [{"name": "ALICE", "aliases": ["MARTA"]}]
+        w2 = [{"name": "BOB", "aliases": ["MARTA"]}]
+        w3_ok = [{"name": "THE GUARDS", "aliases": ["MARTA", "CLARA"]}]
+        w3_bad = [{"name": "THE GUARDS", "aliases": ["MARTA", "CLARA", "EVE"]}]
+        after_w2, _, contested_w2 = cast_list.merge_cast_window(w1, w2)
+        self.assertEqual(frozenset({"marta"}), contested_w2)
+        prior_w2 = {
+            "alice": ("alice", frozenset(), frozenset({"ALICE"})),
+            "bob": ("bob", frozenset(), frozenset({"BOB"})),
+        }
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+            w3_ok, s1_parts[2], set(prior_w2), prior_w2, contested=contested_w2))
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, cast_list._get_group_rows_refusal_reason(
+            w3_bad, s1_parts[2], set(prior_w2), prior_w2, contested=contested_w2))
+        direct_s1 = cast_list.merge_cast_window(after_w2, w3_ok, contested_w2)
+        kept_s1, _, _ = cast_list.get_cast_attested_in_source(
+            w3_ok, s1_parts[2], prior_keys=prior_w2, contested=contested_w2)
+        self.assertEqual(direct_s1, cast_list.merge_cast_window(after_w2, kept_s1, contested_w2))
+        code, reqs, saved = run_three_window_cli(w1, w2, w3_ok, s1_parts)
+        self.assertEqual((0, 3), (code, reqs))
+        self.assertEqual(direct_s1[0], saved["cast"])
+        self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []},
+                          {"name": "THE GUARDS", "aliases": ["CLARA"]}], saved["cast"])
+        code_bad, reqs_bad, saved_bad = run_three_window_cli(w1, w2, w3_bad, s1_parts)
+        self.assertEqual((1, 5, None), (code_bad, reqs_bad, saved_bad))
+
+        # Shape 2: previously contested group spelling (THE MEN) cannot poison an ordinary label.
+        s2_parts = [
+            "Then Alice spoke for the Men.",
+            "Then Bob spoke for the Men.",
+            "Then Carol told the Men, Dora and Eve to wait.",
+        ]
+        for w3_carol, expected_aliases in (
+            ([{"name": "CAROL", "aliases": ["THE MEN", "DORA"]}], ["DORA"]),
+            ([{"name": "CAROL", "aliases": ["THE MEN", "DORA", "EVE"]}], ["DORA", "EVE"]),
+        ):
+            with self.subTest(shape2_aliases=expected_aliases):
+                m1 = [{"name": "ALICE", "aliases": ["THE MEN"]}]
+                m2 = [{"name": "BOB", "aliases": ["THE MEN"]}]
+                after_m2, _, contested_m2 = cast_list.merge_cast_window(m1, m2)
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+                    w3_carol, s2_parts[2], set(prior_w2), prior_w2, contested=contested_m2))
+                direct_s2 = cast_list.merge_cast_window(after_m2, w3_carol, contested_m2)
+                kept_s2, _, _ = cast_list.get_cast_attested_in_source(
+                    w3_carol, s2_parts[2], prior_keys=prior_w2, contested=contested_m2)
+                self.assertEqual(direct_s2, cast_list.merge_cast_window(after_m2, kept_s2, contested_m2))
+                code2, reqs2, saved2 = run_three_window_cli(m1, m2, w3_carol, s2_parts)
+                self.assertEqual((0, 3), (code2, reqs2))
+                self.assertEqual(direct_s2[0], saved2["cast"])
+                self.assertEqual(expected_aliases, saved2["cast"][-1]["aliases"])
+
+        # Shape 3: fresh same-window contest drops contested key before group admission in both modes.
+        s3_text = "Then the Guards told Marta, Clara and Eve to wait. Bob and Carol replied. The Men listened."
+        fresh_ok = [{"name": "THE GUARDS", "aliases": ["MARTA", "CLARA"]}, {"name": "BOB", "aliases": ["MARTA"]}]
+        fresh_ord = [{"name": "CAROL", "aliases": ["THE MEN", "DORA", "EVE"]}, {"name": "BOB", "aliases": ["THE MEN"]}]
+        fresh_bad = [{"name": "THE GUARDS", "aliases": ["MARTA", "CLARA", "EVE"]}, {"name": "BOB", "aliases": ["MARTA"]}]
+        for order_tag, rows in (("forward", fresh_ok), ("reverse", fresh_ok[::-1])):
+            with self.subTest(fresh_group=order_tag):
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, s3_text, set()))
+                direct_f = cast_list.merge_cast_window([], rows)
+                kept_f, _, _ = cast_list.get_cast_attested_in_source(rows, s3_text)
+                self.assertEqual(direct_f, cast_list.merge_cast_window([], kept_f))
+                for mode in ("--incremental", "--no-incremental"):
+                    with tempfile.TemporaryDirectory() as directory:
+                        source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                        source.write_text(s3_text, encoding="utf-8")
+                        client = Client([rows] * 3)
+                        with patch("generate_script.get_response_log_path",
+                                   return_value=str(Path(directory) / "responses.log")):
+                            code_f = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                        self.assertEqual(0, code_f)
+                        self.assertEqual(1, len(client.requests))
+                        self.assertEqual(direct_f[0], json.loads(out.read_bytes())["cast"])
+
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+            fresh_ord, s3_text + " Dora waited.", set()))
+        self.assertEqual(
+            [("BOB", ()), ("CAROL", ("DORA", "EVE"))],
+            _rows_summary(cast_list.merge_cast_window([], fresh_ord)[0]),
+        )
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(fresh_bad, s3_text, set()))
+
+        # Unattested alias spelling on another row must not create a phantom fresh contest.
+        unattested_contest = [
+            {"name": "THE GUARDS", "aliases": ["MARTA", "CLARA"]},
+            {"name": "BOB", "aliases": ["M. ARTA"]},
+        ]
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(unattested_contest, s3_text, set()))
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text(s3_text, encoding="utf-8")
+            client = Client([unattested_contest] * 3)
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code_u = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--incremental")
+            self.assertEqual(1, code_u)
+            self.assertEqual(3, len(client.requests))
+            self.assertFalse(out.exists())
+
     def test_group_or_plural_list_rows_merging_multiple_people_are_refused(self):
         # #3481: attested group/plural list rows with >=2 aliases refuse and retry; valid single-person rows pass.
         # Direct unit pins for _is_cast_group_or_plural_label boundaries.
@@ -1941,7 +2211,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source.write_text(text, encoding="utf-8")
                 with patch("generate_script.get_response_log_path",
                            return_value=str(Path(directory) / "responses.log")):
-                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([ok_rows]), "--no-incremental")
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, Client([ok_rows] * 3), "--no-incremental")
                 self.assertEqual(0, code, f"{ok_tag} should be accepted")
 
         # Positive single-person multi-alias rows (including prepositional singulars) and 0-alias group rows pass.
