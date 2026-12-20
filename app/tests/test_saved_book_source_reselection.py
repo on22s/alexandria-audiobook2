@@ -373,12 +373,15 @@ class SavedBookSourceReselectionTests(SelectionFixture):
         for neighbor in non_shards:
             neighbor.rmdir()
 
-        # Verify post-check stat mismatches on mode, st_dev, and st_ino individually.
+        # Verify post-check stat mismatches on mode, st_dev, and st_ino individually
+        # (including both higher and lower device/inode values for replacement dirs).
         lib_stat = real_lstat(self.library)
         for label, mutated_fields in (
             ('mode', (stat.S_IFREG | 0o644, lib_stat.st_ino, lib_stat.st_dev)),
-            ('dev', (lib_stat.st_mode, lib_stat.st_ino, lib_stat.st_dev + 1)),
-            ('ino', (lib_stat.st_mode, lib_stat.st_ino + 1, lib_stat.st_dev)),
+            ('dev_gt', (lib_stat.st_mode, lib_stat.st_ino, lib_stat.st_dev + 1)),
+            ('dev_lt', (lib_stat.st_mode, lib_stat.st_ino, lib_stat.st_dev - 1)),
+            ('ino_gt', (lib_stat.st_mode, lib_stat.st_ino + 1, lib_stat.st_dev)),
+            ('ino_lt', (lib_stat.st_mode, lib_stat.st_ino - 1, lib_stat.st_dev)),
         ):
             calls = [0]
 
