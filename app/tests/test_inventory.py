@@ -5,9 +5,11 @@ import importlib
 import inspect
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import skip_registry
+import stat
 import subprocess
 import sys
 import tempfile
@@ -317,6 +319,7 @@ def _import_failure_reason(error):
     return f"{type(error).__name__}: {error}"
 
 
+_logger = logging.getLogger(__name__)
 _LLAMA_NULL_HANDLE_ATTRS = ("outnull_file", "errnull_file")
 _tracked_llama_null_handles = []
 _llama_null_cleanup_registered = False
@@ -332,11 +335,19 @@ def _is_protected_standard_stream(handle):
 
 def _is_llama_null_handle(handle):
     """Return True only for a real os.devnull IOBase handle outside stdio."""
-    return (
-        isinstance(handle, io.IOBase)
-        and getattr(handle, "name", None) == os.devnull
-        and not _is_protected_standard_stream(handle)
-    )
+    if (
+        not isinstance(handle, io.IOBase)
+        or _is_protected_standard_stream(handle)
+        or handle.closed
+        or getattr(handle, "name", None) != os.devnull
+    ):
+        return False
+    # An opener can return a regular file while preserving the requested name.
+    fd = handle.fileno()
+    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
+        return False
+    actual = os.fstat(fd)
+    return stat.S_ISCHR(actual.st_mode) and os.path.samestat(actual, os.stat(os.devnull))
 
 
 def _collect_llama_null_handles():
@@ -345,13 +356,16 @@ def _collect_llama_null_handles():
     if module is None:
         return
     for attr in _LLAMA_NULL_HANDLE_ATTRS:
-        handle = getattr(module, attr, None)
-        if (
-            _is_llama_null_handle(handle)
-            and not handle.closed
-            and not any(handle is item for item in _tracked_llama_null_handles)
-        ):
-            _tracked_llama_null_handles.append(handle)
+        try:
+            handle = getattr(module, attr, None)
+            if _is_llama_null_handle(handle) and not any(
+                handle is item for item in _tracked_llama_null_handles
+            ):
+                _tracked_llama_null_handles.append(handle)
+        except Exception:
+            # Discovery calls this in finally. Preserve its error and inspect the peer.
+            if _logger.isEnabledFor(logging.DEBUG):
+                _logger.exception("Could not inspect llama_cpp %s", attr)
 
 
 def _close_llama_null_handles():
@@ -362,12 +376,16 @@ def _close_llama_null_handles():
     _tracked_llama_null_handles.clear()
     _llama_null_cleanup_registered = False
     for handle in pending:
-        if _is_protected_standard_stream(handle):
-            if isinstance(handle, io.IOBase) and not handle.closed:
-                _tracked_llama_null_handles.append(handle)
-            continue
-        if _is_llama_null_handle(handle) and not handle.closed:
-            handle.close()
+        try:
+            if _is_protected_standard_stream(handle):
+                if isinstance(handle, io.IOBase) and not handle.closed:
+                    _tracked_llama_null_handles.append(handle)
+            elif _is_llama_null_handle(handle):
+                handle.close()
+        except Exception:
+            # A stale descriptor or a broken stream must not strand its peer.
+            if _logger.isEnabledFor(logging.DEBUG):
+                _logger.exception("Could not close a tracked llama_cpp stream")
 
 
 def _register_llama_null_cleanup():
@@ -1656,6 +1674,67 @@ class UncollectedTestGuardTests(unittest.TestCase):
                 sys.modules.pop("tests.test_zz_guard_real", None)
 
 
+def _run_llama_cleanup_fault(directory, phase, fault, error_type):
+    """Exercise real atexit ordering in a child with one faulty stream."""
+    import tests
+
+    class FaultyNull(io.FileIO):
+        enabled = False
+
+        def __getattribute__(self, name):
+            if name == fault and self.enabled:
+                raise error_type(name)
+            return super().__getattribute__(name)
+
+        def fileno(self):
+            if fault == "descriptor" and self.enabled:
+                raise error_type("fileno")
+            return super().fileno()
+
+        def close(self):
+            if fault == "closing" and self.enabled:
+                raise error_type("close")
+            super().close()
+
+    first = FaultyNull(os.devnull, "w")
+    peer = open(os.devnull, "w")
+
+    class Utils:
+        errnull_file = peer
+
+        @property
+        def outnull_file(self):
+            if fault == "attribute" and first.enabled:
+                raise error_type("outnull_file")
+            return first
+
+    @atexit.register
+    def observe():
+        first.enabled = False
+        print(json.dumps({"peer_closed": peer.closed, "first_closed": first.closed}))
+        peer.close()
+        try:
+            first.close()
+        except OSError:
+            if fault != "invalidated":
+                raise
+
+    tests.__path__ = [directory]
+    sys.modules["llama_cpp._utils"] = Utils()
+    first.enabled = phase == "import"
+    try:
+        get_unit_test_inventory(Path(directory), module_names=["test_small"])
+    except InventoryUnavailable as error:
+        if phase != "import" or error.failures != (("tests.test_small", "ImportError: planned"),):
+            raise
+    else:
+        if phase == "import":
+            raise AssertionError("discovery accepted a failed import")
+    first.enabled = True
+    if fault == "invalidated":
+        os.close(first.fileno())
+
+
 class ResourceHygieneInventoryTests(unittest.TestCase):
     def test_unit_test_inventory_exits_without_resource_warnings(self):
         app = Path(__file__).parent.parent
@@ -1764,6 +1843,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                         patch.object(inventory_module, "_llama_null_cleanup_registered", False), \
                         patch.object(inventory_module.atexit, "register"):
                     _register_llama_null_cleanup()
+                    fake_utils.outnull_file = None
                     with patch.object(sys, stream_name, outnull):
                         _close_llama_null_handles()
                         self.assertFalse(outnull.closed)
@@ -1848,6 +1928,90 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 self.assertEqual(1, closed_before_exit.closes)
                 self.assertEqual([], tracked)
 
+    def test_llama_null_cleanup_isolates_faults_at_discovery_and_exit(self):
+        code = (
+            "import sys\n"
+            "from tests.test_inventory import _run_llama_cleanup_fault\n"
+            "_run_llama_cleanup_fault(*sys.argv[1:4], "
+            "OSError if sys.argv[4] == 'os' else RuntimeError)"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment = get_isolated_git_environment()
+            environment.update(
+                PYTHONDONTWRITEBYTECODE="1",
+                GIT_CEILING_DIRECTORIES=str(root.resolve().parent),
+            )
+            for phase in ("import", "exit"):
+                source = (
+                    "raise ImportError('planned')\n" if phase == "import" else
+                    "import unittest\nclass Small(unittest.TestCase):\n    def test_ok(self): pass\n"
+                )
+                (root / "test_small.py").write_text(source, encoding="utf-8")
+                cases = [("attribute", "runtime"), ("name", "runtime"), ("closed", "runtime"),
+                         ("descriptor", "runtime"), ("name", "os")]
+                if phase == "exit":
+                    cases.extend([("closing", "os"), ("closing", "runtime"), ("invalidated", "os")])
+                for fault, kind in cases:
+                    with self.subTest(phase=phase, fault=fault, kind=kind):
+                        result = subprocess.run(
+                            [sys.executable, "-W", "error::ResourceWarning", "-c", code,
+                             directory, phase, fault, kind],
+                            cwd=Path(__file__).parent.parent, env=environment,
+                            input="", capture_output=True, text=True, timeout=30,
+                        )
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertNotIn("ResourceWarning", result.stderr)
+                        self.assertNotIn("Exception ignored", result.stderr)
+                        self.assertEqual(
+                            {"peer_closed": True, "first_closed": fault == "attribute" and phase == "exit"},
+                            json.loads(result.stdout),
+                        )
+
+    def test_llama_null_cleanup_requires_the_named_device_descriptor(self):
+        fake_utils, candidate, peer = self._make_fake_llama_utils()
+        fake_utils.errnull_file = None
+        tracked = []
+        with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                patch.object(sys.modules[__name__], "_tracked_llama_null_handles", tracked):
+            for fd in (True, -1, 1.0, "1", None):
+                with self.subTest(fd=fd), patch.object(candidate, "fileno", return_value=fd), \
+                        patch("os.fstat", return_value=os.fstat(peer.fileno())) as inspect_fd:
+                    _collect_llama_null_handles()
+                    inspect_fd.assert_not_called()
+                    self.assertEqual([], tracked)
+        with io.FileIO(os.devnull, "w") as handle:
+            with patch("os.path.samestat", return_value=False):
+                self.assertFalse(_is_llama_null_handle(handle))
+            with patch("stat.S_ISCHR", return_value=False):
+                self.assertFalse(_is_llama_null_handle(handle))
+            handle.close()
+            with patch.object(handle, "fileno") as fileno:
+                self.assertFalse(_is_llama_null_handle(handle))
+                fileno.assert_not_called()
+        with io.FileIO(os.devnull, "w") as handle:
+            handle.name = "another name for the same device"
+            self.assertFalse(_is_llama_null_handle(handle))
+
+    def test_llama_null_cleanup_rechecks_the_descriptor_before_close(self):
+        fake_utils, first, peer = self._make_fake_llama_utils()
+        tracked = []
+        module = sys.modules[__name__]
+        with patch.dict(sys.modules, {"llama_cpp._utils": fake_utils}), \
+                patch.object(module, "_tracked_llama_null_handles", tracked), \
+                patch.object(module, "_llama_null_cleanup_registered", False), \
+                patch.object(atexit, "register"), tempfile.TemporaryFile() as replacement:
+            _register_llama_null_cleanup()
+            self.assertEqual([first, peer], tracked)
+            os.dup2(replacement.fileno(), first.fileno())
+            _close_llama_null_handles()
+            self.assertTrue(peer.closed)
+            self.assertFalse(first.closed)
+            first.write("owner")
+            first.flush()
+            replacement.seek(0)
+            self.assertEqual(b"owner", replacement.read())
+
     def test_llama_null_cleanup_ignores_foreign_files_and_non_file_objects_on_exit(self):
         import types
 
@@ -1862,7 +2026,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
             )
             marker_path = root / "foreign_owner_marker.txt"
             code = (
-                "import atexit, json, os, sys\n"
+                "import atexit, io, json, os, sys\n"
                 "from pathlib import Path\n"
                 "from types import ModuleType, SimpleNamespace\n"
                 "import tests\n"
@@ -1876,6 +2040,20 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 "if mode == 'foreign_file':\n"
                 "    foreign = Path(marker_arg).open('w', encoding='utf-8')\n"
                 "    candidate = foreign\n"
+                "elif mode == 'custom_opener':\n"
+                "    def opener(path, flags):\n"
+                "        return os.open(marker_arg, flags, 0o600)\n"
+                "    foreign = candidate = open(os.devnull, 'w', opener=opener)\n"
+                "elif mode == 'wrapper':\n"
+                "    class Wrapper(io.IOBase):\n"
+                "        name = os.devnull\n"
+                "        def fileno(self):\n"
+                "            return foreign.fileno()\n"
+                "        def close(self):\n"
+                "            foreign.close()\n"
+                "            super().close()\n"
+                "    foreign = Path(marker_arg).open('w', encoding='utf-8')\n"
+                "    candidate = Wrapper()\n"
                 "elif mode == 'non_file_placeholder':\n"
                 "    candidate = SimpleNamespace(name='foreign placeholder')\n"
                 "elif mode == 'non_iobase_devnull_no_attrs':\n"
@@ -1886,6 +2064,8 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 "        closed = False\n"
                 "        def close(self):\n"
                 "            self.closed = True\n"
+                "        def fileno(self):\n"
+                "            return peer.fileno()\n"
                 "    duck = DuckDevNull()\n"
                 "    candidate = duck\n"
                 "module.outnull_file = candidate\n"
@@ -1907,6 +2087,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                 "found = inventory.get_unit_test_inventory(Path(fixture_arg), module_names=['test_small'])\n"
                 "assert list(found) == ['test_small'], found\n"
                 "assert not peer.closed\n"
+                "assert inventory._tracked_llama_null_handles == [peer]\n"
                 "if foreign is not None:\n"
                 "    assert not foreign.closed\n"
             )
@@ -1918,6 +2099,8 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
             )
             for mode in (
                 "foreign_file",
+                "custom_opener",
+                "wrapper",
                 "non_file_placeholder",
                 "non_iobase_devnull_no_attrs",
                 "non_iobase_devnull_duck",
@@ -1954,7 +2137,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
                     self.assertEqual(1, len(reports), result.stdout + result.stderr)
                     report = json.loads(reports[0])
                     self.assertTrue(report["peer_closed"], report)
-                    if mode == "foreign_file":
+                    if mode in ("foreign_file", "custom_opener", "wrapper"):
                         self.assertTrue(report["foreign_open"], report)
                         self.assertEqual(
                             "owner completed shutdown\n",
