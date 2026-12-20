@@ -6,6 +6,8 @@ chunk's real frames; Qwen mode times each block from aligned tokens. No
 frame inside a chunk is invented, and mismatches still refuse.
 """
 import io
+import os
+import tempfile
 import zipfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -15,6 +17,7 @@ from urllib.parse import unquote
 from epub_readaloud import (_EXCLUDE_METADATA, _apply_span_group_wrappers,
                             build_epub_readaloud, get_xhtml_segments,
                             map_spine_to_chunks, validate_epub_readaloud)
+from alexandria_alignment import load_epub
 from routers.script import extract_epub_text
 from tests.test_epub_readaloud_uri import _rewrite
 from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
@@ -295,10 +298,14 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(['Alder', 'Birch', 'Cedar', 'Elm'], [s['text'] for s in segments])
                 self.assertEqual(clips, _clips(_build(output, chunks)[0])[0])
 
-    def test_html_first_attribute_wins_before_navigation_and_smil(self):
-        for attributes in ('ID="nav:grove" id="other"', 'id="nav:grove" ID="other"', 'ID="nav:grove"'):
-            with self.subTest(attributes=attributes):
-                body = (f'<OL {attributes} CLASS="Voice" class="other"><LI>Alder</LI>'
+    def test_html_last_attribute_wins_before_navigation_and_smil(self):
+        for attributes, classes in (
+            ('ID="other" id="nav:grove"', 'CLASS="other" class="Voice"'),
+            ('id="other" ID="nav:grove"', 'class="other" CLASS="Voice"'),
+            ('ID="nav:grove"', 'CLASS="Voice"'),
+        ):
+            with self.subTest(attributes=attributes, classes=classes):
+                body = (f'<OL {attributes} {classes}><LI>Alder</LI>'
                         '<LI><A HREF="#nav:grove">Birch</A></LI></OL>')
                 raw = _make_epub(_chapter(body), media_type='TEXT/HTML; charset=UTF-8', toc_label='Alder')
                 raw = _rewrite(raw, 'OEBPS/nav.xhtml', b'ch1.xhtml"', b'ch1.xhtml#nav%3Agrove"')
@@ -317,18 +324,105 @@ class StructuredChunkTests(unittest.TestCase):
                     self.assertEqual({'id': 'nav:grove', 'class': 'Voice'}, page.find('.//' + XHTML + 'ol').attrib)
                     self.assertEqual({'href': '#nav:grove'}, page.find('.//' + XHTML + 'a').attrib)
 
+    def test_html_mixed_case_id_collisions_match_extraction_and_toc(self):
+        cases = (
+            ('ID="First" id="Last"', 'Last'),
+            ('id="First" ID="Last"', 'Last'),
+            ('ID="Last" id="First"', 'First'),
+            ('id="Last" ID="First"', 'First'),
+            ('ID="" id="Last"', 'Last'),
+            ('id="" ID="Last"', 'Last'),
+            ('ID="First" id=""', ''),
+            ('id="First" ID=""', ''),
+        )
+        for attributes, winner in cases:
+            for target in ('First', 'Last'):
+                with self.subTest(attributes=attributes, target=target):
+                    body = f'<p>Alder</p><p {attributes}>Birch</p>'
+                    raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Canopy')
+                    raw = _rewrite(raw, 'OEBPS/nav.xhtml', b'ch1.xhtml"', f'ch1.xhtml#{target}"'.encode())
+                    extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                    expected = 'Alder\n\nCanopy\n\nBirch' if target == winner else 'Alder\n\nBirch'
+                    chunks = ['Alder', 'Canopy Birch'] if target == winner else ['Alder', 'Birch']
+                    self.assertEqual(expected, extracted)
+                    built = _build(raw, chunks)[0]
+                    validate_epub_readaloud(built)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                    paragraphs = page.findall('.//' + XHTML + 'p')
+                    if winner:
+                        self.assertEqual({'id': winner}, paragraphs[1].attrib)
+                    else:
+                        self.assertTrue(paragraphs[1].get('id', '').startswith('aa2-p-'))
+                    self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=built))
+                    self.assertEqual(['Alder', 'Birch'],
+                                     [s['text'] for s in get_xhtml_segments(built, 'OEBPS/ch1.xhtml')[1]])
+                    _build(built, chunks)
+
+    def test_html_mixed_case_aria_hidden_collisions_match_extraction_and_load(self):
+        def _load_words(archive_bytes):
+            with tempfile.NamedTemporaryFile(suffix='.epub', delete=False) as handle:
+                handle.write(archive_bytes)
+                temp_path = handle.name
+            try:
+                return load_epub(temp_path).split()
+            finally:
+                os.unlink(temp_path)
+
+        cases = (
+            ('ARIA-HIDDEN="false" aria-hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" ARIA-HIDDEN="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="true" ARIA-HIDDEN="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN=" TRUE " aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': ' TRUE '}),
+            ('ARIA-HIDDEN="false" Aria-Hidden="true" aria-hidden="false"',
+             ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN="true" aria-hidden="false" CLASS="Voice"',
+             ['Alder', 'Birch'], {'aria-hidden': 'true', 'class': 'Voice'}),
+            ('ARIA-HIDDEN="false" aria-hidden="false"',
+             ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
+        )
+        for attributes, expected, expected_attrib in cases:
+            with self.subTest(attributes=attributes):
+                body = f'<p>Alder</p><p {attributes}>Quiet</p><p>Birch</p>'
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Alder')
+                self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=raw).split())
+                self.assertEqual(expected, _load_words(raw))
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
+                built = _build(raw, expected)[0]
+                validate_epub_readaloud(built)
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                middle = page.findall('.//' + XHTML + 'p')[1]
+                observed = {k: v for k, v in middle.attrib.items() if k != 'id'}
+                self.assertEqual(expected_attrib, observed)
+                self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=built).split())
+                self.assertEqual(expected, _load_words(built))
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(built, 'OEBPS/ch1.xhtml')[1]])
+                _build(built, expected)
+
     def test_html_ids_are_reserved_and_checked_before_grouping(self):
         raw = _make_epub(_chapter('<P ID="same">Alder</P><P id="same">Birch</P>'), media_type='text/html')
         with self.assertRaisesRegex(ValueError, 'Duplicate element id in spine document: same'):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         try:
             _, root = self._export(
-                '<OL ID="" id="later"><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+                '<OL ID="earlier" id=""><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
                 ['Alder Birch', 'Elm'], media='text/html')
         except ValueError as error:
             self.fail(f'The generated ID must avoid existing HTML IDs: {error}')
-        self.assertEqual('aa2-g-0002', root.find('.//' + XHTML + 'ol').get('id'))
-        self.assertEqual('aa2-g-0001', root.find('.//' + XHTML + 'p').get('id'))
+        ol = root.find('.//' + XHTML + 'ol')
+        p = root.find('.//' + XHTML + 'p')
+        self.assertIsNotNone(ol)
+        self.assertIsNotNone(p)
+        self.assertEqual('aa2-g-0002', ol.get('id'))
+        self.assertEqual('aa2-g-0001', p.get('id'))
+        _, root_later = self._export(
+            '<OL ID="" id="later"><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+            ['Alder Birch', 'Elm'], media='text/html')
+        ol_later = root_later.find('.//' + XHTML + 'ol')
+        self.assertIsNotNone(ol_later)
+        self.assertEqual('later', ol_later.get('id'))
 
     def test_html_table_attributes_preserve_reading_order(self):
         body = ('<TABLE SUMMARY="Schedule"><TR HIDDEN=""><TD COLSPAN="2">North</TD><TD>South</TD></TR>'
@@ -382,14 +476,37 @@ class StructuredChunkTests(unittest.TestCase):
         root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')[0]
         self.assertEqual({}, root.find('.//' + XHTML + 'p').attrib)
 
-    def test_html_names_can_sort_before_their_original_spelling(self):
-        # The Kelvin sign folds to ASCII k, which sorts before it.
-        raw = _make_epub(_chapter('<p><Key data-Key="Keep">Alder</Key></p>'), media_type='text/html')
-        root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-        self.assertEqual(['Alder'], [segment['text'] for segment in segments])
-        child = root.find('.//' + XHTML + 'p')[0]
-        self.assertEqual(XHTML + 'key', child.tag)
-        self.assertEqual({'data-key': 'Keep'}, child.attrib)
+    def test_html_case_folding_is_ascii_only(self):
+        # HTML name folding applies only to ASCII A-Z, so Kelvin sign and
+        # Turkish dotted/dotless I stay distinct and never collapse or decompose.
+        for extra, expected_extra in (('', {}), (' CLASS="Voice"', {'class': 'Voice'})):
+            with self.subTest(extra=extra):
+                body = f'<p data-Kind="one" data-kind="two" data-İ="three" data-ı="four"{extra}>Alder</p>'
+                expected_attrs = {'data-Kind': 'one', 'data-kind': 'two',
+                                  'data-İ': 'three', 'data-ı': 'four', **expected_extra}
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Alder')
+                root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Alder'], [segment['text'] for segment in segments])
+                self.assertEqual(expected_attrs, root.find('.//' + XHTML + 'p').attrib)
+                built = _build(raw, ['Alder'])[0]
+                validate_epub_readaloud(built)
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                observed = {k: v for k, v in page.find('.//' + XHTML + 'p').attrib.items() if k != 'id'}
+                self.assertEqual(expected_attrs, observed)
+                _build(built, ['Alder'])
+
+        for tag, attr_prefix in (('Key', 'data-'), ('KEY', 'DATA-')):
+            with self.subTest(tag=tag):
+                body = (f'<p><{tag} {attr_prefix}Key="Unicode" {attr_prefix}key="ASCII" '
+                        f'{attr_prefix}İ="Dotted" {attr_prefix}ı="Dotless">Alder</{tag}></p>')
+                raw = _make_epub(_chapter(body), media_type='text/html')
+                root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Alder'], [segment['text'] for segment in segments])
+                child = root.find('.//' + XHTML + 'p')[0]
+                self.assertEqual(XHTML + 'Key', child.tag)
+                self.assertEqual({'data-Key': 'Unicode', 'data-key': 'ASCII',
+                                  'data-İ': 'Dotted', 'data-ı': 'Dotless'}, child.attrib)
 
     def test_group_target_honors_html_case_on_an_in_memory_tree(self):
         root = ET.fromstring(_chapter('<OL id="grove"><li>Alder</li><li>Birch</li></OL>'))

@@ -118,6 +118,10 @@ _NOTIFIER = "AA2 read-aloud export (source-preserving; generated audio overlay, 
 _WORDS_RE = re.compile(r"\w+(?:['’]\w+)*", re.UNICODE)
 _CLOCK_RE = re.compile(r"(\d+):(\d{2}):(\d{2})(?:\.(\d{1,3}))?")
 _MODIFIED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
 
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
@@ -1151,15 +1155,20 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     seen_ids = set()
     for element in root.iter():
         if html and _namespace(element.tag) == XHTML_NS:
-            name = element.tag.lower()
+            name = element.tag.translate(_ASCII_LOWER)
             if name != element.tag:
                 element.tag = name
-            if any(not key.startswith('{') and key != key.lower() for key in element.attrib):
-                # XML preserves source order. HTML keeps the first spelling
-                # of a repeated attribute, even when its value is empty.
+            if any(not key.startswith('{') and key != key.translate(_ASCII_LOWER)
+                   for key in element.attrib):
+                # Fold ASCII letters only. Keep the last spelling of a repeated
+                # attribute to match extraction's dict(attrs), except any true
+                # aria-hidden stays true to match is_aria_hidden.
                 attrs = {}
                 for key, value in element.items():
-                    attrs.setdefault(key if key.startswith('{') else key.lower(), value)
+                    folded = key if key.startswith('{') else key.translate(_ASCII_LOWER)
+                    if folded == 'aria-hidden' and is_aria_hidden(attrs):
+                        continue
+                    attrs[folded] = value
                 element.attrib = attrs
             # HTML extraction narrates hidden, but still honors aria-hidden.
             element.attrib.pop('hidden', None)
