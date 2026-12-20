@@ -10967,9 +10967,11 @@
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_written_objects_titles_ship_names_and_terms_keep_narrator"
   ]
   , "test_issue_3632_persona_recovery_nested_json": [
-    "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_script_lookups_keep_their_missing_speaker_responses"
+    "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_depth_diagnostics_distinguish_refusal_from_fallback"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_script_lookups_keep_their_missing_speaker_responses"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_voice_reads_match_malformed_config_without_overwriting_it"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_keeps_input_validation_and_journal_faults_separate"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_reads_utf8_even_with_an_ascii_locale"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_refuses_deep_malformed_and_unreadable_scripts_then_saves"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recursion_outside_the_decoder_propagates"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_second_script_reads_handle_replacement_after_initial_validation"

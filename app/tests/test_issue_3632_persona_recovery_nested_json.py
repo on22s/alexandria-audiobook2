@@ -69,6 +69,30 @@ class StoredVoiceJsonTests(unittest.TestCase):
         self.assertEqual('Warm and measured', json.loads(self.config.read_bytes())['Mira']['description'])
         self.assertEqual(original, self.script.read_bytes())
 
+    def test_depth_diagnostics_distinguish_refusal_from_fallback(self):
+        self.script.write_bytes(nested_documents()[0])
+        with self.assertLogs('AlexandriaUI', level='ERROR') as errors:
+            self.check_unavailable()
+        error = errors.records[-1].exc_info[1]
+        self.assertIsInstance(error, ValueError)
+        self.assertEqual('Stored JSON is too deeply nested', str(error))
+        self.assertIsInstance(error.__cause__, RecursionError)
+
+        with self.assertLogs('AlexandriaUI', level='WARNING') as warnings:
+            self.check_read('narrator/preview', {'strategy': 'global'}, 404)
+        self.assertIn('Corrupted JSON at annotated_script.json, using default: RecursionError',
+                      [record.getMessage() for record in warnings.records])
+
+    def test_recovery_reads_utf8_even_with_an_ascii_locale(self):
+        def open_with_ascii_default(path, mode, encoding=None):
+            return open(path, mode, encoding=encoding or 'ascii')
+
+        self.script.write_text('[{"speaker":"宮","text":"Hello."}]', encoding='utf-8')
+        with patch.object(voices, 'open', create=True, side_effect=open_with_ascii_default):
+            response = self.client.post('/api/persona/recover', json=dict(self.persona, speaker='宮'))
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual('Warm and measured', json.loads(self.config.read_bytes())['宮']['description'])
+
     def test_recovery_keeps_input_validation_and_journal_faults_separate(self):
         for data in nested_documents():
             payload = dict(self.persona, persona_json=data.decode())
