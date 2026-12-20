@@ -1069,6 +1069,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         saved = self.assert_worker_prefix(chunks, good, system=True, retry=bad)
         self.assertEqual(good, saved)
         self.assert_worker_recovery(chunks, [bad], ["clean"], exact=False, counted=False)
+        self.assert_pause_reply(chunks[0], [*lead, spoken("Wait…?"), *narrated("…!"), *tag], False)
         self.assert_pause_reply(chunks[0], [*lead, spoken("Wait! …!"), *tag], True, exact=False)
 
     def test_pause_before_worded_speech_keeps_its_own_mark_and_retry_row(self):
@@ -1077,6 +1078,8 @@ class AutoQuoteGateTests(unittest.TestCase):
         lead, tag = narrated("Tom left."), narrated("he said.")
         turn = spoken("…! Wait.")
         self.assert_pause_reply("Tom left. “…” “…?Wait.” he said.", [*lead, turn, *tag], True, exact=False)
+        self.assert_pause_reply("Tom left. “…” “…Wait.” he said.", [*lead, spoken("…"), spoken("Wait."), *tag],
+                                True, exact=False)
         chunk = "Tom left. “…” … “…” “…?Wait.” he said."
         rows = [*lead, spoken("…"), *narrated("…"), turn, *tag]
         self.assert_pause_reply(chunk, rows, False, entry=4)
@@ -1757,6 +1760,179 @@ class AutoQuoteGateTests(unittest.TestCase):
             rows = [spoken(half), *(spoken("…！") for _ in range(count)), *narrated("The latch fell.")]
             self.assert_pause_reply(chunk, rows, True, before=before)
             self.assert_pause_reply(chunk, [*rows[:count], *narrated("…！"), rows[-1]], False, before=before)
+
+    def test_nested_guillemet_pause_preserves_enclosing_speech(self):
+        # A cut pause inside an enclosing quotation must not promote
+        # local pauses into a partition that narrates enclosing speech.
+        for opener, closer in ("“”", "‘’", "„“"):
+            chunks = [opener + "Look here.", "«...", "—»‘?…’ And then I left.", "That was all." + closer + " he said."]
+            good = [[spoken("Look here.")], [spoken("«...")], [spoken("—‘?…’ And then I left.")],
+                    [spoken("That was all."), *narrated("he said.")]]
+            bad = [*good[:2], [spoken("—"), spoken("‘?…’"), *narrated("And then I left.")], good[3]]
+            for system in (False, True):
+                with self.subTest(opener=opener, system=system):
+                    analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                    self.assertNotIn("auto_quote_spans", analyses[2])
+                    self.params.model_system = system
+                    rep = worker.validate_segment_for_params(chunks[2], bad[2], self.params, analyses[2])
+                    self.assertFalse(rep["passed"], rep["findings"])
+                    if opener != "„":
+                        saved, resolutions = self.get_worker_batches(
+                            chunks, good, system=system, retry=bad[2], retry_index=2)
+                        self.assertEqual(saved[2], good[2])
+                        if opener == "‘":
+                            self.assert_worker_recovery(chunks, bad, resolutions, exact=False, counted=False)
+                            self.assert_worker_recovery(chunks, saved, resolutions, exact=False, counted=True)
+                        else:
+                            self.assert_worker_recovery(chunks, saved, resolutions)
+
+        # Same-chunk enclosing opener (including direct single-chunk calls) and multi-chunk single speech.
+        for opener, closer in ("“”", "‘’"):
+            chunks = [opener + "Look here. «...", "—»‘?…’ And then I left.", "That was all." + closer + " he said."]
+            self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(chunks))[1])
+            direct = pq.analyze_outer_quote_regions(chunks[1], previous_tail=chunks[0], next_head=chunks[2])
+            self.assertNotIn("auto_quote_spans", direct)
+            mid_apostrophe = [opener + "Look here.", "I don’t know.", "«...", "—»‘?…’ And then I left.",
+                              "That was all." + closer + " he said."]
+            self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(mid_apostrophe))[3])
+
+        # Closed prior quotes, elided words, and standalone controls still enforce the spoken pause.
+        for chunks in (
+            ["“Hello,” she said.", "«...", "—»‘?…’ The latch fell."],
+            ["‘Hello,’ she said.", "«...", "—»‘?…’ The latch fell."],
+            ["‘Look here.", "That was all.’ he said.", "«...", "—»‘?…’ The latch fell."],
+            ["“Look here.", "Done.” «...", "—»‘?…’ The latch fell."],
+            ["Give ‘em room. «...", "—»‘?…’ The latch fell."],
+            ["«...", "—»‘?…’ Tess’ hand fell."],
+        ):
+            target = len(chunks) - 1
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertIn("auto_quote_spans", analyses[target], chunks)
+            tail = "Tess’ hand fell." if "Tess’" in chunks[target] else "The latch fell."
+            good_rows = [spoken("—»"), spoken("‘?…’"), *narrated(tail)]
+            bad_rows = [spoken("—»"), *narrated("‘?…’", tail)]
+            self.assertTrue(worker.validate_segment_for_params(chunks[target], good_rows, self.params, analyses[target])["passed"])
+            self.assertFalse(worker.validate_segment_for_params(chunks[target], bad_rows, self.params, analyses[target])["passed"])
+
+        # Reopening single speech after closing one keeps enclosing_speech active.
+        reopened = ["‘Look here.", "That was all.’ ‘Next", "«...", "—»‘?…’ And then I left.", "Done.’ he said."]
+        self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(reopened))[3])
+        # A complete inner single pause must not close an outer open single quotation.
+        inner_pause = ["‘Look here.", "‘?…’ Still talking.", "«...", "—»‘?…’ And then I left.", "Done.’ he said."]
+        self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(inner_pause))[3])
+        # A SYSTEM row with a literal quote inside an enclosing quote preserves enclosing_speech through system masking.
+        sys_nested = ["“Look here.", "«...", "—»‘?…’ And then I left.\n\nSkill “Dash acquired.", "That was all.” he said."]
+        sys_analysis = list(pq.iter_chunk_quote_analyses(sys_nested))[2]
+        self.params.model_system = True
+        sys_bad = [spoken("—"), spoken("‘?…’"), *narrated("And then I left."),
+                   {"type": "SYSTEM", "text": "Skill “Dash acquired."}]
+        self.assertNotIn("auto_quote_spans",
+                         pq.get_system_quote_analysis(sys_nested[2], sys_bad, sys_analysis, auto_quote_roles=True))
+        self.assertFalse(worker.validate_segment_for_params(sys_nested[2], sys_bad, self.params, sys_analysis)["passed"])
+        # Straight-single enclosing speech closes on a straight closer and reopens only on an unclosed opener.
+        straight_open = ["'Look here.", "«...", "—»‘?…’ And then I left.", "Done.' he said."]
+        self.assertNotIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(straight_open))[2])
+        straight_closed = ["'Look here.", "Done.' he said.", "«...", "—»‘?…’ The latch fell."]
+        self.assertIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(straight_closed))[3])
+
+    def test_pause_before_cut_crossing_quote_checks_roles_and_recovery(self):
+        # #3368. Keep certifying the complete pause when a following worded
+        # turn stays open across the next cut, without relaxing neighbor roles.
+        from tests.test_issue_3250_3098_step1_recovery import (
+            PARA_A, PARA_B, PARA_C, PARA_D, _Step1CancelHarness, _refusal_fields,
+        )
+
+        for glue in ("", " ", "\n\n"):
+            chunks = ["«...", f"—»{glue}‘?…’ Then “Wait", "here!” he said."]
+            first = [spoken("«...")]
+            good_mid = [spoken("—»"), spoken("‘?…’"), *narrated("Then"), spoken("Wait")]
+            bad_narr = [spoken("—»"), *narrated("‘?…’", "Then"), spoken("Wait")]
+            bad_then = [spoken("—»"), spoken("‘?…’"), spoken("Then"), spoken("Wait")]
+            bad_wait = [spoken("—»"), spoken("‘?…’"), *narrated("Then", "Wait")]
+            last = [spoken("here!"), *narrated("he said.")]
+            for system in (False, True):
+                with self.subTest(glue=glue, system=system):
+                    analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                    self.assertEqual([(-1, 1, "SPOKEN"), (2 + len(glue), 5 + len(glue), "SPOKEN")],
+                                     analyses[1].get("auto_quote_pauses"))
+                    self.assertNotIn("auto_quote_spans", analyses[1])
+                    self.params.model_system = system
+                    self.assertTrue(worker.validate_segment_for_params(chunks[1], good_mid, self.params, analyses[1])["passed"])
+                    for bad in (bad_narr, bad_then, bad_wait):
+                        self.assertFalse(worker.validate_segment_for_params(chunks[1], bad, self.params, analyses[1])["passed"])
+                    saved, resolutions = self.get_worker_batches(
+                        chunks, [first, good_mid, last], system=system, retry=bad_narr, retry_index=1)
+                    self.assertEqual(saved, [first, good_mid, last])
+                    self.assert_worker_recovery(chunks, [first, bad_narr, last], resolutions, exact=False, counted=False)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+
+        # Also cover straight/CJK/non-guillemet open tails, single unclosed tail, and final delimiter at chunk end.
+        for chunks, expected_pauses in (
+            (["«...", '—»‘?…’ Then "Wait', 'here!" he said.'], [(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")]),
+            (["«...", "—»「…！」 Then “Wait", "here!” he said."], [(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")]),
+            (["«...", "—»‘?…’ Then 「待って", "よ！」と叫んだ。"], [(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")]),
+            (["“...", "—”‘?…’ Then “Wait", "here!” he said."], [(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")]),
+            (["«...", "—»「…！」"], [(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")]),
+        ):
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertEqual(expected_pauses, analyses[1].get("auto_quote_pauses"), chunks)
+        eof_chunks = ["«...", "—»「…！」"]
+        self.assert_pause_reply(eof_chunks[1], [spoken("—»"), spoken("…！")], True, before=("«...", [spoken("«...")]))
+        self.assert_pause_reply(eof_chunks[1], [spoken("—»"), *narrated("…！")], False, before=("«...", [spoken("«...")]))
+        # Touching and reversed guillemet open tails keep the cut closer out of the following speech.
+        touch_guil = list(pq.iter_chunk_quote_analyses(["«...", "—»«Wait", "here!» he said."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "—»"}, {"type": "SPOKEN", "text": "Wait"}], touch_guil["regions"])
+        rev_guil = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then »Warte", "hier!« sagte er."]))[1]
+        self.assertEqual([{"type": "NARRATOR", "text": "—»‘?…’ Then"}, {"type": "SPOKEN", "text": "Warte"}], rev_guil["regions"])
+        # Pause-only straight quotes after a guillemet cut still use the positional order check.
+        swapped = [spoken("—»"), spoken("…!"), spoken("..."), *narrated("The door closed.")]
+        self.assert_pause_reply('—»"...""…!" The door closed.', swapped, False, before=("«…", [spoken("«…")]))
+
+        # Unclosed single-quoted following speech must not get a pause-only positional partition.
+        unclosed_single = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then ‘Wait", "here!’ he said."]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")], unclosed_single.get("auto_quote_pauses"))
+        self.assertNotIn("auto_quote_spans", unclosed_single)
+
+        # Reject bogus open tails: no next chunk, unmatched closer, non-worded opener, nested opener, pause inside tail.
+        self.assertNotIn("auto_quote_pauses", list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then “Wait"]))[1])
+        self.assertNotIn("auto_quote_pauses", list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Left.”", "Next."]))[1])
+        self.assertNotIn("auto_quote_pauses", list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then “", "Next."]))[1])
+        self.assertNotIn("auto_quote_pauses", list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then “Wait “In", "Next."]))[1])
+        self.assertNotIn("auto_quote_pauses", list(pq.iter_chunk_quote_analyses(["«...", '—»‘?…’ Then x"Wait', 'here!"']))[1])
+        inside_tail = list(pq.iter_chunk_quote_analyses(["«...", "—» Then “Wait ‘?…’", "here!” he said."]))[1]
+        self.assertEqual([(-1, 1, "SPOKEN")], inside_tail.get("auto_quote_pauses"))
+
+        # Real paragraph-padded worker + recovery summary with SYSTEM off and on.
+        for system in (False, True):
+            chunks = [PARA_A + " «...", "—»‘?…’ " + PARA_B + " Then “Wait", "here!” he said. " + PARA_C, PARA_D]
+            good = [
+                [*narrated(PARA_A), spoken("«...")],
+                [spoken("—»"), spoken("‘?…’"), *narrated(PARA_B, "Then"), spoken("“Wait")],
+                [spoken("here!”"), *narrated("he said. " + PARA_C)],
+            ]
+            bad = [good[0], [spoken("—»"), *narrated("‘?…’", PARA_B, "Then"), spoken("“Wait")], good[2]]
+            calls = [0, 0, 0]
+
+            def respond(prompt, chunks=chunks, calls=calls, bad=bad, good=good):
+                idx = next(i for i, chunk in enumerate(chunks[:3]) if prompt.startswith(chunk))
+                calls[idx] += 1
+                return (bad if calls[idx] == 1 else good)[idx]
+
+            harness = _Step1CancelHarness("\n\n".join(chunks), state_extra={"model_system": system})
+            try:
+                _, checkpoint, cancelled = harness.run_and_cancel(respond, cancel_after_chunks=3)
+                self.assertTrue(cancelled)
+                self.assertEqual([1, 2, 1], calls)
+                self.assertEqual(["clean", "clean", "clean"], checkpoint["resolutions"])
+                for label, batches, want_refusal in (("good", good, []), ("bad", bad, ["checkpoint.segmented"])):
+                    for exact in (False, True):
+                        mod = dict(checkpoint, segmented=sum(batches, []),
+                                   segment_chunk_counts=list(map(len, batches)))
+                        if exact:
+                            mod.pop("segment_chunk_counts", None)
+                        self.assertEqual(want_refusal, _refusal_fields(harness, mod), (system, label, exact))
+            finally:
+                harness.close()
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
