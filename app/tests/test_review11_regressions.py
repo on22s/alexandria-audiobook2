@@ -72,7 +72,7 @@ class Review11Regressions(unittest.TestCase):
         with patch.object(script, 'apply_book_state_locked', side_effect=publish), \
                 capture_script_worker_starts() as run:
             response = self._start_over(h)
-        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual(507, response.status_code, response.text)
         self.assertEqual(1, len(failures))
         run.assert_not_called()
         self.assertNotIn('script', core._task_claims)
