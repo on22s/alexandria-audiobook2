@@ -312,7 +312,9 @@ class PublicationTests(unittest.TestCase):
         duplicate_item = json.dumps(report).replace(
             '"reason": "no_unique_match"',
             '"reason": "no_unique_match", "reason": "no_unique_match"', 1).encode()
-        for raw in (b'{', b'[]', b'{}', encode(dict(report, script_sha256=None)),
+        for raw in (b'{', b'', b'\xff\xfe', b'[]', b'{}', encode(dict(report, script_sha256=None)),
+                    encode(dict(report, book_token='not-a-digest')),
+                    encode(dict(report, book_token='0' * 64, extra='private')),
                     encode(dict(report, extra='private')), duplicate_top, duplicate_item,
                     encode(dict(report, pronunciation_rule_losses=None)),
                     *(encode(dict(report, pronunciation_rule_losses=[bad])) for bad in (
@@ -323,11 +325,154 @@ class PublicationTests(unittest.TestCase):
                 with self.assertLogs('script_selection_binding', 'WARNING') as messages:
                     review = self.get_editor_review()
                 self.assertEqual([dict(reason='unavailable')], review.get('pronunciation_rule_losses'))
-                self.assertIsNone(review.get('pronunciation_losses_revision'))
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), review.get('pronunciation_losses_revision'))
                 self.assertNotIn('private', str(messages.output))
                 self.assertEqual(raw, path.read_bytes())
+        other_book = encode(dict(report, book_token='0' * 64))
+        path.write_bytes(other_book)
+        other_review = self.get_editor_review()
+        self.assertEqual([], other_review.get('pronunciation_rule_losses'))
+        self.assertIsNone(other_review.get('pronunciation_losses_revision'))
+        path.write_bytes(b'{')
         self.publish('review', LINES)
         self.assertEqual([dict(reason='unavailable')], self.get_editor_losses())
+
+    def test_damaged_warning_can_be_dismissed_safely_and_refuses_races_and_busy_audio(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import core
+        from routers import editor
+        old = self.seed(LINES)
+        self.publish('review', LINES[1:])
+        path = self.root / binding.RULE_LOSSES_NAME
+        valid_raw = path.read_bytes()
+        valid_report = json.loads(valid_raw)
+        loss = dict(line=1, uid=old[0]['uid'], reason='no_unique_match')
+        duplicate_top = ('{"book_token":' + json.dumps(valid_report['book_token'])
+                         + ',"book_token":' + json.dumps(valid_report['book_token'])
+                         + ',"script_sha256":' + json.dumps(valid_report['script_sha256'])
+                         + ',"pronunciation_rule_losses":' + json.dumps(valid_report['pronunciation_rule_losses'])
+                         + '}').encode()
+        app = FastAPI()
+        app.include_router(editor.router)
+        url = '/api/chunks/quality/dismiss-pronunciation-losses'
+        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
+                editor, 'project_manager', self.manager), TestClient(app) as client:
+            for raw in (b'{', b'', b'\xff\xfe', duplicate_top,
+                        encode(dict(valid_report, extra='private')),
+                        encode(dict(valid_report, pronunciation_rule_losses=[dict(loss, reason='unknown')]))):
+                with self.subTest(raw=raw):
+                    path.write_bytes(raw)
+                    review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+                    expected_rev = hashlib.sha256(raw).hexdigest()
+                    self.assertEqual([dict(reason='unavailable')], review['pronunciation_rule_losses'])
+                    self.assertEqual(expected_rev, review['pronunciation_losses_revision'])
+                    request = dict(expected_book_token=self.token, expected_revision=expected_rev)
+
+                    with patch.dict(core.process_state, {'audio': {'running': True}}):
+                        busy = client.post(url, json=request)
+                    self.assertEqual(400, busy.status_code)
+                    self.assertEqual(raw, path.read_bytes())
+
+                    state = self.root / 'state.json'
+                    saved_state = state.read_bytes()
+                    state.write_bytes(encode(dict(json.loads(saved_state), book_generation='two')))
+                    self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+                    self.assertEqual(raw, path.read_bytes())
+                    state.write_bytes(saved_state)
+
+                    changed = raw + b' '
+                    path.write_bytes(changed)
+                    self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+                    self.assertEqual(changed, path.read_bytes())
+
+                    path.write_bytes(valid_raw)
+                    self.assertEqual({'dismissed': False}, client.post(url, json=request).json())
+                    self.assertEqual(valid_raw, path.read_bytes())
+
+                    path.write_bytes(raw)
+                    script_bytes = self.script.read_bytes()
+                    chunks_bytes = Path(self.manager.chunks_path).read_bytes()
+                    self.assertEqual({'dismissed': True}, client.post(url, json=request).json())
+                    self.assertFalse(path.exists())
+                    self.assertEqual(script_bytes, self.script.read_bytes())
+                    self.assertEqual(chunks_bytes, Path(self.manager.chunks_path).read_bytes())
+                    cleared = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+                    self.assertEqual([], cleared['pronunciation_rule_losses'])
+                    self.assertIsNone(cleared['pronunciation_losses_revision'])
+            self.publish('review', LINES[1:])
+            self.assertEqual([], self.get_editor_losses())
+
+    def test_unreadable_report_or_script_stays_non_dismissible(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import project_scope_files
+        from routers import editor
+        self.seed(LINES)
+        self.publish('review', LINES[1:])
+        path = self.root / binding.RULE_LOSSES_NAME
+        valid_raw = path.read_bytes()
+        valid_sha = hashlib.sha256(valid_raw).hexdigest()
+        valid_report = json.loads(valid_raw)
+        real_capture = project_scope_files.capture_scope_file
+        app = FastAPI()
+        app.include_router(editor.router)
+        url = '/api/chunks/quality/dismiss-pronunciation-losses'
+        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
+                editor, 'project_manager', self.manager), TestClient(app) as client:
+            # 1. Valid-schema report belonging to another book stays hidden and non-dismissible.
+            other_raw = encode(dict(valid_report, book_token='0' * 64))
+            path.write_bytes(other_raw)
+            other = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+            self.assertEqual([], other['pronunciation_rule_losses'])
+            self.assertIsNone(other['pronunciation_losses_revision'])
+            self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                expected_book_token=self.token, expected_revision=hashlib.sha256(other_raw).hexdigest())).json())
+            self.assertEqual(other_raw, path.read_bytes())
+
+            # 2. Valid-schema empty report cannot be dismissed.
+            empty_raw = encode(dict(valid_report, pronunciation_rule_losses=[]))
+            path.write_bytes(empty_raw)
+            self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                expected_book_token=self.token, expected_revision=hashlib.sha256(empty_raw).hexdigest())).json())
+            self.assertEqual(empty_raw, path.read_bytes())
+
+            # 3. Unreadable script prevents dismissing a valid-schema report.
+            path.write_bytes(valid_raw)
+            def fail_script(root, rel, *args, **kwargs):
+                if rel == 'annotated_script.json':
+                    raise OSError('synthetic script read error')
+                return real_capture(root, rel, *args, **kwargs)
+            with patch.object(project_scope_files, 'capture_scope_file', fail_script):
+                review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+                self.assertEqual([dict(reason='unavailable')], review['pronunciation_rule_losses'])
+                self.assertIsNone(review['pronunciation_losses_revision'])
+                self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                    expected_book_token=self.token, expected_revision=valid_sha)).json())
+            self.assertEqual(valid_raw, path.read_bytes())
+
+            # 4. Report capture failure (e.g. symlink/FIFO/EIO/oversized) stays non-dismissible.
+            def fail_report(root, rel, *args, **kwargs):
+                if rel == binding.RULE_LOSSES_NAME:
+                    raise ValueError('Scope authority does not accept symlinks.')
+                return real_capture(root, rel, *args, **kwargs)
+            with patch.object(project_scope_files, 'capture_scope_file', fail_report):
+                review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+                self.assertEqual([dict(reason='unavailable')], review['pronunciation_rule_losses'])
+                self.assertIsNone(review['pronunciation_losses_revision'])
+                self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                    expected_book_token=self.token, expected_revision=valid_sha)).json())
+            self.assertEqual(valid_raw, path.read_bytes())
+
+            # 5. Directory at report path stays unavailable and non-dismissible.
+            path.unlink()
+            path.mkdir()
+            review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+            self.assertEqual([dict(reason='unavailable')], review['pronunciation_rule_losses'])
+            self.assertIsNone(review['pronunciation_losses_revision'])
+            self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                expected_book_token=self.token, expected_revision=valid_sha)).json())
+            self.assertTrue(path.is_dir())
 
     def test_no_retained_rows_still_report_ambiguous_and_unverified_old_uids(self):
         entries = [LINES[0], *LINES]

@@ -997,20 +997,28 @@ def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
 
 
 def get_publication_rule_report(data_dir, token):
-    """Return warnings and a dismissal revision only for a verified report under the book lock."""
+    """Return warnings and a dismissal revision for a readable report under the book lock."""
     from project_scope_files import capture_scope_file, MAX_SCRIPT_BYTES
 
+    report_revision = None
+    script_failed = False
     try:
         proof, raw = capture_scope_file(data_dir, RULE_LOSSES_NAME, include_bytes=True)
         if raw is None:
             return [], None
+        report_revision = proof['sha256']
         report = json.loads(raw, object_pairs_hook=_unique_pairs)
         if not isinstance(report, dict) or set(report) != {'book_token', 'script_sha256', 'pronunciation_rule_losses'}:
             raise ValueError('Invalid publication warning report')
         if _digest(report['book_token']) != token:
             return [], None
-        script, _ = capture_scope_file(data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES)
-        if not script['exists'] or script['sha256'] != _digest(report['script_sha256']):
+        expected_script = _digest(report['script_sha256'])
+        try:
+            script, _ = capture_scope_file(data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES)
+        except (OSError, ValueError, RecursionError):
+            script_failed = True
+            raise
+        if not script['exists'] or script['sha256'] != expected_script:
             return [], None
         losses = report['pronunciation_rule_losses']
         if isinstance(losses, list) and all(
@@ -1020,11 +1028,11 @@ def get_publication_rule_report(data_dir, token):
                     and isinstance(item['uid'], str) and item['uid']
                     and item['reason'] in ('no_unique_match', 'verification_failed', 'no_prior_binding'))
                 for item in losses):
-            return losses, proof['sha256']
+            return losses, report_revision
     except (OSError, ValueError, RecursionError):
         pass
     logging.getLogger(__name__).warning('Cannot verify saved publication pronunciation warnings.')
-    return [{'reason': 'unavailable'}], None
+    return [{'reason': 'unavailable'}], None if script_failed else report_revision
 
 
 def _get_unbound_rule_losses(manager):

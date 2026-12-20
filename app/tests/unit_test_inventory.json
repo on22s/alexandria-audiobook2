@@ -6705,7 +6705,9 @@
   , "test_editor_review_js": [
     "tests.test_editor_review_js.EditorReviewJsTests.test_all_lines_view_exposes_unrendered_and_no_candidate_without_fabricated_findings"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_clone_note_follows_selected_row_and_confirmed_speaker_without_replacing_delivery"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_damaged_pronunciation_report_with_revision_can_be_dismissed_and_refuses_stale"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_damaged_pronunciation_report_without_revision_has_no_dismiss_button"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_dismissal_busy_task_error_uses_busy_recovery_guidance"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_dismissal_confirms_the_displayed_warnings_and_refreshes_review"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_editor_reloads_when_a_voice_write_finishes_after_navigation"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_editor_shortcuts_leave_focused_controls_and_plain_keys_alone"
@@ -15333,6 +15335,7 @@
     , "tests.test_publication_keeps_work.PublicationTests.test_changed_back_never_resurrects_old_take"
     , "tests.test_publication_keeps_work.PublicationTests.test_changed_line_only_starts_fresh"
     , "tests.test_publication_keeps_work.PublicationTests.test_changed_source_or_old_binding_never_lends_its_rows"
+    , "tests.test_publication_keeps_work.PublicationTests.test_damaged_warning_can_be_dismissed_safely_and_refuses_races_and_busy_audio"
     , "tests.test_publication_keeps_work.PublicationTests.test_damaged_warning_is_unavailable_and_does_not_expose_its_contents"
     , "tests.test_publication_keeps_work.PublicationTests.test_dismissal_requires_the_same_book_and_warning_list"
     , "tests.test_publication_keeps_work.PublicationTests.test_dismissal_route_holds_book_lock_and_refuses_while_audio_runs"
@@ -15360,6 +15363,7 @@
     , "tests.test_publication_keeps_work.PublicationTests.test_unbound_review_and_pending_selection_reset_all_rows"
     , "tests.test_publication_keeps_work.PublicationTests.test_unchanged_keeps_whole_journal_rows"
     , "tests.test_publication_keeps_work.PublicationTests.test_unreadable_audio_resets_only_its_row"
+    , "tests.test_publication_keeps_work.PublicationTests.test_unreadable_report_or_script_stays_non_dismissible"
     , "tests.test_publication_keeps_work.PublicationTests.test_unreadable_unbound_chunks_reset_with_an_unavailable_warning"
     , "tests.test_publication_keeps_work.PublicationTests.test_warning_merge_checks_old_script_and_book_and_deduplicates_uids"
   ]
