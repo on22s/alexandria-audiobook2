@@ -82,6 +82,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
         )
         self.assertEqual(
             f'{prefix}book.lock within 4 seconds.',
+            get_path_free_text(f'{prefix}book.lock within 4 seconds.'),
+        )
+        self.assertEqual(
+            f'{prefix}book.lock within 4 seconds.',
             get_path_free_text(f'{prefix}{prefix}private folder/book.lock within 4 seconds.'),
         )
         self.assertEqual(
