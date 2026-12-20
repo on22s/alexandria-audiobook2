@@ -6891,6 +6891,68 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
         {"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR", "text": chunk}]
 
 
+def _row_matches_slice_role(row, slice_roles):
+    required = set(slice_roles) - {None}
+    if len(required) != 1:
+        return True
+    return row.get("type") == next(iter(required))
+
+
+def _get_range_checkpoint_regions(chunks, analyses, legacy):
+    if not any(a.get("checkpoint_regions") for a in analyses):
+        return None
+    regions = []
+    for chunk, analysis in zip(chunks, analyses, strict=True):
+        chunk_regions = analysis.get("checkpoint_regions")
+        if chunk_regions and not (legacy and analysis.get("final_depth") and len(chunk_regions) == 1):
+            regions.extend(chunk_regions)
+        else:
+            # A model chunk can drop delimiters without binding any role.
+            regions.append({"type": None, "text": chunk})
+    return regions
+
+
+def _are_legacy_region_roles_matching(rows, source, regions, model_system):
+    """Check each saved row's role after legacy word matching accepted the text."""
+    def compact(text):
+        if model_system:
+            text = _fold_segment_text(text)
+        return "".join(_CHECKPOINT_QUOTE_MARK.sub("", text).split())
+
+    target = compact(source)
+    roles = [None] * len(target)
+    pos = 0
+    for region in regions:
+        label = region.get("source_label")
+        if label:
+            label_part = compact(label)
+            if target.startswith(label_part, pos):
+                pos += len(label_part)
+        part = compact(region["text"])
+        found = target.find(part, pos)
+        if found < 0:
+            return False
+        roles[found:found + len(part)] = [region["type"]] * len(part)
+        pos = found + len(part)
+
+    offset = 0
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        saved = compact(row["text"])
+        end = offset + len(saved)
+        if target[offset:end] != saved:
+            return False
+        # #3320: a single non-pause punctuation mark that kept its outer marks
+        # (such as `“・”` or `「。」`) still resumes on the legacy word path.
+        if not (len(saved) == 1 and not saved.isalnum() and row.get("type") == "NARRATOR"
+                and _CHECKPOINT_QUOTE_MARK.search(row["text"])):
+            if not _row_matches_slice_role(row, roles[offset:end]):
+                return False
+        offset = end
+    return offset == len(target)
+
+
 def _get_region_checkpoint_match(rows, cursor, regions):
     """Compare the split before the legacy word check loses quote boundaries.
 
@@ -6915,8 +6977,7 @@ def _get_region_checkpoint_match(rows, cursor, regions):
         end = offset + len(saved)
         if not saved or saved != words[offset:end]:
             break
-        required = set(roles[offset:end]) - {None}
-        if len(required) == 1 and row.get("type") not in required:
+        if not _row_matches_slice_role(row, roles[offset:end]):
             matches = False
         if end == len(words):
             return pos + 1, matches
@@ -6926,14 +6987,26 @@ def _get_region_checkpoint_match(rows, cursor, regions):
 
 def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False,
                          segmentation=None):
+    regions = None
+    region_matched = False
     if segmentation and not analysis.get("auto_quote_spans"):
         regions = _get_checkpoint_regions(chunk, analysis, segmentation)
         end, matches = _get_region_checkpoint_match(rows, cursor, regions)
         if end is not None:
             if not matches:
                 return None
+            region_matched = True
             if not analysis.get("auto_quote_original"):
                 return end if _get_source_label_mismatch(rows[cursor:end], regions)[0] is None else None
+    end = _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system)
+    if (end is not None and regions is not None and not region_matched
+            and not (analysis.get("final_depth") and len(regions) == 1)
+            and not _are_legacy_region_roles_matching(rows[cursor:end], chunk, regions, model_system)):
+        return None
+    return end
+
+
+def _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system):
     options = dict(auto_quote_roles=auto_quote_roles, model_system=model_system)
     if model_system and auto_quote_roles is True:
         analysis = get_system_quote_analysis(chunk, rows, analysis, auto_quote_roles=True, first=cursor)
@@ -6998,26 +7071,33 @@ def _check_ordinary_range_labels(rows, cursor, end, chunks, analyses):
     return end
 
 
+def _check_legacy_range(rows, cursor, end, chunks, analyses):
+    end = _check_ordinary_range_labels(rows, cursor, end, chunks, analyses)
+    if end is None:
+        return None
+    regions = _get_range_checkpoint_regions(chunks, analyses, True)
+    if regions is not None and not _are_legacy_region_roles_matching(
+            rows[cursor:end], " ".join(chunks), regions, False):
+        return None
+    return end
+
+
 def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     """Check complete pauses at their positions in the ordinary word comparison."""
     source = " ".join(chunks)
-    if any(a.get("checkpoint_regions") for a in analyses):
-        regions = []
-        for chunk, analysis in zip(chunks, analyses, strict=True):
-            if analysis.get("checkpoint_regions"):
-                regions.extend(analysis["checkpoint_regions"])
-            else:
-                # A model chunk can drop delimiters without binding any role.
-                regions.append({"type": None, "text": chunk})
+    regions = _get_range_checkpoint_regions(chunks, analyses, False)
+    region_matched = False
+    if regions is not None:
         split_end, matches = _get_region_checkpoint_match(rows, cursor, regions)
         if split_end is not None:
             if not matches or (final and split_end != len(rows)):
                 return None
+            region_matched = True
             if not any(a.get("auto_quote_pauses") for a in analyses):
                 return _check_ordinary_range_labels(rows, cursor, split_end, chunks, analyses)
-    end = _check_ordinary_range_labels(
-        rows, cursor, _get_saved_range_end(rows, cursor, source, final, check_labels=False), chunks, analyses
-    )
+    saved_end = _get_saved_range_end(rows, cursor, source, final, check_labels=False)
+    end = (_check_ordinary_range_labels(rows, cursor, saved_end, chunks, analyses) if region_matched
+           else _check_legacy_range(rows, cursor, saved_end, chunks, analyses))
     if not any(a.get("auto_quote_pauses") for a in analyses):
         return end
     if end is None:
@@ -7031,19 +7111,20 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
                 next_cursor = _get_ordinary_checkpoint_end(
                     rows, cursor, " ".join(chunks[start:index]), check_labels=False
                 )
-                cursor = _check_ordinary_range_labels(
+                cursor = _check_legacy_range(
                     rows, cursor, next_cursor, chunks[start:index], analyses[start:index]
                 )
                 if cursor is None:
                     return None
-            cursor = _get_exact_chunk_end(rows, cursor, chunks[index], analysis, auto_quote_roles=True)
+            next_cursor = _get_exact_chunk_end(rows, cursor, chunks[index], analysis, auto_quote_roles=True)
+            cursor = _check_legacy_range(rows, cursor, next_cursor, [chunks[index]], [analysis])
             if cursor is None:
                 return None
             start = index + 1
         if start == len(chunks) and not final:
             return cursor
         tail_end = _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final, check_labels=False)
-        return _check_ordinary_range_labels(rows, cursor, tail_end, chunks[start:], analyses[start:])
+        return _check_legacy_range(rows, cursor, tail_end, chunks[start:], analyses[start:])
 
     pauses = []
     regions = []
@@ -7116,13 +7197,14 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                         pauses and pauses[0][0] >= 0 and pauses[-1][1] < len(chunk)
                         and not _get_original_analysis(analysis).get("auto_quote_spans")):
                     if settled:
-                        analysis = dict(analysis, checkpoint_regions=_get_checkpoint_regions(
-                            chunk, analysis, segmentation))
+                        regions = _get_checkpoint_regions(chunk, analysis, segmentation)
+                        analysis = dict(analysis, checkpoint_regions=regions)
                     elif expected is None and not pause_reading and auto_quote_roles in (False, True):
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
                             regions = split_outer_quote_regions(chunk)
-                        analysis = dict(analysis, checkpoint_regions=regions)
+                        if len(regions) > 1 and not analysis.get("auto_quote_unverified"):
+                            analysis = dict(analysis, checkpoint_regions=regions)
                     ordinary.append(analysis)
                     continue
             # Main compared a spanless chunk as words across its edges, so an
