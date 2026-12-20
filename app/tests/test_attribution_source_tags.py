@@ -114,6 +114,10 @@ class SourceTagTests(unittest.TestCase):
             self.assertEqual(1, scan.call_count)
             self.assertEqual({}, get_attribution_tag_evidence(second, source + ' Good.', self.NAMES))
             self.assertEqual(2, scan.call_count)
+            # Evicting the previous book confirms maxsize=1.
+            self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                second, source, {'MARA'}, {'ELENA': 'MARA'}))
+            self.assertEqual(3, scan.call_count)
             plain = '“Good.” Elena said.'
             proof, _ = get_attribution_tag_proofs(second, plain, self.NAMES)
             self.assertIn(0, proof)
@@ -167,6 +171,55 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(prior=prior):
                 source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
                 self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_pins_boundaries_folding_case_and_period_spacing(self):
+        cases = (
+            # One-letter names and lone letters with combining marks stay blocked.
+            ('J came.', 'J', {}),
+            ('A\u0301 came.', 'A\u0301', {}),
+            ('A\u0903 came.', 'A\u0903', {}),
+            ('A\u20dd came.', 'A\u20dd', {}),
+            # Dotted and undotted names after or containing silent word characters.
+            ('The chil\u00add left. Jo.', 'Jo', {}),
+            ('The chil\u00add left. Jo arrived.', 'Jo', {0: 'JO'}),
+            ('Ki\u00adt came.', 'Kit', {0: 'KIT'}),
+            ('Ki\u2060t came.', 'Kit', {0: 'KIT'}),
+            ('The chil\u2060d left.', 'Jo', {}),
+            # Prefix characters prevent matching a leading word boundary.
+            ('_Kit came.', 'Kit', {}),
+            ('aKit came.', 'Kit', {}),
+            # Initial capitalization, NFC normalization, and Unicode casefolding.
+            # Two dotted forms satisfy attestation, so only isupper() blocks "bill".
+            ('The bill paid. Bill. Bill.', 'Bill', {}),
+            ('KIT came.', 'Kit', {0: 'KIT'}),
+            ('McLeod came.', 'McLeod', {0: 'MCLEOD'}),
+            ('Jose\u0301 came.', 'José', {0: 'JOSÉ'}),
+            ('José came.', 'Jose\u0301', {0: 'JOSE\u0301'}),
+            ('Straße came.', 'Straße', {0: 'STRASSE'}),
+            # Same-line period spacing, occurrence order, and adjacent punctuation.
+            ('Ben .', 'Ben', {}),
+            ('Ben\t.', 'Ben', {}),
+            ('Ben\n.', 'Ben', {0: 'BEN'}),
+            ('Ben. Ben arrived.', 'Ben', {0: 'BEN'}),
+            ('Ben arrived. Ben.', 'Ben', {0: 'BEN'}),
+            ('Ben, waiting.', 'Ben', {0: 'BEN'}),
+            ('Ben’s hat fell.', 'Ben', {}),
+            ('Ben-hur arrived.', 'Ben', {}),
+        )
+        for prior, name, expected in cases:
+            with self.subTest(prior=prior, name=name):
+                source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
+                self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_tag_source_index_handles_single_quotes_and_crossings(self):
+        for source in (
+            f'‘{self.TEXT}’ Mara said.',
+            f"'{self.TEXT}' Mara said.",
+            f'“First. ‘Second.” Third.’ “{self.TEXT}” Mara said.',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                    self.FROZEN, source, self.NAMES))
 
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
@@ -381,6 +434,8 @@ class SourceTagTests(unittest.TestCase):
                     frozen, [{'n': 0, 'speaker': 'MARY'}, {'n': 1, 'speaker': 'MARY'}],
                     source_text=source, known_names=names, established_names=names)
                 self.assertTrue(correct['passed'])
+                self.assertEqual({0: 'MARY', 1: 'MARY'},
+                                 get_attribution_tag_evidence(frozen, source, names))
 
     def test_continuation_own_tag_rule_and_broader_clause_verbs(self):
         names = {'NITA', 'KIT'}
