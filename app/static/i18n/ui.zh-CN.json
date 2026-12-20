@@ -6564,6 +6564,7 @@
   "script.start-over.not-stopped": "运行尚未停止 - 请稍后再次尝试重新开始。",
   "script.start-over.single-book": "重新开始只适用于单本书。请关闭批处理模式后使用。",
   "script.start-over.status-unavailable": "无法检查脚本状态。请确认 Alexandria 正在运行，然后再次尝试重新开始。",
+  "script.start.reselect-recovery": "请先重新选择书籍文件，然后再次点击“生成标注脚本”。",
   "script.start.restart-queued": "重新开始已排队，等待当前启动完成。",
   "script.start.restart-failed": "无法完成重新开始",
   "script.start.restart-recovery": "请检查脚本任务状态，待其停止后再次开始。",
