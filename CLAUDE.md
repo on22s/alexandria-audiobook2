@@ -365,9 +365,9 @@ On one day, more queued jobs were refused for `uncommitted changes` than were
 run.
 
 - **Develop in `git coworktree add <scratch>/dev -b <branch> origin/main`**
-  (same arguments as `git worktree add`; it shares blocks on Btrfs). Where
-  `git coworktree` is not installed, `git worktree add` takes the same
-  arguments. Run tests there, commit there, push and PR from there.
+  (it shares blocks on Btrfs). Where `git coworktree` is not installed, use
+  `git worktree add`, which takes the same arguments. Run tests there, commit
+  there, push and PR from there.
 - **Keep the live checkout on `main` and clean**, and `git pull --ff-only`
   between stages. It exists to run the queue, not to hold work in progress.
 - Never `git checkout` another branch in the live tree while a chain runs: the
@@ -498,14 +498,13 @@ Which candidates actually conflict depends on LLM placement.
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
 - **On this GPU:** every remaining candidate conflicts — the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or
-  after line 734:
-  `speaker_review`, `report_explanation`, `script`, `batch_script`, `review`,
-  `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`) conflict only
-  with each other for the endpoint; every other GPU task conflicts only with
-  non-LLM tasks for the card. A hosted-API or CPU-served LLM can therefore
-  annotate while the card renders audio, and an audio job can run while that
-  LLM annotates.
+- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or after
+  line 734: `speaker_review`, `report_explanation`, `script`, `batch_script`,
+  `review`, `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`)
+  conflict only with each other for the endpoint; every other GPU task
+  conflicts only with non-LLM tasks for the card. A hosted-API or CPU-served
+  LLM can therefore annotate while the card renders audio, and an audio job
+  can run while that LLM annotates.
 
 **Lock order: book transaction lock, then GPU mutex (`core._gpu_lock`).**
 The Designer manifest lock (`file_lock(DESIGNED_VOICES_MANIFEST)`) comes before
@@ -639,7 +638,7 @@ the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; from GUIDE.md, 2026-12, not the 08-16 runs; run one shard instead |
+| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; a full unsharded `ready.sh` run took about an hour in December 2026, not the 08-16 runs; run one shard instead |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
