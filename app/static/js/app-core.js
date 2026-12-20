@@ -3783,15 +3783,48 @@
                 const replacement = window.getScriptAdmissionByToken?.(runToken);
                 if (replacement) { replacement.restartPredecessor = predecessor; }
             }
+            let selectionUnverified = false;
             try {
-                const result = await API.post('/api/generate_script', {
+                const options = {
                     strip_front_matter: _isStripFrontMatterChecked(),
                     ...(_isLiteralSourcePreservingChecked() ? {literal_source_preserving: true} : {}),
                     first_person_narrator:
                         document.getElementById('script-first-person-narrator').value.trim() || null,
                     start_over: startOver,
                     ...(expectedRestartClaimId ? {expected_restart_claim_id: expectedRestartClaimId} : {}),
-                });
+                };
+                let result;
+                try {
+                    result = await API.post('/api/generate_script', options);
+                } catch (error) {
+                    const proof = error?.data?.discard_confirmation;
+                    const isCurrent = () => isCurrentScriptRecoveryRun(runToken)
+                        && scriptRecoverySelectionMatches(submittedSelection)
+                        && confirmedEpoch === window._bookSelectionEpoch
+                        && !document.getElementById('script-batch-mode').checked;
+                    if (startOver || error?.status !== 409
+                        || error.messageKey !== 'safety.generation.recovery_evidence_refusal'
+                        || !/^[0-9a-f]{64}$/.test(proof?.checkpoint_token)
+                        || !/^[0-9a-f]{64}$/.test(proof?.book_token)
+                        || !isCurrent()) { throw error; }
+                    if (!submittedSelection.book
+                        || submittedSelection.selection?.token !== proof.book_token
+                        || (submittedSelection.selection.filename
+                            && submittedSelection.selection.filename !== submittedSelection.book)) {
+                        selectionUnverified = true;
+                        throw error;
+                    }
+                    const actionLabel = t('safety.script.run.start-over', 'Start over');
+                    const discard = await showConfirm(describeApiError(error), {
+                        title: `${actionLabel}: ${submittedSelection.book}`, actionLabel, danger: true,
+                    });
+                    if (!discard || !isCurrent()) { throw error; }
+                    result = await API.post('/api/generate_script', {
+                        ...options, start_over: true,
+                        legacy_checkpoint_token: proof.checkpoint_token,
+                        legacy_book_token: proof.book_token,
+                    });
+                }
                 const record = window.getScriptAdmissionByToken?.(runToken);
                 const restartClaimId = record?.restartClaimId;
                 const stop = record?.restartStop;
@@ -3821,7 +3854,10 @@
                 if (scriptRecoverySelectionMatches(submittedSelection)) {
                     const restart = e?.messageKey && getStartOverRefusalKind(e.messageKey);
                     if (restart) {
-                        statusEl.innerHTML = `<span class="text-danger" style="white-space: pre-line"><i class="fas fa-times me-1"></i>${escapeHtml(describeApiError(e))}</span>`;
+                        const message = selectionUnverified
+                            ? `${describeApiError(e)} ${t('script.start.unconfirmed-recovery', 'Check the Script task state, selected book and Test Connection in Setup before starting again.')}`
+                            : describeApiError(e);
+                        statusEl.innerHTML = `<span class="text-danger" style="white-space: pre-line"><i class="fas fa-times me-1"></i>${escapeHtml(message)}</span>`;
                     } else if (detail.includes('No input file')) {
                         statusEl.innerHTML = `<span class="text-danger"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(t('script.upload.no-file', 'No file loaded. Please select a text file first.'))}</span>`;
                     } else {
