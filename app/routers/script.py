@@ -3210,8 +3210,8 @@ class GenerateScriptRequest(BaseModel):
     # Automatic replacement after a scoped Cancel. An explicit idle Start
     # Over keeps the existing request shape.
     expected_restart_claim_id: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    # Explicit acknowledgment for a checkpoint predating selection identity.
-    # Both tokens must still match the checkpoint and selected book at retry.
+    # Confirmation for legacy Retry or a Generate conflict. A prompted Start
+    # over also binds the checkpoint token to the destination source and run.
     legacy_checkpoint_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     legacy_book_token: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
 
@@ -3717,6 +3717,18 @@ def _is_completed_other_selection_checkpoint(current_state, input_file):
             and checkpoint.get('failed') is None)
 
 
+def _get_discard_confirmation(captured, state):
+    """Bind the prompt to the interrupted run and new upload under both locks."""
+    return {
+        'book_token': captured['book_token'],
+        'checkpoint_token': get_script_recovery_token({
+            'selection': captured,
+            'attempt': _get_recovery_attempt_id(state),
+            'checkpoint': get_current_generation_checkpoint(locked=True),
+        }),
+    }
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3893,9 +3905,16 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if (not require_recovery and not explicit_discard
                     and os.path.isfile(three_pass_checkpoint_path(SCRIPT_PATH))
                     and current_state.get('script_generation_selection') != captured):
-                raise HTTPException(status_code=409, detail=(
-                    'Existing generation progress belongs to another or unverified selection. '
-                    'The checkpoint was preserved; review it before starting over.'))
+                raise AppError(409,
+                               'Saved progress could not be verified for resume; the checkpoint was preserved. '
+                               'Start over discards the saved progress and starts a new run.',
+                               key='safety.generation.recovery_evidence_refusal',
+                               data={'discard_confirmation': _get_discard_confirmation(captured, current_state)})
+            if starts_over and (request.legacy_checkpoint_token or request.legacy_book_token):
+                confirmation = _get_discard_confirmation(captured, current_state)
+                if (request.legacy_checkpoint_token != confirmation['checkpoint_token']
+                        or request.legacy_book_token != confirmation['book_token']):
+                    _refuse_script_restart()
             original = current_state.get('script_generation_selection') if require_recovery else captured
             if require_recovery and original is None:
                 checkpoint = get_current_generation_checkpoint(locked=True)
