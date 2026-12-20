@@ -7586,6 +7586,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("I\u0307pek said.", ("İpek",)),
                 ("answered the deckhand.", ("THE DECKHAND",)),
                 ("said the foreman.", ("THE FOREMAN",)),
+                ("said the crowd.", ("THE CROWD",)),
                 ("the pilot said.", ("PILOT",)), ("The pilot said.", ("THE PILOT",)),
                 ("answered a sailor.", ("SAILOR",)), ("replied an officer.", ("THE OFFICER",)),
                 ("said the old man.", ("THE OLD MAN",)),
@@ -7889,6 +7890,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         # Q1464-shaped flipped-parity ordinal reference still returns False (and kills B04).
         ord_src = 'Prefix No. 3" end'
         self.assertFalse(dialogue_spans.is_inch_mark(ord_src, ord_src.index('"'), '"', False))
+        for ordinal in ('No.\t3" end', 'No.       3" end'):
+            with self.subTest(ordinal=ordinal):
+                self.assertFalse(dialogue_spans.is_inch_mark(
+                    ordinal, ordinal.index('"'), '"', False))
         q1464_src = '"Unclosed earlier.\n\n"No. 1 is clear. No. 3"   I paused   "here is No. 2."'
         self.assertEqual(
             ['Unclosed earlier.\n\n"No. 1 is clear. No. 3', 'here is No. 2.'],
@@ -7905,6 +7910,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Mr. A'a said.", "Mr. A-a said.", "Mr. Smith-a-Jones said.",
                 "Mr. vale said.", "Mr. Is said.",
                 "Mr. PhDs said.", "Dr. MDs said.", "Mr. URLs said.",
+                "Mr. Valeʼs Note said.", "Mr. PhDs-Smith said.", "Mr. X\u0301s said.",
                 "Mr. VALEs said.", "Mr. OKs said.", "Mr. ABCde said.",
                 "Mr. Sir Vale said.", "Miss Mr. Vale said.", "Mr. Mr. Vale said.",
                 "Dr. Dr. Vale said.", "Lady Capt. Vale said.",
@@ -7923,6 +7929,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Sra. Vale whispered.", "Hr. Vale shouted.",
                 "Mr. McDonald said.", "Mr. DeVries said.", "Mr. D'Arcy said.",
                 "Mr. Jo said.", "Mr. Ty said.",
+                "Prof. Dr. Vale said.", "Rev. Fr. Vale said.", "Rev. Mr. Vale said.",
+                "Rev. Msgr. Vale said.", "Lt. Comdr. Vale said.", "Mr. OʼBrien said.",
                 "Rev. Dr. Vale said.", "Lt. Col. Vale said.", "Det. Insp. Vale asked."):
             with self.subTest(f2_accept=tail):
                 self.assertEqual(len(tail), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
@@ -7934,12 +7942,13 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             dialogue_spans._get_corroborated_names((
                 "THE NARRATOR", "THE UNKNOWN", "THE NARRATION", "THE NARRATIVE",
                 "A NARRATOR", "AN UNKNOWN",
+                "THE-NARRATOR", "A-NARRATOR",
             )),
         )
         self.assertEqual(
             frozenset({"the foreman", "noor"}),
             dialogue_spans._get_corroborated_names((
-                None, "", "   ", "NARRATOR", "THE NARRATOR", "THE FOREMAN", "NOOR",
+                None, "", "   ", "NARRATOR", "THE NARRATOR", "THE FOREMAN", 123, "NOOR",
             )),
         )
         for tail, names in (
@@ -7977,6 +7986,11 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         self.assertEqual(
             frozenset({"crowd", "everyone"}),
             dialogue_spans._get_corroborated_names(("CROWD", "EVERYONE")),
+        )
+        self.assertEqual(frozenset({"the crowd"}), dialogue_spans._get_corroborated_names(("THE CROWD",)))
+        self.assertEqual(
+            [(8, "Alice")],
+            dialogue_spans.speaker_labels('  Alice “Hello.”', minimum_repeats=1, speaker_names=["Alice"]),
         )
         # B09: paired curly quotes inside the reply prevent mixed-reprise split.
         b09_src = '"The tide was rising.\n\n"I saw “reef" she said.\n\n"Step “back” now!" he said.'
