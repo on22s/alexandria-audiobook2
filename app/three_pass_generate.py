@@ -3374,6 +3374,75 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         size = max(500, size // 2)
 
 
+def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records, checkpoint, *,
+                                       count_unspaced_scripts=True, context_windows=None):
+    """Refuse an unmarked checkpoint whose saved work does not fit the legacy cut plan.
+
+    A context-sized native checkpoint records `native_cut_plan` (or
+    `auto_quote_policy`) outside `settings_sha256`. If that marker is lost,
+    `get_source_cut_plan` falls back to the legacy unrelocated layout. Verify
+    that the saved prefix (and any saved Step 1 failure text) actually matches
+    the legacy chunks whenever a fresh native context layout would cut the text
+    differently, rather than silently skipping or duplicating source words.
+    """
+    fresh_native = (NATIVE_AUTO_QUOTE_PLAN if get_segment_auto_quote_policy(params, True)
+                    else get_fresh_native_cut_plan(chunk_size, params))
+    if not fresh_native:
+        return
+    failed = checkpoint.get("failed")
+    has_failed_segment = (checkpoint.get("stage") == "segment_failed"
+                          and isinstance(failed, dict)
+                          and failed.get("pass") == "segment")
+    diagnostic_segments = [
+        failure for failure in checkpoint.get("diagnostic_failures", [])
+        if failure.get("pass") == "segment"]
+    saved_failures = [*([failed] if has_failed_segment else ()), *diagnostic_segments]
+    count = checkpoint["chunks_done"]
+    segmented = checkpoint["segmented"]
+    resolutions = checkpoint.get("resolutions")
+    chunk_counts = checkpoint.get("segment_chunk_counts")
+    if diagnostic_segments:
+        resume = checkpoint.get("diagnostic_segment_resume") or {}
+        count = resume.get("chunks_done", 0)
+        segmented = segmented[:resume.get("segmented_entries", 0)]
+        resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
+        chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
+    if count == 0 and not saved_failures:
+        return
+    chunks = [record["text"] for record in records]
+    try:
+        fresh_records, _ = _get_segment_chunk_plan(
+            source_text, chunk_size, params, relocate_source_cuts=fresh_native,
+            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    except TokenBudgetError:
+        fresh_records = None
+    if fresh_records is not None and chunks == [record["text"] for record in fresh_records]:
+        return
+    for failure in saved_failures:
+        if "chunks_total" in failure and failure["chunks_total"] != len(chunks):
+            raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
+        if "source" in failure:
+            chunk_num = failure.get("chunk")
+            if (type(chunk_num) is not int or not (1 <= chunk_num <= len(chunks))
+                    or failure["source"] != chunks[chunk_num - 1]):
+                raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
+    if count == 0:
+        return
+    effective_resolutions = (["resumed"] * count if "resolutions" not in checkpoint
+                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
+    controls = vars(params)
+    if not is_completed_prefix_matching(
+            segmented, chunks, count,
+            auto_quote_roles=get_segment_auto_quote_policy(controls),
+            bracket_roles=controls.get("bracket_roles"),
+            model_system=is_model_system_allowed(controls),
+            segment_controls=controls,
+            quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+            resolutions=effective_resolutions,
+            segment_chunk_counts=chunk_counts):
+        raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
+
+
 def get_interrupted_checkpoint_cut(records, checkpoint, controls):
     """Check the accepted source prefix an interrupted native worker will reuse."""
     count = checkpoint['chunks_done']
@@ -3677,6 +3746,11 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
         count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
         context_windows=context_windows)
     if interrupted_checkpoint is not None:
+        if not plan:
+            _verify_unmarked_checkpoint_layout(
+                source_text, chunk_size, params, records, interrupted_checkpoint,
+                count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
+                context_windows=context_windows)
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
         if cut:
             raise SourceCutError(cut['message'])
@@ -3855,11 +3929,19 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
 
     # Historical cuts were admitted before reasoning affected the Pass 2
     # and 3 forecasts. Check predicted entries on their original budget.
-    # Report the full allowance above and let the worker size real entries.
+    # Resumed context-sized layouts already passed fresh admission with their
+    # initial allowance; size predicted Pass 2 and 3 entries on that initial
+    # allowance so a learned checkpoint allowance alone does not make coarse
+    # pre-Pass-1 predictions refuse a valid resume. Report the full allowance
+    # above and let the worker size real entries.
     plan = settings.get("relocate_source_cuts", True)
     saved_layout = settings.get("saved_layout") or interrupted_checkpoint is not None
     if saved_layout and plan is not True and plan not in _CONTEXT_SIZED_PLANS:
         params = layout_params
+    elif interrupted_checkpoint is not None:
+        params = copy_run_params(
+            layout_params,
+            reasoning_allowance=get_initial_reasoning_allowance(layout_params))
 
     variant = settings.get("attribute_prompt_variant") or "default"
     texts = settings.get("attribute_prompt_texts")
@@ -4909,6 +4991,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
             state = None
+        elif run_spec_receipt is None and not plan:
+            try:
+                _verify_unmarked_checkpoint_layout(
+                    source_text, chunk_size, params, chunk_records, state,
+                    count_unspaced_scripts=count_unspaced_scripts,
+                    context_windows=context_windows)
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
     if on_run_start is not None:
         # The checkpoint and cut plan this run actually uses (#2729). Failures
         # an earlier attempt left in the checkpoint are retried, below.
