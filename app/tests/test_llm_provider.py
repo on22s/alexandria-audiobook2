@@ -116,7 +116,7 @@ class ServerErrorRetryTests(unittest.TestCase):
                     self.fail("Expected a cleanup error")
             self.assertEqual(["close"], events)
 
-    def test_sdk_buffered_charset_and_utf16_json_refusals(self):
+    def test_sdk_buffered_refusals_preserve_charset_and_bom_diagnostics(self):
         ok_body = {"id": "ok", "object": "chat.completion", "created": 0, "model": "model", "choices": []}
 
         def make_handler(requests, responses):
@@ -128,21 +128,26 @@ class ServerErrorRetryTests(unittest.TestCase):
 
             return respond
 
+        message = "reasoning_effort high is not supported by modèle"
+        envelope = json.dumps({"error": {"message": message}}, ensure_ascii=False)
         refusal_cases = (
+            ("latin1-json", envelope.encode("latin-1"),
+             {"content-type": "application/json; charset=iso-8859-1"}),
+            ("utf8-bom-declared", message.encode("utf-8-sig"),
+             {"content-type": "text/plain; charset=utf-8"}),
+            ("utf8-bom-only", message.encode("utf-8-sig"), {}),
+            ("utf8-json-bom", envelope.encode("utf-8-sig"), {}),
             ("latin1-text",
-             "reasoning_effort high is not supported by modèle".encode("latin-1"),
-             {"content-type": "text/plain; charset=iso-8859-1"},
-             True),
+             message.encode("latin-1"),
+             {"content-type": "text/plain; charset=iso-8859-1"}),
             ("utf16-json-declared",
              json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
-             {"content-type": "application/json; charset=utf-16"},
-             True),
+             {"content-type": "application/json; charset=utf-16"}),
             ("utf16-json-bom-only",
              json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
-             {},
-             False),
+             {}),
         )
-        for label, body, headers, expect_sdk_diagnostic in refusal_cases:
+        for label, body, headers in refusal_cases:
             with self.subTest(case=label):
                 requests = []
                 first = httpx2.Response(500, content=body, headers=headers)
@@ -160,12 +165,21 @@ class ServerErrorRetryTests(unittest.TestCase):
                 response_diagnostic = llm_provider.get_reasoning_effort_error(first)
                 self.assertIsNotNone(response_diagnostic)
                 self.assertEqual("error.llm.effort_unsupported", response_diagnostic["message_key"])
-                if expect_sdk_diagnostic:
-                    diagnostic = llm_provider.get_reasoning_effort_error(ctx.exception)
-                    self.assertIsNotNone(diagnostic)
-                    self.assertEqual("error.llm.effort_unsupported", diagnostic["message_key"])
+                self.assertEqual(response_diagnostic, llm_provider.get_reasoning_effort_error(ctx.exception))
+                self.assertFalse(classify_llm_error(ctx.exception)["retryable"])
 
         retry_cases = (
+            ("latin1-duplicate",
+             b'{"message":"occup\xe9","message":"reasoning_effort high is not supported"}',
+             {"content-type": "application/json; charset=iso-8859-1"}),
+            ("utf8-text-invalid-ascii", message.encode("utf-8"),
+             {"content-type": "text/plain; charset=ascii"}),
+            ("latin1-invalid-ascii", envelope.encode("latin-1"),
+             {"content-type": "application/json; charset=ascii"}),
+            ("non-text-codec", message.encode("latin-1"),
+             {"content-type": "text/plain; charset=base64_codec"}),
+            ("utf8-bom-malformed", message.encode("utf-8-sig") + b"\xff",
+             {"content-type": "text/plain; charset=utf-8"}),
             ("latin1-transient",
              "modèle temporarily busy".encode("latin-1"),
              {"content-type": "text/plain; charset=iso-8859-1"}),

@@ -71,24 +71,30 @@ def get_reasoning_effort_error(error):
     status = getattr(error, "status_code", None)
     if status not in (400, 422, 500):
         return None
-    if isinstance(error, httpx2.Response):
+    body = getattr(error, "body", None)
+    # The SDK can leave a BOM or replacement characters in an unparsed
+    # error string. Use the same buffered bytes as the retry decision.
+    response = getattr(error, "response", None) if isinstance(body, str) else error
+    if isinstance(response, httpx2.Response):
         try:
-            raw = error.content
-            # Decode JSON strictly with RFC 8259 BOM/encoding detection so
-            # UTF-8/UTF-16/UTF-32 JSON works while lone surrogates still fail.
+            raw = response.content
+            charset = response.charset_encoding or "utf-8"
+            # Decode strictly before parsing. json.loads(bytes) accepts
+            # surrogate bytes that are invalid in UTF-8.
             try:
-                body = json.loads(raw.decode(json.detect_encoding(raw)),
-                                  object_pairs_hook=get_unique_json_object)
-            except ValueError:
-                body = raw.decode(error.charset_encoding or "utf-8-sig")
+                text = raw.decode(json.detect_encoding(raw))
+            except UnicodeDecodeError:
+                text = raw.decode(charset)
+            try:
+                body = json.loads(text, object_pairs_hook=get_unique_json_object)
+            except json.JSONDecodeError:
+                body = raw.decode(charset).removeprefix("\ufeff")
         except (ValueError, RuntimeError, LookupError):
             # Closed streams can still be unread. Missing, malformed, or
             # unknown-charset bodies give us no evidence to override retry.
             return None
-    else:
-        body = getattr(error, "body", None)
-        if body is None:
-            body = str(error)
+    elif body is None:
+        body = str(error)
     if isinstance(body, dict):
         body = body.get("error", body)
     message = body.get("message") if isinstance(body, dict) else body

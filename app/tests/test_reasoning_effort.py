@@ -120,14 +120,16 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
         for status, message, key, expected in (
                 (400, LEVELS, "effort_levels", "low, high, xhigh"),
                 (422, UNSUPPORTED + " with response_format", "effort_unsupported", "Server default"),
-                (500, CONFLICT, "thinking_disabled", "enable_thinking=false")):
+                (500, CONFLICT, "thinking_disabled", "enable_thinking=false"),
+                (500, "\ufeff" + CONFLICT, "thinking_disabled", "enable_thinking=false")):
             calls, attempts = [], []
 
             def respond(request, calls=calls, status=status, message=message):
                 calls.append(request)
                 return httpx2.Response(status, headers={"x-should-retry": "true"}, text=message)
 
-            with self.subTest(status=status), httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, \
+            with self.subTest(status=status, message=message), \
+                    httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, \
                     patch("time.sleep"), redirect_stdout(io.StringIO()) as log:
                 client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
                 params = LLMGenParams(reasoning_effort="low" if status == 500 else "medium",
