@@ -152,20 +152,27 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             loop_id = None
             watchdog_lock = threading.Lock()
             watchdog = None
+            watchdog_closed = False
 
             def arm_watchdog():
                 nonlocal watchdog
                 with watchdog_lock:
-                    if watchdog is None and not release.is_set():
-                        watchdog = threading.Timer(5.0, release.set)
-                        watchdog.daemon = True
-                        watchdog.start()
+                    if watchdog is None and not watchdog_closed and not release.is_set():
+                        timer = threading.Timer(5.0, release.set)
+                        timer.daemon = True
+                        timer.start()
+                        watchdog = timer
 
             def stop_watchdog():
+                nonlocal watchdog_closed
                 release.set()
                 with watchdog_lock:
-                    if watchdog is not None:
-                        watchdog.cancel()
+                    watchdog_closed = True
+                    timer = watchdog
+                if timer is not None:
+                    timer.cancel()
+                    timer.join(20.0)
+                return timer
 
             def decode(image, *args, **kwargs):
                 thread_id = threading.get_ident()
@@ -181,11 +188,26 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             async def run():
                 nonlocal loop_id
                 loop_id = threading.get_ident()
+                tick_interval = 0.02
+                max_loop_stall = 0.4
+                max_stall = 0.0
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
                     arrived_wait = asyncio.create_task(asyncio.to_thread(arrived.wait, 10.0))
                     try:
-                        await asyncio.wait({task, arrived_wait}, return_when=asyncio.FIRST_COMPLETED)
+                        while not task.done() and not arrived_wait.done():
+                            tick_start = time.monotonic()
+                            await asyncio.wait(
+                                {task, arrived_wait},
+                                timeout=tick_interval,
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                            tick_stall = max(0.0, time.monotonic() - tick_start - tick_interval)
+                            if tick_stall > max_stall:
+                                max_stall = tick_stall
+                            if max_stall >= max_loop_stall:
+                                break
+                        self.assertLess(max_stall, max_loop_stall)
                         self.assertTrue(arrived.is_set())
                         self.assertTrue(threads)
                         self.assertNotIn(loop_id, threads)
@@ -194,9 +216,17 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                         self.assertFalse(task.done())
                         self.assertNotIn(loop_id, threads)
                     finally:
-                        arrived.set(); stop_watchdog()
-                        await arrived_wait
-                        response = await task
+                        arrived.set()
+                        timer = stop_watchdog()
+                        try:
+                            await arrived_wait
+                        finally:
+                            try:
+                                response = await task
+                            finally:
+                                if timer is not None:
+                                    self.assertFalse(timer.is_alive())
+                    self.assertNotIn(loop_id, threads)
                     self.assertEqual(200, response.status_code, response.text)
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
