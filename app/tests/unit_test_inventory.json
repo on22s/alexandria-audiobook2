@@ -3321,6 +3321,7 @@
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_self_alias_does_not_stop_row"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_three_window_contested_alias_end_to_end_incremental_and_provenance"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_canonical_self_echo_does_not_contest_a_prior_accent_collision"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_cardinal_boundary_and_modifier_mutation_pins"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_cast_counts_use_the_immediately_preceding_modifier_without_wrapping"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_claimants_exclude_empty_self_and_previously_contested_keys"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_contest_removes_prior_group_spelling_and_count_only_for_attested_claims"

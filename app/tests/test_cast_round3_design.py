@@ -1738,6 +1738,46 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertEqual(3, len(client.requests))
             self.assertFalse(out.exists())
 
+    def test_cardinal_boundary_and_modifier_mutation_pins(self):
+        # Multi-hundred tens/units, scale-after-tens, post-thousand continuation, and >100 scale rejection.
+        for atoms, want in (
+            (("two", "hundred", "twenty"), 220),
+            (("twenty", "hundred"), 2000),
+            (("one", "hundred", "one"), 101),
+            (("two", "hundred", "one"), 201),
+            ((990, "one"), 991),
+            (("one", "thousand", "hundred"), 1100),
+            (("one", "thousand", 5), 1005),
+            (("ten", "one"), None),
+            (("twenty", "ten"), None),
+            (("twenty", "one", "two"), None),
+            ((101, "hundred"), None),
+        ):
+            with self.subTest(atoms=atoms):
+                self.assertEqual(want, cast_list._eval_cardinal_atoms(atoms))
+
+        # Exact boolean return types and start-index distinction on _has_plural_modifier.
+        has_p, starts_p = cast_list._has_plural_modifier(["the"])
+        self.assertIs(False, has_p)
+        self.assertIs(False, starts_p)
+        self.assertEqual((True, False), cast_list._has_plural_modifier(["the", "several"]))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label("JOHN SEVERAL CATS"))
+
+        # Non-leading plural modifier with hyphenated head vs non-hyphenated head.
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label("ONLY TWO EX-MRS"))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label("ONLY TWENTY-TWO MONTGOMERYS"))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label("EX-ONLY TWO MONTGOMERYS"))
+
+        # Long token lists above Python's small-int cache (>256) keep value-equality bounds.
+        self.assertEqual((130_000, 260), cast_list._consume_cardinal_span(["one", "thousand"] * 130, 0))
+        self.assertEqual([], list(cast_list._iter_unprefixed_cardinal_spans(["x"] * 260)))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label(" ".join(["x"] * 260)))
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label(" ".join(["x"] * 259 + ["two", "of", "us"])))
+
+        # contested is keyword-only on _get_group_rows_refusal_reason.
+        with self.assertRaises(TypeError):
+            cast_list._get_group_rows_refusal_reason([], "", set(), None, ())
+
     def test_group_or_plural_list_rows_merging_multiple_people_are_refused(self):
         # #3481: attested group/plural list rows with >=2 aliases refuse and retry; valid single-person rows pass.
         # Direct unit pins for _is_cast_group_or_plural_label boundaries.
