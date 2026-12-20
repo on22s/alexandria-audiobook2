@@ -351,7 +351,9 @@ class AppVersionTests(unittest.TestCase):
             subprocess.run(git + ['commit', '-qm', 'fixture'], check=True, env=env)
             head = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, env=env,
                                   capture_output=True, text=True).stdout.strip()
-            self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
+            # A caller's repository must not override the checkout passed to git -C.
+            with patch.dict(os.environ, GIT_DIR=str(Path(tmp, 'missing.git'))):
+                self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
             Path(tmp, 'a.txt').write_text('two')
             self.assertEqual({'app_commit': head, 'app_dirty': True}, review_startup.get_app_version(tmp))
             # An untracked file is not an edit to the app.
@@ -395,6 +397,8 @@ class AppVersionTests(unittest.TestCase):
                     self.assertEqual(expected, review_startup.get_app_version(tmp))
                     popen.assert_called_once()
                     self.assertEqual(subprocess.DEVNULL, popen.call_args.kwargs['stderr'])
+                    # A UTF-8 host would otherwise hide a fallback to the locale.
+                    self.assertEqual('utf-8', popen.call_args.kwargs.get('encoding'))
 
     def test_one_fresh_git_status_per_call_even_across_roots(self):
         first = '0123456789abcdef' * 2 + '01234567'
