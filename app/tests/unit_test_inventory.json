@@ -11619,6 +11619,7 @@
     , "tests.test_llm_provider.CredentialProfilePolicyTests.test_unset_env_reference_resolves_to_authoritative_none"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_client_sends_profile_headers_and_body_on_completions"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_context_rejections_are_distinct_from_other_bad_requests"
+    , "tests.test_llm_provider.ProviderRequestSettingsTest.test_effort_refusal_uses_exception_text_only_when_body_is_missing"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_error_classification_and_backoff_are_deterministic"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_explicit_generation_options_override_provider_defaults"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_formal_completion_arguments_override_provider_body_defaults"
@@ -11637,6 +11638,15 @@
     , "tests.test_llm_provider.ReasoningModelRequestShapeTests.test_omitted_effort_drops_sampling_for_reasoning_defaults"
     , "tests.test_llm_provider.ReasoningModelRequestShapeTests.test_omitted_effort_preserves_sampling_for_documented_none_defaults"
     , "tests.test_llm_provider.ReasoningModelRequestShapeTests.test_top_level_effort_and_extra_body_override_control_sampling"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_buffered_refusal_overrides_retry_header"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_invalid_buffered_body_leaves_retry_to_sdk"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_nested_error_envelopes_preserve_sdk_and_classifier_selection"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_sdk_buffered_refusals_preserve_charset_and_bom_diagnostics"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_sdk_close_error_is_not_swallowed"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_sdk_closes_unread_conflict_and_retries_without_reading"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_sdk_final_ambiguous_object_keeps_application_retry"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_status_error_uses_only_buffered_response_bytes"
+    , "tests.test_llm_provider.ServerErrorRetryTests.test_unread_body_stays_with_sdk_even_when_already_closed"
   ]
   , "test_llm_replay_metadata": [
     "tests.test_llm_replay_metadata.ReplayMetadataTests.test_closed_prepared_metadata_matches_direct_sdk_and_pre_response_state"
@@ -16315,7 +16325,10 @@
   ]
   , "test_reasoning_effort": [
     "tests.test_reasoning_effort.ReasoningEffortTests.test_connection_test_returns_safe_keyed_feedback"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_handles_nested_and_conflicting_error_envelopes"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_retries_and_fails_over_after_ambiguous_sdk_error"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_before_retry_pause_or_failover"
+    , "tests.test_reasoning_effort.ReasoningEffortTests.test_generation_stops_for_declared_charset_json_refusal"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_levels_come_only_from_the_refusal_and_other_500s_still_retry"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_off_preserves_sampling_and_distinct_wire_values"
     , "tests.test_reasoning_effort.ReasoningEffortTests.test_serving_cli_forwards_off_and_uses_provider_retry_policy"
