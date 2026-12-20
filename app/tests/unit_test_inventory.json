@@ -10876,6 +10876,7 @@
   , "test_issue_3259_3263_recovery_roles": [
     "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_bound_spans_and_complete_pauses_keep_their_own_gate"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_and_legacy_paths_forward_the_admitted_controls"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_and_legacy_role_alignment_invariants"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_chunk_checks_only_the_current_labels_and_keeps_old_spellings"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_json_bracket_roles_validate_the_stored_type_before_conversion"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_large_word_and_row_counts_match_by_value"

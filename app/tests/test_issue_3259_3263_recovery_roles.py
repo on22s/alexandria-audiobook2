@@ -463,21 +463,25 @@ class RecoveryBoundaryTests(unittest.TestCase):
         # Direct boundary guards on _are_legacy_region_roles_matching.
         regions = [dict(type="SPOKEN", text="Go!"), dict(type="NARRATOR", text="she said.")]
         valid = [dict(type="SPOKEN", text="“Go!”"), dict(type="NARRATOR", text="she said.")]
-        self.assertTrue(pq._are_legacy_region_roles_matching(valid, "“Go!” she said.", regions, False))
-        self.assertFalse(pq._are_legacy_region_roles_matching([None, valid[1]], "“Go!” she said.", regions, False))
-        self.assertFalse(pq._are_legacy_region_roles_matching(
+        self.assertIs(True, pq._are_legacy_region_roles_matching(valid, "“Go!” she said.", regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching([None, valid[1]], "“Go!” she said.", regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
             [dict(type="SPOKEN", text=None), valid[1]], "“Go!” she said.", regions, False))
-        self.assertFalse(pq._are_legacy_region_roles_matching(
-            valid, "“Go!” she said.", [dict(type="SPOKEN", text="Missing")], False))
-        self.assertFalse(pq._are_legacy_region_roles_matching(
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            [dict(type="SPOKEN", text="Go!")], "“Go!”", [dict(type="SPOKEN", text="Missing")], False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
             [dict(type="SPOKEN", text="No!"), valid[1]], "“Go!” she said.", regions, False))
-        self.assertFalse(pq._are_legacy_region_roles_matching(
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            [dict(type="SPOKEN", text="Ao!"), valid[1]], "“Go!” she said.", regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
             [valid[0]], "“Go!” she said.", regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            [dict(type="NARRATOR", text="“Go!”"), valid[1]], "“Go!” she said.", regions, False))
         # Folded ellipsis matches only when model_system is enabled.
         ell_regions = [dict(type="SPOKEN", text="Wait…")]
         ell_rows = [dict(type="SPOKEN", text="“Wait...”")]
-        self.assertFalse(pq._are_legacy_region_roles_matching(ell_rows, "“Wait…”", ell_regions, False))
-        self.assertTrue(pq._are_legacy_region_roles_matching(ell_rows, "“Wait…”", ell_regions, True))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(ell_rows, "“Wait…”", ell_regions, False))
+        self.assertIs(True, pq._are_legacy_region_roles_matching(ell_rows, "“Wait…”", ell_regions, True))
 
         # Stripped-pause retry in _get_ordinary_range_end enforces roles on intervening,
         # pause, and trailing settled chunks.
@@ -568,6 +572,100 @@ class RecoveryBoundaryTests(unittest.TestCase):
         self.assertTrue(pq.is_completed_prefix_matching(
             [dict(type="NARRATOR", text="…?"), dict(type="NARRATOR", text="— Mara shut the door.")],
             ["«…?»— Mara", "shut the", "door."], 3, auto_quote_roles=True))
+
+    def test_exact_and_legacy_role_alignment_invariants(self):
+        # Unclosed single-region cut continuation directly on exact prefix and exact chunk end.
+        cut_chunks = ["“Fine。", "。”"]
+        cut_analysis = next(pq.iter_chunk_quote_analyses(cut_chunks, auto_quote_roles=True))
+        self.assertEqual(1, pq._get_exact_chunk_end(
+            [dict(type="NARRATOR", text="“Fine。")], 0, cut_chunks[0], cut_analysis,
+            auto_quote_roles=True, segmentation="auto"))
+        self.assertTrue(pq._matches_exact_completed_prefix(
+            [dict(type="NARRATOR", text="“Fine。"), dict(type="SPOKEN", text="。")], cut_chunks, 2,
+            auto_quote_roles=True, expected=["quote_presegmented_continuation", None], segmentation="auto"))
+
+        # Printed speaker label after preceding narration advances pos past index 0.
+        prefixed = "Intro.\n\nNia: “Nia”\n\nShe looked back."
+        prefixed_opts = _options([prefixed], "quotes")
+        prefixed_rows = [dict(type="NARRATOR", text="Intro."), dict(type="NARRATOR", text="Nia:"),
+                         dict(type="SPOKEN", text="“Nia”"), dict(type="NARRATOR", text="She looked back.")]
+        self.assertTrue(pq.is_completed_prefix_matching(prefixed_rows, [prefixed], 1, **prefixed_opts))
+        self.assertFalse(pq.is_completed_prefix_matching(_flip(prefixed_rows, 2), [prefixed], 1, **prefixed_opts))
+
+        # Regions with gaps and empty text pin exact slice width (found + len(part)) against -, *, **, //, %.
+        self.assertIs(True, pq._are_legacy_region_roles_matching(
+            [dict(type="SPOKEN", text="Go!")], "“Go!”",
+            [dict(type="SPOKEN", text=""), dict(type="SPOKEN", text="Go!")], False))
+        gap_sub_source = "‘ab’ Nia: “cd”"
+        gap_sub_regions = [dict(type="SPOKEN", text="ab"), dict(type="NARRATOR", text="cd", source_label="Nia")]
+        gap_sub_rows = [dict(type="SPOKEN", text="‘ab’"), dict(type="NARRATOR", text="Nia:"),
+                        dict(type="NARRATOR", text="“cd”")]
+        self.assertIs(True, pq._are_legacy_region_roles_matching(gap_sub_rows, gap_sub_source, gap_sub_regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            _flip(gap_sub_rows, 2), gap_sub_source, gap_sub_regions, False))
+        gap_mul_source = "WXY ‘abcd’ Nia: “de”"
+        gap_mul_regions = [dict(type="NARRATOR", text="WXY"), dict(type="SPOKEN", text="abcd"),
+                           dict(type="NARRATOR", text="de", source_label="Nia")]
+        gap_mul_rows = [dict(type="NARRATOR", text="WXY"), dict(type="SPOKEN", text="‘abcd’"),
+                        dict(type="NARRATOR", text="Nia:"), dict(type="NARRATOR", text="“de”")]
+        self.assertIs(True, pq._are_legacy_region_roles_matching(gap_mul_rows, gap_mul_source, gap_mul_regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            _flip(gap_mul_rows, 3), gap_mul_source, gap_mul_regions, False))
+
+        # Repeated identical text after a 3-char prefix (found=3, len=3: 3|3=3, 3^3=0) pins pos = found + len.
+        rep_source = "abc “Go!” Go!"
+        rep_regions = [dict(type="NARRATOR", text="abc"), dict(type="SPOKEN", text="Go!"),
+                       dict(type="NARRATOR", text="Go!")]
+        rep_rows = [dict(type="NARRATOR", text="abc"), dict(type="SPOKEN", text="“Go!”"),
+                    dict(type="NARRATOR", text="Go!")]
+        self.assertIs(True, pq._are_legacy_region_roles_matching(rep_rows, rep_source, rep_regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(_flip(rep_rows, 1), rep_source, rep_regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(_flip(rep_rows, 2), rep_source, rep_regions, False))
+
+        # Non-interned NARRATOR string passes on one-mark quote; lexicographically smaller string fails.
+        one_mark_regions = [dict(type="SPOKEN", text="・")]
+        self.assertIs(True, pq._are_legacy_region_roles_matching(
+            [dict(type=json.loads('"NARRATOR"'), text="“・”")], "“・”", one_mark_regions, False))
+        self.assertIs(False, pq._are_legacy_region_roles_matching(
+            [dict(type="DIALOGUE", text="“・”")], "“・”", one_mark_regions, False))
+
+        # Direct _get_region_checkpoint_match on a model (None) region strips paired marks.
+        self.assertEqual((1, True), pq._get_region_checkpoint_match(
+            [dict(type="NARRATOR", text="“Stay.”")], 0, [dict(type=None, text="“Stay.”")]))
+
+        # Direct _check_legacy_range pins cursor slice, analyses passthrough, multi-chunk join, and model_system=False.
+        row_nia = dict(type="SPOKEN", text="“Go!”", source_label="Nia")
+        an_nia = dict(regions=[dict(type="SPOKEN", text="Go!", source_label="Nia")],
+                      checkpoint_regions=[dict(type="SPOKEN", text="Go!", source_label="Nia")])
+        bogus_prefix = dict(type="SPOKEN", text="Bad!", source_label="Rae")
+        self.assertEqual(2, pq._check_legacy_range([bogus_prefix, row_nia], 1, 2, ["“Go!”"], [an_nia]))
+        self.assertEqual(2, pq._get_ordinary_range_end(
+            [bogus_prefix, row_nia, dict(type="NARRATOR", text="Later.")], 1, ["“Go!”"], [an_nia], final=False))
+        two_a = [dict(regions=[dict(type="SPOKEN", text="Go!")], checkpoint_regions=[dict(type="SPOKEN", text="Go!")]),
+                 dict(regions=[dict(type="NARRATOR", text="she said.")],
+                      checkpoint_regions=[dict(type="NARRATOR", text="she said.")])]
+        two_rows = [dict(type="SPOKEN", text="“Go!”"), dict(type="NARRATOR", text="she said.")]
+        self.assertEqual(2, pq._check_legacy_range(two_rows, 0, 2, ["“Go!”", "she said."], two_a))
+        ell_a = [dict(regions=[dict(type="SPOKEN", text="Wait…")],
+                      checkpoint_regions=[dict(type="SPOKEN", text="Wait…")])]
+        self.assertIsNone(pq._check_legacy_range([dict(type="SPOKEN", text="“Wait...”")], 0, 1, ["“Wait…”"], ell_a))
+
+        # Synthetic labelled pause with split narration row, cursor=1 and bogus prefix pins
+        # cursor/end/chunks/analyses on region_matched (where the stripped-pause retry cannot rescue).
+        sp_chunk = "“…” he added. “Go!”"
+        sp_analysis = next(pq.iter_chunk_quote_analyses([sp_chunk], auto_quote_roles=True))
+        sp_regions = [*sp_analysis["regions"][:2], dict(sp_analysis["regions"][2], source_label="Nia")]
+        sp_with_cp = dict(sp_analysis, regions=sp_regions, checkpoint_regions=sp_regions)
+        sp_split_rows = [sp_regions[0], dict(type="NARRATOR", text="he"),
+                         dict(type="NARRATOR", text="added."), sp_regions[2]]
+        self.assertEqual(5, pq._get_ordinary_range_end(
+            [bogus_prefix, *sp_split_rows], 1, [sp_chunk], [sp_with_cp], final=True))
+
+        # Explicit expected=[None] (model chunk) must stay free under _matches_exact_completed_prefix.
+        model_chunk = "“Go!” she said."
+        flipped_model = [dict(type="NARRATOR", text="Go!"), dict(type="NARRATOR", text="she said.")]
+        self.assertTrue(pq._matches_exact_completed_prefix(
+            flipped_model, [model_chunk], 1, auto_quote_roles=True, expected=[None], segmentation="auto"))
 
     def test_json_bracket_roles_validate_the_stored_type_before_conversion(self):
         for choice, kind in (("speech", "SPOKEN"), ("system", "NARRATOR")):
