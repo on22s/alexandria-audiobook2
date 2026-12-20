@@ -1863,7 +1863,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved, resolutions = self.get_worker_batches(
                         chunks, [first, good_mid, last], system=system, retry=bad_narr, retry_index=1)
                     self.assertEqual(saved, [first, good_mid, last])
-                    self.assert_worker_recovery(chunks, [first, bad_narr, last], resolutions, exact=False, counted=False)
+                    for bad in (bad_narr, bad_then, bad_wait):
+                        self.assert_worker_recovery(chunks, [first, bad, last], resolutions, exact=False, counted=False)
                     self.assert_worker_recovery(chunks, saved, resolutions)
 
         # Also cover straight/CJK/non-guillemet open tails, single unclosed tail, and final delimiter at chunk end.
@@ -1933,6 +1934,129 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assertEqual(want_refusal, _refusal_fields(harness, mod), (system, label, exact))
             finally:
                 harness.close()
+
+    def assert_final_cut_roles(self, chunks, saved):
+        from generate_script import build_final_generation_repair
+
+        entries = [dict(row, speaker="ADA" if row["type"] == "SPOKEN" else "NARRATOR")
+                   for rows in saved for row in rows]
+        final = build_final_generation_repair(entries, "\n\n".join(chunks))
+        self.assertFalse(final["unresolved"])
+        self.assertEqual(final["entries"], entries)
+
+    def test_possessive_before_cut_preserves_the_open_single_turn(self):
+        tail = ["«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
+        for middle in ("I saw Tess’ hands.", "Chris’ coat fell.", "The boys’ room was dark.",
+                       "’twas late.", "We don’t know.", "I saw Tess’ hands. It’s late."):
+            for prefix in (["‘Listen.", middle], ["‘Listen. " + middle], ["Ada began. ‘Listen.", middle]):
+                chunks = [*prefix, *tail]
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[-2]
+                self.assertTrue(analysis["chunk_quote_context"]["enclosing_speech"], chunks)
+                self.assertNotIn("auto_quote_spans", analysis, chunks)
+
+        # The nested pair can also precede the possessive. Its position
+        # must be measured from the actual opener, after any narration.
+        source = "Mara paused. ‘I heard “Go!” through the boys’ door. I left.’"
+        position = source.index("’")
+        self.assertFalse(pq._is_cut_single_closer(source, source.index("‘"), position))
+        other = "Mara heard “Go!” and said ‘I saw Tess’ as she left. The boys’ coats fell."
+        self.assertTrue(pq._is_cut_single_closer(other, other.index("‘"), other.index("’")))
+        chunks = ["‘Listen.", "I saw Tess’ hands.", *tail]
+        good = [[spoken("Listen.")], [spoken(chunks[1])], [spoken("«…")],
+                [spoken("?!‘…!’ My lamp went out.")], [spoken("I left."), *narrated("Ada said.")]]
+        wrong = [spoken("?!"), spoken("‘…!’"), *narrated("My lamp went out.")]
+        for system in (False, True):
+            with self.subTest(system=system):
+                saved, resolutions = self.get_worker_batches(chunks, good, system=system, retry=wrong, retry_index=3)
+                self.assertEqual(saved, good)
+                self.assert_worker_recovery(chunks, [*good[:3], wrong, good[4]], resolutions, exact=False, counted=False)
+                self.assert_worker_recovery(chunks, saved, resolutions, exact=False)
+                self.assert_final_cut_roles(chunks, saved)
+                retained = [[spoken(chunks[0])], good[1], good[2], [spoken(chunks[3])],
+                            [spoken("I left.’"), *narrated("Ada said.")]]
+                self.assert_worker_recovery(chunks, retained, resolutions)
+                retained[3] = wrong
+                self.assert_worker_recovery(chunks, retained, resolutions, exact=False, counted=False)
+
+        for prefix in (["‘Listen.", "I saw Tess’ Ada said."], ["‘Listen. I saw Tess’ she said."]):
+            chunks = [*prefix, *tail[:2], "The boys’ coats fell."]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[-2]
+            self.assertFalse(analysis["chunk_quote_context"]["enclosing_speech"], chunks)
+            self.assertTrue(worker.validate_segment_for_params(chunks[-2], wrong, self.params, analysis)["passed"])
+            narrated_pause = [spoken("?!"), *narrated("‘…!’", "My lamp went out.")]
+            result = worker.validate_segment_for_params(chunks[-2], narrated_pause, self.params, analysis)
+            self.assertFalse(result["passed"])
+
+    def test_reopened_turn_after_cut_checks_pause_and_neighbor_roles(self):
+        for opener, closer in ("“”", "‘’", "''", "«»", "»«", '""', "「」"):
+            chunks = ["«...", f"—»‘?…’ Then {opener}Come\n\n{opener}Right", f"inside.{closer} Ada whispered."]
+            # Step 1 retains literal single marks and strips paired speech delimiters.
+            left, right = (opener, closer) if opener in ("‘", "'") else ("", "")
+            middle = [spoken("—»"), spoken("‘?…’"), *narrated("Then"), spoken(left + "Come"), spoken(left + "Right")]
+            good = [[spoken("«...")], middle, [spoken("inside." + right), *narrated("Ada whispered.")]]
+            _, analysis, ending = pq.iter_chunk_quote_analyses(chunks)
+            self.assertEqual([(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")], analysis.get("auto_quote_pauses"))
+            self.assertEqual(opener, analysis.get("final_outer_opener"))
+            if opener in ("‘", "'"):
+                self.assertEqual(middle[-2:], analysis["regions"][-2:])
+                self.assertEqual(good[2], ending["regions"])
+            self.assertEqual(1, analysis["final_depth"])
+            for system in (False, True):
+                with self.subTest(opener=opener, system=system):
+                    self.params.model_system = system
+                    result = worker.validate_segment_for_params(chunks[1], middle, self.params, analysis)
+                    self.assertTrue(result["passed"], result["findings"])
+                    retry = [middle[0], *narrated("‘?…’"), *middle[2:]]
+                    saved, resolutions = self.get_worker_batches(chunks, good, system=system, retry=retry, retry_index=1)
+                    self.assertEqual(saved, good)
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    self.assert_final_cut_roles(chunks, saved)
+                    for at in range(1, 5):
+                        wrong = list(middle)
+                        wrong[at] = dict(wrong[at], type="SPOKEN" if at == 2 else "NARRATOR")
+                        result = worker.validate_segment_for_params(chunks[1], wrong, self.params, analysis)
+                        self.assertFalse(result["passed"], at)
+                        self.assert_worker_recovery(chunks, [good[0], wrong, good[2]], resolutions,
+                                                    exact=False, counted=False)
+
+        # A printed label can occupy a separate narrator row in an old
+        # checkpoint. A literal SYSTEM row keeps its own recovery policy.
+        for system in (False, True):
+            self.params.model_system = system
+            for source, middle, last in (
+                ("—»「…！」 Then 「待って", [spoken("—»"), spoken("…！"), *narrated("Then"), spoken("待って")],
+                 ("よ！」と叫んだ。", [spoken("よ！"), *narrated("と叫んだ。")])),
+                ("—»‘?…’\n\nQuest complete.\n\nThen “Come",
+                 [spoken("—»"), spoken("‘?…’"), {"type": "SYSTEM", "text": "Quest complete."},
+                  *narrated("Then"), spoken("Come")], ("inside.” Ada said.", [spoken("inside."), *narrated("Ada said.")])),
+            ):
+                chunks = ["«...", source, last[0]]
+                rows = [[spoken("«...")], middle, last[1]]
+                decisions = worker.get_step1_quote_decisions(chunks, self.params)
+                resolutions = [item[1] or "clean" for item in decisions]
+                self.assert_worker_recovery(chunks, rows, resolutions)
+                middle[-2] = dict(middle[-2], type="SPOKEN")
+                self.assert_worker_recovery(chunks, rows, resolutions, exact=False, counted=False)
+
+    def test_cut_scan_stops_before_the_turn_and_keeps_initial_depth(self):
+        from unittest.mock import patch
+
+        chunks = ["«...", "—»‘?…’ Then “Come\n\n“Right", "inside.” Ada whispered."]
+        with patch.object(pq, "get_single_quoted_speech_spans", wraps=pq.get_single_quoted_speech_spans) as scan:
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertEqual([(-1, 1, "SPOKEN"), (2, 5, "SPOKEN")], analysis.get("auto_quote_pauses"))
+        self.assertIn("«...—»‘?…’ Then ", [call.args[0] for call in scan.call_args_list])
+        # A split inside a parent turn can start on the pause itself.
+        nested = list(pq.iter_chunk_quote_analyses(
+            ["«...", "—»‘?…’ I left.", "Yes.”"], initial_depth=1, initial_outer_opener="“"))
+        self.assertTrue(nested[1]["chunk_quote_context"]["enclosing_speech"])
+        self.assertNotIn("auto_quote_spans", nested[1])
+        self.assertFalse(pq._has_worded_paired_quote("“Come\n\nThen\n\n“Right"))
+        for body, after in (("‘Come\n\n‘Right", "No closer."), ("‘Come\n\n'Right", "inside.’"),
+                            ("‘Come, Ada said.\n\n‘Right", "inside.’"), ("‘Come\n\nThen\n\n‘Right", "inside.’"),
+                            ("“Come\n\nThen\n\n“Right", "inside.”")):
+            analysis = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then " + body, after]))[1]
+            self.assertNotIn("check_cut_word_roles", analysis, body)
 
     def test_cut_pause_enclosing_and_open_tail_boundaries(self):
         # Direct analyze_outer_quote_regions defaults and guards.

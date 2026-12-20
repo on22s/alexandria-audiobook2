@@ -1595,7 +1595,7 @@ def is_paragraph_initial_opener(text, index):
 _CURLY_DOUBLE_MARK = re.compile("[“”]")
 
 
-def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None, *, content_marks=()):
+def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None, *, content_marks=(), keep_open_turn=False):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
 
     The stack is strict unless `continuations` is a list (#2735). Then a
@@ -1747,6 +1747,12 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
             return intervals
         if unpaired is None:
             return None
+        # For a cut pause the next chunk can finish this turn. Keep the
+        # paragraph openers together only if every paragraph reopened it.
+        if (keep_open_turn and len(stack) == 1 and reopened
+                and len(reopened) == sum(1 for _ in _BLANK_LINE.finditer(text, outer_open, end))):
+            unpaired.append((outer_open, end))
+            return intervals
         stop = _get_unpaired_opener_stop(text, outer_open, end, pairs)
         unpaired.append((outer_open, stop))
         begin = stop
@@ -1980,18 +1986,32 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     unverified_dash = False  # dash line had interior break without tag evidence
     unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
 
+    # Single-quoted speech that quotes someone in another convention (#2331).
+    # Its outer convention is the single quote, so the other marks inside it
+    # are nested speech, not the mark that opens this chunk's speech. Only
+    # spans that nest such a quote are adopted. When the chunk already pairs
+    # double quotes outside them, only a speech-shaped span is adopted, so a
+    # double-quoted book quoting in its narration keeps its analysis (#2568).
+    # The same scan supplies the failed ranges and the complete spans the
+    # analysis did not adopt. A span-start scan is not repeated (#2331).
+    (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
+     _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
+        text, mixed_siblings=mixed_siblings)
+
     # One guillemet direction per text: an opposite-direction closer must not
     # be parsed as an opener (HIGH in the app-wide review). Decided by the
     # same function the source map uses, so the two cannot disagree.
     cut_closer = -1
+    single_turn = ()
     if (auto_quote_roles is True and not initial_depth and previous_tail
             and _LEADING_PAUSE_HALF.match(text) and _TRAILING_PAUSE_HALF.search(previous_tail)):
         cut_prefix, cut_leading = _get_pause_across_cut(previous_tail, text)
         if cut_prefix and not enclosing_speech:
             enclosing_speech = _is_enclosing_cut_speech(previous_tail, cut_prefix)
-        if (cut_prefix.startswith(("«", "»")) and not enclosing_speech
-                and _has_worded_paired_quote(text[len(cut_leading):])):
-            cut_closer = len(cut_leading) - 1
+        if cut_prefix.startswith(("«", "»")) and not enclosing_speech:
+            single_turn = _get_reopened_cut_singles(text, next_head, _failed_single_ranges)
+            if single_turn or _has_worded_paired_quote(text[len(cut_leading):]):
+                cut_closer = len(cut_leading) - 1
     context["enclosing_speech"] = enclosing_speech
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[cut_closer + 1:] if cut_closer >= 0 else text)
@@ -2153,17 +2173,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             return False
         return has_local_speech_pair(index, mark)
 
-    # Single-quoted speech that quotes someone in another convention (#2331).
-    # Its outer convention is the single quote, so the other marks inside it
-    # are nested speech, not the mark that opens this chunk's speech. Only
-    # spans that nest such a quote are adopted. When the chunk already pairs
-    # double quotes outside them, only a speech-shaped span is adopted, so a
-    # double-quoted book quoting in its narration keeps its analysis (#2568).
-    # The same scan supplies the failed ranges and the complete spans the
-    # analysis did not adopt. A span-start scan is not repeated (#2331).
-    (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
-     _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
-        text, mixed_siblings=mixed_siblings)
     unresolved_sibling, confirmed = (False, [])
     if mixed_siblings and not initial_depth:
         unresolved_sibling, confirmed = _get_mixed_sibling_evidence(text, _all_single_spans)
@@ -2219,6 +2228,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                       in adopted_single_spans}
     nested_single = False
     open_single_close = None
+    if auto_quote_roles is True and initial_depth == 1 and initial_outer_opener in _SINGLE_QUOTE_OPEN_CLOSE:
+        open_single_close = _find_single_quote_closer(
+            text, 0, _single_quote_span_limit(text, 0), _SINGLE_QUOTE_OPEN_CLOSE[initial_outer_opener])
     opened_single_spans = []  # only spans the analysis actually adopted
 
     label_hints = set()
@@ -2376,6 +2388,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # next English “…” read as a nested German quote: its speech went
             # to NARRATOR, or the narration before it to SPOKEN.
             open_stack.clear()
+        if index in single_turn:
+            if not depth:
+                flush()
+                open_outer(index)
+                depth, outer_opener, saw_quote = 1, char, True
+            elif outer_continuations is not None:
+                outer_continuations.append(index)
+            current.append(char)
+            continue
         if index in single_openers and depth == 0:
             # The span is the book's speech here even though ‘ and ' are not
             # in PAIRED. Its outer delimiters are omitted like any others.
@@ -2399,6 +2420,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             continue
         if (open_single_close is not None and index == open_single_close
                 and depth == 1):
+            if outer_open is None:
+                current.append(char)
             flush()
             close_outer(index)
             depth = 0
@@ -2827,6 +2850,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result["initial_outer_opener"] = initial_outer_opener
     if depth:
         result["final_outer_opener"] = outer_opener or initial_outer_opener
+    if result["regions"] and (enclosing_speech or (depth == 1 and cut_closer >= 0)):
+        result["check_cut_word_roles"] = True
     if depth and (unverified_continuation or unresolved_cut):
         result["unverified_open_end"] = True
     if unverified_dash:
@@ -3989,28 +4014,61 @@ def _is_unsettled_pause_neighbor(text, start, end):
     return default or role != "SPOKEN"
 
 
-def _get_next_open_single_quote(open_single, text):
+def _get_cut_single_source(chunks):
+    """Keep source offsets but hide punctuation pairs from the sibling speech test."""
+    def mask(match):
+        return " " * len(match[0]) if _PAUSE_BODY.fullmatch(match[1]) else match[0]
+
+    return re.sub(rf"‘({_PAUSE_HALF})’", mask, " ".join(chunks))
+
+
+def _is_cut_single_closer(source, opener, pos):
+    # Only the next possible closer can establish a possessive. Do not
+    # recurse down a book's worth of consecutive possessive candidates.
+    limit = pos + 1
+    if _is_possessive_shaped_mark(source, pos):
+        if _is_mixed_sibling_reporting_tag(source[limit:limit + _ATTRIBUTION_WINDOW]):
+            return True
+        later = source.find(source[pos], limit)
+        while later >= 0 and not _record_single_quote_closer(source, later):
+            later = source.find(source[pos], later + 1)
+        if later >= 0:
+            limit = later + 1
+    return _record_single_quote_closer(source, pos, limit, opener)
+
+
+def _get_next_open_single_quote(open_single, text, source=None, offset=0):
     """Return the single-quote opener left open at the end of `text`, or None."""
-    if not text or (not open_single and "‘" not in text and "'" not in text):
+    if not text or (open_single is None and "‘" not in text and "'" not in text):
         return open_single
     spans, failed, _, _, _ = _scan_single_quoted_speech_spans(text)
-    if open_single:
-        closer = "’" if open_single == "‘" else "'"
+    if source is None:
+        source = text
+    if open_single is not None:
+        opener, closer = open_single
         covered = [(a, b) for a, _, _, b in _get_auto_pause_singles(text, spans)]
         pos = text.find(closer)
         while pos >= 0:
-            if (not any(a <= pos <= b for a, b in covered)
-                    and _record_single_quote_closer(text, pos)):
-                return _get_next_open_single_quote(None, text[pos + 1:])
+            if (source[offset + pos] == closer and not any(a <= pos <= b for a, b in covered)
+                    and _is_cut_single_closer(source, opener, offset + pos)):
+                return _get_next_open_single_quote(None, text[pos + 1:], source, offset + pos + 1)
             pos = text.find(closer, pos + 1)
         return open_single
+    # A local pair may end at a possessive before the nested pause
+    # and the actual closer arrive in later chunks.
+    for start, _, _, end in spans:
+        if (_is_possessive_shaped_mark(source, offset + end)
+                and not _is_cut_single_closer(source, offset + start, offset + end)):
+            return _get_next_open_single_quote(
+                (offset + start, text[end]), text[end + 1:], source, offset + end + 1)
     for start, _ in failed:
-        if not _LOCAL_ELISION.match(text, start):
-            return text[start]
+        if source[offset + start] == text[start] and not _LOCAL_ELISION.match(text, start):
+            return offset + start, _SINGLE_QUOTE_OPEN_CLOSE[text[start]]
     return None
 
 
-def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, prev_open_single=None):
+def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, prev_open_single=None,
+                             source=None, offset=0):
     """True when an outer quotation is still open right before a cut pause."""
     head = before[:-len(prefix)] if prefix else ""
     if head:
@@ -4019,7 +4077,22 @@ def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, pre
             return True
     elif prev_depth:
         return True
-    return _get_next_open_single_quote(prev_open_single, head) is not None
+    return _get_next_open_single_quote(prev_open_single, head, source, offset) is not None
+
+
+def _get_reopened_cut_singles(text, after, failed):
+    """Recognize a repeated single opener only with a closer in the next chunk."""
+    if not after or len(failed) < 2 or failed[-1][1] != len(text):
+        return ()
+    opener = text[failed[0][0]]
+    for (_, end), (following, _) in itertools.pairwise(failed):
+        if (text[following] != opener or text[end:following].strip()
+                or not _is_paragraph_continuation_opener(text, following)
+                or _is_reopen_after_attribution(text, following)):
+            return ()
+    if _find_single_quote_closer(after, 0, _single_quote_span_limit(after, 0), _SINGLE_QUOTE_OPEN_CLOSE[opener]) < 0:
+        return ()
+    return {start for start, _ in failed}
 
 
 def _is_open_worded_cut_tail(whole, open_start):
@@ -4035,7 +4108,7 @@ def _has_worded_paired_quote(text):
     if not any(char in _PAIRED_QUOTE_CHARS for char in text):
         return False
     unpaired = []
-    paired = _paired_quote_intervals(text, 0, len(text), [], unpaired)
+    paired = _paired_quote_intervals(text, 0, len(text), [], unpaired, keep_open_turn=True)
     if any(tokens(text[a + 1:b]) for a, b in paired):
         return True
     return (len(unpaired) == 1 and unpaired[0][1] == len(text)
@@ -4053,7 +4126,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, e
     # the next quote touches this one. The cut already gives us the pair.
     carried = len(prefix) + len(leading) if prefix.startswith(("«", "»")) else 0
     unpaired = []
-    paired = _paired_quote_intervals(whole, carried, len(whole), [], unpaired)
+    paired = _paired_quote_intervals(whole, carried, len(whole), [], unpaired, keep_open_turn=True)
     trailing_open = None
     if unpaired:
         if not suffix and after and len(unpaired) == 1 and unpaired[0][1] == len(whole):
@@ -6097,6 +6170,10 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     depth = initial_depth
     outer_opener = initial_outer_opener
     unverified = False
+    offset = 0
+    single_source = None
+    if auto_quote_roles is True and any(_TRAILING_PAUSE_HALF.search(c) for c in chunks):
+        single_source = _get_cut_single_source(chunks)
     open_single = None
     prev_depth, prev_opener, prev_open_single = 0, None, None
     for index, chunk in enumerate(chunks):
@@ -6106,7 +6183,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                 and _LEADING_PAUSE_HALF.match(chunk) and _TRAILING_PAUSE_HALF.search(before)):
             cut_prefix, _ = _get_pause_across_cut(before, chunk)
             if cut_prefix:
-                enclosing = _is_enclosing_cut_speech(before, cut_prefix, prev_depth, prev_opener, prev_open_single)
+                enclosing = _is_enclosing_cut_speech(
+                    before, cut_prefix, prev_depth, prev_opener, prev_open_single,
+                    single_source if index else None, offset - len(before) - 1 if index else 0)
         context = dict(initial_depth=depth, initial_outer_opener=outer_opener,
                        allow_open_end=allow_open_end or index + 1 < len(chunks),
                        unverified_continuation=unverified_parent or unverified, mixed_siblings=mixed_siblings,
@@ -6119,8 +6198,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         depth = analysis["final_depth"]
         unverified = analysis.get("unverified_open_end", False)
         outer_opener = analysis.get("final_outer_opener")
-        if auto_quote_roles is True:
-            open_single = _get_next_open_single_quote(open_single, chunk)
+        if single_source is not None:
+            open_single = _get_next_open_single_quote(open_single, chunk, single_source, offset)
+            offset += len(chunk) + 1
 
 
 def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles):
@@ -6487,7 +6567,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
     return offsets, marks, early, partial
 
 
-def _get_pause_word_roles(regions):
+def _get_pause_word_roles(regions, *, separate_labels=False):
     """Index source word roles and the marks attached to worded speech."""
     roles = []
     heads, tails = {}, {}
@@ -6496,7 +6576,7 @@ def _get_pause_word_roles(regions):
     edges = []
     gaps = []
     for region in regions:
-        roles.extend(["LABEL"] * next(sizes))
+        roles.extend(["NARRATOR" if separate_labels else "LABEL"] * next(sizes))
         start = len(roles)
         text = region["text"]
         roles.extend([region["type"]] * next(sizes))
@@ -6669,7 +6749,7 @@ def _get_source_label_mismatch(rows, regions, *, model_system=False):
     return None, normalized
 
 
-def _get_pause_mismatch(source, rows, pauses, model_system, regions):
+def _get_pause_mismatch(source, rows, pauses, model_system, regions, *, check_words=False):
     """Consume each reply mark once, in source order at its word position."""
     def folded(text):
         compact = "".join(_fold_segment_text(text).split())
@@ -6737,12 +6817,22 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
                 first = end + 1
             else:
                 texts[index] = texts[index].removesuffix(source[start])
-    if not required:
+    if not required and not check_words:
         return None
 
-    narration, heads, tails = _get_pause_word_roles(regions)
+    narration, heads, tails = _get_pause_word_roles(regions, separate_labels=check_words and not any(label_words))
     windows, adjacent, sequences = _get_pause_windows(source, required, first, heads)
     offsets, marks, early, partial = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
+    if check_words:
+        # Legacy recovery allows retained delimiters. Compare narration and
+        # enclosing or reopened speech by their source word positions.
+        for index, row in enumerate(rows):
+            start, stop = offsets[index] + label_words[index], offsets[index + 1]
+            if start == stop or row.get("type") not in ("SPOKEN", "NARRATOR"):
+                continue
+            expected = stop - start if row.get("type") == "NARRATOR" else 0
+            if stop >= len(narration) or narration[stop] - narration[start] != expected:
+                return index
     positions = iter(required)
     compact_rows = {}
     cursor = int(first and not texts[0].strip())
@@ -7133,7 +7223,8 @@ def _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles,
         end = _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system)
         if end is None:
             return None
-    if _get_pause_mismatch(chunk, rows[cursor:end], pauses, model_system, analysis["regions"]) is not None:
+    if _get_pause_mismatch(chunk, rows[cursor:end], pauses, model_system, analysis["regions"],
+                           check_words=analysis.get("check_cut_word_roles", False)) is not None:
         return None
     return end
 
