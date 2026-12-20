@@ -6,12 +6,22 @@ chunk's real frames; Qwen mode times each block from aligned tokens. No
 frame inside a chunk is invented, and mismatches still refuse.
 """
 import io
+import os
+import tempfile
 import zipfile
 import unittest
 import xml.etree.ElementTree as ET
+from unittest.mock import patch
+from urllib.parse import unquote
 
-from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
-                            validate_epub_readaloud)
+from epub_readaloud import (_EXCLUDE_METADATA, _apply_span_group_wrappers,
+                            build_epub_readaloud, get_xhtml_segments,
+                            map_spine_to_chunks, validate_epub_readaloud)
+from alexandria_alignment import load_epub
+from routers.script import extract_epub_text
+from tests.test_epub_readaloud_uri import _rewrite
+from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
+from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips
 from tests.test_epub_readaloud_sentences import SMIL, XHTML, _source_epub
 
 BODY = '<h2>Chapter 3: River Survey (2)</h2><p>The test began at dawn.</p>'
@@ -29,6 +39,574 @@ def _par_clips(smil):
              par.find(SMIL + "audio").get("clipBegin"),
              par.find(SMIL + "audio").get("clipEnd"))
             for par in smil.iter(SMIL + "par")]
+
+
+class StructuredChunkTests(unittest.TestCase):
+    """#3303: one real clip on an intact table or list, or a useful refusal."""
+
+    def _export_archive(self, body, chunks, *, media='application/xhtml+xml', qwen=False):
+        raw = _make_epub(_chapter(body), media_type=media, toc_label='A')
+        return _build(raw, chunks, qwen=qwen)[0]
+
+    def _export(self, body, chunks, *, media='application/xhtml+xml', qwen=False):
+        return _clips(self._export_archive(body, chunks, media=media, qwen=qwen))
+
+    def _check_targets(self, body, chunks, tags, *, target_texts=None, **options):
+        try:
+            clips, root = self._export(body, chunks, **options)
+        except ValueError as error:
+            self.fail(f'Expected a complete target: {error}')
+        expected = [(tag, text, f"00:00:{entry['start_frame'] / 24000:06.3f}",
+                     f"00:00:{entry['end_frame'] / 24000:06.3f}")
+                    for tag, text, entry in zip(tags, target_texts or chunks, _script_entries(chunks), strict=True)]
+        self.assertEqual(expected, clips)
+        # Ignore only new fragment ids. No inserted div, moved tail, lost
+        # attributes or split list item is admissible inside the structure.
+        original = ET.fromstring(_chapter(body))
+        self.assertEqual([el.tag for el in original.iter()], [el.tag for el in root.iter()])
+        for source, result in zip(original.iter(), root.iter(), strict=True):
+            self.assertEqual((source.text, source.tail), (result.text, result.tail))
+            for key, value in source.items():
+                self.assertEqual(value, result.get(key))
+        return root.find(XHTML + 'body')
+
+    def test_whole_lists_and_table_keep_their_structure(self):
+        for tag, content in (
+                ('ul', '<li>A</li><li>B</li>'),
+                ('ol', '<li>A</li><li>B</li>'),
+                ('dl', '<dt>A</dt><dd>B</dd>'),
+                ('table', '<tr><th>A</th></tr><tr><td>B</td></tr>')):
+            with self.subTest(tag=tag):
+                body = self._check_targets(f'<{tag} id="group">{content}</{tag}>', ['A B'], [tag])
+                self.assertEqual('group', body[0].get('id'))
+
+    def test_rows_reuse_xml_id_and_avoid_collisions(self):
+        body = self._check_targets(
+            '<table id="aa2-g-0001"><tr xml:id="head"><th>A</th><th>B</th></tr>'
+            '<tr><td>C</td><td>D</td></tr><tr><td>E</td><td>F</td></tr></table>',
+            ['A B', 'C D', 'E F'], ['tr', 'tr', 'tr'])
+        self.assertEqual(['head', 'aa2-g-0002', 'aa2-g-0003'], [row.get('id') for row in body[0]])
+
+    def test_row_groups_caption_and_cells(self):
+        self._check_targets(
+            '<table><caption><p>A</p><p>B</p></caption>'
+            '<thead><tr><th>C</th></tr><tr><th>D</th></tr></thead>'
+            '<tbody><tr><td>E</td></tr><tr><td>F</td></tr></tbody>'
+            '<tfoot><tr><td>G</td></tr><tr><td>H</td></tr></tfoot></table>',
+            ['A B', 'C D', 'E F', 'G H'], ['caption', 'thead', 'tbody', 'tfoot'])
+        self._check_targets(
+            '<table><tr><th><p>A</p><p>B</p></th><td><p>C</p><p>D</p></td></tr></table>',
+            ['A B', 'C D'], ['th', 'td'])
+
+    def test_nested_structures_choose_the_smallest_complete_target(self):
+        self._check_targets(
+            '<ol><li><ul><li>A</li><li>B</li></ul></li>'
+            '<li><table><tr><td>C</td></tr><tr><td>D</td></tr></table></li>'
+            '<li><p>E</p><p>F</p></li></ol>',
+            ['A B', 'C D', 'E F'], ['ul', 'table', 'li'])
+        self._check_targets('<dl><dt><p>A</p><p>B</p></dt><dd><p>C</p><p>D</p></dd></dl>',
+                            ['A B', 'C D'], ['dt', 'dd'])
+
+    def test_empty_and_hidden_cells_do_not_add_clips(self):
+        body = self._check_targets(
+            '<table><tr><td>A</td><td hidden="">H</td><td/>'
+            '<td aria-hidden="true">I</td><td>B</td></tr></table>',
+            ['A B'], ['tr'], target_texts=['A H I B'])
+        row = body[0][0]
+        self.assertEqual(5, len(row))
+        self.assertIn('hidden', row[1].attrib)
+        self.assertEqual('true', row[3].get('aria-hidden'))
+
+    def test_partial_groups_explain_where_to_split(self):
+        items = '<ul><li>A</li><li>B</li><li>C</li></ul>'
+        table = '<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>'
+        for markup, chunks, hint in (
+                (items, ['A B', 'C'], 'list items'),
+                (items, ['A', 'B C'], 'list items'),
+                (items.replace('C', '* * *'), ['A B', '* * *'], 'list items'),
+                ('<p>Intro</p>' + items, ['Intro A', 'B C'], 'list items'),
+                (table, ['A', 'B C', 'D'], 'table cells'),
+                (table, ['A B C', 'D'], 'table cells'),
+                ('<p>Intro</p>' + table, ['Intro A B', 'C D'], 'table cells'),
+                ('<table><tr><td><p>A</p><p>B</p></td><td>C</td></tr></table>',
+                 ['A', 'B C'], 'table cells')):
+            with self.subTest(markup=markup, chunks=chunks):
+                with self.assertRaisesRegex(ValueError, 'cannot be grouped under one wrapper.*' + hint):
+                    self._export(markup, chunks)
+
+    def test_case_policy_and_namespace(self):
+        cases = (
+            ('<OL id="list-1" class="list"><Li><A href="ch1.xhtml#list-1">Alder</A></Li><LI>Birch</LI></OL>',
+             ['Alder Birch'], 'ol', ['ol', 'li', 'a', 'li'], ['Alder', 'Birch'], 'list-1', 'list'),
+            ('<ol><LI>Alder</LI><li>Birch</li></ol>',
+             ['Alder Birch'], 'ol', ['ol', 'li', 'li'], ['Alder', 'Birch'], None, None),
+            ('<TABLE><TR id="row-1" class="row"><TD>North</TD><TD>South</TD></TR></TABLE>',
+             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], 'row-1', 'row'),
+            ('<table><TR><TD>North</TD><TD>South</TD></TR></table>',
+             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], None, None),
+            ('<DL><DT>Dogwood</DT><DD>Tree</DD><Dd>Flowering</Dd></DL>',
+             ['Dogwood Tree Flowering'], 'dl', ['dl', 'dt', 'dd', 'dd'],
+             ['Dogwood', 'Tree', 'Flowering'], None, None),
+            ('<P>Schedule</P><TABLE><TR><TD>North</TD><TD>South</TD></TR></TABLE>',
+             ['Schedule North South'], 'div', ['div', 'p', 'table', 'tr', 'td', 'td'],
+             ['Schedule', 'North', 'South'], None, None),
+        )
+        for body, chunks, target_tag, expected_tags, expected_segs, expected_id, expected_class in cases:
+            with self.subTest(body=body):
+                try:
+                    exported = self._export_archive(body, chunks, media='text/html')
+                except ValueError as error:
+                    self.fail(f'Expected mixed-case HTML group to export: {error}')
+                clips, root = _clips(exported)
+                entry = _script_entries(chunks)[0]
+                expected_clip = [(target_tag, chunks[0],
+                                  f"00:00:{entry['start_frame'] / 24000:06.3f}",
+                                  f"00:00:{entry['end_frame'] / 24000:06.3f}")]
+                self.assertEqual(expected_clip, clips)
+                body_el = root.find(XHTML + 'body')
+                descendants = list(body_el.iter())[1:]
+                self.assertEqual([XHTML + name for name in expected_tags], [el.tag for el in descendants])
+                with zipfile.ZipFile(io.BytesIO(exported)) as archive:
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                frag = smil.find(f'.//{SMIL}text').get('src').split('#', 1)[1]
+                target = next(el for el in body_el.iter() if el.get('id') == frag)
+                self.assertEqual(XHTML + target_tag, target.tag)
+                if expected_id is not None:
+                    self.assertEqual(expected_id, frag)
+                if expected_class is not None:
+                    self.assertEqual(expected_class, target.get('class'))
+                link = body_el.find('.//' + XHTML + 'a')
+                if link is not None:
+                    self.assertEqual('ch1.xhtml#list-1', link.get('href'))
+                # Reopening and re-exporting the published XHTML archive must
+                # keep each cell/item separate instead of joining adjacent words.
+                _re_root, re_segs, _re_text = get_xhtml_segments(exported, 'OEBPS/ch1.xhtml')
+                self.assertEqual(expected_segs, [seg['text'] for seg in re_segs])
+                re_clips, _ = _clips(_build(exported, chunks)[0])
+                self.assertEqual(expected_clip, re_clips)
+
+        # Both rows keep their XHTML namespace and export independently.
+        try:
+            exported_rows = self._export_archive(
+                '<TABLE><TR><TD>North</TD><TD>South</TD></TR>'
+                '<TR><TD>East</TD><TD>West</TD></TR></TABLE>',
+                ['North South', 'East West'], media='text/html')
+        except ValueError as error:
+            self.fail(f'Expected multi-row mixed-case table to export: {error}')
+        row_clips, row_root = _clips(exported_rows)
+        self.assertEqual(['tr', 'tr'], [clip[0] for clip in row_clips])
+        self.assertEqual(
+            [XHTML + name for name in ('table', 'tr', 'td', 'td', 'tr', 'td', 'td')],
+            [el.tag for el in list(row_root.find(XHTML + 'body').iter())[1:]])
+        _re_root, re_row_segs, _ = get_xhtml_segments(exported_rows, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['North', 'South', 'East', 'West'], [seg['text'] for seg in re_row_segs])
+
+        # Direct in-memory normalization preserves the XHTML namespace prefix.
+        raw_html = _make_epub(_chapter('<OL><Li>Alder</Li><LI>Birch</LI></OL>'),
+                              media_type='text/html', toc_label='A')
+        html_root, html_segs, _ = get_xhtml_segments(raw_html, 'OEBPS/ch1.xhtml', media_type='text/html')
+        html_map, _, _ = map_spine_to_chunks(html_segs, _script_entries(['Alder Birch']), allow_span=True)
+        _apply_span_group_wrappers(html_root, html_segs, html_map, set(), _EXCLUDE_METADATA)
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'li'],
+            [el.tag for el in list(html_root.find(XHTML + 'body').iter())[1:]])
+
+        # A multi-paragraph item shares a clip while its sibling has its own.
+        try:
+            exported_nested = self._export_archive(
+                '<OL><LI><P>First</P><P>Second</P></LI><LI>Third</LI></OL>',
+                ['First Second', 'Third'], media='text/html')
+        except ValueError as error:
+            self.fail(f'Expected nested mixed-case list to export: {error}')
+        _nested_clips, nested_root = _clips(exported_nested)
+        self.assertEqual(
+            [XHTML + name for name in ('ol', 'li', 'p', 'p', 'li')],
+            [el.tag for el in list(nested_root.find(XHTML + 'body').iter())[1:]])
+        _re_root, re_nested_segs, _ = get_xhtml_segments(exported_nested, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['First', 'Second', 'Third'], [seg['text'] for seg in re_nested_segs])
+        _build(exported_nested, ['First Second', 'Third'])
+
+        for body in ('<OL><Li>Alder</Li><LI>Birch</LI></OL>',
+                     '<TABLE><TR><TD>North</TD><TD>South</TD></TR></TABLE>'):
+            with self.subTest(xml_refused=body):
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization.*(table cells|list items)'):
+                    self._export(body, ['Alder Birch'] if '<OL>' in body else ['North South'])
+        for opening, closing in (('<UL>', '</UL>'),
+                                 ('<f:ul xmlns:f="urn:foreign">', '</f:ul>'),
+                                 ('<f:ul xmlns:f="http://example.org/">', '</f:ul>')):
+            with self.assertRaisesRegex(ValueError, 'cannot be grouped under one wrapper'):
+                self._export(opening + '<li>A</li><li>B</li>' + closing, ['A B'])
+
+    def test_html_group_normalization_preserves_xhtml_input_foreign_ns_and_outside_tags(self):
+        # Strictly XHTML input must keep custom tag casing intact, including
+        # when a caller passes a distinct set equal to _EXCLUDE_METADATA.
+        _clips_xml, root_xml = self._export(
+            '<ol><li><Custom>Alder</Custom></li><li>Birch</li></ol>', ['Alder Birch'])
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'Custom', XHTML + 'li'],
+            [el.tag for el in list(root_xml.find(XHTML + 'body').iter())[1:]])
+        raw_copy = _make_epub(_chapter('<ol><li><Custom>Alder</Custom></li><li>Birch</li></ol>'), toc_label='A')
+        copy_root, copy_segs, _ = get_xhtml_segments(raw_copy, 'OEBPS/ch1.xhtml')
+        copy_map, _, _ = map_spine_to_chunks(copy_segs, _script_entries(['Alder Birch']), allow_span=True)
+        _apply_span_group_wrappers(copy_root, copy_segs, copy_map, set(), set(_EXCLUDE_METADATA))
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'Custom', XHTML + 'li'],
+            [el.tag for el in list(copy_root.find(XHTML + 'body').iter())[1:]])
+
+        # Foreign SVG and MathML descendants inside an accepted text/html group
+        # keep their exact namespace and local names (covering URIs both above
+        # and below the XHTML namespace lexicographically).
+        svg_ns = '{http://www.w3.org/2000/svg}'
+        math_ns = '{http://www.w3.org/1998/Math/MathML}'
+        _clips_svg, root_svg = self._export(
+            '<OL><Li><svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g1"/></svg>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi></mrow></math> Alder</Li>'
+            '<LI>Birch</LI></OL>', ['x Alder Birch'], media='text/html')
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', svg_ns + 'svg', svg_ns + 'linearGradient',
+             math_ns + 'math', math_ns + 'mrow', math_ns + 'mi', XHTML + 'li'],
+            [el.tag for el in list(root_svg.find(XHTML + 'body').iter())[1:]])
+
+        # XHTML children of a foreign container still have HTML names.
+        for foreign_uri in ('urn:foreign', 'http://example.org/'):
+            with self.subTest(foreign_uri=foreign_uri):
+                foreign_ns = '{' + foreign_uri + '}'
+                _clips_foreign, root_foreign = self._export(
+                    f'<f:table xmlns:f="{foreign_uri}"><TR xmlns="http://www.w3.org/1999/xhtml">'
+                    '<TD>North</TD><TD>South</TD></TR>'
+                    '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
+                    ['North South', 'Other'], media='text/html')
+                self.assertEqual(
+                    [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'p'],
+                    [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
+
+    def test_html_siblings_and_ancestors_round_trip(self):
+        group = '<OL><Li>Alder</Li><LI>Birch</LI></OL>'
+        for body, tags in (
+            (group + '<P>Cedar</P><P>Elm</P>', ['ol', 'p', 'p']),
+            (group + '<UL><LI>Cedar</LI><LI>Elm</LI></UL>', ['ol', 'li', 'li']),
+            ('<UL><LI><DIV>' + group + '<P>Cedar</P><P>Elm</P></DIV></LI></UL>', ['ol', 'p', 'p']),
+        ):
+            with self.subTest(body=body):
+                chunks = ['Alder Birch', 'Cedar', 'Elm']
+                output = self._export_archive(body, chunks, media='text/html')
+                clips, root = _clips(output)
+                self.assertEqual(tags, [clip[0] for clip in clips])
+                self.assertEqual([el.tag.lower() for el in ET.fromstring(_chapter(body)).iter()],
+                                 [el.tag for el in root.iter()])
+                segments = get_xhtml_segments(output, 'OEBPS/ch1.xhtml')[1]
+                self.assertEqual(['Alder', 'Birch', 'Cedar', 'Elm'], [s['text'] for s in segments])
+                self.assertEqual(clips, _clips(_build(output, chunks)[0])[0])
+
+    def test_html_last_id_and_first_class_win_before_navigation_and_smil(self):
+        for attributes, classes in (
+            ('ID="other" id="nav:grove"', 'CLASS="Voice" class="other"'),
+            ('id="other" ID="nav:grove"', 'class="Voice" CLASS="other"'),
+            ('ID="nav:grove"', 'CLASS="Voice"'),
+        ):
+            with self.subTest(attributes=attributes, classes=classes):
+                body = (f'<OL {attributes} {classes}><LI>Alder</LI>'
+                        '<LI><A HREF="#nav:grove">Birch</A></LI></OL>')
+                raw = _make_epub(_chapter(body), media_type='TEXT/HTML; charset=UTF-8', toc_label='Alder')
+                raw = _rewrite(raw, 'OEBPS/nav.xhtml', b'ch1.xhtml"', b'ch1.xhtml#nav%3Agrove"')
+                root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[0]
+                target = root.find('.//' + XHTML + 'ol')
+                self.assertIsNotNone(target)
+                self.assertEqual({'id': 'nav:grove', 'class': 'Voice'}, target.attrib)
+                for _ in range(2):
+                    raw = _build(raw, ['Alder Birch'])[0]
+                    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                        nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+                        page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                        smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                    self.assertEqual('ch1.xhtml#nav:grove', unquote(nav.find('.//' + XHTML + 'a').get('href')))
+                    self.assertEqual('ch1.xhtml#nav:grove', unquote(smil.find('.//' + SMIL + 'text').get('src')))
+                    self.assertEqual({'id': 'nav:grove', 'class': 'Voice'}, page.find('.//' + XHTML + 'ol').attrib)
+                    self.assertEqual({'href': '#nav:grove'}, page.find('.//' + XHTML + 'a').attrib)
+
+    def test_html_links_keep_first_destination_and_data_on_reexport(self):
+        for attributes in (
+            'href="#Vale" HREF="#Rise" data-kind="x" DATA-KIND="y" id="First" ID="Last"',
+            'HREF="#Vale" href="#Rise" DATA-KIND="x" data-kind="y" ID="First" id="Last"',
+            'Href="#Vale" Data-Kind="x" Id="Last"',
+        ):
+            with self.subTest(attributes=attributes):
+                body = (f'<p><a {attributes}>Brook</a></p>'
+                        '<p id="Vale">Fern</p><p id="Rise">Grove</p>')
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Brook')
+                for _ in range(2):
+                    raw = _build(raw, ['Brook', 'Fern', 'Grove'])[0]
+                    page = _clips(raw)[1]
+                    link = page.find('.//' + XHTML + 'a')
+                    self.assertEqual({'href': '#Vale', 'data-kind': 'x', 'id': 'Last'}, link.attrib)
+                    self.assertEqual('Fern', page.find(f".//*[@id='{link.get('href')[1:]}']").text)
+
+    def test_html_mixed_case_id_collisions_match_extraction_and_toc(self):
+        cases = (
+            ('ID="First" id="Last"', 'Last'),
+            ('id="First" ID="Last"', 'Last'),
+            ('ID="Last" id="First"', 'First'),
+            ('id="Last" ID="First"', 'First'),
+            ('ID="" id="Last"', 'Last'),
+            ('id="" ID="Last"', 'Last'),
+            ('ID="First" id=""', ''),
+            ('id="First" ID=""', ''),
+        )
+        for attributes, winner in cases:
+            for target in ('First', 'Last'):
+                with self.subTest(attributes=attributes, target=target):
+                    body = f'<p>Alder</p><p {attributes}>Birch</p>'
+                    raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Canopy')
+                    raw = _rewrite(raw, 'OEBPS/nav.xhtml', b'ch1.xhtml"', f'ch1.xhtml#{target}"'.encode())
+                    extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                    expected = 'Alder\n\nCanopy\n\nBirch' if target == winner else 'Alder\n\nBirch'
+                    chunks = ['Alder', 'Canopy Birch'] if target == winner else ['Alder', 'Birch']
+                    self.assertEqual(expected, extracted)
+                    built = _build(raw, chunks)[0]
+                    validate_epub_readaloud(built)
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                    paragraphs = page.findall('.//' + XHTML + 'p')
+                    if winner:
+                        self.assertEqual({'id': winner}, paragraphs[1].attrib)
+                    else:
+                        self.assertTrue(paragraphs[1].get('id', '').startswith('aa2-p-'))
+                    self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=built))
+                    self.assertEqual(['Alder', 'Birch'],
+                                     [s['text'] for s in get_xhtml_segments(built, 'OEBPS/ch1.xhtml')[1]])
+                    _build(built, chunks)
+
+    def test_html_mixed_case_aria_hidden_collisions_match_extraction_and_load(self):
+        def _load_words(archive_bytes):
+            with tempfile.NamedTemporaryFile(suffix='.epub', delete=False) as handle:
+                handle.write(archive_bytes)
+                temp_path = handle.name
+            try:
+                return load_epub(temp_path).split()
+            finally:
+                os.unlink(temp_path)
+
+        cases = (
+            ('ARIA-HIDDEN="false" aria-hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" ARIA-HIDDEN="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="true" ARIA-HIDDEN="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" Aria-Hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('Aria-Hidden="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN=" TRUE " aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': ' TRUE '}),
+            ('ARIA-HIDDEN="false" Aria-Hidden="true" aria-hidden="false"',
+             ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN="true" aria-hidden="false" ACCESSKEY="x" CLASS="Voice"',
+             ['Alder', 'Birch'], {'aria-hidden': 'true', 'accesskey': 'x', 'class': 'Voice'}),
+            ('ARIA-HIDDEN="false" aria-hidden="false"',
+             ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
+        )
+        for attributes, expected, expected_attrib in cases:
+            with self.subTest(attributes=attributes):
+                body = f'<p>Alder</p><p {attributes}>Quiet</p><p>Birch</p>'
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Alder')
+                self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=raw).split())
+                self.assertEqual(expected, _load_words(raw))
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
+                built = _build(raw, expected)[0]
+                validate_epub_readaloud(built)
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                middle = page.findall('.//' + XHTML + 'p')[1]
+                observed = {k: v for k, v in middle.attrib.items() if k != 'id'}
+                self.assertEqual(expected_attrib, observed)
+                self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=built).split())
+                self.assertEqual(expected, _load_words(built))
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(built, 'OEBPS/ch1.xhtml')[1]])
+                _build(built, expected)
+
+    def test_html_ids_are_reserved_and_checked_before_grouping(self):
+        raw = _make_epub(_chapter('<P ID="same">Alder</P><P id="same">Birch</P>'), media_type='text/html')
+        with self.assertRaisesRegex(ValueError, 'Duplicate element id in spine document: same'):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        try:
+            _, root = self._export(
+                '<OL ID="earlier" id=""><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+                ['Alder Birch', 'Elm'], media='text/html')
+        except ValueError as error:
+            self.fail(f'The generated ID must avoid existing HTML IDs: {error}')
+        ol = root.find('.//' + XHTML + 'ol')
+        p = root.find('.//' + XHTML + 'p')
+        self.assertIsNotNone(ol)
+        self.assertIsNotNone(p)
+        self.assertEqual('aa2-g-0002', ol.get('id'))
+        self.assertEqual('aa2-g-0001', p.get('id'))
+        _, root_later = self._export(
+            '<OL ID="" id="later"><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+            ['Alder Birch', 'Elm'], media='text/html')
+        ol_later = root_later.find('.//' + XHTML + 'ol')
+        self.assertIsNotNone(ol_later)
+        self.assertEqual('later', ol_later.get('id'))
+
+    def test_html_table_attributes_preserve_reading_order(self):
+        body = ('<TABLE SUMMARY="Schedule"><TR HIDDEN=""><TD COLSPAN="2">North</TD><TD>South</TD></TR>'
+                '<TR ARIA-HIDDEN="true"><TD>Quiet</TD><TD>Secret</TD></TR></TABLE>')
+        raw = _make_epub(_chapter(body), media_type='text/html', toc_label='North')
+        segments = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]
+        self.assertEqual(['North', 'South'], [s['text'] for s in segments])
+        aligned = _build(raw, ['North South'], qwen=True)[0]
+        segments = get_xhtml_segments(aligned, 'OEBPS/ch1.xhtml')[1]
+        self.assertEqual(['North', 'South'], [s['text'] for s in segments])
+        for _ in range(2):
+            self.assertEqual(['North', 'South'], extract_epub_text('synthetic.epub', archive_bytes=raw).split())
+            segments = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]
+            self.assertEqual(['North', 'South'], [s['text'] for s in segments])
+            raw = _build(raw, ['North South'])[0]
+            clips, root = _clips(raw)
+            self.assertEqual([('tr', 'North South', '00:00:00.000', '00:00:00.550')], clips)
+            table = root.find('.//' + XHTML + 'table')
+            self.assertEqual({'summary': 'Schedule'}, table.attrib)
+            self.assertEqual({'colspan': '2'}, table[0][0].attrib)
+            self.assertNotIn('hidden', table[0].attrib)
+            self.assertEqual({'aria-hidden': 'true'}, table[1].attrib)
+
+    def test_html_qualified_attributes_and_foreign_names(self):
+        body = ('<P xmlns:f="urn:foreign" xmlns:h="http://www.w3.org/1999/xhtml" '
+                'ID="Real" h:id="Qualified" f:MixedCase="Value" f:hidden="Yes">Alder'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><linearGradient/></svg>'
+                '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow MixedCase="Keep"/></math>'
+                '<f:MixedCase UpperAttr="Keep" f:hidden="Yes"/></P>')
+        try:
+            clips, root = self._export(body, ['Alder'], media='text/html')
+        except ValueError as error:
+            self.fail(f'Qualified attributes must survive serialization: {error}')
+        self.assertEqual('p', clips[0][0])
+        result = root.find('.//' + XHTML + 'p')
+        self.assertEqual({'id': 'Real', XHTML + 'id': 'Qualified', '{urn:foreign}MixedCase': 'Value',
+                          '{urn:foreign}hidden': 'Yes'}, result.attrib)
+        original = ET.fromstring(_chapter(body)).find('.//' + XHTML + 'P')
+        self.assertEqual([(el.tag, el.attrib) for child in original for el in child.iter()],
+                         [(el.tag, el.attrib) for child in result for el in child.iter()])
+
+    def test_only_html_media_folds_names(self):
+        body = '<p ID="Upper" id="Lower" CLASS="Voice" ARIA-HIDDEN="true"><Custom>Alder</Custom></p>'
+        for media in ('application/xhtml+xml', 'application/other-html', 'text/plain'):
+            with self.subTest(media=media):
+                raw = _make_epub(_chapter(body), media_type=media)
+                root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[0]
+                self.assertEqual(ET.fromstring(body).attrib, root.find('.//' + XHTML + 'p').attrib)
+                self.assertIsNotNone(root.find('.//' + XHTML + 'Custom'))
+        raw = _make_epub(_chapter('<p HIDDEN="yes">Alder</p>'), media_type='application/other-html')
+        root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')[0]
+        self.assertEqual({}, root.find('.//' + XHTML + 'p').attrib)
+
+    def test_html_case_folding_is_ascii_only(self):
+        # HTML name folding applies only to ASCII A-Z, so Kelvin sign and
+        # Turkish dotted/dotless I stay distinct and never collapse or decompose.
+        for extra, expected_extra in (('', {}), (' CLASS="Voice"', {'class': 'Voice'})):
+            with self.subTest(extra=extra):
+                body = f'<p data-Kind="one" data-kind="two" data-İ="three" data-ı="four"{extra}>Alder</p>'
+                expected_attrs = {'data-Kind': 'one', 'data-kind': 'two',
+                                  'data-İ': 'three', 'data-ı': 'four', **expected_extra}
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Alder')
+                root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Alder'], [segment['text'] for segment in segments])
+                self.assertEqual(expected_attrs, root.find('.//' + XHTML + 'p').attrib)
+                built = _build(raw, ['Alder'])[0]
+                validate_epub_readaloud(built)
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    page = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                observed = {k: v for k, v in page.find('.//' + XHTML + 'p').attrib.items() if k != 'id'}
+                self.assertEqual(expected_attrs, observed)
+                _build(built, ['Alder'])
+
+        for tag, attr_prefix in (('Key', 'data-'), ('KEY', 'DATA-')):
+            with self.subTest(tag=tag):
+                body = (f'<p><{tag} {attr_prefix}Key="Unicode" {attr_prefix}key="ASCII" '
+                        f'{attr_prefix}İ="Dotted" {attr_prefix}ı="Dotless">Alder</{tag}></p>')
+                raw = _make_epub(_chapter(body), media_type='text/html')
+                root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Alder'], [segment['text'] for segment in segments])
+                child = root.find('.//' + XHTML + 'p')[0]
+                self.assertEqual(XHTML + 'Key', child.tag)
+                self.assertEqual({'data-Key': 'Unicode', 'data-key': 'ASCII',
+                                  'data-İ': 'Dotted', 'data-ı': 'Dotless'}, child.attrib)
+
+    def test_group_target_honors_html_case_on_an_in_memory_tree(self):
+        root = ET.fromstring(_chapter('<OL id="grove"><li>Alder</li><li>Birch</li></OL>'))
+        items = root.findall('.//' + XHTML + 'li')
+        segments = [dict(element=item, text=item.text, fragment=None) for item in items]
+        mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['Alder Birch']), allow_span=True)
+        with self.assertRaisesRegex(ValueError, 'cannot hold a wrapper'):
+            _apply_span_group_wrappers(root, segments, mapping, set())
+        try:
+            rows = _apply_span_group_wrappers(root, segments, mapping, set(), _EXCLUDE_METADATA)
+        except ValueError as error:
+            self.fail(f'HTML grouping must recognize the uppercase list: {error}')
+        self.assertEqual(['grove'], [row['fragment'] for row in rows])
+
+    def test_html_grouping_never_rewrites_the_table(self):
+        writes = []
+
+        class TrackedElement(ET.Element):
+            def __setattr__(self, name, value):
+                if name in ('tag', 'attrib'):
+                    writes.append((name, value))
+                super().__setattr__(name, value)
+
+        body = ('<table xmlns:f="urn:foreign" f:MixedCase="City">'
+                + '<TR><td class="City">North</td><TD>South</TD></TR>' * 8 + '</table>')
+        raw = _make_epub(_chapter(body), media_type='text/html')
+        parser = ET.XMLParser(target=ET.TreeBuilder(element_factory=TrackedElement))
+        root = ET.fromstring(_chapter(body), parser)
+        with patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
+            _, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual([('tag', XHTML + name) for name in ('tr', 'td') * 8], writes)
+        mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['North South'] * 8), allow_span=True)
+        writes.clear()
+        rows = _apply_span_group_wrappers(root, segments, mapping, set(), _EXCLUDE_METADATA)
+        self.assertEqual(8, len(rows))
+        self.assertEqual([], writes)
+
+    def test_mismatch_names_the_audio_chunk_and_only_relevant_structures(self):
+        table = ' Split the chunk between table cells.'
+        items = ' Split the chunk between list items.'
+        for markup, suffix in (
+                (None, ''),
+                ('<p>A</p>', ''),
+                ('<td>A</td>', table),
+                ('<li>A</li>', items),
+                ('<li><table><tr><td>A</td></tr></table></li>', table + items),
+                ('<ul xmlns="">A</ul>', ''),
+                ('<table xmlns="urn:foreign">A</table>', '')):
+            with self.subTest(markup=markup):
+                segments = _spine('First', 'Second', 'Third', 'A')
+                if markup is not None:
+                    segments[-1]['element'] = ET.fromstring(_chapter(markup)).find(XHTML + 'body')[0]
+                entries = _script_entries(['First', 'Second', 'Third', 'Wrong'])
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization') as caught:
+                    map_spine_to_chunks(segments, entries, allow_span=True)
+                message = str(caught.exception)
+                self.assertTrue(message.endswith('at audio chunk 4 in book order)' + suffix), message)
+
+    def test_combined_row_preserves_chunk_range_text_and_reserved_fragment(self):
+        raw = _make_epub(_chapter('<p>Intro</p><ul><li>A</li><li>B C</li></ul>'), toc_label='Intro')
+        root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        entries = _script_entries(['Intro', 'A B', 'C'])
+        mapping, _, _ = map_spine_to_chunks(segments, entries, allow_span=True)
+        assigned = set()
+        rows = _apply_span_group_wrappers(root, segments, mapping, assigned)
+        self.assertEqual([mapping[0], {
+            'fragment': 'aa2-g-0001', 'text': 'A B C', 'segment_index': 1,
+            'chunk_indexes': [1, 2], 'span_group': 1,
+            'start_frame': entries[1]['start_frame'], 'end_frame': entries[2]['end_frame'],
+        }], rows)
+        self.assertEqual({'aa2-g-0001'}, assigned)
+        self.assertEqual(rows[1]['fragment'], root.find('.//' + XHTML + 'ul').get('id'))
+
+    def test_mismatched_audio_still_refuses_before_grouping(self):
+        with self.assertRaisesRegex(ValueError, 'spans multiple spine segments.*list items'):
+            self._export('<ul><li>A</li><li>B</li></ul>', ['A Wrong'])
+
+    def test_qwen_keeps_individual_item_times(self):
+        clips, _ = self._export('<ul><li>A</li><li>B</li></ul>', ['A B'], qwen=True)
+        self.assertEqual([('li', 'A', '00:00:00.000', '00:00:00.250'),
+                          ('li', 'B', '00:00:00.250', '00:00:00.500')], clips)
 
 
 class SpanMappingTests(unittest.TestCase):
@@ -197,10 +775,12 @@ class SpanBuildTests(unittest.TestCase):
                 self.assertEqual(2, len(clips), clips)
                 self.assertTrue(clips[0][0].endswith("#" + wrappers[0].get("id")), clips)
 
-    def test_cpu_mode_refuses_list_items(self):
+    def test_cpu_mode_targets_complete_list(self):
         body = '<ul><li>Chapter 3: River Survey (2)</li><li>The test began at dawn.</li></ul>'
-        with self.assertRaisesRegex(ValueError, "cannot be grouped under one wrapper"):
-            self._cpu_wrappers(body)
+        wrappers, clips = self._cpu_wrappers(body)
+        self.assertEqual([], wrappers)
+        target = self.document.find(XHTML + "body/" + XHTML + "ul")
+        self.assertEqual([("ch1.xhtml#" + target.get("id"), "00:00:00.000", "00:00:04.000")], clips)
 
     def test_qwen_mode_times_each_block_from_its_own_tokens(self):
         words = ["Chapter", "3", "River", "Survey", "2", "The", "test", "began", "at", "dawn"]
