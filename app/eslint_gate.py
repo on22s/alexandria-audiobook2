@@ -34,9 +34,11 @@ def get_targets(root):
 def get_eslint(tools):
     """Return the pinned ESLint entry point, or raise if missing or unpinned."""
     manifest = json.loads((tools / "package.json").read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{tools / 'package.json'} must contain a JSON object")
     dependencies = manifest.get("dependencies")
     for name in ("eslint", "parse5", "entities"):
-        if not isinstance(dependencies, dict) or name not in dependencies:
+        if not isinstance(dependencies, dict) or not isinstance(dependencies.get(name), str) or not dependencies[name]:
             raise ValueError(f"{tools / 'package.json'} must pin {name} in dependencies")
     for name, pin in dependencies.items():
         package = tools / "node_modules" / name / "package.json"
@@ -45,6 +47,22 @@ def get_eslint(tools):
         installed = json.loads(package.read_text(encoding="utf-8"))["version"]
         if installed != pin:
             raise RuntimeError(f"Required version: {name} {pin}, installed {installed}")
+    lock_path = tools / "package-lock.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    packages = lock.get("packages") if isinstance(lock, dict) else None
+    if not isinstance(packages, dict):
+        raise ValueError(f"{lock_path} must contain a packages object")
+    root_entry = packages.get("")
+    root_deps = root_entry.get("dependencies") if isinstance(root_entry, dict) else None
+    if not isinstance(root_deps, dict):
+        raise ValueError(f"{lock_path} must declare root dependencies")
+    for name, pin in dependencies.items():
+        if root_deps.get(name) != pin:
+            raise ValueError(f"{lock_path} root pin for {name} is {root_deps.get(name)}, expected {pin}")
+        locked_entry = packages.get(f"node_modules/{name}")
+        locked = locked_entry.get("version") if isinstance(locked_entry, dict) else None
+        if locked != pin:
+            raise ValueError(f"{lock_path} locks {name} {locked}, expected {pin}")
     entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
     if not entry.is_file():
         raise FileNotFoundError(f"ESLint executable is missing in {tools}")

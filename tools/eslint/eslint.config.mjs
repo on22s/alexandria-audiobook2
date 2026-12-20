@@ -6,19 +6,70 @@ import { html, parse } from "parse5";
 
 // Complete WHATWG JavaScript MIME type essence list
 // (https://mimesniff.spec.whatwg.org/#javascript-mime-type),
-// case-insensitive with optional surrounding whitespace and parameters.
+// case-insensitive with optional ASCII whitespace and parameters.
 const CLASSIC_JS_MIME_RE =
-  /^\s*(?:application\/(?:ecmascript|javascript|x-ecmascript|x-javascript)|text\/(?:ecmascript|javascript(?:1\.[0-5])?|jscript|livescript|x-ecmascript|x-javascript))\s*(?:;[\s\S]*)?$/i;
+  /^[\t\n\f\r ]*(?:application\/(?:ecmascript|javascript|x-ecmascript|x-javascript)|text\/(?:ecmascript|javascript(?:1\.[0-5])?|jscript|livescript|x-ecmascript|x-javascript))[\t\n\f\r ]*(?:;[\s\S]*)?$/i;
 
-function classifyScriptType(attrs) {
-  if (attrs.some(attr => attr.name === "src")) {
+// Legacy HTML <script language="..."> fallback when type is absent:
+// "text/" + language must be an exact JS MIME type essence match.
+const CLASSIC_JS_LANG_RE =
+  /^(?:ecmascript|javascript(?:1\.[0-5])?|jscript|livescript|x-ecmascript|x-javascript)$/i;
+
+const DECLARATIVE_SHADOW_HOSTS = new Set([
+  "article", "aside", "blockquote", "body", "div", "footer",
+  "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav",
+  "p", "section", "span",
+]);
+
+const FORBIDDEN_CUSTOM_ELEMENTS = new Set([
+  "annotation-xml", "color-profile", "font-face", "font-face-src",
+  "font-face-uri", "font-face-format", "font-face-name", "missing-glyph",
+]);
+
+function isDeclarativeShadowHost(node) {
+  if (node?.namespaceURI !== html.NS.HTML) {
+    return false;
+  }
+  if (DECLARATIVE_SHADOW_HOSTS.has(node.tagName)) {
+    return true;
+  }
+  return node.tagName.includes("-") && !FORBIDDEN_CUSTOM_ELEMENTS.has(node.tagName);
+}
+
+function isDeclarativeShadowTemplate(node) {
+  if (node.tagName !== "template" || node.namespaceURI !== html.NS.HTML || !node.content) {
+    return false;
+  }
+  const mode = node.attrs?.find(attr => attr.name === "shadowrootmode" && !attr.namespace)?.value;
+  if (!mode || !/^(?:open|closed)$/i.test(mode)) {
+    return false;
+  }
+  return isDeclarativeShadowHost(node.parentNode);
+}
+
+function classifyScriptType(attrs, namespaceURI) {
+  const isSvg = namespaceURI === html.NS.SVG;
+  const isExternal = isSvg
+    ? attrs.some(attr => attr.name === "href" && (!attr.namespace || attr.namespace === html.NS.XLINK))
+    : attrs.some(attr => attr.name === "src" && !attr.namespace);
+  if (isExternal) {
     return null;
   }
-  const type = attrs.find(attr => attr.name === "type")?.value;
-  if (!type || CLASSIC_JS_MIME_RE.test(type)) {
-    return "classic";
+  const typeAttr = attrs.find(attr => attr.name === "type" && !attr.namespace);
+  if (typeAttr !== undefined) {
+    const type = typeAttr.value;
+    if (!type || CLASSIC_JS_MIME_RE.test(type)) {
+      return "classic";
+    }
+    return /^module$/i.test(type) ? "module" : null;
   }
-  return /^module$/i.test(type) ? "module" : null;
+  if (!isSvg) {
+    const language = attrs.find(attr => attr.name === "language" && !attr.namespace)?.value;
+    if (language && !CLASSIC_JS_LANG_RE.test(language)) {
+      return null;
+    }
+  }
+  return "classic";
 }
 
 // parse5 coalesces CDATA, character references and ordinary text into one
@@ -114,15 +165,20 @@ function createHtmlScriptProcessor() {
     preprocess(text, filename) {
       const blocks = [];
       const document = parse(text, { scriptingEnabled: true, sourceCodeLocationInfo: true });
+      const shadowHosts = new Set();
       const stack = [document];
       while (stack.length) {
         const node = stack.pop();
         if (node.tagName === "script" &&
             (node.namespaceURI === html.NS.HTML || node.namespaceURI === html.NS.SVG)) {
-          const kind = classifyScriptType(node.attrs);
+          const kind = classifyScriptType(node.attrs, node.namespaceURI);
           if (kind && node.childNodes.length) {
             blocks.push(getScriptBlock(text, node, kind, blocks.length));
           }
+        }
+        if (isDeclarativeShadowTemplate(node) && !shadowHosts.has(node.parentNode)) {
+          shadowHosts.add(node.parentNode);
+          stack.push(node.content);
         }
         for (let i = (node.childNodes?.length ?? 0) - 1; i >= 0; i--) {
           stack.push(node.childNodes[i]);

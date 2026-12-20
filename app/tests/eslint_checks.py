@@ -62,7 +62,16 @@ class EslintGateTests(unittest.TestCase):
         self.assertEqual(expected, status, output.getvalue())
         return output.getvalue()
 
-    def copy_tools(self, *, pins=None, ignores=None, config_override=None, link_modules=True):
+    def copy_tools(
+        self,
+        *,
+        pins=None,
+        ignores=None,
+        config_override=None,
+        link_modules=True,
+        include_lock=True,
+        lock_override=None,
+    ):
         tools = self.root / "tools-copy"
         shutil.rmtree(tools, ignore_errors=True)
         tools.mkdir()
@@ -73,6 +82,14 @@ class EslintGateTests(unittest.TestCase):
         if pins is not None:
             manifest["dependencies"] = pins
         (tools / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if include_lock:
+            if lock_override is None:
+                lock_text = (eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8")
+            elif isinstance(lock_override, str):
+                lock_text = lock_override
+            else:
+                lock_text = json.dumps(lock_override)
+            (tools / "package-lock.json").write_text(lock_text, encoding="utf-8")
         if config_override is not None:
             config = config_override
         else:
@@ -265,6 +282,115 @@ class EslintGateTests(unittest.TestCase):
         output = self.check(SHARED, 2)
         self.assertIn(f"index.html:1:{page.index('const') + 1}: fatal Parsing error", output)
 
+    def test_svg_external_attributes_ignore_src_and_skip_href(self):
+        for markup in (
+            '<svg><script src="">if (true) ping();</script></svg>',
+            '<svg><script src="/local.js">if (true) ping();</script></svg>',
+            '<svg><script foo:href="local.js">if (true) ping();</script></svg>',
+            '<script href="/local.js">if (true) ping();</script>',
+            '<script xlink:href="/local.js">if (true) ping();</script>',
+        ):
+            with self.subTest(executable=markup):
+                self.write_page(raw_html=markup)
+                output = self.check(SHARED, 1)
+                self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
+
+        for markup in (
+            '<svg><script href="local.js">if (</script></svg>',
+            '<svg><script href="">if (</script></svg>',
+            '<svg><script href>if (</script></svg>',
+            '<svg><script xlink:href="local.js">if (</script></svg>',
+            '<svg><script xlink:href="">if (</script></svg>',
+            '<svg><script type="module" href="local.js">export {</script></svg>',
+        ):
+            with self.subTest(external=markup):
+                self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
+    def test_declarative_shadow_root_traversal_and_inert_templates(self):
+        for markup in (
+            '<div><template shadowrootmode="open"><script>if (true) ping();</script></template></div>',
+            '<section><template shadowrootmode="CLOSED"><script>if (true) ping();</script></template></section>',
+            '<p><template shadowrootmode="open"><script>if (true) ping();</script></template></p>',
+            '<my-widget><template shadowrootmode="open"><script>if (true) ping();</script></template></my-widget>',
+            '<a-!><template shadowrootmode="open"><script>if (true) ping();</script></template></a-!>',
+            '<div><template shadowrootmode="open"><article><template shadowrootmode="closed">'
+            '<svg><script>if (a &lt; b) ping();</script></svg></template></article></template></div>',
+            '<div><template shadowrootmode="foo"><script>if (</script></template>'
+            '<template shadowrootmode="open"><script>if (true) ping();</script></template></div>',
+        ):
+            with self.subTest(attached=markup):
+                self.write_page(raw_html=markup)
+                output = self.check(SHARED, 1)
+                self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
+
+        for markup in (
+            '<template><script>if (</script></template>',
+            '<div><template shadowrootmode="foo"><script>if (</script></template></div>',
+            '<div><template shadowrootmode=" open "><script>if (</script></template></div>',
+            '<form><template shadowrootmode="open"><script>if (</script></template></form>',
+            '<a><template shadowrootmode="open"><script>if (</script></template></a>',
+            '<button><template shadowrootmode="open"><script>if (</script></template></button>',
+            '<font-face><template shadowrootmode="open"><script>if (</script></template></font-face>',
+            '<template><div><template shadowrootmode="open"><script>if (</script></template></div></template>',
+            '<svg><foreignObject><template shadowrootmode="open"><script>if (</script></template></foreignObject></svg>',
+            '<div><template shadowrootmode="open"><span>ok</span></template>'
+            '<template shadowrootmode="open"><script>if (</script></template></div>',
+            '<div><template shadowrootmode="open"><template shadowrootmode="closed">'
+            '<script>if (</script></template></template></div>',
+        ):
+            with self.subTest(inert=markup):
+                self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
+    def test_mime_whitespace_is_ascii_only(self):
+        for markup in (
+            '<script type="&#160;text/javascript">if (</script>',
+            '<script type="text/javascript&#160;">if (</script>',
+            '<script type="\u2003text/javascript">if (</script>',
+            '<script type="\x0btext/javascript">if (</script>',
+        ):
+            with self.subTest(inert=markup):
+                self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
+        ascii_padded = '<script type="\t\f text/javascript\t\f ; charset=utf-8">if (true) ping();</script>'
+        self.write_page(raw_html=ascii_padded)
+        output = self.check(SHARED, 1)
+        self.assertIn(f"index.html:1:{ascii_padded.index('ping') + 1}: curly", output)
+
+    def test_html_language_attribute_fallback(self):
+        for markup in (
+            '<script language="">if (true) ping();</script>',
+            '<script language="javascript">if (true) ping();</script>',
+            '<script language="JavaScript1.5">if (true) ping();</script>',
+            '<script language="ecmascript">if (true) ping();</script>',
+            '<script language="jscript">if (true) ping();</script>',
+            '<script language="livescript">if (true) ping();</script>',
+            '<script language="x-javascript">if (true) ping();</script>',
+            '<script language="x-ecmascript">if (true) ping();</script>',
+            '<script language="vbscript" type="">if (true) ping();</script>',
+            '<svg><script language="vbscript">if (true) ping();</script></svg>',
+        ):
+            with self.subTest(executable=markup):
+                self.write_page(raw_html=markup)
+                output = self.check(SHARED, 1)
+                self.assertIn(f"index.html:1:{markup.index('ping') + 1}: curly", output)
+
+        for markup in (
+            '<script language="vbscript">if (</script>',
+            '<script language="python">if (</script>',
+            '<script language="javascript1.6">if (</script>',
+            '<script language=" javascript">if (</script>',
+            '<script language="javascript ">if (</script>',
+            '<script language="javascript; charset=utf-8">if (</script>',
+            '<script language=" ">if (</script>',
+            '<script language="javascript" type="text/plain">if (</script>',
+        ):
+            with self.subTest(inert=markup):
+                self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
     def test_inline_module_scripts_parse_as_module_alongside_classic_scripts(self):
         clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
         self.write_page(
@@ -413,6 +539,52 @@ class EslintGateTests(unittest.TestCase):
 
                 missing = self.copy_tools(pins={k: v for k, v in pins.items() if k != name})
                 self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=missing))
+
+                empty_pin = self.copy_tools(pins={**pins, name: ""})
+                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=empty_pin))
+
+        bad_manifest = self.copy_tools()
+        (bad_manifest / "package.json").write_text("[]", encoding="utf-8")
+        self.assertIn("must contain a JSON object", self.check(SHARED, 2, tools=bad_manifest))
+
+    def test_package_lock_validation_fails_closed_with_installed_modules(self):
+        missing = self.copy_tools(include_lock=False)
+        output = self.check(SHARED, 2, tools=missing)
+        self.assertIn("package-lock.json", output)
+
+        corrupt = self.copy_tools(lock_override="{not valid json")
+        output = self.check(SHARED, 2, tools=corrupt)
+        self.assertIn("ESLint gate failed:", output)
+
+        for label, bad_lock, expected in (
+            ("not_object", "[]", "must contain a packages object"),
+            ("missing_packages", {}, "must contain a packages object"),
+            ("missing_root_deps", {"packages": {}}, "must declare root dependencies"),
+        ):
+            with self.subTest(case=label):
+                tools = self.copy_tools(lock_override=bad_lock)
+                self.assertIn(expected, self.check(SHARED, 2, tools=tools))
+
+        base_lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
+        for name, version in pins.items():
+            with self.subTest(locked_version_mismatch=name):
+                altered = json.loads(json.dumps(base_lock))
+                altered["packages"][f"node_modules/{name}"]["version"] = "0.0.0"
+                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                self.assertIn(f"locks {name} 0.0.0, expected {version}", output)
+
+            with self.subTest(locked_entry_missing=name):
+                altered = json.loads(json.dumps(base_lock))
+                del altered["packages"][f"node_modules/{name}"]
+                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                self.assertIn(f"locks {name} None, expected {version}", output)
+
+            with self.subTest(root_dep_mismatch=name):
+                altered = json.loads(json.dumps(base_lock))
+                altered["packages"][""]["dependencies"][name] = "0.0.0"
+                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                self.assertIn(f"root pin for {name} is 0.0.0, expected {version}", output)
 
     def test_unlinted_target_eslint_exit_2_and_bad_reports_fail_closed(self):
         ignored = self.copy_tools(ignores='["app/static/js/b.js"]')
