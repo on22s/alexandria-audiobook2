@@ -89,7 +89,14 @@ class LogRedactionSecurityTests(unittest.TestCase):
             get_path_free_text(f'{prefix}{prefix}private folder/book.lock within 4 seconds.'),
         )
         self.assertEqual(
-            f'{prefix}alpha.txt within 2 retries; {prefix}two.lock within 5 seconds.',
+            f'{prefix}alpha.txt within 2 seconds.; {prefix}two.lock within 5 seconds.',
+            get_path_free_text(
+                f'{prefix}/tmp/Private Folder/alpha.txt within 2 seconds.; '
+                f'{prefix}/tmp/Other Private/two.lock within 5 seconds.'
+            ),
+        )
+        self.assertEqual(
+            f'{prefix}two.lock within 5 seconds.',
             get_path_free_text(
                 f'{prefix}/tmp/Private Folder/alpha.txt within 2 retries; '
                 f'{prefix}/tmp/Other Private/two.lock within 5 seconds.'
@@ -127,6 +134,11 @@ class LogRedactionSecurityTests(unittest.TestCase):
                 'within 2 Sample Collection; Could not acquire file lock on Archive/demo.json',
                 'Private within Sample; Could not acquire file lock on Archive/demo.json',
                 'Private within 2 Folders/Archive/within 3 names.json',
+                'Could not acquire file lock on within 2 CatalogToken Could not acquire file lock on Archive/room.json',
+                'Could not acquire file lock on within 2 seconds CatalogToken Could not acquire file lock on Archive/room.json',
+                'Could not acquire file lock on within 2  CatalogToken Could not acquire file lock on /Archive/room.json',
+                'Could not acquire file lock on within 2  CatalogTokenCould not acquire file lock on /Archive/room.json',
+                'Sample Collection within 2 volumes Could not acquire file lock on Archive/demo.json',
             ):
                 relative = Path(name)
                 target = Path(tmp, relative)
@@ -152,7 +164,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual(
             f'Note: {prefix}demo.json.lock within 0.25 seconds.',
             get_path_free_text(
-                f'Note: {prefix}within 2 Sample Collection {prefix}Archive/demo.json.lock within 0.25 seconds.'
+                f'Note: {prefix}within 2 seconds. Sample Collection {prefix}Archive/demo.json.lock within 0.25 seconds.'
             ),
         )
 
@@ -172,17 +184,19 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ),
         )
         for gap in ('; ', '. ', ' | ', ' '):
-            earlier = f'{prefix}alpha.txt within 2 retries{gap}'
+            earlier = f'{prefix}alpha.txt within 2 seconds.{gap}'
             with self.subTest(gap=gap):
                 self.assertEqual(
                     f'{earlier}{prefix}second.json.lock within 2 seconds.',
-                    get_path_free_text(f'{earlier}{prefix}within Sample Folder/second.json.lock within 2 seconds.'),
+                    get_path_free_text(
+                        f'{earlier}{prefix}within 2 CatalogToken {prefix}Archive/second.json.lock within 2 seconds.'
+                    ),
                 )
         self.assertEqual(
             f'{prefix}second.json.lock within 2 seconds.',
             get_path_free_text(f'{prefix}status only; {prefix}Private Folder/second.json.lock within 2 seconds.'),
         )
-        earlier = f'{prefix}alpha within 1 try; {prefix}beta within 2 retries; '
+        earlier = f'{prefix}alpha within 0.5 seconds.; {prefix}beta within 1.5 seconds.; '
         self.assertEqual(
             f'{earlier}{prefix}second.json.lock within 2 seconds.',
             get_path_free_text(f'{earlier}{prefix}Private Folder {prefix}Archive/second.json.lock within 2 seconds.'),
@@ -193,6 +207,9 @@ class LogRedactionSecurityTests(unittest.TestCase):
         series = (
             ('repeated_prefix', prefix),
             ('repeated_within', ' within '),
+            ('repeated_within_2', ' within 2 '),
+            ('repeated_within_2_seconds', ' within 2 seconds. '),
+            ('prefix_plus_within_2_seconds', prefix + ' within 2 seconds. ' * 8),
             ('orphan_tails', '.lock within 0 seconds. '),
             ('partial_lock_suffix', prefix + 'dir/demo.lock '),
             ('partial_within_delim', prefix + 'dir/demo.lock within '),
@@ -261,6 +278,55 @@ class LogRedactionSecurityTests(unittest.TestCase):
         for line, expected in cases:
             with self.subTest(line=line):
                 self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3595_role_matcher_preserves_protocol_and_error_prose(self):
+        cases = [
+            ('Connection closed by peer (HTTP2 protocol error)',
+             'RuntimeError (Connection closed by peer (HTTP2 protocol error))'),
+            ('Connection closed by server (error-10054)',
+             'RuntimeError (Connection closed by server (error-10054))'),
+            ('Connection closed by peer (HTTP2)',
+             'RuntimeError (Connection closed by peer (HTTP2))'),
+            ('Connection closed by server (TLS1.3)',
+             'RuntimeError (Connection closed by server (TLS1.3))'),
+            ('Connection closed by peer (node17.internal',
+             'RuntimeError (Connection closed by peer (node17.internal)'),
+            ('Connection closed by peer (node17.internal)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer (node17.internal); retry node17.internal',
+             'RuntimeError (Connection closed by peer (<redacted>); retry <redacted>)'),
+            ('Connection closed by peer (10.0.0.1)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by server 10.0.0.1',
+             'RuntimeError (Connection closed by server <redacted>)'),
+            ('Connection closed by peer (host.example.com)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer ([::1]:22)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer ([node])',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer (server-1.local)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer (worker01:8080)',
+             'RuntimeError (Connection closed by peer (<redacted>))'),
+            ('Connection closed by peer (atlas) port 22',
+             'RuntimeError (Connection closed by peer (<redacted>) port 22)'),
+            ('Connection closed by remote node17.internal port 22; retry node17.internal',
+             'RuntimeError (Connection closed by <redacted> <redacted> port 22; retry <redacted>)'),
+            ('Connection closed by remote host-2 port 22',
+             'RuntimeError (Connection closed by remote <redacted> port 22)'),
+            ('Connection closed by remote error-10054',
+             'RuntimeError (Connection closed by <redacted> error-10054)'),
+            ('Connection closed by remote error: denied',
+             'RuntimeError (Connection closed by <redacted> error: denied)'),
+            ('Connection closed by remote [preauth]',
+             'RuntimeError (Connection closed by <redacted> [preauth])'),
+            ('Connection closed by remote port 22',
+             'RuntimeError (Connection closed by <redacted> port 22)'),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_safe_error(RuntimeError(message)))
 
     def test_3595_multiple_diagnostics_keep_each_prefix_and_hide_later_hosts(self):
         cases = [

@@ -500,7 +500,7 @@ _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
 _CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PREFIX = 'Could not acquire file lock on '
-_LOCK_WAIT = re.compile(r' within \d')
+_LOCK_WAIT = re.compile(r' within \S+ seconds\.')
 _LOCK_TAIL = re.compile(r'\.lock(?= within \S+ seconds\.)')
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
@@ -627,15 +627,16 @@ _SSH_ATTACHED_HOST_RE = re.compile(
     re.I,
 )
 _SSH_ROLE_HOST_RE = re.compile(
-    r"\bConnection (?:closed|reset) by[ \t]+(?:peer|server|remote)[ \t]+\(?"
-    r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)", re.I,
+    r"\bConnection (?:closed|reset) by[ \t]+(?:peer|server|remote)[ \t]+"
+    r"(?P<open>\()?(?P<host>[\w@.:%\[\]-]+)(?(open)\)|(?=[\s,;)}!?]|$))(?![ \t]*=)",
+    re.I,
 )
 _COUNT_HOST_RE = re.compile(
     r"[ \t]+(?:[a-z-]+[ \t]+)*(?P<noun>[a-z]+)[ \t]*\((?P<host>[\w@.:%\[\]-]+)\)", re.I,
 )
 _PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
 _BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
-_DOT_WORD_RE = re.compile(r"\.\w")
+_DOT_WORD_RE = re.compile(r"\.[a-z]|^\d+(?:\.\d+){3}\.?$", re.I)
 _PORT_ADDRESS_RE = re.compile(
     r"(?<![\w.:-])(?:\d+(?:\.\d+){3}|\[[\da-f:.]+(?:%[\w.-]+)?\]|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)(?=[ \t]+port[ \t]+\d+\b)",
     re.I,
@@ -1011,13 +1012,13 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
     return ''.join(out)
 
 
-def _is_ssh_host(line, match):
+def _is_ssh_host(line, match, *, allow_digit=True):
     """Require host evidence where a connection message can also be prose."""
     host = match['host']
     return (
-        _PORT_FOLLOW_RE.match(line, match.end('host')) is not None
+        _PORT_FOLLOW_RE.match(line, match.end()) is not None
         or _BRACKET_HOST_RE.fullmatch(host) is not None
-        or any(c.isdigit() or c in ':@%' for c in host)
+        or any(c in ':@%' or (allow_digit and c.isdigit()) for c in host)
         or _DOT_WORD_RE.search(host) is not None
     )
 
@@ -1036,9 +1037,13 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
         return plain_marker + raw_host[len(host):]
 
     def redact_role_host(match):
-        if _SSH_AUTH_NON_HOST_RE.match(line, match.start('host')) or not _is_ssh_host(line, match):
+        if _SSH_AUTH_NON_HOST_RE.match(line, match.start('host')) or not _is_ssh_host(line, match, allow_digit=False):
             return match[0]
-        return line[match.start():match.start('host')] + redact_host(match['host'])
+        return (
+            line[match.start():match.start('host')]
+            + redact_host(match['host'])
+            + (')' if match['open'] else '')
+        )
 
     # Plain roles like "peer" stay visible in Pass 1, so they have no slot.
     if 'connection ' in line.lower():
@@ -1154,6 +1159,13 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     pos = append_hosts(candidate, end_limit)
                     ssh_restorable_slots.add(slot_id)
                     break
+            elif keyword == 'remote':
+                candidate = _SSH_SINGLE_HOST_RE.match(line, after, end_limit)
+                if (candidate is not None
+                        and not _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit)
+                        and _is_ssh_host(line, candidate, allow_digit=False)):
+                    out.append(line[pos:after] + candidate['space'])
+                    pos = append_hosts(candidate, end_limit)
         if pos:
             out.append(line[pos:])
             line = ''.join(out)
@@ -1303,8 +1315,8 @@ def _redact_lock_paths(line):
         if prefix < 0:
             pieces.append(line[start:tail_end])
         else:
-            # Keep earlier diagnostics such as "within 2 retries". A folder
-            # can contain both the word "within" and another lock prefix.
+            # Keep earlier complete timeouts; a folder can contain "within N"
+            # and another lock prefix.
             last = line.rfind(_LOCK_PREFIX, prefix, tail_start)
             search_start = prefix
             for wait in _LOCK_WAIT.finditer(line, prefix + len(_LOCK_PREFIX), last):
