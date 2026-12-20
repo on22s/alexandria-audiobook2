@@ -10966,6 +10966,15 @@
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_possessive_before_multi_clause_speech_accepts_both_and_keeps_scare_quotes_narrated"
     , "tests.test_issue_3437_3260_quote_gate.QuoteGate3437Tests.test_written_objects_titles_ship_names_and_terms_keep_narrator"
   ]
+  , "test_issue_3632_persona_recovery_nested_json": [
+    "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_script_lookups_keep_their_missing_speaker_responses"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_optional_voice_reads_match_malformed_config_without_overwriting_it"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_keeps_input_validation_and_journal_faults_separate"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recovery_refuses_deep_malformed_and_unreadable_scripts_then_saves"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_recursion_outside_the_decoder_propagates"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_second_script_reads_handle_replacement_after_initial_validation"
+    , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_suggestions_refuse_deep_scripts_before_applying_any_voice"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
