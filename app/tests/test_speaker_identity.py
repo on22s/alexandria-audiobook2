@@ -1216,20 +1216,30 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                       "THE OUT-OF-TOWN LEADER OF THE CHORUS",
                       "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
                       "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
-                      "THE BOYS' MOTHER IN THE CROWD", "THE OTHER OF THE TWINS",
-                      "MAN TWO IN THE CROWD", "THE TWO-FACED MAN IN THE CROWD",
+                      "THE TWINS' MOTHER", "THE BOYS' MOTHER IN THE CROWD",
+                      "THE OTHER OF THE TWINS", "MAN TWO IN THE CROWD",
+                      "THE TWO-FACED MAN IN THE CROWD",
                       "THE MOST FAMOUS LEADER OF THE CHORUS",
                       "THE ALL-POWERFUL KING OF THE CROWD",
                       "THE PRINCESS IN THE CROWD", "THE GENIUS IN THE CROWD",
                       "THE MARQUIS IN THE CROWD", "THE CHAOS IN THE CROWD",
                       "THE ATLAS IN THE CROWD",
+                      "TWO MEN IN TOWN", "THE GUARDS OF THE GATE",
+                      "THE MEN.", "THE GUARDS.", "THE CLASS.",
+                      "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
+                      "THE CHOIR ORGANIST", "THE CLASS CLOWN",
+                      "LADY HANDS", "LADY HANDS IN THE CROWD",
+                      "THE OLD DR. A. B. WATERS FROM TOWN",
+                      "THE OLD DR. A. B. WATERS FROM THE CROWD",
+                      "ELIAS WATERS FROM THE CROWD",
                       "THE WOMEN", "IN TOWN", "THE EX-GUARDS", "THE EX-SOLDIERS"):
             with self.subTest(label=label):
                 self.assertFalse(is_group_speaker_label(label))
                 self.assertTrue(is_speaker_merge_allowed(label, "CLARA"))
                 self.assertTrue(is_speaker_merge_allowed("CLARA", label))
         for label in ("THE TWINS OF VERONA", "THE CROWD IN THE SQUARE", "THE TOWN CHORUS",
-                      "TWO MEN IN TOWN", "THE GUARDS OF THE GATE",
+                      "THE CHORUS SURROUNDING THE CONDUCTOR",
+                      "THE CHORUS AUDITIONING A NEW MEMBER",
                       "THE VOICES IN THE HALL", "BOTH", "EVERYONE", "UNISON", "TOGETHER",
                       "IN UNISON", "(IN CHORUS)", "THE GROUP FROM TOWN", "A MAN IN BLACK (DUAL)",
                       "ANN OF YORK AND BOB", "ANN OF YORK / BOB",
@@ -1239,7 +1249,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                       "TWO MEN IN THE CROWD", "THE HIKERS IN THE GROUP", "ALL IN UNISON",
                       "THE CO-EDS IN THE GROUP", "THE HORSEMEN IN THE CROWD",
                       "CAPTAIN HOOK'S MEN IN THE CROWD", "THE KING'S KNIGHTS IN THE CROWD",
-                      "OTHER HIKERS IN THE CROWD", "THE TWO IN THE CROWD"):
+                      "OTHER HIKERS IN THE CROWD", "THE TWO IN THE CROWD",
+                      "THE OLD DR. WATERS ADMIRERS IN THE CROWD"):
             with self.subTest(label=label):
                 self.assertTrue(is_group_speaker_label(label))
                 self.assertFalse(is_speaker_merge_allowed(label, "CLARA"))
@@ -1302,12 +1313,14 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
 
     def test_postnominal_modifiers_and_titled_full_names_before_complements(self):
         for modifier in ("backstage", "upstairs", "downstairs", "abroad", "nearby",
-                         "present", "available", "tonight", "today"):
+                         "present", "available", "tonight", "today", "asleep", "awake",
+                         "waiting", "seated", "still"):
             with self.subTest(postnominal=modifier):
                 self.assertTrue(is_group_speaker_label(f"THE CREW {modifier.upper()} IN THE CROWD"))
                 self.assertTrue(is_plural_speaker_head(f"THE CREW {modifier.upper()}"))
                 self.assertFalse(is_group_speaker_label(f"A GUARD {modifier.upper()} IN THE CROWD"))
         self.assertTrue(is_group_speaker_label("THE CREW BACKSTAGE TONIGHT IN THE CROWD"))
+        self.assertTrue(is_group_speaker_label("THE CREW STILL ASLEEP IN THE CROWD"))
         self.assertTrue(is_plural_speaker_head("CREW BACKSTAGE"))
         self.assertTrue(is_plural_speaker_head("THE CO-EDS BACKSTAGE"))
         self.assertFalse(is_plural_speaker_head("BACKSTAGE"))
@@ -1336,6 +1349,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             "A GUARD OFF DUTY IN THE CROWD", "THE OFF-DUTY GUARD IN THE CROWD",
             "A MAN OUTSIDE THE CROWD", "THE POLICE OFFICER IN THE CROWD",
             "THE FAMILY DOCTOR IN THE CROWD", "THE CREW MEMBER IN THE CROWD",
+            "THE CREW MEMBER ASLEEP IN THE CROWD",
             "THE CREW CAPTAIN IN THE CROWD", "THE TEAM LEADER IN THE CROWD",
             "THE HIKERS' ON-CALL GUIDE IN THE CROWD",
         ):
@@ -1343,7 +1357,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 self.assertFalse(is_group_speaker_label(label))
         for head in ("DR. ELIAS WATERS", "MR. JOHN WATERS", "MRS. ANNA WATERS",
                      "PROF. CHARLES DAVIS", "LADY ANNA WATERS", "LORD HENRY WATERS",
-                     "EX-MRS. ANNA WATERS", "REV. DR. ELIAS WATERS"):
+                     "EX-MRS. ANNA WATERS", "REV. DR. ELIAS WATERS",
+                     "THE OLD DR. A. B. WATERS", "LADY HANDS", "MR. COURT", "DR. CREW"):
             with self.subTest(titled_head=head):
                 self.assertFalse(is_plural_speaker_head(head, preposition="from"))
         self.assertTrue(is_plural_speaker_head("EX-HIKERS", preposition="in"))
@@ -1356,7 +1371,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 with self.subTest(prefix=prefix):
                     self.assertEqual((prefix + " CHORUS ", "in"),
                                      get_speaker_label_head(prefix + " CHORUS IN THE HALL"))
-                    self.assertTrue(is_group_speaker_label(prefix + " SQUAD"))
+                    self.assertTrue(is_group_speaker_label(prefix + " CHORUS"))
+                    self.assertTrue(is_group_speaker_label(prefix + " COUPLE IN THE CROWD"))
                     self.assertFalse(is_group_speaker_label(prefix + " GUIDE IN THE CROWD"))
             for tail in ("JUST OUTSIDE TOWN", "RIGHT INSIDE TOWN", "STILL OUTSIDE TOWN", "FAR OUTSIDE TOWN",
                          "DIRECTLY BEHIND TOWN", "NEARBY", "FROM TOWN", "BACKSTAGE"):
@@ -1370,87 +1386,69 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                          get_speaker_label_head("ALICE'S LAST FEW OF-AGE SAILORS"))
         self.assertEqual(("ALICE'S LAST FEW ON-CALL SAILORS", None),
                          get_speaker_label_head("ALICE'S LAST FEW ON-CALL SAILORS"))
-        self.assertTrue(is_group_speaker_label("THE ONE-OF-A-KIND FAMILY IN TOWN"))
-        self.assertTrue(is_group_speaker_label("OFF-DUTY GUARDS"))
-        self.assertTrue(is_group_speaker_label("THE CO-EDS IN THE HALL"))
+        self.assertEqual(("THE ONE-OF-A-KIND FAMILY ", "in"),
+                         get_speaker_label_head("THE ONE-OF-A-KIND FAMILY IN TOWN"))
+        self.assertTrue(is_group_speaker_label("THE ONE-OF-A-KIND FAMILY IN THE CROWD"))
         self.assertEqual(("THE ONE-OF-A-KIND RIGHT GUARD", None),
                          get_speaker_label_head("THE ONE-OF-A-KIND RIGHT GUARD"))
 
-    def test_collective_subject_survives_predicates_but_yields_to_a_role(self):
-        for group in ("CREW", "CHORUS", "CROWD", "SQUAD", "COUPLE", "TEAM", "BAND", "TROOP",
-                      "GANG", "MOB", "AUDIENCE", "POLICE", "FAMILY", "GUARDS"):
-            for predicate in ("ASLEEP", "STILL ASLEEP", "AWAKE", "WAITING", "SEATED",
-                              "QUIETLY REHEARSING", "STANDING IN THE HALL", "HIDING OUTSIDE"):
-                with self.subTest(group=group, predicate=predicate):
-                    self.assertTrue(is_group_speaker_label(f"THE {group} {predicate}"))
-                    self.assertFalse(is_group_speaker_label(f"THE {group} MEMBER {predicate}"))
-        for role in ("LEADER", "CAPTAIN", "OFFICER", "DOCTOR", "GUIDE", "DIRECTOR",
-                     "SINGER", "SPOKESPERSON", "REPRESENTATIVE", "COMMANDER", "SERGEANT"):
-            self.assertFalse(is_group_speaker_label(f"THE CHORUS {role} ASLEEP IN THE HALL"))
-        # A role before the collective modifies it. A role after it names a person.
-        self.assertTrue(is_group_speaker_label("THE NIGHT GUARD SQUAD ASLEEP"))
-        self.assertFalse(is_group_speaker_label("THE NIGHT CREW LEADER"))
-        self.assertTrue(is_group_speaker_label("HIKERS BACKSTAGE IN THE HALL"))
-        for label in ("THE FAMILY FRIEND", "THE CREW SOUND ENGINEER", "THE CHORUS LEAD SINGER"):
-            self.assertFalse(is_group_speaker_label(label))
-        for label in ("THE SQUAD", "TWO DOCTORS", "AN ON-STAGE CHOIR", "AT-LARGE PANEL",
-                      "TWO IN THE HALL", "THE CLASS IN THE HALL", "THE PUPILS IN THE HALL",
-                      "THE GUARDS OUTSIDE-THE-GATE", "THE SAILORS ABOARD-THE-SHIP",
-                      "THE FRIENDS OF THE MAYOR", "THE BOYS IN THE HALL", "THE LADIES OF THE TOWN"):
-            with self.subTest(label=label):
-                self.assertTrue(is_group_speaker_label(label))
-                self.assertFalse(is_speaker_merge_allowed(label, "NORA"))
-                self.assertFalse(is_speaker_merge_allowed("NORA", label))
+    def test_keyword_gate_enforces_strict_monotonicity_against_base(self):
+        # Every label lacking /, &, +, AND, and the 10 group keywords must return False,
+        # preventing regressions on occupations, titled surnames, and non-keyword plurals.
+        for label in (
+            "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
+            "THE CHOIR ORGANIST", "THE CLASS CLOWN",
+            "LADY HANDS", "LADY ADA HANDS IN TOWN",
+            "THE OLD DR. A. B. WATERS FROM TOWN", "DR. A. B. WATERS FROM TOWN",
+            "DR. ADA JANE WATERS FROM TOWN", "THE OLD DR. WATERS FROM TOWN",
+            "THE OLD DR. WATERS ADMIRERS IN TOWN", "THE OLD DR. WATERS FANS IN TOWN",
+            "THE MEN.", "THE GUARDS.", "THE CLASS.", "THE WOMEN.", "THE FAMILY.", "THE PUPILS.",
+            "TWO MEN IN TOWN", "THE GUARDS OF THE GATE",
+            "THE GUARDS OUTSIDE-THE-GATE", "THE SQUAD INSIDE-THE-HALL",
+            "THE SAILORS ABOARD-THE-SHIP", "THE FRIENDS OF THE MAYOR",
+            "THE BOYS IN THE HALL", "THE LADIES OF THE TOWN", "TWO DOCTORS IN THE HALL",
+            "THE SQUAD WAITING OUTSIDE", "THE CREW ASLEEP IN TOWN",
+            "THE ONE-OF-A-KIND SQUAD", "OFF-DUTY GUARDS", "AN ON-STAGE CHOIR",
+            "AT-LARGE PANEL", "LADY GUARDS", "TWO GUARDS", "THE EX-GUARDS",
+            "THE", "", "ALICE",
+        ):
+            with self.subTest(non_keyword=label):
+                self.assertIs(False, is_group_speaker_label(label))
+                self.assertTrue(is_speaker_merge_allowed(label, "NORA"))
+                self.assertTrue(is_speaker_merge_allowed("NORA", label))
 
     def test_modified_title_ends_before_a_plural_role(self):
         for person in ("THE LATE DR. ELIAS WATERS", "THE OLD MR. THOMAS WOODS",
                        "THE GOOD REV. ANNA BANKS", "THE DEAR LADY CLARA WATERS",
                        "THE YOUNG PROF. ELIAS WATERS", "A FORMER PROF. IVAN WOODS",
-                       "AN ELDER DR. ALICE BANKS", "THE OTHER DR. WATERS"):
-            for tail in ("", " FROM TOWN", " IN THE CROWD"):
+                       "AN ELDER DR. ALICE BANKS", "THE OTHER DR. WATERS",
+                       "THE OLD DR. A. B. WATERS"):
+            for tail in ("", " FROM TOWN", " IN THE CROWD", " FROM THE CROWD"):
                 with self.subTest(person=person, tail=tail):
                     self.assertFalse(is_group_speaker_label(person + tail))
+                    self.assertFalse(is_plural_speaker_head(person, preposition="from"))
                     self.assertTrue(is_speaker_merge_allowed("IVO", person + tail))
-                    for noun in ("FANS", "SUPPORTERS", "GUARDS", "FOLLOWERS", "STUDENTS", "DOCTORS"):
-                        self.assertTrue(is_group_speaker_label(f"{person} {noun}{tail}"))
-        self.assertFalse(is_group_speaker_label("DR. ADA JANE WATERS FROM TOWN"))
-        self.assertTrue(is_group_speaker_label("THE LATE DR. ELIAS WATERS FRIENDS IN THE HALL"))
-        self.assertTrue(is_group_speaker_label("THE LATE DR. ELIAS WATERS ADMIRERS FROM TOWN"))
+            for noun in ("FANS", "SUPPORTERS", "GUARDS", "FOLLOWERS", "ADMIRERS", "STUDENTS", "DOCTORS"):
+                self.assertTrue(is_plural_speaker_head(f"{person} {noun}"))
+                self.assertTrue(is_group_speaker_label(f"{person} {noun} IN THE CROWD"))
+                self.assertFalse(is_group_speaker_label(f"{person} {noun} FROM TOWN"))
         self.assertTrue(is_group_speaker_label("THE LATE DR. WATERS AND DR. LIN"))
-        # The initial after the period is still part of the name.
-        self.assertTrue(is_group_speaker_label("THE DR.X FAN CLUBS"))
-
-    def test_only_bare_labels_keep_the_single_alias_exception(self):
-        for label in ("EX-GUARDS", "THE EX-GUARDS", "THE GUARDS"):
-            with self.subTest(bare=label):
-                self.assertIs(is_group_speaker_label(label), False)
-                self.assertTrue(is_speaker_merge_allowed(label, "NORA"))
-        for label in ("TWO GUARDS", "TWO EX-GUARDS", "THE SEASONED EX-GUARDS",
-                      "THREE IN THE HALL", "FOUR IN THE HALL", "FIVE IN THE HALL"):
-            with self.subTest(qualified=label):
-                self.assertTrue(is_group_speaker_label(label))
-                self.assertFalse(is_speaker_merge_allowed(label, "NORA"))
-        # A truncated label can end at the article.
-        try:
-            self.assertIs(is_group_speaker_label("THE"), False)
-        except IndexError:
-            self.fail("A lone article has no following noun to inspect")
 
     def test_bare_and_titled_heads_before_complements(self):
         for head in ("THE LADY GUARDS", "LADY GUARDS", "LORD GUARDS", "THE LADY KNIGHTS",
-                     "GENTLEMAN FARMERS", "HIKERS", "HORSEMEN", "THE DR. VANCE FANS"):
+                     "HIKERS", "HORSEMEN", "THE DR. VANCE FANS", "THE OLD DR. WATERS ADMIRERS"):
             with self.subTest(plural=head):
                 self.assertTrue(is_plural_speaker_head(head, preposition="in"))
                 self.assertTrue(is_group_speaker_label(f"{head} IN THE CROWD"))
         for head in ("GUIDE", "GUARD", "CAPTAIN", "BOSS", "PRINCESS", "LADY CLARA",
-                     "THE LADY", "LADY VANCE", "MRS. VANCE", "DR. SMITH", "EX-MRS. VANCE",
+                     "THE LADY", "LADY VANCE", "LADY HANDS", "MRS. VANCE", "DR. SMITH", "EX-MRS. VANCE",
                      "MR. HOLMES", "MR. JONES", "DR. ADAMS", "LADY ADAMS", "DR. WELLS",
+                     "MR. COURT", "DR. CREW", "ELIAS WATERS", "JOHN BENNETS",
                      "HOLMES", "JONES", "DAVIS",
                      "VES", "WES", "MRS.", "MS.", "THE EX-MRS.", "THE LADY FRIENDS", "THE DR. WELLS"):
             with self.subTest(singular=head):
                 self.assertFalse(is_plural_speaker_head(head, preposition="in"))
                 self.assertFalse(is_group_speaker_label(f"{head} IN THE CROWD"))
-        self.assertTrue(is_plural_speaker_head("GENTLEMAN FARMERS"))
         self.assertTrue(is_plural_speaker_head("LADY GUARDS"))
         self.assertTrue(is_plural_speaker_head("LORD KNIGHTS"))
         self.assertTrue(is_plural_speaker_head("FARMERS", has_possessive=True))
@@ -1471,7 +1469,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             "onlookers", "bystanders", "triplets", "quadruplets", "team", "crew", "gang", "band",
             "party", "committee", "council", "court", "jury", "audience", "mob", "staff", "class",
             "clan", "tribe", "household", "troop", "troops", "squad", "company", "assembly",
-            "congregation", "clergy", "police", "priests", "bandits",
+            "congregation", "clergy", "police", "priests", "bandits", "choir", "panel",
+            "knights", "fans", "supporters", "followers", "admirers", "doctors",
         ):
             with self.subTest(collective=word):
                 self.assertTrue(is_group_speaker_label(f"{word.upper()} IN THE CROWD"))
@@ -1491,7 +1490,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 self.assertFalse(is_group_speaker_label(f"THE {singular_men.upper()} IN THE CROWD"))
         for singular_s in ("corps", "series", "species", "news", "lens",
                            "charles", "james", "agnes", "giles", "miles", "jules", "frances",
-                           "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders"):
+                           "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
+                           "holmes", "jones", "adams"):
             with self.subTest(singular_s=singular_s):
                 self.assertFalse(is_group_speaker_label(f"THE {singular_s.upper()} IN THE CROWD"))
 

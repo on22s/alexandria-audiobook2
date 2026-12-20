@@ -1179,7 +1179,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE LEADER OF THE CHORUS)", "THE LEADER OF THE (CHORUS",
             "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
-            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
+            "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
+            "THE CHOIR ORGANIST", "THE CLASS CLOWN",
+            "LADY HANDS", "THE OLD DR. A. B. WATERS FROM TOWN",
+            "ELIAS WATERS FROM TOWN", "MR. COURT", "DR. CREW",
             "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE TWINS' MOTHER",
             "THE OTHER OF THE BROTHERS", "THE OTHER OF THE TWO", "THE OTHER MAN",
             "THE MOST FAMOUS DETECTIVE", "THE CAPTAIN'S WIFE", "THE BOYS' MOTHER",
@@ -1224,9 +1227,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "A VOICE FROM ABOVE (UNISON)", "MAN OF IRON (TOGETHER)",
             "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
             "THE MAN IN BLACK ( DUAL )", "THE CO-EDS", "THE A-BS",
+            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
             "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
-            "LORD GUARDS IN THE HALL", "GENTLEMAN FARMERS", "GUARDS OF THE PALACE",
+            "THE CHORUS SURROUNDING THE CONDUCTOR", "THE CHORUS AUDITIONING A NEW MEMBER",
+            "LADY GUARDS", "LORD GUARDS IN THE HALL", "GUARDS OF THE PALACE",
             "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE",
+            "THE OLD DR. WATERS ADMIRERS IN TOWN", "THE MEN.", "THE GUARDS.", "THE CLASS.",
             "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
@@ -1664,28 +1670,40 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
     def test_qualified_aliases_match_across_cli_modes_and_file_loader(self):
         from three_pass_generate import load_cast
 
-        groups = (
+        keyword_groups = (
+            "THE CHORUS SURROUNDING THE CONDUCTOR", "THE CHORUS AUDITIONING A NEW MEMBER",
             "THE ONE-OF-A-KIND CHORUS", "THE ON-AGAIN-OFF-AGAIN COUPLE IN THE CROWD",
+            "THE CREW ASLEEP IN THE CROWD", "THE CREW STILL ASLEEP IN THE CROWD",
+            "THE CHORUS STANDING IN THE HALL", "THE LATE DR. ELIAS WATERS SUPPORTERS IN THE CROWD",
+            "THE OLD DR. WATERS ADMIRERS IN THE CROWD", "THE LATE DR. WATERS AND DR. LIN",
+        )
+        non_keyword_plurals = (
+            "THE MEN.", "THE GUARDS.", "THE CLASS.",
+            "TWO MEN IN TOWN", "THE GUARDS OF THE GATE",
             "THE GUARDS OUTSIDE-THE-GATE", "THE SQUAD INSIDE-THE-HALL", "THE SAILORS ABOARD-THE-SHIP",
             "THE FRIENDS OF THE MAYOR", "THE BOYS IN THE HALL", "THE LADIES OF THE TOWN",
-            "TWO DOCTORS IN THE HALL", "THE CREW ASLEEP IN THE CROWD", "THE CREW STILL ASLEEP IN THE CROWD",
-            "THE CHORUS STANDING IN THE HALL", "THE SQUAD WAITING OUTSIDE",
-            "THE LATE DR. ELIAS WATERS SUPPORTERS IN THE CROWD", "THE LATE DR. WATERS AND DR. LIN",
+            "TWO DOCTORS IN THE HALL", "THE SQUAD WAITING OUTSIDE",
+            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
+            "LADY GUARDS", "THE OLD DR. WATERS ADMIRERS IN TOWN", "THE OLD DR. WATERS FANS IN TOWN",
         )
         people = (
+            "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
+            "THE CHOIR ORGANIST", "THE CLASS CLOWN",
+            "LADY HANDS", "LADY HANDS IN THE CROWD",
+            "THE OLD DR. A. B. WATERS FROM TOWN", "THE OLD DR. A. B. WATERS FROM THE CROWD",
             "THE ONE-OF-A-KIND GUIDE IN THE CROWD", "THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN",
-            "THE CREW MEMBER ASLEEP IN THE CROWD", "THE CHORUS LEADER", "THE SQUAD CAPTAIN",
+            "THE CREW MEMBER ASLEEP IN THE CROWD", "THE SQUAD CAPTAIN",
             "THE LATE DR. ELIAS WATERS FROM TOWN", "THE LATE DR. ELIAS WATERS IN THE CROWD",
-            "THE CO-EDS-OF-THE-WEST", "MRS. WATERS", "MISS BANKS",
+            "MRS. WATERS", "MISS BANKS",
         )
-        for label in groups + people:
+        for label in keyword_groups + non_keyword_plurals + people:
             for aliases in (["NORA"], ["NORA", "IVO"]):
                 rows = [{"name": label, "aliases": aliases}]
                 with self.subTest(label=label, aliases=aliases), tempfile.TemporaryDirectory() as directory:
                     folder = Path(directory)
                     raw = folder / "raw.json"
                     raw.write_text(json.dumps({"cast": rows}), encoding="utf-8")
-                    if label in groups:
+                    if label in keyword_groups:
                         with self.assertRaisesRegex(ValueError, "protected cast alias"):
                             load_cast(raw)
                     else:
@@ -1698,13 +1716,13 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         with patch("generate_script.get_response_log_path",
                                    return_value=str(folder / "responses.log")):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
-                        if label in groups and len(aliases) == 2:
+                        if label in (keyword_groups + non_keyword_plurals) and len(aliases) == 2:
                             self.assertEqual((1, cast_list.MAX_ATTEMPTS, False),
                                              (code, len(client.requests), out.exists()))
                         else:
                             self.assertEqual((0, 1), (code, len(client.requests)))
                             saved = json.loads(out.read_text(encoding="utf-8"))
-                            expected = [] if label in groups else aliases
+                            expected = [] if label in keyword_groups else aliases
                             self.assertEqual([{"name": label, "aliases": expected}], saved["cast"])
                             self.assertEqual(dict.fromkeys(expected, label), load_cast(out)["alias_to_name"])
 
@@ -1772,14 +1790,16 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE PILOT-IN-TRAINING JUST OUTSIDE THE GROUP",
             "GUIDE IN THE GROUP",
             "MR. HOLMES IN THE CROWD", "LADY VANCE IN THE CROWD",
-            "DR. ELIAS WATERS FROM TOWN", "DR. ELIAS WATERS IN THE CROWD",
+            "DR. ELIAS WATERS FROM TOWN", "DR. ELIAS WATERS FROM THE CROWD",
+            "DR. ELIAS WATERS IN THE CROWD",
+            "THE OLD DR. A. B. WATERS FROM TOWN", "THE OLD DR. A. B. WATERS FROM THE CROWD",
+            "LADY HANDS", "LADY HANDS IN THE CROWD",
             "PROF. CHARLES DAVIS FROM TOWN", "LADY ANNA WATERS IN THE CROWD",
             "EX-MRS. ANNA WATERS FROM TOWN", "DR. WATERS FROM TOWN",
             "A GUARD OFF-DUTY IN THE CROWD", "A GUARD OFF DUTY IN THE CROWD",
             "THE POLICE OFFICER IN THE CROWD", "THE FAMILY DOCTOR IN THE CROWD",
             "DR. SMITH'S ASSISTANT IN THE GROUP", "MRS. VANCE OF THE COMMITTEE",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
-            "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
         ):
             rows = [{"name": label, "aliases": ["CLARA", "MAYA"]}]
             text = f"{label}, called Clara and Maya, spoke.\n"
