@@ -287,10 +287,10 @@ the day it was built, all now pinned by `app/tests/test_derived_file_hooks.py`:
 - **`.gitignore` has a `.*` rule**, which swallowed `.gitattributes`. `git add
   -A` reported nothing wrong, the file was never committed, and merges went on
   conflicting with no visible cause. A `!.gitattributes` negation holds it open.
-- **Hooks inherit `GIT_DIR`**, and in a worktree, a `GIT_DIR` with no
-  `GIT_WORK_TREE` beside it, in which state `git rev-parse --show-toplevel`
-  *fails*. The helper exited on its first line behind a `|| exit 0` and printed
-  nothing. It now unsets the inherited git environment first.
+- **Hooks inherit `GIT_DIR`.** In a worktree, that inherited `GIT_DIR` has no
+  `GIT_WORK_TREE` beside it, so `git rev-parse --show-toplevel` *fails*. The
+  helper exited on its first line behind a `|| exit 0` and printed nothing. It
+  now unsets the inherited git environment first.
 - **`MERGE_HEAD` still exists while `post-merge` runs.** A guard that skipped
   "mid-operation" therefore disabled the hook on every merge, so the safety check
   reintroduced the exact failure it guarded. Test whether HEAD is a branch
@@ -379,7 +379,7 @@ run.
 
 Two related habits this replaces: launching a chain before committing (a chain
 whose first stage is refused in 0s reaches its summary in minutes and exits,
-leaving the card idle), and treating `rc=3` as a failure. It is the identity
+leaving the card idle), and treating `rc=3` as a failure. `rc=3` is the identity
 gate's VERDICT, and counting the 18 of them as failures overstated the queue's
 failure rate by about 38%.
 
