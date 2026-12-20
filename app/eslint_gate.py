@@ -6,6 +6,7 @@ and the config in tools/eslint/eslint.config.mjs. There is no baseline: every
 violation exits 1 and every parse or tool error exits 2.
 """
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,6 +16,145 @@ APP = Path(__file__).resolve().parent
 ROOT = APP.parent
 TOOLS = ROOT / "tools" / "eslint"
 INSTALL = "npm --prefix tools/eslint ci --ignore-scripts --no-audit --no-fund"
+
+
+class _InstallError(RuntimeError):
+    """Raised when tools/eslint/node_modules does not match the lockfile."""
+
+
+class _RootManifestError(_InstallError):
+    """Raised when a tracked root manifest in tools/eslint is missing or invalid."""
+
+
+def _is_symlink(path, action="inspect"):
+    try:
+        return path.is_symlink()
+    except OSError as error:
+        raise _InstallError(f"cannot {action} {path}: {error}") from error
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _load_json_file(path, error_type):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise error_type(f"{path} is not valid UTF-8: {error}") from error
+    except OSError as error:
+        raise error_type(f"cannot read {path}: {error}") from error
+    try:
+        return json.loads(text, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError) as error:
+        raise error_type(f"{path} is not valid JSON: {error}") from error
+
+
+def _check_installed_version(package, label, expected_version, tools):
+    # Inspect parents from the outside in, before any lookup can follow a broken link.
+    directory = tools
+    for part in package.parent.relative_to(tools).parts:
+        directory = directory / part
+        if _is_symlink(directory):
+            raise _InstallError(f"unexpected symlinked directory: {directory}")
+    if _is_symlink(package, action="read"):
+        raise _InstallError(f"unexpected symlinked manifest: {package}")
+    try:
+        is_file = package.is_file()
+        is_dir = False if is_file else package.is_dir()
+    except OSError as error:
+        raise _InstallError(f"cannot read {package}: {error}") from error
+    if is_dir:
+        raise _InstallError(f"cannot read {package}: expected a file, found a directory")
+    if not is_file:
+        raise FileNotFoundError(f"{label} is not installed in {tools} (missing {package})")
+    installed_manifest = _load_json_file(package, _InstallError)
+    if not isinstance(installed_manifest, dict):
+        raise _InstallError(
+            f"Required version: {label} {expected_version}, installed None "
+            f"({package} must contain a JSON object)"
+        )
+    installed = installed_manifest.get("version")
+    if installed != expected_version:
+        raise _InstallError(
+            f"Required version: {label} {expected_version}, installed {installed} ({package})"
+        )
+
+
+def _check_node_modules_dir(nm_dir, parent_key, expected_children):
+    if _is_symlink(nm_dir):
+        raise _InstallError(f"unexpected symlinked node_modules directory: {nm_dir}")
+    expected = expected_children.get(parent_key, set())
+    ignored = {".bin", ".package-lock.json"} if not parent_key else ({".bin"} if expected else set())
+    kind = "package" if not parent_key else "nested package"
+    expected_scopes = {
+        name.split("/", 1)[0] for name in expected if name.startswith("@") and "/" in name
+    }
+    try:
+        entries = sorted(nm_dir.iterdir(), key=lambda p: p.name)
+    except OSError as error:
+        raise _InstallError(f"cannot inspect {nm_dir}: {error}") from error
+    for entry in entries:
+        if entry.name in ignored:
+            continue
+        if _is_symlink(entry):
+            raise _InstallError(f"unexpected symlinked {kind}: {entry}")
+        if entry.name.startswith("@"):
+            try:
+                is_dir = entry.is_dir()
+            except OSError as error:
+                raise _InstallError(f"cannot inspect {entry}: {error}") from error
+            if is_dir:
+                try:
+                    children = sorted(entry.iterdir(), key=lambda p: p.name)
+                except OSError as error:
+                    raise _InstallError(f"cannot inspect {entry}: {error}") from error
+                for child in children:
+                    if _is_symlink(child):
+                        raise _InstallError(f"unexpected symlinked {kind}: {child}")
+                    if f"{entry.name}/{child.name}" not in expected:
+                        raise _InstallError(f"unexpected {kind}: {child}")
+                if entry.name not in expected_scopes:
+                    raise _InstallError(f"unexpected {kind}: {entry}")
+                continue
+            raise _InstallError(f"unexpected {kind}: {entry}")
+        if entry.name not in expected:
+            raise _InstallError(f"unexpected {kind}: {entry}")
+    if not expected:
+        raise _InstallError(f"unexpected nested node_modules directory: {nm_dir}")
+
+
+def _check_installed_tree(allowed, tools):
+    """Reject unexpected root or nested node_modules entries outside the lock."""
+    expected_children = {}
+    for key in allowed:
+        parent_key, sep, name = key.rpartition("/node_modules/")
+        if not sep:
+            parent_key = ""
+            name = key.removeprefix("node_modules/")
+        expected_children.setdefault(parent_key, set()).add(name)
+    _check_node_modules_dir(tools / "node_modules", "", expected_children)
+
+    def on_walk_error(error):
+        raise _InstallError(f"cannot inspect {error.filename}: {error}") from error
+
+    for key in sorted(allowed):
+        pkg_dir = tools / key
+        pkg_dir_str = str(pkg_dir)
+        for dirpath, dirnames, filenames in os.walk(
+            pkg_dir_str, followlinks=False, onerror=on_walk_error
+        ):
+            if "node_modules" in dirnames:
+                nm_path = Path(dirpath) / "node_modules"
+                if dirpath == pkg_dir_str:
+                    dirnames.remove("node_modules")
+                    _check_node_modules_dir(nm_path, key, expected_children)
+                else:
+                    raise _InstallError(f"unexpected nested node_modules directory: {nm_path}")
+            elif "node_modules" in filenames and (Path(dirpath) / "node_modules").is_symlink():
+                raise _InstallError(
+                    f"unexpected nested node_modules directory: {Path(dirpath) / 'node_modules'}"
+                )
 
 
 def get_targets(root):
@@ -31,7 +171,7 @@ def get_targets(root):
     return paths
 
 
-def _check_locked_dependencies(packages, lock_path, tools):
+def _check_locked_dependencies(packages, lock_path, tools, direct):
     """Follow required edges from the root, verifying lock and installed versions."""
     pending = [""]
     seen = {""}
@@ -39,7 +179,7 @@ def _check_locked_dependencies(packages, lock_path, tools):
         parent = pending.pop()
         dependencies = packages[parent].get("dependencies", {})
         if not isinstance(dependencies, dict):
-            raise ValueError(f"{lock_path} has invalid dependencies for {parent}")
+            raise _RootManifestError(f"{lock_path} has invalid dependencies for {parent}")
         for name in dependencies:
             # A scoped name is one package. Ascend by node_modules boundaries.
             prefix = parent
@@ -48,60 +188,56 @@ def _check_locked_dependencies(packages, lock_path, tools):
                 if key in packages:
                     break
                 if not prefix:
-                    raise ValueError(f"{lock_path} is missing {name} required by {parent or 'root'}")
+                    raise _RootManifestError(f"{lock_path} is missing {name} required by {parent or 'root'}")
                 prefix = prefix.rpartition("/node_modules/")[0]
             if key not in seen:
                 entry = packages[key]
                 version = entry.get("version") if isinstance(entry, dict) else None
                 if not isinstance(version, str) or not version.strip():
-                    raise ValueError(f"{lock_path} has no valid version for {key}")
-                package = tools / key / "package.json"
-                if not package.is_file():
-                    raise FileNotFoundError(f"{key} is not installed in {tools}")
-                installed_manifest = json.loads(package.read_text(encoding="utf-8"))
-                installed = installed_manifest.get("version") if isinstance(installed_manifest, dict) else None
-                if installed != version:
-                    raise RuntimeError(f"Required version: {key} {version}, installed {installed}")
+                    raise _RootManifestError(f"{lock_path} has no valid version for {key}")
+                # Direct dependencies were checked against the matching root pins.
+                if parent or name not in direct:
+                    package = tools / key / "package.json"
+                    _check_installed_version(package, key, version, tools)
                 seen.add(key)
                 pending.append(key)
+    return seen
 
 
 def get_eslint(tools):
     """Return the pinned ESLint entry point, or raise if missing or unpinned."""
-    manifest = json.loads((tools / "package.json").read_text(encoding="utf-8"))
+    manifest_path = tools / "package.json"
+    manifest = _load_json_file(manifest_path, _RootManifestError)
     if not isinstance(manifest, dict):
-        raise ValueError(f"{tools / 'package.json'} must contain a JSON object")
+        raise _RootManifestError(f"{manifest_path} must contain a JSON object")
     dependencies = manifest.get("dependencies")
     for name in ("eslint", "parse5", "entities"):
         if not isinstance(dependencies, dict) or not isinstance(dependencies.get(name), str) or not dependencies[name]:
-            raise ValueError(f"{tools / 'package.json'} must pin {name} in dependencies")
+            raise _RootManifestError(f"{manifest_path} must pin {name} in dependencies")
     for name, pin in dependencies.items():
         package = tools / "node_modules" / name / "package.json"
-        if not package.is_file():
-            raise FileNotFoundError(f"{name} is not installed in {tools}")
-        installed = json.loads(package.read_text(encoding="utf-8"))["version"]
-        if installed != pin:
-            raise RuntimeError(f"Required version: {name} {pin}, installed {installed}")
+        _check_installed_version(package, name, pin, tools)
     entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
     if not entry.is_file():
         raise FileNotFoundError(f"ESLint executable is missing in {tools}")
     lock_path = tools / "package-lock.json"
-    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    lock = _load_json_file(lock_path, _RootManifestError)
     packages = lock.get("packages") if isinstance(lock, dict) else None
     if not isinstance(packages, dict):
-        raise ValueError(f"{lock_path} must contain a packages object")
+        raise _RootManifestError(f"{lock_path} must contain a packages object")
     root_entry = packages.get("")
     root_deps = root_entry.get("dependencies") if isinstance(root_entry, dict) else None
     if not isinstance(root_deps, dict):
-        raise ValueError(f"{lock_path} must declare root dependencies")
+        raise _RootManifestError(f"{lock_path} must declare root dependencies")
     for name, pin in dependencies.items():
         if root_deps.get(name) != pin:
-            raise ValueError(f"{lock_path} root pin for {name} is {root_deps.get(name)}, expected {pin}")
+            raise _RootManifestError(f"{lock_path} root pin for {name} is {root_deps.get(name)}, expected {pin}")
         locked_entry = packages.get(f"node_modules/{name}")
         locked = locked_entry.get("version") if isinstance(locked_entry, dict) else None
         if locked != pin:
-            raise ValueError(f"{lock_path} locks {name} {locked}, expected {pin}")
-    _check_locked_dependencies(packages, lock_path, tools)
+            raise _RootManifestError(f"{lock_path} locks {name} {locked}, expected {pin}")
+    seen = _check_locked_dependencies(packages, lock_path, tools, dependencies)
+    _check_installed_tree(seen - {""}, tools)
     node = shutil.which("node")
     if not node:
         raise FileNotFoundError("node is not on PATH")
@@ -174,7 +310,13 @@ def main(root=ROOT, *, tools=TOOLS):
         return 1 if findings else 0
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as error:
         print(f"ESLint gate failed: {error}", file=sys.stderr)
-        if isinstance(error, FileNotFoundError) or "Required version" in str(error):
+        if isinstance(error, _RootManifestError):
+            print(
+                "Restore the tracked manifest file in tools/eslint, then run from the repository root: "
+                f"{INSTALL}",
+                file=sys.stderr,
+            )
+        elif isinstance(error, (FileNotFoundError, _InstallError)) or "Required version" in str(error):
             print(f"Install Node.js, then run from the repository root: {INSTALL}", file=sys.stderr)
         return 2
 
