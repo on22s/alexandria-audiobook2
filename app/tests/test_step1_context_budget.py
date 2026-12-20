@@ -462,6 +462,60 @@ class NativeResumeParityTests(unittest.TestCase):
             joined = " ".join(row["text"] for row in rows)
             self.assertEqual(book.split(), joined.split())
             self.assertEqual(1, joined.count("visited gate 15."))
+        # Fresh default-output CLI saves NATIVE_CONTEXT_CUT_PLAN and resumes on its 6-chunk plan.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            output = root / "annotated_script.json"
+            source.write_text(book, encoding="utf-8")
+            cfg = {
+                "llm_mode": "local",
+                "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                "generation": {"max_tokens": 8192},
+            }
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            self._run_cli(root, source, output, "llm", interrupt_at_chunk=2, omit_output=True)
+            log = self._run_cli(root, source, output, "llm", omit_output=True)
+            self.assertIn("Plan: Step 1 ~ 6 chunks", log)
+            self.assertIn("1/6 chunks already split", log)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(book.split(), " ".join(row["text"] for row in rows).split())
+
+    def test_admitted_receipt_keeps_saved_false_cut_plan_in_main(self):
+        book = self._synthetic_gate_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            output = root / "annotated_script.json"
+            source.write_text(book, encoding="utf-8")
+            cfg = {
+                "llm_mode": "local",
+                "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                "generation": {"max_tokens": 8192, "three_pass_segmentation": "llm", "three_pass_chunk_size": 12000},
+            }
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            params = tp.get_three_pass_run_params(cfg, {"context_length": 8192})
+            spec_bundle = canonical_spec(
+                prepared_text=book, model_name="fixture", chunk_size=12000, params=params,
+                options={}, settings=tp.resolve_three_pass_generation_settings(cfg),
+                llm_profile=cfg["llm_local"], relocate_source_cuts=False,
+            )
+            self.assertEqual(3, spec_bundle["chunk_count"])
+            import run_spec_receipt
+            receipt_file = root / "receipt.json"
+            receipt = {"schema": 1, "run_id": "a" * 32, "spec": spec_bundle["spec"],
+                       "fingerprint": spec_bundle["fingerprint"], "chunk_count": spec_bundle["chunk_count"],
+                       "prepared_text_sha256": hashlib.sha256(book.encode("utf-8")).hexdigest(),
+                       "sha256": "b" * 64}
+            receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+            with patch.object(run_spec_receipt, "load_receipt_file", return_value=receipt):
+                log = self._run_cli(
+                    root, source, output, "llm", omit_output=True,
+                    extra_args=("--run-spec-receipt", str(receipt_file), "--run-spec-digest", "b" * 64),
+                )
+            self.assertIn("Plan: Step 1 ~ 3 chunks", log)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(book.split(), " ".join(row["text"] for row in rows).split())
 
     def test_get_fresh_native_cut_plan_rules(self):
         self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, tp.get_fresh_native_cut_plan(
@@ -470,33 +524,51 @@ class NativeResumeParityTests(unittest.TestCase):
             12000, LLMGenParams(segmentation="llm", context_length=8192)))
         self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_fresh_native_cut_plan(
             30000, LLMGenParams(segmentation="llm", context_length=8192)))
+        self.assertIs(False, tp.get_fresh_native_cut_plan(
+            30001, LLMGenParams(segmentation="llm", context_length=8192)))
         self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_fresh_native_cut_plan(
             40000, LLMGenParams(segmentation="llm", context_length=8192, reasoning_effort="high")))
-        # NATIVE_CONTEXT_CUT_PLAN sizes to context without relocating cuts.
+        # NATIVE_CONTEXT_CUT_PLAN and NATIVE_AUTO_QUOTE_PLAN size without relocating cuts,
+        # including when passed as fresh non-interned strings.
         left = ("Her badge read Rev. Alder. “Go!” she said. "
                 + "Mira saw the dog sleeping by the old gate in the dark " * 23
                 + "again. Mira ran past the Rev.")
         source = left + " Alder. “Stop!” she cried."
-        native_recs = tp.get_segment_chunk_records(
-            source, len(left), LLMGenParams(context_length=32768),
-            relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN)
-        self.assertTrue(native_recs[0]["text"].endswith("Rev."))
+        for plan in (json.loads(f'"{tp.NATIVE_CONTEXT_CUT_PLAN}"'), tp.NATIVE_AUTO_QUOTE_PLAN):
+            native_recs = tp.get_segment_chunk_records(
+                source, len(left), LLMGenParams(context_length=32768),
+                relocate_source_cuts=plan)
+            self.assertTrue(native_recs[0]["text"].endswith("Rev."), plan)
+        self.assertIs(False, tp.get_source_cut_plan(None))
         self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_source_cut_plan(
             {tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN}))
         for bad_spec in (
+                {tp.NATIVE_CUT_PLAN_KEY: "a_unknown_plan"},
                 {tp.NATIVE_CUT_PLAN_KEY: "unknown_plan"},
                 {tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN,
-                 "relocate_source_cuts": tp.CONTEXT_BINARY_RANK_CUT_PLAN},
-                {"auto_quote_policy": tp.NATIVE_AUTO_QUOTE_PLAN,
-                 tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN}):
-            with self.assertRaises(ValueError):
+                 "relocate_source_cuts": tp.CONTEXT_BINARY_RANK_CUT_PLAN}):
+            with self.assertRaisesRegex(
+                    ValueError, r"^Saved generation checkpoint has an unknown or conflicting cut plan\.$"):
                 tp.get_source_cut_plan(bad_spec)
-        self.assertFalse(tp.get_fresh_native_cut_plan(
+        for bad_auto in (
+                {"auto_quote_policy": tp.NATIVE_AUTO_QUOTE_PLAN,
+                 tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN},
+                {"auto_quote_policy": tp.NATIVE_AUTO_QUOTE_PLAN,
+                 "relocate_source_cuts": tp.CONTEXT_BINARY_RANK_CUT_PLAN}):
+            with self.assertRaisesRegex(
+                    ValueError, r"^Saved generation checkpoint has an unknown or conflicting quote policy\.$"):
+                tp.get_source_cut_plan(bad_auto)
+        self.assertIs(False, tp.get_fresh_native_cut_plan(
             40000, LLMGenParams(segmentation="llm", context_length=8192)))
-        self.assertFalse(tp.get_fresh_native_cut_plan(
-            12000, LLMGenParams(segmentation="quotes", context_length=8192)))
-        self.assertFalse(tp.get_fresh_native_cut_plan(
+        self.assertIs(False, tp.get_fresh_native_cut_plan(
+            12000, LLMGenParams(segmentation=json.loads('"quotes"'), context_length=8192)))
+        self.assertIs(False, tp.get_fresh_native_cut_plan(
             12000, LLMGenParams(segmentation="llm", context_length=None)))
+        self.assertEqual(
+            tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
+            tp.get_context_cut_plan(
+                True, 12000, LLMGenParams(segmentation="auto", context_length=8192, auto_quote_roles=False)),
+        )
         self.assertFalse(tp.is_verified_split_plan(tp.NATIVE_CONTEXT_CUT_PLAN))
         self.assertFalse(tp.get_auto_quote_policy(tp.NATIVE_CONTEXT_CUT_PLAN))
         self.assertTrue(tp.get_auto_quote_policy(tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN))
@@ -546,13 +618,110 @@ class NativeResumeParityTests(unittest.TestCase):
                 out_rows = tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
             self.assertEqual([r["text"] for r in old_recs[1:]], resumed_seen)
             self.assertEqual(book.split(), " ".join(r["text"] for r in out_rows).split())
-        # Corrupt checkpoint on output_path fails loudly via checkpoint loader (never silently ignored).
+        # Fresh direct run_three_pass with output_path saves NATIVE_CONTEXT_CUT_PLAN and 6 chunks.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "fresh.json")
+            fresh_seen = []
+            def stub_fresh(_c, _m, chunk, _p, **_kw):
+                fresh_seen.append(chunk)
+                return [{"type": "NARRATOR", "text": chunk}]
+            with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_fresh), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
+            cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(out))
+            self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, cp["fingerprint"].get(tp.NATIVE_CUT_PLAN_KEY))
+            self.assertEqual(6, len(fresh_seen))
+        # When fresh_native is False (chunk_size=40000, no reasoning), direct run_three_pass does not
+        # read a saved native_cut_plan from output_path.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "large.json")
+            with patch.object(tp, "get_output_source_cut_plan") as lookup, \
+                    patch.object(tp, "segment_chunk_adaptively", side_effect=stub_seg), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", book, params, 40000, output_path=out)
+            lookup.assert_not_called()
+        # Direct Auto run_three_pass with output_path saves NATIVE_AUTO_QUOTE_PLAN and replays a
+        # pre-#3433 CJK checkpoint's output estimate (count_unspaced_scripts=False).
+        cjk_book = _synthetic_cjk_book(180)
+        auto_params = LLMGenParams(
+            context_length=32768, max_tokens=4096, hard_max_tokens=4096,
+            segmentation="auto", auto_quote_roles=True,
+        )
+        old_cjk = tp.get_segment_chunk_records(
+            cjk_book, 40000, auto_params, relocate_source_cuts=tp.NATIVE_AUTO_QUOTE_PLAN,
+            count_unspaced_scripts=False,
+        )
+        fresh_cjk = tp.get_segment_chunk_records(
+            cjk_book, 40000, auto_params, relocate_source_cuts=tp.NATIVE_AUTO_QUOTE_PLAN,
+            count_unspaced_scripts=True,
+        )
+        self.assertNotEqual(len(old_cjk), len(fresh_cjk))
+        with tempfile.TemporaryDirectory() as tmp:
+            out_fresh = str(Path(tmp) / "auto_fresh.json")
+            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: [{"type": "NARRATOR", "text": ch}]), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_fresh)
+            cp_auto, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(out_fresh))
+            self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, cp_auto["fingerprint"].get("auto_quote_policy"))
+            self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE, cp_auto["fingerprint"].get(tp.OUTPUT_ESTIMATE_KEY))
+            self.assertEqual(len(fresh_cjk), cp_auto["chunks_done"])
+            # Pre-#3433 saved Auto checkpoint (no OUTPUT_ESTIMATE_KEY) replays old_cjk layout.
+            out_old = str(Path(tmp) / "auto_old.json")
+            fp_old = {
+                **tp.three_pass_fingerprint(cjk_book, "fixture", 40000, auto_params, on_exhaustion="fail", keep_scope="line"),
+                **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=auto_params),
+            }
+            tp._save_three_pass_checkpoint(
+                out_old, fp_old, "segment", [{"type": "NARRATOR", "text": old_cjk[0]["text"]}],
+                1, [], [], ["clean"],
+            )
+            replayed_cjk = []
+            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_cjk.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_old)
+            self.assertEqual([r["text"] for r in old_cjk[1:]], replayed_cjk)
+            # Post-#3433 saved Auto checkpoint (with OUTPUT_ESTIMATE_KEY) replays fresh_cjk layout.
+            out_new = str(Path(tmp) / "auto_new.json")
+            fp_new = {**fp_old, tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE}
+            tp._save_three_pass_checkpoint(
+                out_new, fp_new, "segment", [{"type": "NARRATOR", "text": fresh_cjk[0]["text"]}],
+                1, [], [], ["clean"],
+            )
+            replayed_new = []
+            with patch.object(tp, "segment_chunk_adaptively", side_effect=lambda _c, _m, ch, _p, **_kw: (replayed_new.append(ch), [{"type": "NARRATOR", "text": ch}])[1]), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", cjk_book, auto_params, 40000, output_path=out_new)
+            self.assertEqual([r["text"] for r in fresh_cjk[1:]], replayed_new)
+        # Corrupt checkpoint on output_path still passes fresh_native to layout planning before
+        # failing loudly via checkpoint loader.
         with tempfile.TemporaryDirectory() as tmp:
             out = str(Path(tmp) / "out.json")
             Path(tp.three_pass_checkpoint_path(out)).write_text("{corrupt", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "Invalid three-pass checkpoint"), \
+            with patch.object(tp, "get_segment_chunk_records", wraps=tp.get_segment_chunk_records) as plan_spy, \
+                    self.assertRaisesRegex(RuntimeError, "Invalid three-pass checkpoint"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
+            self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, plan_spy.call_args.kwargs["relocate_source_cuts"])
 
 
 class BatchReasoningPreflightTests(unittest.TestCase):
@@ -600,6 +769,27 @@ class BatchReasoningPreflightTests(unittest.TestCase):
             script.get_batch_script_sizing_identity(text, high, [500], 0),
             script.get_batch_script_sizing_identity(text, high, [500], 2126),
         )
+        # Context binding boundary on chunk_size (strictly > chunk_size) and instruct_context_chars.
+        eq_settings = {"chunk_size": len(text)}
+        gt_settings = {"chunk_size": len(text) - 1}
+        self.assertEqual(
+            script.get_batch_script_sizing_identity(text, eq_settings, [500], 4096),
+            script.get_batch_script_sizing_identity(text, eq_settings, [500], 32768),
+        )
+        self.assertNotEqual(
+            script.get_batch_script_sizing_identity(text, gt_settings, [500], 4096),
+            script.get_batch_script_sizing_identity(text, gt_settings, [500], 32768),
+        )
+        self.assertNotEqual(
+            script.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 4096),
+            script.get_batch_script_sizing_identity(text, {"instruct_context_chars": 25000}, [500], 32768),
+        )
+        # Speaker traits flag is forwarded only when enabled on the active prompt.
+        self.assertNotIn("speaker_traits", plain)
+        traits_cfg = json.loads(json.dumps(plain_cfg))
+        traits_cfg["generation"]["three_pass_speaker_traits"] = True
+        traits_settings = script.get_script_sizing_settings(traits_cfg)
+        self.assertIs(True, traits_settings.get("speaker_traits"))
         self.assertNotEqual(tp.get_batch_config_digest(plain_cfg), tp.get_batch_config_digest(high_cfg))
         self.assertNotEqual(tp.get_batch_config_digest(high_cfg), tp.get_batch_config_digest(extra_cfg))
 
