@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 import wave
@@ -491,6 +493,12 @@ elif sys.argv[1] == 'app/tight_selection.py':
         sys.exit(2)
     if os.environ.get('CRASH_PLAN') == '1' and len(sys.argv) > 2 and sys.argv[2] == 'plan':
         sys.exit(7)
+    if os.environ.get('RACE_CAMPAIGN') == 'wide' and len(sys.argv) > 2 and sys.argv[2] == 'publish' and '_s20260905.' in sys.argv[3]:
+        import time
+        Path('wide-staged').touch()
+        deadline = time.monotonic() + 15
+        while not Path('wide-release').is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
     sys.path.insert(0, os.path.dirname(os.environ['PLANNER']))
     sys.argv = sys.argv[1:]
     runpy.run_path(os.environ['PLANNER'], run_name='__main__')
@@ -540,11 +548,47 @@ elif 'app/experiments/build_half_arm.py' in sys.argv or 'app/experiments/build_m
         print(json.dumps(sys.argv[1:]), file=log)
 elif 'app/train_lora.py' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--output_dir') + 1])
+    if os.environ.get('FAIL_TRAIN') == '1':
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'adapter_model.safetensors').write_bytes(b'partial')
+        sys.exit(1)
+    if os.environ.get('INCOMPLETE_TRAIN') == '1':
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'adapter_model.safetensors').write_bytes(b'partial')
+        with open('calls', 'a') as log:
+            print(json.dumps(sys.argv[1:]), file=log)
+        sys.exit(0)
+    if (os.environ.get('RACE_CAMPAIGN') == 'finish'
+            and str(out).replace('\\\\', '/').endswith('/control/adapter')):
+        import time
+        Path('finish-training').touch()
+        deadline = time.monotonic() + 15
+        while not Path('finish-release').is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'adapter_model.safetensors').write_bytes(b'adapter')
+    tag_bytes = os.environ.get('RACE_CAMPAIGN', 'adapter').encode()
+    (out / 'adapter_model.safetensors').write_bytes(tag_bytes)
     (out / 'adapter_config.json').write_text('{}')
     (out / 'training_meta.json').write_text('{}')
     (out / 'ref_sample.wav').write_bytes(b'wav')
+    with open('calls', 'a') as log:
+        print(json.dumps(sys.argv[1:]), file=log)
+elif 'app/experiments/verify_adapter_identity.py' in sys.argv and os.environ.get('REAL_GATE') == '1':
+    sys.path.insert(0, os.path.dirname(os.environ['PLANNER']))
+    from experiments import verify_adapter_identity as gate
+    adapter = Path(sys.argv[sys.argv.index('--adapter') + 1])
+    dataset = Path(sys.argv[sys.argv.index('--dataset') + 1])
+    lines = int(sys.argv[sys.argv.index('--lines') + 1])
+    out = Path(sys.argv[sys.argv.index('--out') + 1])
+    doc = {
+        'adapter': os.path.relpath(adapter, gate.REPO),
+        'median_ecapa': 0.75, 'lines': lines, 'generation_failures': 0,
+        'threshold': 0.45, 'passed': True, 'ecapa_scores': [0.75] * lines,
+        'measurement': {'schema_version': 1, 'requested_lines': lines, 'seed': 1234,
+                        'inputs': gate.get_identity_gate_inputs(adapter, dataset, lines)},
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc))
     with open('calls', 'a') as log:
         print(json.dumps(sys.argv[1:]), file=log)
 else:
@@ -968,3 +1012,365 @@ else:
                 self.assertEqual(pair, json.loads((final / "arms.json").read_text()))
             if reason == "Invalid staged":
                 (stage / "tight").mkdir()
+
+    def test_publish_refuses_staged_receipt_with_mismatched_seed(self):
+        key, _, _, _ = self.plan(seed=42)
+        stage = self.work / ".staging" / f"{key}.wrong_seed"
+        for arm in ("control", "tight"):
+            (stage / arm).mkdir(parents=True)
+        (stage / "arms.json").write_text(json.dumps({"seed": 43, "arms": {"control": {}, "tight": {}}}))
+        with self.assertRaisesRegex(selection.SelectionPlanError, "Invalid staged"):
+            selection.publish_selection_build(self.root, stage, key, self.first, self.book, 42)
+        self.assertFalse((self.work / key).exists())
+        self.assertTrue((stage / "arms.json").is_file())
+
+    def test_reader_keeps_both_rows_when_training_folder_contains_nonregular_entries(self):
+        _, old, key, _ = self._make_historical_pair()
+        both = sorted([old.name, key])
+
+        def tags():
+            books = arm_stats.collect_books(self.work, ["control", "tight"], 1, np.random.default_rng(1))
+            return sorted(row["tag"] for row in books)
+
+        self.assertEqual([key], tags())
+
+        # Matching subdirectories in both train directories cannot prove content equality.
+        for directory in (old, self.work / key):
+            (directory / "control/train/abandoned.tmp").mkdir()
+        self.assertEqual(both, tags())
+        for directory in (old, self.work / key):
+            (directory / "control/train/abandoned.tmp").rmdir()
+        self.assertEqual([key], tags())
+
+        # Matching FIFOs with no writer must never block and must keep both rows.
+        if hasattr(os, "mkfifo"):
+            pipes = [directory / "control/train/abandoned.tmp" for directory in (old, self.work / key)]
+            for pipe in pipes:
+                os.mkfifo(pipe)
+            try:
+                start = time.monotonic()
+                self.assertEqual(both, tags())
+                self.assertLess(time.monotonic() - start, 3.0)
+            finally:
+                for pipe in pipes:
+                    pipe.unlink()
+            self.assertEqual([key], tags())
+
+        # Matching symlinks (both dangling and pointing to a real clip) must keep both rows.
+        try:
+            for target_name in ("missing.wav", "train_0001.wav"):
+                links = [directory / "control/train/link.tmp" for directory in (old, self.work / key)]
+                for link in links:
+                    os.symlink(target_name, link)
+                try:
+                    self.assertEqual(both, tags())
+                finally:
+                    for link in links:
+                        link.unlink()
+        except OSError:
+            pass
+        self.assertEqual([key], tags())
+
+    def test_ensure_arm_adapter_locks_reuses_and_cleans_failed_training(self):
+        key, gate_6, _, _ = self.plan()
+        self.record(key, gate_tag=gate_6)
+        adapter_dir = self.work / key / "control/adapter"
+        log_path = self.root / "logs/train.log"
+
+        # Already complete adapter is reused without running the command.
+        with patch.object(selection, "_run_training_command") as run_cmd:
+            self.assertEqual((False, 0, True), selection.ensure_arm_adapter(
+                self.root, key, "control", log_path, [sys.executable, "-c", "pass"]))
+            run_cmd.assert_not_called()
+
+        # Missing any single required adapter file triggers training and checks all four files.
+        required_files = (
+            "adapter_model.safetensors",
+            "adapter_config.json",
+            "training_meta.json",
+            "ref_sample.wav",
+        )
+        for required in required_files:
+            saved = (adapter_dir / required).read_bytes()
+            (adapter_dir / required).unlink()
+            self.assertFalse(selection._has_complete_adapter(adapter_dir), required)
+            (adapter_dir / required).write_bytes(saved)
+        self.assertTrue(selection._has_complete_adapter(adapter_dir))
+
+        # Validation errors (create bogus dir so only arm validation rejects it).
+        bogus_dir = self.work / key / "bogus"
+        bogus_dir.mkdir()
+        try:
+            with self.assertRaisesRegex(ValueError, "unsupported selection arm"):
+                selection.ensure_arm_adapter(self.root, key, "bogus", log_path, [sys.executable])
+        finally:
+            bogus_dir.rmdir()
+        with self.assertRaisesRegex(ValueError, "empty"):
+            selection.ensure_arm_adapter(self.root, key, "control", log_path, [])
+        for bad_tag in ("", ".", "..", "nested/tag"):
+            with self.assertRaisesRegex(selection.SelectionPlanError, "Invalid selection tag"):
+                selection.ensure_arm_adapter(self.root, bad_tag, "control", log_path, [sys.executable])
+        with self.assertRaisesRegex(selection.SelectionPlanError, "Missing selection arm directory"):
+            selection.ensure_arm_adapter(self.root, key, "half", log_path, [sys.executable])
+
+        # Failed training cleans up partial/written adapter dir and returns ready=False.
+        shutil.rmtree(adapter_dir)
+        fail_script = (
+            "from pathlib import Path; import sys; "
+            "out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); "
+            "[(out / n).write_bytes(b'x') for n in ("
+            "'adapter_model.safetensors','adapter_config.json','training_meta.json','ref_sample.wav')]; "
+            "print('trainer failed'); sys.exit(4)"
+        )
+        self.assertEqual(
+            (True, 4, False),
+            selection.ensure_arm_adapter(self.root, key, "control", log_path,
+                                         [sys.executable, "-c", fail_script, str(adapter_dir)]),
+        )
+        self.assertFalse(adapter_dir.exists())
+        self.assertIn("trainer failed", log_path.read_text())
+
+        # Failed training must not call rmtree on a symlinked adapter path.
+        external_dir = self.root / "external_adapter"
+        external_dir.mkdir()
+        (external_dir / "keep.txt").write_text("keep")
+        try:
+            os.symlink(external_dir, adapter_dir)
+        except OSError:
+            pass
+        else:
+            try:
+                res = selection.ensure_arm_adapter(
+                    self.root, key, "control", log_path,
+                    [sys.executable, "-c", "import sys; sys.exit(4)"],
+                )
+            except OSError as exc:
+                self.fail(f"Failed training followed adapter symlink: {exc}")
+            finally:
+                if adapter_dir.is_symlink():
+                    adapter_dir.unlink()
+            self.assertEqual((True, 4, False), res)
+            self.assertTrue((external_dir / "keep.txt").is_file())
+
+        # Zero exit without all four files returns ready=False.
+        partial_script = (
+            "from pathlib import Path; import sys; "
+            "out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); "
+            "(out / 'adapter_model.safetensors').write_bytes(b'only-one')"
+        )
+        self.assertEqual(
+            (True, 0, False),
+            selection.ensure_arm_adapter(self.root, key, "control", log_path,
+                                         [sys.executable, "-c", partial_script, str(adapter_dir)]),
+        )
+        shutil.rmtree(adapter_dir)
+
+        # Concurrent waiter blocks on the per-arm lock, then reuses the winner's adapter.
+        started = threading.Event()
+        release = threading.Event()
+        invocations = []
+
+        def fake_train(command, log_handle):
+            invocations.append(command[0])
+            started.set()
+            release.wait(timeout=5)
+            adapter_dir.mkdir(parents=True, exist_ok=True)
+            for name in selection._ADAPTER_FILES:
+                (adapter_dir / name).write_bytes(command[0].encode())
+            return 0
+
+        results = {}
+        with patch.object(selection, "_run_training_command", side_effect=fake_train):
+            t1 = threading.Thread(
+                target=lambda: results.__setitem__("first", selection.ensure_arm_adapter(
+                    self.root, key, "control", log_path, ["first-campaign"])))
+            t2 = threading.Thread(
+                target=lambda: results.__setitem__("second", selection.ensure_arm_adapter(
+                    self.root, key, "control", log_path, ["second-campaign"])))
+            t1.start()
+            self.assertTrue(started.wait(timeout=5))
+            t2.start()
+            time.sleep(0.15)
+            self.assertTrue(t2.is_alive())
+            self.assertEqual(["first-campaign"], invocations)
+            release.set()
+            t1.join(timeout=5)
+            t2.join(timeout=5)
+
+        self.assertEqual((True, 0, True), results["first"])
+        self.assertEqual((False, 0, True), results["second"])
+        self.assertEqual(["first-campaign"], invocations)
+        self.assertEqual(b"first-campaign", (adapter_dir / "adapter_model.safetensors").read_bytes())
+        self.assertTrue((self.work / key / ".train_control.lock").is_file())
+
+        # Windows shebang dispatch in _run_training_command.
+        shebang = self.root / "fake_py"
+        shebang.write_bytes(b"#!/bin/sh\nexit 0\n")
+        binary = self.root / "fake_bin"
+        binary.write_bytes(b"\x7fELF")
+        with open(log_path, "wb") as handle:
+            with patch.object(os, "name", "posix"), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
+                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle))
+                self.assertEqual([str(shebang), "arg"], mrun.call_args.args[0])
+            with patch.object(os, "name", "nt"), \
+                    patch.object(shutil, "which", return_value="/bin/sh"), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
+                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle))
+                self.assertEqual(["/bin/sh", str(shebang), "arg"], mrun.call_args.args[0])
+            with patch.object(os, "name", "nt"), \
+                    patch.object(shutil, "which", return_value=None), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
+                self.assertEqual(0, selection._run_training_command([str(shebang)], handle))
+                self.assertEqual(["sh", str(shebang)], mrun.call_args.args[0])
+            with patch.object(os, "name", "nt"), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
+                self.assertEqual(0, selection._run_training_command([str(binary)], handle))
+                self.assertEqual([str(binary)], mrun.call_args.args[0])
+            with patch.object(os, "name", "nt"), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
+                self.assertEqual(0, selection._run_training_command([str(self.root / "absent_cmd")], handle))
+                self.assertEqual([str(self.root / "absent_cmd")], mrun.call_args.args[0])
+
+    def test_cli_train_and_runners_handle_failures_and_concurrent_campaigns(self):
+        fixture = self._setup_chain_fixture()
+        repo, runtime, interpreter = fixture
+        (runtime / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name}]}))
+
+        # CLI train contract checks.
+        bad_train = subprocess.run(
+            [sys.executable, selection.__file__, "train", "tag", "control", "log"],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(1, bad_train.returncode)
+        self.assertIn("train requires", bad_train.stderr)
+
+        bad_sep = subprocess.run(
+            [sys.executable, selection.__file__, "train", "tag", "control", "log", "nope", "cmd"],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(1, bad_sep.returncode)
+
+        missing_arm = subprocess.run(
+            [sys.executable, selection.__file__, "train", "missing", "control",
+             str(self.root / "t.log"), "--", sys.executable, "-c", "pass"],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(2, missing_arm.returncode)
+        self.assertIn("Missing selection arm directory", missing_arm.stderr)
+
+        # CLI train reuses an existing adapter quietly (exit 0, no TRAIN output) and exits 3 on failure.
+        self.record(self.legacy)
+        reused_cli = subprocess.run(
+            [sys.executable, selection.__file__, "train", self.legacy, "control",
+             str(self.root / "reuse.log"), "--", sys.executable, "-c", "import sys; sys.exit(9)"],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(0, reused_cli.returncode, reused_cli.stderr)
+        self.assertEqual("", reused_cli.stdout)
+
+        shutil.rmtree(self.work / self.legacy / "control/adapter")
+        failed_cli = subprocess.run(
+            [sys.executable, selection.__file__, "train", self.legacy, "control",
+             str(self.root / "fail.log"), "--", sys.executable, "-c", "import sys; sys.exit(4)"],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(3, failed_cli.returncode, failed_cli.stderr)
+        self.assertIn(f"TRAIN {self.legacy}/control rc=4", failed_cli.stdout)
+        self.assertIn("  no adapter", failed_cli.stdout)
+        self.assertEqual("", failed_cli.stderr)
+
+        # All five runners report failed/incomplete training, skip gating, and stop on unexpected exit.
+        for name in ("tight_selection_finish_seed1_20260905", "tight_selection_wide_20260905",
+                     "tight_selection_wide_20260905b", "half_arm_20260905", "middle_arm_20260905"):
+            is_ext = not name.startswith("tight_selection")
+            for mode in ("fail", "incomplete", "rc2", "rc7"):
+                with self.subTest(chain=name, mode=mode):
+                    if self.work.exists():
+                        shutil.rmtree(self.work)
+                    for p in self.gates.glob("*.json"):
+                        p.unlink()
+                    if is_ext:
+                        self.record(self.legacy)
+                    extra = {"FAIL_TRAIN": "1"} if mode == "fail" else (
+                        {"INCOMPLETE_TRAIN": "1"} if mode == "incomplete" else (
+                            {"FAILED_COMMAND": "train", "COMMAND_RC": "2" if mode == "rc2" else "7"}))
+                    result, calls = self._run_chain(repo, runtime, interpreter, name, extra)
+                    self.assertEqual(7 if mode == "rc7" else 1, result.returncode)
+                    self.assertNotIn("ALL DONE", result.stdout)
+                    self.assertFalse(any("verify_adapter_identity.py" in " ".join(c) for c in calls))
+                    if mode in ("fail", "incomplete"):
+                        self.assertIn("TRAIN ", result.stdout)
+                        self.assertIn("  no adapter", result.stdout)
+                        self.assertIn("FAILED ROWS:", result.stderr)
+                    elif mode == "rc2":
+                        self.assertIn("FAILED ROWS:", result.stderr)
+
+    def test_concurrent_wide_and_finish_share_one_training_and_six_valid_gates(self):
+        from tests.test_support import copy_bash_fixture, get_bash_executable, get_bash_path
+
+        repo, runtime, interpreter = self._setup_chain_fixture()
+        (runtime / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name}]}))
+        for name in ("tight_selection_wide_20260905", "tight_selection_finish_seed1_20260905"):
+            script = runtime / (name + ".sh")
+            copy_bash_fixture(repo / "ab_test_runtime" / script.name, script)
+            script.write_text(script.read_text().replace('"/tmp/', '"$R/'), newline="\n")
+        (self.root / "calls").write_text("")
+        base_env = {**os.environ, "PLANNER": selection.__file__, "REAL_GATE": "1",
+                    "ALEXANDRIA_ZIPS_DIR": get_bash_path(self.root),
+                    "ALEXANDRIA_SIBLING_PYTHON": get_bash_path(interpreter)}
+        bash = get_bash_executable()
+
+        def launch(name, campaign):
+            return subprocess.Popen(
+                [bash, str(runtime / (name + ".sh"))], cwd=self.root,
+                env={**base_env, "RACE_CAMPAIGN": campaign},
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+
+        def wait_file(flag, proc):
+            deadline = time.monotonic() + 15
+            while not (self.root / flag).is_file() and time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    self.fail(f"runner exited early before {flag}: rc={proc.returncode}")
+                time.sleep(0.02)
+            self.assertTrue((self.root / flag).is_file(), flag)
+
+        wide = launch("tight_selection_wide_20260905", "wide")
+        finish = None
+        try:
+            wait_file("wide-staged", wide)
+            finish = launch("tight_selection_finish_seed1_20260905", "finish")
+            wait_file("finish-training", finish)
+            (self.root / "wide-release").touch()
+            time.sleep(0.35)
+            # Wide must still be waiting on the control training lock rather than overwriting.
+            self.assertIsNone(wide.poll())
+            (self.root / "finish-release").touch()
+            w_out, w_err = wide.communicate(timeout=30)
+            f_out, f_err = finish.communicate(timeout=30)
+        finally:
+            (self.root / "wide-release").touch()
+            (self.root / "finish-release").touch()
+            for proc in (wide, finish):
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
+        self.assertEqual(0, wide.returncode, w_err + w_out)
+        self.assertEqual(0, finish.returncode, f_err + f_out)
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines() if line]
+        train_outputs = [Path(cmd[cmd.index("--output_dir") + 1]).as_posix()
+                         for cmd in calls if "app/train_lora.py" in cmd]
+        s1_control_trains = [p for p in train_outputs if "_s20260905/control/adapter" in p]
+        self.assertEqual(1, len(s1_control_trains), train_outputs)
+        gate_files = sorted(self.gates.glob("tight_gate__*.json"))
+        self.assertEqual(6, len(gate_files))
+        for gate_file in gate_files:
+            doc = json.loads(gate_file.read_text())
+            adapter = Path(gate.REPO, doc["adapter"]).resolve()
+            self.assertTrue(adapter.is_dir(), adapter)
+            checked = gate.get_completed_identity_gate(gate_file, adapter, adapter.parent, doc["lines"])
+            self.assertEqual(doc["median_ecapa"], checked["median_ecapa"])

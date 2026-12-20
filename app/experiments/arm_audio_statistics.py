@@ -34,7 +34,7 @@ WHAT IS MEASURED, and why each could masquerade as tightness:
 Paired by book, so a book with quiet source material cannot dominate: every
 comparison is that book's tight arm against that book's own control arm.
 """
-import argparse, glob, json, os, statistics, sys
+import argparse, glob, hashlib, json, os, stat, statistics, sys
 
 from pathlib import Path
 
@@ -43,7 +43,7 @@ import numpy as np
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
-from experiments.provenance import file_sha256, provenance  # noqa: E402
+from experiments.provenance import provenance  # noqa: E402
 from tight_selection import get_build_key, read_selection_build  # noqa: E402
 
 
@@ -141,14 +141,38 @@ def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
     return {k: statistics.mean(r[k] for r in rows) for k in keys}, len(rows)
 
 
+def _regular_file_sha256(path):
+    """Hash a regular file without following symlinks or blocking on FIFOs."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        return None
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        digest = hashlib.sha256()
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def _same_training_files(first, second, arms):
     for arm in arms:
         left, right = first / arm / "train", second / arm / "train"
         names = os.listdir(left)
         if not names or set(names) != set(os.listdir(right)):
             return False
-        if any(file_sha256(left / name) != file_sha256(right / name) for name in names):
-            return False
+        for name in names:
+            left_digest = _regular_file_sha256(left / name)
+            right_digest = _regular_file_sha256(right / name)
+            if left_digest is None or left_digest != right_digest:
+                return False
     return True
 
 

@@ -80,14 +80,17 @@ for entry in "${ENTRIES[@]}"; do
     fi
     [ -d "$WORK/$tag/middle" ] || { echo "SKIP $tag - no middle arm"; continue; }
     out="$WORK/$tag/middle/adapter"
-    if [ ! -f "$out/adapter_model.safetensors" ]; then
+    "$PY" app/tight_selection.py train "$tag" middle \
+        "/tmp/mid_${tag}_train.log" -- \
         "$PY" -u app/train_lora.py --data_dir "$WORK/$tag/middle" \
-            --output_dir "$out" --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
-            --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC" \
-            > "/tmp/mid_${tag}_train.log" 2>&1
-        trc=$?; ts="$(date -Is)"
-        echo "[$ts] TRAIN $tag/middle rc=$trc"
-        [ -f "$out/adapter_model.safetensors" ] || { echo "  no adapter"; continue; }
+        --output_dir "$out" --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
+        --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC"
+    trc=$?
+    if [ "$trc" -eq 2 ] || [ "$trc" -eq 3 ]; then
+        failures=$((failures + 1))
+        continue
+    elif [ "$trc" -ne 0 ]; then
+        exit "$trc"
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
         --dataset "$WORK/$tag/middle" --lines "$GATE_LINES" --out "$art" \

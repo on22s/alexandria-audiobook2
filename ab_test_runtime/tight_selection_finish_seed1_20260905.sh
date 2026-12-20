@@ -46,14 +46,16 @@ train_and_gate() {
     local tag="$1" gate_tag="$2" arm="$3"
     local data="$WORK/$tag/$arm" out="$WORK/$tag/$arm/adapter"
     local art="$R/ab_test_runtime/experiments/tight_gate__${gate_tag}__${arm}.json"
-    if [ ! -f "$out/adapter_model.safetensors" ]; then
+    "$PY" app/tight_selection.py train "$tag" "$arm" \
+        "/tmp/tw_${tag}_${arm}_train.log" -- \
         "$PY" -u app/train_lora.py --data_dir "$data" --output_dir "$out" \
-            --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
-            --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC" \
-            > "/tmp/tw_${tag}_${arm}_train.log" 2>&1
-        local trc=$?; local ts; ts="$(date -Is)"
-        echo "[$ts] TRAIN $tag/$arm rc=$trc"
-        [ -f "$out/adapter_model.safetensors" ] || { echo "  no adapter"; return 0; }
+        --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
+        --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC"
+    local trc=$?
+    if [ "$trc" -eq 2 ] || [ "$trc" -eq 3 ]; then
+        return 1
+    elif [ "$trc" -ne 0 ]; then
+        exit "$trc"
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
         --dataset "$data" --lines "$GATE_LINES" --out "$art" \
@@ -115,7 +117,7 @@ for seed in 20260905; do
         fi
         [ -f "$WORK/$tag/arms.json" ] || { echo "SKIP $tag - no arms"; continue; }
         for arm in $pending; do
-            train_and_gate "$tag" "$gate_tag" "$arm"
+            train_and_gate "$tag" "$gate_tag" "$arm" || failures=$((failures + 1))
         done
     done
 done

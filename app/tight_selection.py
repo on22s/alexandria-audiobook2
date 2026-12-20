@@ -1,14 +1,24 @@
 """Plan one selection row. Separate build directories from gate lengths."""
+from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 from experiments.provenance import file_sha256
 from experiments.verify_adapter_identity import get_completed_identity_gate
 from json_metadata import get_unique_json_object
+
+_ADAPTER_FILES = (
+    "adapter_model.safetensors",
+    "adapter_config.json",
+    "training_meta.json",
+    "ref_sample.wav",
+)
 
 
 class SelectionPlanError(RuntimeError):
@@ -183,6 +193,54 @@ def get_selection_plan(runtime, dataset, trained_zip, source_dir, seed, lines, a
         return tag, gate_key, build_action, pending
 
 
+def _has_complete_adapter(adapter_dir):
+    return adapter_dir.is_dir() and all((adapter_dir / name).is_file() for name in _ADAPTER_FILES)
+
+
+def _run_training_command(command, log_handle):
+    argv = list(command)
+    if os.name == "nt" and os.path.isfile(argv[0]):
+        with open(argv[0], "rb") as handle:
+            if handle.read(2) == b"#!":
+                argv = [shutil.which("sh") or "sh", *argv]
+    return subprocess.run(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=log_handle,
+        stderr=subprocess.STDOUT,
+        check=False,
+    ).returncode
+
+
+def ensure_arm_adapter(runtime, tag, arm, log_path, command):
+    """Coordinate per-arm adapter training so competing campaigns reuse one adapter."""
+    from utils import file_lock
+
+    if arm not in ("control", "tight", "half", "middle"):
+        raise ValueError(f"unsupported selection arm: {arm}")
+    if not command:
+        raise ValueError("training command is empty")
+    if not tag or Path(tag).name != tag or tag in (".", ".."):
+        raise SelectionPlanError(f"Invalid selection tag {tag}")
+    build_dir = Path(runtime) / "tight_selection" / tag
+    arm_dir = build_dir / arm
+    if not arm_dir.is_dir():
+        raise SelectionPlanError(f"Missing selection arm directory {tag}/{arm}")
+    adapter_dir = arm_dir / "adapter"
+    log_target = Path(log_path)
+    with file_lock(build_dir / f".train_{arm}", timeout=float("inf")):
+        if _has_complete_adapter(adapter_dir):
+            return False, 0, True
+        log_target.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_target, "wb") as log_handle:
+            trc = _run_training_command(command, log_handle)
+        if trc != 0:
+            if adapter_dir.is_dir() and not adapter_dir.is_symlink():
+                shutil.rmtree(adapter_dir)
+            return True, trc, False
+        return True, 0, _has_complete_adapter(adapter_dir)
+
+
 def _main(argv):
     runtime = Path("ab_test_runtime")
     command = argv[0]
@@ -199,6 +257,17 @@ def _main(argv):
         elif command == "prepare":
             tag, trained_zip, source_dir, seed, arm = argv[1:]
             prepare_extension_build(runtime, tag, trained_zip, source_dir, int(seed), arm)
+        elif command == "train":
+            if len(argv) < 6 or argv[4] != "--":
+                raise ValueError("train requires tag arm log_path -- command...")
+            tag, arm, log_path = argv[1:4]
+            trained, trc, ready = ensure_arm_adapter(runtime, tag, arm, log_path, argv[5:])
+            if trained:
+                ts = datetime.now().astimezone().isoformat(timespec="seconds")
+                print(f"[{ts}] TRAIN {tag}/{arm} rc={trc}", flush=True)
+            if not ready:
+                print("  no adapter", flush=True)
+                raise SystemExit(3)
         else:
             raise ValueError(f"unsupported command: {command}")
     except SelectionPlanError as error:
