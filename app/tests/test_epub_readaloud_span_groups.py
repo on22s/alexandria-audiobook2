@@ -357,7 +357,7 @@ class StructuredChunkTests(unittest.TestCase):
                 'ID="Real" h:id="Qualified" f:MixedCase="Value" f:hidden="Yes">Alder'
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><linearGradient/></svg>'
                 '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow MixedCase="Keep"/></math>'
-                '<f:MixedCase UpperAttr="Keep"/></P>')
+                '<f:MixedCase UpperAttr="Keep" f:hidden="Yes"/></P>')
         try:
             clips, root = self._export(body, ['Alder'], media='text/html')
         except ValueError as error:
@@ -372,7 +372,7 @@ class StructuredChunkTests(unittest.TestCase):
 
     def test_only_html_media_folds_names(self):
         body = '<p ID="Upper" id="Lower" CLASS="Voice" ARIA-HIDDEN="true"><Custom>Alder</Custom></p>'
-        for media in ('application/xhtml+xml', 'application/other-html'):
+        for media in ('application/xhtml+xml', 'application/other-html', 'text/plain'):
             with self.subTest(media=media):
                 raw = _make_epub(_chapter(body), media_type=media)
                 root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[0]
@@ -381,6 +381,28 @@ class StructuredChunkTests(unittest.TestCase):
         raw = _make_epub(_chapter('<p HIDDEN="yes">Alder</p>'), media_type='application/other-html')
         root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')[0]
         self.assertEqual({}, root.find('.//' + XHTML + 'p').attrib)
+
+    def test_html_names_can_sort_before_their_original_spelling(self):
+        # The Kelvin sign folds to ASCII k, which sorts before it.
+        raw = _make_epub(_chapter('<p><Key data-Key="Keep">Alder</Key></p>'), media_type='text/html')
+        root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['Alder'], [segment['text'] for segment in segments])
+        child = root.find('.//' + XHTML + 'p')[0]
+        self.assertEqual(XHTML + 'key', child.tag)
+        self.assertEqual({'data-key': 'Keep'}, child.attrib)
+
+    def test_group_target_honors_html_case_on_an_in_memory_tree(self):
+        root = ET.fromstring(_chapter('<OL id="grove"><li>Alder</li><li>Birch</li></OL>'))
+        items = root.findall('.//' + XHTML + 'li')
+        segments = [dict(element=item, text=item.text, fragment=None) for item in items]
+        mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['Alder Birch']), allow_span=True)
+        with self.assertRaisesRegex(ValueError, 'cannot hold a wrapper'):
+            _apply_span_group_wrappers(root, segments, mapping, set())
+        try:
+            rows = _apply_span_group_wrappers(root, segments, mapping, set(), _EXCLUDE_METADATA)
+        except ValueError as error:
+            self.fail(f'HTML grouping must recognize the uppercase list: {error}')
+        self.assertEqual(['grove'], [row['fragment'] for row in rows])
 
     def test_html_grouping_never_rewrites_the_table(self):
         writes = []
