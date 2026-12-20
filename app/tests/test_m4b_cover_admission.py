@@ -149,24 +149,54 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             arrived, release = threading.Event(), threading.Event()
             original = Image.Image.load
             threads = []
+            loop_id = None
+            watchdog_lock = threading.Lock()
+            watchdog = None
+
+            def arm_watchdog():
+                nonlocal watchdog
+                with watchdog_lock:
+                    if watchdog is None and not release.is_set():
+                        watchdog = threading.Timer(5.0, release.set)
+                        watchdog.daemon = True
+                        watchdog.start()
+
+            def stop_watchdog():
+                release.set()
+                with watchdog_lock:
+                    if watchdog is not None:
+                        watchdog.cancel()
+
             def decode(image, *args, **kwargs):
-                threads.append(threading.get_ident()); arrived.set()
-                if not release.wait(3): raise TimeoutError('decode not released')
+                thread_id = threading.get_ident()
+                threads.append(thread_id)
+                if thread_id != loop_id and not release.is_set():
+                    arm_watchdog()
+                    arrived.set()
+                    if not release.wait(10.0): raise TimeoutError('decode not released')
+                else:
+                    arrived.set()
                 return original(image, *args, **kwargs)
             payload = image_bytes('JPEG')
             async def run():
+                nonlocal loop_id
                 loop_id = threading.get_ident()
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
-                    watchdog = threading.Timer(0.5, release.set); watchdog.start()
+                    arrived_wait = asyncio.create_task(asyncio.to_thread(arrived.wait, 10.0))
                     try:
-                        self.assertTrue(await asyncio.to_thread(arrived.wait, 2))
+                        await asyncio.wait({task, arrived_wait}, return_when=asyncio.FIRST_COMPLETED)
+                        self.assertTrue(arrived.is_set())
+                        self.assertTrue(threads)
+                        self.assertNotIn(loop_id, threads)
                         self.assertEqual(200, (await client.get('/ping')).status_code)
                         self.assertFalse(release.is_set())
                         self.assertFalse(task.done())
-                        self.assertTrue(all(value != loop_id for value in threads))
+                        self.assertNotIn(loop_id, threads)
                     finally:
-                        release.set(); watchdog.cancel(); response = await task
+                        arrived.set(); stop_watchdog()
+                        await arrived_wait
+                        response = await task
                     self.assertEqual(200, response.status_code, response.text)
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
