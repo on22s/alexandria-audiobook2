@@ -2941,8 +2941,8 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
 
 
 def get_context_cut_plan(plan, chunk_size, params):
-    """Version only new large targets. Older receipts replay their original budget."""
-    if plan is True and chunk_size > 30000 and params.context_length:
+    """Version fresh context-sized layouts. Saved plans retain their original cuts."""
+    if plan is True and params.context_length and (chunk_size > 30000 or params.segmentation != "quotes"):
         return (BINARY_TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
                 else BINARY_TAIL_RANK_CUT_PLAN)
     return plan
@@ -2950,7 +2950,7 @@ def get_context_cut_plan(plan, chunk_size, params):
 
 def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False,
                               count_unspaced_scripts=True, context_windows=None):
-    """Bound opt-in large Pass-1 targets with the same prompt/output budget.
+    """Bound Pass-1 targets with the same prompt/output budget.
 
     count_unspaced_scripts picks the Step 1 reply estimate: True for a new run,
     and get_layout_output_estimate(saved) when replaying a saved layout (#3433).
@@ -2972,7 +2972,12 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
-    size_to_context = chunk_size > 30000 and params.context_length
+    # Old small-target relocation plans were issued without context sizing.
+    # A fresh target uses the versioned binary plan, or native (unmoved) cuts.
+    small_target = chunk_size <= 30000
+    size_to_context = params.context_length and (not small_target or binary_search or not relocate_source_cuts)
+    if small_target and size_to_context:
+        count_tail = True
     if not size_to_context and (not relocate or legacy):
         return split_into_chunk_records(source_text, max_size=chunk_size,
                                         relocate_source_cuts=relocate, legacy_spelling=legacy,
@@ -2981,7 +2986,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
 
-    def fits_context(text, analysis=None):
+    def fits_context(text, analysis=None, *, context_only=False):
         if not count_tail and (not relocate or legacy):
             # Preserve the historical large-target plan used by older receipts.
             system_prompt, user_template = load_segment_prompts()
@@ -2996,6 +3001,12 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
         user_prompt = get_segment_user_prompt(user_template.format(chunk=text), analysis if count_tail else None)
+        if context_only:
+            # Profile output overflow has its own refusal and suggested-size
+            # path. Keep the chosen target when only that ceiling is exceeded.
+            return does_request_fit_context(system_prompt, user_prompt,
+                                            replace(params, hard_max_tokens=params.context_length),
+                                            output_tokens, allow_retry_growth=True)
         return does_request_fit_context(system_prompt, user_prompt, params, output_tokens, allow_retry_growth=fresh)
 
     # Sealed layouts used the quote grammar of their issuing planner.
@@ -3004,12 +3015,12 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
 
-    def fits_pass_one(text, analysis):
+    def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles,
                                              model_system=is_model_system_allowed(params))
-        return regions is not None or fits_context(text, analysis)
+        return regions is not None or fits_context(text, analysis, context_only=context_only)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth, prior_analysis
@@ -3064,7 +3075,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
                                              mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles)
         for text, analysis in zip(chunks, analyses, strict=True):
-            if not fits_pass_one(text, analysis):
+            if not fits_pass_one(text, analysis, context_only=small_target):
                 return None
         return len(chunks)
 
@@ -3094,8 +3105,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         return result
 
     if binary_search and size_to_context:
-        check_rescue_limits = bool(params.context_length or params.max_input_tokens)
-        allowance = max(0, params.reasoning_allowance or 0)
         eval_cache = {}
 
         def eval_target(target):
@@ -3129,26 +3138,18 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
             def on_unresolved(index, chunk, analysis):
                 nonlocal rescue_ok, rescue_cov, step1_tot
-                if not fits_context(chunk, analysis):
+                if not fits_context(chunk, analysis, context_only=small_target):
                     return False
                 step1_tot += len(chunk)
                 segment_system, _ = get_segment_request_prompts(
                     params, chunk=chunk, quote_analysis=analysis if grounded else None)
-                completion = min(
-                    int(params.max_tokens),
-                    resolve_completion_ceiling(
-                        max(1, len(chunk.split())), params, source_text=chunk,
-                        count_unspaced_scripts=count_unspaced_scripts))
                 has_rescue = False
-                for rescue_user in _iter_planned_rescue_requests(
-                        chunks, index, segment_system, params, context_windows):
+                for user in _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows):
                     has_rescue = True
-                    if check_rescue_limits and rescue_ok:
-                        prompt_tokens = math.ceil((len(segment_system) + len(rescue_user)) / 3)
-                        if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
-                            rescue_ok = False
-                        elif params.context_length and prompt_tokens + completion + allowance + 512 > params.context_length:
-                            rescue_ok = False
+                    if rescue_ok and _get_rescue_request_budget(
+                            chunk, len(segment_system), user, params,
+                            saved_estimate=True, count_unspaced_scripts=count_unspaced_scripts) is None:
+                        rescue_ok = False
                 if has_rescue:
                     rescue_cov += len(chunk)
                 return True
@@ -3217,7 +3218,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             return get_pass2_ok(metrics) if check_pass2 else True
 
         top = eval_target(chunk_size)
-        if top['pass1_ok'] and top['rescue_ok'] and get_pass2_ok(top):
+        if top['pass1_ok'] and (small_target or (top['rescue_ok'] and get_pass2_ok(top))):
             return top['records'], cached_plan_meta(top)
 
         # Compute main's Pass-1 halving layout once so binary planning never
@@ -3736,6 +3737,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         delivery_direction=settings.get("delivery_direction", "off"),
         compact_system_prompt=settings.get("compact_system_prompt"),
         compact_user_prompt_template=settings.get("compact_user_prompt_template"),
+        reasoning_effort=settings.get("reasoning_effort"),
+        reasoning_allowance=settings.get("reasoning_allowance", 0),
         bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings))
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
@@ -3812,9 +3815,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # The ordinary request remains a possible fallback after rejected labels.
         add_request("segment", segment_system,
                     get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)
-        for rescue_user in _iter_planned_rescue_requests(
-                chunks, index, segment_system, params, context_windows):
-            add_request("segment_context_rescue", segment_system, rescue_user, completion)
+        requests.extend(_iter_planned_rescue_requests(
+            chunks, index, segment_system, params, context_windows, reserve=reserve))
 
     variant = settings.get("attribute_prompt_variant") or "default"
     texts = settings.get("attribute_prompt_texts")
@@ -3982,18 +3984,8 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
     the output still covers ONLY the target chunk. Captures a trigram-only
     near-miss into near_miss_sink like the normal segment path. Returns
     [{type,text}] or []."""
-    sys_prompt, _ = load_segment_prompts()
-    if params.segment_system_prompt:
-        sys_prompt = params.segment_system_prompt
-    elif params.system_prompt:
-        sys_prompt = params.system_prompt
-    sys_prompt = apply_segment_gate_controls(sys_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    if getattr(params, "literal_source_preserving", False):
-        from literal_prompts import get_literal_system_prompt
-        sys_prompt = get_literal_system_prompt(sys_prompt)
-    user_prompt = _CONTEXT_SEGMENT_USER.format(before=before or "(start of book)",
-                                               after=after or "(end of book)",
-                                               chunk=chunk)
+    sys_prompt, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
+    user_prompt = _get_rescue_user_prompt(chunk, before, after)
 
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
 
@@ -4037,39 +4029,66 @@ def _head_join(parts, limit):
     return "".join(acc)
 
 
-def _iter_planned_rescue_requests(chunks, index, segment_system, params, context_windows=None):
-    """Yield rescue user prompts for configured windows that _rescue_prompt_fits admits."""
+def _iter_rescue_contexts(chunks, index, context_windows):
     windows = get_context_rescue_windows(context_windows)
     max_window = max(windows)
-    chunk = chunks[index]
     before_all = _tail_join(chunks[:index], max_window)
     after_all = _head_join(chunks[index + 1:], max_window)
-    overhead_chars = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
     for window in windows:
-        before, after = before_all[-window:], after_all[:window]
-        if not _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
+        yield before_all[-window:], after_all[:window]
+
+
+def _get_rescue_user_prompt(chunk, before, after):
+    return _CONTEXT_SEGMENT_USER.format(before=before or "(start of book)",
+                                        after=after or "(end of book)", chunk=chunk)
+
+
+def _get_rescue_request_budget(chunk, system_chars, user_prompt, params, reserve=512, *,
+                               saved_estimate=False, count_unspaced_scripts=True):
+    """Return the preflight row for an admissible rescue window, or None."""
+    prompt = (system_chars + len(user_prompt) + 2) // 3
+    if params.max_input_tokens and prompt > params.max_input_tokens:
+        return None
+    visible = resolve_completion_ceiling(len(chunk.split()), params, source_text=chunk,
+                                         count_unspaced_scripts=count_unspaced_scripts)
+    allowance = max(0, params.reasoning_allowance or 0) if saved_estimate else get_initial_reasoning_allowance(params)
+    completion = min(int(params.max_tokens), visible) + allowance
+    total = prompt + completion + reserve
+    if params.context_length and total > params.context_length:
+        return None
+    return {"stage": "segment_context_rescue", "prompt_tokens": prompt,
+            "predicted_completion_tokens": completion, "predicted_total_tokens": total}
+
+
+def _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows=None):
+    """Score the same candidate windows as the original binary planner.
+
+    Changing this ranking changes chunk digests, even for saved work. It
+    never authorizes a request. Preflight and dispatch budget the real prompt.
+    """
+    chunk = chunks[index]
+    overhead = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
+    for before, after in _iter_rescue_contexts(chunks, index, context_windows):
+        prompt = math.ceil((overhead + len(chunk) + len(before) + len(after)) / 3)
+        if params.max_input_tokens and prompt > params.max_input_tokens:
             continue
-        yield _CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
+        if prompt + math.ceil(len(chunk) / 3 * 1.5) + 64 <= params.context_length:
+            yield _CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
+
+
+def _iter_planned_rescue_requests(chunks, index, segment_system, params, context_windows=None, *, reserve=512):
+    chunk = chunks[index]
+    for before, after in _iter_rescue_contexts(chunks, index, context_windows):
+        user = _get_rescue_user_prompt(chunk, before, after)
+        budget = _get_rescue_request_budget(chunk, len(segment_system), user, params, reserve)
+        if budget is not None:
+            yield budget
 
 
 def _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
-    """Estimate whether a context-rescue prompt for this window fits the model's
-    context, leaving room to emit the chunk. Uses the pipeline's chars//3 token
-    estimate. A profile input ceiling bounds the prompt on its own; with
-    neither limit known, returns True (keep prior behavior). Deliberately not
-    does_request_fit_context: that caps the room at max_tokens, which a large
-    chunk's echo exceeds, and would drop every window however ample the context."""
-    ctx_len = getattr(params, "context_length", None)
-    max_input = getattr(params, "max_input_tokens", None)
-    prompt_tokens = math.ceil((overhead_chars + len(chunk) + len(before) + len(after)) / 3)
-    if max_input and prompt_tokens > max_input:
-        return False
-    if not ctx_len:
-        return True
-    # Segment output reproduces the chunk text wrapped in JSON; reserve ~1.5x the
-    # chunk's token estimate plus a small structural margin as the output budget.
-    output_budget = math.ceil(len(chunk) / 3 * 1.5) + 64
-    return prompt_tokens + output_budget <= ctx_len
+    system_chars = overhead_chars - len(_CONTEXT_SEGMENT_USER)
+    user = _get_rescue_user_prompt(chunk, before, after)
+    return _get_rescue_request_budget(chunk, system_chars, user, params) is not None
 
 
 def rescue_chunk_with_context(client, model_name, chunks, index, params,
@@ -4085,25 +4104,14 @@ def rescue_chunk_with_context(client, model_name, chunks, index, params,
     windows = get_context_rescue_windows(windows)
     if max_retries is None:
         max_retries = _CONTEXT_RESCUE_MAX_RETRIES
-    max_window = max(windows)
-    before_all = _tail_join(chunks[:index], max_window)
-    after_all = _head_join(chunks[index + 1:], max_window)
     chunk = chunks[index]
-    sys_prompt, _ = load_segment_prompts()
-    if params.segment_system_prompt:
-        sys_prompt = params.segment_system_prompt
-    elif params.system_prompt:
-        sys_prompt = params.system_prompt
-    sys_prompt = apply_segment_gate_controls(sys_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    if getattr(params, "literal_source_preserving", False):
-        from literal_prompts import get_literal_system_prompt
-        sys_prompt = get_literal_system_prompt(sys_prompt)
-    overhead_chars = len(sys_prompt) + len(_CONTEXT_SEGMENT_USER)
+    contexts = _iter_rescue_contexts(chunks, index, windows)
     best_near_miss = []  # holds the single best [(entries, quality)] seen so far
-    for window in windows:
-        before, after = before_all[-window:], after_all[:window]
+    for window, (before, after) in zip(windows, contexts, strict=True):
         request_params = ensure_run_request_params(client, params)
-        if not _rescue_prompt_fits(chunks[index], before, after, overhead_chars, request_params):
+        sys_prompt, _ = get_segment_request_prompts(request_params, chunk=chunk, quote_analysis=quote_analysis)
+        overhead_chars = len(sys_prompt) + len(_CONTEXT_SEGMENT_USER)
+        if not _rescue_prompt_fits(chunk, before, after, overhead_chars, request_params):
             print(f"  context rescue {window}-char window skipped "
                   "(prompt would exceed context budget)")
             continue

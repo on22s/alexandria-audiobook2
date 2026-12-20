@@ -21268,6 +21268,17 @@
     , "tests.test_status_polling_pause_js.StatusPollingPauseJsTests.test_post_only_503_retry_limit_and_error_cleanup"
     , "tests.test_status_polling_pause_js.StatusPollingPauseJsTests.test_system_readings_announce_changes_keep_last_reading_and_clear_stale_warnings"
   ]
+  , "test_step1_context_budget": [
+    "tests.test_step1_context_budget.BatchConfigTests.test_changed_batch_config_refuses_before_llm_or_output"
+    , "tests.test_step1_context_budget.BatchConfigTests.test_matching_batch_config_generates_script"
+    , "tests.test_step1_context_budget.RescueBudgetTests.test_preflight_and_worker_agree_at_exact_context_and_input_limits"
+    , "tests.test_step1_context_budget.RescueBudgetTests.test_settings_only_preflight_honors_reserve_and_reasoning"
+    , "tests.test_step1_context_budget.RescueBudgetTests.test_window_uses_real_neighbors_and_max_tokens_plus_reasoning_once"
+    , "tests.test_step1_context_budget.Step1ContextTests.test_all_targets_fit_tight_context_and_replay"
+    , "tests.test_step1_context_budget.Step1ContextTests.test_fitting_small_target_keeps_user_cuts_and_saved_plans_keep_their_layout"
+    , "tests.test_step1_context_budget.Step1ContextTests.test_saved_binary_scores_reconstruct_the_issued_chunk_boundaries"
+    , "tests.test_step1_context_budget.Step1ContextTests.test_small_target_with_no_context_keeps_the_unscaled_layout"
+  ]
   , "test_step1_plan_and_reasoning": [
     "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_anchor_ladder_doubles_above_120000"
     , "tests.test_step1_plan_and_reasoning.Step1PlannerMonotonicityTest.test_auto_mode_dialogue_prose_converges_without_chunk_growth"

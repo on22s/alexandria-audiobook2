@@ -1041,7 +1041,7 @@ class OpenQuoteTests(unittest.TestCase):
         params = LLMGenParams(segmentation="lexical", context_length=8387, max_tokens=4096, hard_max_tokens=16384)
         threshold = canonical_spec(prepared_text=source, model_name="m", chunk_size=30000, params=params,
                                    options={}, relocate_source_cuts=True)
-        self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN, tp.get_source_cut_plan(threshold["spec"]))
+        self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, tp.get_source_cut_plan(threshold["spec"]))
         previous = tp.get_segment_chunk_records(source, 31000, params, relocate_source_cuts=tp.EVENT_PHRASE_RANK_CUT_PLAN)
         self.assertEqual(14, len(previous))
         admitted = canonical_spec(prepared_text=source, model_name="m", chunk_size=31000, params=params,
