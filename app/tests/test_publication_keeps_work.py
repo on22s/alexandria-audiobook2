@@ -437,7 +437,32 @@ class PublicationTests(unittest.TestCase):
                 expected_book_token=self.token, expected_revision=hashlib.sha256(empty_raw).hexdigest())).json())
             self.assertEqual(empty_raw, path.read_bytes())
 
-            # 3. Unreadable script prevents dismissing a valid-schema report.
+            # 3. Unreadable script prevents dismissing a valid-schema report,
+            # and reading annotated_script.json uses MAX_SCRIPT_BYTES (not the smaller metadata limit).
+            path.write_bytes(valid_raw)
+            script_limits = []
+            def spy_script(root, rel, *args, **kwargs):
+                if rel == 'annotated_script.json':
+                    script_limits.append(kwargs.get('limit'))
+                return real_capture(root, rel, *args, **kwargs)
+            with patch.object(project_scope_files, 'capture_scope_file', spy_script):
+                verified = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+            self.assertEqual(valid_report['pronunciation_rule_losses'], verified['pronunciation_rule_losses'])
+            self.assertEqual(valid_sha, verified['pronunciation_losses_revision'])
+            self.assertEqual([project_scope_files.MAX_SCRIPT_BYTES], script_limits)
+
+            # Stale script_sha256 on either side of the current digest stays hidden and non-dismissible.
+            for stale_sha in ('0' * 64, 'f' * 64):
+                with self.subTest(stale_sha=stale_sha):
+                    stale_raw = encode(dict(valid_report, script_sha256=stale_sha))
+                    path.write_bytes(stale_raw)
+                    stale = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
+                    self.assertEqual([], stale['pronunciation_rule_losses'])
+                    self.assertIsNone(stale['pronunciation_losses_revision'])
+                    self.assertEqual({'dismissed': False}, client.post(url, json=dict(
+                        expected_book_token=self.token, expected_revision=hashlib.sha256(stale_raw).hexdigest())).json())
+                    self.assertEqual(stale_raw, path.read_bytes())
+
             path.write_bytes(valid_raw)
             def fail_script(root, rel, *args, **kwargs):
                 if rel == 'annotated_script.json':
