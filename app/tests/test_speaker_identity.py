@@ -1259,6 +1259,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertEqual(("A GUARD ", "off"), get_speaker_label_head("A GUARD OFF-DUTY IN THE CROWD"))
         self.assertEqual(("THE STAND-", "in"), get_speaker_label_head("THE STAND-IN OF THE GROUP"))
         self.assertEqual(("TWO-", "in"), get_speaker_label_head("TWO-IN"))
+        self.assertEqual(("THE LAST TWO ", "of"), get_speaker_label_head("THE LAST TWO OF-AGE CHORUS"))
         self.assertEqual(("ALICE'S DR. VANCE FANS ", "on"),
                          get_speaker_label_head("ALICE'S DR. VANCE FANS ON-CALL TONIGHT IN THE CROWD"))
         self.assertEqual(("THE UP-TO-DATE CHORUS", None), get_speaker_label_head("THE UP-TO-DATE CHORUS"))
