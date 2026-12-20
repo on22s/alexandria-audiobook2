@@ -104,13 +104,26 @@ assert.deepStrictEqual(unhandled,[]);
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_generate_conflict_requires_current_consent_for_one_start_over(self):
-        for scenario in ('accept', 'decline', 'book', 'epoch', 'batch', 'run', 'wrong-book',
+        for scenario in ('accept', 'accept-with-filename', 'decline', 'book', 'epoch', 'batch', 'run',
+                         'wrong-book', 'no-selection', 'unavailable-selection', 'empty-book',
+                         'filename-mismatch', 'reloaded-midflight',
                          'missing-proof', 'invalid-book', 'invalid-checkpoint', 'stale-response', 'wrong-key', 'wrong-status',
                          'start-over', 'second-refusal'):
             with self.subTest(scenario=scenario):
                 self.run_js('const scenario = ' + json.dumps(scenario) + ';' + r"""
 const book = 'b'.repeat(64), checkpoint = 'c'.repeat(64);
-context._selectedUploadIdentity = {token: book};
+if (scenario === 'no-selection') {
+    context._selectedUploadIdentity = null;
+} else if (scenario === 'unavailable-selection') {
+    context._selectedUploadIdentity = {filename: 'book-A', token: null, unavailable: true};
+} else if (scenario === 'filename-mismatch') {
+    context._selectedUploadIdentity = {filename: 'other.txt', token: book};
+} else if (scenario === 'accept-with-filename') {
+    context._selectedUploadIdentity = {filename: 'book-A', token: book};
+} else {
+    context._selectedUploadIdentity = {token: book};
+}
+if (scenario === 'empty-book') { run('currentBookFilename = "";'); }
 context.tSafety = (key, english) => ({primary: english, secondary: null});
 el('script-first-person-narrator').value = 'Alex';
 context._isLiteralSourcePreservingChecked = () => true;
@@ -132,6 +145,10 @@ context.API.post = async (path, payload) => {
     if (scenario === 'invalid-checkpoint') { proof.checkpoint_token = 'bad'; }
     if (scenario === 'invalid-book') { proof.book_token = 'invalid'; context._selectedUploadIdentity.token = 'invalid'; }
     if (scenario === 'stale-response') { context._bookSelectionEpoch++; }
+    if (scenario === 'reloaded-midflight') {
+        context._scriptRecoveryBookEpoch++;
+        context._selectedUploadIdentity = null;
+    }
     throw Object.assign(Error('Saved progress was preserved. Start over discards it.'), {
         status:scenario === 'wrong-status' ? 400 : 409,
         messageKey:scenario === 'wrong-key' ? 'safety.generation.recovery_changed'
@@ -139,9 +156,11 @@ context.API.post = async (path, payload) => {
         data:scenario === 'missing-proof' ? {} : {discard_confirmation:proof},
     });
 };
+el('upload-status').innerHTML = 'SENTINEL';
 await el('btn-gen-script').listeners.click();
-const offered = ['accept','decline','book','epoch','batch','run','second-refusal'].includes(scenario);
-const confirmed = ['accept','second-refusal'].includes(scenario);
+const offered = ['accept','accept-with-filename','decline','book','epoch','batch','run','second-refusal'].includes(scenario);
+const confirmed = ['accept','accept-with-filename','second-refusal'].includes(scenario);
+const unverified = ['wrong-book','no-selection','unavailable-selection','empty-book','filename-mismatch'].includes(scenario);
 assert.strictEqual(prompts.length, Number(offered));
 if (offered) {
     assert.match(prompts[0].message, /progress was preserved.*Start over discards/);
@@ -156,14 +175,100 @@ if (confirmed) {
         legacy_checkpoint_token:checkpoint, legacy_book_token:book});
 }
 assert.strictEqual(context._scriptGeneratePending, false);
-if (scenario === 'accept') {
+if (scenario === 'accept' || scenario === 'accept-with-filename') {
     assert.strictEqual(context._scriptRecoveryRunActive, true);
     assert.strictEqual(effects.polls.length, 1);
 } else if (scenario !== 'run') {
     assert.strictEqual(el('btn-gen-script').disabled, false);
     assert.strictEqual(effects.polls.length, 0);
 }
-if (scenario === 'decline') { assert.match(el('upload-status').innerHTML, /Start over/); }
+if (scenario === 'decline') {
+    assert.match(el('upload-status').innerHTML, /Start over/);
+    assert.doesNotMatch(el('upload-status').innerHTML, /selected book/);
+}
+if (unverified) {
+    assert.match(el('upload-status').innerHTML, /Start over/);
+    assert.match(el('upload-status').innerHTML, /selected book/);
+}
+if (scenario === 'reloaded-midflight') {
+    assert.strictEqual(el('upload-status').innerHTML, 'SENTINEL');
+}
+""")
+
+    def test_restored_tab_without_upload_identity_refuses_start_over_prompt(self):
+        for case in ('stale-different-book', 'reloaded-same-book', 'verified-reselected', 'midflight-reload'):
+            with self.subTest(case=case):
+                self.run_js('const testCase = ' + json.dumps(case) + ';' + r"""
+run('let confirmQueue = Promise.resolve();');
+coreSlice('function applyCurrentBookFilename(', 'function enqueueBookSelection(');
+coreSlice('function showConfirm(', 'let presetEditorPending');
+coreSlice('const API = {', 'function getTaskLogUpdate(');
+context.tSafety = (key, english) => ({primary: english, secondary: null});
+const gardenToken = 'a'.repeat(64), checkpointToken = 'c'.repeat(64);
+const reply = {
+    detail: 'Saved progress could not be verified for resume; the checkpoint was preserved. Start over discards the saved progress and starts a new run.',
+    message_key: 'safety.generation.recovery_evidence_refusal',
+    data: {discard_confirmation: {book_token: gardenToken, checkpoint_token: checkpointToken}},
+};
+if (testCase === 'stale-different-book') {
+    context.applyCurrentBookFilename('book.txt');
+    assert.strictEqual(context._selectedUploadIdentity, null);
+} else if (testCase === 'reloaded-same-book') {
+    context.applyCurrentBookFilename('garden.txt');
+    assert.strictEqual(context._selectedUploadIdentity, null);
+} else {
+    context.applyCurrentBookFilename('garden.txt');
+    context._selectedUploadIdentity = {filename: 'garden.txt', token: gardenToken, request: {}};
+}
+el('script-first-person-narrator').value = '';
+el('upload-status').innerHTML = 'LOADED';
+for (const id of ['confirmModal', 'confirmModalOk', 'confirmModalCancel']) {
+    const elem = el(id);
+    elem.removeEventListener = (name, fn) => {
+        if (elem.listeners[name] === fn) { delete elem.listeners[name]; }
+    };
+    elem.classList.toggle = () => {};
+}
+let visible = false;
+context.bootstrap.Modal = class {
+    constructor(node) { this.node = node; }
+    show() { visible = true; this.node.listeners['shown.bs.modal'](); }
+    hide() { this.node.listeners['hidden.bs.modal'](); }
+    dispose() {}
+};
+const requests = [];
+context.fetch = async (url, options) => {
+    assert.strictEqual(url, '/api/generate_script');
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) {
+        if (testCase === 'midflight-reload') { context.applyCurrentBookFilename('book.txt'); }
+        return {ok: false, status: 409, json: async () => reply};
+    }
+    return {ok: true, status: 200, json: async () => ({task_claim_id: 'e'.repeat(32)})};
+};
+const pending = el('btn-gen-script').listeners.click();
+await settle();
+const title = el('confirmModalTitle').textContent;
+if (visible) { el('confirmModalOk').listeners.click(); }
+await pending;
+if (testCase === 'verified-reselected') {
+    assert.strictEqual(visible, true);
+    assert.strictEqual(title, 'Start over: garden.txt');
+    assert.strictEqual(requests.length, 2);
+    assert.strictEqual(requests[1].start_over, true);
+    assert.strictEqual(requests[1].legacy_book_token, gardenToken);
+    assert.strictEqual(requests[1].legacy_checkpoint_token, checkpointToken);
+} else {
+    assert.strictEqual(visible, false);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(el('btn-gen-script').disabled, false);
+    if (testCase === 'midflight-reload') {
+        assert.strictEqual(el('upload-status').innerHTML, 'LOADED');
+    } else {
+        assert.match(el('upload-status').innerHTML, /Start over/);
+        assert.match(el('upload-status').innerHTML, /selected book/);
+    }
+}
 """)
 
     def test_panel_pairs_each_rule_with_its_code_and_explains_the_stop(self):

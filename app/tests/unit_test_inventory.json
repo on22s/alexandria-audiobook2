@@ -19115,6 +19115,7 @@
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_pairs_each_rule_with_its_code_and_explains_the_stop"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_restored_tab_without_upload_identity_refuses_start_over_prompt"
   ]
   , "test_script_recovery_matrix": [
     "tests.test_script_recovery_matrix.ScriptRecoveryMatrixTests.test_matrix"
