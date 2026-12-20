@@ -1432,6 +1432,7 @@ def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segmen
 
 _TABLE_PARTS = {'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption'}
 _LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
+_GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS
 
 
 def _get_structure_hint(elements):
@@ -2644,8 +2645,21 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
 
     group_number = 0
 
-    def _ensure_group_id(target):
+    def _prepare_group_target(target):
         nonlocal group_number
+        if excluded is _EXCLUDE_METADATA:
+            # Exported chapters are declared application/xhtml+xml, so HTML
+            # table/list groups must use lowercase XHTML local names while
+            # leaving foreign namespaces (SVG, MathML) untouched.
+            scope = target
+            for ancestor in reversed(_chain(target)):
+                if (_namespace(ancestor.tag) != XHTML_NS
+                        or _flow_name(ancestor.tag, excluded) not in _GROUP_CONTAINER_TAGS):
+                    break
+                scope = ancestor
+            for node in scope.iter():
+                if _namespace(node.tag) == XHTML_NS:
+                    node.tag = f"{{{XHTML_NS}}}{_local(node.tag).lower()}"
         fragment = target.get("id") or target.get(xml_id)
         if not fragment:
             group_number += 1
@@ -2727,9 +2741,9 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
                     "start_frame": row["start_frame"], "end_frame": row["end_frame"],
                     "span_group": row["span_group"]}
         if (parent is not None and _namespace(parent.tag) == XHTML_NS
-                and _flow_name(parent.tag, excluded) in _TABLE_PARTS | _LIST_PARTS
+                and _flow_name(parent.tag, excluded) in _GROUP_CONTAINER_TAGS
                 and [node for node in parent.iter() if id(node) in segment_elements] == elements):
-            out.append(dict(combined, fragment=_ensure_group_id(parent)))
+            out.append(dict(combined, fragment=_prepare_group_target(parent)))
             continue
         tops = [chain[depth] for chain in chains]
         if parent is not None and tops[0] is not tops[-1]:
@@ -2780,7 +2794,7 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
             parents[child] = wrapper
         parent.insert(first, wrapper)
         parents[wrapper] = parent
-        out.append(dict(combined, fragment=_ensure_group_id(wrapper)))
+        out.append(dict(combined, fragment=_prepare_group_target(wrapper)))
     return out
 
 

@@ -10,9 +10,9 @@ import zipfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from epub_readaloud import (_apply_span_group_wrappers, build_epub_readaloud,
-                            get_xhtml_segments, map_spine_to_chunks,
-                            validate_epub_readaloud)
+from epub_readaloud import (_EXCLUDE_METADATA, _apply_span_group_wrappers,
+                            build_epub_readaloud, get_xhtml_segments,
+                            map_spine_to_chunks, validate_epub_readaloud)
 from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
 from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips
 from tests.test_epub_readaloud_sentences import SMIL, XHTML, _source_epub
@@ -37,9 +37,12 @@ def _par_clips(smil):
 class StructuredChunkTests(unittest.TestCase):
     """#3303: one real clip on an intact table or list, or a useful refusal."""
 
-    def _export(self, body, chunks, *, media='application/xhtml+xml', qwen=False):
+    def _export_archive(self, body, chunks, *, media='application/xhtml+xml', qwen=False):
         raw = _make_epub(_chapter(body), media_type=media, toc_label='A')
-        return _clips(_build(raw, chunks, qwen=qwen)[0])
+        return _build(raw, chunks, qwen=qwen)[0]
+
+    def _export(self, body, chunks, *, media='application/xhtml+xml', qwen=False):
+        return _clips(self._export_archive(body, chunks, media=media, qwen=qwen))
 
     def _check_targets(self, body, chunks, tags, *, target_texts=None, **options):
         try:
@@ -125,20 +128,149 @@ class StructuredChunkTests(unittest.TestCase):
                     self._export(markup, chunks)
 
     def test_case_policy_and_namespace(self):
-        for tag, content in (('OL', '<Li>A</Li><LI>B</LI>'),
-                             ('Tr', '<TD>A</TD><Td>B</Td>')):
-            body = f'<{tag}>{content}</{tag}>'
-            if tag == 'Tr':
-                body = f'<Table>{body}</Table>'
-            with self.subTest(tag=tag):
-                self._check_targets(body, ['A B'], [tag], media='text/html')
+        cases = (
+            ('<OL id="list-1" class="list"><Li><A href="ch1.xhtml#list-1">Alder</A></Li><LI>Birch</LI></OL>',
+             ['Alder Birch'], 'ol', ['ol', 'li', 'a', 'li'], ['Alder', 'Birch'], 'list-1', 'list'),
+            ('<ol><LI>Alder</LI><li>Birch</li></ol>',
+             ['Alder Birch'], 'ol', ['ol', 'li', 'li'], ['Alder', 'Birch'], None, None),
+            ('<TABLE><TR id="row-1" class="row"><TD>North</TD><TD>South</TD></TR></TABLE>',
+             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], 'row-1', 'row'),
+            ('<table><TR><TD>North</TD><TD>South</TD></TR></table>',
+             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], None, None),
+            ('<DL><DT>Dogwood</DT><DD>Tree</DD><Dd>Flowering</Dd></DL>',
+             ['Dogwood Tree Flowering'], 'dl', ['dl', 'dt', 'dd', 'dd'],
+             ['Dogwood', 'Tree', 'Flowering'], None, None),
+            ('<P>Schedule</P><TABLE><TR><TD>North</TD><TD>South</TD></TR></TABLE>',
+             ['Schedule North South'], 'div', ['div', 'p', 'table', 'tr', 'td', 'td'],
+             ['Schedule', 'North', 'South'], None, None),
+        )
+        for body, chunks, target_tag, expected_tags, expected_segs, expected_id, expected_class in cases:
+            with self.subTest(body=body):
+                try:
+                    exported = self._export_archive(body, chunks, media='text/html')
+                except ValueError as error:
+                    self.fail(f'Expected mixed-case HTML group to export: {error}')
+                clips, root = _clips(exported)
+                entry = _script_entries(chunks)[0]
+                expected_clip = [(target_tag, chunks[0],
+                                  f"00:00:{entry['start_frame'] / 24000:06.3f}",
+                                  f"00:00:{entry['end_frame'] / 24000:06.3f}")]
+                self.assertEqual(expected_clip, clips)
+                body_el = root.find(XHTML + 'body')
+                descendants = list(body_el.iter())[1:]
+                self.assertEqual([XHTML + name for name in expected_tags], [el.tag for el in descendants])
+                with zipfile.ZipFile(io.BytesIO(exported)) as archive:
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                frag = smil.find(f'.//{SMIL}text').get('src').split('#', 1)[1]
+                target = next(el for el in body_el.iter() if el.get('id') == frag)
+                self.assertEqual(XHTML + target_tag, target.tag)
+                if expected_id is not None:
+                    self.assertEqual(expected_id, frag)
+                if expected_class is not None:
+                    self.assertEqual(expected_class, target.get('class'))
+                link = body_el.find('.//' + XHTML + 'a')
+                if link is not None:
+                    self.assertEqual('ch1.xhtml#list-1', link.get('href'))
+                # Reopening and re-exporting the published XHTML archive must
+                # keep each cell/item separate instead of joining adjacent words.
+                _re_root, re_segs, _re_text = get_xhtml_segments(exported, 'OEBPS/ch1.xhtml')
+                self.assertEqual(expected_segs, [seg['text'] for seg in re_segs])
+                re_clips, _ = _clips(_build(exported, chunks)[0])
+                self.assertEqual(expected_clip, re_clips)
+
+        # Multi-row mixed-case table in text/html: normalizing the first row
+        # keeps the XHTML namespace on the sibling row so every row exports.
+        try:
+            exported_rows = self._export_archive(
+                '<TABLE><TR><TD>North</TD><TD>South</TD></TR>'
+                '<TR><TD>East</TD><TD>West</TD></TR></TABLE>',
+                ['North South', 'East West'], media='text/html')
+        except ValueError as error:
+            self.fail(f'Expected multi-row mixed-case table to export: {error}')
+        row_clips, row_root = _clips(exported_rows)
+        self.assertEqual(['tr', 'tr'], [clip[0] for clip in row_clips])
+        self.assertEqual(
+            [XHTML + name for name in ('table', 'tr', 'td', 'td', 'tr', 'td', 'td')],
+            [el.tag for el in list(row_root.find(XHTML + 'body').iter())[1:]])
+        _re_root, re_row_segs, _ = get_xhtml_segments(exported_rows, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['North', 'South', 'East', 'West'], [seg['text'] for seg in re_row_segs])
+
+        # Direct in-memory normalization preserves the XHTML namespace prefix.
+        raw_html = _make_epub(_chapter('<OL><Li>Alder</Li><LI>Birch</LI></OL>'),
+                              media_type='text/html', toc_label='A')
+        html_root, html_segs, _ = get_xhtml_segments(raw_html, 'OEBPS/ch1.xhtml', media_type='text/html')
+        html_map, _, _ = map_spine_to_chunks(html_segs, _script_entries(['Alder Birch']), allow_span=True)
+        _apply_span_group_wrappers(html_root, html_segs, html_map, set(), _EXCLUDE_METADATA)
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'li'],
+            [el.tag for el in list(html_root.find(XHTML + 'body').iter())[1:]])
+
+        # Multi-paragraph list item in text/html: walking up from <LI> to <OL>
+        # normalizes the enclosing list and sibling items as well.
+        try:
+            exported_nested = self._export_archive(
+                '<OL><LI><P>First</P><P>Second</P></LI><LI>Third</LI></OL>',
+                ['First Second', 'Third'], media='text/html')
+        except ValueError as error:
+            self.fail(f'Expected nested mixed-case list to export: {error}')
+        _nested_clips, nested_root = _clips(exported_nested)
+        self.assertEqual(
+            [XHTML + name for name in ('ol', 'li', 'p', 'p', 'li')],
+            [el.tag for el in list(nested_root.find(XHTML + 'body').iter())[1:]])
+        _re_root, re_nested_segs, _ = get_xhtml_segments(exported_nested, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['First', 'Second', 'Third'], [seg['text'] for seg in re_nested_segs])
+        _build(exported_nested, ['First Second', 'Third'])
+
+        for body in ('<OL><Li>Alder</Li><LI>Birch</LI></OL>',
+                     '<TABLE><TR><TD>North</TD><TD>South</TD></TR></TABLE>'):
+            with self.subTest(xml_refused=body):
                 with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization.*(table cells|list items)'):
-                    self._export(body, ['A B'])
+                    self._export(body, ['Alder Birch'] if '<OL>' in body else ['North South'])
         for opening, closing in (('<UL>', '</UL>'),
                                  ('<f:ul xmlns:f="urn:foreign">', '</f:ul>'),
                                  ('<f:ul xmlns:f="http://example.org/">', '</f:ul>')):
             with self.assertRaisesRegex(ValueError, 'cannot be grouped under one wrapper'):
                 self._export(opening + '<li>A</li><li>B</li>' + closing, ['A B'])
+
+    def test_html_group_normalization_preserves_xhtml_input_foreign_ns_and_outside_tags(self):
+        # Strictly XHTML input must keep custom tag casing intact.
+        _clips_xml, root_xml = self._export(
+            '<ol><li><Custom>Alder</Custom></li><li>Birch</li></ol>', ['Alder Birch'])
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'Custom', XHTML + 'li'],
+            [el.tag for el in list(root_xml.find(XHTML + 'body').iter())[1:]])
+
+        # Foreign SVG descendants inside an accepted text/html group keep their
+        # namespace and exact camelCase local names.
+        svg_ns = '{http://www.w3.org/2000/svg}'
+        _clips_svg, root_svg = self._export(
+            '<OL><Li><svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g1"/></svg>Alder</Li>'
+            '<LI>Birch</LI></OL>', ['Alder Birch'], media='text/html')
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', svg_ns + 'svg', svg_ns + 'linearGradient', XHTML + 'li'],
+            [el.tag for el in list(root_svg.find(XHTML + 'body').iter())[1:]])
+
+        # Normalization stops at a non-table/list XHTML ancestor (even when
+        # that ancestor sits inside an outer list) and leaves siblings alone.
+        _clips_div, root_div = self._export(
+            '<UL><LI><DIV><OL><Li>Alder</Li><LI>Birch</LI></OL><P>Other</P></DIV></LI></UL>',
+            ['Alder Birch', 'Other'], media='text/html')
+        self.assertEqual(
+            [XHTML + 'UL', XHTML + 'LI', XHTML + 'DIV', XHTML + 'ol',
+             XHTML + 'li', XHTML + 'li', XHTML + 'P'],
+            [el.tag for el in list(root_div.find(XHTML + 'body').iter())[1:]])
+
+        # A foreign-namespace <table/> ancestor is not an HTML table container,
+        # so walking up stops at the XHTML <tr> and leaves foreign siblings alone.
+        foreign_ns = '{urn:foreign}'
+        _clips_foreign, root_foreign = self._export(
+            '<f:table xmlns:f="urn:foreign"><TR xmlns="http://www.w3.org/1999/xhtml">'
+            '<TD>North</TD><TD>South</TD></TR>'
+            '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
+            ['North South', 'Other'], media='text/html')
+        self.assertEqual(
+            [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'P'],
+            [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
 
     def test_mismatch_names_the_audio_chunk_and_only_relevant_structures(self):
         table = ' Split the chunk between table cells.'

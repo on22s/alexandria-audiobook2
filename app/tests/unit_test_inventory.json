@@ -7586,6 +7586,7 @@
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_case_policy_and_namespace"
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_combined_row_preserves_chunk_range_text_and_reserved_fragment"
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_empty_and_hidden_cells_do_not_add_clips"
+    , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_html_group_normalization_preserves_xhtml_input_foreign_ns_and_outside_tags"
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_mismatch_names_the_audio_chunk_and_only_relevant_structures"
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_mismatched_audio_still_refuses_before_grouping"
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_nested_structures_choose_the_smallest_complete_target"
