@@ -105,6 +105,22 @@ from voice_candidates import CANDIDATE_CONTROL, get_entry_using_candidate, get_e
 logger = logging.getLogger("AlexandriaUI")
 router = APIRouter()
 
+# These handlers can refuse a valid request with a string detail. Keep FastAPI's
+# ValidationError items for failures that happen before the handler runs.
+_VOICE_RESPONSES = {
+    422: {
+        "description": "Validation Error",
+        "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["detail"],
+            "properties": {"detail": {"anyOf": [
+                {"type": "string"},
+                {"type": "array", "items": {"$ref": "#/components/schemas/ValidationError"}},
+            ]}},
+        }}},
+    },
+}
+
 
 NarratorStrategy = Literal["global", "focus", "chapter", "character", "gender", "age",
                            "gender_age", "character_gender", "character_age", "character_gender_age"]
@@ -877,7 +893,7 @@ def _ensure_voice_listing():
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/api/voices/{speaker}/versions")
+@router.post("/api/voices/{speaker}/versions", responses=_VOICE_RESPONSES)
 async def save_voice_version(speaker: str, request: VoiceVersionRequest):
     def save_version(current):
         _versions = _require_versions_dict(speaker, current)
@@ -900,7 +916,7 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
             "versions": entry.get("versions", {})}
 
 
-@router.delete("/api/voices/{speaker}/versions/{version_id}")
+@router.delete("/api/voices/{speaker}/versions/{version_id}", responses=_VOICE_RESPONSES)
 async def remove_voice_version(speaker: str, version_id: str, book_token: Optional[str] = None):
     def remove(entry):
         if book_token is None:
@@ -916,7 +932,7 @@ async def remove_voice_version(speaker: str, version_id: str, book_token: Option
             "versions": entry.get("versions", {}), "revision": revision}
 
 
-@router.post("/api/voices/{speaker}/versions/{version_id}/select")
+@router.post("/api/voices/{speaker}/versions/{version_id}/select", responses=_VOICE_RESPONSES)
 async def select_voice_version(speaker: str, version_id: str, request: VoiceBookScope = VoiceBookScope()):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def select(entry):
@@ -961,7 +977,7 @@ def _validate_candidate_use(speaker, entry, selected):
     _validate_consumed_overlay(speaker, selected)
 
 
-@router.post("/api/voices/{speaker}/candidates")
+@router.post("/api/voices/{speaker}/candidates", responses=_VOICE_RESPONSES)
 async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
     await asyncio.to_thread(_require_script_speaker, speaker)
     control = sorted(CANDIDATE_CONTROL.intersection(request.config))
@@ -980,7 +996,7 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
     return {"status": "saved", "speaker": speaker, "candidates": entry.get("candidates", [])}
 
 
-@router.post("/api/voices/{speaker}/candidates/{candidate_id}/select")
+@router.post("/api/voices/{speaker}/candidates/{candidate_id}/select", responses=_VOICE_RESPONSES)
 async def select_voice_candidate(speaker: str, candidate_id: str, request: VoiceTargetScope = VoiceTargetScope()):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def select(entry):
@@ -1004,7 +1020,7 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
             "config": entry}
 
 
-@router.delete("/api/voices/{speaker}/candidates/{candidate_id}")
+@router.delete("/api/voices/{speaker}/candidates/{candidate_id}", responses=_VOICE_RESPONSES)
 async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Optional[str] = None, book_token: Optional[str] = None):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def remove(entry):
@@ -1018,7 +1034,7 @@ async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Op
     return {"status": "deleted", "speaker": speaker, "candidate_id": candidate_id}
 
 
-@router.post("/api/voices/{speaker}/candidates/{candidate_id}/favorite")
+@router.post("/api/voices/{speaker}/candidates/{candidate_id}/favorite", responses=_VOICE_RESPONSES)
 async def favorite_voice_candidate(speaker: str, candidate_id: str,
                                    request: VoiceCandidateFavoriteRequest):
     await asyncio.to_thread(_require_script_speaker, speaker)
@@ -1034,7 +1050,7 @@ async def favorite_voice_candidate(speaker: str, candidate_id: str,
                               if c.get("candidate_id") == candidate_id)}
 
 
-@router.post("/api/narrator/strategy")
+@router.post("/api/narrator/strategy", responses=_VOICE_RESPONSES)
 async def save_narrator_strategy(request: NarratorStrategyRequest):
     entry, revision, seed_changes = await asyncio.to_thread(
         _mutate_book_voice_entry,
@@ -1051,7 +1067,7 @@ async def save_narrator_strategy(request: NarratorStrategyRequest):
     }
 
 
-@router.post("/api/narrator/preview")
+@router.post("/api/narrator/preview", responses=_VOICE_RESPONSES)
 async def preview_narrator(request: NarratorPreviewRequest):
     speaker = await asyncio.to_thread(get_script_narrator_speaker)
     config = await asyncio.to_thread(safe_load_json, VOICE_CONFIG_PATH, default={})
@@ -1083,7 +1099,7 @@ class StylePointRequest(VoiceStylePoint):
         return get_style_timeline_index({"from_index": value})
 
 
-@router.post("/api/voices/{speaker}/style_timeline")
+@router.post("/api/voices/{speaker}/style_timeline", responses=_VOICE_RESPONSES)
 async def add_style_point(speaker: str, request: StylePointRequest):
     """Set the character's style from the chosen line onward, or clear it with an empty style."""
     style = request.character_style.strip()
@@ -1271,7 +1287,7 @@ def get_speaker_design_texts(speaker, version_id=None, book_token=None):
                                         if isinstance(entry, dict) and get_script_speaker(entry) == speaker])
 
 
-@router.get("/api/voices/{speaker}/design_lines")
+@router.get("/api/voices/{speaker}/design_lines", responses=_VOICE_RESPONSES)
 async def get_voice_design_lines(speaker: str, version_id: Optional[str] = None, book_token: Optional[str] = None):
     """The speaker's or state's lines for the card design picker, in-range first (#1232)."""
     def read():
@@ -1297,7 +1313,7 @@ def require_chosen_design_line(request):
         raise HTTPException(status_code=409, detail="Generate a persona for this character first; a chosen line reuses its description")
 
 
-@router.get("/api/voices/{speaker}/state_timeline")
+@router.get("/api/voices/{speaker}/state_timeline", responses=_VOICE_RESPONSES)
 async def get_voice_state_timeline(speaker: str):
     """The suggested voice timeline for a character whose settled gender/age
     changes (#653). Suggests only: nothing changes audio until it is applied."""
@@ -1411,7 +1427,7 @@ def _require_version_timeline_capacity(points, stored, *, new=0):
                        key='error.voice.timeline_point_limit')
 
 
-@router.post("/api/voices/{speaker}/version_timeline")
+@router.post("/api/voices/{speaker}/version_timeline", responses=_VOICE_RESPONSES)
 async def save_version_timeline(speaker: str, request: VersionTimelineRequest):
     """Apply a character's voice timeline. Every version must exist.
 
@@ -1477,7 +1493,7 @@ async def save_version_timeline(speaker: str, request: VersionTimelineRequest):
         _refuse_timeline_write_conflict(exc)
     return {"status": "saved", "speaker": speaker, "version_timeline": entry.get("version_timeline", [])}
 
-@router.delete("/api/voices/{speaker}/version_timeline")
+@router.delete("/api/voices/{speaker}/version_timeline", responses=_VOICE_RESPONSES)
 async def clear_version_timeline(
         speaker: str,
         expected_timeline_revision: Annotated[str, Query(
@@ -1521,7 +1537,7 @@ def _get_stored_delivery_lines(entry):
                        key="error.voice.delivery_lines_malformed") from exc
 
 
-@router.post("/api/voices/{speaker}/delivery_lines")
+@router.post("/api/voices/{speaker}/delivery_lines", responses=_VOICE_RESPONSES)
 async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
     """Assign a clone voice's delivery clip to lines, or clear lines (clip null).
 
@@ -1662,7 +1678,7 @@ def _bind_delivery_clip(speaker, clip, request, ref_audio, ref_text, design_row_
             "delivery_clips": target["delivery_clips"], "revision": revision}
 
 
-@router.post("/api/voices/{speaker}/delivery_clips/{clip}")
+@router.post("/api/voices/{speaker}/delivery_clips/{clip}", responses=_VOICE_RESPONSES)
 async def register_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipRequest):
     """Register an existing clip file for a clone voice (or one of its versions).
 
@@ -1734,7 +1750,7 @@ def _get_delivery_design(speaker, clip, request):
                            get_delivery_phrase(clip, request.phrase))
 
 
-@router.post("/api/voices/{speaker}/delivery_clips/{clip}/preview")
+@router.post("/api/voices/{speaker}/delivery_clips/{clip}/preview", responses=_VOICE_RESPONSES)
 async def preview_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipDesignRequest):
     """Render a delivery clip from the voice's own design, through the Designer's preview worker.
 
@@ -1895,7 +1911,7 @@ def _freeze_delivery_clip(speaker, clip, request):
                                design_row_id=row["id"])
 
 
-@router.post("/api/voices/{speaker}/delivery_clips/{clip}/freeze")
+@router.post("/api/voices/{speaker}/delivery_clips/{clip}/freeze", responses=_VOICE_RESPONSES)
 async def freeze_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipFreezeRequest):
     """Keep a delivery preview as this voice's clip. CPU only.
 
@@ -1906,7 +1922,7 @@ async def freeze_delivery_clip(speaker: str, clip: DeliveryClipName, request: De
         return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
 
 
-@router.delete("/api/voices/{speaker}/delivery_clips/{clip}")
+@router.delete("/api/voices/{speaker}/delivery_clips/{clip}", responses=_VOICE_RESPONSES)
 async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
                                book_token: str = Query(pattern=r"^[0-9a-f]{64}$"),
                                version_id: Optional[str] = Query(default=None, min_length=1, max_length=80),
@@ -1974,7 +1990,7 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
             "fallback_lines": fallback, "refusing_lines": refusing, "revision": revision}
 
 
-@router.delete("/api/voices/{speaker}/style_timeline/{from_index}")
+@router.delete("/api/voices/{speaker}/style_timeline/{from_index}", responses=_VOICE_RESPONSES)
 async def remove_style_point(speaker: str, from_index: int = Path(ge=0, le=2**53 - 1), from_uid: Optional[str] = None,
                              book_token: Optional[str] = None, legacy_only: bool = False,
                              delete_key: str | None = None):
@@ -2023,7 +2039,7 @@ async def remove_style_point(speaker: str, from_index: int = Path(ge=0, le=2**53
     return {"status": "saved", "speaker": speaker, "style_timeline": display}
 
 
-@router.post("/api/voices/{speaker}/approval")
+@router.post("/api/voices/{speaker}/approval", responses=_VOICE_RESPONSES)
 async def set_voice_approval(speaker: str, request: VoiceApprovalRequest):
     """Set persona and voice approval independently for a character."""
     await asyncio.to_thread(_require_script_speaker, speaker)
@@ -2040,7 +2056,7 @@ async def set_voice_approval(speaker: str, request: VoiceApprovalRequest):
             "voice_status": entry.get("voice_status")}
 
 
-@router.post("/api/voices/{speaker}/persona-voice-audit")
+@router.post("/api/voices/{speaker}/persona-voice-audit", responses=_VOICE_RESPONSES)
 async def update_persona_voice_audit(speaker: str, request: PersonaVoiceAuditRequest):
     """Allow a user to correct the provenance note for an assignment."""
     await asyncio.to_thread(_require_script_speaker, speaker)
@@ -2055,7 +2071,7 @@ async def update_persona_voice_audit(speaker: str, request: PersonaVoiceAuditReq
             "persona_voice_audit": entry.get("persona_voice_audit", {})}
 
 
-@router.post("/api/generate_personas")
+@router.post("/api/generate_personas", responses=_VOICE_RESPONSES)
 async def generate_personas(background_tasks: BackgroundTasks, request: GeneratePersonasRequest = GeneratePersonasRequest()):
     """Generate LLM-derived voice persona descriptions and VoiceDesign previews.
 
@@ -2126,7 +2142,7 @@ async def cancel_persona():
     return {"status": "cancelling"}
 
 
-@router.post("/api/persona/recover")
+@router.post("/api/persona/recover", responses=_VOICE_RESPONSES)
 async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRecoveryRequest):
     """Validate and save one externally generated persona without rerunning the batch."""
     description, ref_text = _validate_persona_recovery(request.persona_json)
@@ -2683,7 +2699,7 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                 "seed_changes": get_unseeded_voice_seed_changes(updated)}
 
 
-@router.post("/api/save_voice_config")
+@router.post("/api/save_voice_config", responses=_VOICE_RESPONSES)
 async def save_voice_config(config_data: Dict[str, Optional[VoiceConfigItem]],
                             revision: Optional[str] = None, book_token: Optional[str] = None):
     """Accept legacy raw maps only with explicitly supplied snapshot query guards."""
@@ -2797,7 +2813,7 @@ async def get_guarded_voice_snapshot():
         return await asyncio.to_thread(_ensure_voice_snapshot)
 
 
-@router.post("/api/voice_config/save")
+@router.post("/api/voice_config/save", responses=_VOICE_RESPONSES)
 async def save_guarded_voice_config(request: GuardedVoiceSaveRequest):
     try:
         return await asyncio.to_thread(_apply_voice_save, request.voices,
@@ -3235,7 +3251,7 @@ def _ensure_single_voice_preview(request):
         return proposal
 
 
-@router.post("/api/voice_config/single-voice-preview")
+@router.post("/api/voice_config/single-voice-preview", responses=_VOICE_RESPONSES)
 async def preview_single_voice(request: SingleVoicePreviewRequest):
     try:
         with translate_voice_storage_errors(book=True):

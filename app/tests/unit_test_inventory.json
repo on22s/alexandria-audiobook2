@@ -10916,6 +10916,10 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
   ]
+  , "test_issue_3412_voice_422_schema": [
+    "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_missing_script_and_bad_request_keep_distinct_422_bodies"
+    , "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_only_routes_with_voice_refusals_publish_both_detail_shapes"
+  ]
   , "test_issue_3433_step1_estimate_resume": [
     "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_admits_progress_saved_before_3433_on_its_own_estimate"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_counts_every_chunk_of_progress_saved_under_other_settings"
