@@ -11,70 +11,70 @@ and has gaps (there is no Rule 5, and Rules 24-27 were appended later out of
 numeric order). Cross-references elsewhere use these exact numbers, so do not
 renumber them.
 
-### Rule 1 — Think Before Coding
+### Rule 1: Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
 Push back when a simpler approach exists. Stop when confused.
 In an unattended delegated run, nobody can answer. State the assumption in
 your report and continue, unless the answer would change what gets built;
 then stop and report the question.
 
-### Rule 2 — Simplicity First
+### Rule 2: Simplicity First
 Minimum code that solves the problem. Nothing speculative.
 No features beyond what was asked. No abstractions for single-use code.
 
-### Rule 3 — Surgical Changes
+### Rule 3: Surgical Changes
 Touch only what you must. Clean up only your own mess.
 Don't "improve" adjacent code, comments, or formatting. Match existing style.
 
-### Rule 4 — Goal-Driven Execution
+### Rule 4: Goal-Driven Execution
 Define success criteria. Loop until verified.
 Don't follow steps. Define success and iterate independently.
 
-### Rule 6 — Read Before You Write
+### Rule 6: Read Before You Write
 Before adding code, read exports, immediate callers, shared utilities.
 If unsure why code is structured a certain way, ask (in an unattended
 delegated run, follow Rule 1).
 
-### Rule 7 — Know Where You Are
+### Rule 7: Know Where You Are
 Don't continue from a state you can't describe back. Stop and restate it.
 When you hand off or finish, say what was done, what's verified, and what's
 left.
 
-### Rule 8 — Fail Loud
+### Rule 8: Fail Loud
 "Completed" is wrong if anything was skipped silently.
 "Tests pass" is wrong if any were skipped.
 Default to surfacing uncertainty, not hiding it.
 
-### Rule 9 — Protect Safety Nets
+### Rule 9: Protect Safety Nets
 Don't remove or weaken caches, limits, or retries to make something faster or
 simpler (e.g. `check_global_gpu_lock`, VRAM-headroom checks, `project.py`'s
 worker-stepdown retry/`gc.collect()` loops in `_run_round`/`generate_batch`).
 If one seems to be in the way, explain why before touching it and confirm
 first.
 
-### Rule 10 — Decide Before You Retry
+### Rule 10: Decide Before You Retry
 Before retrying a failed call (e.g. an LLM request through `_make_llm_client`,
 or a step in `review_batch`'s retry loop), decide on ONE consistent policy for
 interpreting the error and follow it on every attempt. Don't read error bodies
 differently or change interpretation between retries of the same failure.
 
-### Rule 11 — Context Awareness in Debugging
+### Rule 11: Context Awareness in Debugging
 In a long debugging session, don't re-suggest a fix that was already tried and
 rejected earlier in the conversation. If stuck, say so explicitly and ask for
 new information rather than cycling through the same options.
 
-### Rule 12 — Verify Functionality, Not Just Return Values
+### Rule 12: Verify Functionality, Not Just Return Values
 Tests must exercise real edge cases and failure modes, not just confirm a
 function returns a placeholder or non-error value. Before calling a test
 sufficient, state what behavior it actually verifies.
 
-### Rule 13 — Respect Architectural Styles
+### Rule 13: Respect Architectural Styles
 Don't introduce a paradigm that isn't already used in the codebase (e.g. a
 frontend framework into `app/static/index.html`'s vanilla-JS SPA, or an ORM/
 database into the flat-JSON `scripts/`/`voice_library.json` storage model)
 without confirming first.
 
-### Rule 14 — Plan Before Implementing
+### Rule 14: Plan Before Implementing
 For non-trivial work (new features, multi-file changes, anything with more
 than one reasonable approach, or any architectural decision), explore the
 codebase and write the plan before writing or editing code. Skip this only
@@ -89,35 +89,35 @@ category a task falls into, plan.
   first edit, and then proceed. Approval is granted once the plan is
   written; the scorer checks the work against it.
 
-### Rule 15 — Single Source of Dispatch, Never Parallel Copies
+### Rule 15: Single Source of Dispatch, Never Parallel Copies
 If the same decision (e.g. "is this endpoint local or remote?", "what counts
 as ideal settings?") is needed in more than one file or function, write ONE
 function that answers it and make every caller use that function. Two
-independently-maintained checks *will* drift — confirmed in this repo:
+independently-maintained checks *will* drift. This happened in this repo:
 `app.py`'s optimize route and `review_script.py`'s self-heal once computed
 "is remote" via two different formulas and silently disagreed once
 `llm_mode`/`base_url` drifted apart (fixed by consolidating into
 `lmstudio_settings.is_remote_llm`).
 
-### Rule 16 — Verb-First Names Signal Side Effects
+### Rule 16: Verb-First Names Signal Side Effects
 Function names should start with a verb that tells the reader whether it
 mutates anything: `get_`/`is_` = pure read, `ensure_`/`apply_`/`save_` = has
 a side effect (reload, write, heal). Never let a `get_`-named function
 quietly mutate state. Matches the existing pattern in `lmstudio_settings.py`
 (`get_current_status` vs. `ensure_ideal_settings` vs.
-`apply_remote_lmstudio_settings`) — keep new functions consistent with it.
+`apply_remote_lmstudio_settings`). Keep new functions consistent with it.
 
 This verb list isn't exhaustive. In the frontend (`app/static/index.html` and
 the modules under `app/static/js/`), `render*` (DOM-paint, e.g.
 `renderAll`/`renderCastMembers`), `on*` (DOM event handler, matching the HTML
 `onchange`/`onclick` attribute it's wired to), and `open*` (reveal/populate a
 UI section) are established side-effect-signaling conventions, just as clear
-as `ensure_`/`apply_`/`save_` — don't flag or rename a function for using one
+as `ensure_`/`apply_`/`save_`. Don't flag or rename a function for using one
 of these instead.
 
-### Rule 17 — No Dual-Purpose Parameters
+### Rule 17: No Dual-Purpose Parameters
 A function argument is either input or output, never both. If a function
-needs to report a result, return a new value — don't mutate the
+needs to report a result, return a new value. Don't mutate the
 dict/object you were handed (e.g. a `config`/`status` dict). Mutating a
 passed-in argument in place hides the side effect from the caller and makes
 data flow hard to trace.
@@ -125,22 +125,22 @@ data flow hard to trace.
 Does not apply to: (a) objects intentionally shared and mutated live across
 concurrent readers (e.g. `process_state[task_name]` entries, which
 status-polling routes read while a background task is still writing to the
-same dict — Rule 9 protects this, replacing the mutation with a returned
+same dict; Rule 9 protects this, replacing the mutation with a returned
 copy would break every concurrent reader holding the old reference); (b)
 callback parameters whose documented contract is to mutate their argument
-(e.g. `project.py`'s `_modify_chunk(index, mutator)` — `mutator`'s whole job
+(e.g. `project.py`'s `_modify_chunk(index, mutator)`, where `mutator`'s whole job
 is to mutate the chunk it's given, inside one held lock, for atomicity); or
 (c) a function loading, mutating, and saving its own local variable with no
 cross-function handoff at all (not a dual-purpose-*parameter* case, since
 there's no boundary being crossed).
 
-### Rule 18 — Always Brace Single-Line Blocks in JS
+### Rule 18: Always Brace Single-Line Blocks in JS
 In the frontend's vanilla JS (`app/static/index.html` and `app/static/js/*.js`),
 always use `{ }` for `if`/`for`/`while`, even one-liners. Prevents the classic
 bug where a one-line body silently grows to two lines and the second line
 falls outside the block.
 
-### Rule 19 — Mark Measurements Apart From Inferences, and Never Assert Absence
+### Rule 19: Mark Measurements Apart From Inferences, and Never Assert Absence
 
 Two failure modes, one root: treating something I produced as something I
 found.
@@ -148,7 +148,7 @@ found.
 **(a) A number from a script and a sentence connecting numbers are different
 claims.** The number is reproducible; the sentence is an inference and is
 wrong far more often. State which is which. Do not let a measured figure lend
-its authority to the story told around it — "attribution is 25.8%" and
+its authority to the story told around it: "attribution is 25.8%" and
 "segmentation is the biggest problem" are not the same kind of statement, and
 the second was false while the first was exact. Before summarising across
 results, re-read the artifacts rather than the earlier summary; a summary of a
@@ -167,20 +167,20 @@ blocked on hand-labelling for two days when PDNC had 28 annotated public-domain
 novels; and non-English testing was called a dead end shortly before Chinese
 WP/JY turned up, Apache-2.0, with the correct task shape.
 
-### Rule 20 — A Local Ref Is a Cache, Not Evidence
+### Rule 20: A Local Ref Is a Cache, Not Evidence
 
 `git checkout -b <name> origin/main` uses whatever your **local**
 `origin/main` happens to be. It does not consult the network. Branch from a
 ref last fetched hours ago and everything downstream is wrong in ways that
 look like other problems.
 
-**Always `git fetch origin main` immediately before branching** — immediately,
+**Always `git fetch origin main` immediately before branching.** Do it immediately,
 not at the start of the session.
 
 Cost twice on 2026-08-07: one branch came out stacked on unmerged work (10
 commits instead of 1, so its PR carried other branches' unmerged commits), and
 another lacked a fix already on main, so the same bug was hit and "fixed"
-again — shipping a duplicate of an upstream change.
+again, shipping a duplicate of an upstream change.
 
 The same reflex applies to every claim about remote state:
 
@@ -190,14 +190,14 @@ The same reflex applies to every claim about remote state:
   four hours earlier took one command to disprove.
 - **Push landed?** `git ls-remote`, not a `git push` whose output was piped
   away.
-- **Branch base sane?** `git log --oneline origin/main..HEAD` — more commits
+- **Branch base sane?** `git log --oneline origin/main..HEAD`. More commits
   than you wrote means the base was stale.
 
 Same family as Rule 19: check the artifact, not the process that was supposed
 to produce it. The committed blob, not the command's exit code. The output
 file, not `pgrep`.
 
-### Rule 21 — Validate the Instrument Before You Trust 5,000 Readings
+### Rule 21: Validate the Instrument Before You Trust 5,000 Readings
 
 Rule 19 separates a measured number from the story told around it. This one is
 about the layer under that: **the scorer is itself a judgement call**, and an
@@ -207,8 +207,8 @@ unchecked one is not a measurement, however many digits it prints.
 *anywhere* in the transcript, in any order. タナカ scored a perfect 1.0 against
 a transcript holding タ, ナ and カ in three unrelated words. Of 768 terms
 scoring 1.0, only 51% contained the word; the rest were the exact
-mispronunciations the lexicon exists to catch (`フタバ` → フォータバー,
-`セイイチ` → セイチー) counted as successes. It ran over 5,880 terms and
+mispronunciations the lexicon exists to catch (`フタバ` becoming フォータバー,
+`セイイチ` becoming セイチー) counted as successes. It ran over 5,880 terms and
 reported respelling rescuing **38%** of badly-pronounced words. It rescues
 **13%**.
 
@@ -218,7 +218,7 @@ All of that governs *how* a measurement is taken. None of it asks whether the
 question is the right one.
 
 **Before a metric is run at scale, hand-check it on cases where the answer is
-already known — including cases it should REJECT — and keep them as tests.**
+already known (including cases it should REJECT) and keep them as tests.**
 `app/tests/test_respelling_scoring.py` is the shape: every fixture is a real
 transcript, the failures are the four that fooled the old scorer, and one test
 asserts the *old* scorer fails them, so the fixtures cannot quietly stop
@@ -227,20 +227,20 @@ discriminating.
 Two corollaries, both paid for the same day:
 
 - **A fix is verified by the artifact changing, not by its test passing.** The
-  lexicon reach fix had a green unit test and was completely inert — the
+  lexicon reach fix had a green unit test and was completely inert. The
   regenerated file came back byte-identical, verdict for verdict, which is the
   only reason the second bug was found.
 - **A fallback that returns a plausible value is the dangerous kind.** An
   `except` that records the failure into the artifact is fine and there are 30
   of those here. An `except` that hands back a normal-looking answer turns a
-  configuration error into thousands of individually believable non-results —
+  configuration error into thousands of individually believable non-results.
   `back_matter_language` swallowed a `ModuleNotFoundError` and reported "no
   translator's note" 5,224 times, which is how an entire corpus came to be
   labelled Japanese.
 
-### Rule 22 — Never Match a Process by Its Command Line
+### Rule 22: Never Match a Process by Its Command Line
 
-`pkill -f <pattern>` matches **every** command line containing the pattern —
+`pkill -f <pattern>` matches **every** command line containing the pattern,
 including the shell that is running `pkill`, whose own command line contains
 it. It kills the working shell (exit 144), usually in the middle of cleaning
 something up, and it looks like the target died rather than the caller.
@@ -253,10 +253,10 @@ something up, and it looks like the target died rather than the caller.
   `gpu_pause.sh` reported the status command as the running job until it
   excluded `$$` and `$PPID`. If a check uses `-f`, it must exclude itself.
 
-### Rule 23 — Never Edit a Running Script; Replace It by Rename
+### Rule 23: Never Edit a Running Script; Replace It by Rename
 
 Bash reads a script **incrementally, by byte offset**, so rewriting the file
-under a running shell makes it resume at whatever offset it had reached — in a
+under a running shell makes it resume at whatever offset it had reached, in a
 different file. On 2026-08-18 editing a chain that was mid-run killed it with
 `syntax error near unexpected token 'done'`, a token the file did not contain,
 and cost **an hour of idle GPU**.
@@ -270,14 +270,14 @@ and cost **an hour of idle GPU**.
 - This applies to the middle of a session, not just to overnight runs: the GPU
   queue is usually holding one of these files open.
 
-### Rule 26 — Derived Files Are Never Merged; They Are Rebuilt
+### Rule 26: Derived Files Are Never Merged; They Are Rebuilt
 
 Git rebuilds them. `.gitattributes` marks every derived file `merge=ours`, so a
 merge takes this side instead of stopping, and the `post-merge` / `post-rewrite`
 hooks rebuild it from the merged tree and commit the result. Merging and
 rebasing a branch that touched an index now needs nothing typed at all.
 
-Run `./ready.sh` once in any new checkout or worktree — it installs both
+Run `./ready.sh` once in any new checkout or worktree. It installs both
 halves, which are **local git config and therefore not cloned**:
 `core.hooksPath=.githooks` and `merge.ours.driver=true`.
 
@@ -287,28 +287,28 @@ the day it was built, all now pinned by `app/tests/test_derived_file_hooks.py`:
 - **`.gitignore` has a `.*` rule**, which swallowed `.gitattributes`. `git add
   -A` reported nothing wrong, the file was never committed, and merges went on
   conflicting with no visible cause. A `!.gitattributes` negation holds it open.
-- **Hooks inherit `GIT_DIR`** — and in a worktree, a `GIT_DIR` with no
+- **Hooks inherit `GIT_DIR`**, and in a worktree, a `GIT_DIR` with no
   `GIT_WORK_TREE` beside it, in which state `git rev-parse --show-toplevel`
   *fails*. The helper exited on its first line behind a `|| exit 0` and printed
   nothing. It now unsets the inherited git environment first.
 - **`MERGE_HEAD` still exists while `post-merge` runs.** A guard that skipped
-  "mid-operation" therefore disabled the hook on every merge — the safety check
+  "mid-operation" therefore disabled the hook on every merge, so the safety check
   reintroduced the exact failure it guarded. Test whether HEAD is a branch
   instead; a rebase detaches it, which is the case that actually matters.
 
 Each produced a clean, quiet, successful merge carrying a stale index. **Verify
-this class of thing by the artifact — does the merged index name the artifact
-that was just merged in — never by the exit code** ([[Rule 20]]).
+this class of thing by the artifact (does the merged index name the artifact
+that was just merged in?), never by the exit code** ([[Rule 20]]).
 
 A custom merge driver that regenerates cannot replace this scheme: git runs
 merge drivers *before* the other side's files reach the working tree, so it
 rebuilds from a tree missing exactly what is being merged.
 
-`./resolve_generated.sh` survives for what the hooks cannot reach — a checkout
+`./resolve_generated.sh` survives for what the hooks cannot reach: a checkout
 where nobody ran the installer, and `GOALS.md`, which carries real prose and so
 must never be given a merge driver.
 
-### Rule 26a — What `resolve_generated.sh` Still Refuses
+### Rule 26a: What `resolve_generated.sh` Still Refuses
 
 The fallback keeps one behaviour that the hooks do not have, and it is the
 important one: **it refuses when anything outside the derived set is
@@ -323,7 +323,7 @@ learned by getting them wrong:
 - Do not require the interpreter until it actually regenerates, so the refusal
   works in a checkout with no venv rather than exiting for the wrong reason.
 
-### Rule 25 — Run `./ready.sh` Before Committing, Not the Verifier After
+### Rule 25: Run `./ready.sh` Before Committing, Not the Verifier After
 
 Four CI failures in two days, none of them a code fault. Every one was a
 generated file that had not been regenerated before the commit: the structural
@@ -331,8 +331,8 @@ audit twice, the legacy attribution audit, the results index, and the unit test
 inventory. Each cost a four-minute round trip to learn something a two-second
 local command already knew.
 
-The verifier checks all five. The failure is one of ORDER — verify, then edit,
-then commit — so the fix is a single command that regenerates FIRST and checks
+The verifier checks all five. The failure is one of ORDER (verify, then edit,
+then commit), so the fix is a single command that regenerates FIRST and checks
 second:
 
 ```
@@ -354,7 +354,7 @@ second:
 `verify_release.py` on its own is still right for "is this tree good?". It is
 the wrong tool for "am I ready to commit?", which is what kept going wrong.
 
-### Rule 24 — Edit in a Worktree; the Queue Runs From the Live Tree
+### Rule 24: Edit in a Worktree; the Queue Runs From the Live Tree
 
 `gpu_job.sh` refuses any job from a dirty tree, correctly: evidence produced
 from uncommitted code cannot be reproduced. But the queue runs from THIS
@@ -374,16 +374,16 @@ run.
   chain reads its scripts and experiment code from these files by path, and
   swapping them mid-run is Rule 23 by another route.
 - The exception is a one-line fix to something the *running* chain needs. Then
-  commit it immediately — an edit that sits uncommitted for ten minutes costs
+  commit it immediately. An edit that sits uncommitted for ten minutes costs
   whatever the queue would have started in those ten minutes.
 
 Two related habits this replaces: launching a chain before committing (a chain
 whose first stage is refused in 0s reaches its summary in minutes and exits,
-leaving the card idle), and treating `rc=3` as a failure — it is the identity
+leaving the card idle), and treating `rc=3` as a failure. It is the identity
 gate's VERDICT, and counting the 18 of them as failures overstated the queue's
 failure rate by about 38%.
 
-### Rule 27 — Nothing Copyrighted Leaves the Machine
+### Rule 27: Nothing Copyrighted Leaves the Machine
 
 Text from a work we do not have the right to republish, and anything that exists only because of that text, must not
 appear in a commit, PR, issue, comment, release note, published artifact or model card. That covers passages and line
@@ -410,44 +410,44 @@ character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
 the markup and a small inline script, while the loaded behaviour lives in at
 least 46 modules under `app/static/js/` (wired up with
-`<script src="/static/js/...">` in the HTML). Core 5-step flow Setup → Script
-→ Voices → Editor → Result, plus Designer/Dataset/Training/Preparer/Voice Lab
+`<script src="/static/js/...">` in the HTML). Core 5-step flow: Setup, Script,
+Voices, Editor, and Result, plus Designer/Dataset/Training/Preparer/Voice Lab
 tabs.
 
 ### Key files
 Line numbers and counts in this file are floors that drift upward as code is
 added; search for the name rather than trusting the number.
 
-- `RECIPES.md` — the training/serving settings that produced working
+- `RECIPES.md`: the training/serving settings that produced working
   results, each with its evidence and the look-alike failure. **Read it before
-  copying any recipe out of a `training_meta.json`** — that file records what
+  copying any recipe out of a `training_meta.json`.** That file records what
   a run used, not whether it worked (a 5e-6 runaway was copied from one on
   2026-09-13). `app/tests/test_recipes.py` refuses chains that train with an
   unlisted learning rate.
-- `app/app.py` — FastAPI app and startup/lifespan; wires the routers in via
+- `app/app.py`: FastAPI app and startup/lifespan; wires the routers in via
   19 `include_router` calls. The 353 `@router.` routes themselves live in
   `app/routers/*.py`; shared state, the global GPU lock and background-task
   orchestration live in `app/core.py`.
-- `app/routers/*.py` — the HTTP routes, grouped by feature (one module per
+- `app/routers/*.py`: the HTTP routes, grouped by feature (one module per
   area: system, script, speaker_review, voices, ...). Add or change endpoints
   here, not in `app.py`.
-- `app/core.py` — `process_state` (at or after line 683),
+- `app/core.py`: `process_state` (at or after line 683),
   `NON_GPU_TASKS`/`GPU_TASKS` (at or after lines 727-729),
   `check_global_gpu_lock`, and the background-task helpers.
-- `app/static/index.html` + `app/static/js/*.js` — the frontend: HTML markup
+- `app/static/index.html` + `app/static/js/*.js`: the frontend: HTML markup
   plus at least 46 loaded JS modules (no bundler).
-- `app/generate_script.py` / `app/review_script.py` — LLM annotation and
+- `app/generate_script.py` / `app/review_script.py`: LLM annotation and
   review passes (single-book and batch variants).
-- `app/generate_personas.py`, `app/find_nicknames.py` — LLM-driven persona/
+- `app/generate_personas.py`, `app/find_nicknames.py`: LLM-driven persona/
   voice suggestions and speaker-alias detection.
-- `app/tts.py` — `TTSEngine` (local Qwen3-TTS or external Gradio server) plus
+- `app/tts.py`: `TTSEngine` (local Qwen3-TTS or external Gradio server) plus
   audio-combining/timeline helpers.
-- `app/project.py` — assembles generated chunks into exports (Audacity
+- `app/project.py`: assembles generated chunks into exports (Audacity
   projects, M4B) on top of `tts.py`.
-- `app/train_lora.py` — single-dataset LoRA training (UI Training tab).
-- `app/utils.py` — shared helpers: `atomic_json_write`, `safe_load_json`,
+- `app/train_lora.py`: single-dataset LoRA training (UI Training tab).
+- `app/utils.py`: shared helpers: `atomic_json_write`, `safe_load_json`,
   `file_lock`, `secure_filename`.
-- `app/tests/` — the whole unit suite, plus `unit_test_inventory.json` and the
+- `app/tests/`: the whole unit suite, plus `unit_test_inventory.json` and the
   script-style live API suite `test_api.py`. It is a **package**: `__init__.py`
   must stay, because `unittest discover` walks past a plain directory and
   prints "Ran 0 tests ... OK". Test modules import app code by bare name
@@ -456,11 +456,11 @@ added; search for the name rather than trusting the number.
   `Path(__file__).parent.parent`, not `.parent`.
 
 ### On-disk data (relative to project root)
-- `annotated_script.json` / `voice_config.json` — the "active" book and its
+- `annotated_script.json` / `voice_config.json`: the "active" book and its
   voice assignments (`SCRIPT_PATH` / `VOICE_CONFIG_PATH` in `app.py`).
-- `scripts/{name}.json` + `scripts/{name}.voice_config.json` — saved-book
+- `scripts/{name}.json` + `scripts/{name}.voice_config.json`: saved-book
   library (`SCRIPTS_DIR`), managed via `/api/scripts/*`.
-- `voice_library.json` — reusable "casts" (character→voice mappings) applied
+- `voice_library.json`: reusable "casts" (character-to-voice mappings) applied
   to one book (`/api/voice_library/apply`) or many saved books at once
   (`/apply_bulk`).
 - `character_aliases.json`, `chunks.json`, `reports/`, `logs/api/`.
@@ -480,7 +480,7 @@ raises a 400 (it does not return a value) after two distinct admission checks:
 - **Cross task:** reject if any task returned by `gpu_lock_conflicts`
   (`app/core.py`, at or after line 784) is running (`error.task.gpu_busy`).
 
-`gpu_lock_conflicts` returns an empty set — no cross-task conflicts — when the
+`gpu_lock_conflicts` returns an empty set (no cross-task conflicts) when the
 new task passes `cpu_only=True` or is one of the six CPU-only members of
 `NON_GPU_TASKS` (`app/core.py`, at or after line 727): `audacity_export`,
 `m4b_export`, `drift_check`, `outlier_check`, `chapter_export`,
@@ -489,7 +489,7 @@ the candidates are the other members of `GPU_TASKS` (all `process_state` keys
 minus those six), minus any task holding an owned `cpu_only` claim. `voices`
 (`suggest_voices`) is deliberately in `GPU_TASKS`, not excluded, since it runs
 local LLM inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
-`readaloud_epub` is not exempt — its chunk-timing worker claims `cpu_only=True`
+`readaloud_epub` is not exempt. Its chunk-timing worker claims `cpu_only=True`
 while Qwen GPU inference claims through the lock, and the device is pinned at
 admission so a worker cannot auto-upgrade (#1844).
 
@@ -497,7 +497,7 @@ Which candidates actually conflict depends on LLM placement.
 `llm_is_on_this_gpu()` reads the profile's `on_this_gpu`, else whether its
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
-- **On this GPU:** every remaining candidate conflicts — the full VRAM lock.
+- **On this GPU:** every remaining candidate conflicts, giving the full VRAM lock.
 - **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or after
   line 734: `speaker_review`, `report_explanation`, `script`, `batch_script`,
   `review`, `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`)
@@ -517,7 +517,7 @@ take the book journal first. Chunk edits do this in `editor._apply_chunk_edit`;
 their per-row operations re-enter the already-held admission through
 `book_state_transaction.reuse_book_state` rather than taking the journal again
 (`file_lock` is not re-entrant). Never acquire `_gpu_lock` and then wait on a
-book journal — that inverts the two paths and stalls generation until the
+book journal, as that inverts the two paths and stalls generation until the
 edit's book-lock timeout. `_deleted_chunk_receipts` uses its own leaf RLock,
 held only around the dict itself, so readers snapshot it without taking either
 ordered lock. Book contention and damaged journals are reported without local
@@ -526,11 +526,11 @@ paths: `TimeoutError` is a retryable 409 (`BOOK_STATE_BUSY_DETAIL`), while
 the deliberate `recover=False` refusal stays a 409.
 
 ### Voice Lab pipeline
-"Voice Lab" (audiobook → named LoRA voice). The stage scripts live in
-`tools/voice_lab/`. Stages: preparer (UI tab) → dedup
-(`tools/voice_lab/voice_analysis.py --phase dedup`, not in UI) → LoRA training
-(`tools/voice_lab/batch_train_lora.py`, UI only does one dataset) → profiling
-(`tools/voice_lab/voice_profiler.py`, not in UI) → naming
+"Voice Lab" (audiobook to named LoRA voice). The stage scripts live in
+`tools/voice_lab/`. Stages: preparer (UI tab), then dedup
+(`tools/voice_lab/voice_analysis.py --phase dedup`, not in UI), then LoRA training
+(`tools/voice_lab/batch_train_lora.py`, UI only does one dataset), then profiling
+(`tools/voice_lab/voice_profiler.py`, not in UI), then naming
 (`tools/voice_lab/name_voices.py`, pure stdlib). See `tools/voice_lab/` for
 the full set of stage scripts.
 
@@ -538,12 +538,12 @@ The Voice Lab's `rocm_python` defaults to the running interpreter since
 2026-09-11; `app/env` carries the whole stage stack except `llama_cpp`, which
 the profile stage needs as a HIP build (`~/Desktop/llama_build/build_llama_rocm.sh`
 with `PY=` pointed at `app/env`; never the PyPI wheel, it is CPU-only). The
-sibling `alexandria-audiobook.git` env is no longer required for anything. Verified 2026-07-14 — do not repeat the old claim that `app/env`
+sibling `alexandria-audiobook.git` env is no longer required for anything. Verified 2026-07-14: do not repeat the old claim that `app/env`
 "has no torch/librosa/peft", it is false:
 - `app/env` HAS torch 2.10.0+rocm7.0 (GPU works on the 9070 XT), librosa 0.11.0,
   peft 0.18.1, transformers, pandas, scipy, soundfile. (`app/env` in these
   bullets means THIS repo's env. The sibling `rocm_python` env runs its own,
-  older torch — 2.7.0+rocm6.3, verified 2026-07-19 — the two are not in sync
+  older torch (2.7.0+rocm6.3, verified 2026-07-19). The two are not in sync
   and don't need to be.)
 - `app/env` HAS **speechbrain, umap, matplotlib, seaborn** since 2026-09-11
   (`requirements.txt`), so the ECAPA worker and the dedup stage run in-repo;
@@ -562,20 +562,20 @@ sibling `alexandria-audiobook.git` env is no longer required for anything. Verif
 ### Debugging LLM calls, concurrency, and remote (Thunder) runs
 
 Distinct from "Troubleshooting with logs" near the bottom of this file (that
-section is about *launcher* script runs — `install.js`/`start.js`). These are
+section is about *launcher* script runs: `install.js`/`start.js`). These are
 the app's own runtime logs, for review/script-gen/concurrency issues:
 
-- `logs/api/*-latest.log` — per-task logs (`batch_review-latest.log`,
+- `logs/api/*-latest.log`: per-task logs (`batch_review-latest.log`,
   `llm_test_*.log`, `llm_optimize_*.log`, ...) written by app.py's background
   tasks. Check these first.
-- `logs/review_responses.log` (+ `.bak` rotation) — every LLM request/response
+- `logs/review_responses.log` (+ `.bak` rotation): every LLM request/response
   for review and script generation, written by `call_llm_for_entries` in
   `generate_script.py`: `finish_reason`, token counts, and elapsed time
   (`took Xs`). `find_nicknames.py`'s chunk loop logs its own timing the same
   way.
 - Live job, no file reads needed: `GET /api/status/eta` (generic progress/ETA
   for whatever's running) and `GET /api/status/<task_name>` (e.g.
-  `batch_review` — full log + per-book status) — poll these for an in-flight
+  `batch_review`: full log + per-book status). Poll these for an in-flight
   run instead of tailing files.
 
 What to check before assuming something's a bug:
@@ -583,36 +583,36 @@ What to check before assuming something's a bug:
   fingerprint (hostname, GPU name+backend, LM Studio's actual `parallel`/
   `context_length` via `lmstudio_settings.get_lmstudio_status` /
   `get_remote_lmstudio_status`) on every cache miss. If `parallel<=1`,
-  concurrency can't help there *by design* — `lmstudio_settings.IDEAL_SETTINGS`
+  concurrency can't help there *by design*: `lmstudio_settings.IDEAL_SETTINGS`
   intentionally pins local to `parallel: 1` for VRAM safety. That's the
   existing safety trade-off (Rule 9), not a bug to fix.
 - The cached `concurrency`/`concurrency_for` in config.json's `llm_local`/
-  `llm_remote` can go stale after a model/endpoint change — check
+  `llm_remote` can go stale after a model/endpoint change. Check
   `concurrency_for` matches the current `base_url::model_name` before
   trusting a cached number.
 - Remote (SSH, via `llm_remote_ssh`) command output always has a decorative
-  banner ahead of the real output — parse the *last* non-empty line, never
+  banner ahead of the real output. Parse the *last* non-empty line, never
   assume clean stdout (see `lmstudio_settings.get_remote_lmstudio_status` /
   `get_remote_gpu_name_and_backend`). Multi-statement SSH commands must be
-  passed as ONE pre-quoted argv element (`"bash -lc " + shlex.quote(cmd)`) —
-  passing `"bash", "-lc", cmd` as separate argv lets `ssh` re-join them with
+  passed as ONE pre-quoted argv element (`"bash -lc " + shlex.quote(cmd)`).
+  Passing `"bash", "-lc", cmd` as separate argv lets `ssh` re-join them with
   bare spaces and breaks `;`-separated commands.
 - A remote LM Studio that reports "running" can still be unreachable via the
   forwarding URL if it's not loaded with `--bind 0.0.0.0`.
 - There is no automatic Thunder-balance/cost check anywhere in this app (no
   billing API integration). The `confirmIfRemote()` prompt in
   `app/static/js/app-core.js` (shown before `batch_review`/batch script-gen starts)
-  is the deliberate, simpler stand-in — it warns about cost, it doesn't
+  is the deliberate, simpler stand-in. It warns about cost, it doesn't
   compute it.
 
 ### Report an ETA without being asked
 
 When a GPU/LLM job is running, **give the ETA in the same message that reports
-its status** — starting it, checking on it, or answering anything about it.
+its status**: starting it, checking on it, or answering anything about it.
 Don't wait to be asked, and don't answer "it's running" alone.
 
 **The machine is on US Central (America/Chicago: CST in winter, CDT in
-summer), so quote local time**, not UTC — the queue log is in UTC and needs
+summer), so quote local time**, not UTC. The queue log is in UTC and needs
 converting. `date '+%I:%M %p %Z'` is the check.
 
 **Measure the rate, don't recall it.** Every job here writes timestamps; derive
@@ -643,7 +643,7 @@ the GPU lock:
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
 **Report the spread, not just the midpoint**, and say which number is measured
-and which is guessed — a stage nobody has run before has no rate, and saying so
+and which is guessed. A stage nobody has run before has no rate, and saying so
 is better than averaging something unrelated. An outlier that spans a restart
 is restart overhead, not a slow item; exclude it and say you did.
 
@@ -659,25 +659,25 @@ app under `PINOKIO_HOME/api/<project>/app/` (or `PINOKIO_HOME/plugin/<project>/`
 reading code, fixing bugs, adding features, running tests, and code review
 (use the `/code-review` and `/code_review20` skills for review work). Treat
 it like any other codebase. The Pinokio-specific rules below only apply when
-a task actually touches **launcher files** at the project root — `install.js`,
-`start.js`, `update.js`, `reset.js`, `pinokio.js`, `pinokio.json`.
+a task actually touches **launcher files** at the project root (`install.js`,
+`start.js`, `update.js`, `reset.js`, `pinokio.js`, `pinokio.json`).
 
 - Don't mix the two: launcher-only tasks shouldn't touch `app/` logic, and
   `app/` development shouldn't touch launcher files, unless the user asks for
   both.
 - Before editing launcher files, check `pinokio.js` to see which scripts are
-  actually wired into the UI — don't create a redundant one for something an
+  actually wired into the UI. Don't create a redundant one for something an
   existing script already does.
-- No separate "stop" script is ever needed — Pinokio can natively stop
+- No separate "stop" script is ever needed. Pinokio can natively stop
   anything it started.
 
 ## Launcher work (install.js / start.js / update.js / reset.js / pinokio.js)
 
 - **Check examples first.** `/home/fakemitch/pinokio/prototype/system/examples`
-  has working scripts for nearly every pattern — imitate the closest match
+  has working scripts for nearly every pattern. Imitate the closest match
   instead of guessing syntax. Full API/syntax reference:
   `/home/fakemitch/pinokio/prototype/PINOKIO.md`; CLI reference:
-  `/home/fakemitch/pinokio/prototype/PTERM.md`. Don't assume API syntax —
+  `/home/fakemitch/pinokio/prototype/PTERM.md`. Don't assume API syntax;
   check these before writing it.
 - **Standard server `start.js`:**
   ```javascript
@@ -699,23 +699,23 @@ a task actually touches **launcher files** at the project root — `install.js`,
   Always copy this capture-block shape (see `system/examples/mochi/start.js`)
   and use the most generic regex that matches the server's printed URL.
 - **Creating a brand-new launcher project** (not the usual case here): resolve
-  `PINOKIO_HOME` first — `~/.pinokio/config.json` → `home`, else
-  `GET http://127.0.0.1:42000/pinokio/home` → `path`, else `$PINOKIO_HOME`.
+  `PINOKIO_HOME` first: `~/.pinokio/config.json` (`home`), else
+  `GET http://127.0.0.1:42000/pinokio/home` (`path`), else `$PINOKIO_HOME`.
   App launchers live at `PINOKIO_HOME/api/<name>`, plugins at
   `PINOKIO_HOME/plugin/<name>`. Ask before picking a folder name; never default
   to the current workspace without confirming the destination.
 
 ### Best practices for launcher edits
-- **Ports/IP:** never hardcode a port — use `{{port}}` (save with `local.set`
+- **Ports/IP:** never hardcode a port. Use `{{port}}` (save with `local.set`
   if reused across steps). Bind servers to `127.0.0.1`/`localhost`, not `0.0.0.0`.
   If an app picks its own free port (e.g. Gradio), don't pass `--port` at all.
-- **Flags:** minimize them — `python app.py`, not `python app.py --port 8610`,
+- **Flags:** minimize them. Use `python app.py`, not `python app.py --port 8610`,
   unless a flag is the only way to get the desired behavior.
 - **Python deps:** install via the `venv` attribute using
   `uv pip install -r requirements.txt`, even if the project's own docs say
   pip/poetry. For global binaries prefer `conda`, then `brew` (Mac-only).
 - **Commands:** resolve with `{{which('cmd')}}` / `shell: "{{which('bash')}}"`
-  rather than assuming `PATH`. `pterm which <cmd>` is for *debugging* only —
+  rather than assuming `PATH`. `pterm which <cmd>` is for *debugging* only;
   never hardcode its output into a script.
 - `path` in `shell.run` is always relative to the script file's own directory.
 - AI/local-model launchers: `install.js` needs `requires: { bundle: "ai" }`
@@ -727,13 +727,13 @@ a task actually touches **launcher files** at the project root — `install.js`,
 - Stay cross-platform: avoid OS-specific commands; use the `platform`/`arch`/
   `gpu`/`exists()`/`running()`/`which()` template helpers, or declare
   platform/arch/gpu limits in `pinokio.json` if a limitation is unavoidable.
-  Avoid Docker — prefer native per-platform install/launch steps.
+  Avoid Docker; prefer native per-platform install/launch steps.
 
 ## Retrofitting an already-working ad-hoc setup
 If the user got something working through ad-hoc commands and now wants a
 launcher for it: capture the exact steps that worked (clones, package
 commands, env vars, model downloads, ports, working dirs, fixes) and convert
-*that* into `install.js`/`start.js`/etc — don't restart from scratch or
+*that* into `install.js`/`start.js`/etc. Don't restart from scratch or
 silently take a different approach. Replace machine-specific paths/ports/cache
 locations with `{{...}}` template expressions so another machine can reproduce
 the result; verify from as clean a state as practical.
@@ -743,6 +743,6 @@ the result; verify from as clean a state as practical.
 runtime logs, see "Debugging LLM calls, concurrency, and remote (Thunder)
 runs" above.) Check `logs/api/` (launcher script runs), `logs/dev/` (AI coding tool
 sessions), `logs/shell/` (direct terminal use) before debugging a launcher
-issue — `latest` for the current problem, timestamped files for history.
+issue (`latest` for the current problem, timestamped files for history).
 (Path is `pinokio/logs/` if a `pinokio/` subfolder exists, else `logs/` at
 project root.)
