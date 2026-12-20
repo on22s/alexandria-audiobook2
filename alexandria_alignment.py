@@ -2087,13 +2087,15 @@ _UTF8_CONTRADICTION_MIN_SEQUENCES = 8
 # One multi-byte UTF-8 sequence: a non-ASCII character of the UTF-8 reading.
 _UTF8_SEQUENCE_RE = re.compile(r'[^\x00-\x7f\udc80-\udcff]')
 _INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
-# Known Windows-1251 byte pairs that form accidental UTF-8 sequences:
-# word-ending Р/С before closing punctuation/ellipsis/dash or Р before NBSP,
-# and standalone preposition В before NBSP + Cyrillic letter, digit, or «.
+# Match in the declared alphabet so Ё, ё and other Cyrillic letters
+# outside the contiguous А-я range count at word boundaries too.
 _CP1251_PUNCTUATION_COLLISION_RE = re.compile(
-    rb'(?<=[\xc0-\xff])(?:[\xd0\xd1][\x85\x92\x94\x96\x97\x9b\xbb](?![\xc0-\xff])|\xd0\xa0)'
-    rb'|(?<![\xc0-\xff])\xc2\xa0(?=[0-9\xab\xc0-\xff])'
+    r'(?<=[\u0400-\u04ff])(?:[РС][…”–—›»](?![\u0400-\u04ff])|Р\xa0)'
+    r'|(?<![\u0400-\u04ff])В\xa0(?=[0-9\u0400-\u04ff«‹„“‘(\[{"№])'
 )
+# D0 92 also spells UTF-8 В. Only discount a closing single quote
+# when the same passage has a matching opener. Keep the intervening text.
+_CP1251_QUOTED_END_RE = re.compile(r'(‘[^‘’]*[\u0400-\u04ff])[РС]’(?![\u0400-\u04ff])')
 
 
 @functools.lru_cache(maxsize=None)
@@ -2339,7 +2341,9 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # Match only those known byte pairs beside independent legacy letters so
         # isolated UTF-8 letters such as А Б remain detected as evidence.
         if name == 'cp1251' and target is None and re.search(r'[\udcc0-\udcff]', text):
-            text = _CP1251_PUNCTUATION_COLLISION_RE.sub(b'  ', body).decode('utf-8', 'surrogateescape')
+            legacy = _CP1251_QUOTED_END_RE.sub(r'\1  ', body.decode(name, 'surrogateescape'))
+            filtered = _CP1251_PUNCTUATION_COLLISION_RE.sub('  ', legacy)
+            text = filtered.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
         plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(text)
                      if _is_epub_utf8_reading_plausible(m[0], name))
         suspect = target is None and next(plausible, None) is not None and next(plausible, None) is not None
@@ -2562,8 +2566,6 @@ def _get_japanese_common_profile(text):
 
 def _is_short_cp1251_cyrillic_tie(utf8, declared):
     """Preserve short cp1251 Cyrillic ties (С…, Её) without hiding Latin UTF-8 (À la porte)."""
-    if re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', utf8):
-        return True
     if re.search(r'[^\x00-\x7f]{2}', utf8):
         return False
     def parse_visible(text):
@@ -2596,10 +2598,16 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
     total_non_ascii = sum(1 for c in ''.join(d_root.itertext()) if not c.isascii())
     if sum(1 for block in d_blocks for c in block if not c.isascii()) != total_non_ascii:
         return False
+    if all(re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', u) for u in u_blocks):
+        return len(set(_UTF8_SEQUENCE_RE.findall(utf8))) == 1
     return all(
         re.fullmatch(r'[\x00-\x7f]*[^\x00-\x7f][\x00-\x7f]*', u)
         and not re.search(r'[\u0400-\u04ff]', u)
-        and re.fullmatch(r'[^A-Za-z\u0080-\uffff]*[\u0400-\u04ff]{2}[^A-Za-z\u0080-\uffff]*', d)
+        # A separated prefix such as "Part 1: " is shared by both
+        # readings. Adjacent Latin letters or a continuation like
+        # " la porte" give the UTF-8 reading independent support.
+        and re.fullmatch(r'[\x00-\x7f]*(?<![A-Za-z])[\u0400-\u04ff]{2}[\x00-\x7f]*', d)
+        and not re.search(r'[^\x00-\x7f].*[A-Za-z]', d, re.DOTALL)
         for u, d in zip(u_blocks, d_blocks, strict=True)
     )
 
@@ -2661,7 +2669,11 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
             return raw, []
         utf8 = None
 
-    if declared is not None and (utf8 is None or refusal is None):
+    # Even a long TOC can repeat just one ambiguous Japanese character.
+    # Check the labels for ties even above the document threshold.
+    repeated = (name in ('shift_jis', 'cp932') and declared is not None and utf8 is not None
+                and refusal is not None and len(set(_UTF8_SEQUENCE_RE.findall(utf8))) == 1)
+    if declared is not None and (utf8 is None or refusal is None or repeated):
         if utf8 is not None and name in ('gbk', 'gb18030', 'shift_jis', 'cp932'):
             return _get_short_navigation_reading(
                 raw, resource, evidence, utf8, declared, name, exporting=exporting)
@@ -2682,13 +2694,20 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
                 pass  # Only UTF-8 decodes, for example И (D0 98).
             else:
                 if _is_short_cp1251_cyrillic_tie(utf8, declared):
+                    warnings = [{'resource': resource, 'reason': 'ambiguous_navigation_encoding'}]
                     if exporting:
-                        return raw, []
-                    return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
+                        return raw, warnings
+                    return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), warnings
         # A single cross-script pair can still be a coincidence. Require
         # independent Latin letters before accepting a Latin UTF-8 title.
-        latin = (name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252')
-                 and sum(1 for c in utf8 if not c.isascii() and c.isalpha()) >= 2)
+        latin = False
+        if name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252'):
+            try:
+                labels = {''.join(_UTF8_SEQUENCE_RE.findall(label))
+                          for label, _, _ in _get_navigation_labels(utf8)}
+            except (ValueError, ET.ParseError, expat.ExpatError):
+                labels = set()
+            latin = sum(1 for label in labels for c in label if c.isalpha()) >= 2
         if not latin and not _is_epub_utf8_reading_plausible(utf8, name):
             if exporting:
                 raise refusal
@@ -2709,13 +2728,16 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
         if exporting:
             return raw, []
         return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
-    labels = ''.join(u[0] for u, _ in pairs)
     if name in ('shift_jis', 'cp932'):
+        # Different targets or chapter numbers do not make the same
+        # byte collision independent evidence for UTF-8.
+        readings = {(''.join(_UTF8_SEQUENCE_RE.findall(u[0])), ''.join(_UTF8_SEQUENCE_RE.findall(g[0])))
+                    for u, g in pairs}
         # Refuse clear UTF-8 Japanese labels (common kana or JIS Level 1
         # kanji outscoring the declared reading), but preserve ambiguous
         # dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥 with a warning.
-        u_share, u_common = _get_japanese_common_profile(labels)
-        d_share, _ = _get_japanese_common_profile(''.join(g[0] for _, g in pairs))
+        u_share, u_common = _get_japanese_common_profile(''.join(u for u, _ in readings))
+        d_share, _ = _get_japanese_common_profile(''.join(g for _, g in readings))
         if u_common >= 2 and u_share >= 0.5 and u_share - d_share >= 0.25:
             if exporting:
                 raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
@@ -2724,6 +2746,7 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
     else:
         choice = evidence.get_heading_choice(resource, pairs) if evidence else None
         if choice is None:
+            labels = ''.join(u[0] for u, _ in pairs)
             choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
         if choice == 'tie':
             choice = evidence.package_choice if evidence else None
