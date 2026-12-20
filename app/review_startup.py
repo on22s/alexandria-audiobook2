@@ -500,9 +500,8 @@ _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
 _CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PREFIX = 'Could not acquire file lock on '
-_LOCK_PATH = re.compile(
-    rf"({_LOCK_PREFIX})((?:(?! within |{_LOCK_PREFIX}).)+\.lock)(?= within \S+ seconds\.)"
-)
+_LOCK_WITHIN = ' within '
+_LOCK_TAIL = re.compile(r'\.lock(?= within \S+ seconds\.)')
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
@@ -1294,6 +1293,26 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
     return slot_re.sub(_replace_slot, line)
 
 
+def _redact_lock_paths(line):
+    """Hide parent folders in file_lock timeout lines in linear time."""
+    pieces = []
+    emit = 0
+    for tail in _LOCK_TAIL.finditer(line):
+        tail_start = tail.start()
+        tail_end = tail.end()
+        start = max(emit, line.rfind(_LOCK_WITHIN, emit, tail_start))
+        prefix = line.find(_LOCK_PREFIX, start, tail_start)
+        if prefix >= 0:
+            body_start = prefix + len(_LOCK_PREFIX)
+            pieces.append(line[emit:body_start])
+            pieces.append(get_safe_file_name(line[body_start:tail_end]))
+            emit = tail_end
+    if not pieces:
+        return line
+    pieces.append(line[emit:])
+    return ''.join(pieces)
+
+
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
@@ -1326,7 +1345,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     def clean_line(line, *, comment_start=None):
         # file_lock supplies both boundaries, even for an unquoted relative path.
         if _LOCK_PREFIX in line:
-            line = _LOCK_PATH.sub(lambda m: m[1] + get_safe_file_name(m[2]), line)
+            line = _redact_lock_paths(line)
         # Keep token boundaries so a quoted argument can be cut separately
         # from the bare script that precedes it in a recovery command.
         # A final "got K/L" is a count even after a path in this diagnostic.

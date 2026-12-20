@@ -5,15 +5,19 @@ All host names, user names, addresses, and paths in this file are synthetic.
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import review_startup
+import utils
 from review_startup import (
     get_path_free_text,
     get_path_free_traceback,
+    get_safe_error,
     redact_known_tokens,
 )
 
@@ -47,18 +51,90 @@ class LogRedactionSecurityTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(expected, get_path_free_text(line))
 
-    def test_3595_lock_match_stops_at_next_diagnostic(self):
+    def test_3595_lock_redactor_hides_nested_prefix_folders_and_multiple_messages(self):
         prefix = 'Could not acquire file lock on '
-        line = prefix * 1600
-        started = time.process_time()
-        self.assertIsNone(review_startup._LOCK_PATH.search(line))
-        self.assertLess(time.process_time() - started, 0.1)
-        tail = ' within 4 seconds.'
-        diagnostic = prefix + 'private folder/book.lock' + tail
-        self.assertEqual(prefix * 2 + 'book.lock' + tail, get_path_free_text(prefix + diagnostic))
-        self.assertEqual(len(prefix), review_startup._LOCK_PATH.search(prefix + diagnostic).start())
-        self.assertEqual(prefix + 'book.lock' + tail + ' ' + prefix + 'book.lock' + tail,
-                         get_path_free_text(diagnostic + ' ' + diagnostic))
+        expected = 'TimeoutError (Could not acquire file lock on demo.json.lock within 0 seconds.)'
+        with tempfile.TemporaryDirectory() as tmp:
+            for component in (
+                'Archive',
+                'Sample Collection Could not acquire file lock on Archive',
+            ):
+                folder = Path(tmp, 'Private Fixture', component)
+                folder.mkdir(parents=True)
+                target = folder / 'demo.json'
+                with utils.file_lock(target):
+                    with self.assertRaises(TimeoutError) as caught:
+                        with utils.file_lock(target, timeout=0):
+                            pass
+                safe = get_safe_error(caught.exception)
+                with self.subTest(component=component):
+                    self.assertEqual(expected, safe)
+                    self.assertNotIn('Sample Collection', safe)
+                    self.assertNotIn('Private Fixture', safe)
+
+        two_messages = (
+            f'{prefix}/tmp/Sample Collection/a/one.lock within 4 seconds. '
+            f'{prefix}/tmp/Other Private/b/two.lock within 5 seconds.'
+        )
+        self.assertEqual(
+            f'{prefix}one.lock within 4 seconds. {prefix}two.lock within 5 seconds.',
+            get_path_free_text(two_messages),
+        )
+        self.assertEqual(
+            f'{prefix}book.lock within 4 seconds.',
+            get_path_free_text(f'{prefix}{prefix}private folder/book.lock within 4 seconds.'),
+        )
+        self.assertEqual(
+            f'{prefix}alpha.txt within 2 retries; {prefix}two.lock within 5 seconds.',
+            get_path_free_text(
+                f'{prefix}/tmp/Private Folder/alpha.txt within 2 retries; '
+                f'{prefix}/tmp/Other Private/two.lock within 5 seconds.'
+            ),
+        )
+        self.assertEqual(
+            f'note: .lock within 1 seconds. {prefix}two.lock within 5 seconds.',
+            get_path_free_text(
+                f'note: .lock within 1 seconds. {prefix}/tmp/Other Private/two.lock within 5 seconds.'
+            ),
+        )
+        self.assertEqual(
+            f'{prefix}demo.json.lock within 0.05 seconds.',
+            get_path_free_text(
+                rf'{prefix}C:\Users\Sample Collection\{prefix}sub\demo.json.lock within 0.05 seconds.'
+            ),
+        )
+        for non_timeout in (
+            f'{prefix}/tmp/Sample Collection/demo.lock within 5 seconds',
+            f'{prefix}/tmp/Sample Collection/demo.lock within 5 extra seconds.',
+            f'{prefix}/tmp/Sample Collection/demo.txt within 5 seconds.',
+        ):
+            with self.subTest(non_timeout=non_timeout):
+                self.assertEqual(non_timeout, review_startup._redact_lock_paths(non_timeout))
+
+    def test_3595_lock_redactor_scales_linearly_on_partial_diagnostics(self):
+        prefix = 'Could not acquire file lock on '
+        series = (
+            ('repeated_prefix', prefix),
+            ('partial_lock_suffix', prefix + 'dir/demo.lock '),
+            ('partial_within_delim', prefix + 'dir/demo.lock within '),
+            ('partial_timeout_tail', prefix + 'dir/demo.lock within 5 '),
+        )
+        for name, chunk in series:
+            for size in (12400, 24800, 49600):
+                reps = (size + len(chunk) - 1) // len(chunk)
+                line = (chunk * reps)[:size]
+                started = time.process_time()
+                result = review_startup._redact_lock_paths(line)
+                elapsed = time.process_time() - started
+                with self.subTest(name=name, size=size):
+                    self.assertEqual(line, result)
+                    self.assertLess(elapsed, 0.1, f'{name} ({size} B) took {elapsed:.3f}s')
+            full_line = (chunk * ((49600 + len(chunk) - 1) // len(chunk)))[:49600]
+            started = time.process_time()
+            get_path_free_text(full_line)
+            full_elapsed = time.process_time() - started
+            with self.subTest(name=name, mode='full_49600'):
+                self.assertLess(full_elapsed, 0.25, f'full {name} took {full_elapsed:.3f}s')
 
     def test_3595_ssh_host_lists_stop_before_prose_and_fields(self):
         cases = [
