@@ -500,7 +500,7 @@ _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
 _CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
 _LOCK_PREFIX = 'Could not acquire file lock on '
-_LOCK_WITHIN = ' within '
+_LOCK_WAIT = re.compile(r' within \d')
 _LOCK_TAIL = re.compile(r'\.lock(?= within \S+ seconds\.)')
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
@@ -1296,20 +1296,28 @@ def _restore_closed_set_words(line, marker, slots, slot_re, ssh_restorable_slots
 def _redact_lock_paths(line):
     """Hide parent folders in file_lock timeout lines in linear time."""
     pieces = []
-    emit = 0
+    start = 0
     for tail in _LOCK_TAIL.finditer(line):
-        tail_start = tail.start()
-        tail_end = tail.end()
-        start = max(emit, line.rfind(_LOCK_WITHIN, emit, tail_start))
+        tail_start, tail_end = tail.span()
         prefix = line.find(_LOCK_PREFIX, start, tail_start)
-        if prefix >= 0:
+        if prefix < 0:
+            pieces.append(line[start:tail_end])
+        else:
+            # Keep earlier diagnostics such as "within 2 retries". A folder
+            # can contain both the word "within" and another lock prefix.
+            last = line.rfind(_LOCK_PREFIX, prefix, tail_start)
+            search_start = prefix
+            for wait in _LOCK_WAIT.finditer(line, prefix + len(_LOCK_PREFIX), last):
+                search_start = wait.end()
+            prefix = line.find(_LOCK_PREFIX, search_start, tail_start)
             body_start = prefix + len(_LOCK_PREFIX)
-            pieces.append(line[emit:body_start])
+            pieces.append(line[start:body_start])
             pieces.append(get_safe_file_name(line[body_start:tail_end]))
-            emit = tail_end
+        # Advance even for orphan tails so searches never revisit a window.
+        start = tail_end
     if not pieces:
         return line
-    pieces.append(line[emit:])
+    pieces.append(line[start:])
     return ''.join(pieces)
 
 

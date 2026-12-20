@@ -115,10 +115,73 @@ class LogRedactionSecurityTests(unittest.TestCase):
             with self.subTest(non_timeout=non_timeout):
                 self.assertEqual(non_timeout, review_startup._redact_lock_paths(non_timeout))
 
+    def test_3595_relative_lock_timeout_keeps_within_in_the_filename_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (
+                'within Sample Collection/Archive/demo.json',
+                'within Sample Collection/Archive/within demo.json',
+                'Private within Sample Collection/Archive/demo.json',
+                'Private Folder/Archive/also within name.json',
+                'within Sample Collection Could not acquire file lock on Archive/demo.json',
+                'Private within Sample Collection Could not acquire file lock on Archive/demo.json',
+                'within 2 Sample Collection; Could not acquire file lock on Archive/demo.json',
+                'Private within Sample; Could not acquire file lock on Archive/demo.json',
+                'Private within 2 Folders/Archive/within 3 names.json',
+            ):
+                relative = Path(name)
+                target = Path(tmp, relative)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with self.subTest(name=name), utils.file_lock(target):
+                    # Use an independent handle so the timeout names the relative
+                    # path without changing the working directory for other tests.
+                    with Path(f'{target}.lock').open('a+b') as handle:
+                        with self.assertRaises(TimeoutError) as caught:
+                            with utils.file_lock(relative, timeout=0, lock_handle=handle):
+                                pass
+                    self.assertEqual(
+                        f'TimeoutError (Could not acquire file lock on {relative.name}.lock within 0 seconds.)',
+                        get_safe_error(caught.exception),
+                    )
+
+    def test_3595_fractional_relative_lock_timeout(self):
+        prefix = 'Could not acquire file lock on '
+        self.assertEqual(
+            f'{prefix}demo.json.lock within 0.25 seconds.',
+            get_path_free_text(f'{prefix}Private Folder/Archive/demo.json.lock within 0.25 seconds.'),
+        )
+
+    def test_3595_each_relative_lock_timeout_keeps_intervening_text(self):
+        prefix = 'Could not acquire file lock on '
+        self.assertEqual(
+            f'{prefix}first.json.lock within 1 seconds. Retry later. {prefix}second.json.lock within 2 seconds.',
+            get_path_free_text(
+                f'{prefix}First Folder/Archive/first.json.lock within 1 seconds. Retry later. '
+                f'{prefix}Second Folder/Archive/second.json.lock within 2 seconds.'
+            ),
+        )
+        for gap in ('; ', '. ', ' | ', ' '):
+            earlier = f'{prefix}alpha.txt within 2 retries{gap}'
+            with self.subTest(gap=gap):
+                self.assertEqual(
+                    f'{earlier}{prefix}second.json.lock within 2 seconds.',
+                    get_path_free_text(f'{earlier}{prefix}within Sample Folder/second.json.lock within 2 seconds.'),
+                )
+        self.assertEqual(
+            f'{prefix}second.json.lock within 2 seconds.',
+            get_path_free_text(f'{prefix}status only; {prefix}Private Folder/second.json.lock within 2 seconds.'),
+        )
+        earlier = f'{prefix}alpha within 1 try; {prefix}beta within 2 retries; '
+        self.assertEqual(
+            f'{earlier}{prefix}second.json.lock within 2 seconds.',
+            get_path_free_text(f'{earlier}{prefix}Private Folder {prefix}Archive/second.json.lock within 2 seconds.'),
+        )
+
     def test_3595_lock_redactor_scales_linearly_on_partial_diagnostics(self):
         prefix = 'Could not acquire file lock on '
         series = (
             ('repeated_prefix', prefix),
+            ('repeated_within', ' within '),
+            ('orphan_tails', '.lock within 0 seconds. '),
             ('partial_lock_suffix', prefix + 'dir/demo.lock '),
             ('partial_within_delim', prefix + 'dir/demo.lock within '),
             ('partial_timeout_tail', prefix + 'dir/demo.lock within 5 '),
