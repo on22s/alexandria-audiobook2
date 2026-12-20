@@ -161,15 +161,14 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
             self.assertNotIn("private", str(details))
         calls = []
 
-        def streamed(request):
+        def buffered(request):
             calls.append(request)
-            return httpx2.Response(500, stream=httpx2.ByteStream(CONFLICT.encode()))
+            return httpx2.Response(500, content=CONFLICT.encode())
 
-        with httpx2.Client(transport=httpx2.MockTransport(streamed)) as transport, patch("time.sleep"):
+        with httpx2.Client(transport=httpx2.MockTransport(buffered)) as transport, patch("time.sleep"):
             client = llm_provider.OpenAI(api_key="fixture", http_client=transport)
-            with self.assertRaisesRegex(InternalServerError, "Conflicting thinking settings"), \
-                    client.chat.completions.with_streaming_response.create(model="qwen4", messages=[]):
-                self.fail("A template conflict must fail before any success response")
+            with self.assertRaisesRegex(InternalServerError, "Conflicting thinking settings"):
+                client.chat.completions.create(model="qwen4", messages=[])
         self.assertEqual(1, len(calls))
         for body in ({"message": "timeout with reasoning_effort=low"}, {"error": None}, {},
                      # A proxy that quotes the phrase later in its own error is not a refusal.

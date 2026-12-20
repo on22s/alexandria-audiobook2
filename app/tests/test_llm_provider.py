@@ -15,6 +15,100 @@ from llm_provider import (ConfiguredOpenAI, MissingAPIKeyError, get_profile_time
                           resolve_client_api_key)
 
 
+class ServerErrorRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = llm_provider.OpenAI(api_key="fixture")
+        self.addCleanup(self.client.close)
+
+    def assert_sdk_decides(self, response, expected=True):
+        with patch.object(OpenAI, "_should_retry", autospec=True, side_effect=OpenAI._should_retry) as sdk:
+            try:
+                result = self.client._should_retry(response)
+            except (ValueError, RuntimeError) as exc:
+                self.fail(f"Retry decision raised {exc!r}")
+            sdk.assert_called_once_with(self.client, response)
+            self.assertIs(expected, result)
+
+    def test_unread_body_stays_with_sdk_even_when_already_closed(self):
+        for closed in (False, True):
+            for retry in (False, True):
+                with self.subTest(closed=closed, retry=retry), llm_provider.apply_script_split_policy():
+                    response = httpx2.Response(
+                        500, stream=httpx2.ByteStream(b"reasoning_effort high is not supported"),
+                        headers={"x-should-retry": str(retry).lower()})
+                    self.addCleanup(response.close)
+                    if closed:
+                        response.close()
+                    with patch.object(response, "read", wraps=response.read) as read, \
+                            patch.object(llm_provider, "get_reasoning_effort_error",
+                                         wraps=llm_provider.get_reasoning_effort_error) as parse:
+                        self.assert_sdk_decides(response, retry)
+                        read.assert_not_called()
+                        if not closed:
+                            parse.assert_not_called()
+                    self.assertIs(closed, response.is_closed)
+                    self.assertFalse(response.is_stream_consumed)
+
+    def test_invalid_buffered_body_leaves_retry_to_sdk(self):
+        for body in (b"[" * 5000 + b"]" * 5000, b"not JSON", b'{"error":',
+                     b'{"error":{"message":[]}}', b'{"error":null}', b'{"message":"busy"}',
+                     b'{"message":"reasoning_effort low is not supported.\xff"}',
+                     b'reasoning_effort low is not supported.\xff',
+                     b'{"message":"reasoning_effort low is not supported.\xed\xa0\x80"}',
+                     b'reasoning_effort low is not supported.\xed\xa0\x80',
+                     b'{"message":"busy","message":"reasoning_effort low is not supported"}'):
+            with self.subTest(body=body[:80]), llm_provider.apply_script_split_policy():
+                self.assert_sdk_decides(httpx2.Response(500, content=body))
+
+    def test_buffered_refusal_overrides_retry_header(self):
+        for status in (400, 500):
+            for body in (b'{"error":{"message":"reasoning_effort low is not supported"}}',
+                         b'\xef\xbb\xbf{"message":"reasoning_effort low is not supported"}',
+                         b"Conflicting thinking settings: enable_thinking=false with reasoning_effort=low"):
+                with self.subTest(status=status, body=body):
+                    response = httpx2.Response(status, content=body, headers={"x-should-retry": "true"})
+                    with patch.object(OpenAI, "_should_retry", return_value=True) as sdk:
+                        self.assertFalse(self.client._should_retry(response))
+                        sdk.assert_not_called()
+        with patch.object(llm_provider, "get_reasoning_effort_error") as check:
+            self.assert_sdk_decides(httpx2.Response(502, text="reasoning_effort high is not supported"))
+            check.assert_not_called()
+
+    def test_sdk_closes_unread_conflict_and_retries_without_reading(self):
+        response = httpx2.Response(500, stream=httpx2.ByteStream(
+            b"Conflicting thinking settings: enable_thinking=false with reasoning_effort=low"))
+        responses = iter([response, httpx2.Response(200, json={"choices": []})])
+        with httpx2.Client(transport=httpx2.MockTransport(lambda request: next(responses))) as transport, \
+                patch("time.sleep"), patch.object(response, "read", wraps=response.read) as read:
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+            with client.chat.completions.with_streaming_response.create(model="model", messages=[]) as result:
+                self.assertEqual(200, result.status_code)
+            self.assertTrue(response.is_closed)
+            read.assert_not_called()
+
+    def test_sdk_close_error_is_not_swallowed(self):
+        events = []
+
+        class ClosingBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                events.append("read")
+                yield b"busy"
+
+            def close(self):
+                events.append("close")
+                raise httpx2.CloseError("cleanup failed")
+
+        def respond(request):
+            return httpx2.Response(500, stream=ClosingBody())
+
+        with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, patch("time.sleep"):
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+            with self.assertRaisesRegex(httpx2.CloseError, "cleanup failed"):
+                with client.chat.completions.with_streaming_response.create(model="model", messages=[]):
+                    self.fail("Expected a cleanup error")
+            self.assertEqual(["close"], events)
+
+
 class _FakeCompletions:
     def __init__(self):
         self.calls = []

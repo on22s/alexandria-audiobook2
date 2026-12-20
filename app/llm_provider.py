@@ -6,6 +6,7 @@ Keep that configuration in one wrapper so every generation path gets the same
 profile settings, while a call's explicit options still take precedence.
 """
 
+import json
 import logging
 import os
 from contextlib import contextmanager, suppress
@@ -72,9 +73,15 @@ def get_reasoning_effort_error(error):
         return None
     if isinstance(error, httpx2.Response):
         try:
-            body = error.json()
-        except ValueError:
-            body = error.text
+            # Decode strictly before checking either JSON or a plain-text
+            # template refusal. The JSON byte decoder permits lone surrogates.
+            body = error.content.decode("utf-8-sig")
+            with suppress(json.JSONDecodeError):
+                body = json.loads(body, object_pairs_hook=get_unique_json_object)
+        except (ValueError, RuntimeError):
+            # Closed streams can still be unread. Missing or malformed bodies
+            # give us no evidence to override the SDK's retry decision.
+            return None
     else:
         body = getattr(error, "body", None)
         if body is None:
@@ -268,16 +275,9 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
     def _should_retry(self, response):
         if getattr(response, "status_code", None) in _DETERMINISTIC_ERROR_STATUSES:
             return False
-        if response.status_code == 500:
-            # The SDK normally reads streamed errors only after deciding to retry.
-            if not response.is_closed:
-                try:
-                    response.read()
-                except httpx2.HTTPError:
-                    # An unreadable body is a transient failure, so keep the normal retry.
-                    return super()._should_retry(response)
-            if get_reasoning_effort_error(response):
-                return False
+        # Leave unread streams and their cleanup to the SDK.
+        if response.status_code == 500 and response.is_closed and get_reasoning_effort_error(response):
+            return False
         # Ask the SDK first. Reading for a refusal only when it would retry leaves
         # a declined retry's unread body to the SDK's own error path.
         should_retry = super()._should_retry(response)
