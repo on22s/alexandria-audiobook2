@@ -158,9 +158,10 @@ class TightSelectionTests(unittest.TestCase):
         self.work = runtime / "tight_selection"
         self.gates = runtime / "experiments"
         self.gates.mkdir()
-        library = self.root / "run_chains/lib/local_books.sh"
-        library.parent.mkdir(parents=True)
-        copy_bash_fixture(repo / "run_chains/lib/local_books.sh", library)
+        library = self.root / "run_chains/lib"
+        library.mkdir(parents=True)
+        for helper in (repo / "run_chains/lib").glob("*.sh"):
+            copy_bash_fixture(helper, library / helper.name)
         cache = self.root / "dedup_analysis/embeddings_cache.pkl"
         cache.parent.mkdir()
         cache.write_bytes(b"cache")
