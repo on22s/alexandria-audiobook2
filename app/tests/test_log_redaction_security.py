@@ -289,6 +289,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
     def test_3595_unicode_hosts_and_usernames_are_hidden_in_errors_and_tracebacks(self):
         cases = [
             ('user alice host.例子', 'user <redacted> <redacted>'),
+            ('user a7 host.例子; retry a7 on host.例子; Connection closed by peer (TLS1.3)',
+             'user <redacted> <redacted>; retry <redacted> on <redacted>; Connection closed by peer (TLS1.3)'),
             ('user host.例子', 'user <redacted>'),
             ('host.例子', '<redacted>'),
             ('peer host.例子', 'peer <redacted>'),
