@@ -66,7 +66,7 @@ def _lock_voice_library(path):
 
 @contextmanager
 def translate_voice_storage_errors(*, book=False, library=False):
-    """Map lock timeouts and disk exhaustion after the write has unwound."""
+    """Map book faults, lock timeouts and disk exhaustion after the write unwinds."""
     try:
         with translate_disk_full():
             yield
@@ -79,6 +79,12 @@ def translate_voice_storage_errors(*, book=False, library=False):
                            key="error.voice.library_busy") from exc
         raise AppError(409, "The Voice Designer is busy. Try again in a moment.",
                        key="error.voice.design.busy") from exc
+    except (ValueError, OSError) as exc:
+        # Mixed voice operations also read scripts and build previews. Leave
+        # ordinary I/O and programmer recursion to their own handlers.
+        if book and (isinstance(exc, ValueError) or books._is_disk_full_error(exc)):
+            raise_book_fault(exc)
+        raise
 
 
 @contextmanager

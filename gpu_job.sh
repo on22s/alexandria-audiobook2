@@ -110,17 +110,32 @@ short_sha256_file() {
 }
 
 get_source_state() {
-    local root="$1" modified
+    local root state_only=0 modified
+    if [ "$#" -eq 2 ] && [ "$2" = "--state-only" ]; then
+        state_only=1
+    elif [ "$#" -ne 1 ]; then
+        echo "gpu_job: get_source_state expects <repository> [--state-only]" >&2
+        return 2
+    fi
+    root="$1"
     (
         local name state hash listing_status='' listing_ok=0 untracked=0
         local names=()
         if ! git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-            printf 'unknown\0\0'
+            if [ "$state_only" -eq 1 ]; then
+                printf 'unknown\0'
+            else
+                printf 'unknown\0\0'
+            fi
             return
         fi
         # ${a[@]+"${a[@]}"}: under set -u, Bash < 4.4 (macOS ships 3.2) calls an empty array unbound.
         modified=$(git -C "$root" status --porcelain --untracked-files=no -- ${SOURCE_TRACKED_PATHS[@]+"${SOURCE_TRACKED_PATHS[@]}"}) || {
-            printf 'unknown\0\0'
+            if [ "$state_only" -eq 1 ]; then
+                printf 'unknown\0'
+            else
+                printf 'unknown\0\0'
+            fi
             return
         }
         exec 3< <(get_untracked_source_files "$root"; printf '\0%s\0' "$?")
@@ -137,7 +152,11 @@ get_source_state() {
         fi
         exec 3<&-
         if [ "$listing_ok" -ne 1 ] || [ "$listing_status" != 0 ]; then
-            printf 'dirty:unknown\0%s\0' "$modified"
+            if [ "$state_only" -eq 1 ]; then
+                printf 'dirty:unknown\0'
+            else
+                printf 'dirty:unknown\0%s\0' "$modified"
+            fi
             return
         fi
         state=clean
@@ -160,9 +179,13 @@ get_source_state() {
                 state=dirty:unknown
             fi
         fi
-        printf '%s\0%s\0' "$state" "$modified"
-        if [ "$untracked" -gt 0 ]; then
-            printf '%s\0' "${names[@]}"
+        if [ "$state_only" -eq 1 ]; then
+            printf '%s\0' "$state"
+        else
+            printf '%s\0%s\0' "$state" "$modified"
+            if [ "$untracked" -gt 0 ]; then
+                printf '%s\0' "${names[@]}"
+            fi
         fi
     )
 }
@@ -521,9 +544,9 @@ fi
 # further down must never disagree about it - a gate that lets through what the
 # provenance line calls dirty is worse than no gate.
 tree_state() {
-    get_source_state "$REPO" | {
+    get_source_state "$REPO" --state-only | {
         local state
-        IFS= read -r -d '' state
+        IFS= read -r -d '' state || return 1
         printf '%s\n' "$state"
     }
 }
