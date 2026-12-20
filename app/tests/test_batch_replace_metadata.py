@@ -3,6 +3,7 @@ import contextlib
 import errno
 import hashlib
 import io
+import inspect
 import json
 import os
 from pathlib import Path
@@ -28,12 +29,13 @@ def config():
             "generation": {"max_tokens": 4096}}
 
 
-def run_worker(root, command, entries):
+def run_worker(root, command, entries, *, write_manifest=write_three_pass_completion_manifest):
     """Run the dispatched CLI with synthetic generation and a bound manifest."""
     def generate(*args, **kwargs):
-        write_three_pass_completion_manifest(
+        write_manifest(
             worker.three_pass_manifest_path(kwargs["output_path"]), entries,
-            run_id=kwargs["run_id"], status="publishing" if kwargs.get("defer_final_publication") else "complete")
+            run_id=kwargs["run_id"], source_normalizations=kwargs["source_normalizations"],
+            status="publishing" if kwargs.get("defer_final_publication") else "complete")
         return entries
 
     with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}), \
@@ -41,8 +43,9 @@ def run_worker(root, command, entries):
             patch.object(worker, "load_app_config", return_value=config()), \
             patch.object(worker, "ensure_ideal_settings", return_value=(False, {"context_length": 32768}, "test")), \
             patch.object(worker, "make_run_client", return_value=object()), \
-            patch.object(worker, "run_three_pass", side_effect=generate), contextlib.redirect_stdout(io.StringIO()):
+            patch.object(worker, "run_three_pass", side_effect=generate), contextlib.redirect_stdout(io.StringIO()) as log:
         worker.main()
+    return log.getvalue()
 
 
 class BatchReplacementTests(unittest.TestCase):
@@ -67,14 +70,15 @@ class BatchReplacementTests(unittest.TestCase):
             params=self.params, strip_front_matter=False, source_normalizations=[{"change": "test"}],
             before_replace=guard)
 
-    def dispatch(self, exit_code=0):
+    def dispatch(self, exit_code=0, *, replace=True):
         state = {"logs": [], "tasks": [{}]}
         job = dict(index=0, input_path=str(self.source), output_path=str(self.output),
-                   filename=self.source.name, safe_stem=self.output.stem, backup_output=True,
+                   filename=self.source.name, safe_stem=self.output.stem, backup_output=replace,
                    strip_front_matter=False, bracket_roles=self.params.bracket_roles, model_system=True)
 
         def stream(command, *args, **kwargs):
-            run_worker(self.root, command, NEW)
+            if replace:
+                self.worker_log = run_worker(self.root, command, NEW)
             return exit_code, []
 
         with patch.object(script, "_stream_subprocess_to_logs", side_effect=stream), \
@@ -105,9 +109,14 @@ class BatchReplacementTests(unittest.TestCase):
         job = dict(output_path=output, input_path=str(self.source))
         with patch.object(script, "ensure_saved_book_destination_available", reserve), \
                 patch.object(script, "file_lock", lock):
-            for policy in ("replace", "version"):
+            for policy in json.loads('["replace", "version", "cancel"]'):
                 events.clear()
-                with script.ensure_batch_script_output(dict(job, collision_policy=policy), {}) as prepared:
+                with script.ensure_batch_script_output(dict(job, collision_policy=policy, index=0),
+                                                       {"logs": []}) as prepared:
+                    if policy == "cancel":
+                        self.assertEqual("skipped", prepared)
+                        self.assertEqual([("lock", output)], events)
+                        continue
                     self.assertEqual(policy == "replace", prepared["backup_output"])
                     events.append(("generate", prepared["output_path"]))
                 if policy == "replace":
@@ -150,6 +159,80 @@ class BatchReplacementTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(self.output.read_bytes()).hexdigest(),
                                  manifest["completion"]["script_sha256"])
 
+    def test_failed_new_output_never_records_a_bracket_choice(self):
+        self.output.unlink()
+        self.meta.unlink()
+        for rc in (1, -1):
+            with self.subTest(rc=rc):
+                self.assertEqual("failed", self.dispatch(rc, replace=False))
+                self.assertFalse(self.meta.exists())
+
+    def test_dispatch_binds_source_repairs_and_reports_the_actual_backup(self):
+        raw = "“" + " ".join(["Hello"] * 20) + "?”"
+        self.source.write_text(raw, encoding="utf-8")
+        _, prepared = worker.get_preprocessed_source(raw, strip_front_matter=False)
+        changes = prepared["source_normalizations"]
+        self.assertEqual(1, len(changes))
+        self.assertEqual("done", self.dispatch())
+        backup, = self.library.glob("my.book.json.bak-*")
+        self.assertIn(f"Backed up existing script as '{backup.name}'.", self.worker_log.splitlines())
+        metadata = json.loads(self.meta.read_bytes())
+        self.assertEqual(changes, metadata.get("source_normalizations"))
+        self.assertEqual(hashlib.sha256(self.output.read_bytes()).hexdigest(),
+                         metadata.get("source_normalizations_script_sha256"))
+        manifest = json.loads(self.manifest.read_bytes())
+        self.assertEqual(changes, manifest["source_normalizations"])
+        expected = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        self.assertFalse(expected.isascii())
+        self.assertEqual(expected, self.manifest.read_bytes())
+
+    def test_nonfinite_metadata_or_manifest_cannot_replace_the_book(self):
+        with self.assertRaises(ValueError):
+            worker.publish_batch_replacement(
+                self.root, str(self.output), b"[]", b"{}", params=self.params, strip_front_matter=True,
+                source_normalizations=[{"offset": float("nan")}], before_replace=lambda: None)
+
+        def overflow(path, *args, **kwargs):
+            write_three_pass_completion_manifest(path, *args, **kwargs)
+            # A valid JSON number can overflow a float when the worker reloads it.
+            manifest = Path(path)
+            manifest.write_bytes(manifest.read_bytes()[:-1] + b', "seconds": 1e999}')
+
+        command = script.build_generate_script_command(str(self.source), output_path=str(self.output))
+        command.extend(["--batch-source-snapshot", str(self.source),
+                        hashlib.sha256(self.source.read_bytes()).hexdigest(), "--batch-backup-output"])
+        with self.assertRaises(ValueError):
+            run_worker(self.root, command, NEW, write_manifest=overflow)
+        self.assertEqual((OLD, META), (self.output.read_bytes(), self.meta.read_bytes()))
+        self.assertEqual([], list(self.library.glob("*.bak-*")))
+
+    def test_script_size_limit_applies_to_backup_and_recheck(self):
+        import project_scope_files as scope
+        with patch.object(scope, "capture_scope_file", wraps=scope.capture_scope_file) as capture:
+            self.publish()
+        limits = [call.kwargs.get("limit", scope.MAX_SCOPE_METADATA_BYTES) for call in capture.call_args_list
+                  if call.args[1] == self.output.name]
+        self.assertEqual([scope.MAX_SCRIPT_BYTES, scope.MAX_SCRIPT_BYTES], limits)
+
+    def test_publication_controls_require_keywords(self):
+        signature = inspect.signature(worker.publish_batch_replacement)
+        with self.assertRaises(TypeError):
+            signature.bind(self.root, str(self.output), b"[]", b"{}", self.params, False, [], lambda: None)
+
+    def test_active_cli_backs_up_only_on_explicit_request(self):
+        active = self.root / "annotated_script.json"
+        active.write_bytes(OLD)
+        command = script.build_generate_script_command(str(self.source), output_path=str(active))
+        with patch("script_selection_binding.publish_active_cli_generation",
+                   return_value={"pronunciation_rule_losses": []}):
+            run_worker(self.root, command, NEW)
+            self.assertEqual([], list(self.root.glob("annotated_script.json.bak-*")))
+            command.extend(["--batch-source-snapshot", str(self.source),
+                            hashlib.sha256(self.source.read_bytes()).hexdigest(), "--batch-backup-output"])
+            run_worker(self.root, command, NEW)
+            backups = list(self.root.glob("annotated_script.json.bak-*"))
+            self.assertEqual([OLD], [path.read_bytes() for path in backups])
+
     def test_backups_restore_exact_bytes_or_remove_previously_absent_metadata(self):
         for prior in (META, b"", b"damaged", None):
             with self.subTest(prior=prior):
@@ -187,13 +270,13 @@ class BatchReplacementTests(unittest.TestCase):
             with self.subTest(name=name), patch("utils.get_timestamped_backup_path", return_value="my.book.json.bak-1"):
                 collision = self.library / name
                 collision.write_bytes(b"existing")
-                with self.assertRaisesRegex(ValueError, "backup already exists"):
+                with self.assertRaisesRegex(ValueError, "^Batch backup already exists$"):
                     self.publish()
                 self.assertEqual(b"existing", collision.read_bytes())
                 collision.unlink()
                 self.assertEqual((OLD, META), (self.output.read_bytes(), self.meta.read_bytes()))
         self.output.unlink()
-        with self.assertRaisesRegex(ValueError, "disappeared"):
+        with self.assertRaisesRegex(ValueError, "^Saved script disappeared before batch replacement$"):
             self.publish()
         self.assertFalse(self.output.exists())
 
@@ -202,7 +285,7 @@ class BatchReplacementTests(unittest.TestCase):
             with self.subTest(name=path.name):
                 self.output.write_bytes(OLD)
                 self.meta.write_bytes(META)
-                with self.assertRaisesRegex(ValueError, "Saved book changed"):
+                with self.assertRaisesRegex(ValueError, "^Saved book changed before batch replacement$"):
                     self.publish(lambda target=path: target.write_bytes(b"edited"))
                 self.assertEqual(b"edited", path.read_bytes())
                 self.assertEqual([], list(self.library.glob("*.bak-*")))

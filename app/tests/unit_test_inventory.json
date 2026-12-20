@@ -1644,17 +1644,23 @@
     , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_structurally_valid_changed_weights_and_matching_metadata_still_refuse_frozen_receipt"
   ]
   , "test_batch_replace_metadata": [
-    "tests.test_batch_replace_metadata.BatchReplacementTests.test_backup_collision_and_disappeared_script_refuse_publication"
+    "tests.test_batch_replace_metadata.BatchReplacementTests.test_active_cli_backs_up_only_on_explicit_request"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_backup_collision_and_disappeared_script_refuse_publication"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_backups_restore_exact_bytes_or_remove_previously_absent_metadata"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_changed_backup_inputs_are_preserved"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_default_choice_clears_old_roles_under_saved_book_and_metadata_locks"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_disk_failure_between_live_writes_rolls_back_backups_and_pair"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_dispatch_binds_source_repairs_and_reports_the_actual_backup"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_dispatched_replacement_uses_only_run_metadata_even_on_late_error"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_failed_new_output_never_records_a_bracket_choice"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_interrupted_publication_recovers_on_saved_book_admission_in_either_order"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_metadata_replace_error_rolls_back"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_nonfinite_metadata_or_manifest_cannot_replace_the_book"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_parallel_replacements_hold_distinct_destinations_together"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_parent_journal_or_invalid_metadata_target_blocks_publication"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_publication_controls_require_keywords"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_reserve_before_output_lock_only_for_replace_policy"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_script_size_limit_applies_to_backup_and_recheck"
   ]
   , "test_batch_result_shape": [
     "tests.test_batch_result_shape.BatchQualityNoneTests.test_experiment_skips_none_peak_without_raising"
