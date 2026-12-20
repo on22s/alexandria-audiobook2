@@ -28,6 +28,9 @@ function parseRgba(color) {
   const text = String(color || '').trim();
   const numToken = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i;
   const parseAlpha = (tok) => {
+    if (tok.toLowerCase() === 'none') {
+      return 0;
+    }
     if (!numToken.test(tok)) {
       return NaN;
     }
@@ -253,6 +256,9 @@ function parseModernColorAlpha(token) {
     return null;
   }
   const alphaTok = slashParts[1].trim();
+  if (alphaTok.toLowerCase() === 'none') {
+    return 0;
+  }
   if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(alphaTok)) {
     return null;
   }
@@ -395,111 +401,130 @@ const OUTLINE_SIDES = [
   { xSign: 0, ySign: 1 },
 ];
 
-function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, reachesEdge, blurSampleDistance, side) {
-  const collarColors = [];
-  const occludingColors = [];
+// Rotate into side coordinates. The outward normal starts at the border,
+// and the tangent starts at the midpoint of the side. Missing dimensions
+// leave an unbounded box for callers without browser measurements.
+function getShadowCoverage(shadow, side, edge, distance) {
+  const { offsetX, offsetY, spread, blur } = shadow;
+  const normal = offsetX * side.xSign + offsetY * side.ySign;
+  const tangent = side.xSign ? offsetY : offsetX;
+  const start = normal - side.depth - spread;
+  const end = normal + spread;
+  const halfSpan = side.length / 2 + spread;
+  const support = Math.ceil(1.5 * blur);
+  if (start >= end || halfSpan <= 0 || !edge.reaches(end + support)
+      || start - support >= edge.far || Math.abs(tangent) >= halfSpan + side.length / 2 + support) {
+    return 0;
+  }
+  if (blur === 0 || shadow.unparseable) {
+    return 1;
+  }
+  // Integrate the separable Gaussian over both finite axes of the box.
+  // A blur no wider than one device pixel is sampled at the pixel center.
+  const scale = (blur / 2) * Math.SQRT2;
+  const sample = blur <= 1 ? edge.mid : distance;
+  const mass = (lo, hi) => 0.5 * (erfc(lo / scale) - erfc(hi / scale));
+  const coverage = mass(start - sample, end - sample) * mass(tangent - halfSpan, tangent + halfSpan);
+  return Math.min(1, Math.max(0, coverage));
+}
+
+// Without dimensions the Gaussian integral only bounds opacity from above.
+// Propagate channel bounds back to front, allowing each blur to range from
+// zero to its bound. The closest luminance can lie inside that interval.
+function getBoundedContrast(layers, surfaceBg, outline) {
+  let low = typeof surfaceBg === 'string' ? parseRgba(surfaceBg) : surfaceBg;
+  if (!low) {
+    return 1;
+  }
+  let high = low;
+  for (const layer of layers.slice().reverse()) {
+    const darker = compositeColor(layer, low);
+    const lighter = compositeColor(layer, high);
+    if (layer.bounded) {
+      for (const channel of ['r', 'g', 'b']) {
+        darker[channel] = Math.min(low[channel], darker[channel]);
+        lighter[channel] = Math.max(high[channel], lighter[channel]);
+      }
+    }
+    low = darker;
+    high = lighter;
+  }
+  const inkLow = compositeColor(outline, low);
+  const inkHigh = compositeColor(outline, high);
+  if (luminance(inkLow) > luminance(high)) {
+    return ratio(inkLow, high);
+  }
+  if (luminance(inkHigh) < luminance(low)) {
+    return ratio(inkHigh, low);
+  }
+  return 1;
+}
+
+function evaluateBandSideAtDistance(shadows, surfaceBg, outlineRgba, edge, distance, side) {
+  const layers = [];
+  const measured = Number.isFinite(side.depth) && Number.isFinite(side.length);
   let interrupted = false;
   let usedBlur = false;
   for (const shadow of shadows) {
-    if (shadow.inset) {
+    if (shadow.inset || shadow.alpha === 0) {
       continue;
     }
     if (!shadow.hasGeometry) {
       return { bg: surfaceBg, contrast: 1, obscured: true };
     }
-    if (shadow.unparseable) {
-      if (shadow.alpha === 0) {
-        continue;
-      }
-      const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
-      const reach = shadow.blur > 0
-        ? shadow.spread + sideOffset + Math.ceil(shadow.blur * 1.5)
-        : shadow.spread + sideOffset;
-      if (!reachesEdge(reach)) {
-        if (!interrupted && (shadow.offsetX !== 0 || shadow.offsetY !== 0)) {
-          collarColors.length = 0;
-          interrupted = true;
-        }
-        continue;
-      }
-      return { bg: surfaceBg, contrast: 1, obscured: true };
-    }
-    if (shadow.color.a <= 0) {
-      continue;
-    }
-    if (shadow.blur > 0) {
-      const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
-      const sideSpread = shadow.spread + sideOffset;
-      // Chromium/Skia expands a CSS blur radius (2 * sigma) by ~3 * sigma = 1.5 * blur.
-      const maxBlurReach = sideSpread + Math.ceil(shadow.blur * 1.5);
-      if (!reachesEdge(maxBlurReach)) {
-        continue;
-      }
-      if (!interrupted) {
-        collarColors.length = 0;
+    const offset = shadow.offsetX !== 0 || shadow.offsetY !== 0;
+    const coverage = getShadowCoverage(shadow, side, edge, distance);
+    if (coverage <= 0) {
+      // With no measured box an offset layer may still interrupt a collar.
+      if (!measured && offset && !shadow.blur) {
         interrupted = true;
       }
-      // 1D infinite half-plane Gaussian CDF upper-bounds the 2D box-shadow blur alpha.
-      const sigma = shadow.blur / 2;
-      const blurFactor = 0.5 * erfc((blurSampleDistance - sideSpread) / (sigma * Math.SQRT2));
-      const effectiveAlpha = shadow.color.a * blurFactor;
-      if (effectiveAlpha <= 0) {
-        continue;
-      }
-      usedBlur = true;
-      occludingColors.push({
-        r: shadow.color.r,
-        g: shadow.color.g,
-        b: shadow.color.b,
-        a: effectiveAlpha,
-      });
-      if (effectiveAlpha >= 0.999) {
-        break;
-      }
       continue;
     }
-    if (!interrupted && (shadow.offsetX !== 0 || shadow.offsetY !== 0)) {
-      collarColors.length = 0;
-      interrupted = true;
+    if (shadow.unparseable) {
+      return { bg: surfaceBg, contrast: 1, obscured: true };
     }
-    const sideOffset = shadow.offsetX * side.xSign + shadow.offsetY * side.ySign;
-    const sideReach = shadow.spread + sideOffset;
-    if (!reachesEdge(sideReach)) {
-      continue;
-    }
-    if (!interrupted) {
-      collarColors.push(shadow.color);
-    }
-    occludingColors.push(shadow.color);
-    if (shadow.color.a >= 0.999) {
+    const bounded = !measured && shadow.blur > 0;
+    interrupted ||= offset || bounded;
+    usedBlur ||= shadow.blur > 0;
+    const a = shadow.alpha * coverage;
+    layers.push({ ...shadow.color, a, bounded });
+    if (!bounded && a >= 0.999) {
       break;
     }
   }
-  let bestBg = collarColors.length ? flattenLayers([...collarColors, surfaceBg]) : surfaceBg;
-  let bestContrast = ratio(compositeColor(outlineRgba, bestBg), bestBg);
-  let obscured = false;
-  if (interrupted && occludingColors.length > 0) {
-    const occludingBg = flattenLayers([...occludingColors, surfaceBg]);
-    const occludingContrast = ratio(compositeColor(outlineRgba, occludingBg), occludingBg);
-    if (occludingContrast != null && (bestContrast == null || occludingContrast < bestContrast)) {
-      bestBg = occludingBg;
-      bestContrast = occludingContrast;
-      obscured = usedBlur;
+  const bg = layers.length ? flattenLayers([...layers, surfaceBg]) : surfaceBg;
+  const contrast = ratio(compositeColor(outlineRgba, bg), bg);
+  if (interrupted) {
+    const plain = ratio(compositeColor(outlineRgba, surfaceBg), surfaceBg);
+    if (!measured && usedBlur) {
+      const bound = getBoundedContrast(layers, surfaceBg, outlineRgba);
+      if (bound < Math.min(plain, contrast)) {
+        return { bg: surfaceBg, contrast: bound, obscured: true };
+      }
+    }
+    if (plain <= contrast) {
+      return { bg: surfaceBg, contrast: plain, obscured: false };
     }
   }
-  return { bg: bestBg, contrast: bestContrast, obscured };
+  return { bg, contrast, obscured: usedBlur };
 }
 
-function evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge) {
+function evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge, { width = Infinity, height = Infinity }) {
   let bestSide = null;
-  for (const side of OUTLINE_SIDES) {
+  for (const direction of OUTLINE_SIDES) {
+    const side = {
+      ...direction,
+      depth: direction.xSign ? width : height,
+      length: direction.xSign ? height : width,
+    };
     let worstForSide = null;
-    for (const sampleDistance of edge.blurDistances) {
+    for (const sampleDistance of [edge.near, edge.mid, edge.far]) {
       const candidate = evaluateBandSideAtDistance(
         shadows,
         surfaceBg,
         outlineRgba,
-        edge.reaches,
+        edge,
         sampleDistance,
         side
       );
@@ -538,28 +563,28 @@ function evaluateFocusStyle(style) {
   // The outline hides its own band. Sample just outside each visible edge,
   // walking shadows front to back in CSS paint order per side so reaching
   // non-zero-alpha unparseable shadows fail closed, known blurred shadows
-  // composite with a Gaussian blur upper bound, and earlier offset shadows
+  // composite over the measured box, and earlier offset shadows
   // do not credit later collars.
   const shadows = outlineOffset >= 0 ? parseBoxShadows(style.boxShadow) : [];
   const outerEdge = outlineOffset + outlineWidth;
   const edgeChecks = [
     {
       reaches: (reach) => reach > outerEdge,
-      blurDistances: [outerEdge, outerEdge + 0.5, outerEdge + 1],
+      near: outerEdge, mid: outerEdge + 0.5, far: outerEdge + 1,
     },
   ];
   if (outlineOffset > 0) {
     const innerNear = Math.max(0, outlineOffset - 1);
     edgeChecks.push({
       reaches: (reach) => reach >= outlineOffset,
-      blurDistances: [innerNear, (innerNear + outlineOffset) / 2, outlineOffset],
+      near: innerNear, mid: (innerNear + outlineOffset) / 2, far: outlineOffset,
     });
   }
   let evaluatedSurfaceBg = surfaceBg;
   let r = null;
   let obscured = false;
   for (const edge of edgeChecks) {
-    const band = evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge);
+    const band = evaluateBandSurface(shadows, surfaceBg, outlineRgba, edge, style);
     if (band.contrast != null && (r == null || band.contrast > r)) {
       evaluatedSurfaceBg = band.bg;
       r = band.contrast;
@@ -750,6 +775,7 @@ async function runAudit() {
                 if (!el) {
                   return null;
                 }
+                const rect = el.getBoundingClientRect();
                 const s = getComputedStyle(el);
                 const collector = (typeof window !== 'undefined' && window.__aa2FocusAuditHelpers)
                   ? window.__aa2FocusAuditHelpers.collectBackgroundLayers
@@ -758,6 +784,8 @@ async function runAudit() {
                 const ownLayers = collector(el, getComputedStyle, { includeSelf: true });
                 const surfaceLayers = collector(el, getComputedStyle, { includeSelf: outlineOffsetValue < 0 });
                 return {
+                  width: rect.width,
+                  height: rect.height,
                   outlineStyle: s.outlineStyle,
                   outlineWidth: s.outlineWidth,
                   outlineOffset: s.outlineOffset,
@@ -796,12 +824,14 @@ async function runAudit() {
             }
             const evaluation = evaluateFocusStyle(style);
             if (!evaluation.ok) {
+              // Keep the public finding format independent of sampling geometry.
+              const { width, height, ...reportedStyle } = style;
               const finding = {
                 theme,
                 tab,
                 control: controls[i],
                 reason: evaluation.reason,
-                style: { ...style, surfaceBg: evaluation.surfaceBg },
+                style: { ...reportedStyle, surfaceBg: evaluation.surfaceBg },
               };
               if (evaluation.ratio != null) {
                 finding.ratio = evaluation.ratio;

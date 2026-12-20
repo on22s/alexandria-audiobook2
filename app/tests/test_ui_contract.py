@@ -1142,6 +1142,10 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
         yellow = 'rgb(255, 238, 102)'
         cases = [
             (0, f'{yellow} 0 0 0 3px', False),
+            (1, f'{yellow} 0 0 0.5px 1px', True),
+            (2, f'{yellow} 0 0 0.5px 4px', True),
+            (2, f'{black} 0 0 0.5px 4px, {yellow} 0 0 0 4px', False),
+            (0, f'{yellow} 0 0 0.5px 3px', False),
             (0, f'{yellow} 0 0 0 4px', True),
             (2, f'{yellow} 0 0 0 1px', False),  # stops before the inner edge
             (2, f'{yellow} 0 0 0 2px', True),
@@ -1166,7 +1170,7 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
         for i, (offset, shadow, _) in enumerate(cases):
             markup.append(f'<button style="left:{20 + i * 124}px;outline-offset:{offset}px;box-shadow:{shadow}"></button>')
             styles.append(dict(outlineStyle='solid', outlineColor=black, outlineWidth='3px',
-                               outlineOffset=f'{offset}px', boxShadow=shadow, surfaceBg=black))
+                               outlineOffset=f'{offset}px', boxShadow=shadow, surfaceBg=black, width=94, height=38))
         audit = STATIC.parent.parent / 'tools/audit/theme-contrast/focus-audit.js'
         result = subprocess.run(
             ['node', '-e', 'const audit = require(process.argv[1]);'
@@ -1200,7 +1204,16 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
                             yellow_pixels = sum(n for n, rgb in collar.getcolors() if rgb == (255, 238, 102))
                             self.assertEqual(544 if visible else 0, yellow_pixels)
                         self.assertEqual(visible, scores[i]['ok'])
-                        self.assertAlmostEqual(17.67 if visible else 1, scores[i]['ratio'], places=2)
+                        if offset == 1 and '0.5px' in shadow:
+                            # Chrome saturates the inner pixel. The Gaussian
+                            # at its center covers about 98 percent of it.
+                            self.assertAlmostEqual(17.67, scores[i]['ratio'], delta=1)
+                        elif offset == 0 and '0.5px' in shadow:
+                            # The first pixel beyond the spread is faintly lit.
+                            self.assertTrue(3 <= pixels[0][0] <= 9, pixels)
+                            self.assertAlmostEqual(1.03, scores[i]['ratio'], places=2)
+                        else:
+                            self.assertAlmostEqual(17.67 if visible else 1, scores[i]['ratio'], places=2)
 
     def test_focus_audit_fails_closed_on_white_bg_blurred_and_modern_shadows(self):
         """#3621: blurred or unparseable outer shadows on white surfaces must fail closed instead of scoring 21.00:1."""
@@ -1526,6 +1539,8 @@ async function runMockAudit(name, controls, required) {
 
   const passingRun = await runMockAudit('white_bg_pass', [
     makeControl('unshadowed-white', 'none', plate),
+    makeControl('detached', `120px 0 0 8px ${black}, -120px 0 0 8px ${black}`, plate),
+    makeControl('detached-vertical', `0 65px 0 8px ${black}, 0 -65px 0 8px ${black}`, plate),
     makeControl('inset-oklch', 'inset 0 0 0 4px oklch(0 0 0)', plate),
     makeControl('inset-blur', `inset 0 0 4px 16px ${black}`, plate),
     makeControl('collar-before-blur', `${yellow} 0px 0px 0px 2px, ${black} 0px 0px 4px 16px`, plate),
@@ -1661,6 +1676,57 @@ for (const faintBlur of [
 const allFourCovered = evalWhite(`${black} 18px 0px 4px 6px, ${black} -18px 0px 4px 6px`);
 assert.strictEqual(allFourCovered.ok, false);
 assert(allFourCovered.ratio < 3, `expected <3 when all four sides covered, got ${allFourCovered.ratio}`);
+
+// A displaced rectangle can miss the band along either axis. Moving the
+// same pair back across the control must still obscure all four sides.
+const box = { width: 32, height: 24 };
+const detached = `65px 0 0 8px ${black}, -65px 0 0 8px ${black}`;
+for (const pair of [
+  detached,
+  `50px 40px 0 12px ${black}, -50px -40px 0 12px ${black}`,
+  `${detached}, 0 65px 0 8px ${black}, 0 -65px 0 8px ${black}`,
+  '65px 0 4px 8px oklch(0 0 0), -65px 0 4px 8px oklch(0 0 0)',
+  `0 0 58px -18px ${black}`,
+]) {
+  assert.strictEqual(evalWhite(pair, box).ratio, 21, pair);
+}
+assert.strictEqual(evalWhite(`9px 0 0 6px ${black}, -9px 0 0 6px ${black}`, box).ratio, 1);
+assert.strictEqual(evalWhite(`0 0 4px 6px ${black}`, box).surfaceBg, 'rgb(79, 79, 79)');
+
+// Chrome 159 measured at most 1.36 on the gray ring and at least 5.46
+// on the black one. Both dimensions matter at these blur radii.
+const gray = 'rgb(136, 136, 136)';
+const wide = `0 0 96px 43px ${black}`;
+const hidden = evalWhite(wide, { width: 28, height: 14, outlineColor: gray });
+assert.strictEqual(hidden.ok, false);
+assert(hidden.ratio > 1.2 && hidden.ratio < 1.4);
+const visible = evalWhite(`0 0 180px 82px ${black}`, { width: 20, height: 14 });
+assert.strictEqual(visible.ok, true);
+assert(visible.ratio > 5.4 && visible.ratio < 6);
+// Without measurements the opacity interval crosses gray, although
+// white and the darkest possible blend both contrast with the outline.
+assert.strictEqual(evalWhite(wide, { outlineColor: gray }).ratio, 1);
+
+assert.deepStrictEqual(audit.parseRgba('color(srgb 0 0 0 / none)'), { r: 0, g: 0, b: 0, a: 0 });
+assert.strictEqual(audit.parseRgba('rgb(0 0 0 / none)').a, 0);
+for (const color of ['color(srgb 0 0 0 / none)', 'oklch(0 0 0 / none)']) {
+  assert.strictEqual(evalWhite(`0 0 0 10px ${color}`, box).ratio, 21);
+}
+assert.strictEqual(evalWhite('0 0 0 10px color(srgb 0 0 0)', box).ratio, 1);
+const half = '0 0 0 10px color(srgb 0 0 0 / 0.5)';
+assert.strictEqual(evalWhite(half, { ...box, outlineColor: gray }).ok, false);
+assert.strictEqual(evalWhite(half, box).surfaceBg, 'rgb(128, 128, 128)');
+
+// The first pixel beyond a 0.5px blur still gets a little color.
+// Treating the blur as a sharp shadow would leave it completely black.
+const tail = evalWhite('0 0 0.5px 3px rgb(255, 238, 102)', {
+  ...box, outlineOffset: '0px', surfaceLayers: [black],
+});
+assert.strictEqual(tail.surfaceBg, 'rgb(6, 5, 2)');
+const collar = evalWhite('0 0 0.5px 1px rgb(255, 238, 102)', {
+  ...box, outlineOffset: '1px', surfaceLayers: [black],
+});
+assert.strictEqual(collar.surfaceBg, 'rgb(249, 233, 100)');
 
 // 4. casting.css:35 Persona approved button (color(srgb ...) blurred glow) passes on all 6 themes.
 const personaThemes = [
