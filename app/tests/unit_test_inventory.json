@@ -6311,9 +6311,12 @@
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_publishing_prior_book_checkpoint_still_refuses_with_409"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_retry_with_completed_other_selection_checkpoint_does_not_discard"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_same_book_completed_checkpoint_is_not_discarded"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_and_wait_fails_on_timeout"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_over_ignores_changed_script_base_of_discarded_checkpoint"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_over_ignores_edited_publication_of_discarded_checkpoint"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_without_checkpoint_clears_recovery_cast_invalidated_flag"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_unreadable_checkpoint_with_other_selection_refuses_with_409_and_keeps_file"
+    , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_apply_refusal_after_mid_click_voices_reload_reenables_button_js"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_apply_stable_seeds_succeeds_after_autosave_advances_revision_js"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_narrator_strategy_returns_updated_seed_changes"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_narrator_strategy_seed_banner_safeguard_and_reload_reset_js"
@@ -10918,6 +10921,10 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
   ]
+  , "test_issue_3412_voice_422_schema": [
+    "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_missing_script_and_bad_request_keep_distinct_422_bodies"
+    , "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_only_routes_with_voice_refusals_publish_both_detail_shapes"
+  ]
   , "test_issue_3433_step1_estimate_resume": [
     "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_admits_progress_saved_before_3433_on_its_own_estimate"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_counts_every_chunk_of_progress_saved_under_other_settings"
@@ -14122,7 +14129,8 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
   , "test_pip_audit": [
-    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
+    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
+    , "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
     , "tests.test_pip_audit.AuditReviewTests.test_audit_errors_cannot_look_clean"
     , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
@@ -19123,6 +19131,7 @@
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_pairs_each_rule_with_its_code_and_explains_the_stop"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_reselect_guidance_names_the_local_generate_button"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_restored_tab_without_upload_identity_refuses_start_over_prompt"
   ]
   , "test_script_recovery_matrix": [
