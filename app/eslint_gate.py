@@ -1,7 +1,7 @@
 """Check the frontend scripts with ESLint's curly rule (CLAUDE.md Rule 18).
 
 Covers app/static/js/*.js and inline scripts in app/static/index.html via
-the htmlparser2 script processor, using the pinned packages in tools/eslint/
+the parse5 script processor, using the pinned packages in tools/eslint/
 and the config in tools/eslint/eslint.config.mjs. There is no baseline: every
 violation exits 1 and every parse or tool error exits 2.
 """
@@ -35,9 +35,10 @@ def get_eslint(tools):
     """Return the pinned ESLint entry point, or raise if missing or unpinned."""
     manifest = json.loads((tools / "package.json").read_text(encoding="utf-8"))
     dependencies = manifest.get("dependencies")
-    if not isinstance(dependencies, dict) or "eslint" not in dependencies:
-        raise ValueError(f"{tools / 'package.json'} must pin eslint in dependencies")
-    for name, pin in sorted(dependencies.items()):
+    for name in ("eslint", "parse5", "entities"):
+        if not isinstance(dependencies, dict) or name not in dependencies:
+            raise ValueError(f"{tools / 'package.json'} must pin {name} in dependencies")
+    for name, pin in dependencies.items():
         package = tools / "node_modules" / name / "package.json"
         if not package.is_file():
             raise FileNotFoundError(f"{name} is not installed in {tools}")

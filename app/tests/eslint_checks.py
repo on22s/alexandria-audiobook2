@@ -201,6 +201,70 @@ class EslintGateTests(unittest.TestCase):
             ))
         self.assertIn("app/static/index.html:3:19: curly", self.check(clean_js, 1))
 
+    def test_script_data_double_escape_preserves_the_whole_body(self):
+        self.write_page(raw_html=(
+            "<!doctype html>\n<script>\n// <!-- <script> </script> -->\n"
+            "if (true) ping();\n</script>"))
+        self.assertIn("index.html:4:11: curly", self.check(SHARED, 1))
+
+    def test_inert_and_external_bodies_are_skipped(self):
+        for markup in (
+            '<script type=" module ">export {}; if (true) ping();</script>',
+            '<script src="">if (</script>',
+            '<script src>if (</script>',
+            '<noscript><script>if (</script></noscript>',
+            '<math><script>if (</script></math>',
+            '<template><script>if (</script></template>',
+        ):
+            with self.subTest(markup=markup):
+                self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
+    def test_svg_script_text_and_raw_html_script_text(self):
+        self.write_page(raw_html=(
+            "<svg><script><![CDATA[if (a < b) { ping(); }]]></script>"
+            "<script>if (a &lt; b &amp;&amp; c) { ping(); }</script></svg>"))
+        self.assertIn("0 findings", self.check(SHARED, 0))
+
+        raw = '<script type="text&#47;javascript">if ("&amp;") ping();</script>'
+        self.write_page(raw_html=raw)
+        self.assertIn(f"index.html:1:{raw.index('ping') + 1}: curly", self.check(SHARED, 1))
+
+    def test_svg_locations_follow_physical_lines_and_columns(self):
+        lines = [
+            '<svg><script><![CDATA[if ("&amp;") ping();]]>',
+            'if (2 &lt; 3) pong();',
+            'if (true)&#10;&#x70;oke();',
+            'if ("&#x1F600;&amp;&NotEqualTilde;") <!-- ignored -->wave();',
+            'if (a && b) ring();</script></svg><script>if (ok) done();</script>',
+        ]
+        page = lines[0] + "\r\n" + lines[1] + "\r" + lines[2] + "\n" + "\r\n".join(lines[3:])
+        (self.root / "app/static/index.html").write_bytes(page.encode())
+        output = self.check(SHARED, 1)
+        for line, marker in [(1, "ping"), (2, "pong"), (3, "&#x70;"),
+                             (4, "wave"), (5, "ring"), (5, "done")]:
+            column = lines[line - 1].index(marker) + 1
+            self.assertIn(f"index.html:{line}:{column}: curly", output)
+        self.assertIn("6 findings", output)
+
+    def test_svg_diagnostic_span_excludes_cdata_markers(self):
+        page = '<svg><script>&#xfeff;if (a &lt; b) <![CDATA[ping();]]></script></svg>'
+        self.write_page(raw_html=page)
+        self.script.write_text(SHARED, encoding="utf-8")
+        targets = eslint_gate.get_targets(self.root)
+        [(path, message)] = eslint_gate.run_eslint(self.root, targets)
+        self.assertEqual(path, "app/static/index.html")
+        self.assertEqual(message["ruleId"], "curly")
+        self.assertEqual((message["line"], message["endLine"]), (1, 1))
+        self.assertEqual(message["column"], page.index("ping") + 1)
+        self.assertEqual(message["endColumn"], page.index("]]>") + 1)
+
+    def test_svg_syntax_errors_use_the_original_column(self):
+        page = '<svg><script>if (a &lt; b) <![CDATA[const = ;]]></script></svg>'
+        self.write_page(raw_html=page)
+        output = self.check(SHARED, 2)
+        self.assertIn(f"index.html:1:{page.index('const') + 1}: fatal Parsing error", output)
+
     def test_inline_module_scripts_parse_as_module_alongside_classic_scripts(self):
         clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
         self.write_page(
@@ -217,7 +281,7 @@ class EslintGateTests(unittest.TestCase):
         output = self.check(clean_js, 0)
         self.assertIn("ESLint checked 3 files, 0 findings", output)
 
-        for mod_type in ("module", "MODULE", " module "):
+        for mod_type in ("module", "MODULE"):
             with self.subTest(mod_type=mod_type):
                 self.write_page(
                     raw_html=(
@@ -337,20 +401,18 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("node is not on PATH", output)
         self.assertIn("npm --prefix tools/eslint ci", output)
 
-    def test_version_mismatches_and_missing_eslint_pin_fail_closed(self):
+    def test_version_mismatches_and_missing_pins_fail_closed(self):
         self.check("const ok = true;\n", 0, tools=self.copy_tools())
-        bad_eslint = self.copy_tools(pins={"eslint": "10.16.0", "htmlparser2": "10.1.0"})
-        output = self.check("const ok = true;\n", 2, tools=bad_eslint)
-        self.assertIn("Required version: eslint 10.16.0, installed 10.17.0", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
+        for name, version in pins.items():
+            with self.subTest(package=name):
+                mismatch = self.copy_tools(pins={**pins, name: "0.0.0"})
+                output = self.check(SHARED, 2, tools=mismatch)
+                self.assertIn(f"Required version: {name} 0.0.0, installed {version}", output)
+                self.assertIn("npm --prefix tools/eslint ci", output)
 
-        bad_parser = self.copy_tools(pins={"eslint": "10.17.0", "htmlparser2": "10.0.0"})
-        output = self.check("const ok = true;\n", 2, tools=bad_parser)
-        self.assertIn("Required version: htmlparser2 10.0.0, installed 10.1.0", output)
-
-        no_pin = self.copy_tools(pins={"htmlparser2": "10.1.0"})
-        output = self.check("const ok = true;\n", 2, tools=no_pin)
-        self.assertIn("must pin eslint", output)
+                missing = self.copy_tools(pins={k: v for k, v in pins.items() if k != name})
+                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=missing))
 
     def test_unlinted_target_eslint_exit_2_and_bad_reports_fail_closed(self):
         ignored = self.copy_tools(ignores='["app/static/js/b.js"]')

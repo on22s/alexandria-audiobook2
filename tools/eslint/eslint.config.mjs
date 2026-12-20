@@ -1,26 +1,98 @@
 // Frontend lint enforcing CLAUDE.md Rule 18 (curly braces on all
 // if/for/while/do/else bodies). Run from the repository root;
 // app/eslint_gate.py invokes this config.
-import { Parser } from "htmlparser2";
+import { DecodingMode, HtmlEntityDecoder } from "entities/decode";
+import { html, parse } from "parse5";
 
 // Complete WHATWG JavaScript MIME type essence list
 // (https://mimesniff.spec.whatwg.org/#javascript-mime-type),
 // case-insensitive with optional surrounding whitespace and parameters.
 const CLASSIC_JS_MIME_RE =
   /^\s*(?:application\/(?:ecmascript|javascript|x-ecmascript|x-javascript)|text\/(?:ecmascript|javascript(?:1\.[0-5])?|jscript|livescript|x-ecmascript|x-javascript))\s*(?:;[\s\S]*)?$/i;
-const MODULE_TYPE_RE = /^\s*module\s*$/i;
 
 function classifyScriptType(attrs) {
-  if (!Object.hasOwn(attrs, "type") || attrs.type === "") {
+  if (attrs.some(attr => attr.name === "src")) {
+    return null;
+  }
+  const type = attrs.find(attr => attr.name === "type")?.value;
+  if (!type || CLASSIC_JS_MIME_RE.test(type)) {
     return "classic";
   }
-  if (MODULE_TYPE_RE.test(attrs.type)) {
-    return "module";
+  return /^module$/i.test(type) ? "module" : null;
+}
+
+// parse5 coalesces CDATA, character references and ordinary text into one
+// node. Use its value as the JS source and map each UTF-16 unit back to HTML.
+function getSourceOffsets(text, nodes, svg) {
+  const starts = [];
+  const ends = [];
+  let units = 0;
+  const decoder = new HtmlEntityDecoder(cp => {
+    units += cp > 0xffff ? 2 : 1;
+  });
+  for (const node of nodes) {
+    const { startOffset, endOffset } = node.sourceCodeLocation;
+    const first = starts.length;
+    let pos = startOffset;
+    let inCdata = false;
+    while (pos < endOffset) {
+      if (svg && !inCdata && text.startsWith("<![CDATA[", pos)) {
+        inCdata = true;
+        pos += 9;
+        continue;
+      }
+      if (inCdata && text.startsWith("]]>", pos)) {
+        inCdata = false;
+        pos += 3;
+        continue;
+      }
+      const start = pos;
+      units = 0;
+      if (svg && !inCdata && text[pos] === "&") {
+        decoder.startEntity(DecodingMode.Legacy);
+        const length = decoder.write(text, pos + 1);
+        pos += length < 0 ? decoder.end() : length;
+      }
+      if (pos === start) {
+        pos += text.startsWith("\r\n", pos) ? 2 : 1;
+        units = 1;
+      }
+      for (let i = 0; i < units; i++) {
+        starts.push(start);
+        ends.push(pos);
+      }
+    }
+    if (starts.length - first !== node.value.length) {
+      throw new Error("Cannot map inline script to its HTML source");
+    }
   }
-  if (CLASSIC_JS_MIME_RE.test(attrs.type)) {
-    return "classic";
+  return { starts, ends };
+}
+
+function getScriptBlock(text, script, kind, index) {
+  const nodes = script.childNodes.filter(child => child.nodeName === "#text");
+  const source = nodes.map(node => node.value).join("");
+  const svg = script.namespaceURI === html.NS.SVG;
+  const offsets = getSourceOffsets(text, nodes, svg);
+  // ESLint strips a leading BOM and counts JS line separators, including
+  // newlines introduced by character references, as virtual line breaks.
+  const lineStarts = [source.startsWith("\uFEFF") ? 1 : 0];
+  for (const match of source.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) {
+    lineStarts.push(match.index + match[0].length);
   }
-  return null;
+  const ext = kind === "module" ? "mjs" : "js";
+  return {
+    text: source,
+    filename: `${index}_${kind}.${ext}`,
+    getLocation(line, column = 1, end = false) {
+      const index = lineStarts[line - 1] + column - 1;
+      // At a gap in the source, an exclusive end belongs to the previous unit.
+      const offset = (end || index === source.length) && index > 0
+        ? offsets.ends[index - 1]
+        : offsets.starts[index];
+      return lineColAt(text, offset);
+    },
+  };
 }
 
 function lineColAt(text, offset) {
@@ -41,41 +113,21 @@ function createHtmlScriptProcessor() {
     meta: { name: "aa2-html-scripts", version: "1.0.0" },
     preprocess(text, filename) {
       const blocks = [];
-      let inScript = false;
-      let scriptStart = -1;
-      let scriptKind = null;
-      const parser = new Parser({
-        onopentag(name, attrs) {
-          if (name !== "script" || attrs.src) {
-            return;
+      const document = parse(text, { scriptingEnabled: true, sourceCodeLocationInfo: true });
+      const stack = [document];
+      while (stack.length) {
+        const node = stack.pop();
+        if (node.tagName === "script" &&
+            (node.namespaceURI === html.NS.HTML || node.namespaceURI === html.NS.SVG)) {
+          const kind = classifyScriptType(node.attrs);
+          if (kind && node.childNodes.length) {
+            blocks.push(getScriptBlock(text, node, kind, blocks.length));
           }
-          const kind = classifyScriptType(attrs);
-          if (!kind) {
-            return;
-          }
-          scriptStart = parser.endIndex + 1;
-          scriptKind = kind;
-          inScript = true;
-        },
-        onclosetag(name) {
-          if (name !== "script" || !inScript) {
-            return;
-          }
-          inScript = false;
-          const end = parser.startIndex;
-          if (end > scriptStart) {
-            const loc = lineColAt(text, scriptStart);
-            const ext = scriptKind === "module" ? "mjs" : "js";
-            blocks.push({
-              text: text.slice(scriptStart, end),
-              filename: `${blocks.length}_${scriptKind}.${ext}`,
-              startLine: loc.line,
-              startColumn: loc.column,
-            });
-          }
-        },
-      });
-      parser.parseComplete(text);
+        }
+        for (let i = (node.childNodes?.length ?? 0) - 1; i >= 0; i--) {
+          stack.push(node.childNodes[i]);
+        }
+      }
       blocksByFile.set(filename, blocks);
       return blocks.map(({ text: blockText, filename: blockName }) => ({
         text: blockText,
@@ -90,21 +142,13 @@ function createHtmlScriptProcessor() {
         const block = blocks[i];
         for (const msg of messageLists[i]) {
           const remapped = { ...msg };
-          if (block && typeof msg.line === "number" && msg.line >= 1) {
-            remapped.line = block.startLine + msg.line - 1;
-            if (typeof msg.column === "number" && msg.column >= 1) {
-              remapped.column = msg.line === 1
-                ? block.startColumn + msg.column - 1
-                : msg.column;
-            }
+          if (block && msg.line >= 1) {
+            Object.assign(remapped, block.getLocation(msg.line, msg.column));
           }
-          if (block && typeof msg.endLine === "number" && msg.endLine >= 1) {
-            remapped.endLine = block.startLine + msg.endLine - 1;
-            if (typeof msg.endColumn === "number" && msg.endColumn >= 1) {
-              remapped.endColumn = msg.endLine === 1
-                ? block.startColumn + msg.endColumn - 1
-                : msg.endColumn;
-            }
+          if (block && msg.endLine >= 1) {
+            const end = block.getLocation(msg.endLine, msg.endColumn, true);
+            remapped.endLine = end.line;
+            remapped.endColumn = end.column;
           }
           out.push(remapped);
         }
