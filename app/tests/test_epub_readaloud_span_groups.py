@@ -233,21 +233,33 @@ class StructuredChunkTests(unittest.TestCase):
                 self._export(opening + '<li>A</li><li>B</li>' + closing, ['A B'])
 
     def test_html_group_normalization_preserves_xhtml_input_foreign_ns_and_outside_tags(self):
-        # Strictly XHTML input must keep custom tag casing intact.
+        # Strictly XHTML input must keep custom tag casing intact, including
+        # when a caller passes a distinct set equal to _EXCLUDE_METADATA.
         _clips_xml, root_xml = self._export(
             '<ol><li><Custom>Alder</Custom></li><li>Birch</li></ol>', ['Alder Birch'])
         self.assertEqual(
             [XHTML + 'ol', XHTML + 'li', XHTML + 'Custom', XHTML + 'li'],
             [el.tag for el in list(root_xml.find(XHTML + 'body').iter())[1:]])
-
-        # Foreign SVG descendants inside an accepted text/html group keep their
-        # namespace and exact camelCase local names.
-        svg_ns = '{http://www.w3.org/2000/svg}'
-        _clips_svg, root_svg = self._export(
-            '<OL><Li><svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g1"/></svg>Alder</Li>'
-            '<LI>Birch</LI></OL>', ['Alder Birch'], media='text/html')
+        raw_copy = _make_epub(_chapter('<ol><li><Custom>Alder</Custom></li><li>Birch</li></ol>'), toc_label='A')
+        copy_root, copy_segs, _ = get_xhtml_segments(raw_copy, 'OEBPS/ch1.xhtml')
+        copy_map, _, _ = map_spine_to_chunks(copy_segs, _script_entries(['Alder Birch']), allow_span=True)
+        _apply_span_group_wrappers(copy_root, copy_segs, copy_map, set(), set(_EXCLUDE_METADATA))
         self.assertEqual(
-            [XHTML + 'ol', XHTML + 'li', svg_ns + 'svg', svg_ns + 'linearGradient', XHTML + 'li'],
+            [XHTML + 'ol', XHTML + 'li', XHTML + 'Custom', XHTML + 'li'],
+            [el.tag for el in list(copy_root.find(XHTML + 'body').iter())[1:]])
+
+        # Foreign SVG and MathML descendants inside an accepted text/html group
+        # keep their exact namespace and local names (covering URIs both above
+        # and below the XHTML namespace lexicographically).
+        svg_ns = '{http://www.w3.org/2000/svg}'
+        math_ns = '{http://www.w3.org/1998/Math/MathML}'
+        _clips_svg, root_svg = self._export(
+            '<OL><Li><svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g1"/></svg>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi></mrow></math> Alder</Li>'
+            '<LI>Birch</LI></OL>', ['x Alder Birch'], media='text/html')
+        self.assertEqual(
+            [XHTML + 'ol', XHTML + 'li', svg_ns + 'svg', svg_ns + 'linearGradient',
+             math_ns + 'math', math_ns + 'mrow', math_ns + 'mi', XHTML + 'li'],
             [el.tag for el in list(root_svg.find(XHTML + 'body').iter())[1:]])
 
         # Normalization stops at a non-table/list XHTML ancestor (even when
@@ -261,16 +273,19 @@ class StructuredChunkTests(unittest.TestCase):
             [el.tag for el in list(root_div.find(XHTML + 'body').iter())[1:]])
 
         # A foreign-namespace <table/> ancestor is not an HTML table container,
-        # so walking up stops at the XHTML <tr> and leaves foreign siblings alone.
-        foreign_ns = '{urn:foreign}'
-        _clips_foreign, root_foreign = self._export(
-            '<f:table xmlns:f="urn:foreign"><TR xmlns="http://www.w3.org/1999/xhtml">'
-            '<TD>North</TD><TD>South</TD></TR>'
-            '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
-            ['North South', 'Other'], media='text/html')
-        self.assertEqual(
-            [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'P'],
-            [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
+        # so walking up stops at the XHTML <tr> and leaves foreign siblings alone
+        # for namespace URIs both above and below the XHTML namespace.
+        for foreign_uri in ('urn:foreign', 'http://example.org/'):
+            with self.subTest(foreign_uri=foreign_uri):
+                foreign_ns = '{' + foreign_uri + '}'
+                _clips_foreign, root_foreign = self._export(
+                    f'<f:table xmlns:f="{foreign_uri}"><TR xmlns="http://www.w3.org/1999/xhtml">'
+                    '<TD>North</TD><TD>South</TD></TR>'
+                    '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
+                    ['North South', 'Other'], media='text/html')
+                self.assertEqual(
+                    [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'P'],
+                    [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
 
     def test_mismatch_names_the_audio_chunk_and_only_relevant_structures(self):
         table = ' Split the chunk between table cells.'
