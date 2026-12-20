@@ -10,6 +10,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               get_resolved_speaker_merge_map,
                               get_safe_alias_proposals,
                               get_saveable_alias_graph,
+                              get_speaker_label_head,
                               get_speaker_label_index,
                               get_validated_alias_graph,
                               get_validated_alias_map,
@@ -1167,6 +1168,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         )
 
     def test_group_keywords_describe_the_speaker_only_in_the_head_phrase(self):
+        self.assertEqual(("THE TWINS", None), get_speaker_label_head("THE TWINS"))
+        self.assertEqual(("THE TWINS ", "of"), get_speaker_label_head("THE TWINS OF VERONA"))
         for prep in ("of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
                      "into", "onto", "upon", "over", "under", "near", "behind", "beside",
                      "about", "around", "between", "through"):

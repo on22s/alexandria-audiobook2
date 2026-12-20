@@ -1107,6 +1107,11 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual(expected, cast_list.merge_cast_window(previous, reply))
         self.assertEqual(expected, cast_list.merge_cast_window(previous, filtered))
 
+        # A nonbreaking space sorts after M. Both spellings must reach the same merge guard.
+        spaced = [{"name": "THEMEN", "aliases": ["THE\u00a0MEN", "CAROL"]}]
+        attested, _, _ = cast_list.get_cast_attested_in_source(spaced, second, prior_keys=prior)
+        self.assertEqual(expected, cast_list.merge_cast_window(previous, attested))
+
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
             source.write_text(first + second, encoding="utf-8")
