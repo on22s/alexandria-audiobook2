@@ -6481,15 +6481,29 @@ def _is_saved_book_deleted(saved_path):
     """Only a complete deletion in a still-present library explains a missing script."""
     from routers.scripts_library import _get_saved_book_companions
 
+    library_dir = os.path.dirname(saved_path)
     try:
-        if not stat.S_ISDIR(os.lstat(os.path.dirname(saved_path)).st_mode):
+        st_before = os.lstat(library_dir)
+        if not stat.S_ISDIR(st_before.st_mode):
             return False
-        for path in (saved_path, *_get_saved_book_companions(saved_path)):
+        entry_names = os.listdir(library_dir)
+        companions = _get_saved_book_companions(saved_path)
+        shard_prefixes = tuple(os.path.basename(path) + '.parts-' for path in companions)
+        for name in entry_names:
+            for prefix in shard_prefixes:
+                if name.startswith(prefix) and re.fullmatch(r'[0-9a-f]{32}', name[len(prefix):]):
+                    return False
+        for path in (saved_path, *companions):
             try:
                 os.lstat(path)
             except FileNotFoundError:
                 continue
             return False  # Even a dangling link is evidence of a partial deletion.
+        st_after = os.lstat(library_dir)
+        if (not stat.S_ISDIR(st_after.st_mode)
+                or st_after.st_dev != st_before.st_dev
+                or st_after.st_ino != st_before.st_ino):
+            return False
     except (OSError, ValueError):
         return False
     return True

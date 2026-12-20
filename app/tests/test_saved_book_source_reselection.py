@@ -14,10 +14,12 @@ published script, its selection binding and the rendered chunk rows directly,
 then exercise the save, load and selection paths.
 """
 import copy
+import errno
 import hashlib
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 import zipfile
@@ -40,7 +42,7 @@ from script_selection_binding import (BINDING_NAME, _path_digest,
                                       capture_generation_selection,
                                       make_script_selection_binding,
                                       publish_generated_script)
-from tests.test_support import use_private_cpu_fixture_lock
+from tests.test_support import can_symlink, use_private_cpu_fixture_lock
 
 TEXT = ('Synthetic line one about a garden.\n'
         'Synthetic line two about a gate.')
@@ -219,6 +221,116 @@ class SavedBookSourceReselectionTests(SelectionFixture):
         saved.with_suffix('.meta.json').write_bytes(b'{}')
         self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
 
+    def test_missing_script_with_broken_symlink_companion_warns(self):
+        self.seed_saved_rendered_book()
+        saved = self.remove_saved_book_files()
+        binding = saved.with_suffix('.selection_binding.json')
+        if can_symlink():
+            binding.symlink_to(self.library / 'missing-target')
+            self.assertFalse(binding.exists())
+            self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+        else:
+            real_lstat = os.lstat
+            link_stat = os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
+            def fake_broken_link(path, *args, **kwargs):
+                if Path(path) == binding:
+                    return link_stat
+                return real_lstat(path, *args, **kwargs)
+
+            with patch('os.lstat', side_effect=fake_broken_link):
+                self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+
+    def _run_unreadable_library_check(self, setup_fn):
+        self.seed_saved_rendered_book()
+        saved = self.remove_saved_book_files()
+        setup_fn(saved)
+        enforced_posix = False
+        if os.name != 'nt':
+            self.library.chmod(0o111)
+            self.addCleanup(self.library.chmod, 0o700)
+            try:
+                os.listdir(self.library)
+            except PermissionError:
+                enforced_posix = True
+            else:
+                self.library.chmod(0o700)
+        if enforced_posix:
+            try:
+                self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+            finally:
+                self.library.chmod(0o700)
+        else:
+            real_listdir = os.listdir
+
+            def deny_library(path='.', *args, **kwargs):
+                if isinstance(path, (str, os.PathLike)) and Path(path) == self.library:
+                    raise PermissionError(errno.EACCES, 'Permission denied', str(path))
+                return real_listdir(path, *args, **kwargs)
+
+            with patch('os.listdir', side_effect=deny_library):
+                self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+
+    def test_unreadable_library_with_orphan_shard_dir_warns(self):
+        def add_orphan_shard(saved):
+            epoch = Path(str(saved) + '.generation_checkpoint.json.parts-' + '2' * 32)
+            epoch.mkdir()
+            (epoch / '00000000.json').write_text('{}', encoding='utf-8')
+
+        self._run_unreadable_library_check(add_orphan_shard)
+
+    def test_empty_unreadable_library_warns(self):
+        self._run_unreadable_library_check(lambda _saved: None)
+
+    def test_library_enumeration_permission_error_warns(self):
+        self.seed_saved_rendered_book()
+        self.remove_saved_book_files()
+        real_listdir = os.listdir
+
+        def deny_library(path='.', *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and Path(path) == self.library:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(path))
+            return real_listdir(path, *args, **kwargs)
+
+        with patch('os.listdir', side_effect=deny_library):
+            self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+
+    def test_concurrent_library_rename_during_deletion_check_warns(self):
+        self.seed_saved_rendered_book()
+        self.remove_saved_book_files()
+        real_listdir = os.listdir
+        moved = [False]
+
+        def rename_after_enumeration(path='.', *args, **kwargs):
+            names = real_listdir(path, *args, **kwargs)
+            if not moved[0] and isinstance(path, (str, os.PathLike)) and Path(path) == self.library:
+                moved[0] = True
+                self.library.rename(self.root / 'moved-library')
+            return names
+
+        with patch('os.listdir', side_effect=rename_after_enumeration):
+            self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+        self.assertTrue(moved[0])
+
+    def test_concurrent_library_rename_and_empty_replacement_warns(self):
+        self.seed_saved_rendered_book()
+        self.remove_saved_book_files()
+        real_listdir = os.listdir
+        replaced = [False]
+
+        def replace_after_enumeration(path='.', *args, **kwargs):
+            names = real_listdir(path, *args, **kwargs)
+            if (not replaced[0] and isinstance(path, (str, os.PathLike))
+                    and Path(path) == self.library):
+                replaced[0] = True
+                self.library.rename(self.root / 'moved-library')
+                self.library.mkdir()
+            return names
+
+        with patch('os.listdir', side_effect=replace_after_enumeration):
+            self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+        self.assertTrue(replaced[0])
+
     def test_missing_library_or_unverifiable_companions_are_not_a_deletion(self):
         from book_state_transaction import _is_saved_book_deleted
         saved = str(self.library / 'Lost.json')
@@ -240,6 +352,61 @@ class SavedBookSourceReselectionTests(SelectionFixture):
 
         with patch('os.lstat', side_effect=deny_binding):
             self.assertIs(_is_saved_book_deleted(saved), False)
+
+        # Explicit directory-listing shard check catches orphan epochs even when
+        # glob metacharacters keep Path.glob from matching, while ignoring non-shards.
+        bracket_saved = str(self.library / 'Lost [1].json')
+        non_shards = [
+            self.library / 'Lost [1].json.generation_checkpoint.json.parts-not-hex',
+            self.library / ('Lost [1].json.generation_checkpoint.json.parts-' + '2' * 31),
+            self.library / ('Lost [1].json.generation_checkpoint.json.parts-' + '2' * 33),
+            self.library / ('Lost [1].json.generation_checkpoint.json.parts-' + 'A' * 32),
+            self.library / ('Diff [1].json.generation_checkpoint.json.parts-' + '2' * 32),
+        ]
+        for neighbor in non_shards:
+            neighbor.mkdir()
+        self.assertIs(_is_saved_book_deleted(bracket_saved), True)
+        orphan_epoch = self.library / ('Lost [1].json.generation_checkpoint.json.parts-' + '2' * 32)
+        orphan_epoch.mkdir()
+        self.assertIs(_is_saved_book_deleted(bracket_saved), False)
+        orphan_epoch.rmdir()
+        for neighbor in non_shards:
+            neighbor.rmdir()
+
+        # Verify post-check stat mismatches on mode, st_dev, and st_ino individually.
+        lib_stat = real_lstat(self.library)
+        for label, mutated_fields in (
+            ('mode', (stat.S_IFREG | 0o644, lib_stat.st_ino, lib_stat.st_dev)),
+            ('dev', (lib_stat.st_mode, lib_stat.st_ino, lib_stat.st_dev + 1)),
+            ('ino', (lib_stat.st_mode, lib_stat.st_ino + 1, lib_stat.st_dev)),
+        ):
+            calls = [0]
+
+            def mutate_second_lstat(path, *args, _fields=mutated_fields, _calls=calls, **kwargs):
+                result = real_lstat(path, *args, **kwargs)
+                if Path(path) == self.library:
+                    _calls[0] += 1
+                    if _calls[0] == 2:
+                        return os.stat_result((_fields[0], _fields[1], _fields[2], *result[3:]))
+                return result
+
+            with self.subTest(post_check=label), patch('os.lstat', side_effect=mutate_second_lstat):
+                self.assertIs(_is_saved_book_deleted(saved), False)
+
+        # Verify pre-check rejects a non-directory (e.g. symlinked library) before listdir.
+        if can_symlink():
+            real_target = self.root / 'real-scripts'
+            real_target.mkdir()
+            linked_library = self.root / 'linked-scripts'
+            linked_library.symlink_to(real_target, target_is_directory=True)
+            with patch('os.listdir', side_effect=AssertionError('listdir should not run on symlink')):
+                self.assertIs(_is_saved_book_deleted(str(linked_library / 'Lost.json')), False)
+        else:
+            file_lib = self.root / 'file-scripts'
+            file_lib.touch()
+            with patch('os.listdir', side_effect=AssertionError('listdir should not run on non-dir')):
+                self.assertIs(_is_saved_book_deleted(str(file_lib / 'Lost.json')), False)
+
         self.library.rmdir()
         self.assertIs(_is_saved_book_deleted(saved), False)
         self.library.touch()
