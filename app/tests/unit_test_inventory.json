@@ -16724,6 +16724,7 @@
     , "tests.test_release_verifier.ReleaseVerifierTests.test_non_utf8_child_output_is_shown_not_fatal"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_python_compilation_includes_nonignored_untracked_files"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_capture_output_passes_unittest_shard_to_validator"
+    , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_capture_output_rejects_skips_and_pins_single_shard_wording"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_applies_to_post_loop_wait_after_stdout_closes"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_run_command_timeout_stops_noisy_loop_and_rejects_invalid_timeout"
     , "tests.test_release_verifier.ReleaseVerifierTests.test_shard_unit_gate_timeout_fails_with_shard_named_and_stops_process_tree"
