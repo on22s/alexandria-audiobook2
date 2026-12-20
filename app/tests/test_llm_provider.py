@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx2
-from openai import OpenAI
+from openai import APIStatusError, InternalServerError, OpenAI
 from pydantic import ValidationError
 
 from config_settings import LLMConfig
@@ -13,6 +13,411 @@ from llm_provider import (ConfiguredOpenAI, MissingAPIKeyError, get_profile_time
                           merge_provider_extra_body, classify_llm_error, get_retry_delay,
                           is_failover_eligible, is_official_openai_endpoint, resolve_api_key,
                           resolve_client_api_key)
+
+
+def iter_ambiguous_effort_errors():
+    message = "reasoning_effort high is not supported"
+    for charset, busy in (("utf-8", "busy"), ("iso-2022-jp", "日本語"),
+                          ("cp932", "この版"), ("latin-1", "occupé")):
+        text = '{"error":{"message":"' + busy + '","message":"' + message + '"}}'
+        yield "duplicate", charset, text.encode(charset)
+    for label, invalid in (("invalid byte", b"\xff"), ("surrogate", b"\xed\xa0\x80")):
+        yield label, "utf-8", b'{"error":{"message":"' + message.encode() + b'.' + invalid + b'"}}'
+
+
+class ServerErrorRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = llm_provider.OpenAI(api_key="fixture")
+        self.addCleanup(self.client.close)
+
+    def assert_sdk_decides(self, response, expected=True):
+        with patch.object(OpenAI, "_should_retry", autospec=True, side_effect=OpenAI._should_retry) as sdk:
+            try:
+                result = self.client._should_retry(response)
+            except (ValueError, RuntimeError, LookupError) as exc:
+                self.fail(f"Retry decision raised {exc!r}")
+            sdk.assert_called_once_with(self.client, response)
+            self.assertIs(expected, result)
+
+    def test_unread_body_stays_with_sdk_even_when_already_closed(self):
+        for closed in (False, True):
+            for retry in (False, True):
+                with self.subTest(closed=closed, retry=retry), llm_provider.apply_script_split_policy():
+                    response = httpx2.Response(
+                        500, stream=httpx2.ByteStream(b"reasoning_effort high is not supported"),
+                        headers={"x-should-retry": str(retry).lower()})
+                    self.addCleanup(response.close)
+                    if closed:
+                        response.close()
+                    with patch.object(response, "read", wraps=response.read) as read, \
+                            patch.object(llm_provider, "get_reasoning_effort_error",
+                                         wraps=llm_provider.get_reasoning_effort_error) as parse:
+                        self.assert_sdk_decides(response, retry)
+                        read.assert_not_called()
+                        if not closed:
+                            parse.assert_not_called()
+                    self.assertIs(closed, response.is_closed)
+                    self.assertFalse(response.is_stream_consumed)
+
+    def test_status_error_uses_only_buffered_response_bytes(self):
+        message = "reasoning_effort high is not supported"
+        request = httpx2.Request("POST", "https://fixture.invalid")
+        for body in (message, {"message": message}, [], None):
+            with self.subTest(body=body):
+                response = httpx2.Response(500, request=request, json={"error": {"message": message}})
+                error = APIStatusError("busy", response=response, body=body)
+                self.assertEqual("reasoning_effort", classify_llm_error(error)["category"])
+
+                empty = httpx2.Response(500, request=request, content=b"")
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(
+                    APIStatusError(message, response=empty, body=body)))
+                unread = httpx2.Response(500, request=request, stream=httpx2.ByteStream(message.encode()))
+                self.addCleanup(unread.close)
+                with patch.object(unread, "read", wraps=unread.read) as read:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(
+                        APIStatusError(message, response=unread, body=body)))
+                    read.assert_not_called()
+                    self.assertFalse(unread.is_stream_consumed)
+
+    def test_sdk_final_ambiguous_object_keeps_application_retry(self):
+        for label, charset, body in iter_ambiguous_effort_errors():
+            for budget in (0, 1):
+                with self.subTest(case=label, charset=charset, budget=budget):
+                    final = httpx2.Response(500, content=body, headers={
+                        "content-type": f"application/json; charset={charset}"})
+                    responses = iter([httpx2.Response(503), final] if budget else [final])
+                    transport = httpx2.MockTransport(lambda _, queue=responses: next(queue))
+                    with httpx2.Client(transport=transport) as http, \
+                            patch("time.sleep"):
+                        client = llm_provider.OpenAI(api_key="fixture", http_client=http, max_retries=budget)
+                        with self.assertRaises(InternalServerError) as ctx:
+                            client.chat.completions.create(model="model", messages=[])
+                    error = ctx.exception
+                    self.assertIs(error.response, final)
+                    self.assertIsInstance(error.body, dict)
+                    self.assertIn("reasoning_effort", error.body["message"])
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(error))
+                    details = classify_llm_error(error)
+                    self.assertEqual("server_error", details["category"])
+                    self.assertTrue(details["retryable"])
+
+    def test_invalid_buffered_body_leaves_retry_to_sdk(self):
+        for body in (b"[" * 5000 + b"]" * 5000, b"not JSON", b'{"error":',
+                     b'{"error":{"message":[]}}', b'{"error":null}', b'{"message":"busy"}',
+                     b'{"message":"reasoning_effort low is not supported.\xff"}',
+                     b'{"message":"reasoning_effort low is not supported\\\xff"}',
+                     b'reasoning_effort low is not supported.\xff',
+                     b'{"message":"reasoning_effort low is not supported.\xed\xa0\x80"}',
+                     b'{"error":"reasoning_effort low is not supported\\n\xed\xa0\x80"}',
+                     b'reasoning_effort low is not supported.\xed\xa0\x80',
+                     b'{"message":"busy","message":"reasoning_effort low is not supported"}'):
+            with self.subTest(body=body[:80]), llm_provider.apply_script_split_policy():
+                response = httpx2.Response(500, content=body)
+                try:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+                except (ValueError, RuntimeError, LookupError) as exc:
+                    self.fail(f"Effort classifier raised {exc!r}")
+                self.assert_sdk_decides(response)
+
+    def test_buffered_refusal_overrides_retry_header(self):
+        for status in (400, 500):
+            for body in (b'{"error":{"message":"reasoning_effort low is not supported"}}',
+                         b'\xef\xbb\xbf{"message":"reasoning_effort low is not supported"}',
+                         b'\xef\xbb\xbfreasoning_effort low is not supported',
+                         b"Conflicting thinking settings: enable_thinking=false with reasoning_effort=low"):
+                with self.subTest(status=status, body=body):
+                    response = httpx2.Response(status, content=body, headers={"x-should-retry": "true"})
+                    with patch.object(OpenAI, "_should_retry", return_value=True) as sdk:
+                        self.assertIs(self.client._should_retry(response), False)
+                        sdk.assert_not_called()
+        for status in (429, 502):
+            with self.subTest(status=status), patch.object(
+                    llm_provider, "get_reasoning_effort_error", wraps=llm_provider.get_reasoning_effort_error) as check:
+                self.assert_sdk_decides(httpx2.Response(status, text="reasoning_effort high is not supported"))
+                check.assert_not_called()
+
+    def test_sdk_closes_unread_conflict_and_retries_without_reading(self):
+        response = httpx2.Response(500, stream=httpx2.ByteStream(
+            b"Conflicting thinking settings: enable_thinking=false with reasoning_effort=low"))
+        responses = iter([response, httpx2.Response(200, json={"choices": []})])
+        with httpx2.Client(transport=httpx2.MockTransport(lambda request: next(responses))) as transport, \
+                patch("time.sleep"), patch.object(response, "read", wraps=response.read) as read:
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+            with client.chat.completions.with_streaming_response.create(model="model", messages=[]) as result:
+                self.assertEqual(200, result.status_code)
+            self.assertTrue(response.is_closed)
+            read.assert_not_called()
+
+    def test_sdk_close_error_is_not_swallowed(self):
+        events = []
+
+        class ClosingBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                events.append("read")
+                yield b"busy"
+
+            def close(self):
+                events.append("close")
+                raise httpx2.CloseError("cleanup failed")
+
+        def respond(request):
+            return httpx2.Response(500, stream=ClosingBody())
+
+        with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, patch("time.sleep"):
+            client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+            with self.assertRaisesRegex(httpx2.CloseError, "cleanup failed"):
+                with client.chat.completions.with_streaming_response.create(model="model", messages=[]):
+                    self.fail("Expected a cleanup error")
+            self.assertEqual(["close"], events)
+
+    def test_sdk_buffered_refusals_preserve_charset_and_bom_diagnostics(self):
+        ok_body = {"id": "ok", "object": "chat.completion", "created": 0, "model": "model", "choices": []}
+
+        def make_handler(requests, responses):
+            queue = iter(responses)
+
+            def respond(request):
+                requests.append(request)
+                return next(queue)
+
+            return respond
+
+        message = "reasoning_effort high is not supported by modèle"
+        envelope = json.dumps({"error": {"message": message}}, ensure_ascii=False)
+        jp_message = "reasoning_effort high is not supported by 日本語モデル"
+        cp932_message = "reasoning_effort high is not supported by ﾂ―model"
+        refusal_cases = (
+            ("latin1-json", envelope.encode("latin-1"),
+             {"content-type": "application/json; charset=iso-8859-1"}),
+            ("iso2022-jp-json-envelope",
+             json.dumps({"error": {"message": jp_message}}, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("iso2022-jp-error-string",
+             json.dumps({"error": jp_message}, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("iso2022-jp-json-string",
+             json.dumps(jp_message, ensure_ascii=False).encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("cp932-json-envelope",
+             json.dumps({"error": {"message": cp932_message}}, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("cp932-error-string",
+             json.dumps({"error": cp932_message}, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("cp932-json-string",
+             json.dumps(cp932_message, ensure_ascii=False).encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("euc-jp-error-string",
+             json.dumps({"error": jp_message}, ensure_ascii=False).encode("euc-jp"),
+             {"content-type": "application/json; charset=euc-jp"}),
+            ("utf8-bom-declared", message.encode("utf-8-sig"),
+             {"content-type": "text/plain; charset=utf-8"}),
+            ("utf8-bom-only", message.encode("utf-8-sig"), {}),
+            ("utf8-json-bom", envelope.encode("utf-8-sig"), {}),
+            ("utf8-json-bom-declared", envelope.encode("utf-8-sig"),
+             {"content-type": "application/json; charset=utf-8"}),
+            ("latin1-text",
+             message.encode("latin-1"),
+             {"content-type": "text/plain; charset=iso-8859-1"}),
+            ("utf16-json-declared",
+             json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
+             {"content-type": "application/json; charset=utf-16"}),
+            ("utf16-json-bom-only",
+             json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
+             {}),
+        )
+        for label, body, headers in refusal_cases:
+            for max_retries in (0, 1):
+                with self.subTest(case=label, max_retries=max_retries):
+                    requests = []
+                    first = httpx2.Response(500, content=body, headers=headers)
+                    handler = make_handler(
+                        requests,
+                        [first, httpx2.Response(503, content=b"gateway temporarily busy")],
+                    )
+                    with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
+                            patch("time.sleep"):
+                        client = llm_provider.OpenAI(
+                            api_key="fixture", http_client=transport, max_retries=max_retries)
+                        with self.assertRaises(InternalServerError) as ctx:
+                            client.chat.completions.create(model="model", messages=[])
+                    self.assertEqual(1, len(requests))
+                    self.assertEqual(500, ctx.exception.status_code)
+                    response_diagnostic = llm_provider.get_reasoning_effort_error(first)
+                    self.assertIsNotNone(response_diagnostic)
+                    self.assertEqual("error.llm.effort_unsupported", response_diagnostic["message_key"])
+                    self.assertEqual(response_diagnostic, llm_provider.get_reasoning_effort_error(ctx.exception))
+                    classification = classify_llm_error(ctx.exception)
+                    self.assertEqual("reasoning_effort", classification["category"])
+                    self.assertFalse(classification["retryable"])
+
+        retry_cases = (
+            ("latin1-duplicate",
+             b'{"message":"occup\xe9","message":"reasoning_effort high is not supported"}',
+             {"content-type": "application/json; charset=iso-8859-1"}),
+            ("iso2022-jp-duplicate",
+             ('{"error":"busy 日本語モデル","error":"' + jp_message + '"}').encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("cp932-duplicate",
+             ('{"message":"busy ﾂ―model","message":"' + cp932_message + '"}').encode("cp932"),
+             {"content-type": "application/json; charset=cp932"}),
+            ("iso2022-jp-deep-json",
+             ('{"note":"日本語モデル","deep":' + "[" * 5000 + "]" * 5000 + "}").encode("iso-2022-jp"),
+             {"content-type": "application/json; charset=iso-2022-jp"}),
+            ("malformed-utf8-after-escape",
+             b'{"message":"reasoning_effort high is not supported\\\xff"}',
+             {}),
+            ("malformed-utf8-after-escape-declared",
+             b'{"message":"reasoning_effort high is not supported\\\xff"}',
+             {"content-type": "application/json; charset=utf-8"}),
+            ("literal-surrogate-after-escape",
+             b'{"error":"reasoning_effort high is not supported\\n\xed\xa0\x80"}',
+             {"content-type": "application/json; charset=utf-8"}),
+            ("utf8-text-invalid-ascii", message.encode("utf-8"),
+             {"content-type": "text/plain; charset=ascii"}),
+            ("latin1-invalid-ascii", envelope.encode("latin-1"),
+             {"content-type": "application/json; charset=ascii"}),
+            ("non-text-codec", message.encode("latin-1"),
+             {"content-type": "text/plain; charset=base64_codec"}),
+            ("utf8-bom-malformed", message.encode("utf-8-sig") + b"\xff",
+             {"content-type": "text/plain; charset=utf-8"}),
+            ("latin1-transient",
+             "modèle temporarily busy".encode("latin-1"),
+             {"content-type": "text/plain; charset=iso-8859-1"}),
+            ("unknown-charset-plain",
+             b"reasoning_effort high is not supported",
+             {"content-type": "text/plain; charset=unknown-charset"}),
+            ("unknown-charset-malformed-utf8",
+             b"reasoning_effort high is not supported.\xff",
+             {"content-type": "text/plain; charset=unknown-charset"}),
+            ("malformed-utf8-refusal-prefix",
+             b"reasoning_effort high is not supported.\xff",
+             {}),
+        )
+        for label, body, headers in retry_cases:
+            with self.subTest(case=label):
+                requests = []
+                first = httpx2.Response(500, content=body, headers=headers)
+                handler = make_handler(
+                    requests,
+                    [first, httpx2.Response(200, json=ok_body)],
+                )
+                with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
+                        patch("time.sleep"):
+                    client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+                    try:
+                        result = client.chat.completions.create(model="model", messages=[])
+                    except (ValueError, RuntimeError, LookupError, InternalServerError) as exc:
+                        self.fail(f"Retry raised {exc!r}")
+                self.assertEqual("ok", result.id)
+                self.assertEqual(2, len(requests))
+                try:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(first))
+                except (ValueError, RuntimeError, LookupError) as exc:
+                    self.fail(f"Effort classifier raised {exc!r}")
+
+    def test_nested_error_envelopes_preserve_sdk_and_classifier_selection(self):
+        from types import SimpleNamespace
+
+        ok_body = {"id": "ok", "object": "chat.completion", "created": 0, "model": "model", "choices": []}
+        msg = "reasoning_effort high is not supported"
+
+        def run_sdk(status, raw, charset, budget, final, next_status):
+            requests = []
+            target = httpx2.Response(status, content=raw, headers={"content-type": f"application/json; charset={charset}"})
+
+            def respond(request):
+                requests.append(request)
+                if len(requests) == 1 + int(final):
+                    return target
+                if next_status == 200:
+                    return httpx2.Response(200, json=ok_body)
+                return httpx2.Response(next_status, text="fixture busy")
+
+            with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport, patch("time.sleep"):
+                client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=budget)
+                try:
+                    return requests, target, client.chat.completions.create(model="model", messages=[]), None
+                except APIStatusError as exc:
+                    return requests, target, None, exc
+
+        refusal_payloads = [
+            ("utf-8", 500, json.dumps({"error": {"error": {"message": f"{msg} modèle"}}}, ensure_ascii=False).encode("utf-8")),
+            ("iso-2022-jp", 500, json.dumps({"error": {"error": {"message": f"{msg} 保留"}}}, ensure_ascii=False).encode("iso-2022-jp")),
+            ("cp932", 500, json.dumps({"error": {"error": {"message": f"{msg} 問い合わせ"}}}, ensure_ascii=False).encode("cp932")),
+            ("latin-1", 500, json.dumps({"error": {"error": {"message": f"{msg} réponse"}}}, ensure_ascii=False).encode("latin-1")),
+            ("utf-8", 400, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+            ("utf-8", 422, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+            ("utf-8", 500, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+            ("utf-8", 500, json.dumps({"error": {"message": "busy", "error": msg}}).encode("utf-8")),
+        ]
+        for charset, status, raw in refusal_payloads:
+            for budget, final in ((0, False), (1, False), (1, True)):
+                with self.subTest(kind="refusal", charset=charset, status=status, budget=budget, final=final):
+                    requests, target, result, exc = run_sdk(status, raw, charset, budget, final, 503)
+                    self.assertIsNone(result)
+                    self.assertIsNotNone(exc)
+                    self.assertEqual(1 + int(final), len(requests))
+                    self.assertEqual(status, exc.status_code)
+                    resp_diag = llm_provider.get_reasoning_effort_error(target)
+                    exc_diag = llm_provider.get_reasoning_effort_error(exc)
+                    self.assertIsNotNone(resp_diag)
+                    self.assertEqual("error.llm.effort_unsupported", resp_diag["message_key"])
+                    self.assertEqual(resp_diag, exc_diag)
+                    details = classify_llm_error(exc)
+                    self.assertEqual("reasoning_effort", details["category"])
+                    self.assertFalse(details["retryable"])
+
+        nonrefusal_payloads = [
+            ("utf-8", "conflict",
+             json.dumps({"error": {"message": f"{msg} modèle", "error": {"message": "busy modèle"}}}, ensure_ascii=False).encode("utf-8")),
+            ("iso-2022-jp", "conflict",
+             json.dumps({"error": {"message": f"{msg} 保留", "error": {"message": "busy 保留"}}}, ensure_ascii=False).encode("iso-2022-jp")),
+            ("cp932", "conflict",
+             json.dumps({"error": {"message": f"{msg} 問い合わせ", "error": {"message": "busy 問い合わせ"}}}, ensure_ascii=False).encode("cp932")),
+            ("latin-1", "conflict",
+             json.dumps({"error": {"message": f"{msg} réponse", "error": {"message": "busy réponse"}}}, ensure_ascii=False).encode("latin-1")),
+            ("utf-8", "triple-nested",
+             json.dumps({"error": {"error": {"error": {"message": msg}}}}).encode("utf-8")),
+            ("utf-8", "inner-null",
+             json.dumps({"error": {"message": msg, "error": None}}).encode("utf-8")),
+            ("utf-8", "inner-empty",
+             json.dumps({"error": {"message": msg, "error": ""}}).encode("utf-8")),
+            ("utf-8", "inner-list",
+             json.dumps({"error": {"message": msg, "error": []}}).encode("utf-8")),
+            ("utf-8", "inner-busy-str",
+             json.dumps({"error": {"message": msg, "error": "busy"}}).encode("utf-8")),
+            ("utf-8", "top-null-error",
+             json.dumps({"message": msg, "error": None}).encode("utf-8")),
+            ("utf-8", "nested-duplicate",
+             ('{"error":{"error":{"message":"busy","message":"' + msg + '"}}}').encode("utf-8")),
+        ]
+        for charset, label, raw in nonrefusal_payloads:
+            with self.subTest(kind="recover", label=label, charset=charset):
+                requests, target, result, exc = run_sdk(500, raw, charset, 1, False, 200)
+                self.assertIsNone(exc)
+                self.assertEqual("ok", result.id)
+                self.assertEqual(2, len(requests))
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(target))
+            for budget, final in ((0, False), (1, True)):
+                with self.subTest(kind="final-nonrefusal", label=label, charset=charset, budget=budget):
+                    requests, target, result, exc = run_sdk(500, raw, charset, budget, final, 503)
+                    self.assertIsNone(result)
+                    self.assertIsNotNone(exc)
+                    self.assertEqual(1 + int(final), len(requests))
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(target))
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(exc))
+                    details = classify_llm_error(exc)
+                    self.assertEqual("server_error", details["category"])
+                    self.assertTrue(details["retryable"])
+
+        # Synthetic errors without an attached httpx2.Response unwrap only once.
+        self.assertIsNone(llm_provider.get_reasoning_effort_error(
+            SimpleNamespace(status_code=500, body={"error": {"error": {"message": msg}}})))
+        synth_conflict = llm_provider.get_reasoning_effort_error(
+            SimpleNamespace(status_code=500, body={"error": {"message": msg, "error": {"message": "busy"}}}))
+        self.assertIsNotNone(synth_conflict)
+        self.assertEqual("error.llm.effort_unsupported", synth_conflict["message_key"])
 
 
 class _FakeCompletions:
@@ -93,6 +498,21 @@ class ProviderRequestSettingsTest(unittest.TestCase):
         self.assertIsInstance(timeout, httpx2.Timeout)
         self.assertEqual(45, timeout.read)
         self.assertEqual(3, timeout.connect)
+
+    def test_effort_refusal_uses_exception_text_only_when_body_is_missing(self):
+        class ProviderError(Exception):
+            status_code = 500
+
+        error = ProviderError("reasoning_effort high is not supported")
+        details = classify_llm_error(error)
+        self.assertEqual("reasoning_effort", details["category"])
+        self.assertEqual("error.llm.effort_unsupported", details["message_key"])
+        self.assertFalse(details["retryable"])
+
+        error.body = ""
+        details = classify_llm_error(error)
+        self.assertEqual("server_error", details["category"])
+        self.assertTrue(details["retryable"])
 
     def test_error_classification_and_backoff_are_deterministic(self):
         rate_limited = type("RateLimited", (Exception,), {"status_code": 429})("slow down")
