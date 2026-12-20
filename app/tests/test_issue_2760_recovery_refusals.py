@@ -279,12 +279,24 @@ class CancelledRunTests(RecoveryCase):
         self.assertEqual(409, response.status_code, response.text)
         body = response.json()
         self.assertEqual('safety.generation.recovery_evidence_refusal', body['message_key'])
+        catalog = Path(__file__).parents[1] / 'static/i18n/ui.en.json'
+        self.assertEqual(json.loads(catalog.read_bytes())[body['message_key']], body['detail'])
         self.assertIn('checkpoint was preserved', body['detail'])
         self.assertIn('Start over discards the saved progress', body['detail'])
         self.assertIn('discard_confirmation', body.get('data', {}))
         proof = body['data']['discard_confirmation']
         self.assertEqual(token, proof['book_token'])
         self.assertRegex(proof['checkpoint_token'], r'^[0-9a-f]{64}$')
+        # A dialog opened before a server update must still identify the same
+        # upload, cancelled attempt and checkpoint after the update.
+        state = json.loads((self.root / 'state.json').read_bytes())
+        with books.ensure_book_state(str(self.root)):
+            selection = script.capture_generation_selection(str(self.root), state['input_file_path'])
+            checkpoint = script.get_current_generation_checkpoint()
+        expected = script.get_script_recovery_token({
+            'selection': selection, 'attempt': CLAIM, 'checkpoint': checkpoint,
+        })
+        self.assertEqual(expected, proof['checkpoint_token'])
         self.assertEqual(before, self.run_files())
         self.assertEqual([], self.scheduled)
         return {'start_over': True, 'legacy_book_token': token,
