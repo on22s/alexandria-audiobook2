@@ -1,6 +1,8 @@
 """Step 1 recovery must preserve the roles settled by quote marks."""
 
+import json
 import unittest
+from unittest.mock import patch
 
 import bracket_roles
 import pass_quality as pq
@@ -177,3 +179,190 @@ class RecoveryRolesTests(unittest.TestCase):
                     [dict(rows[0], text=""), rows[1]], [dict(rows[0], source_label="Dan"), rows[1]]):
             with self.subTest(rows=bad):
                 self.assertFalse(pq.is_completed_prefix_matching(bad, [text], 1, **options))
+
+
+class RecoveryBoundaryTests(unittest.TestCase):
+    """Check the boundaries between quote analysis, saved rows and the legacy reader."""
+
+    def test_only_complete_verified_speech_spans_can_supply_missing_regions(self):
+        text = "He said, ‘Go now!’ she said."
+        expected = [dict(type="NARRATOR", text="He said,"), dict(type="SPOKEN", text="Go now!"),
+                    dict(type="NARRATOR", text="she said.")]
+        self.assertEqual(expected, pq.split_outer_quote_regions(text))
+        span = (text.index("‘"), text.index("’"), json.loads('"SPOKEN"'))
+        # Supply the span reader's boundary cases without making the parser
+        # infer a cross-chunk continuation from a standalone string.
+        for start, end in ((-1, 17), (9, len(text)), (9, 9), (17, 9), (9, len(text) + 1)):
+            analysis = dict(regions=[], auto_quote_spans=[(start, end, "SPOKEN")])
+            with self.subTest(start=start, end=end), patch.object(pq, "analyze_outer_quote_regions",
+                                                                 return_value=analysis):
+                self.assertEqual([], pq.split_outer_quote_regions(text))
+        for extra, result in (({}, expected), (dict(auto_quote_unverified=True), []),
+                              (dict(auto_quote_defaults=[span]), []),
+                              (dict(regions=[dict(type="NARRATOR", text=text)]), [dict(type="NARRATOR", text=text)])):
+            analysis = {"regions": [], "auto_quote_spans": [span], **extra}
+            with self.subTest(extra=extra), patch.object(pq, "analyze_outer_quote_regions", return_value=analysis):
+                self.assertEqual(result, pq.split_outer_quote_regions(text))
+
+    def test_lexical_and_carried_roles_use_the_saved_mode_and_depth(self):
+        text = "The word “pause” means a break."
+        analysis = pq.analyze_outer_quote_regions(text)
+        for mode in ("auto", "quotes", json.loads('"lexical"')):
+            regions = pq._get_checkpoint_regions(text, analysis, mode)
+            self.assertEqual("NARRATOR" if mode == "lexical" else "SPOKEN", regions[1]["type"])
+        self.assertEqual([dict(type="SPOKEN", text="Still talking")], pq._get_checkpoint_regions(
+            "Still talking", dict(regions=[], initial_depth=1), "quotes"))
+
+    def test_word_cursor_refuses_malformed_empty_skipped_or_out_of_order_rows(self):
+        region = dict(type="SPOKEN", text="Go")
+        for invalid in (None, {}, dict(type="SPOKEN", text=None), dict(type="SPOKEN", text=""),
+                        dict(type="SPOKEN", text="Stop")):
+            with self.subTest(invalid=invalid):
+                self.assertEqual((None, False), pq._get_region_checkpoint_match([invalid, region], 0, [region]))
+        self.assertEqual((None, False), pq._get_region_checkpoint_match([region], 0, []))
+        self.assertEqual((None, False), pq._get_region_checkpoint_match(
+            [dict(type="SPOKEN", text="Stop")], 0, [region]))
+        self.assertEqual((1, False), pq._get_region_checkpoint_match([dict(region, type="NARRATOR")], 0, [region]))
+        self.assertEqual((None, False), pq._get_region_checkpoint_match(
+            [dict(type="SPOKEN", text="“Go”")], 0, [region]))
+        # A saved row that crosses two different roles cannot attest a single
+        # type. The mixed SYSTEM reading stays subject to the legacy checks.
+        self.assertEqual((1, True), pq._get_region_checkpoint_match(
+            [dict(type="SYSTEM", text="Go now")], 0, [region, dict(type="NARRATOR", text="now")]))
+
+    def test_large_word_and_row_counts_match_by_value(self):
+        rows = [dict(type="SPOKEN", text="word") for _ in range(300)]
+        text = " ".join(r["text"] for r in rows)
+        regions = [dict(type="SPOKEN", text=text)]
+        chunk = f"“{text}”"
+        analysis = dict(regions=regions, checkpoint_regions=regions)
+        self.assertEqual((300, True), pq._get_region_checkpoint_match(rows, 0, regions))
+        self.assertEqual(300, pq._get_ordinary_range_end(rows, 0, [chunk], [analysis], final=True))
+        self.assertTrue(pq._matches_accepted_segment_chunk(rows, chunk, analysis, quote_settled=True))
+        self.assertFalse(pq._matches_accepted_segment_chunk(_flip(rows, 299), chunk, analysis, quote_settled=True))
+
+    def test_exact_chunk_checks_only_the_current_labels_and_keeps_old_spellings(self):
+        chunk = "Nia: “Go!”"
+        regions = [dict(type="SPOKEN", text="Go!", source_label="Nia")]
+        analysis = dict(regions=regions)
+        other = dict(type="SPOKEN", text="Wait!", source_label="Rae")
+        rows = [other, *regions, other]
+        self.assertEqual(2, pq._get_exact_chunk_end(rows, 1, chunk, analysis, segmentation="auto"))
+        self.assertIsNone(pq._get_exact_chunk_end([dict(regions[0], source_label="Rae")], 0, chunk, analysis,
+                                                   segmentation="auto"))
+        # Retained marks need the legacy word comparison.
+        literal = [dict(type="NARRATOR", text="“Go!”")]
+        self.assertEqual(1, pq._get_exact_chunk_end(rows=literal, cursor=0, chunk="“Go!”",
+                                                   analysis=dict(regions=regions), segmentation="auto"))
+        plain = [dict(type="NARRATOR", text="Go!")]
+        self.assertEqual(1, pq._get_exact_chunk_end(plain, 0, "“Go!”", analysis))
+
+    def test_bound_spans_and_complete_pauses_keep_their_own_gate(self):
+        text = "The word “pause” means a break."
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertIsNone(pq._get_exact_chunk_end(analysis["regions"], 0, text, analysis,
+                                                  auto_quote_roles=True, segmentation="auto"))
+        text = "“…” he said."
+        analysis = pq.analyze_outer_quote_regions(text)
+        rows = [dict(type="NARRATOR", text="… he said.")]
+        self.assertIsNone(pq._get_exact_chunk_end(rows, 0, text, analysis,
+                                                  auto_quote_roles=True, segmentation="auto"))
+        self.assertIsNone(pq._get_ordinary_range_end(rows, 0, [text], [
+            dict(analysis, checkpoint_regions=analysis["regions"])], final=True))
+
+    def test_range_keeps_the_source_analysis_and_stops_before_the_next_chunk(self):
+        row = dict(type="SPOKEN", text="Go!", source_label="Nia")
+        analysis = dict(regions=[row], checkpoint_regions=[row])
+        rows = [dict(row, source_label="Rae"), row, dict(type="NARRATOR", text="Later.")]
+        # The printed label came from the admitted analysis, not from a fresh
+        # parse of the already separated utterance.
+        self.assertEqual(2, pq._get_ordinary_range_end(rows, 1, ["Go!"], [analysis]))
+        self.assertIsNone(pq._get_ordinary_range_end(rows, 1, ["Go!"], [analysis], final=True))
+        with self.assertRaises(ValueError):
+            pq._get_ordinary_range_end([dict(type="SPOKEN", text="Go!")], 0, ["Go!", "More."], [analysis])
+        self.assertEqual(1, pq._get_ordinary_range_end(
+            [dict(type="NARRATOR", text="“Go!”")], 0, ["“Go!”"], [analysis], final=True))
+
+    def test_json_bracket_roles_validate_the_stored_type_before_conversion(self):
+        for choice, kind in (("speech", "SPOKEN"), ("system", "NARRATOR")):
+            row = json.loads(json.dumps(dict(type=kind, text="[Ready]", bracket_role=choice)))
+            self.assertIs(True, pq.is_completed_prefix_matching([row], ["[Ready]"], 1))
+            for wrong in ("SYSTEM", "", None):
+                with self.subTest(choice=choice, wrong=wrong):
+                    self.assertIs(False, pq.is_completed_prefix_matching([dict(row, type=wrong)], ["[Ready]"], 1))
+
+    def test_system_mask_only_runs_for_model_chunks_with_the_option_on(self):
+        text = "“Level up!”"
+        row = dict(type="NARRATOR", text="Level up!", bracket_role="system")
+        for mode, enabled, settled in (("auto", True, False), ("standard", True, False),
+                                       (json.loads('"quotes"'), True, True), ("auto", False, False)):
+            options = dict(model_system=enabled, auto_quote_roles=not enabled, segment_controls=dict(segmentation=mode),
+                           quote_resolutions=[pq.QUOTE_FORCED if settled else None])
+            with self.subTest(mode=mode, enabled=enabled), patch.object(
+                    pq, "get_system_quote_analysis", wraps=pq.get_system_quote_analysis) as mask:
+                result = pq.is_completed_prefix_matching([row], [text], 1, **options)
+                self.assertEqual(not settled, result)
+                self.assertEqual(enabled and not settled, mask.called)
+                if mask.called:
+                    self.assertEqual("SYSTEM", mask.call_args.args[1][0]["type"])
+        # A saved quotes-only mode is decoded from JSON. Its bracket notice
+        # stays narration even if model SYSTEM was enabled in the settings.
+        notice = "[Open]"
+        options = _options([notice], json.loads('"quotes"'), model_system=True,
+                           bracket_roles=bracket_roles.get_bracket_roles({"square": "system"}))
+        self.assertTrue(pq.is_completed_prefix_matching([dict(row, text=notice)], [notice], 1, **options))
+        system = bracket_roles.get_model_system_rows([dict(type="SYSTEM", text="HP +5")])
+        self.assertTrue(pq.is_completed_prefix_matching(system, ["HP+5"], 1, model_system=True))
+
+    def test_no_controls_cannot_attach_a_model_decision_or_reparse_unrelated_chunks(self):
+        chunk = "“Go!” she said."
+        changed = _flip(pq.split_outer_quote_regions(chunk), 0)
+        self.assertFalse(pq.is_completed_prefix_matching(changed, [chunk], 1, quote_resolutions=[None]))
+        self.assertFalse(pq._matches_exact_completed_prefix(changed, [chunk], 1))
+        with patch.object(pq, "split_outer_quote_regions", wraps=pq.split_outer_quote_regions) as split:
+            for text in ("She paused.", "‘He said “go” now,’ she said."):
+                rows = pq.analyze_outer_quote_regions(text)["regions"] or [dict(type="NARRATOR", text=text)]
+                self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1))
+            split.assert_not_called()
+        # The admitted Auto context leaves this elision open to the model.
+        chunks = ["Give ‘em room. She turned. ‘…?’ He left.", "The watch continued."]
+        rows = [dict(type="NARRATOR", text="Give ‘em room. She turned."), dict(type="SPOKEN", text="…?"),
+                dict(type="NARRATOR", text="He left."), dict(type="NARRATOR", text=chunks[1])]
+        self.assertFalse(pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))
+
+    def test_exact_and_legacy_paths_forward_the_admitted_controls(self):
+        text = "“Go!” she said."
+        rows = pq.split_outer_quote_regions(text)
+        roles = bracket_roles.get_bracket_roles({"square": "speech"})
+        with patch.object(pq, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as reader, \
+                patch.object(pq, "_get_checkpoint_regions", wraps=pq._get_checkpoint_regions) as regions:
+            self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, bracket_roles=roles,
+                                                           segment_controls={}, quote_resolutions=[pq.QUOTE_PRESEGMENTED]))
+            self.assertEqual(roles, reader.call_args.kwargs["bracket_roles"])
+            self.assertEqual("auto", regions.call_args.args[2])
+        for counts in (None, [2, 2]):
+            with self.subTest(counts=counts), patch.object(
+                    pq, "_get_exact_chunk_end", wraps=pq._get_exact_chunk_end) as read:
+                self.assertTrue(pq._matches_accepted_completed_prefix(
+                    rows * 2, [text] * 2, 2, auto_quote_roles=True, model_system=True,
+                    quote_resolutions=[pq.QUOTE_PRESEGMENTED] * 2, resolutions=[pq.QUOTE_PRESEGMENTED] * 2,
+                    segment_chunk_counts=counts))
+                self.assertEqual(2, read.call_count)
+                for call in read.call_args_list:
+                    self.assertIs(True, call.kwargs.get("auto_quote_roles"))
+                    self.assertIs(True, call.kwargs.get("model_system"))
+
+    def test_legacy_reader_uses_auto_and_system_only_when_enabled(self):
+        text = "‘Go,’ she said."
+        rows = [dict(type="NARRATOR", text=text)]
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertEqual(1, pq._get_exact_chunk_end(rows, 0, text, analysis))
+        self.assertIsNone(pq._get_exact_chunk_end(rows, 0, text, analysis, auto_quote_roles=True))
+        self.assertFalse(pq.is_completed_prefix_matching(rows, [text], 1, auto_quote_roles=True,
+                                                         segment_controls={}, quote_resolutions=[None]))
+        message = [dict(type="SYSTEM", text="HP +5")]
+        analysis = pq.analyze_outer_quote_regions("HP+5")
+        self.assertIsNone(pq._get_exact_chunk_end(message, 0, "HP+5", analysis))
+        self.assertEqual(1, pq._get_exact_chunk_end(message, 0, "HP+5", analysis, model_system=True))
+        self.assertFalse(pq._matches_exact_completed_prefix(message, ["HP+5"], 1))
+        self.assertTrue(pq._matches_exact_completed_prefix(message, ["HP+5"], 1, model_system=True))
