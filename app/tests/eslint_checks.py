@@ -728,6 +728,8 @@ class EslintGateTests(unittest.TestCase):
                 lock_path.write_text(json.dumps(altered), encoding="utf-8")
                 output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(f"root pin for {name} is 0.0.0, expected {version}", output)
+                self.assertIn("Restore the tracked manifest file in tools/eslint", output)
+                self.assertIn(eslint_gate.INSTALL, output)
 
     def test_truncated_lock_fails_with_installed_modules(self):
         tools = self.copy_tools()
@@ -1123,19 +1125,88 @@ class EslintGateTests(unittest.TestCase):
 
         self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
 
-    def test_cli_refusals_for_symlinks_manifests_and_extra_files(self):
+    def _prepare_cli(self):
         self.script.write_text(SHARED, encoding="utf-8")
         tools = self.copy_tools(dest=self.root / "tools" / "eslint")
-        nm = tools / "node_modules"
         cli = self.root / "app" / "eslint_gate.py"
         shutil.copyfile(eslint_gate.__file__, cli)
 
         def run_cli():
             result = subprocess.run(
                 [sys.executable, str(cli)], cwd=self.root, capture_output=True, text=True,
+                env={**os.environ, "PYTHONINTMAXSTRDIGITS": "4300"},
             )
             return result.returncode, result.stdout + result.stderr
 
+        return tools, run_cli
+
+    def test_cli_manifest_parser_errors_and_root_pin_repair(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
+        lock_path = tools / "package-lock.json"
+        install = "npm --prefix tools/eslint ci --ignore-scripts --no-audit --no-fund"
+        restore = "Restore the tracked manifest file in tools/eslint"
+        for manifest in (
+            tools / "package.json", lock_path, nm / "eslint/package.json",
+            nm / "uri-js/package.json", nm / "qified/node_modules/hookified/package.json",
+        ):
+            # Keep the real pins intact so accepting a bad token can produce a false pass.
+            original = manifest.read_bytes().rstrip()
+            self.assertTrue(original.endswith(b"}"))
+            for case, token in (
+                ("zero", b"0"), ("NaN", b"NaN"), ("Infinity", b"Infinity"),
+                ("-Infinity", b"-Infinity"), ("deep", b"[" * 2000 + b"]" * 2000),
+                ("integer", b"1" + b"0" * 5000),
+            ):
+                with self.subTest(manifest=manifest, case=case):
+                    payload = original[:-1] + b',"probe":' + token + b'}'
+                    with self._replace_manifest(manifest, payload):
+                        rc, out = run_cli()
+                    if case == "zero":
+                        self.assertEqual(0, rc, out)
+                        self.assertIn("ESLint checked 3 files, 0 findings", out)
+                        continue
+                    self.assertEqual(2, rc, out)
+                    self.assertIn(f"{manifest} is not valid JSON", out)
+                    if case in ("NaN", "Infinity", "-Infinity"):
+                        self.assertIn(f"Invalid JSON constant: {case}", out)
+                    if manifest.parent == tools:
+                        self.assertIn(restore, out)
+                    self.assertIn(install, out)
+                    self.assertNotIn("Traceback", out)
+
+        lock = json.loads(lock_path.read_bytes())
+        lock["packages"][""]["dependencies"]["eslint"] = "0.0.0"
+        with self._replace_manifest(lock_path, json.dumps(lock).encode()):
+            rc, out = run_cli()
+        self.assertEqual(2, rc, out)
+        self.assertIn(f"{lock_path} root pin for eslint is 0.0.0", out)
+        self.assertIn(restore, out)
+        self.assertIn(install, out)
+
+    def test_cli_names_broken_locked_links_before_reading_manifests(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
+        for link, destination in (
+            (nm / "eslint", "missing"), (nm / "uri-js", "missing"),
+            (nm / "qified/node_modules/hookified", "missing"),
+            (nm / "@eslint", "@eslint"), (nm / "@eslint/core", "core"),
+            (nm, "node_modules"), (nm / "qified/node_modules", "node_modules"),
+        ):
+            with self.subTest(link=link):
+                with self._park_as_symlink(link, tools):
+                    link.unlink()
+                    link.symlink_to(destination, target_is_directory=True)
+                    rc, out = run_cli()
+                self.assertEqual(2, rc, out)
+                self.assertIn("symlink", out)
+                self.assertTrue(out.splitlines()[0].endswith(f": {link}"), out)
+                self.assertIn(eslint_gate.INSTALL, out)
+                self.assertNotIn("Traceback", out)
+
+    def test_cli_refusals_for_symlinks_manifests_and_extra_files(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
         rc, out = run_cli()
         self.assertEqual(0, rc, out)
         self.assertIn("ESLint checked 3 files, 0 findings", out)

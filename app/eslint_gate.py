@@ -33,6 +33,10 @@ def _is_symlink(path, action="inspect"):
         raise _InstallError(f"cannot {action} {path}: {error}") from error
 
 
+def _reject_json_constant(token):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
 def _load_json_file(path, error_type):
     try:
         text = path.read_text(encoding="utf-8")
@@ -41,12 +45,18 @@ def _load_json_file(path, error_type):
     except OSError as error:
         raise error_type(f"cannot read {path}: {error}") from error
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as error:
+        return json.loads(text, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError) as error:
         raise error_type(f"{path} is not valid JSON: {error}") from error
 
 
 def _check_installed_version(package, label, expected_version, tools):
+    # Inspect parents from the outside in, before any lookup can follow a broken link.
+    directory = tools
+    for part in package.parent.relative_to(tools).parts:
+        directory = directory / part
+        if _is_symlink(directory):
+            raise _InstallError(f"unexpected symlinked directory: {directory}")
     if _is_symlink(package, action="read"):
         raise _InstallError(f"unexpected symlinked manifest: {package}")
     try:
@@ -161,7 +171,7 @@ def get_targets(root):
     return paths
 
 
-def _check_locked_dependencies(packages, lock_path, tools):
+def _check_locked_dependencies(packages, lock_path, tools, direct):
     """Follow required edges from the root, verifying lock and installed versions."""
     pending = [""]
     seen = {""}
@@ -185,8 +195,10 @@ def _check_locked_dependencies(packages, lock_path, tools):
                 version = entry.get("version") if isinstance(entry, dict) else None
                 if not isinstance(version, str) or not version.strip():
                     raise _RootManifestError(f"{lock_path} has no valid version for {key}")
-                package = tools / key / "package.json"
-                _check_installed_version(package, key, version, tools)
+                # Direct dependencies were checked against the matching root pins.
+                if parent or name not in direct:
+                    package = tools / key / "package.json"
+                    _check_installed_version(package, key, version, tools)
                 seen.add(key)
                 pending.append(key)
     return seen
@@ -224,7 +236,7 @@ def get_eslint(tools):
         locked = locked_entry.get("version") if isinstance(locked_entry, dict) else None
         if locked != pin:
             raise _RootManifestError(f"{lock_path} locks {name} {locked}, expected {pin}")
-    seen = _check_locked_dependencies(packages, lock_path, tools)
+    seen = _check_locked_dependencies(packages, lock_path, tools, dependencies)
     _check_installed_tree(seen - {""}, tools)
     node = shutil.which("node")
     if not node:
