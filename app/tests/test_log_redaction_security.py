@@ -39,12 +39,93 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ('Connection closed by server.', 'Connection closed by server.'),
             ('Connection closed by remote host', 'Connection closed by remote host'),
             ('Connection closed by remote host:22', 'Connection closed by remote <redacted>'),
-            ('Connection closed by remote host-2 port 22', 'Connection closed by remote host-2 port 22'),
-            ('Connection closed by remote host.lan', 'Connection closed by remote host.lan'),
+            ('Connection closed by remote host-2 port 22', 'Connection closed by remote <redacted> port 22'),
+            ('Connection closed by remote host.lan', 'Connection closed by remote <redacted>'),
         ]
         for line, expected in cases:
             with self.subTest(line=line):
                 self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3595_lock_match_stops_at_next_diagnostic(self):
+        prefix = 'Could not acquire file lock on '
+        line = prefix * 1600
+        started = time.process_time()
+        self.assertIsNone(review_startup._LOCK_PATH.search(line))
+        self.assertLess(time.process_time() - started, 0.1)
+        tail = ' within 4 seconds.'
+        diagnostic = prefix + 'private folder/book.lock' + tail
+        self.assertEqual(prefix * 2 + 'book.lock' + tail, get_path_free_text(prefix + diagnostic))
+        self.assertEqual(len(prefix), review_startup._LOCK_PATH.search(prefix + diagnostic).start())
+        self.assertEqual(prefix + 'book.lock' + tail + ' ' + prefix + 'book.lock' + tail,
+                         get_path_free_text(diagnostic + ' ' + diagnostic))
+
+    def test_3595_ssh_host_lists_stop_before_prose_and_fields(self):
+        cases = [
+            ('invalid user zq7, atlas7 port 22', 'invalid user <redacted>, <redacted> port 22'),
+            ('invalid user zq7) atlas7 port 22', 'invalid user <redacted>) <redacted> port 22'),
+            ('invalid user zq7,atlas7,beta7 port 22', 'invalid user <redacted>,<redacted>,<redacted> port 22'),
+            ('user)zq7)beta7', '<redacted>)<redacted>)<redacted>'),
+            ('authenticated user "test name" from node,xy7) z8, port = 22; retry z8',
+             'authenticated user <redacted> from <redacted>,<redacted>) <redacted>, port = 22; retry <redacted>'),
+            ('user zq7 node-2; retry zq7', 'user <redacted> <redacted>; retry <redacted>'),
+            ('user bob node-2,more7 port 22', 'user <redacted> <redacted>,<redacted> port 22'),
+            ('invalid user zq7, retry later', 'invalid user <redacted>, retry later'),
+            ('invalid user zq7,abc7,port 22', 'invalid user <redacted>,<redacted>,port 22'),
+            ('user)zq7,error: denied', '<redacted>)<redacted>,error: denied'),
+        ]
+        for suffix, expected in cases:
+            for prefix in ('Connection closed by ', 'Connection reset by '):
+                with self.subTest(prefix=prefix, suffix=suffix):
+                    self.assertEqual(prefix + expected, get_path_free_text(prefix + suffix))
+
+    def test_3595_role_and_count_hosts_hide_repeats(self):
+        cases = [
+            ('Connection closed by peer atlas.internal port 22', 'Connection closed by peer <redacted> port 22'),
+            ('Connection closed by server atlas.internal port 22', 'Connection closed by server <redacted> port 22'),
+            ('Connection closed by peer (fe80::1); retry fe80::1',
+             'Connection closed by peer (<redacted>); retry <redacted>'),
+            ('Connection reset by server atlas port 22; retry atlas',
+             'Connection reset by server <redacted> port 22; retry <redacted>'),
+            ('Connection closed by user [2001:db8::1]; retry 2001:db8::1',
+             'Connection closed by user <redacted>; retry <redacted>'),
+            ('Connection closed by user server-2', 'Connection closed by user <redacted>'),
+            ('Connection reset by user [node]', 'Connection reset by user <redacted>'),
+            ('Connecting to 2 workers (atlas.internal); retry atlas.internal',
+             'Connecting to 2 workers (<redacted>); retry <redacted>'),
+            ('Connecting to 2 active workers (10.0.7.7)', 'Connecting to <redacted> active workers (<redacted>)'),
+            ('Connection refused by 3 busy local nodes (zq7)', 'Connection refused by <redacted> busy local nodes (<redacted>)'),
+            ('Connecting to 2 version (atlas.internal)', 'Connecting to <redacted> version (atlas.internal)'),
+            ('Connection closed by peer port 22', 'Connection closed by peer port 22'),
+            ('Connection closed by peer during startup', 'Connection closed by peer during startup'),
+            ('Connection closed by server port 22', 'Connection closed by server port 22'),
+            ('Connection closed by peer error: denied', 'Connection closed by peer error: denied'),
+            ('Connection closed by server item2 = 1', 'Connection closed by server item2 = 1'),
+            ('Connecting to 2 active workers (retry)', 'Connecting to <redacted> active workers (retry)'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3595_forged_frame_headers_in_chained_filenames(self):
+        for fragment in ('", line 1\n', '", line 88, in fake\n'):
+            filename = '/home/alice' + fragment + 'hidden/secret.py'
+            try:
+                try:
+                    exec(compile('\nraise RuntimeError("safe")', filename, 'exec'), {})
+                except RuntimeError as cause:
+                    try:
+                        compile('def broken(:\n', filename.replace('secret.py', 'syntax.py'), 'exec')
+                    except SyntaxError as error:
+                        raise error from cause
+            except SyntaxError as error:
+                rendered = get_path_free_traceback(error)
+                self.assertEqual(filename.replace('secret.py', 'syntax.py'), error.filename)
+            with self.subTest(fragment=fragment):
+                self.assertNotIn('alice', rendered)
+                self.assertNotIn('hidden', rendered)
+                self.assertNotIn('fake', rendered)
+                self.assertIn('File "secret.py", line 2, in <module>', rendered)
+                self.assertIn('File "syntax.py", line 1', rendered)
 
     def test_3256_curly_quoted_hosts_are_redacted(self):
         cases = [

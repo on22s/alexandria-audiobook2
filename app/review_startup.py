@@ -281,8 +281,13 @@ def get_app_version(root=None):
         return output
 
     try:
-        commit = run('rev-parse', 'HEAD').strip()
-        dirty = bool(run('status', '--porcelain', '--untracked-files=no').strip())
+        # Porcelain v2 reports HEAD and tracked changes in one fresh snapshot.
+        # Ignore branch metadata (including upstream divergence) for dirtiness.
+        lines = run('status', '--porcelain=v2', '--branch', '--no-ahead-behind',
+                    '--untracked-files=no').split('\n')
+        commit = next((line.removeprefix('# branch.oid ') for line in lines
+                       if line.startswith('# branch.oid ')), '')
+        dirty = any(line and not line.startswith('# ') for line in lines)
     except (OSError, ValueError, subprocess.SubprocessError):
         return unknown
     if not _GIT_COMMIT.fullmatch(commit):
@@ -494,7 +499,10 @@ _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
 _CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
 _DECADE = re.compile(r"\d{2}s\b", re.I)
-_LOCK_PATH = re.compile(r"(Could not acquire file lock on )((?:(?! within ).)+\.lock)(?= within \S+ seconds\.)")
+_LOCK_PREFIX = 'Could not acquire file lock on '
+_LOCK_PATH = re.compile(
+    rf"({_LOCK_PREFIX})((?:(?! within |{_LOCK_PREFIX}).)+\.lock)(?= within \S+ seconds\.)"
+)
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
@@ -603,7 +611,7 @@ _SSH_AUTH_TAIL_RE = re.compile(
     re.I,
 )
 _SSH_AUTH_HOST_RE = re.compile(
-    r"(?P<gap>[ \t]+|[,)])(?P<from>from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
+    r"(?:[ \t]+|[,)][ \t]*)(?:from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
 _SSH_CONN_TAIL_RE = re.compile(
@@ -616,8 +624,15 @@ _SSH_SINGLE_HOST_RE = re.compile(
     re.I,
 )
 _SSH_ATTACHED_HOST_RE = re.compile(
-    r"(?P<sep>[,)])(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
+    r"[,)][ \t]*(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
+)
+_SSH_ROLE_HOST_RE = re.compile(
+    r"\bConnection (?:closed|reset) by[ \t]+(?:peer|server|remote)[ \t]+\(?"
+    r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)", re.I,
+)
+_COUNT_HOST_RE = re.compile(
+    r"[ \t]+(?:[a-z-]+[ \t]+)*(?P<noun>[a-z]+)[ \t]*\((?P<host>[\w@.:%\[\]-]+)\)", re.I,
 )
 _PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
 _BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
@@ -997,6 +1012,17 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
     return ''.join(out)
 
 
+def _is_ssh_host(line, match):
+    """Require host evidence where a connection message can also be prose."""
+    host = match['host']
+    return (
+        _PORT_FOLLOW_RE.match(line, match.end('host')) is not None
+        or _BRACKET_HOST_RE.fullmatch(host) is not None
+        or any(c.isdigit() or c in ':@%' for c in host)
+        or _DOT_WORD_RE.search(host) is not None
+    )
+
+
 def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slot_re):
     """Apply additive #3157 SSH auth/user-conn and bare IP-before-port redactions on Pass-1 output.
 
@@ -1004,37 +1030,70 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
     """
     extra_hosts = set()
     ssh_restorable_slots = set()
-    if marker in line and 'connection ' in line.lower():
+
+    def redact_host(raw_host):
+        host = raw_host.rstrip('.;!?')
+        extra_hosts.update(_get_host_repeats(host.rsplit('@', 1)[-1], False))
+        return plain_marker + raw_host[len(host):]
+
+    def redact_role_host(match):
+        if _SSH_AUTH_NON_HOST_RE.match(line, match.start('host')) or not _is_ssh_host(line, match):
+            return match[0]
+        return line[match.start():match.start('host')] + redact_host(match['host'])
+
+    # Plain roles like "peer" stay visible in Pass 1, so they have no slot.
+    if 'connection ' in line.lower():
+        line = _SSH_ROLE_HOST_RE.sub(redact_role_host, line)
+
+    if marker in line:
         out = []
         pos = 0
         line_len = len(line)
+
+        def is_host_tail(candidate, end_limit):
+            if candidate is None or _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit):
+                return False
+            # A comma followed by a space can also introduce prose.
+            gap = line[candidate.start():candidate.start('host')]
+            return not re.match(r"[,)][ \t]+$", gap) or _is_ssh_host(line, candidate)
+
+        def append_hosts(first, end_limit):
+            # Consume each comma or parenthesis and the next host once.
+            out.append(redact_host(first['host']))
+            end = first.end()
+            while is_host_tail(attached := _SSH_ATTACHED_HOST_RE.match(line, end, end_limit), end_limit):
+                out.append(line[end:attached.start('host')])
+                out.append(redact_host(attached['host']))
+                end = attached.end()
+            return end
+
         for match in slot_re.finditer(line):
-            if match.start() < pos:
-                continue
             bits = match[1]
             if bits == '\x03':
                 continue
             slot_id = _decode_slot_id(bits)
             slot = slots[slot_id]
-            if (slot['kind'] != 'ssh' or not slot['is_bare'] or slot['had_colon'] or slot['suffix']
-                    or not _CONN_CLOSED_BY_RE.match(slot['ssh_prefix'])):
+            if slot['kind'] != 'ssh' or not slot['is_bare'] or slot['had_colon'] or slot['suffix']:
+                continue
+            after = match.end()
+            if _is_count_slot(slot['ssh_prefix'], slot['raw_value'], is_bare=True, had_colon=False, suffix=''):
+                counted = _COUNT_HOST_RE.match(line, after)
+                if (counted and counted['noun'].lower() in _READABLE_COUNT_NOUNS
+                        and _is_ssh_host(line, counted)):
+                    out.append(line[pos:counted.start('host')])
+                    out.append(redact_host(counted['host']))
+                    pos = counted.end('host')
+                continue
+            if not _CONN_CLOSED_BY_RE.match(slot['ssh_prefix']):
                 continue
             keyword = slot['raw_value'].lower()
-            after = match.end()
-            # Attached host after closing paren or comma (#3256), e.g. `Connection closed by user)zq7`.
-            if after < line_len and line[after] in ',)':
-                limit = line.find(marker, after)
-                end_limit = limit if limit >= 0 else line_len
-                attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
-                if attached is not None and not _SSH_AUTH_NON_HOST_RE.match(line, attached.start('host'), end_limit):
-                    raw_host = attached['host']
-                    trimmed_host = raw_host.rstrip('.;!?')
-                    host_suffix = raw_host[len(trimmed_host):]
-                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    out.append(line[pos:after])
-                    out.append(attached['sep'] + plain_marker + host_suffix)
-                    pos = attached.end()
-                    continue
+            limit = line.find(marker, after)
+            end_limit = limit if limit >= 0 else line_len
+            attached = _SSH_ATTACHED_HOST_RE.match(line, after, end_limit)
+            if is_host_tail(attached, end_limit):
+                out.append(line[pos:attached.start('host')])
+                pos = append_hosts(attached, end_limit)
+                continue
             # Shape A: Connection closed/reset by <authenticating|authenticated|invalid> user ...
             if keyword in _SSH_AUTH_KEYWORDS:
                 user_word = _USER_WORD_AFTER_RE.match(line, after)
@@ -1050,8 +1109,6 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     ssh_restorable_slots.add(slot_id)
                     continue
                 # Match the user token without crossing any marker.
-                limit = line.find(marker, tail_start)
-                end_limit = limit if limit >= 0 else line_len
                 user_match = _SSH_AUTH_TAIL_RE.match(line, tail_start, end_limit)
                 if user_match is None:
                     continue
@@ -1064,14 +1121,10 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                             else user_match['user'])
                 abs_user_end = user_match.end()
                 host_match = _SSH_AUTH_HOST_RE.match(line, abs_user_end, end_limit)
-                if host_match is not None and not _SSH_AUTH_NON_HOST_RE.match(line, host_match.start('host'), end_limit):
-                    raw_host = host_match['host']
-                    trimmed_host = raw_host.rstrip('.;!?')
-                    host_suffix = raw_host[len(trimmed_host):]
+                if is_host_tail(host_match, end_limit):
                     extra_hosts.update(_get_user_repeats(raw_user))
-                    extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                    out.append(plain_marker + host_match['gap'] + (host_match['from'] or '') + plain_marker + host_suffix)
-                    pos = host_match.end()
+                    out.append(plain_marker + line[abs_user_end:host_match.start('host')])
+                    pos = append_hosts(host_match, end_limit)
                 else:
                     trimmed_user = raw_user if quoted else raw_user.rstrip('.;!?')
                     user_suffix = '' if quoted else raw_user[len(trimmed_user):]
@@ -1081,47 +1134,27 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     out.append(plain_marker + user_suffix)
                     pos = abs_user_end
                 ssh_restorable_slots.add(slot_id)
-            # Shape B: Connection closed/reset by <user> <username> <host-shaped>
-            # or Connection closed/reset by <user> <dotted-host> (#3256).
+            # Shape B: a username and host, or just a host, after "by user".
             elif keyword == 'user':
-                limit = line.find(marker, after)
-                end_limit = limit if limit >= 0 else line_len
-                conn_match = _SSH_CONN_TAIL_RE.match(line, after, end_limit)
-                if conn_match is not None and not _SSH_AUTH_NON_HOST_RE.match(line, conn_match.start('host'), end_limit):
-                    raw_host = conn_match['host']
-                    abs_host_end = conn_match.end()
-                    has_port = _PORT_FOLLOW_RE.match(line, abs_host_end) is not None
-                    is_host_shaped = (
-                        has_port
-                        or (raw_host.startswith('[') and raw_host.endswith(']')
-                            and _BRACKET_HOST_RE.fullmatch(raw_host) is not None)
-                        or any(c.isdigit() or c in ':@%' for c in raw_host)
-                        or _DOT_WORD_RE.search(raw_host) is not None
-                    )
-                    if is_host_shaped:
-                        raw_user = conn_match['user']
-                        trimmed_host = raw_host.rstrip('.;!?')
-                        host_suffix = raw_host[len(trimmed_host):]
-                        extra_hosts.update(_get_user_repeats(raw_user))
-                        extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                        out.append(line[pos:after])
-                        out.append(conn_match['space'] + plain_marker + conn_match['gap'] + plain_marker + host_suffix)
-                        pos = abs_host_end
-                        ssh_restorable_slots.add(slot_id)
+                for pattern in (_SSH_CONN_TAIL_RE, _SSH_SINGLE_HOST_RE):
+                    candidate = pattern.match(line, after, end_limit)
+                    if (candidate is None or _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit)
+                            or not _is_ssh_host(line, candidate)):
                         continue
-                single_match = _SSH_SINGLE_HOST_RE.match(line, after, end_limit)
-                if single_match is None or _SSH_AUTH_NON_HOST_RE.match(line, single_match.start('host'), end_limit):
-                    continue
-                raw_host = single_match['host']
-                if _DOT_WORD_RE.search(raw_host) is None:
-                    continue
-                trimmed_host = raw_host.rstrip('.;!?')
-                host_suffix = raw_host[len(trimmed_host):]
-                extra_hosts.update(_get_host_repeats(trimmed_host.rsplit('@', 1)[-1], False))
-                out.append(line[pos:after])
-                out.append(single_match['space'] + plain_marker + host_suffix)
-                pos = single_match.end()
-                ssh_restorable_slots.add(slot_id)
+                    # An alphanumeric name before an already hidden field
+                    # is a username, not a standalone endpoint.
+                    if (pattern is _SSH_SINGLE_HOST_RE and candidate['host'].isalnum()
+                            and end_limit < line_len and not line[candidate.end():end_limit].strip()):
+                        continue
+                    out.append(line[pos:after])
+                    if pattern is _SSH_CONN_TAIL_RE:
+                        extra_hosts.update(_get_user_repeats(candidate['user']))
+                        out.append(candidate['space'] + plain_marker + candidate['gap'])
+                    else:
+                        out.append(candidate['space'])
+                    pos = append_hosts(candidate, end_limit)
+                    ssh_restorable_slots.add(slot_id)
+                    break
         if pos:
             out.append(line[pos:])
             line = ''.join(out)
@@ -1292,7 +1325,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
 
     def clean_line(line, *, comment_start=None):
         # file_lock supplies both boundaries, even for an unquoted relative path.
-        if 'Could not acquire file lock on ' in line:
+        if _LOCK_PREFIX in line:
             line = _LOCK_PATH.sub(lambda m: m[1] + get_safe_file_name(m[2]), line)
         # Keep token boundaries so a quoted argument can be cut separately
         # from the bare script that precedes it in a recovery command.
@@ -1555,7 +1588,19 @@ def get_path_free_traceback(error):
     """
     chunks = []
     syntax_source = False
-    for chunk in traceback.TracebackException.from_exception(error).format():
+    # Clean filenames while they are still structured. A directory can itself
+    # contain a complete '", line N' header followed by a newline.
+    trace = traceback.TracebackException.from_exception(error)
+    pending = [trace]
+    while pending:
+        item = pending.pop()
+        for summary in item.stack:
+            summary.filename = get_safe_file_name(summary.filename)
+        if getattr(item, 'filename', None):  # SyntaxError
+            item.filename = get_safe_file_name(item.filename)
+        pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
+        pending.extend(getattr(item, 'exceptions', None) or ())
+    for chunk in trace.format():
         # SyntaxError emits its source separately, after a frame with no
         # function name. A division operator is not a path separator.
         if syntax_source and chunk.startswith('    '):

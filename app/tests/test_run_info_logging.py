@@ -357,9 +357,52 @@ class AppVersionTests(unittest.TestCase):
             Path(tmp, 'a.txt').write_text('one')
             Path(tmp, 'b.txt').write_text('new')
             self.assertIs(False, review_startup.get_app_version(tmp)['app_dirty'])
+            subprocess.run(git + ['add', 'b.txt'], check=True, env=env)
+            self.assertEqual({'app_commit': head, 'app_dirty': True}, review_startup.get_app_version(tmp))
+            subprocess.run(git + ['commit', '-qm', 'second'], check=True, env=env)
+            second = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, env=env,
+                                    capture_output=True, text=True).stdout.strip()
+            self.assertNotEqual(head, second)
+            self.assertEqual({'app_commit': second, 'app_dirty': False}, review_startup.get_app_version(tmp))
+            subprocess.run(git + ['checkout', '-q', '--detach', head], check=True, env=env)
+            self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
             # An app folder without its own .git must not report the enclosing repository.
             Path(tmp, 'app').mkdir()
             self.assertEqual('unknown', review_startup.get_app_version(Path(tmp, 'app'))['app_commit'])
+
+    def test_one_fresh_git_status_per_call_even_across_roots(self):
+        first = 'a' * 40
+        second = 'b' * 64
+        unknown = {'app_commit': 'unknown', 'app_dirty': None}
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            Path(tmp, '.git').mkdir()
+            Path(other, '.git').touch()  # Linked worktree
+            with patch('subprocess.Popen') as popen:
+                process = popen.return_value
+                process.returncode = 0
+                for root, output, expected in (
+                    (tmp, f'# branch.oid {first}\n# branch.head main\n# branch.ab +1 -2\n',
+                     {'app_commit': first, 'app_dirty': False}),
+                    (other, f'# branch.oid {second}\n# branch.head (detached)\n1 M. tracked\n',
+                     {'app_commit': second, 'app_dirty': True}),
+                    (tmp, f'# branch.oid {second}\n# branch.head main\nu UU conflict\n',
+                     {'app_commit': second, 'app_dirty': True}),
+                    (tmp, '# branch.oid (initial)\n# branch.head main\n', unknown),
+                    (tmp, '# branch.head main\n', unknown),
+                    (tmp, f'# branch.oid {first}x\n', unknown),
+                ):
+                    with self.subTest(output=output):
+                        popen.reset_mock()
+                        process.communicate.return_value = (output, None)
+                        self.assertEqual(expected, review_startup.get_app_version(root))
+                        popen.assert_called_once()
+                        argv = popen.call_args.args[0]
+                        self.assertEqual(root, argv[argv.index('-C') + 1])
+                        self.assertIn('--no-optional-locks', argv)
+                        self.assertIn('status', argv)
+                        self.assertIn('--porcelain=v2', argv)
+                        self.assertIn('--branch', argv)
+                        self.assertIn('--untracked-files=no', argv)
 
     def test_missing_checkout_or_git_gives_unknown_and_the_run_continues(self):
         unknown = {'app_commit': 'unknown', 'app_dirty': None}
