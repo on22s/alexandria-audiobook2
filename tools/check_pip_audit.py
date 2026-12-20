@@ -6,6 +6,17 @@ import re
 import sys
 
 
+# Canonical public PEP 440 versions (no leading zeros, no 0! epoch, no +local).
+_PIN_PATTERN = re.compile(
+    r"[a-z0-9]+(?:-[a-z0-9]+)*=="
+    r"(?:[1-9][0-9]*!)?"
+    r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*"
+    r"(?:(?:a|b|rc)(?:0|[1-9][0-9]*))?"
+    r"(?:\.post(?:0|[1-9][0-9]*))?"
+    r"(?:\.dev(?:0|[1-9][0-9]*))?"
+)
+
+
 def get_reviews(text):
     reviews = set()
     for number, line in enumerate(text.splitlines(), 1):
@@ -16,7 +27,7 @@ def get_reviews(text):
             raise ValueError(f"Expected four tab-separated fields on line {number}")
         pin, advisory, reviewed, reason = fields
         when = date.fromisoformat(reviewed)
-        if (not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*==[0-9]+(?:\.[0-9]+)*", pin)
+        if (not _PIN_PATTERN.fullmatch(pin)
                 or not re.fullmatch(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|(?:PYSEC|CVE)-[0-9]{4}-[0-9]+", advisory)
                 or when.isoformat() != reviewed
                 or when > date.today()
