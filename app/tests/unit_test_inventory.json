@@ -11552,6 +11552,7 @@
     , "tests.test_llm_provider.CredentialProfilePolicyTests.test_unset_env_reference_resolves_to_authoritative_none"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_client_sends_profile_headers_and_body_on_completions"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_context_rejections_are_distinct_from_other_bad_requests"
+    , "tests.test_llm_provider.ProviderRequestSettingsTest.test_effort_refusal_uses_exception_text_only_when_body_is_missing"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_error_classification_and_backoff_are_deterministic"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_explicit_generation_options_override_provider_defaults"
     , "tests.test_llm_provider.ProviderRequestSettingsTest.test_formal_completion_arguments_override_provider_body_defaults"

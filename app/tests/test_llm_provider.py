@@ -295,6 +295,21 @@ class ProviderRequestSettingsTest(unittest.TestCase):
         self.assertEqual(45, timeout.read)
         self.assertEqual(3, timeout.connect)
 
+    def test_effort_refusal_uses_exception_text_only_when_body_is_missing(self):
+        class ProviderError(Exception):
+            status_code = 500
+
+        error = ProviderError("reasoning_effort high is not supported")
+        details = classify_llm_error(error)
+        self.assertEqual("reasoning_effort", details["category"])
+        self.assertEqual("error.llm.effort_unsupported", details["message_key"])
+        self.assertFalse(details["retryable"])
+
+        error.body = ""
+        details = classify_llm_error(error)
+        self.assertEqual("server_error", details["category"])
+        self.assertTrue(details["retryable"])
+
     def test_error_classification_and_backoff_are_deterministic(self):
         rate_limited = type("RateLimited", (Exception,), {"status_code": 429})("slow down")
         policy = Exception("blocked by content policy")
