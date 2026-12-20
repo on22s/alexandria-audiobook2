@@ -282,6 +282,13 @@ class EslintGateTests(unittest.TestCase):
         output = self.check(SHARED, 2)
         self.assertIn(f"index.html:1:{page.index('const') + 1}: fatal Parsing error", output)
 
+    def test_svg_exclusive_end_precedes_cdata_gap_and_comment(self):
+        page = '<svg><script><![CDATA[if (true) ping();]]><!--between--><![CDATA[next();]]></script></svg>'
+        self.write_page(raw_html=page)
+        [(path, message)] = eslint_gate.run_eslint(self.root, eslint_gate.get_targets(self.root))
+        self.assertEqual((path, message["ruleId"]), ("app/static/index.html", "curly"))
+        self.assertEqual((message["endLine"], message["endColumn"]), (1, page.index("]]>") + 1))
+
     def test_svg_external_attributes_ignore_src_and_skip_href(self):
         for markup in (
             '<svg><script src="">if (true) ping();</script></svg>',
@@ -309,6 +316,8 @@ class EslintGateTests(unittest.TestCase):
 
     def test_declarative_shadow_root_traversal_and_inert_templates(self):
         for markup in (
+            '<!doctype html><html><head></head><body><template shadowrootmode="open">'
+            '<script>if (true) ping();</script></template></body></html>',
             '<div><template shadowrootmode="open"><script>if (true) ping();</script></template></div>',
             '<section><template shadowrootmode="CLOSED"><script>if (true) ping();</script></template></section>',
             '<p><template shadowrootmode="open"><script>if (true) ping();</script></template></p>',
@@ -341,6 +350,39 @@ class EslintGateTests(unittest.TestCase):
         ):
             with self.subTest(inert=markup):
                 self.write_page(raw_html=markup)
+                self.assertIn("0 findings", self.check(SHARED, 0))
+
+    def test_ordinary_template_in_valid_shadow_host_stays_inert(self):
+        self.write_page(raw_html="<div><template><script>if (</script></template></div>")
+        self.assertIn("0 findings", self.check(SHARED, 0))
+
+    def test_shadow_hosts_in_customizable_selects(self):
+        for mode, markup in (
+            ("open", "<select><option><span>{}</span></option></select>"),
+            ("closed", "<select><optgroup><div>{}</div></optgroup></select>"),
+            ("open", "<select><my-widget>{}</my-widget></select>"),
+            ("open", "<table><tr><td><select><option><span>{}</span></option></select></td></tr></table>"),
+            ("open", "<select><option><template></template><div>{}</div></option></select>"),
+            ("open", "<div><select><option>one</select>{}</div>"),
+        ):
+            with self.subTest(attached=markup):
+                page = markup.format(f'<template shadowrootmode="{mode}">'
+                                     '<script>if (true) ping();</script></template>')
+                self.write_page(raw_html=page)
+                self.assertIn(f"index.html:1:{page.index('ping') + 1}: curly", self.check(SHARED, 1))
+
+        for markup in (
+            '<option><span><template>{}</template></span></option>',
+            '<option><template shadowrootmode="open">{}</template></option>',
+            '<optgroup><template shadowrootmode="closed">{}</template></optgroup>',
+            '<template shadowrootmode="open">{}</template>',
+            '<option><span><template shadowrootmode="invalid">{}</template></span></option>',
+            '<option><div><template shadowrootmode="open"></template>'
+            '<template shadowrootmode="closed">{}</template></div></option>',
+        ):
+            with self.subTest(inert=markup):
+                content = markup.format("<script>if (</script>")
+                self.write_page(raw_html=f"<select>{content}</select>")
                 self.assertIn("0 findings", self.check(SHARED, 0))
 
     def test_mime_whitespace_is_ascii_only(self):
@@ -585,6 +627,48 @@ class EslintGateTests(unittest.TestCase):
                 altered["packages"][""]["dependencies"][name] = "0.0.0"
                 output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
                 self.assertIn(f"root pin for {name} is 0.0.0, expected {version}", output)
+
+    def test_truncated_lock_fails_with_installed_modules(self):
+        lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        packages = lock["packages"]
+        direct = {f"node_modules/{name}" for name in packages[""]["dependencies"]}
+        lock["packages"] = {key: packages[key] for key in direct | {""}}
+        tools = self.copy_tools(lock_override=lock)
+        self.assertTrue((tools / "node_modules/eslint/bin/eslint.js").is_file())
+        self.assertIn("package-lock.json", self.check(SHARED, 2, tools=tools))
+
+        lock["packages"] = packages
+        packages[""]["dependencies"]["missing-root-package"] = "1"
+        self.assertIn("missing-root-package", self.check(SHARED, 2, tools=self.copy_tools(lock_override=lock)))
+
+    def test_nested_and_hoisted_lock_dependencies(self):
+        lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        packages = lock["packages"]
+        parent = "node_modules/eslint"
+        child = f"{parent}/node_modules/@fixture/child"
+        leaf = f"{parent}/node_modules/leaf"
+        packages[parent]["dependencies"]["@fixture/child"] = "1"
+        packages[child] = {"version": "1", "dependencies": {"leaf": "1", "eslint": "*"}}
+        packages[leaf] = {"version": "1"}
+        self.assertIn("0 findings", self.check(SHARED, 0, tools=self.copy_tools(lock_override=lock)))
+
+        del packages[leaf]
+        self.assertIn("leaf", self.check(SHARED, 2, tools=self.copy_tools(lock_override=lock)))
+        # A malformed nearer entry must produce CLI exit 2 even with a valid fallback.
+        packages["node_modules/leaf"] = {"version": "1"}
+        tools = self.root / "tools" / "eslint"
+        tools.parent.mkdir()
+        self.copy_tools().rename(tools)
+        cli = self.root / "app" / "eslint_gate.py"
+        shutil.copyfile(eslint_gate.__file__, cli)
+        for invalid in (None, {}, {"version": ""}, {"version": " "}, {"version": 1},
+                        {"version": "1", "dependencies": []}):
+            with self.subTest(nearest=invalid):
+                packages[leaf] = invalid
+                (tools / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+                result = subprocess.run([sys.executable, str(cli)], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn(leaf, result.stderr)
 
     def test_unlinted_target_eslint_exit_2_and_bad_reports_fail_closed(self):
         ignored = self.copy_tools(ignores='["app/static/js/b.js"]')

@@ -31,6 +31,34 @@ def get_targets(root):
     return paths
 
 
+def _check_locked_dependencies(packages, lock_path):
+    """Follow required edges from the root, resolving the nearest npm install first."""
+    pending = [""]
+    seen = {""}
+    while pending:
+        parent = pending.pop()
+        dependencies = packages[parent].get("dependencies", {})
+        if not isinstance(dependencies, dict):
+            raise ValueError(f"{lock_path} has invalid dependencies for {parent}")
+        for name in dependencies:
+            # A scoped name is one package. Ascend by node_modules boundaries.
+            prefix = parent
+            while True:
+                key = f"{prefix}/node_modules/{name}" if prefix else f"node_modules/{name}"
+                if key in packages:
+                    break
+                if not prefix:
+                    raise ValueError(f"{lock_path} is missing {name} required by {parent or 'root'}")
+                prefix = prefix.rpartition("/node_modules/")[0]
+            if key not in seen:
+                entry = packages[key]
+                version = entry.get("version") if isinstance(entry, dict) else None
+                if not isinstance(version, str) or not version.strip():
+                    raise ValueError(f"{lock_path} has no valid version for {key}")
+                seen.add(key)
+                pending.append(key)
+
+
 def get_eslint(tools):
     """Return the pinned ESLint entry point, or raise if missing or unpinned."""
     manifest = json.loads((tools / "package.json").read_text(encoding="utf-8"))
@@ -63,6 +91,7 @@ def get_eslint(tools):
         locked = locked_entry.get("version") if isinstance(locked_entry, dict) else None
         if locked != pin:
             raise ValueError(f"{lock_path} locks {name} {locked}, expected {pin}")
+    _check_locked_dependencies(packages, lock_path)
     entry = tools / "node_modules" / "eslint" / "bin" / "eslint.js"
     if not entry.is_file():
         raise FileNotFoundError(f"ESLint executable is missing in {tools}")

@@ -2,7 +2,7 @@
 // if/for/while/do/else bodies). Run from the repository root;
 // app/eslint_gate.py invokes this config.
 import { DecodingMode, HtmlEntityDecoder } from "entities/decode";
-import { html, parse } from "parse5";
+import { html, InsertionMode, Parser } from "parse5";
 
 // Complete WHATWG JavaScript MIME type essence list
 // (https://mimesniff.spec.whatwg.org/#javascript-mime-type),
@@ -158,13 +158,30 @@ function lineColAt(text, offset) {
   return { line, column: offset - lastBreakEnd + 1 };
 }
 
+// parse5 8 still discards shadow hosts in its legacy select modes. Parse
+// customizable select contents in body mode, including after </template>
+// resets the insertion mode. Keep the actual select node and source offsets.
+class FrontendParser extends Parser {
+  onStartTag(token) {
+    super.onStartTag(token);
+    if (this.insertionMode === InsertionMode.IN_SELECT ||
+        this.insertionMode === InsertionMode.IN_SELECT_IN_TABLE) {
+      this._resetInsertionModeForSelect();
+    }
+  }
+
+  _resetInsertionModeForSelect() {
+    this.insertionMode = InsertionMode.IN_BODY;
+  }
+}
+
 function createHtmlScriptProcessor() {
   const blocksByFile = new Map();
   return {
     meta: { name: "aa2-html-scripts", version: "1.0.0" },
     preprocess(text, filename) {
       const blocks = [];
-      const document = parse(text, { scriptingEnabled: true, sourceCodeLocationInfo: true });
+      const document = FrontendParser.parse(text, { scriptingEnabled: true, sourceCodeLocationInfo: true });
       const shadowHosts = new Set();
       const stack = [document];
       while (stack.length) {
