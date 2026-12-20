@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx2
-from openai import OpenAI
+from openai import InternalServerError, OpenAI
 from pydantic import ValidationError
 
 from config_settings import LLMConfig
@@ -24,7 +24,7 @@ class ServerErrorRetryTests(unittest.TestCase):
         with patch.object(OpenAI, "_should_retry", autospec=True, side_effect=OpenAI._should_retry) as sdk:
             try:
                 result = self.client._should_retry(response)
-            except (ValueError, RuntimeError) as exc:
+            except (ValueError, RuntimeError, LookupError) as exc:
                 self.fail(f"Retry decision raised {exc!r}")
             sdk.assert_called_once_with(self.client, response)
             self.assertIs(expected, result)
@@ -59,13 +59,17 @@ class ServerErrorRetryTests(unittest.TestCase):
                      b'{"message":"busy","message":"reasoning_effort low is not supported"}'):
             with self.subTest(body=body[:80]), llm_provider.apply_script_split_policy():
                 response = httpx2.Response(500, content=body)
-                self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+                try:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+                except (ValueError, RuntimeError, LookupError) as exc:
+                    self.fail(f"Effort classifier raised {exc!r}")
                 self.assert_sdk_decides(response)
 
     def test_buffered_refusal_overrides_retry_header(self):
         for status in (400, 500):
             for body in (b'{"error":{"message":"reasoning_effort low is not supported"}}',
                          b'\xef\xbb\xbf{"message":"reasoning_effort low is not supported"}',
+                         b'\xef\xbb\xbfreasoning_effort low is not supported',
                          b"Conflicting thinking settings: enable_thinking=false with reasoning_effort=low"):
                 with self.subTest(status=status, body=body):
                     response = httpx2.Response(status, content=body, headers={"x-should-retry": "true"})
@@ -111,6 +115,91 @@ class ServerErrorRetryTests(unittest.TestCase):
                 with client.chat.completions.with_streaming_response.create(model="model", messages=[]):
                     self.fail("Expected a cleanup error")
             self.assertEqual(["close"], events)
+
+    def test_sdk_buffered_charset_and_utf16_json_refusals(self):
+        ok_body = {"id": "ok", "object": "chat.completion", "created": 0, "model": "model", "choices": []}
+
+        def make_handler(requests, responses):
+            queue = iter(responses)
+
+            def respond(request):
+                requests.append(request)
+                return next(queue)
+
+            return respond
+
+        refusal_cases = (
+            ("latin1-text",
+             "reasoning_effort high is not supported by modèle".encode("latin-1"),
+             {"content-type": "text/plain; charset=iso-8859-1"},
+             True),
+            ("utf16-json-declared",
+             json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
+             {"content-type": "application/json; charset=utf-16"},
+             True),
+            ("utf16-json-bom-only",
+             json.dumps({"message": "reasoning_effort high is not supported"}).encode("utf-16"),
+             {},
+             False),
+        )
+        for label, body, headers, expect_sdk_diagnostic in refusal_cases:
+            with self.subTest(case=label):
+                requests = []
+                first = httpx2.Response(500, content=body, headers=headers)
+                handler = make_handler(
+                    requests,
+                    [first, httpx2.Response(503, content=b"gateway temporarily busy")],
+                )
+                with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
+                        patch("time.sleep"):
+                    client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+                    with self.assertRaises(InternalServerError) as ctx:
+                        client.chat.completions.create(model="model", messages=[])
+                self.assertEqual(1, len(requests))
+                self.assertEqual(500, ctx.exception.status_code)
+                response_diagnostic = llm_provider.get_reasoning_effort_error(first)
+                self.assertIsNotNone(response_diagnostic)
+                self.assertEqual("error.llm.effort_unsupported", response_diagnostic["message_key"])
+                if expect_sdk_diagnostic:
+                    diagnostic = llm_provider.get_reasoning_effort_error(ctx.exception)
+                    self.assertIsNotNone(diagnostic)
+                    self.assertEqual("error.llm.effort_unsupported", diagnostic["message_key"])
+
+        retry_cases = (
+            ("latin1-transient",
+             "modèle temporarily busy".encode("latin-1"),
+             {"content-type": "text/plain; charset=iso-8859-1"}),
+            ("unknown-charset-plain",
+             b"reasoning_effort high is not supported",
+             {"content-type": "text/plain; charset=unknown-charset"}),
+            ("unknown-charset-malformed-utf8",
+             b"reasoning_effort high is not supported.\xff",
+             {"content-type": "text/plain; charset=unknown-charset"}),
+            ("malformed-utf8-refusal-prefix",
+             b"reasoning_effort high is not supported.\xff",
+             {}),
+        )
+        for label, body, headers in retry_cases:
+            with self.subTest(case=label):
+                requests = []
+                first = httpx2.Response(500, content=body, headers=headers)
+                handler = make_handler(
+                    requests,
+                    [first, httpx2.Response(200, json=ok_body)],
+                )
+                with httpx2.Client(transport=httpx2.MockTransport(handler)) as transport, \
+                        patch("time.sleep"):
+                    client = llm_provider.OpenAI(api_key="fixture", http_client=transport, max_retries=1)
+                    try:
+                        result = client.chat.completions.create(model="model", messages=[])
+                    except (ValueError, RuntimeError, LookupError, InternalServerError) as exc:
+                        self.fail(f"Retry raised {exc!r}")
+                self.assertEqual("ok", result.id)
+                self.assertEqual(2, len(requests))
+                try:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(first))
+                except (ValueError, RuntimeError, LookupError) as exc:
+                    self.fail(f"Effort classifier raised {exc!r}")
 
 
 class _FakeCompletions:

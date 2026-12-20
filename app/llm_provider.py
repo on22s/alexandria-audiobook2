@@ -73,14 +73,17 @@ def get_reasoning_effort_error(error):
         return None
     if isinstance(error, httpx2.Response):
         try:
-            # Decode strictly before checking either JSON or a plain-text
-            # template refusal. The JSON byte decoder permits lone surrogates.
-            body = error.content.decode("utf-8-sig")
-            with suppress(json.JSONDecodeError):
-                body = json.loads(body, object_pairs_hook=get_unique_json_object)
-        except (ValueError, RuntimeError):
-            # Closed streams can still be unread. Missing or malformed bodies
-            # give us no evidence to override the SDK's retry decision.
+            raw = error.content
+            # Decode JSON strictly with RFC 8259 BOM/encoding detection so
+            # UTF-8/UTF-16/UTF-32 JSON works while lone surrogates still fail.
+            try:
+                body = json.loads(raw.decode(json.detect_encoding(raw)),
+                                  object_pairs_hook=get_unique_json_object)
+            except ValueError:
+                body = raw.decode(error.charset_encoding or "utf-8-sig")
+        except (ValueError, RuntimeError, LookupError):
+            # Closed streams can still be unread. Missing, malformed, or
+            # unknown-charset bodies give us no evidence to override retry.
             return None
     else:
         body = getattr(error, "body", None)
