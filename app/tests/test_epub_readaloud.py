@@ -1199,8 +1199,13 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
         legacy = 'Un été à la plage où l’on dîne '.encode('cp1252') * 3
-        doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
-               + nav.replace(b'<ol>', b'<p>' + legacy + b'</p>' + element + b'<ol>'))
+        if element.startswith((b'<h1', b'<h2', b'<h3', b'<h4', b'<h5', b'<h6')):
+            doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                   + nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>')
+                        .replace(b'<ol>', element + b'<ol>'))
+        else:
+            doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                   + nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>' + element))
         return _put_member(source, 'OEBPS/nav.xhtml', doc.replace(b'Chapter One', title))
 
     def test_navigation_checks_later_mixed_runs_even_when_legacy_bytes_win_overall(self):
@@ -1330,7 +1335,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     f'<h2>{phrase}</h2><p title="{phrase}" data-note="{phrase}"/>').encode(name)
             info = (f'<docAuthor><text>{legacy * 3}</text></docAuthor>'
                     f'<navInfo><text>{phrase}</text></navInfo>').encode(name)
-            for member, page in (('OEBPS/nav.xhtml', nav.replace(b'<ol>', body + b'<ol>')),
+            for member, page in (('OEBPS/nav.xhtml', nav.replace(b'<body>', b'<body>' + body)),
                                  ('OEBPS/toc.ncx', _NCX.replace(b'<navMap>', info + b'<navMap>'))):
                 with self.subTest(phrase=phrase, member=member):
                     doc = declaration + page
@@ -1717,7 +1722,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
         legacy = b'Un \xe9t\xe9 \xe0 la plage o\xf9 on d\xeene ' * 3
-        nav = nav.replace(b'<ol>', b'<p>' + legacy + b'</p><ol>')
+        nav = nav.replace(b'<body>', b'<body><p>' + legacy + b'</p>')
         label = 'Café Noël'.encode()
         link = b'<a href="ch2.xhtml">Intro</a>'
         for name, tag, body in (
@@ -1849,9 +1854,10 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 (legacy, bad, b'Chapter Two', [None]),
                 (legacy, b'<span>Start</span>' + link, bad, [3])):
             with self.subTest(prefix=prefix, heading=heading):
-                section = prefix + b'<h3>' + heading + b'</h3><ol>'
                 doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
-                       + nav.replace(b'<ol>', section, 1).replace(b'Chapter Two', later))
+                       + nav.replace(b'<body>', b'<body>' + prefix, 1)
+                            .replace(b'<ol>', b'<h3>' + heading + b'</h3><ol>', 1)
+                            .replace(b'Chapter Two', later))
                 raw = _put_member(source, member, doc)
                 text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
@@ -4213,6 +4219,59 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
             build_epub_readaloud(
                 retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_inline_events_label_spacing_and_ruby_title_skip_witnesses(self):
+        # F2: pin _inline_events ruby outside_body/in_svg forwarding and
+        # mark_empty_boundaries title-skip and depth+1 label spacing behavior.
+        import xml.etree.ElementTree as ET
+
+        x = 'http://www.w3.org/1999/xhtml'
+        svg = 'http://www.w3.org/2000/svg'
+
+        def flat(el, excluded, **kwargs):
+            events = er._inline_events(el, excluded, **kwargs)
+            return ''.join(
+                value if kind == 'text' else ' '
+                for kind, value in events if kind in ('text', 'break', 'space'))
+
+        # HM33 / L2378: ruby inside _inline_events must forward outside_body
+        # so a title-only ruby outside <body> does not clear ForeignLabelSpacing._after_label.
+        ruby_out = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha</text></svg>'
+            '<ruby><title>OnlyTitle</title></ruby>'
+            f'<svg xmlns="{svg}"><text>Beta</text></svg></p>')
+        self.assertEqual('Alpha Beta', flat(ruby_out, er._EXCLUDE_METADATA, outside_body=True))
+
+        # Forwarding in_svg into _collect_ruby_element keeps nested <html><title> spoken.
+        ruby_in_svg = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha</text></svg>'
+            f'<ruby><html xmlns="{x}"><title>OnlyTitle</title></html></ruby>'
+            f'<svg xmlns="{svg}"><text>Beta</text></svg></p>')
+        self.assertEqual(
+            'AlphaOnlyTitleBeta',
+            flat(ruby_in_svg, er._EXCLUDE_METADATA, in_svg=True))
+
+        # HM32 / L2333: mark_empty_boundaries only skips <title>, not arbitrary
+        # empty SVG children like <g/>, when skip_titles=True.
+        empty_g = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan><g/></tspan>Beta</text></svg></p>')
+        self.assertEqual(
+            'Alpha Beta',
+            flat(empty_g, er._EXCLUDE_METADATA, skip_titles=True, outside_body=False))
+
+        # L2336 Witness A: mark_empty_boundaries must recurse with depth + 1 (not depth + 0,
+        # depth | 1, depth / 1, depth // 1, depth * 1, or depth ** 1).
+        nested_svg = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan>'
+            f'<span xmlns="{x}"><svg xmlns="{svg}"/></span>'
+            '</tspan>Beta</text></svg></p>')
+        self.assertEqual('AlphaBeta', flat(nested_svg, er._XHTML_BODY_EXCLUDE))
+
+        # L2336 Witness B: mark_empty_boundaries must recurse with depth + 1 (not depth ^ 1).
+        nested_tspan = ET.fromstring(
+            f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan><tspan/></tspan></text>'
+            '<tspan>Beta</tspan></svg></p>')
+        self.assertEqual('Alpha Beta', flat(nested_tspan, er._EXCLUDE_METADATA))
 
 
 if __name__ == "__main__":
