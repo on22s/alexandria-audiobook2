@@ -15,7 +15,7 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 import tts
-from audio_generation_owner import AudioGenerationCancelled
+from audio_generation_owner import AudioGenerationCancelled, get_audio_generation_owner
 from audio_take_history import AudioTakeHistory
 from book_state_transaction import ensure_book_state, get_book_operation_token
 from project import get_chunk_generation_inputs
@@ -402,6 +402,23 @@ class TakePublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unsupported receipt version'):
                 validate_take_publication({**row,KEY:{**receipt,'version':4}})
             self.assertEqual(row[KEY],receipt)
+
+
+class TakeHistoryFixtureTests(unittest.TestCase):
+    def test_use_fixture_owner_rejects_reentry_and_releases_on_exit(self):
+        with use_fixture_owner():
+            owner = get_audio_generation_owner()
+            with owner():
+                with self.assertRaisesRegex(TimeoutError, 'fixture owner mutex reentry'):
+                    with owner():
+                        self.fail('fixture owner allowed reentrant admission')
+            with owner():
+                pass
+            with self.assertRaisesRegex(RuntimeError, 'boom'):
+                with owner():
+                    raise RuntimeError('boom')
+            with owner():
+                pass
 
 
 if __name__ == '__main__':
