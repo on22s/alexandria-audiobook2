@@ -455,12 +455,21 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
         return config[speaker], revision
 
 
+def _get_voice_json_or_default(path, default):
+    """Keep optional voice and script reads on the malformed JSON fallback."""
+    try:
+        return safe_load_json(path, default=default)
+    except RecursionError as exc:
+        _warn_corrupted_json("JSON", path, "using default", exc)
+        return default
+
+
 def get_current_persona_state(speaker, version_id, script=None):
     """-> the current target, or 409. Pass `script` when it is already parsed (C32)."""
     if speaker == "NARRATOR":
         speaker = get_script_narrator_speaker()
     if script is None:
-        script = safe_load_json(SCRIPT_PATH, default=[])
+        script = _get_voice_json_or_default(SCRIPT_PATH, [])
     target = find_state_target(get_persona_state_targets(script), speaker, version_id)
     if target is None:
         raise HTTPException(status_code=409, detail="Character state changed; reload voices")
@@ -599,7 +608,7 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
                     and "persona_state" in versions[point["version_id"]]] if timeline_changed else []
     if not changed_states and not state_points:
         return after
-    script = safe_load_json(SCRIPT_PATH, default=[])
+    script = _get_voice_json_or_default(SCRIPT_PATH, [])
     targets = get_persona_state_targets(script)
     if speaker == "NARRATOR":
         speaker = get_script_narrator_speaker()
@@ -653,7 +662,7 @@ def get_script_narrator_speaker(*, script=None):
     """Resolve only the supported modern and legacy narrator spellings."""
     if script is None:
         _require_script_speaker(None)
-        script = safe_load_json(SCRIPT_PATH, default=[])
+        script = _get_voice_json_or_default(SCRIPT_PATH, [])
     speakers = {get_script_speaker(entry) for entry in script}
     for name in ("NARRATOR", "Narrator"):
         if name in speakers:
@@ -670,7 +679,7 @@ def _require_script_speaker(speaker, *, script=None):
         if not os.path.isfile(SCRIPT_PATH):
             _refuse_no_active_script()
         if speaker is not None:
-            script = safe_load_json(SCRIPT_PATH, default=[])
+            script = _get_voice_json_or_default(SCRIPT_PATH, [])
     if speaker is None:
         return
     speakers = {get_script_speaker(entry) for entry in script}
@@ -1070,7 +1079,7 @@ async def save_narrator_strategy(request: NarratorStrategyRequest):
 @router.post("/api/narrator/preview", responses=_VOICE_RESPONSES)
 async def preview_narrator(request: NarratorPreviewRequest):
     speaker = await asyncio.to_thread(get_script_narrator_speaker)
-    config = await asyncio.to_thread(safe_load_json, VOICE_CONFIG_PATH, default={})
+    config = await asyncio.to_thread(_get_voice_json_or_default, VOICE_CONFIG_PATH, {})
     narrator = dict(config.get(speaker) or {})
     narrator["narrator_strategy"] = request.strategy
     config["NARRATOR"] = narrator
@@ -1279,7 +1288,7 @@ def get_speaker_design_texts(speaker, version_id=None, book_token=None):
     """-> the selectable Voice Design texts for one speaker, or for one of its
     states (#1251). Blocking: call from a thread."""
     _require_script_speaker(speaker)
-    script = safe_load_json(SCRIPT_PATH, default=[])
+    script = _get_voice_json_or_default(SCRIPT_PATH, [])
     if version_id:
         target = require_current_state_target(speaker, version_id, book_token, script=script)
         return get_selectable_design_texts(get_state_spoken_lines(script, target))
@@ -1306,7 +1315,7 @@ def require_chosen_design_line(request):
         raise HTTPException(status_code=422, detail="Designing from a chosen line needs one character and no other options")
     if request.ref_text not in get_speaker_design_texts(request.speaker, request.state_version, request.book_token):
         raise HTTPException(status_code=422, detail="The chosen line is not one of this character's lines; reload Voices")
-    entry = safe_load_json(VOICE_CONFIG_PATH, default={}).get(request.speaker)
+    entry = _get_voice_json_or_default(VOICE_CONFIG_PATH, {}).get(request.speaker)
     if request.state_version and isinstance(entry, dict):
         entry = (entry.get("versions") or {}).get(request.state_version)
     if not isinstance(entry, dict) or not str(entry.get("description") or "").strip():
@@ -2142,6 +2151,15 @@ async def cancel_persona():
     return {"status": "cancelling"}
 
 
+def _read_voice_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        # Only decoder recursion is malformed data. Keep the caller's error policy.
+        try:
+            return json.load(f)
+        except RecursionError as exc:
+            raise ValueError("Stored JSON is too deeply nested") from exc
+
+
 @router.post("/api/persona/recover", responses=_VOICE_RESPONSES)
 async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRecoveryRequest):
     """Validate and save one externally generated persona without rerunning the batch."""
@@ -2162,8 +2180,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                 locks.enter_context(ensure_book_state(data_dir))
             snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
             token = get_book_snapshot_token(snapshot)
-            with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
-                script = json.load(f)
+            script = _read_voice_json(SCRIPT_PATH)
             if not isinstance(script, list):
                 raise ValueError("active script must be a JSON array")
             speakers = {get_script_speaker(entry) for entry in script}
@@ -3594,6 +3611,17 @@ async def suggest_voices(request: SuggestVoicesRequest = SuggestVoicesRequest())
     return await run_claimed_task_worker("voices", _suggest_voices_impl, request)
 
 
+def _refuse_invalid_suggestion_script():
+    raise HTTPException(status_code=400, detail="Script is not valid JSON.")
+
+
+def _get_suggestion_line_counts():
+    try:
+        return _script_line_counts()
+    except RecursionError:
+        _refuse_invalid_suggestion_script()
+
+
 def _suggest_voices_impl(request: SuggestVoicesRequest):
     # Sync implementation that makes a blocking LLM call and file I/O.
     # Called via asyncio.to_thread from the async endpoint above.
@@ -3603,17 +3631,15 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
         try:
-            with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
-                script = json.load(f)
+            script = _read_voice_json(SCRIPT_PATH)
         except (json.JSONDecodeError, ValueError):
-            raise HTTPException(status_code=400, detail="Script is not valid JSON.")
+            _refuse_invalid_suggestion_script()
 
         # Existing config (for persona descriptions/styles + only_unset filtering)
         voice_config = {}
         if os.path.exists(VOICE_CONFIG_PATH):
             try:
-                with open(VOICE_CONFIG_PATH, "r", encoding="utf-8") as f:
-                    voice_config = json.load(f)
+                voice_config = _read_voice_json(VOICE_CONFIG_PATH)
             except (json.JSONDecodeError, ValueError) as e:
                 _warn_corrupted_json("voice config", VOICE_CONFIG_PATH, "treating as empty", e)
                 voice_config = {}
@@ -3621,7 +3647,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
         book_token = get_book_snapshot_token(snapshot)
         book_id = get_active_book_id()
-        line_counts = _script_line_counts()
+        line_counts = _get_suggestion_line_counts()
         if request.state_version:
             if len(request.characters or []) != 1:
                 raise HTTPException(status_code=409, detail="State suggestions require the current book and one character")
@@ -3974,7 +4000,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
     identities = get_lora_candidate_id_map(catalog)
     candidates = {c["adapter_id"]: c for c in catalog}
     with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
-        counts = _script_line_counts()
+        counts = _get_suggestion_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:
             raise HTTPException(status_code=400, detail="Active book identity is required to save suggestions to a cast.")
