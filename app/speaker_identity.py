@@ -1003,7 +1003,8 @@ _GROUP_KEYWORD_RE = re.compile(
     r"\b(?:DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b"
 )
 _GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
-_COMPOUND_TAIL_WORD_RE = re.compile(r"\s.*[^\W_]")
+_GROUP_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
+_COMPOUND_TAIL_WORD_RE = re.compile(r"\s+([^\W_]+)")
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -1036,18 +1037,28 @@ _GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens
 _GROUP_SINGULAR_S_NAMES = frozenset({
     "charles", "james", "agnes", "giles", "miles", "jules", "frances",
     "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
+    "holmes", "jones", "adams",
 })
 
 
 def _is_compound_modifier_preposition(label, start, end):
     """True when a hyphen-attached preposition belongs to a compound modifier or prefix."""
-    before_hyphen = start > 0 and label[start - 1] == "-"
-    after_hyphen = end < len(label) and label[end] == "-"
+    before_hyphen = start > 0 and label[start - 1] in _GROUP_HYPHENS
+    after_hyphen = end < len(label) and label[end] in _GROUP_HYPHENS
     if not before_hyphen and not after_hyphen:
         return False
-    if not before_hyphen:
+    prefix = _GROUP_WORD_TOKEN_RE.findall(label[:start].lower())
+    if prefix and prefix[-1] in _GROUP_OR_PLURAL_HEAD_WORDS:
+        return False
+    # A prefix can be part of the noun itself, as in THE IN-CROWD.
+    if not before_hyphen and all(
+            word in {"a", "an", "the"} or word in _GROUP_PLURAL_DETERMINERS
+            for word in prefix):
         return True
-    return bool(_COMPOUND_TAIL_WORD_RE.search(label[end:]))
+    # STAND-IN CHORUS has a following noun. CREW-IN-RESIDENCE OF ...
+    # and CREW ON-CALL IN ... end the compound before another phrase.
+    following = _COMPOUND_TAIL_WORD_RE.search(label, end)
+    return bool(following and following.group(1).lower() not in _GROUP_PREPOSITIONS)
 
 
 def get_speaker_label_head(label):
@@ -1081,20 +1092,29 @@ def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
     phrase = [tok.lower() for tok in _GROUP_WORD_TOKEN_RE.findall(head_text)]
     if not phrase:
         return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
-        return False
     head = phrase[-1]
-    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
-        return True
-    if not (has_possessive or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS):
+    if head in _GROUP_EXCLUDED_PERSONAL_TITLES:
         return False
-    if ((preposition == "of" or any_preposition_quantifier)
+    # FRIENDS and BOYS also occur as surnames in titled names. Other
+    # explicit collective nouns still count after a title (LADY GUARDS).
+    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
+        return not (head in {"friends", "boys"}
+                    and any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase))
+    determined = has_possessive or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
+    if (determined and (preposition == "of" or any_preposition_quantifier)
             and head != "other" and head in _GROUP_PLURAL_DETERMINERS):
         return True
+    # Keep an unqualified name such as BENNETS singular. A complement
+    # supplies context for a bare plural such as HIKERS IN THE GROUP.
+    modifier = phrase[-2] if len(phrase) > 1 else None
+    if (modifier not in {"lady", "lord", "gentleman"}
+            and (modifier in _GROUP_EXCLUDED_PERSONAL_TITLES or not (determined or preposition))):
+        return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1].rstrip("-")
-    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
+    last_word = head_text.split()[-1].rstrip(_GROUP_HYPHENS)
+    compound = len(head) >= 2 and any(mark in last_word for mark in _GROUP_HYPHENS)
+    head_len = len(last_word) if compound else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
             and head not in _GROUP_SINGULAR_S_NAMES
@@ -1112,7 +1132,7 @@ def is_group_speaker_label(name):
         return True
     if not _GROUP_KEYWORD_RE.search(n):
         return False
-    head, _ = get_speaker_label_head(n)
+    head, preposition = get_speaker_label_head(n)
     if _GROUP_KEYWORD_RE.search(head):
         return True
     # A standalone direction such as "IN UNISON" has no speaker before the preposition.
@@ -1120,7 +1140,7 @@ def is_group_speaker_label(name):
         return True
     head, has_possessive, _ = get_speaker_head_after_possessive(head)
     return is_plural_speaker_head(
-        head, has_possessive=has_possessive, any_preposition_quantifier=True)
+        head, preposition=preposition, has_possessive=has_possessive, any_preposition_quantifier=True)
 
 
 def is_speaker_merge_allowed(variant, canonical):

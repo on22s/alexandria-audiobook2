@@ -20633,6 +20633,8 @@
     , "tests.test_speaker_identity.SplitNameSpellingTest.test_the_change_is_recorded_so_it_can_be_audited"
     , "tests.test_speaker_identity.SplitNameSpellingTest.test_the_intact_spelling_wins_even_when_the_split_one_comes_first"
     , "tests.test_speaker_identity.SplitNameSpellingTest.test_the_roster_still_wins_over_both_spellings"
+    , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_bare_and_titled_heads_before_complements"
+    , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_compound_boundaries_before_and_after_the_head"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_every_identity_mark_script_row_preserves_its_marks"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_extended_person_name_rejects_all_relation_words_and_digits"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_group_keywords_describe_the_speaker_only_in_the_head_phrase"

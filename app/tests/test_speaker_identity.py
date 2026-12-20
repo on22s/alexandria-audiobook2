@@ -1244,6 +1244,52 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 self.assertTrue(is_group_speaker_label(label))
                 self.assertFalse(is_speaker_merge_allowed(label, "CLARA"))
 
+    def test_compound_boundaries_before_and_after_the_head(self):
+        for hyphen in ("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2212"):
+            for label, head, prep in (
+                ("THE IN-HOUSE CHORUS", "THE IN-HOUSE CHORUS", None),
+                ("THE OLD IN-HOUSE CHORUS", "THE OLD IN-HOUSE CHORUS", None),
+                ("THE IN-CROWD FROM TOWN", "THE IN-CROWD ", "from"),
+                ("AN IN-CROWD", "AN IN-CROWD", None),
+                ("A BY-STANDER", "A BY-STANDER", None),
+                ("TWO IN-GROUPS", "TWO IN-GROUPS", None),
+                ("THE CREW ON-CALL TONIGHT IN THE CROWD", "THE CREW ", "on"),
+                ("THE OUT-OF-TOWN CROWD", "THE OUT-OF-TOWN CROWD", None),
+                ("THE CREW ON-CALL IN THE CROWD", "THE CREW ", "on"),
+                ("THE CREW-IN-RESIDENCE OF THE GROUP", "THE CREW-", "in"),
+                ("THE NAVIGATOR-OF-THE-GROUP FROM TOWN", "THE NAVIGATOR-", "of"),
+                ("THE CREW ON-CALL", "THE CREW ", "on"),
+                ("THE HIKERS ON-CALL IN THE GROUP", "THE HIKERS ", "on"),
+                ("THE PILOT-IN-TRAINING FROM THE GROUP", "THE PILOT-", "in"),
+            ):
+                with self.subTest(label=label, hyphen=hyphen):
+                    self.assertEqual((head.replace("-", hyphen), prep),
+                                     get_speaker_label_head(label.replace("-", hyphen)))
+            self.assertTrue(is_plural_speaker_head(f"THE CO{hyphen}EDS{hyphen}"))
+            self.assertFalse(is_plural_speaker_head(f"THE WES{hyphen}"))
+            self.assertFalse(is_plural_speaker_head(f"THE AB{hyphen}S"))
+
+    def test_bare_and_titled_heads_before_complements(self):
+        for head in ("THE LADY GUARDS", "LADY GUARDS", "LORD GUARDS", "THE LADY KNIGHTS",
+                     "GENTLEMAN FARMERS", "HIKERS", "HORSEMEN", "THE DR. VANCE FANS"):
+            with self.subTest(plural=head):
+                self.assertTrue(is_plural_speaker_head(head, preposition="in"))
+                self.assertTrue(is_group_speaker_label(f"{head} IN THE CROWD"))
+        for head in ("GUIDE", "GUARD", "CAPTAIN", "BOSS", "PRINCESS", "LADY CLARA",
+                     "THE LADY", "LADY VANCE", "MRS. VANCE", "DR. SMITH", "EX-MRS. VANCE",
+                     "MR. HOLMES", "MR. JONES", "DR. ADAMS", "LADY ADAMS", "DR. WELLS",
+                     "HOLMES", "JONES", "DAVIS",
+                     "VES", "WES", "MRS.", "MS.", "THE EX-MRS.", "THE LADY FRIENDS", "THE DR. WELLS"):
+            with self.subTest(singular=head):
+                self.assertFalse(is_plural_speaker_head(head, preposition="in"))
+                self.assertFalse(is_group_speaker_label(f"{head} IN THE CROWD"))
+        self.assertTrue(is_plural_speaker_head("GENTLEMAN FARMERS"))
+        self.assertTrue(is_plural_speaker_head("LADY GUARDS"))
+        self.assertTrue(is_plural_speaker_head("LORD KNIGHTS"))
+        self.assertTrue(is_plural_speaker_head("FARMERS", has_possessive=True))
+        self.assertFalse(is_plural_speaker_head("MR. O'SULLIVAN BOYS"))
+        self.assertFalse(is_plural_speaker_head("HIKERS"))
+
     def test_plural_and_quantified_heads_before_group_prepositional_phrase(self):
         for word in (
             "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet",

@@ -1224,6 +1224,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "GIRL IN RED (VOICES)", "BOY IN BLUE (BOTH)", "STRANGER AT DOOR (EVERYONE)",
             "THE MAN IN BLACK ( DUAL )", "THE CO-EDS", "THE A-BS", "THE CO-EDS-OF-THE-WEST",
             "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
+            "LORD GUARDS IN THE HALL", "GENTLEMAN FARMERS", "GUARDS OF THE PALACE",
+            "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
             "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
         ):
             self.assertIs(True, cast_list._is_cast_group_or_plural_label(is_group), repr(is_group))
@@ -1664,6 +1666,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         # both CLI modes, while singular prepositional descriptions and titles preserve aliases.
         for label, expect_two_refused in (
             ("THE IN-HOUSE CHORUS", True),
+            ("THE IN\u2011HOUSE CHORUS", True),
+            ("THE CREW ON-CALL IN THE CROWD", True),
+            ("THE CREW-IN-RESIDENCE OF THE GROUP", True),
+            ("THE LADY GUARDS IN THE CROWD", True),
+            ("THE LADY KNIGHTS IN THE CROWD", True),
+            ("HIKERS IN THE GROUP", True),
             ("THE IN-CROWD", True),
             ("THE OUT-OF-TOWN CROWD", True),
             ("TWO MEN IN THE CROWD", True),
@@ -1699,6 +1707,9 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE LEADER OF THE CHORUS",
             "THE FRIEND OF EVERYONE", "THE MAN OF MANY VOICES", "A GUIDE-FOR-THE-GROUP",
             "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
+            "THE NAVIGATOR-OF-THE-GROUP FROM TOWN", "GUIDE IN THE GROUP",
+            "MR. HOLMES IN THE CROWD", "LADY VANCE IN THE CROWD",
+            "DR. SMITH'S ASSISTANT IN THE GROUP", "MRS. VANCE OF THE COMMITTEE",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
         ):
             rows = [{"name": label, "aliases": ["CLARA", "MAYA"]}]
