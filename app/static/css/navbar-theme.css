@@ -50,3 +50,19 @@ html[data-theme="pc98-dark"] {
     --nav-control:        #dddddd;
     --nav-control-border: #000000;
 }
+
+/* Status-pill alerts sit on a dark surface in every non-PC-98 theme; Bootstrap's
+   #dc3545 fails AA there (2.06:1 to 3.68:1). Lighten to #f1aeb5 (5.10:1+). */
+html:not([data-theme^="pc98"]) .navbar .status-pill .text-danger {
+    color: #f1aeb5 !important;
+}
+
+/* Brand and night Advanced toggle sit on dark navbar/accent fills where
+   --accent-strong / --accent focus outlines drop under 3:1 (#3521). */
+html:not([data-theme^="pc98"]) .navbar .navbar-brand:focus-visible {
+    outline-color: #fff;
+}
+
+html[data-theme="night"] #navbarNav #advancedNavDropdown:focus-visible {
+    outline-color: #fff;
+}

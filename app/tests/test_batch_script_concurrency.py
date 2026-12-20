@@ -8,21 +8,40 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from routers import script
+from routers import script, scripts_library
 from tests.test_support import capture_script_worker_starts
 import three_pass_generate as tp
 
 
 class OwnedScriptTestCase(unittest.TestCase):
     def setUp(self):
-        state=copy.deepcopy(core.process_state)
-        for value in state.values():value['running']=False
-        for owner,name,value in ((core,'process_state',state),(script,'process_state',state),
-                                 (core,'_task_claims',{}),(core,'_gpu_leases',{})):
-            context=patch.object(owner,name,value);context.start();self.addCleanup(context.stop)
-        for context in (patch.object(core,'acquire_gpu_lock',return_value=None),
-                        patch.object(core,'llm_is_on_this_gpu',return_value=True)):
-            context.start();self.addCleanup(context.stop)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        data = root / "data"
+        data.mkdir()
+        (root / "api-logs").mkdir()
+        state = copy.deepcopy(core.process_state)
+        for value in state.values():
+            value["running"] = False
+        for owner, name, value in (
+                (core, "process_state", state),
+                (script, "process_state", state),
+                (core, "_task_claims", {}),
+                (core, "_gpu_leases", {}),
+                (core, "DATA_DIR", str(data)),
+                (script, "DATA_DIR", str(data)),
+                (scripts_library, "DATA_DIR", str(data)),
+                (core, "RUN_HISTORY_DIR", str(root / "run_history")),
+                (core, "API_LOG_DIR", str(root / "api-logs")),
+        ):
+            context = patch.object(owner, name, value)
+            context.start()
+            self.addCleanup(context.stop)
+        for context in (patch.object(core, "acquire_gpu_lock", return_value=None),
+                        patch.object(core, "llm_is_on_this_gpu", return_value=True)):
+            context.start()
+            self.addCleanup(context.stop)
         self.addCleanup(core.release_pending_task_claims)
 
 
@@ -544,6 +563,50 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
         self.assertEqual(400, ctx.exception.status_code)
         self.assertIn("write back in one reply", ctx.exception.detail)
         claim.assert_not_called()
+
+
+class OwnedScriptIsolationTests(unittest.TestCase):
+    def test_owned_script_test_case_isolates_data_dir_and_task_locks(self):
+        from task_ownership import acquire_task_lease
+
+        def stat_key(path):
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                return None
+            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+        with tempfile.TemporaryDirectory() as outer_tmp:
+            outer_lock = Path(outer_tmp) / ".task_ownership" / "task-batch_script.lock"
+            with patch.object(core, "DATA_DIR", outer_tmp), \
+                    patch.object(script, "DATA_DIR", outer_tmp), \
+                    patch.object(scripts_library, "DATA_DIR", outer_tmp), \
+                    acquire_task_lease(outer_tmp, "batch_script", ["batch_script"]):
+                before_lock = stat_key(outer_lock)
+                self.assertIsNotNone(before_lock)
+                case = OwnedScriptTestCase()
+                case.setUp()
+                isolated_dir = Path(core.DATA_DIR)
+                try:
+                    self.assertNotEqual(os.path.realpath(outer_tmp), os.path.realpath(core.DATA_DIR))
+                    self.assertEqual(core.DATA_DIR, script.DATA_DIR)
+                    self.assertEqual(core.DATA_DIR, scripts_library.DATA_DIR)
+                    self.assertEqual(
+                        os.path.realpath(isolated_dir.parent / "run_history"),
+                        os.path.realpath(core.RUN_HISTORY_DIR),
+                    )
+                    self.assertEqual(
+                        os.path.realpath(isolated_dir.parent / "api-logs"),
+                        os.path.realpath(core.API_LOG_DIR),
+                    )
+                    core.claim_gpu_task("batch_script", defer_process_state=True)
+                    isolated_lock = isolated_dir / ".task_ownership" / "task-batch_script.lock"
+                    self.assertTrue(isolated_lock.exists())
+                finally:
+                    case.doCleanups()
+                self.assertEqual(os.path.realpath(outer_tmp), os.path.realpath(core.DATA_DIR))
+                self.assertFalse(isolated_dir.exists())
+                self.assertEqual(before_lock, stat_key(outer_lock))
 
 
 if __name__ == "__main__":
