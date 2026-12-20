@@ -1332,6 +1332,100 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 self.assertEqual({"themen"}, conflicts)
                 self.assertEqual([rows[0], {"name": "BOB", "aliases": []}], merged)
 
+    def test_cast_counts_use_the_immediately_preceding_modifier_without_wrapping(self):
+        for label, expected in (
+            ("TWO UNIT EX-MRS", True),
+            ("THE BLUE UNIT TWO EX-MRS", False),
+            ("MARY-JONES", False),
+            ("TWO MARY-JONES", True),
+        ):
+            with self.subTest(label=label):
+                self.assertIs(expected, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_claimants_exclude_empty_self_and_previously_contested_keys(self):
+        owner_key = K("ALICE").encode().decode()
+        self.assertIsNot(owner_key, K("ALICE"))
+        rows = [("ALICE", owner_key, ["...", "ALÍCE", "BETH", "CAROL"])]
+        self.assertEqual({"carol": {"ALICE", "BOB"}}, cast_list._get_alias_claimants(
+            {"carol": "BOB"}, rows, contested={"beth"}))
+
+    def test_canonical_self_echo_does_not_contest_a_prior_accent_collision(self):
+        # Earlier saved casts can have an alias and a canonical that differ by accent.
+        previous = [{"name": "ALICE", "aliases": ["JOSÉ"]}, {"name": "JOSE", "aliases": []}]
+        echo = [{"name": "JOSE", "aliases": ["JOSE"]}]
+        self.assertEqual((previous, [], frozenset()), cast_list.merge_cast_window(previous, echo))
+
+    def test_unrelated_contest_preserves_group_evidence_without_adding_an_alias(self):
+        alice = ("alice", frozenset({"themen"}), frozenset({"ALICE", "THE MEN"}))
+        zoe = ("zoe", frozenset({"beth"}), frozenset({"ZOE", "BETH"}))
+        prior = {"alice": alice, "themen": alice, "zoe": zoe, "beth": zoe}
+        claim = {"name": "BOB", "aliases": ["BETH"]}
+        text = "Bob met Alice, Carol and the women."
+        for row, expected in (
+            ({"name": "ALICE", "aliases": ["CAROL"]}, cast_list._GROUP_TOO_MANY_ALIASES_REASON),
+            ({"name": "THE WOMEN", "aliases": ["CAROL"]}, None),
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(expected, cast_list._get_group_rows_refusal_reason(
+                    [claim, row], text, set(prior), prior))
+        # The exclusion set is keyword-only, distinct from the prior roster.
+        parsed = [("BOB", "bob", {"beth", "carol"})]
+        self.assertEqual({"bob": (frozenset({"BOB"}), {"carol"})},
+                         cast_list._resolve_person_combined_aliases(parsed, prior, contested={"beth"}))
+        with self.assertRaises(TypeError):
+            cast_list._resolve_person_combined_aliases(parsed, prior, {"beth"})
+
+    def test_group_admission_skips_unusable_keys_and_checks_the_following_aliases(self):
+        # The circled capital is attested but has no speaker identity key.
+        text = "The men met Ⓐ, Carol and Dave."
+        self.assertTrue(cast_list.get_cast_label_attestation("Ⓐ", text))
+        self.assertEqual("", K("Ⓐ"))
+        for aliases, expected in (
+            (["Ⓐ", "CAROL"], None),
+            (["Ⓐ", "CAROL", "DAVE"], cast_list._GROUP_TOO_MANY_ALIASES_REASON),
+        ):
+            with self.subTest(aliases=aliases):
+                self.assertEqual(expected, cast_list._get_group_rows_refusal_reason(
+                    [{"name": "THE MEN", "aliases": aliases}], text, set()))
+
+    def test_lost_alias_alone_does_not_reopen_a_prior_person_with_two_aliases(self):
+        alice = ("alicebob", frozenset({"carol", "dave"}), frozenset({"ALICEBOB", "CAROL", "DAVE"}))
+        zoe = ("zoe", frozenset({"beth"}), frozenset({"ZOE", "BETH"}))
+        prior = dict.fromkeys(("alicebob", "carol", "dave"), alice)
+        prior.update(dict.fromkeys(("zoe", "beth"), zoe))
+        rows = [{"name": "ALICE/BOB", "aliases": ["BETH"]}]
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, "", set(prior), prior))
+        # A real new claim after the contested alias still counts.
+        rows[0]["aliases"].append("MARA")
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(rows, "Then Mara spoke.", set(prior), prior))
+
+    def test_prior_canonical_is_not_a_contestable_alias_regardless_of_key_identity(self):
+        key = K("THE MEN")
+        copy = key.encode().decode()
+        self.assertEqual(key, copy)
+        self.assertIsNot(key, copy)
+        prior = {key: (copy, frozenset(), frozenset({"THE MEN"}))}
+        rows = [{"name": "ALICE", "aliases": ["THE MEN", "CAROL"]}]
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(
+                             rows, "Alice met Carol.", set(prior), prior))
+
+    def test_identical_echo_does_not_mark_another_owners_accent_variant_as_a_group(self):
+        previous = [{"name": "ALICE", "aliases": ["THÉMEN"]}, {"name": "BOB", "aliases": ["THEMEN"]}]
+        alice = ("alice", frozenset({"themen"}), frozenset({"ALICE", "THÉMEN"}))
+        bob = ("bob", frozenset({"themen"}), frozenset({"BOB", "THEMEN"}))
+        prior = {"alice": alice, "bob": bob, "themen": bob}
+        name = "THE MEN"
+        echo = name.encode().decode()
+        self.assertEqual(name, echo)
+        self.assertIsNot(name, echo)
+        rows = [{"name": name, "aliases": [echo]}, {"name": "ALICE", "aliases": ["CAROL"]}]
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+            rows, "Then Carol spoke.", set(prior), prior))
+        self.assertEqual(([{"name": "ALICE", "aliases": ["THÉMEN", "CAROL"]}, previous[1]], [], frozenset()),
+                         cast_list.merge_cast_window(previous, rows))
+
     def test_prior_spaced_group_alias_blocks_second_person_in_merge_and_incremental_cli(self):
         for canonical, prior_label, group_alias in (
             ("ALICE", "THEMEN", "THE MEN"),
