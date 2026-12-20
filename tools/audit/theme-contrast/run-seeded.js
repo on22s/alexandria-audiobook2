@@ -49,44 +49,95 @@ function getFreePort() {
   });
 }
 
-async function waitForSeededServer(baseUrl, child, logChunks, timeoutMs = 60000) {
+async function waitForSeededServer(baseUrl, child, logChunks, timeoutMs = 60000, spawnState = null) {
   const deadline = Date.now() + timeoutMs;
   let lastError = 'server did not respond';
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Server exited early with code ${child.exitCode}:\n${logChunks.join('').slice(-2000)}`);
+  let spawnErr = spawnState && spawnState.error ? spawnState.error : null;
+  let onError = null;
+  let wakeOnError = null;
+  const handleError = (error) => {
+    spawnErr = error;
+    if (spawnState) {
+      spawnState.error = error;
     }
-    try {
-      const [voicesRes, chunksRes, reportsRes] = await Promise.all([
-        fetch(`${baseUrl}api/voices`),
-        fetch(`${baseUrl}api/chunks/status`),
-        fetch(`${baseUrl}api/reports`),
-      ]);
-      if (voicesRes.ok && chunksRes.ok && reportsRes.ok) {
-        const [voices, chunks, reports] = await Promise.all([
-          voicesRes.json(),
-          chunksRes.json(),
-          reportsRes.json(),
-        ]);
-        if (Array.isArray(voices) && voices.length > 0
-            && chunks && Array.isArray(chunks.chunks) && chunks.chunks.length > 0
-            && Array.isArray(reports) && reports.length > 0) {
-          return {
-            voices: voices.length,
-            chunks: chunks.chunks.length,
-            reports: reports.length,
-          };
-        }
-        lastError = `seeded endpoints returned empty counts (voices=${voices?.length}, chunks=${chunks?.chunks?.length}, reports=${reports?.length})`;
-      } else {
-        lastError = `HTTP status voices=${voicesRes.status} chunks=${chunksRes.status} reports=${reportsRes.status}`;
-      }
-    } catch (error) {
-      lastError = error.message;
+    if (wakeOnError) {
+      wakeOnError();
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  };
+  if (spawnState && Array.isArray(spawnState.waiters)) {
+    spawnState.waiters.push(handleError);
+  } else if (child && typeof child.once === 'function') {
+    onError = handleError;
+    child.once('error', onError);
   }
-  throw new Error(`Timed out waiting for seeded server (${lastError}):\n${logChunks.join('').slice(-2000)}`);
+  try {
+    while (Date.now() < deadline) {
+      if (spawnErr || (spawnState && spawnState.error)) {
+        const err = spawnErr || spawnState.error;
+        throw new Error(`Failed to start seeded server: ${err.message}`);
+      }
+      if (child.exitCode !== null) {
+        throw new Error(`Server exited early with code ${child.exitCode}:\n${logChunks.join('').slice(-2000)}`);
+      }
+      try {
+        const [voicesRes, chunksRes, reportsRes] = await Promise.all([
+          fetch(`${baseUrl}api/voices`),
+          fetch(`${baseUrl}api/chunks/status`),
+          fetch(`${baseUrl}api/reports`),
+        ]);
+        if (voicesRes.ok && chunksRes.ok && reportsRes.ok) {
+          const [voices, chunks, reports] = await Promise.all([
+            voicesRes.json(),
+            chunksRes.json(),
+            reportsRes.json(),
+          ]);
+          if (Array.isArray(voices) && voices.length > 0
+              && chunks && Array.isArray(chunks.chunks) && chunks.chunks.length > 0
+              && Array.isArray(reports) && reports.length > 0) {
+            return {
+              voices: voices.length,
+              chunks: chunks.chunks.length,
+              reports: reports.length,
+            };
+          }
+          lastError = `seeded endpoints returned empty counts (voices=${voices?.length}, chunks=${chunks?.chunks?.length}, reports=${reports?.length})`;
+        } else {
+          lastError = `HTTP status voices=${voicesRes.status} chunks=${chunksRes.status} reports=${reportsRes.status}`;
+        }
+      } catch (error) {
+        if (spawnErr || (spawnState && spawnState.error)) {
+          const err = spawnErr || spawnState.error;
+          throw new Error(`Failed to start seeded server: ${err.message}`);
+        }
+        lastError = error.message;
+      }
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          wakeOnError = null;
+          resolve();
+        }, 250);
+        wakeOnError = () => {
+          clearTimeout(timer);
+          wakeOnError = null;
+          resolve();
+        };
+        if (spawnErr || (spawnState && spawnState.error)) {
+          wakeOnError();
+        }
+      });
+    }
+    throw new Error(`Timed out waiting for seeded server (${lastError}):\n${logChunks.join('').slice(-2000)}`);
+  } finally {
+    if (spawnState && Array.isArray(spawnState.waiters)) {
+      const idx = spawnState.waiters.indexOf(handleError);
+      if (idx !== -1) {
+        spawnState.waiters.splice(idx, 1);
+      }
+    }
+    if (child && onError && typeof child.removeListener === 'function') {
+      child.removeListener('error', onError);
+    }
+  }
 }
 
 function runChildScript(scriptPath, env) {
@@ -105,7 +156,7 @@ function runChildScript(scriptPath, env) {
 }
 
 async function stopServer(child) {
-  if (!child || child.exitCode !== null) {
+  if (!child || !child.pid || child.exitCode !== null) {
     return;
   }
   child.kill('SIGTERM');
@@ -118,7 +169,13 @@ async function stopServer(child) {
   });
   if (!exited && child.exitCode === null) {
     child.kill('SIGKILL');
-    await new Promise((resolve) => child.once('exit', resolve));
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 2000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 }
 
@@ -134,14 +191,15 @@ async function main() {
   const configuredDir = process.env.AA2_SEED_DATA_DIR || null;
   const seeded = seedProject(configuredDir, { force: Boolean(configuredDir && process.env.AA2_SEED_FORCE === '1') });
   const keepDir = Boolean(configuredDir) || process.env.AA2_KEEP_SEED_DIR === '1';
-  const port = await getFreePort();
-  const baseUrl = `http://127.0.0.1:${port}/`;
-  const python = findPython();
   const logChunks = [];
   let server = null;
   let exitCode = 0;
 
   try {
+    const port = await getFreePort();
+    const baseUrl = `http://127.0.0.1:${port}/`;
+    const python = findPython();
+    const spawnState = { error: null, waiters: [] };
     server = spawn(
       python,
       ['-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', String(port)],
@@ -152,10 +210,16 @@ async function main() {
         shell: false,
       }
     );
+    server.on('error', (error) => {
+      spawnState.error = error;
+      for (const notify of spawnState.waiters) {
+        notify(error);
+      }
+    });
     server.stdout.on('data', (chunk) => logChunks.push(chunk.toString('utf8')));
     server.stderr.on('data', (chunk) => logChunks.push(chunk.toString('utf8')));
 
-    const counts = await waitForSeededServer(baseUrl, server, logChunks);
+    const counts = await waitForSeededServer(baseUrl, server, logChunks, 60000, spawnState);
     console.log(`Seeded server ready at ${baseUrl} (${JSON.stringify(counts)})`);
 
     const auditEnv = {
@@ -187,4 +251,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { ALLOWED_SCRIPTS, findPython, getFreePort, waitForSeededServer, main };
+module.exports = { ALLOWED_SCRIPTS, findPython, getFreePort, waitForSeededServer, stopServer, main };

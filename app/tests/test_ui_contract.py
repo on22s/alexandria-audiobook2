@@ -789,6 +789,11 @@ const nonEmptyDir = process.env.NON_EMPTY_DIR;
 
 assert.throws(() => seeder.seedProject(repoRoot), /repository checkout/);
 assert.throws(() => seeder.seedProject(path.join(repoRoot, 'tools', 'audit', 'nope')), /repository checkout/);
+const fakeCheckout = path.resolve(path.sep, 'fictitious-checkout-root');
+assert.strictEqual(seeder.isPathInside(path.join(fakeCheckout, '..foo'), fakeCheckout), true);
+assert.strictEqual(seeder.isPathInside(path.join(fakeCheckout, '..foo', 'nested'), fakeCheckout), true);
+assert.strictEqual(seeder.isPathInside(path.join(path.dirname(fakeCheckout), 'outside'), fakeCheckout), false);
+assert.throws(() => seeder.assertOutsideRepo(path.join(fakeCheckout, '..foo'), fakeCheckout), /repository checkout/);
 if (process.env.SYMLINK_PATH) {
   assert.throws(() => seeder.seedProject(path.join(process.env.SYMLINK_PATH, 'sub')), /repository checkout/);
 }
@@ -855,6 +860,461 @@ assert(fs.existsSync(path.join(seedDir, seeder.SEED_MARKER_FILE)));
             )
             self.assertEqual(0, api_res.returncode, api_res.stdout + api_res.stderr)
 
+            bad_spawn_tmp = Path(tmpdir) / 'bad-spawn-tmp'
+            bad_spawn_tmp.mkdir()
+            bad_env = dict(os.environ)
+            bad_env['TMPDIR'] = str(bad_spawn_tmp)
+            bad_env['TEMP'] = str(bad_spawn_tmp)
+            bad_env['TMP'] = str(bad_spawn_tmp)
+            bad_env['AA2_PYTHON'] = str(bad_spawn_tmp / 'missing-python-exe')
+            bad_env.pop('AA2_SEED_DATA_DIR', None)
+            bad_env.pop('AA2_KEEP_SEED_DIR', None)
+            bad_res = subprocess.run(
+                ['node', str(audit_dir / 'run-seeded.js'), 'focus-audit.js'],
+                env=bad_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertNotEqual(0, bad_res.returncode, bad_res.stdout + bad_res.stderr)
+            self.assertEqual([], list(bad_spawn_tmp.iterdir()), 'run-seeded.js leaked temporary seed directory on spawn error')
+
+    def test_focus_audit_evaluates_composite_halo_and_single_collector(self):
+        """#3520: composite outer box-shadow halos are evaluated accurately and background collection has one source."""
+        import os
+        import subprocess
+        import tempfile
+
+        script = r"""
+const assert = require('assert');
+const vm = require('vm');
+const audit = require(process.env.FOCUS_AUDIT_PATH);
+
+// PC-98 dark #skip-main-link: black outline over yellow 6px zero-blur outer box-shadow on black page.
+const pc98DarkSkip = audit.evaluateFocusStyle({
+  outlineStyle: 'solid',
+  outlineWidth: '3px',
+  outlineOffset: '2px',
+  outlineColor: 'rgb(0, 0, 0)',
+  boxShadow: 'rgb(85, 136, 204) 1px 1px 0px 0px inset, rgb(0, 0, 0) -1px -1px 0px 0px inset, rgb(255, 238, 102) 0px 0px 0px 6px',
+  bg: 'rgb(0, 0, 0)',
+  surfaceLayers: ['rgb(0, 0, 0)'],
+});
+assert.strictEqual(pc98DarkSkip.ok, true);
+assert.strictEqual(pc98DarkSkip.surfaceBg, 'rgb(255, 238, 102)');
+assert(pc98DarkSkip.ratio > 17 && pc98DarkSkip.ratio < 18, `expected ~17.67, got ${pc98DarkSkip.ratio}`);
+
+// PC-98 light #skip-main-link / active nav-link: gold outline over black 6px halo on light surface.
+const pc98LightSkip = audit.evaluateFocusStyle({
+  outlineStyle: 'solid',
+  outlineWidth: '3px',
+  outlineOffset: '2px',
+  outlineColor: 'rgb(255, 204, 0)',
+  boxShadow: 'rgb(0, 0, 0) 0px 0px 0px 6px',
+  bg: 'rgb(221, 221, 221)',
+  surfaceLayers: ['rgb(221, 221, 221)'],
+});
+assert.strictEqual(pc98LightSkip.ok, true);
+assert.strictEqual(pc98LightSkip.surfaceBg, 'rgb(0, 0, 0)');
+assert(pc98LightSkip.ratio > 13);
+
+// Low-contrast single-color outline without halo must still fail.
+const lowSingle = audit.evaluateFocusStyle({
+  outlineStyle: 'solid',
+  outlineWidth: '3px',
+  outlineOffset: '2px',
+  outlineColor: 'rgb(20, 24, 32)',
+  boxShadow: 'none',
+  bg: 'rgb(255, 255, 255)',
+  surfaceLayers: ['rgb(16, 20, 28)'],
+});
+assert.strictEqual(lowSingle.ok, false);
+assert(lowSingle.ratio < 3);
+
+// Same-color dark halo on dark page must still fail.
+const darkOnDarkHalo = audit.evaluateFocusStyle({
+  outlineStyle: 'solid',
+  outlineWidth: '3px',
+  outlineOffset: '2px',
+  outlineColor: 'rgb(0, 0, 0)',
+  boxShadow: 'rgb(0, 0, 0) 0px 0px 0px 6px',
+  bg: 'rgb(0, 0, 0)',
+  surfaceLayers: ['rgb(0, 0, 0)'],
+});
+assert.strictEqual(darkOnDarkHalo.ok, false);
+assert(darkOnDarkHalo.ratio < 3);
+
+// Non-covering shadows (blurred, offset, narrow spread, inset) must not mask a low-contrast outline.
+for (const badShadow of [
+  'rgb(255, 238, 102) 0px 0px 4px 6px',
+  'rgb(255, 238, 102) 2px 2px 0px 6px',
+  'rgb(255, 238, 102) 0px 0px 0px 4px',
+  'rgb(255, 238, 102) 0px 0px 0px 6px inset',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(0, 0, 0)',
+    boxShadow: badShadow,
+    bg: 'rgb(0, 0, 0)',
+    surfaceLayers: ['rgb(0, 0, 0)'],
+  });
+  assert.strictEqual(res.ok, false, `expected failure for shadow: ${badShadow}`);
+}
+
+// Verify the single injected browser helper script computes translucent layers identically.
+const browserContext = { window: {} };
+vm.runInNewContext([
+  'window.__aa2FocusAuditHelpers = (() => {',
+  audit.parseRgba.toString(),
+  audit.collectBackgroundLayers.toString(),
+  'return { parseRgba, collectBackgroundLayers };',
+  '})();',
+].join('\n'), browserContext);
+const htmlNode = { tagName: 'HTML', parentElement: null, _bg: 'rgb(255, 255, 255)' };
+const panelNode = { tagName: 'DIV', parentElement: htmlNode, _bg: 'rgba(0, 0, 0, 0.4)' };
+const buttonNode = { tagName: 'BUTTON', parentElement: panelNode, _bg: 'rgb(255, 255, 255)' };
+const layers = browserContext.window.__aa2FocusAuditHelpers.collectBackgroundLayers(
+  buttonNode,
+  (node) => ({ backgroundColor: node._bg }),
+  { includeSelf: false }
+);
+assert.deepStrictEqual(Array.from(layers), ['rgba(0, 0, 0, 0.4)', 'rgb(255, 255, 255)']);
+assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)');
+"""
+        audit_dir = STATIC.parent.parent / 'tools/audit/theme-contrast'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = dict(os.environ)
+            env['FOCUS_AUDIT_PATH'] = str(audit_dir / 'focus-audit.js')
+            env['FOCUS_OUT_DIR'] = tmpdir
+            result = subprocess.run(
+                ['node', '-e', script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_theme_contrast_tab_revisit_and_stale_node_recovery(self):
+        """#3520: prepareSeededTab waits for delayed revisits and focus/hover audits recover or report stale nodes."""
+        import os
+        import subprocess
+        import tempfile
+
+        script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const Module = require('module');
+const path = require('path');
+
+const seeder = require(process.env.SEED_PROJECT_PATH);
+const focusAudit = require(process.env.FOCUS_AUDIT_PATH);
+const hoverAudit = require(process.env.HOVER_AUDIT_PATH);
+const outDir = process.env.AUDIT_OUT_DIR;
+
+async function testDelayedTabRevisit() {
+  let cards = [{ isConnected: true, id: 'old-1' }, { isConnected: true, id: 'old-2' }];
+  const originalCard = cards[0];
+  let refreshFinished = false;
+  const origWindow = global.window;
+  const origDocument = global.document;
+  try {
+    global.window = {
+      fetch: async () => ({ ok: true }),
+      loadReports: () => new Promise((resolve) => {
+        setTimeout(() => {
+          for (const c of cards) {
+            c.isConnected = false;
+          }
+          cards = [{ isConnected: true, id: 'new-1' }, { isConnected: true, id: 'new-2' }];
+          refreshFinished = true;
+          resolve();
+        }, 80);
+      }),
+    };
+    global.document = {
+      querySelector: (sel) => {
+        if (sel === '[data-tab="reports"]') {
+          return {
+            click: () => {
+              global.window.loadReports();
+            },
+          };
+        }
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === '#reports-list .report-list-item') {
+          return cards;
+        }
+        return [];
+      },
+    };
+    const fakePage = {
+      evaluate: async (fn, arg) => fn(arg),
+    };
+    await seeder.activateAuditTab(fakePage, 'reports');
+    assert.strictEqual(refreshFinished, false, 'delayed refresh should still be pending immediately after click');
+    await seeder.prepareSeededTab(fakePage, 'reports', { timeoutMs: 2000, quietMs: 20 });
+    assert.strictEqual(refreshFinished, true, 'prepareSeededTab must wait for delayed refresh to finish');
+    assert.strictEqual(originalCard.isConnected, false, 'pre-existing stale card must be replaced before returning');
+    assert.strictEqual(cards[0].id, 'new-1');
+  } finally {
+    global.window = origWindow;
+    global.document = origDocument;
+  }
+}
+
+function makeControl(tag, id) {
+  const attrs = new Map();
+  const parent = {
+    tagName: 'DIV',
+    parentElement: null,
+    _computedStyle: { backgroundColor: 'rgb(255, 255, 255)', display: 'block', visibility: 'visible' },
+  };
+  return {
+    tagName: tag.toUpperCase(),
+    id,
+    textContent: id,
+    parentElement: parent,
+    _computedStyle: {
+      visibility: 'visible',
+      display: 'block',
+      backgroundColor: 'rgb(255, 255, 255)',
+      color: 'rgb(10, 10, 10)',
+      outlineStyle: 'solid',
+      outlineWidth: '2px',
+      outlineColor: 'rgb(10, 88, 202)',
+      outlineOffset: '2px',
+      boxShadow: 'none',
+    },
+    getBoundingClientRect: () => ({ width: 80, height: 32 }),
+    closest: () => null,
+    matches: () => false,
+    hasAttribute: (k) => k === 'href',
+    removeAttribute: (k) => attrs.delete(k),
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+  };
+}
+
+async function testFocusStaleNode(mode) {
+  const outFile = path.join(outDir, `focus_${mode}.json`);
+  process.env.AA2_FOCUS_OUT = outFile;
+  process.env.AA2_REQUIRE_SEEDED = '0';
+  process.exitCode = 0;
+  let currentTab = 'home';
+  let staleCount = 0;
+  const guide = makeControl('a', 'guide-1');
+  const help = makeControl('button', 'help-1');
+  const tagged = new Map();
+  const origLoad = Module._load;
+  const origDocument = global.document;
+  const origGetComputedStyle = global.getComputedStyle;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'puppeteer-core') {
+      return {
+        launch: async () => ({
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => ({ ok: () => true, status: () => 200 }),
+            createCDPSession: async () => ({
+              send: async (method, params) => {
+                if (method === 'DOM.getDocument') {
+                  return { root: { nodeId: 1 } };
+                }
+                if (method === 'DOM.querySelector') {
+                  const m = /data-focus-audit-id="(\d+)"/.exec(params.selector || '');
+                  return { nodeId: m ? Number(m[1]) + 10 : 0 };
+                }
+                if (method === 'CSS.forcePseudoState' && currentTab === 'home') {
+                  const isClear = Array.isArray(params.forcedPseudoClasses) && params.forcedPseudoClasses.length === 0;
+                  if (mode === 'transient' && isClear && staleCount === 0) {
+                    staleCount += 1;
+                    throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id');
+                  }
+                  if (mode === 'persistent' && !isClear) {
+                    throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id');
+                  }
+                }
+                return {};
+              },
+            }),
+            evaluate: async (fn, arg) => {
+              if (typeof arg === 'string' && fn.toString().includes('.tab-content')) {
+                currentTab = arg;
+                return undefined;
+              }
+              if (Array.isArray(arg)) {
+                tagged.clear();
+                global.document = {
+                  querySelectorAll: (sel) => {
+                    if (currentTab !== 'home') {
+                      return [];
+                    }
+                    if (sel === '.task-guide-card') {
+                      return [guide];
+                    }
+                    if (sel === '.help-disabled-control') {
+                      return [help];
+                    }
+                    return [];
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                const found = fn(arg);
+                for (const el of [guide, help]) {
+                  const id = el.getAttribute('data-focus-audit-id');
+                  if (id !== null) {
+                    tagged.set(id, el);
+                  }
+                }
+                return found;
+              }
+              if (typeof arg === 'number') {
+                global.document = {
+                  querySelector: (sel) => {
+                    const m = /data-focus-audit-id="(\d+)"/.exec(sel);
+                    return m ? tagged.get(m[1]) || null : null;
+                  },
+                };
+                global.getComputedStyle = (el) => el._computedStyle;
+                return fn(arg);
+              }
+              return undefined;
+            },
+          }),
+          close: async () => {},
+        }),
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const report = await focusAudit.runAudit();
+    assert(fs.existsSync(outFile), `focus report must be written for ${mode}`);
+    if (mode === 'transient') {
+      assert.strictEqual(process.exitCode, 0);
+      assert.strictEqual(report.checked, 2 * focusAudit.THEMES.length);
+      assert.strictEqual(report.findings.length, 0);
+    } else {
+      assert.strictEqual(process.exitCode, 1);
+      assert(report.findings.some((f) => /stale node ID/.test(f.reason)));
+    }
+  } finally {
+    Module._load = origLoad;
+    global.document = origDocument;
+    global.getComputedStyle = origGetComputedStyle;
+  }
+}
+
+async function testHoverStaleNode(mode) {
+  const outFile = path.join(outDir, `hover_${mode}.json`);
+  process.env.AA2_HOVER_OUT = outFile;
+  process.env.AA2_REQUIRE_SEEDED = '0';
+  process.exitCode = 0;
+  let currentTab = 'home';
+  let staleCount = 0;
+  const origLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'puppeteer-core') {
+      return {
+        launch: async () => ({
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => ({ ok: () => true, status: () => 200 }),
+            createCDPSession: async () => ({
+              send: async (method, params) => {
+                if (method === 'DOM.getDocument') {
+                  return { root: { nodeId: 1 } };
+                }
+                if (method === 'DOM.querySelector') {
+                  const m = /data-hover-audit-id="(\d+)"/.exec(params.selector || '');
+                  return { nodeId: m ? Number(m[1]) + 20 : 0 };
+                }
+                if (method === 'CSS.forcePseudoState' && currentTab === 'reports') {
+                  const isClear = Array.isArray(params.forcedPseudoClasses) && params.forcedPseudoClasses.length === 0;
+                  if (mode === 'transient' && isClear && staleCount === 0) {
+                    staleCount += 1;
+                    throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id');
+                  }
+                  if (mode === 'persistent' && !isClear) {
+                    throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id');
+                  }
+                }
+                return {};
+              },
+            }),
+            evaluate: async (fn, arg) => {
+              const src = fn.toString();
+              if (typeof arg === 'string' && src.includes('.tab-content')) {
+                currentTab = arg;
+                return undefined;
+              }
+              if (src.includes('data-hover-audit-id') && !src.includes('createTreeWalker')) {
+                return currentTab === 'reports' ? [{ id: 'rep-1', tag: 'button', text: 'Open report' }] : [];
+              }
+              if (src.includes("new Set(['A', 'BUTTON', 'SUMMARY'])")) {
+                return currentTab === 'reports' ? 1 : 0;
+              }
+              if (typeof arg === 'number' && src.includes('createTreeWalker')) {
+                return arg > 0 ? [{ colors: ['rgb(0, 0, 0)'], layers: ['rgb(255, 255, 255)'] }] : [];
+              }
+              return undefined;
+            },
+          }),
+          close: async () => {},
+        }),
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const report = await hoverAudit.runAudit();
+    assert(fs.existsSync(outFile), `hover report must be written for ${mode}`);
+    if (mode === 'transient') {
+      assert.strictEqual(process.exitCode, 0);
+      assert.strictEqual(report.summary.failures, 0);
+      assert.strictEqual(report.summary.controls_measured, 2 * hoverAudit.THEMES.length);
+    } else {
+      assert.strictEqual(process.exitCode, 1);
+      assert(report.results.some((r) => !r.pass && /stale node ID/.test(r.completeness_error || '')));
+    }
+  } finally {
+    Module._load = origLoad;
+  }
+}
+
+(async () => {
+  await testDelayedTabRevisit();
+  await testFocusStaleNode('transient');
+  await testFocusStaleNode('persistent');
+  await testHoverStaleNode('transient');
+  await testHoverStaleNode('persistent');
+  process.exitCode = 0;
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+        audit_dir = STATIC.parent.parent / 'tools/audit/theme-contrast'
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = dict(os.environ)
+            env['SEED_PROJECT_PATH'] = str(audit_dir / 'seed-project.js')
+            env['FOCUS_AUDIT_PATH'] = str(audit_dir / 'focus-audit.js')
+            env['HOVER_AUDIT_PATH'] = str(audit_dir / 'hover-audit.js')
+            env['AUDIT_OUT_DIR'] = tmpdir
+            result = subprocess.run(
+                ['node', '-e', script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_theme_contrast_scripts_use_shared_seeding_and_syntax_check(self):
         """#3520: tab-walking contrast audits wire shared seeding and parse cleanly under node --check."""
         import subprocess
@@ -869,6 +1329,8 @@ assert(fs.existsSync(path.join(seedDir, seeder.SEED_MARKER_FILE)));
                 self.assertIn('collectSeededCoverage(', text)
         focus_text = (audit_dir / 'focus-audit.js').read_text(encoding='utf-8')
         self.assertNotRegex(focus_text, r'sampled\s*>=\s*\d+')
+        self.assertNotIn('const collectLayers =', focus_text)
+        self.assertIn('__aa2FocusAuditHelpers', focus_text)
         for js_file in sorted(audit_dir.glob('*.js')):
             with self.subTest(syntax=js_file.name):
                 check = subprocess.run(

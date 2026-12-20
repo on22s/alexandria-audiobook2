@@ -12,13 +12,16 @@ const {
   activateAuditTab,
   collectSeededCoverage,
   findMissingSeededSelectors,
+  isStaleNodeError,
   prepareSeededTab,
+  waitForTabSettle,
 } = require('./seed-project');
 
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
   'preparer', 'dataset-builder', 'training', 'voicelab', 'editor', 'reports'];
 const REQUIRED_FOCUS_SELECTORS = ['.task-guide-card', '.help-disabled-control'];
+const MAX_TAB_SCAN_ATTEMPTS = 3;
 
 function parseRgba(color) {
   const m = String(color || '').match(/rgba?\(([^)]+)\)/i);
@@ -118,8 +121,80 @@ function collectBackgroundLayers(el, getStyle, options = {}) {
   return layers;
 }
 
+function splitTopLevelCommas(value) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const text = String(value || '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ',' && depth === 0) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) {
+    parts.push(tail);
+  }
+  return parts;
+}
+
+function parseBoxShadows(boxShadow) {
+  if (!boxShadow || boxShadow === 'none') {
+    return [];
+  }
+  const shadows = [];
+  for (const raw of splitTopLevelCommas(boxShadow)) {
+    const colorMatch = raw.match(/rgba?\([^)]+\)/i);
+    if (!colorMatch) {
+      continue;
+    }
+    const color = parseRgba(colorMatch[0]);
+    if (!color) {
+      continue;
+    }
+    const inset = /\binset\b/i.test(raw);
+    const remainder = raw
+      .replace(colorMatch[0], ' ')
+      .replace(/\binset\b/ig, ' ')
+      .trim();
+    const tokens = remainder ? remainder.split(/\s+/) : [];
+    if (tokens.length < 2 || tokens.length > 4) {
+      continue;
+    }
+    const lengths = [];
+    let validLengths = true;
+    for (const token of tokens) {
+      if (!/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(token)) {
+        validLengths = false;
+        break;
+      }
+      lengths.push(parseFloat(token));
+    }
+    if (!validLengths) {
+      continue;
+    }
+    shadows.push({
+      inset,
+      color,
+      offsetX: lengths[0],
+      offsetY: lengths[1],
+      blur: lengths.length >= 3 ? lengths[2] : 0,
+      spread: lengths.length >= 4 ? lengths[3] : 0,
+    });
+  }
+  return shadows;
+}
+
 function evaluateFocusStyle(style) {
-  const hasOutline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+  const outlineWidth = parseFloat(style.outlineWidth) || 0;
+  const outlineOffset = parseFloat(style.outlineOffset) || 0;
+  const hasOutline = style.outlineStyle !== 'none' && outlineWidth > 0;
   const hasShadow = Boolean(style.boxShadow && style.boxShadow !== 'none');
   if (!hasOutline && !hasShadow) {
     return { ok: false, reason: 'no visible focus indicator', surfaceBg: null, ratio: null };
@@ -137,20 +212,51 @@ function evaluateFocusStyle(style) {
   if (!outlineRgba || outlineRgba.a < 0.5) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
   }
-  const effectiveOutline = compositeColor(outlineRgba, surfaceBg);
-  const r = ratio(effectiveOutline, surfaceBg);
+  let evaluatedSurfaceBg = surfaceBg;
+  let r = null;
+  const coveringShadows = outlineOffset >= 0
+    ? parseBoxShadows(style.boxShadow).filter(
+      (shadow) => !shadow.inset
+        && shadow.offsetX === 0
+        && shadow.offsetY === 0
+        && shadow.blur === 0
+        && shadow.spread >= outlineOffset + outlineWidth
+        && shadow.color.a > 0
+    )
+    : [];
+  if (coveringShadows.length > 0) {
+    const haloSurfaceBg = flattenLayers([...coveringShadows.map((shadow) => shadow.color), surfaceBg]);
+    const effectiveOutlineOnHalo = haloSurfaceBg ? compositeColor(outlineRgba, haloSurfaceBg) : null;
+    const haloRatio = haloSurfaceBg ? ratio(effectiveOutlineOnHalo, haloSurfaceBg) : null;
+    const effectiveOutlineOnSurface = compositeColor(outlineRgba, surfaceBg);
+    const outlineVsSurface = ratio(effectiveOutlineOnSurface, surfaceBg);
+    const haloVsSurface = haloSurfaceBg ? ratio(haloSurfaceBg, surfaceBg) : null;
+    const outerRatio = outlineVsSurface != null && haloVsSurface != null
+      ? Math.min(outlineVsSurface, haloVsSurface)
+      : null;
+    if (haloRatio != null && (outerRatio == null || haloRatio >= outerRatio)) {
+      evaluatedSurfaceBg = haloSurfaceBg;
+      r = haloRatio;
+    } else if (outerRatio != null) {
+      evaluatedSurfaceBg = surfaceBg;
+      r = outerRatio;
+    }
+  } else {
+    const effectiveOutline = compositeColor(outlineRgba, surfaceBg);
+    r = ratio(effectiveOutline, surfaceBg);
+  }
   if (r == null) {
-    return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
+    return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg: evaluatedSurfaceBg, ratio: null };
   }
   if (r < 3) {
     return {
       ok: false,
       reason: `outline contrast ${r.toFixed(2)} < 3 against surrounding surface`,
-      surfaceBg,
+      surfaceBg: evaluatedSurfaceBg,
       ratio: r,
     };
   }
-  return { ok: true, reason: null, surfaceBg, ratio: r };
+  return { ok: true, reason: null, surfaceBg: evaluatedSurfaceBg, ratio: r };
 }
 
 function findMissingRequiredSelectors(theme, requiredSelectors, themeRequiredChecked) {
@@ -181,26 +287,6 @@ async function runAudit() {
   const browser = await puppeteer.launch({
     executablePath: BROWSER, headless: true, args: ['--no-sandbox', '--disable-gpu'],
   });
-  const page = await browser.newPage();
-  await page.setViewport({ width: 1600, height: 1200 });
-  const response = await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  if (!response.ok()) {
-    throw new Error(`app returned ${response.status()}`);
-  }
-  const cdp = await page.createCDPSession();
-  await cdp.send('DOM.enable');
-  await cdp.send('CSS.enable');
-  const settle = () => page.evaluate(() => new Promise((resolve) => {
-    if (typeof CSSTransition !== 'undefined') {
-      document.getAnimations().forEach((a) => {
-        const p = a.transitionProperty;
-        if (a instanceof CSSTransition && (p === 'color' || p.endsWith('-color') || p === 'box-shadow')) {
-          a.finish();
-        }
-      });
-    }
-    setTimeout(resolve, 350);
-  }));
   const findings = [];
   const requiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
   const requiredCheckedByTheme = {};
@@ -209,161 +295,242 @@ async function runAudit() {
   const seededCoverageByTheme = {};
   let checked = 0;
 
-  for (const theme of THEMES) {
-    const themeRequiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
-    const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
-    await page.evaluate((t) => {
-      const root = document.documentElement;
-      if (t === 'light') {
-        root.removeAttribute('data-theme');
-      } else {
-        root.setAttribute('data-theme', t);
-      }
-    }, theme);
-    await settle();
-    for (const tab of TABS) {
-      await activateAuditTab(page, tab);
-      if (Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab)) {
-        const waitMs = theme === THEMES[0] ? 5000 : 1000;
-        await prepareSeededTab(page, tab, { timeoutMs: waitMs });
-        const tabCoverage = await collectSeededCoverage(page, tab);
-        for (const [sel, count] of Object.entries(tabCoverage)) {
-          themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
-          seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
-        }
-      }
-      const controls = await page.evaluate((requiredSelectors) => {
-        for (const el of document.querySelectorAll('[data-focus-audit-id]')) {
-          el.removeAttribute('data-focus-audit-id');
-        }
-        const found = [];
-        const seen = new Set();
-        const add = (el, selector) => {
-          if (seen.has(el)) {
-            return;
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1600, height: 1200 });
+    const response = await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (!response.ok()) {
+      throw new Error(`app returned ${response.status()}`);
+    }
+    if (typeof page.addScriptTag === 'function') {
+      await page.addScriptTag({
+        content: [
+          'window.__aa2FocusAuditHelpers = (() => {',
+          parseRgba.toString(),
+          collectBackgroundLayers.toString(),
+          'return { parseRgba, collectBackgroundLayers };',
+          '})();',
+        ].join('\n'),
+      });
+    }
+    const cdp = await page.createCDPSession();
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    const settle = () => page.evaluate(() => new Promise((resolve) => {
+      if (typeof CSSTransition !== 'undefined') {
+        document.getAnimations().forEach((a) => {
+          const p = a.transitionProperty;
+          if (a instanceof CSSTransition && (p === 'color' || p.endsWith('-color') || p === 'box-shadow')) {
+            a.finish();
           }
-          const rect = el.getBoundingClientRect();
-          const style = getComputedStyle(el);
-          if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') {
-            return;
-          }
-          if (String(el.tagName || '').toUpperCase() !== 'SUMMARY'
-              && typeof el.closest === 'function'
-              && el.closest('details:not([open])')) {
-            return;
-          }
-          seen.add(el);
-          el.setAttribute('data-focus-audit-id', String(found.length));
-          found.push({
-            tag: el.tagName.toLowerCase(),
-            id: el.id || null,
-            selector: selector || null,
-            text: (el.textContent || '').trim().slice(0, 50),
-          });
-        };
-        for (const selector of requiredSelectors) {
-          for (const el of document.querySelectorAll(selector)) {
-            add(el, selector);
-          }
-        }
-        for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
-          if (seen.has(el)) {
-            continue;
-          }
-          add(el, null);
-        }
-        return found;
-      }, REQUIRED_FOCUS_SELECTORS);
-      const { root } = await cdp.send('DOM.getDocument');
-      for (let i = 0; i < controls.length; i++) {
-        const { nodeId } = await cdp.send('DOM.querySelector', {
-          nodeId: root.nodeId, selector: `[data-focus-audit-id="${i}"]`,
         });
-        if (!nodeId) {
-          continue;
+      }
+      setTimeout(resolve, 350);
+    }));
+
+    for (const theme of THEMES) {
+      const themeRequiredChecked = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
+      const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+      await page.evaluate((t) => {
+        const root = document.documentElement;
+        if (t === 'light') {
+          root.removeAttribute('data-theme');
+        } else {
+          root.setAttribute('data-theme', t);
         }
-        await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus-visible'] });
-        const style = await page.evaluate((i) => {
-          const el = document.querySelector(`[data-focus-audit-id="${i}"]`);
-          const s = getComputedStyle(el);
-          const parseAlpha = (value) => {
-            const match = String(value || '').match(/rgba?\(([^)]+)\)/i);
-            if (!match) {
-              return 0;
+      }, theme);
+      await settle();
+      for (const tab of TABS) {
+        await activateAuditTab(page, tab);
+        const isSeededTab = Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab);
+        if (isSeededTab) {
+          const waitMs = theme === THEMES[0] ? 5000 : 3000;
+          await prepareSeededTab(page, tab, { timeoutMs: waitMs });
+          const tabCoverage = await collectSeededCoverage(page, tab);
+          for (const [sel, count] of Object.entries(tabCoverage)) {
+            themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
+            seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
+          }
+        } else {
+          await waitForTabSettle(page, { timeoutMs: 1000 });
+        }
+
+        let scanCompleted = false;
+        for (let attempt = 1; attempt <= MAX_TAB_SCAN_ATTEMPTS; attempt++) {
+          if (attempt > 1) {
+            if (isSeededTab) {
+              await prepareSeededTab(page, tab, { timeoutMs: 3000 });
+            } else {
+              await waitForTabSettle(page, { timeoutMs: 1000 });
             }
-            const parts = match[1].split(/[,\s/]+/).filter(Boolean).map((x) => parseFloat(x));
-            if (parts.length < 3 || parts.slice(0, 3).some((v) => Number.isNaN(v))) {
-              return 0;
+          }
+          const controls = await page.evaluate((requiredSelectors) => {
+            for (const el of document.querySelectorAll('[data-focus-audit-id]')) {
+              el.removeAttribute('data-focus-audit-id');
             }
-            return parts.length > 3 && !Number.isNaN(parts[3]) ? parts[3] : 1;
-          };
-          const collectLayers = (startNode) => {
-            const layers = [];
-            let node = startNode;
-            let reachedRoot = false;
-            while (node) {
-              if (String(node.tagName || '').toUpperCase() === 'HTML') {
-                reachedRoot = true;
+            const found = [];
+            const seen = new Set();
+            const add = (el, selector) => {
+              if (seen.has(el)) {
+                return;
               }
-              const bgValue = getComputedStyle(node).backgroundColor;
-              const alpha = parseAlpha(bgValue);
-              if (alpha > 0) {
-                layers.push(bgValue);
-                if (alpha >= 0.999) {
-                  return layers;
+              const rect = el.getBoundingClientRect();
+              const style = getComputedStyle(el);
+              if (rect.width < 1 || rect.height < 1 || style.visibility === 'hidden' || style.display === 'none') {
+                return;
+              }
+              if (String(el.tagName || '').toUpperCase() !== 'SUMMARY'
+                  && typeof el.closest === 'function'
+                  && el.closest('details:not([open])')) {
+                return;
+              }
+              seen.add(el);
+              el.setAttribute('data-focus-audit-id', String(found.length));
+              found.push({
+                tag: el.tagName.toLowerCase(),
+                id: el.id || null,
+                selector: selector || null,
+                text: (el.textContent || '').trim().slice(0, 50),
+              });
+            };
+            for (const selector of requiredSelectors) {
+              for (const el of document.querySelectorAll(selector)) {
+                add(el, selector);
+              }
+            }
+            for (const el of document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')) {
+              if (seen.has(el)) {
+                continue;
+              }
+              add(el, null);
+            }
+            return found;
+          }, REQUIRED_FOCUS_SELECTORS);
+
+          const tabFindings = [];
+          const tabRequiredCounts = Object.fromEntries(REQUIRED_FOCUS_SELECTORS.map((s) => [s, 0]));
+          let tabChecked = 0;
+          let staleDuringTab = false;
+          const { root } = await cdp.send('DOM.getDocument');
+          for (let i = 0; i < controls.length; i++) {
+            let nodeId = 0;
+            try {
+              const queried = await cdp.send('DOM.querySelector', {
+                nodeId: root.nodeId, selector: `[data-focus-audit-id="${i}"]`,
+              });
+              nodeId = queried && queried.nodeId ? queried.nodeId : 0;
+            } catch (error) {
+              if (isStaleNodeError(error)) {
+                staleDuringTab = true;
+                break;
+              }
+              throw error;
+            }
+            if (!nodeId) {
+              continue;
+            }
+            let forced = false;
+            let style = null;
+            try {
+              await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus-visible'] });
+              forced = true;
+              style = await page.evaluate((i) => {
+                const el = document.querySelector(`[data-focus-audit-id="${i}"]`);
+                if (!el) {
+                  return null;
+                }
+                const s = getComputedStyle(el);
+                const collector = (typeof window !== 'undefined' && window.__aa2FocusAuditHelpers)
+                  ? window.__aa2FocusAuditHelpers.collectBackgroundLayers
+                  : collectBackgroundLayers;
+                const outlineOffsetValue = parseFloat(s.outlineOffset) || 0;
+                const ownLayers = collector(el, getComputedStyle, { includeSelf: true });
+                const surfaceLayers = collector(el, getComputedStyle, { includeSelf: outlineOffsetValue < 0 });
+                return {
+                  outlineStyle: s.outlineStyle,
+                  outlineWidth: s.outlineWidth,
+                  outlineOffset: s.outlineOffset,
+                  outlineColor: s.outlineColor,
+                  boxShadow: s.boxShadow,
+                  bg: ownLayers[0] || s.backgroundColor,
+                  surfaceLayers,
+                };
+              }, i);
+            } catch (error) {
+              if (isStaleNodeError(error)) {
+                staleDuringTab = true;
+                break;
+              }
+              throw error;
+            } finally {
+              if (forced) {
+                try {
+                  await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+                } catch (clearError) {
+                  if (isStaleNodeError(clearError)) {
+                    staleDuringTab = true;
+                  } else {
+                    throw clearError;
+                  }
                 }
               }
-              node = node.parentElement || null;
             }
-            if (layers.length === 0 && reachedRoot) {
-              layers.push('rgb(255, 255, 255)');
+            if (staleDuringTab || !style) {
+              staleDuringTab = true;
+              break;
             }
-            return layers;
-          };
-          const outlineOffsetValue = parseFloat(s.outlineOffset) || 0;
-          const ownLayers = collectLayers(el);
-          const surfaceLayers = collectLayers(outlineOffsetValue < 0 ? el : el.parentElement);
-          return {
-            outlineStyle: s.outlineStyle,
-            outlineWidth: s.outlineWidth,
-            outlineOffset: s.outlineOffset,
-            outlineColor: s.outlineColor,
-            boxShadow: s.boxShadow,
-            bg: ownLayers[0] || s.backgroundColor,
-            surfaceLayers,
-          };
-        }, i);
-        checked++;
-        checkedByTab[tab]++;
-        if (controls[i].selector) {
-          requiredChecked[controls[i].selector]++;
-          themeRequiredChecked[controls[i].selector]++;
+            tabChecked += 1;
+            if (controls[i].selector) {
+              tabRequiredCounts[controls[i].selector] += 1;
+            }
+            const evaluation = evaluateFocusStyle(style);
+            if (!evaluation.ok) {
+              const finding = {
+                theme,
+                tab,
+                control: controls[i],
+                reason: evaluation.reason,
+                style: { ...style, surfaceBg: evaluation.surfaceBg },
+              };
+              if (evaluation.ratio != null) {
+                finding.ratio = evaluation.ratio;
+              }
+              tabFindings.push(finding);
+            }
+          }
+
+          if (!staleDuringTab) {
+            checked += tabChecked;
+            checkedByTab[tab] += tabChecked;
+            for (const [sel, count] of Object.entries(tabRequiredCounts)) {
+              requiredChecked[sel] += count;
+              themeRequiredChecked[sel] += count;
+            }
+            findings.push(...tabFindings);
+            scanCompleted = true;
+            break;
+          }
         }
-        const evaluation = evaluateFocusStyle(style);
-        if (!evaluation.ok) {
-          const finding = {
+
+        if (!scanCompleted) {
+          findings.push({
             theme,
             tab,
-            control: controls[i],
-            reason: evaluation.reason,
-            style: { ...style, surfaceBg: evaluation.surfaceBg },
-          };
-          if (evaluation.ratio != null) {
-            finding.ratio = evaluation.ratio;
-          }
-          findings.push(finding);
+            control: { tag: 'tab-scan', id: null, selector: null, text: '' },
+            reason: `DOM replaced during focus scan after ${MAX_TAB_SCAN_ATTEMPTS} attempts (stale node ID)`,
+          });
         }
-        await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+      }
+      requiredCheckedByTheme[theme] = themeRequiredChecked;
+      seededCoverageByTheme[theme] = themeSeededCoverage;
+      findings.push(...findMissingRequiredSelectors(theme, REQUIRED_FOCUS_SELECTORS, themeRequiredChecked));
+      if (requireSeeded) {
+        findings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
       }
     }
-    requiredCheckedByTheme[theme] = themeRequiredChecked;
-    seededCoverageByTheme[theme] = themeSeededCoverage;
-    findings.push(...findMissingRequiredSelectors(theme, REQUIRED_FOCUS_SELECTORS, themeRequiredChecked));
-    if (requireSeeded) {
-      findings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
-    }
+  } finally {
+    await browser.close();
   }
-  await browser.close();
   const report = {
     tool: 'CDP forced :focus-visible on headless browser, live app; all visible controls, surrounding-surface outline contrast',
     url: URL,
@@ -403,6 +570,7 @@ if (require.main === module) {
 module.exports = {
   THEMES,
   REQUIRED_FOCUS_SELECTORS,
+  MAX_TAB_SCAN_ATTEMPTS,
   findMissingRequiredSelectors,
   parseRgba,
   compositeColor,
@@ -410,6 +578,7 @@ module.exports = {
   luminance,
   ratio,
   collectBackgroundLayers,
+  parseBoxShadows,
   evaluateFocusStyle,
   runAudit,
 };

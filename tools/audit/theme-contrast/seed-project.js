@@ -39,8 +39,12 @@ function getResolvedPathWithAncestor(targetPath) {
 }
 
 function isPathInside(candidatePath, parentPath) {
-  const rel = path.relative(parentPath, candidatePath);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const rel = path.relative(path.resolve(parentPath), path.resolve(candidatePath));
+  if (rel === '') {
+    return true;
+  }
+  const escapesParent = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  return !escapesParent;
 }
 
 function assertOutsideRepo(targetDir, repoRoot = REPO_ROOT) {
@@ -311,16 +315,142 @@ function findMissingSeededSelectors(theme, requiredSelectors, countsBySelector) 
   return missing;
 }
 
+function isStaleNodeError(error) {
+  const message = String((error && error.message) || error || '');
+  return /Could not find node with given id|No node with given id found|Node with given id does not belong to the document/i.test(message);
+}
+
 async function activateAuditTab(page, tab) {
   await page.evaluate((tab) => {
-    const link = document.querySelector(`[data-tab="${tab}"]`);
-    if (link && typeof link.click === 'function') {
-      link.click();
+    const loaderNames = [
+      'refreshWorkspaceView',
+      'refreshReviewRestart',
+      'refreshScriptIngestFacts',
+      'pollLmStudioStatus',
+      'loadChunks',
+      'loadFinalAudio',
+      'loadVoices',
+      'loadDesignedVoices',
+      'loadCastingLibrary',
+      'loadLoraDatasets',
+      'loadLoraModels',
+      'dsbLoadProjects',
+      'loadPreparerOutputs',
+      'loadVoicelabConfig',
+      'voicelabInspect',
+      'refreshVoicelabHealth',
+      'loadReports',
+      'loadCheckpoints',
+      'loadRunHistory',
+      'refreshBenchmarkStatus',
+    ];
+    let state = null;
+    const restored = [];
+    if (typeof window !== 'undefined') {
+      if (!window.__aa2AuditTabState) {
+        window.__aa2AuditTabState = {
+          seq: 0,
+          inFlightFetches: 0,
+          lastActivityAt: 0,
+          pendingLoads: new Set(),
+        };
+      }
+      state = window.__aa2AuditTabState;
+      if (typeof window.fetch === 'function' && !window.fetch.__aa2AuditWrapped) {
+        const origFetch = window.fetch.bind(window);
+        const wrappedFetch = function (...args) {
+          state.inFlightFetches += 1;
+          state.lastActivityAt = Date.now();
+          const finishFetch = () => {
+            state.inFlightFetches = Math.max(0, state.inFlightFetches - 1);
+            state.lastActivityAt = Date.now();
+          };
+          try {
+            const result = origFetch(...args);
+            if (result && typeof result.then === 'function') {
+              result.then(finishFetch, finishFetch);
+            } else {
+              finishFetch();
+            }
+            return result;
+          } catch (error) {
+            finishFetch();
+            throw error;
+          }
+        };
+        wrappedFetch.__aa2AuditWrapped = true;
+        window.fetch = wrappedFetch;
+      }
+      state.seq += 1;
+      state.lastActivityAt = Date.now();
+      for (const name of loaderNames) {
+        if (typeof window[name] !== 'function') {
+          continue;
+        }
+        const orig = window[name];
+        const proxied = new Proxy(orig, {
+          apply(target, thisArg, args) {
+            const result = Reflect.apply(target, thisArg, args);
+            if (result && typeof result.then === 'function') {
+              const tracked = Promise.resolve(result).then(
+                () => {
+                  state.pendingLoads.delete(tracked);
+                  state.lastActivityAt = Date.now();
+                },
+                () => {
+                  state.pendingLoads.delete(tracked);
+                  state.lastActivityAt = Date.now();
+                }
+              );
+              state.pendingLoads.add(tracked);
+              state.lastActivityAt = Date.now();
+            }
+            return result;
+          },
+        });
+        window[name] = proxied;
+        restored.push([name, orig]);
+      }
+    }
+    try {
+      const link = document.querySelector(`[data-tab="${tab}"]`);
+      if (link && typeof link.click === 'function') {
+        link.click();
+      }
+    } finally {
+      if (typeof window !== 'undefined') {
+        for (const [name, orig] of restored) {
+          window[name] = orig;
+        }
+      }
     }
     document.querySelectorAll('.tab-content').forEach((el) => {
       el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important');
     });
   }, tab);
+}
+
+async function waitForTabSettle(page, options = {}) {
+  const timeoutMs = options.timeoutMs || 3000;
+  const quietMs = options.quietMs != null ? options.quietMs : 50;
+  await page.evaluate(({ waitMs, quietWindowMs }) => new Promise((resolve) => {
+    const deadline = Date.now() + waitMs;
+    const poll = () => {
+      const state = typeof window !== 'undefined' ? window.__aa2AuditTabState : null;
+      const pendingCount = state ? (state.pendingLoads.size + state.inFlightFetches) : 0;
+      const quietElapsed = state ? (Date.now() - state.lastActivityAt) : quietWindowMs;
+      if (pendingCount === 0 && quietElapsed >= quietWindowMs) {
+        resolve();
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve();
+        return;
+      }
+      setTimeout(poll, 25);
+    };
+    poll();
+  }), { waitMs: timeoutMs, quietWindowMs: quietMs });
 }
 
 async function prepareSeededTab(page, tab, options = {}) {
@@ -329,8 +459,9 @@ async function prepareSeededTab(page, tab, options = {}) {
     return;
   }
   const timeoutMs = options.timeoutMs || 5000;
+  const quietMs = options.quietMs != null ? options.quietMs : 50;
   const primarySelector = selectors[0];
-  await page.evaluate(({ selector, tabName, waitMs }) => new Promise((resolve) => {
+  await page.evaluate(({ selector, tabName, waitMs, quietWindowMs }) => new Promise((resolve) => {
     const expandVoiceDetails = () => {
       if (tabName === 'voices') {
         document.querySelectorAll('#voices-list .voice-card-advanced').forEach((el) => {
@@ -340,7 +471,11 @@ async function prepareSeededTab(page, tab, options = {}) {
     };
     const deadline = Date.now() + waitMs;
     const poll = () => {
-      if (document.querySelectorAll(selector).length > 0) {
+      const state = typeof window !== 'undefined' ? window.__aa2AuditTabState : null;
+      const pendingCount = state ? (state.pendingLoads.size + state.inFlightFetches) : 0;
+      const quietElapsed = state ? (Date.now() - state.lastActivityAt) : quietWindowMs;
+      const hasRows = document.querySelectorAll(selector).length > 0;
+      if (pendingCount === 0 && quietElapsed >= quietWindowMs && hasRows) {
         expandVoiceDetails();
         resolve();
         return;
@@ -350,10 +485,10 @@ async function prepareSeededTab(page, tab, options = {}) {
         resolve();
         return;
       }
-      setTimeout(poll, 100);
+      setTimeout(poll, 25);
     };
     poll();
-  }), { selector: primarySelector, tabName: tab, waitMs: timeoutMs });
+  }), { selector: primarySelector, tabName: tab, waitMs: timeoutMs, quietWindowMs: quietMs });
 }
 
 async function collectSeededCoverage(page, tab) {
@@ -421,8 +556,10 @@ module.exports = {
   resolveSeedDataDir,
   buildSyntheticProject,
   seedProject,
+  isStaleNodeError,
   findMissingSeededSelectors,
   activateAuditTab,
+  waitForTabSettle,
   prepareSeededTab,
   collectSeededCoverage,
 };
