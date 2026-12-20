@@ -1,8 +1,9 @@
-"""Plan one selection row. Truncated tags are read-only historical hints."""
+"""Plan one selection row. Separate build directories from gate lengths."""
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 
 from experiments.provenance import file_sha256
@@ -10,9 +11,19 @@ from experiments.verify_adapter_identity import get_completed_identity_gate
 from json_metadata import get_unique_json_object
 
 
+class SelectionPlanError(RuntimeError):
+    """Per-row planning, publication, or recovery refusal."""
+
+
 def get_selection_input(trained_zip, source_dir, seed):
     """Bind the full local names and archive bytes without publishing the names."""
-    inputs = [Path(trained_zip).name, Path(source_dir).name, file_sha256(trained_zip), seed]
+    if not str(trained_zip).strip() or not str(source_dir).strip():
+        raise SelectionPlanError("Missing trained archive or source directory")
+    try:
+        digest = file_sha256(trained_zip)
+    except OSError as error:
+        raise SelectionPlanError(f"Cannot read trained archive {trained_zip}: {error}") from error
+    inputs = [Path(trained_zip).name, Path(source_dir).name, digest, seed]
     return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
@@ -20,8 +31,14 @@ def _read_receipt(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=get_unique_json_object)
 
 
-def get_selection_key(identity, lines, seed):
-    return f"selection_{identity}_{lines}_s{seed}"
+def get_build_key(identity, seed):
+    """Return the shared build directory name for one input and seed."""
+    return f"selection_{identity}_s{seed}"
+
+
+def get_gate_key(identity, lines, seed):
+    """Return the measurement artifact key for one input, gate length, and seed."""
+    return f"selection_{identity}_l{lines}_s{seed}"
 
 
 def _read_build(path, seed):
@@ -33,71 +50,152 @@ def _read_build(path, seed):
     return build
 
 
-def save_selection_input(runtime, tag, trained_zip, source_dir, seed, lines):
-    """Stamp only the build that just succeeded under this input's planned key."""
+def _is_arm_built(directory, build, arm):
+    return isinstance(build["arms"].get(arm), dict) and (directory / arm).is_dir()
+
+
+def publish_selection_build(runtime, stage, tag, trained_zip, source_dir, seed):
+    """Stamp a staged build and publish it atomically under its planned build key."""
     from utils import atomic_json_write
 
     identity = get_selection_input(trained_zip, source_dir, seed)
-    if tag != get_selection_key(identity, lines, seed):
-        raise SystemExit("Selection input changed during build")
-    path = runtime / "tight_selection" / tag / "arms.json"
-    build = _read_build(path, seed)
-    if "selection_input" in build:
-        raise SystemExit("Refusing to relabel an existing selection")
-    build["selection_input"] = identity
-    atomic_json_write(build, path)
-
-
-def _get_measured_score(runtime, tag, arm, lines):
-    """Require the measured inputs, including the adapter and held-out clips."""
-    data = runtime / "tight_selection" / tag / arm
-    gate = runtime / "experiments" / f"tight_gate__{tag}__{arm}.json"
+    if tag != get_build_key(identity, seed):
+        raise SelectionPlanError("Selection input changed during build")
+    stage_path = Path(stage)
     try:
-        receipt = _read_receipt(gate)
-        checked = get_completed_identity_gate(gate, data / "adapter", data, lines)
-        if receipt == checked:
-            return checked["median_ecapa"]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
-        pass
+        build = _read_build(stage_path / "arms.json", seed)
+        if not all((stage_path / name).is_dir() for name in ("control", "tight")):
+            raise ValueError("missing selection arm directory")
+    except (OSError, ValueError, RecursionError) as error:
+        raise SelectionPlanError(f"Invalid staged selection build for {tag}") from error
+    if "selection_input" in build:
+        raise SelectionPlanError("Refusing to relabel an existing selection")
+    build["selection_input"] = identity
+    atomic_json_write(build, stage_path / "arms.json")
+    final = Path(runtime) / "tight_selection" / tag
+    final.parent.mkdir(parents=True, exist_ok=True)
+    if final.exists():
+        raise SelectionPlanError(f"Refusing to overwrite existing selection {tag}")
+    try:
+        stage_path.rename(final)
+    except OSError as error:
+        raise SelectionPlanError(f"Failed to publish selection {tag}: {error}") from error
+    staging_root = final.parent / ".staging"
+    if staging_root.is_dir():
+        for leftover in staging_root.glob(f"{tag}.*"):
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
+def prepare_extension_build(runtime, tag, trained_zip, source_dir, seed, arm):
+    """Reset a partial extension arm in a verified build directory before rebuilding."""
+    from utils import atomic_json_write
+
+    if arm not in ("half", "middle"):
+        raise ValueError(f"unsupported extension arm: {arm}")
+    identity = get_selection_input(trained_zip, source_dir, seed)
+    directory = Path(runtime) / "tight_selection" / tag
+    arms_path = directory / "arms.json"
+    try:
+        build = _read_build(arms_path, seed)
+        if build.get("selection_input") != identity:
+            raise ValueError("selection inputs do not match")
+        if not all((directory / name).is_dir() for name in ("control", "tight")):
+            raise ValueError("missing selection arm directory")
+    except (OSError, ValueError, RecursionError) as error:
+        raise SelectionPlanError(f"Refusing unverified selection directory {tag}") from error
+    ext_dir = directory / arm
+    if ext_dir.is_dir() and not ext_dir.is_symlink():
+        shutil.rmtree(ext_dir)
+    elif ext_dir.exists() or ext_dir.is_symlink():
+        ext_dir.unlink()
+    if arm in build["arms"]:
+        del build["arms"][arm]
+        atomic_json_write(build, arms_path)
+
+
+def _get_measured_score(runtime, build_tag, gate_tag, arm, lines, *, check_legacy=False):
+    """Require the measured inputs, including the adapter and held-out clips."""
+    runtime_path = Path(runtime)
+    data = runtime_path / "tight_selection" / build_tag / arm
+    candidates = [runtime_path / "experiments" / f"tight_gate__{gate_tag}__{arm}.json"]
+    if check_legacy:
+        candidates.append(runtime_path / "experiments" / f"tight_gate__{build_tag}__{arm}.json")
+    for gate in candidates:
+        try:
+            receipt = _read_receipt(gate)
+            checked = get_completed_identity_gate(gate, data / "adapter", data, lines)
+            if receipt == checked:
+                return checked["median_ecapa"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+            pass
     return None
 
 
 def get_selection_plan(runtime, dataset, trained_zip, source_dir, seed, lines, arm):
-    """Return a safe write key and pending arms, or reuse a complete historical set."""
+    """Return (build_tag, gate_tag, build_action, pending_arms) for one row."""
+    if arm not in ("pair", "half", "middle"):
+        raise ValueError(f"unsupported selection arm: {arm}")
+    if not str(dataset).strip():
+        raise SelectionPlanError("Dataset name is empty")
+    runtime_path = Path(runtime)
     identity = get_selection_input(trained_zip, source_dir, seed)
     stem = re.sub(rb"[^A-Za-z0-9]", b"_", dataset.removesuffix(".zip").encode())[:60]
     legacy = f"{stem.decode()}_s{seed}"
-    fresh = get_selection_key(identity, lines, seed)
+    fresh = get_build_key(identity, seed)
+    gate_key = get_gate_key(identity, lines, seed)
     required = ("control", "tight") if arm == "pair" else ("tight", arm)
     for tag in (legacy, fresh):
-        directory = runtime / "tight_selection" / tag
+        directory = runtime_path / "tight_selection" / tag
         try:
             build = _read_build(directory / "arms.json", seed)
             if build.get("selection_input") != identity:
                 raise ValueError("selection inputs do not match")
+            if not all((directory / name).is_dir() for name in ("control", "tight")):
+                raise ValueError("missing selection arm directory")
         except (OSError, ValueError, RecursionError) as error:
             if tag == legacy:
                 continue
             if directory.exists():
-                raise SystemExit(f"Refusing unverified selection directory {tag}") from error
-            return fresh, required if arm == "pair" else ()
+                raise SelectionPlanError(f"Refusing unverified selection directory {tag}") from error
+            if arm == "pair":
+                return fresh, gate_key, "build", required
+            return fresh, gate_key, "reuse", ()
 
-        pending = tuple(name for name in required if not isinstance(build["arms"].get(name), dict)
-                        or _get_measured_score(runtime, tag, name, lines) is None)
+        pending = tuple(
+            name for name in required
+            if not _is_arm_built(directory, build, name)
+            or _get_measured_score(runtime_path, tag, gate_key, name, lines, check_legacy=(tag == legacy)) is None
+        )
         if not pending:
-            return tag, ()
-        if tag == fresh:
-            if arm != "pair" and "tight" in pending:
-                return fresh, ()
-            return fresh, pending
+            return tag, gate_key, "reuse", ()
+        if arm != "pair" and "tight" in pending:
+            return tag, gate_key, "reuse", ()
+        build_action = "reuse" if arm == "pair" or _is_arm_built(directory, build, arm) else "build"
+        return tag, gate_key, build_action, pending
+
+
+def _main(argv):
+    runtime = Path("ab_test_runtime")
+    command = argv[0]
+    try:
+        if command == "plan":
+            dataset, trained_zip, source_dir, seed, lines, arm = argv[1:]
+            build_tag, gate_tag, build_action, pending = get_selection_plan(
+                runtime, dataset, trained_zip, source_dir, int(seed), int(lines), arm
+            )
+            print(build_tag, gate_tag, build_action, *pending)
+        elif command == "publish":
+            stage, tag, trained_zip, source_dir, seed = argv[1:]
+            publish_selection_build(runtime, stage, tag, trained_zip, source_dir, int(seed))
+        elif command == "prepare":
+            tag, trained_zip, source_dir, seed, arm = argv[1:]
+            prepare_extension_build(runtime, tag, trained_zip, source_dir, int(seed), arm)
+        else:
+            raise ValueError(f"unsupported command: {command}")
+    except SelectionPlanError as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 if __name__ == "__main__":
-    dataset, trained_zip, source_dir, seed, lines, arm = sys.argv[1:]
-    runtime = Path("ab_test_runtime")
-    if arm == "record":
-        save_selection_input(runtime, dataset, trained_zip, source_dir, int(seed), int(lines))
-    else:
-        key, arms = get_selection_plan(runtime, dataset, trained_zip, source_dir,
-                                       int(seed), int(lines), arm)
-        print(key, *arms)
+    _main(sys.argv[1:])

@@ -36,9 +36,9 @@ GATE_LINES=20
 EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 
 train_and_gate() {
-    local tag="$1" arm="$2"
+    local tag="$1" gate_tag="$2" arm="$3"
     local data="$WORK/$tag/$arm" out="$WORK/$tag/$arm/adapter"
-    local art="$R/ab_test_runtime/experiments/tight_gate__${tag}__${arm}.json"
+    local art="$R/ab_test_runtime/experiments/tight_gate__${gate_tag}__${arm}.json"
     if [ ! -f "$out/adapter_model.safetensors" ]; then
         "$PY" -u app/train_lora.py --data_dir "$data" --output_dir "$out" \
             --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
@@ -50,37 +50,65 @@ train_and_gate() {
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
         --dataset "$data" --lines "$GATE_LINES" --out "$art" \
-        > "/tmp/tw_${tag}_${arm}_gate.log" 2>&1
+        > "/tmp/tw_${gate_tag}_${arm}_gate.log" 2>&1
     local grc=$?; local gs; gs="$(date -Is)"
-    echo "[$gs] GATE  $tag/$arm rc=$grc"
+    echo "[$gs] GATE  $gate_tag/$arm rc=$grc"
     return 0
 }
 
 mapfile -t ENTRIES <<< "$rows"
 echo "datasets: ${#ENTRIES[@]}"
 
+failures=0
 for seed in 20260905 20260906; do
     for entry in "${ENTRIES[@]}"; do
         IFS=$'\t' read -r dataset zip book <<< "$entry"
-        plan=$("$PY" app/tight_selection.py "$dataset" "$ZIPS/_deduped/$zip" \
-            "$ZIPS/$book" "$seed" "$GATE_LINES" pair) || exit 1
-        read -r tag pending <<< "$plan"
+        plan=$("$PY" app/tight_selection.py plan "$dataset" "$ZIPS/_deduped/$zip" \
+            "$ZIPS/$book" "$seed" "$GATE_LINES" pair)
+        prc=$?
+        if [ "$prc" -eq 2 ]; then
+            failures=$((failures + 1))
+            echo "SKIP $dataset - planner error" >&2
+            continue
+        elif [ "$prc" -ne 0 ]; then
+            exit "$prc"
+        fi
+        read -r tag gate_tag build_action pending <<< "$plan"
         [ -n "$pending" ] || { echo "SKIP $tag"; continue; }
-        if [ ! -f "$WORK/$tag/arms.json" ]; then
+        if [ "$build_action" = "build" ]; then
+            mkdir -p "$WORK/.staging" || exit 1
+            stage="$(mktemp -d "$WORK/.staging/${tag}.XXXXXX")" || exit 1
             "$PY" -u app/experiments/build_tight_dataset.py \
                 --trained-zip "$ZIPS/_deduped/$zip" --source-dir "$ZIPS/$book" \
-                --embeddings "$EMB" --out "$WORK/$tag" --seed "$seed" \
+                --embeddings "$EMB" --out "$stage" --seed "$seed" \
                 > "/tmp/tw_${tag}_build.log" 2>&1
             brc=$?
             echo "BUILD $tag rc=$brc"
-            [ "$brc" -eq 0 ] || continue
-            "$PY" app/tight_selection.py "$tag" "$ZIPS/_deduped/$zip" \
-                "$ZIPS/$book" "$seed" "$GATE_LINES" record || exit 1
+            if [ "$brc" -ne 0 ]; then
+                rm -rf "$stage"
+                continue
+            fi
+            "$PY" app/tight_selection.py publish "$stage" "$tag" \
+                "$ZIPS/_deduped/$zip" "$ZIPS/$book" "$seed"
+            pub_rc=$?
+            if [ "$pub_rc" -eq 2 ]; then
+                rm -rf "$stage"
+                failures=$((failures + 1))
+                echo "SKIP $dataset - publish error" >&2
+                continue
+            elif [ "$pub_rc" -ne 0 ]; then
+                rm -rf "$stage"
+                exit "$pub_rc"
+            fi
         fi
         [ -f "$WORK/$tag/arms.json" ] || { echo "SKIP $tag - no arms"; continue; }
         for arm in $pending; do
-            train_and_gate "$tag" "$arm"
+            train_and_gate "$tag" "$gate_tag" "$arm"
         done
     done
 done
+if [ "$failures" -ne 0 ]; then
+    echo "FAILED ROWS: $failures" >&2
+    exit 1
+fi
 echo "ALL DONE"

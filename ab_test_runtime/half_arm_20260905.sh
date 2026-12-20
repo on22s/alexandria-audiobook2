@@ -40,20 +40,40 @@ EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 mapfile -t ENTRIES <<< "$rows"
 echo "datasets: ${#ENTRIES[@]}"
 
+failures=0
 for entry in "${ENTRIES[@]}"; do
     IFS=$'\t' read -r dataset zip book <<< "$entry"
-    plan=$("$PY" app/tight_selection.py "$dataset" "$ZIPS/_deduped/$zip" \
-        "$ZIPS/$book" "$SEED" "$GATE_LINES" half) || exit 1
-    read -r tag pending <<< "$plan"
+    plan=$("$PY" app/tight_selection.py plan "$dataset" "$ZIPS/_deduped/$zip" \
+        "$ZIPS/$book" "$SEED" "$GATE_LINES" half)
+    prc=$?
+    if [ "$prc" -eq 2 ]; then
+        failures=$((failures + 1))
+        echo "SKIP $dataset - planner error" >&2
+        continue
+    elif [ "$prc" -ne 0 ]; then
+        exit "$prc"
+    fi
+    read -r tag gate_tag build_action pending <<< "$plan"
     [ -n "$pending" ] || { echo "SKIP $tag"; continue; }
-    art="$R/ab_test_runtime/experiments/tight_gate__${tag}__half.json"
-    if [ ! -d "$WORK/$tag/half" ]; then
+    art="$R/ab_test_runtime/experiments/tight_gate__${gate_tag}__half.json"
+    if [ "$build_action" = "build" ]; then
+        "$PY" app/tight_selection.py prepare "$tag" "$ZIPS/_deduped/$zip" \
+            "$ZIPS/$book" "$SEED" half
+        prep_rc=$?
+        if [ "$prep_rc" -eq 2 ]; then
+            failures=$((failures + 1))
+            echo "SKIP $dataset - prepare error" >&2
+            continue
+        elif [ "$prep_rc" -ne 0 ]; then
+            exit "$prep_rc"
+        fi
         "$PY" -u app/experiments/build_half_arm.py \
             --trained-zip "$ZIPS/_deduped/$zip" --source-dir "$ZIPS/$book" \
             --embeddings "$EMB" --out "$WORK/$tag" --seed "$SEED" \
             > "/tmp/half_${tag}_build.log" 2>&1
         brc=$?
         echo "BUILD $tag rc=$brc"
+        [ "$brc" -eq 0 ] || continue
     fi
     [ -d "$WORK/$tag/half" ] || { echo "SKIP $tag - no half arm"; continue; }
     out="$WORK/$tag/half/adapter"
@@ -68,8 +88,12 @@ for entry in "${ENTRIES[@]}"; do
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
         --dataset "$WORK/$tag/half" --lines "$GATE_LINES" --out "$art" \
-        > "/tmp/half_${tag}_gate.log" 2>&1
+        > "/tmp/half_${gate_tag}_gate.log" 2>&1
     grc=$?; gs="$(date -Is)"
-    echo "[$gs] GATE  $tag/half rc=$grc"
+    echo "[$gs] GATE  $gate_tag/half rc=$grc"
 done
+if [ "$failures" -ne 0 ]; then
+    echo "FAILED ROWS: $failures" >&2
+    exit 1
+fi
 echo "ALL DONE"
