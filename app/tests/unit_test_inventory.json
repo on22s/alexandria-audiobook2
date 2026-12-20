@@ -10875,6 +10875,8 @@
   ]
   , "test_issue_3259_3263_recovery_roles": [
     "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_bound_spans_and_complete_pauses_keep_their_own_gate"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_cut_exception_is_local_to_one_complete_saved_region"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_delimiter_alone_has_no_punctuation_role"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_and_legacy_paths_forward_the_admitted_controls"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_and_legacy_role_alignment_invariants"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_exact_chunk_checks_only_the_current_labels_and_keeps_old_spellings"
@@ -10883,6 +10885,7 @@
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_legacy_one_mark_cut_and_labelled_pause_contracts_preserve_other_role_checks"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_legacy_reader_uses_auto_and_system_only_when_enabled"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_legacy_region_role_helper_guards_and_pause_retry_paths"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_legacy_role_walk_only_runs_for_a_matched_word_range_without_an_exact_split"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_lexical_and_carried_roles_use_the_saved_mode_and_depth"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_no_controls_cannot_attach_a_model_decision_or_reparse_unrelated_chunks"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryBoundaryTests.test_only_complete_verified_speech_spans_can_supply_missing_regions"
@@ -10892,6 +10895,7 @@
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_bracket_role_survives_narration_splits_but_cannot_hide_a_type_edit"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_cancelled_auto_run_refuses_each_changed_type_even_with_a_stale_label"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_completed_count_cannot_exceed_admitted_chunks"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_empty_checkpoint_needs_a_list_and_an_integer_zero"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_forced_quotes_with_system_enabled_still_use_the_book_roles"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_legacy_cut_requires_the_source_opener_on_the_saved_row"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_legacy_spellings_pauses_labels_and_folded_system_still_enforce_roles"

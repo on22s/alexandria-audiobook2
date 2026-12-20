@@ -313,6 +313,14 @@ class RecoveryRolesTests(unittest.TestCase):
                 self.assertFalse(pq.is_completed_prefix_matching(
                     rows, [source], done, segment_chunk_counts=counts, **options))
 
+    def test_empty_checkpoint_needs_a_list_and_an_integer_zero(self):
+        chunks = ["She stopped."]
+        self.assertTrue(pq.is_completed_prefix_matching([], chunks, 0))
+        self.assertTrue(pq.is_completed_prefix_matching([], chunks, 0, segment_chunk_counts=[]))
+        for rows, done in (((), 0), ([], False), ([], 0.0), ([], -1)):
+            with self.subTest(rows=rows, done=done):
+                self.assertFalse(pq.is_completed_prefix_matching(rows, chunks, done))
+
     def test_malformed_and_unhashable_row_types_return_false_without_raising(self):
         options = _options([CHUNK1_QUOTED])
         rows = _exact_regions(CHUNK1_QUOTED)
@@ -386,6 +394,54 @@ class RecoveryRolesTests(unittest.TestCase):
 
 class RecoveryBoundaryTests(unittest.TestCase):
     """Check the boundaries between quote analysis, saved rows and the legacy reader."""
+
+    def test_cut_exception_is_local_to_one_complete_saved_region(self):
+        chunks = ["“Go!”", "“Run", "now!”"]
+        rows = json.loads('[{"type":"SPOKEN","text":"Go!"},{"type":"NARRATOR","text":"“Run"}]')
+        options = _options(chunks)
+        # Check the offset across chunks before the fallback retries each chunk separately.
+        self.assertTrue(pq._matches_exact_completed_prefix(
+            rows, chunks, 2, auto_quote_roles=True, expected=options["quote_resolutions"][:2]))
+        for counts in (None, [1, 1]):
+            with self.subTest(counts=counts):
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    rows, chunks, 2, segment_chunk_counts=counts, **options))
+
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        regions = pq._get_checkpoint_regions(chunks[1], analysis, "auto")
+        for kind, text, accepted in (("SPOKEN", "Run", True), ("NARRATOR", "Run”", False),
+                                     ("SYSTEM", "“Run", False)):
+            with self.subTest(kind=kind, text=text):
+                self.assertIs(accepted, pq._are_legacy_region_roles_matching(
+                    [dict(type=kind, text=text)], chunks[1], regions, False))
+
+        mixed = ["“Go!” she said. “Wait.", "Please.”"]
+        analysis = next(pq.iter_chunk_quote_analyses(mixed))
+        self.assertEqual(["SPOKEN", "NARRATOR", "SPOKEN"], [
+            region["type"] for region in pq._get_checkpoint_regions(mixed[0], analysis, "auto")])
+
+    def test_delimiter_alone_has_no_punctuation_role(self):
+        regions = [dict(type="SPOKEN", text="Go!")]
+        rows = [dict(type="NARRATOR", text="“"), dict(type="SPOKEN", text="Go!”")]
+        self.assertTrue(pq._are_legacy_region_roles_matching(rows, "“Go!”", regions, False))
+        self.assertFalse(pq._are_legacy_region_roles_matching(_flip(rows, 1), "“Go!”", regions, False))
+
+    def test_legacy_role_walk_only_runs_for_a_matched_word_range_without_an_exact_split(self):
+        chunk = "“…” he said. “Go!”"
+        analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+        regions = pq._get_checkpoint_regions(chunk, analysis, "auto")
+        analyses = [dict(analysis, checkpoint_regions=regions)]
+        self.assertTrue(analysis["auto_quote_pauses"])
+        wrong = [dict(type="NARRATOR", text="Missing.")]
+        with patch.object(pq, "_are_legacy_region_roles_matching",
+                          wraps=pq._are_legacy_region_roles_matching) as walk:
+            self.assertIsNone(pq._get_exact_chunk_end(wrong, 0, chunk, analysis, segmentation="auto"))
+            self.assertIsNone(pq._check_legacy_range(wrong, 0, None, [chunk], analyses))
+            self.assertEqual(3, pq._get_ordinary_range_end(regions, 0, [chunk], analyses, final=True))
+            walk.assert_not_called()
+            retained = [*regions[:2], dict(regions[2], text="“Go!”")]
+            self.assertEqual(3, pq._get_ordinary_range_end(retained, 0, [chunk], analyses, final=True))
+            walk.assert_called_once()
 
     def test_only_complete_verified_speech_spans_can_supply_missing_regions(self):
         text = "He said, ‘Go now!’ she said."
