@@ -977,6 +977,113 @@ for (const badShadow of [
   assert.strictEqual(res.ok, false, `expected failure for shadow: ${badShadow}`);
 }
 
+// Earlier offset, blurred, or unparseable outer shadows must fail closed against later collars.
+for (const occludedStack of [
+  'rgb(0, 0, 0) 1px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 0px 1px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 0px 0px 4px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 1px 0px 0px -10px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'oklch(0 0 0) 0px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  '1px 0 0 8px black, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 0px 0px 0px 1rem, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 0px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(bad) 0px 0px 0px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(0, 0, 0)',
+    boxShadow: occludedStack,
+    bg: 'rgb(0, 0, 0)',
+    surfaceLayers: ['rgb(0, 0, 0)'],
+  });
+  assert.strictEqual(res.ok, false, `expected failure for occluded stack: ${occludedStack}`);
+  assert.strictEqual(res.surfaceBg, 'rgb(0, 0, 0)', `unexpected surfaceBg for ${occludedStack}`);
+  assert(Math.abs(res.ratio - 1) < 0.01, `expected 1.00 ratio for ${occludedStack}, got ${res.ratio}`);
+}
+
+// Positive controls: collar in front of offset/unparseable shadow, or preceded only by inset, transparent, or non-reaching negative spread.
+for (const visibleStack of [
+  'rgb(255, 238, 102) 0px 0px 0px 2px, rgb(0, 0, 0) 1px 0px 0px 8px',
+  'rgb(255, 238, 102) 0px 0px 0px 2px, oklch(0 0 0) 0px 0px 0px 8px',
+  'rgb(0, 0, 0) 0px 0px 0px 4px inset, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgba(0, 0, 0, 0) 1px 0px 4px 8px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgba(0, 0, 0, 0) 0px 0px 0px 2px, rgb(255, 238, 102) 0px 0px 0px 2px',
+  'rgb(0, 0, 0) 0px 0px 0px -2px, rgb(255, 238, 102) 0px 0px 0px 2px',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(0, 0, 0)',
+    boxShadow: visibleStack,
+    bg: 'rgb(0, 0, 0)',
+    surfaceLayers: ['rgb(0, 0, 0)'],
+  });
+  assert.strictEqual(res.ok, true, `expected pass for visible stack: ${visibleStack}`);
+  assert.strictEqual(res.surfaceBg, 'rgb(255, 238, 102)', `unexpected surfaceBg for ${visibleStack}`);
+  assert(res.ratio > 17 && res.ratio < 18, `expected ~17.67 for ${visibleStack}, got ${res.ratio}`);
+}
+
+// Translucent front collar over an offset, blurred, or unparseable back shadow fails closed instead of assuming surfaceBg behind it.
+for (const uncertainBack of [
+  'rgba(0, 0, 0, 0.6) 0px 0px 0px 2px, rgb(255, 255, 255) 1px 0px 0px 4px',
+  'rgba(0, 0, 0, 0.6) 0px 0px 0px 2px, rgb(255, 255, 255) 0px 0px 4px 4px',
+  'rgba(0, 0, 0, 0.6) 0px 0px 0px 2px, oklch(1 0 0) 0px 0px 0px 4px',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(128, 128, 128)',
+    boxShadow: uncertainBack,
+    bg: 'rgb(128, 128, 128)',
+    surfaceLayers: ['rgb(128, 128, 128)'],
+  });
+  assert.strictEqual(res.ok, false, `expected failure for translucent over uncertain back: ${uncertainBack}`);
+  assert(res.ratio < 3, `expected <3 contrast for ${uncertainBack}, got ${res.ratio}`);
+}
+
+// Sharp offset shadows that cover all four sides around the outline cannot hide behind a high-contrast page background.
+for (const darkCover of [
+  'rgb(0, 0, 0) 1px 0px 0px 8px',
+  'rgb(0, 0, 0) 0px 1px 0px 8px',
+  'rgb(0, 0, 0) 1px 0px 0px 1px, rgb(0, 0, 0) 0px 0px 0px 8px',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(0, 0, 0)',
+    boxShadow: darkCover,
+    bg: 'rgb(0, 0, 0)',
+    surfaceLayers: ['rgb(255, 255, 255)'],
+  });
+  assert.strictEqual(res.ok, false, `expected failure on white surface for ${darkCover}`);
+  assert.strictEqual(res.surfaceBg, 'rgb(0, 0, 0)');
+  assert(Math.abs(res.ratio - 1) < 0.01);
+}
+
+// One-sided offset shadow or an opaque contrasting layer in front of a dark layer preserves contrast on a white surface.
+for (const partialOrShielded of [
+  'rgb(0, 0, 0) 8px 0px 0px 6px',
+  'rgb(0, 0, 0) 0px 8px 0px 6px',
+  'rgb(0, 0, 0) 1px 0px 0px 1px, rgb(255, 255, 255) 0px 0px 0px 8px, rgb(0, 0, 0) 0px 0px 0px 8px',
+]) {
+  const res = audit.evaluateFocusStyle({
+    outlineStyle: 'solid',
+    outlineWidth: '3px',
+    outlineOffset: '2px',
+    outlineColor: 'rgb(0, 0, 0)',
+    boxShadow: partialOrShielded,
+    bg: 'rgb(0, 0, 0)',
+    surfaceLayers: ['rgb(255, 255, 255)'],
+  });
+  assert.strictEqual(res.ok, true, `expected pass on white surface for ${partialOrShielded}`);
+  assert(res.ratio > 20, `expected ~21 contrast for ${partialOrShielded}, got ${res.ratio}`);
+}
+
 // Verify the single injected browser helper script computes translucent layers identically.
 const browserContext = { window: {} };
 vm.runInNewContext([
@@ -1033,6 +1140,12 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
             (0, f'{black} 0 0 0 5px, {yellow} 0 0 0 4px', False),
             (2, f'{black} 0 0 0 5px, {yellow} 0 0 0 6px', True),
             (2, f'{yellow} 0 0 0 2px, {black} 0 0 0 6px', True),
+            (2, f'{black} 1px 0 0 8px, {yellow} 0 0 0 2px', False),
+            (2, f'{black} 0 0 4px 8px, {yellow} 0 0 0 2px', False),
+            (2, f'{yellow} 0 0 0 2px, {black} 1px 0 0 8px', True),
+            (2, f'inset 0 0 0 4px {black}, {yellow} 0 0 0 2px', True),
+            (2, f'rgba(0, 0, 0, 0) 1px 0 4px 8px, {yellow} 0 0 0 2px', True),
+            (2, f'{black} 0 0 0 -2px, {yellow} 0 0 0 2px', True),
         ]
         styles = []
         markup = ['<style>body{background:black}button{position:absolute;top:40px;'
@@ -1055,7 +1168,7 @@ assert.strictEqual(audit.flattenLayers(Array.from(layers)), 'rgb(153, 153, 153)'
             subprocess.run([
                 find_browser(), '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
                 '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
-                f'--user-data-dir={directory}/profile', '--window-size=800,300', '--force-device-scale-factor=1',
+                f'--user-data-dir={directory}/profile', '--window-size=1200,300', '--force-device-scale-factor=1',
                 f'--screenshot={screenshot}', fixture.as_uri(),
             ], capture_output=True, check=True, timeout=45)
             with Image.open(screenshot) as image:

@@ -151,21 +151,24 @@ function parseBoxShadows(boxShadow) {
   }
   const shadows = [];
   for (const raw of splitTopLevelCommas(boxShadow)) {
+    const inset = /\binset\b/i.test(raw);
     const colorMatch = raw.match(/rgba?\([^)]+\)/i);
     if (!colorMatch) {
+      shadows.push({ inset, unparseable: true });
       continue;
     }
     const color = parseRgba(colorMatch[0]);
     if (!color) {
+      shadows.push({ inset, unparseable: true });
       continue;
     }
-    const inset = /\binset\b/i.test(raw);
     const remainder = raw
       .replace(colorMatch[0], ' ')
       .replace(/\binset\b/ig, ' ')
       .trim();
     const tokens = remainder ? remainder.split(/\s+/) : [];
     if (tokens.length < 2 || tokens.length > 4) {
+      shadows.push({ inset, unparseable: true });
       continue;
     }
     const lengths = [];
@@ -178,10 +181,12 @@ function parseBoxShadows(boxShadow) {
       lengths.push(parseFloat(token));
     }
     if (!validLengths) {
+      shadows.push({ inset, unparseable: true });
       continue;
     }
     shadows.push({
       inset,
+      unparseable: false,
       color,
       offsetX: lengths[0],
       offsetY: lengths[1],
@@ -190,6 +195,57 @@ function parseBoxShadows(boxShadow) {
     });
   }
   return shadows;
+}
+
+function evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge) {
+  const collarColors = [];
+  let interrupted = false;
+  for (const shadow of shadows) {
+    if (shadow.unparseable) {
+      collarColors.length = 0;
+      interrupted = true;
+      break;
+    }
+    if (shadow.inset || shadow.color.a <= 0) {
+      continue;
+    }
+    if (shadow.offsetX !== 0 || shadow.offsetY !== 0 || shadow.blur !== 0) {
+      collarColors.length = 0;
+      interrupted = true;
+      break;
+    }
+    if (!reachesEdge(shadow.spread)) {
+      continue;
+    }
+    collarColors.push(shadow.color);
+    if (shadow.color.a >= 0.999) {
+      break;
+    }
+  }
+  let bestBg = collarColors.length ? flattenLayers([...collarColors, surfaceBg]) : surfaceBg;
+  let bestContrast = ratio(compositeColor(outlineRgba, bestBg), bestBg);
+  if (interrupted) {
+    const occludingColors = [];
+    for (const shadow of shadows) {
+      if (shadow.unparseable || shadow.inset || shadow.color.a <= 0 || shadow.blur !== 0) {
+        continue;
+      }
+      const minReach = shadow.spread - Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY));
+      if (!reachesEdge(minReach)) {
+        continue;
+      }
+      occludingColors.push(shadow.color);
+    }
+    if (occludingColors.length > 0) {
+      const occludingBg = flattenLayers([...occludingColors, surfaceBg]);
+      const occludingContrast = ratio(compositeColor(outlineRgba, occludingBg), occludingBg);
+      if (occludingContrast != null && (bestContrast == null || occludingContrast < bestContrast)) {
+        bestBg = occludingBg;
+        bestContrast = occludingContrast;
+      }
+    }
+  }
+  return { bg: bestBg, contrast: bestContrast };
 }
 
 function evaluateFocusStyle(style) {
@@ -214,22 +270,18 @@ function evaluateFocusStyle(style) {
     return { ok: false, reason: 'translucent outline color (ratio undeterminable)', surfaceBg, ratio: null };
   }
   // The outline hides its own band. Sample just outside each visible edge,
-  // compositing matching shadows front to back in CSS paint order.
-  const shadows = outlineOffset >= 0
-    ? parseBoxShadows(style.boxShadow).filter(
-      (shadow) => !shadow.inset && shadow.offsetX === 0 && shadow.offsetY === 0 && shadow.blur === 0
-    )
-    : [];
+  // walking shadows front to back in CSS paint order so earlier offset,
+  // blurred, or unparseable outer shadows fail closed against later collars.
+  const shadows = outlineOffset >= 0 ? parseBoxShadows(style.boxShadow) : [];
   const outerEdge = outlineOffset + outlineWidth;
-  const adjacent = [shadows.filter((shadow) => shadow.spread > outerEdge)];
+  const edgeChecks = [(reach) => reach > outerEdge];
   if (outlineOffset > 0) {
-    adjacent.push(shadows.filter((shadow) => shadow.spread >= outlineOffset));
+    edgeChecks.push((reach) => reach >= outlineOffset);
   }
   let evaluatedSurfaceBg = surfaceBg;
   let r = null;
-  for (const band of adjacent) {
-    const bg = band.length ? flattenLayers([...band.map((shadow) => shadow.color), surfaceBg]) : surfaceBg;
-    const contrast = ratio(compositeColor(outlineRgba, bg), bg);
+  for (const reachesEdge of edgeChecks) {
+    const { bg, contrast } = evaluateBandSurface(shadows, surfaceBg, outlineRgba, reachesEdge);
     if (contrast != null && (r == null || contrast > r)) {
       evaluatedSurfaceBg = bg;
       r = contrast;
