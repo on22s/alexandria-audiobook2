@@ -49,9 +49,10 @@ class EslintGateTests(unittest.TestCase):
         self.script = self.js / "b.js"
         self.write_page()
 
-    def write_page(self, inline=""):
+    def write_page(self, inline="", *, raw_html=None):
+        html = raw_html if raw_html is not None else PAGE.format(inline=inline)
         (self.root / "app" / "static" / "index.html").write_text(
-            PAGE.format(inline=inline), encoding="utf-8")
+            html, encoding="utf-8")
 
     def check(self, source, expected, **options):
         self.script.write_text(source, encoding="utf-8")
@@ -122,6 +123,122 @@ class EslintGateTests(unittest.TestCase):
         output = self.check("const ok = true;\nif (ok) { document.title = 'ok'; }\n", 1)
         self.assertIn("app/static/index.html:5:17: curly", output)
 
+    def test_inline_script_executable_mime_types_are_linted_and_inert_types_ignored(self):
+        clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
+        executable_types = [
+            None,
+            "",
+            "application/ecmascript",
+            "application/javascript",
+            "application/x-ecmascript",
+            "application/x-javascript",
+            "text/ecmascript",
+            "text/javascript",
+            "text/javascript1.0",
+            "text/javascript1.1",
+            "text/javascript1.2",
+            "text/javascript1.3",
+            "text/javascript1.4",
+            "text/javascript1.5",
+            "text/jscript",
+            "text/livescript",
+            "text/x-ecmascript",
+            "text/x-javascript",
+            "TEXT/ECMASCRIPT",
+            " text/javascript1.5 ; charset=utf-8 ",
+            "Text/JScript; charset=UTF-8",
+        ]
+        for mime in executable_types:
+            attr = "" if mime is None else f' type="{mime}"'
+            with self.subTest(mime=mime):
+                self.write_page(
+                    raw_html=(
+                        "<!DOCTYPE html><html><body>\n"
+                        f"<script{attr}>if (true) console.log('probe');</script>\n"
+                        "</body></html>\n"
+                    ))
+                output = self.check(clean_js, 1)
+                self.assertIn("app/static/index.html:2:", output)
+                self.assertIn("curly", output)
+
+        inert_cases = [
+            ("application/json", '{"if": true}'),
+            ("application/ld+json", '{"@context": "https://schema.org"}'),
+            ("importmap", '{"imports": {}}'),
+            ("speculationrules", '{"prerender": []}'),
+            ("text/plain", "if (true) console.log('inert');"),
+            ("text/html", "<div>if (true) x();</div>"),
+            ("text/template", "if (true) x();"),
+            ("text/javascript1.6", "if (true) x();"),
+            ("   ", "if (true) x();"),
+        ]
+        for mime, body in inert_cases:
+            with self.subTest(inert=mime):
+                self.write_page(
+                    raw_html=(
+                        "<!DOCTYPE html><html><body>\n"
+                        f'<script type="{mime}">{body}</script>\n'
+                        "</body></html>\n"
+                    ))
+                output = self.check(clean_js, 0)
+                self.assertIn("ESLint checked 3 files, 0 findings", output)
+
+        # External scripts with src do not execute inline text; HTML comments cannot disable linting.
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                '<script src="/static/js/a.js">if (true) x();</script>\n'
+                "</body></html>\n"
+            ))
+        self.assertIn("0 findings", self.check(clean_js, 0))
+
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                "<!-- eslint-disable -->\n"
+                "<script>if (true) console.log('probe');</script>\n"
+                "</body></html>\n"
+            ))
+        self.assertIn("app/static/index.html:3:19: curly", self.check(clean_js, 1))
+
+    def test_inline_module_scripts_parse_as_module_alongside_classic_scripts(self):
+        clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                "<script>\n"
+                "function classicNonStrict(a, a) { if (a) { return a; } }\n"
+                "</script>\n"
+                '<script type="module">\n'
+                'export {}; if (true) { console.log("probe"); }\n'
+                "</script>\n"
+                "</body></html>\n"
+            ))
+        output = self.check(clean_js, 0)
+        self.assertIn("ESLint checked 3 files, 0 findings", output)
+
+        for mod_type in ("module", "MODULE", " module "):
+            with self.subTest(mod_type=mod_type):
+                self.write_page(
+                    raw_html=(
+                        "<!DOCTYPE html><html><body>\n"
+                        f'<script type="{mod_type}">export {{}}; if (true) console.log(1);</script>\n'
+                        "</body></html>\n"
+                    ))
+                output = self.check(clean_js, 1)
+                self.assertIn("app/static/index.html:2:", output)
+                self.assertIn("curly", output)
+
+        # Classic inline scripts still parse as sourceType "script" (export is a fatal parse error).
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                "<script>export {};</script>\n"
+                "</body></html>\n"
+            ))
+        output = self.check(clean_js, 2)
+        self.assertIn("app/static/index.html:2:9: fatal Parsing error", output)
+
     def test_disable_comments_are_rejected(self):
         # Alongside an unbraced statement, curly still fails and the directive is rejected.
         output = self.check(
@@ -138,13 +255,66 @@ class EslintGateTests(unittest.TestCase):
                 self.assertIn("app/static/js/b.js:1:1: eslint", output)
                 self.assertIn("noInlineConfig", output)
 
+    def test_inline_disable_directive_prints_once_and_deduplicates_reports(self):
+        clean_js = "const ok = true;\nif (ok) { document.title = 'ok'; }\n"
+        self.write_page(
+            raw_html=(
+                "<!DOCTYPE html><html><body>\n"
+                "<script>\n"
+                '/* eslint curly: "off" */\n'
+                'if (true) { console.log("probe"); }\n'
+                "</script>\n"
+                "</body></html>\n"
+            ))
+        output = self.check(clean_js, 1)
+        diagnostic_lines = [line for line in output.splitlines() if "noInlineConfig" in line]
+        self.assertEqual(1, len(diagnostic_lines), output)
+        self.assertIn("app/static/index.html:3:1: eslint", diagnostic_lines[0])
+        self.assertIn("ESLint checked 3 files, 1 findings", output)
+
+        # Direct deduplication proof in eslint_gate even if ESLint emits duplicate entries.
+        self.script.write_text(clean_js, encoding="utf-8")
+        targets = eslint_gate.get_targets(self.root)
+        dup_msg = {
+            "ruleId": None,
+            "severity": 1,
+            "line": 3,
+            "column": 1,
+            "message": "'/* eslint curly: \"off\" */' has no effect because you have 'noInlineConfig' setting in your config.",
+        }
+        other_col_msg = {**dup_msg, "column": 12}
+        report = [
+            {"filePath": str(self.root / p),
+             "messages": [dup_msg, dict(dup_msg), other_col_msg] if p == "app/static/index.html" else []}
+            for p in targets
+        ]
+        proc = subprocess.CompletedProcess(["eslint"], 0, json.dumps(report), "")
+        with patch.object(eslint_gate, "get_targets", return_value=targets), \
+                patch.object(eslint_gate.subprocess, "run", return_value=proc):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                status = eslint_gate.main(self.root)
+        self.assertEqual(1, status, buf.getvalue())
+        self.assertEqual(1, buf.getvalue().count("app/static/index.html:3:1: eslint"), buf.getvalue())
+        self.assertEqual(1, buf.getvalue().count("app/static/index.html:3:12: eslint"), buf.getvalue())
+        self.assertIn("ESLint checked 3 files, 2 findings", buf.getvalue())
+
     def test_parse_errors_fail_closed(self):
-        output = self.check("if (\n", 1)
+        output = self.check("if (\n", 2)
         self.assertIn("app/static/js/b.js:2:1: fatal Parsing error", output)
         self.write_page(inline="if (")
-        output = self.check("const ok = true;\n", 1)
+        output = self.check("const ok = true;\n", 2)
         self.assertIn("app/static/index.html:", output)
         self.assertIn("fatal Parsing error", output)
+        # Fatal parse error in an inline module also exits 2.
+        self.write_page(
+            raw_html='<!DOCTYPE html><html><body><script type="module">export {</script></body></html>\n')
+        output = self.check("const ok = true;\n", 2)
+        self.assertIn("app/static/index.html:1:58: fatal Parsing error", output)
+        # A fatal parse error mixed with a curly violation prints both and still exits 2.
+        output = self.check("if (ok) y();\n", 2)
+        self.assertIn("app/static/js/b.js:1:9: curly", output)
+        self.assertIn("app/static/index.html:1:58: fatal Parsing error", output)
 
     def test_missing_eslint_binary_and_node_fail_closed(self):
         empty = self.copy_tools(link_modules=False)
@@ -169,16 +339,16 @@ class EslintGateTests(unittest.TestCase):
 
     def test_version_mismatches_and_missing_eslint_pin_fail_closed(self):
         self.check("const ok = true;\n", 0, tools=self.copy_tools())
-        bad_eslint = self.copy_tools(pins={"eslint": "10.16.0", "eslint-plugin-html": "8.2.1"})
+        bad_eslint = self.copy_tools(pins={"eslint": "10.16.0", "htmlparser2": "10.1.0"})
         output = self.check("const ok = true;\n", 2, tools=bad_eslint)
         self.assertIn("Required version: eslint 10.16.0, installed 10.17.0", output)
         self.assertIn("npm --prefix tools/eslint ci", output)
 
-        bad_plugin = self.copy_tools(pins={"eslint": "10.17.0", "eslint-plugin-html": "8.2.0"})
-        output = self.check("const ok = true;\n", 2, tools=bad_plugin)
-        self.assertIn("Required version: eslint-plugin-html 8.2.0, installed 8.2.1", output)
+        bad_parser = self.copy_tools(pins={"eslint": "10.17.0", "htmlparser2": "10.0.0"})
+        output = self.check("const ok = true;\n", 2, tools=bad_parser)
+        self.assertIn("Required version: htmlparser2 10.0.0, installed 10.1.0", output)
 
-        no_pin = self.copy_tools(pins={"eslint-plugin-html": "8.2.1"})
+        no_pin = self.copy_tools(pins={"htmlparser2": "10.1.0"})
         output = self.check("const ok = true;\n", 2, tools=no_pin)
         self.assertIn("must pin eslint", output)
 

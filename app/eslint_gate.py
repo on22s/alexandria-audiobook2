@@ -1,9 +1,9 @@
 """Check the frontend scripts with ESLint's curly rule (CLAUDE.md Rule 18).
 
 Covers app/static/js/*.js and inline scripts in app/static/index.html via
-eslint-plugin-html, using the pinned packages in tools/eslint/ and the config
-in tools/eslint/eslint.config.mjs. There is no baseline: every violation and
-parse error fails the gate.
+the htmlparser2 script processor, using the pinned packages in tools/eslint/
+and the config in tools/eslint/eslint.config.mjs. There is no baseline: every
+violation exits 1 and every parse or tool error exits 2.
 """
 import json
 from pathlib import Path
@@ -53,6 +53,14 @@ def get_eslint(tools):
     return [node, str(entry)]
 
 
+def _finding_code(message):
+    if message.get("fatal"):
+        return "fatal"
+    if message.get("ruleId"):
+        return message["ruleId"]
+    return "eslint"
+
+
 def run_eslint(root, paths, tools=TOOLS):
     command = get_eslint(tools) + [
         "--config", str(tools / "eslint.config.mjs"), "--format", "json",
@@ -65,6 +73,7 @@ def run_eslint(root, paths, tools=TOOLS):
     if not isinstance(report, list):
         raise ValueError("ESLint JSON report must be a list")
     findings = []
+    seen = set()
     root_resolved = root.resolve()
     linted = set()
     error_count = 0
@@ -73,9 +82,18 @@ def run_eslint(root, paths, tools=TOOLS):
         rel_path = file_path.relative_to(root_resolved).as_posix()
         linted.add(file_path)
         for message in entry["messages"]:
-            findings.append((rel_path, message))
             if message.get("fatal") or message.get("severity", 2) >= 2:
                 error_count += 1
+            key = (
+                rel_path,
+                message.get("line", 0),
+                message.get("column", 0),
+                _finding_code(message),
+                message["message"],
+            )
+            if key not in seen:
+                seen.add(key)
+                findings.append((rel_path, message))
     if bool(error_count) != bool(result.returncode):
         raise ValueError("inconsistent ESLint report and exit status")
     missing = [p for p in paths if (root / p).resolve() not in linted]
@@ -88,16 +106,16 @@ def main(root=ROOT, *, tools=TOOLS):
     try:
         paths = get_targets(root)
         findings = run_eslint(root, paths, tools)
+        has_fatal = False
         for path, message in findings:
             if message.get("fatal"):
-                code = "fatal"
-            elif message.get("ruleId"):
-                code = message["ruleId"]
-            else:
-                code = "eslint"
+                has_fatal = True
+            code = _finding_code(message)
             print(f"{path}:{message.get('line', 0)}:{message.get('column', 0)}: "
                   f"{code} {message['message']}")
         print(f"ESLint checked {len(paths)} files, {len(findings)} findings")
+        if has_fatal:
+            return 2
         return 1 if findings else 0
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as error:
         print(f"ESLint gate failed: {error}", file=sys.stderr)
