@@ -14120,7 +14120,8 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
   , "test_pip_audit": [
-    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
+    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
+    , "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
     , "tests.test_pip_audit.AuditReviewTests.test_audit_errors_cannot_look_clean"
     , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
