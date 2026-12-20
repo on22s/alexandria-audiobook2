@@ -636,7 +636,8 @@ _COUNT_HOST_RE = re.compile(
 )
 _PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
 _BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
-_DOT_WORD_RE = re.compile(r"\.[a-z]|^\d+(?:\.\d+){3}\.?$", re.I)
+# Accept Unicode letters after a dot without treating versions like TLS1.3 as hosts.
+_DOT_WORD_RE = re.compile(r"\.[^\W\d_]|^\d+(?:\.\d+){3}\.?$")
 _PORT_ADDRESS_RE = re.compile(
     r"(?<![\w.:-])(?:\d+(?:\.\d+){3}|\[[\da-f:.]+(?:%[\w.-]+)?\]|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)(?=[ \t]+port[ \t]+\d+\b)",
     re.I,

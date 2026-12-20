@@ -286,6 +286,36 @@ class LogRedactionSecurityTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(expected, get_path_free_text(line))
 
+    def test_3595_unicode_hosts_and_usernames_are_hidden_in_errors_and_tracebacks(self):
+        cases = [
+            ('user alice host.例子', 'user <redacted> <redacted>'),
+            ('user host.例子', 'user <redacted>'),
+            ('host.例子', '<redacted>'),
+            ('peer host.例子', 'peer <redacted>'),
+            ('remote host.例子', 'remote <redacted>'),
+            ('peer host.münchen', 'peer <redacted>'),
+            ('server node.пример', 'server <redacted>'),
+            ('peer (node.übung)', 'peer (<redacted>)'),
+        ]
+        for tail, expected in cases:
+            with self.subTest(tail=tail):
+                try:
+                    raise RuntimeError(f'Connection closed by {tail}')
+                except RuntimeError as exc:
+                    self.assertEqual(f'RuntimeError (Connection closed by {expected})', get_safe_error(exc))
+                    self.assertEqual(
+                        f'RuntimeError: Connection closed by {expected}',
+                        get_path_free_traceback(exc).splitlines()[-1],
+                    )
+
+    def test_3595_peer_protocol_versions_and_error_codes_are_preserved(self):
+        for detail in ('TLS1.3', 'HTTP2 protocol error', 'error-10054', 'HTTP2', 'v1.2', 'v1.２', 'mode._x'):
+            with self.subTest(detail=detail):
+                message = f'Connection closed by peer ({detail})'
+                error = RuntimeError(message)
+                self.assertEqual(f'RuntimeError ({message})', get_safe_error(error))
+                self.assertEqual(f'RuntimeError: {message}\n', get_path_free_traceback(error))
+
     def test_3595_role_matcher_preserves_protocol_and_error_prose(self):
         cases = [
             ('Connection closed by peer (HTTP2 protocol error)',
