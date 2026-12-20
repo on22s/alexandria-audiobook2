@@ -6477,6 +6477,24 @@ def _warn_missing_saved_binding(path_digest, script_digest):
     logger.warning('Saved book origin not used (missing_binding); starting a new book')
 
 
+def _is_saved_book_deleted(saved_path):
+    """Only a complete deletion in a still-present library explains a missing script."""
+    from routers.scripts_library import _get_saved_book_companions
+
+    try:
+        if not stat.S_ISDIR(os.lstat(os.path.dirname(saved_path)).st_mode):
+            return False
+        for path in (saved_path, *_get_saved_book_companions(saved_path)):
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                continue
+            return False  # Even a dangling link is evidence of a partial deletion.
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
                                      previous_digest, new_digest):
     """Verified origin digest of the saved book the active script was loaded from.
@@ -6529,11 +6547,11 @@ def _saved_book_origin_digest_locked(data_dir, saved_books_root, previous_path,
             _warn_missing_saved_binding(hashlib.sha256(os.fsencode(previous_path)).digest(),
                                         previous_digest)
             return None
-        # An ordinary upload source is not a saved book, so its outside_library
-        # refusal is expected. Every other refusal means a saved binding could
-        # not be trusted, which is security-relevant and belongs at WARNING.
+        # A missing script can also mean a partial deletion or a lost parent.
+        # Only the complete removal of the loaded copy is routine (#3290).
         expected_upload = error.code == 'outside_library' and not previous_is_saved_book
-        level = logging.INFO if expected_upload else logging.WARNING
+        deleted_book = error.code == 'missing_source' and _is_saved_book_deleted(previous_path)
+        level = logging.INFO if expected_upload or deleted_book else logging.WARNING
         logger.log(level, 'Saved book origin not used (%s); starting a new book',
                    error.code)
         return None

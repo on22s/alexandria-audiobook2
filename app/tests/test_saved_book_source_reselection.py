@@ -17,6 +17,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -175,6 +176,88 @@ class SavedBookSourceReselectionTests(SelectionFixture):
         self.write_rendered_chunks()
         self.assertEqual(self.LINES, self.rendered_lines())
         return source
+
+    def remove_saved_book_files(self):
+        saved = self.library / 'Synthetic Saved.json'
+        saved.unlink()
+        for path in scripts_library._get_saved_book_companions(str(saved)):
+            Path(path).unlink(missing_ok=True)
+        return saved
+
+    def assert_new_selection(self, text, name, level, reason='missing_source'):
+        with self.assertLogs('book_state_transaction', level='INFO') as logs:
+            response = self.upload(text, name=name)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(self.state()['script_selection_pending'])
+        self.assertEqual(1, len(self.stale_chunks()))
+        self.assertEqual([(level, f'Saved book origin not used ({reason}); starting a new book')],
+                         [(r.levelname, r.getMessage()) for r in logs.records
+                          if 'Saved book origin not used' in r.getMessage()])
+
+    def test_deleted_saved_book_logs_at_info_on_different_upload(self):
+        self.seed_saved_rendered_book()
+        self.remove_saved_book_files()
+        self.assert_new_selection(OTHER_TEXT, 'other.epub', 'INFO')
+        self.assertEqual('other', self.state()['active_book_id'])
+
+    def test_deleted_saved_book_does_not_reattach_on_identical_upload(self):
+        self.seed_saved_rendered_book()
+        self.remove_saved_book_files()
+        self.assert_new_selection(TEXT, 'book.epub', 'INFO')
+
+    def test_missing_script_with_remaining_binding_warns(self):
+        self.seed_saved_rendered_book()
+        binding = self.library / 'Synthetic Saved.selection_binding.json'
+        raw = binding.read_bytes()
+        self.remove_saved_book_files()
+        binding.write_bytes(raw)
+        self.assert_new_selection(TEXT, 'book.epub', 'WARNING')
+
+    def test_missing_script_with_remaining_metadata_warns(self):
+        self.seed_saved_rendered_book()
+        saved = self.remove_saved_book_files()
+        saved.with_suffix('.meta.json').write_bytes(b'{}')
+        self.assert_new_selection(OTHER_TEXT, 'other.epub', 'WARNING')
+
+    def test_missing_library_or_unverifiable_companions_are_not_a_deletion(self):
+        from book_state_transaction import _is_saved_book_deleted
+        saved = str(self.library / 'Lost.json')
+        self.assertTrue(_is_saved_book_deleted(saved))
+        with patch.object(scripts_library, '_get_saved_book_companions',
+                          side_effect=ValueError('invalid checkpoint')):
+            self.assertFalse(_is_saved_book_deleted(saved))
+
+        real_lstat = os.lstat
+
+        def deny_binding(path, *args, **kwargs):
+            if str(path).endswith('.selection_binding.json'):
+                raise PermissionError()
+            return real_lstat(path, *args, **kwargs)
+
+        with patch('os.lstat', side_effect=deny_binding):
+            self.assertFalse(_is_saved_book_deleted(saved))
+        self.library.rmdir()
+        self.assertFalse(_is_saved_book_deleted(saved))
+        self.library.touch()
+        self.assertFalse(_is_saved_book_deleted(saved))
+
+    def test_missing_parent_with_loaded_script_still_present_warns(self):
+        from book_state_transaction import _saved_book_origin_digest_locked
+        from script_selection_binding import SavedSourceResolutionError
+        saved = self.library / 'Loaded.json'
+        saved.write_bytes(self.script_bytes)
+        error = SavedSourceResolutionError('missing_source', 'Parent disappeared during lookup.')
+        with patch('script_selection_binding.resolve_saved_book_reattachment', side_effect=error), \
+                self.assertLogs('book_state_transaction', level='INFO') as logs:
+            self.assertIsNone(_saved_book_origin_digest_locked(
+                str(self.root), str(self.library), str(saved),
+                hashlib.sha256(self.script_bytes).hexdigest(), 'a' * 64))
+        self.assertEqual(['WARNING'], [r.levelname for r in logs.records])
+
+    def test_damaged_saved_binding_warns(self):
+        self.seed_saved_rendered_book()
+        (self.library / 'Synthetic Saved.selection_binding.json').write_bytes(b'{')
+        self.assert_new_selection(TEXT, 'book.epub', 'WARNING', 'damaged_binding')
 
     def test_identical_epub_reupload_keeps_the_rendered_book(self):
         source = self.seed_saved_rendered_book()
@@ -343,7 +426,8 @@ class SavedBookSourceReselectionTests(SelectionFixture):
             response = self.upload()
         self.assertEqual(200, response.status_code, response.text)
         self.assertTrue(self.state().get('script_selection_pending'))
-        self.assertTrue(any('missing_source' in line for line in logs.output))
+        self.assertEqual(['INFO'], [r.levelname for r in logs.records
+                                    if 'missing_source' in r.getMessage()])
 
     def test_self_consistent_rewritten_saved_binding_is_trusted(self):
         from script_selection_binding import resolve_saved_book_origin, validate_saved_book_member
