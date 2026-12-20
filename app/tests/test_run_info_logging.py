@@ -387,6 +387,9 @@ class AppVersionTests(unittest.TestCase):
                      {'app_commit': second, 'app_dirty': True}),
                     (tmp, f'# branch.oid {second}\n# branch.head main\nu UU conflict\n',
                      {'app_commit': second, 'app_dirty': True}),
+                    # Porcelain v2 permits headers in any order.
+                    (tmp, f'# branch.head main\n# branch.oid {first}\n',
+                     {'app_commit': first, 'app_dirty': False}),
                     (tmp, '# branch.oid (initial)\n# branch.head main\n', unknown),
                     (tmp, '# branch.head main\n', unknown),
                     (tmp, f'# branch.oid {first}x\n', unknown),

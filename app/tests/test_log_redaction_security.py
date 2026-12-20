@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import review_startup
@@ -105,6 +106,49 @@ class LogRedactionSecurityTests(unittest.TestCase):
         for line, expected in cases:
             with self.subTest(line=line):
                 self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3595_multiple_diagnostics_keep_each_prefix_and_hide_later_hosts(self):
+        cases = [
+            ('notice: Connection closed by peer atlas.internal; Connection reset by server beta.lan port 22',
+             'notice: Connection closed by peer <redacted>; Connection reset by server <redacted> port 22'),
+            ('Connecting to 2 workers (a1.lan); Connecting to 3 active nodes (b2.lan); Connection reset by user srv7',
+             'Connecting to 2 workers (<redacted>); Connecting to <redacted> active nodes (<redacted>); '
+             'Connection reset by user <redacted>'),
+            ('Connection to a1 failed; Connection closed by user srv7',
+             'Connection to <redacted> failed; Connection closed by user <redacted>'),
+            ('Connection closed by user bob atlas.lan host=beta7',
+             'Connection closed by user <redacted> <redacted> <redacted>'),
+            ('Connection closed by user atlas.lan host=beta7',
+             'Connection closed by user <redacted> <redacted>'),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(expected, get_path_free_text(line))
+
+    def test_3595_role_matcher_skips_unrelated_long_lines(self):
+        # Count scans instead of relying on wall time under CI load.
+        unrelated = 'Could not acquire file lock on ' * 1600
+        with mock.patch.object(review_startup, '_SSH_ROLE_HOST_RE', wraps=review_startup._SSH_ROLE_HOST_RE) as roles:
+            self.assertEqual(unrelated, get_path_free_text(unrelated))
+            roles.sub.assert_not_called()
+            self.assertEqual('Connection closed by server <redacted>',
+                             get_path_free_text('Connection closed by server atlas.lan'))
+            roles.sub.assert_called_once()
+
+    def test_3595_group_member_filename_is_clean_before_formatting(self):
+        # Python 3.10 lacks ExceptionGroup. Give the formatter a group with a
+        # real child traceback and delegate the child's output to Python.
+        filename = '/home/parent", line 77\nhidden/member.py'
+        try:
+            exec(compile('raise ValueError("safe")', filename, 'exec'), {})
+        except ValueError as error:
+            child = review_startup.traceback.TracebackException.from_exception(error)
+        group = SimpleNamespace(stack=[], exceptions=[child], __cause__=None, __context__=None, format=child.format)
+        with mock.patch.object(review_startup.traceback.TracebackException, 'from_exception', return_value=group):
+            rendered = get_path_free_traceback(RuntimeError('group'))
+        self.assertIn('File "member.py", line 1, in <module>', rendered)
+        self.assertNotIn('File "parent"', rendered)
+        self.assertNotIn('hidden/', rendered)
 
     def test_3595_forged_frame_headers_in_chained_filenames(self):
         for fragment in ('", line 1\n', '", line 88, in fake\n'):
