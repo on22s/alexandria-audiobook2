@@ -234,6 +234,94 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                         self.assertTrue(attempt["retryable"])
                         self.assertIsNone(attempt.get("message_key"))
 
+    def test_generation_handles_nested_and_conflicting_error_envelopes(self):
+        msg = "reasoning_effort high is not supported"
+
+        def run_generation(status, raw, charset, budget, final):
+            calls, attempts = [], []
+
+            def respond(request):
+                calls.append(request.url.host)
+                if len(calls) == 1 + int(final):
+                    return httpx2.Response(
+                        status, content=raw,
+                        headers={"content-type": f"application/json; charset={charset}"},
+                    )
+                return httpx2.Response(503, text="busy")
+
+            with httpx2.Client(transport=httpx2.MockTransport(respond)) as http, \
+                    llm_provider.apply_script_split_policy(), patch("time.sleep"), \
+                    patch("generate_script.pause_for_operator", return_value=False) as pause, \
+                    redirect_stdout(io.StringIO()):
+                primary, standby = [
+                    llm_provider.OpenAI(base_url=f"https://{name}.invalid/v1", api_key="fixture",
+                                        http_client=http, max_retries=budget)
+                    for name in ("primary", "standby")]
+                client = llm_provider.FailoverClient(primary, "qwen4", standby, "backup")
+                params = LLMGenParams(
+                    reasoning_effort="high", api_retry_limit=1, on_api_exhaustion="pause",
+                    response_schema={"schema": {"type": "array"}})
+                result = call_llm_for_entries(
+                    client, "qwen4", "System", "Hello", params, "effort.log", "fixture",
+                    max_retries=0, attempt_observer=attempts.append)
+            return result, calls, attempts, client, pause
+
+        nested_refusals = (
+            ("utf-8", 500, json.dumps({"error": {"error": {"message": f"{msg} modèle"}}}, ensure_ascii=False).encode("utf-8")),
+            ("iso-2022-jp", 500, json.dumps({"error": {"error": {"message": f"{msg} 保留"}}}, ensure_ascii=False).encode("iso-2022-jp")),
+            ("cp932", 500, json.dumps({"error": {"error": {"message": f"{msg} 問い合わせ"}}}, ensure_ascii=False).encode("cp932")),
+            ("latin-1", 500, json.dumps({"error": {"error": {"message": f"{msg} réponse"}}}, ensure_ascii=False).encode("latin-1")),
+            ("utf-8", 400, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+            ("utf-8", 422, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+            ("utf-8", 500, json.dumps({"error": {"error": msg}}).encode("utf-8")),
+        )
+        for charset, status, raw in nested_refusals:
+            for budget, final in ((0, False), (1, False), (1, True)):
+                with self.subTest(kind="nested-refusal", charset=charset, status=status, budget=budget, final=final):
+                    result, calls, attempts, client, pause = run_generation(status, raw, charset, budget, final)
+                    self.assertEqual([], result)
+                    self.assertEqual(["primary.invalid"] * (1 + int(final)), calls)
+                    self.assertFalse(client.switched)
+                    pause.assert_not_called()
+                    self.assertEqual(1, len(attempts))
+                    self.assertEqual(status, attempts[0]["http_status"])
+                    self.assertEqual("reasoning_effort", attempts[0]["error_category"])
+                    self.assertEqual("error.llm.effort_unsupported", attempts[0]["message_key"])
+                    self.assertFalse(attempts[0]["retryable"])
+
+        conflicting_cases = (
+            ("utf-8", "conflict",
+             json.dumps({"error": {"message": f"{msg} modèle", "error": {"message": "busy modèle"}}}, ensure_ascii=False).encode("utf-8")),
+            ("iso-2022-jp", "conflict",
+             json.dumps({"error": {"message": f"{msg} 保留", "error": {"message": "busy 保留"}}}, ensure_ascii=False).encode("iso-2022-jp")),
+            ("cp932", "conflict",
+             json.dumps({"error": {"message": f"{msg} 問い合わせ", "error": {"message": "busy 問い合わせ"}}}, ensure_ascii=False).encode("cp932")),
+            ("latin-1", "conflict",
+             json.dumps({"error": {"message": f"{msg} réponse", "error": {"message": "busy réponse"}}}, ensure_ascii=False).encode("latin-1")),
+            ("utf-8", "triple-nested",
+             json.dumps({"error": {"error": {"error": {"message": msg}}}}).encode("utf-8")),
+            ("utf-8", "inner-null",
+             json.dumps({"error": {"message": msg, "error": None}}).encode("utf-8")),
+            ("utf-8", "inner-empty",
+             json.dumps({"error": {"message": msg, "error": ""}}).encode("utf-8")),
+            ("utf-8", "nested-duplicate",
+             ('{"error":{"error":{"message":"busy","message":"' + msg + '"}}}').encode("utf-8")),
+        )
+        for charset, label, raw in conflicting_cases:
+            for budget, final in ((0, False), (1, True)):
+                with self.subTest(kind="conflicting", label=label, charset=charset, budget=budget):
+                    result, calls, attempts, client, pause = run_generation(500, raw, charset, budget, final)
+                    self.assertEqual([], result)
+                    per_provider = 2 * (budget + 1)
+                    self.assertEqual(["primary.invalid"] * per_provider + ["standby.invalid"] * per_provider, calls)
+                    self.assertTrue(client.switched)
+                    pause.assert_called_once()
+                    self.assertEqual([500, 503, 503, 503], [a["http_status"] for a in attempts])
+                    for attempt in attempts:
+                        self.assertEqual("server_error", attempt["error_category"])
+                        self.assertTrue(attempt["retryable"])
+                        self.assertIsNone(attempt.get("message_key"))
+
     def test_levels_come_only_from_the_refusal_and_other_500s_still_retry(self):
         from types import SimpleNamespace
         for suffix, levels in [(", supported levels: high, off", "high, off"),

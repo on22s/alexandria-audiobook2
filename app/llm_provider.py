@@ -96,6 +96,9 @@ def get_reasoning_effort_error(error):
             # Closed streams can still be unread. Missing, malformed, or
             # unknown-charset bodies give us no evidence to override retry.
             return None
+        # Match OpenAI._make_status_error, which unwraps one outer error envelope.
+        if isinstance(body, dict):
+            body = body.get("error", body)
     elif body is None:
         body = str(error)
     if isinstance(body, dict):
