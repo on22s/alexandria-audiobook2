@@ -4,7 +4,25 @@
 
 # Alexandria Audiobook2
 
-[English](README.md) | 中文 | [日本語](README_JA.md) | [Español](README_ES.md) · [示例音频](https://github.com/user-attachments/files/25276110/sample.mp3)
+[![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#系统要求)
+[![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
+
+[English](README.md) | 中文 | [日本語](README_JA.md) | [Español](README_ES.md) · [**试听示例音频 (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
+
+Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需提供 `.txt`、`.md` 或 `.epub` 文件；大语言模型会判断每句话的说话人和语气；文本转语音模型负责朗读；最终导出 MP3 或带章节的 M4B。
+
+- 三遍 LLM 脚本标注与复核，支持检查点、暂停与继续。
+- 本地 Qwen3-TTS 支持 CustomVoice、Clone、Voice Design 和 LoRA 音色，也可接入外部 Gradio 服务池运行 CustomVoice 与 Clone。
+- 内置 Voice Lab 工具，覆盖对齐、数据集构建、LoRA 训练、画像、命名与盲测评估。
+- 支持导出合并 MP3、分章音频、带章节 M4B、Audacity 工程包以及 EPUB 跟读版。
+- 提供中、英、日、西四语 README 与界面本地化，支持 10 种 TTS 语言。
+
+| 脚本生成 | 角色音色与系列演员表 |
+| :---: | :---: |
+| <img width="100%" src="docs/screenshots/script.png" alt="Script 标签页：文件上传、别名合并与复核选项"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices 标签页：人设生成、LoRA 推荐与系列演员表"> |
 
 [Alexandria](https://github.com/Finrandojin/alexandria-audiobook) 的研究分支：把一本书变成多角色配音的有声书，并且**对每一个选择都做测量**——哪个模型、哪种提示词能在标注好的金标数据上正确判断“这句话是谁说的”，合成的声音离真人朗读有多近，日语的音高重音在合成后是否还在。胜出的设置就是默认值——`michel2_full` 归属提示词在 2026-09-19 最后一个基座确认后成为产品默认，其他变体仍可在 Setup 页选择。数字、失败和配方都在仓库里，而不是在博客里。
 
