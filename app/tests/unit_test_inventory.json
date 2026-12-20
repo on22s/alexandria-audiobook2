@@ -18300,6 +18300,7 @@
     "tests.test_run_info_logging.AppVersionTests.test_checkout_reports_commit_and_dirty_flag"
     , "tests.test_run_info_logging.AppVersionTests.test_failing_or_hung_git_gives_unknown_without_sleeping"
     , "tests.test_run_info_logging.AppVersionTests.test_missing_checkout_or_git_gives_unknown_and_the_run_continues"
+    , "tests.test_run_info_logging.AppVersionTests.test_one_fresh_git_status_per_call_even_across_roots"
     , "tests.test_run_info_logging.AppVersionTests.test_run_continues_without_git"
     , "tests.test_run_info_logging.GenerationRunInfoTests.test_fresh_then_resumed_runs_record_the_path_taken"
     , "tests.test_run_info_logging.GenerationRunInfoTests.test_modes_without_the_auto_classifier_log_no_classifier_or_parser"
