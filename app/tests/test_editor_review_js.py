@@ -99,7 +99,9 @@ assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losse
 ''')
 
     def test_refused_pronunciation_dismissal_explains_why_and_refreshes(self):
-        self.run_js(r'''
+        for reply in ('{dismissed:false}', '{}', 'null'):
+            with self.subTest(reply=reply):
+                self.run_js(r'''
 const snapshot = facts(), list = document.getElementById('editor-quality-list');
 for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
 snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
@@ -108,13 +110,14 @@ let gets = 0;
 context.API.get = async () => { gets++; return snapshot; };
 context.API.post = async () => {
     snapshot.pronunciation_losses_revision = '4'.repeat(64);
-    return {dismissed:false};
+    return ''' + reply + r''';
 };
 await context.refreshEditorReview();
 const beforeGets = gets;
 context.showConfirm = async () => true;
 list.querySelector('button').fire('click'); await tick();
 assert.strictEqual(gets, beforeGets + 1);
+assert.strictEqual(errors.length, 0);
 assert.strictEqual(toasts.length, 1);
 assert.strictEqual(toasts[0][1], 'warning');
 assert(toasts[0][0].includes('changed'));
@@ -214,9 +217,15 @@ context.API.post = async () => new Promise((_resolve, reject) => { rejectPost = 
 context.showConfirm = async () => true;
 await context.refreshEditorReview();
 const beforeSameBookGets = gets;
+const failure = Object.assign(new Error('synthetic failure'), {status: 500});
 list.querySelector('button').fire('click'); await tick();
-rejectPost(Object.assign(new Error('synthetic failure'), {status: 500})); await tick();
+rejectPost(failure); await tick();
 assert.strictEqual(errors.length, 1);
+assert.strictEqual(errors[0].length, 4);
+assert.strictEqual(errors[0][0], 'Could not dismiss the pronunciation warnings.');
+assert.strictEqual(errors[0][1], failure);
+assert.strictEqual(errors[0][2], 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.');
+assert.strictEqual(errors[0][3], 'warning');
 assert.strictEqual(gets, beforeSameBookGets + 1);
 errors.length = 0;
 list.querySelector('button').fire('click'); await tick();

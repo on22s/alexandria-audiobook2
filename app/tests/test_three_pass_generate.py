@@ -1434,6 +1434,7 @@ class ContextBleedTests(unittest.TestCase):
         span_9_off = "So we all sat by the old blue door."
         span_8 = "We sat by the old red barn door."
         span_8_off = "We sat by the old red barn gate."
+        span_8_first_off = "They sat by the old red barn door."
         span_7 = "We sat by the old red door."
         both = "The quiet harbor lay still under the morning fog, and gulls."
         other = "Synthetic line."
@@ -1444,6 +1445,7 @@ class ContextBleedTests(unittest.TestCase):
                 (span_9, (9, 9), (1, 39)), (span_9_reordered, (9, 9), (1, 39)),
                 (span_9b, (9, 9), (1, 39)), (span_9_off, (9, 9), (1, 39)),
                 (span_8, (8, 8), (1, 39)), (span_8_off, (8, 8), (1, 39)),
+                (span_8_first_off, (8, 8), (1, 39)),
                 (span_7, (7, 7), (1, 39)),
                 (both, (8, 99), (40, 99))):
             norm = tp.normalize_text(text)
@@ -1505,6 +1507,8 @@ class ContextBleedTests(unittest.TestCase):
              filler + " " + span_9_off, span_9, "", 2),
             ("span 8 one word off the chunk", spoken(span_8),
              filler + " " + span_8_off, span_8, "", 2),
+            ("span 8 first word off the chunk", spoken(span_8),
+             filler + " " + span_8_first_off, span_8, "", 2),
             ("span 9 reordered in context", spoken(span_9), filler,
              span_9_reordered, "", None),
             ("span 9 reordered in chunk", spoken(span_9),
