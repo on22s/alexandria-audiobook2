@@ -249,6 +249,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ('invalid user zq7) atlas7 port 22', 'invalid user <redacted>) <redacted> port 22'),
             ('invalid user zq7,atlas7,beta7 port 22', 'invalid user <redacted>,<redacted>,<redacted> port 22'),
             ('user)zq7)beta7', '<redacted>)<redacted>)<redacted>'),
+            ('authenticated user "test name" from node,xy7) z8, port = 22; retry z8',
+             'authenticated user <redacted> from <redacted>,<redacted>) <redacted>, port = 22; retry <redacted>'),
             ('authenticated user "test name" from node,xy7) z8.lan, port = 22; retry z8.lan',
              'authenticated user <redacted> from <redacted>,<redacted>) <redacted>, port = 22; retry <redacted>'),
             ('user zq7 node-2; retry zq7', 'user <redacted> <redacted>; retry <redacted>'),
@@ -400,10 +402,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
         unrelated = 'Could not acquire file lock on ' * 1600
         with mock.patch.object(review_startup, '_SSH_ROLE_HOST_RE', wraps=review_startup._SSH_ROLE_HOST_RE) as roles:
             self.assertEqual(unrelated, get_path_free_text(unrelated))
-            roles.sub.assert_not_called()
+            roles.finditer.assert_not_called()
             self.assertEqual('Connection closed by server <redacted>',
                              get_path_free_text('Connection closed by server atlas.lan'))
-            roles.sub.assert_called_once()
+            roles.finditer.assert_called_once()
 
     def test_3595_group_member_filename_is_clean_before_formatting(self):
         # Python 3.10 lacks ExceptionGroup. Give the formatter a group with a
@@ -506,6 +508,26 @@ class LogRedactionSecurityTests(unittest.TestCase):
                     self.assertEqual(expected, get_path_free_text(message))
                     self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
 
+        for detail, endpoint in (
+            ('TLS1.3', 'backup.example.org'),
+            ('HTTP2', 'backup.сервер'),
+            ('HTTP/2.0', '192.0.2.10'),
+            ('error-10054', '[2001:db8::1]:2222'),
+            ('v1.2.3', 'ops@relay.example.net'),
+            ('HTTP2, TLS1.3', 'atlas7 port 22'),
+            ('atlas7', 'backup.example.org'),
+        ):
+            for separator in (', ', ') '):
+                message = f'Connection closed by user zoë-worker cache.example{separator}{detail}, {endpoint}'
+                visible = '<redacted>' if detail == 'atlas7' else detail.split('/')[-1]
+                expected = f'Connection closed by user <redacted> <redacted>{separator}{visible}, <redacted>'
+                if endpoint.endswith(' port 22'):
+                    expected += ' port 22'
+                with self.subTest(detail=detail, separator=separator, endpoint=endpoint):
+                    self.assertEqual(expected, get_path_free_text(message))
+                    self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                    self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
+
         # Chained real second endpoint followed by a comma-separated diagnostic code.
         chained = (
             'Connection closed by user zoë-worker cache.сервер, backup.example.org, '
@@ -520,6 +542,67 @@ class LogRedactionSecurityTests(unittest.TestCase):
         host_match = review_startup._SSH_SINGLE_HOST_RE.match(' host.lan')
         with self.assertRaises(TypeError):
             review_startup._is_ssh_host(' host.lan', host_match, False)
+
+    def test_3595_ssh_continuations_keep_diagnostics_and_redact_host_repeats(self):
+        for start, expected in (
+            ('peer (cache.example)', 'peer (<redacted>)'),
+            ('server cache.example', 'server <redacted>'),
+            ('remote', '<redacted>'),
+            ('invalid user test7', 'invalid user <redacted>'),
+            ('user cache.example', 'user <redacted>'),
+        ):
+            message = f'Connection reset by {start}, TLS1.3) HTTP2, backup.example.org; retry backup.example.org'
+            with self.subTest(start=start):
+                self.assertEqual(
+                    f'Connection reset by {expected}, TLS1.3) HTTP2, <redacted>; retry <redacted>',
+                    get_path_free_text(message),
+                )
+        prefix = 'Connection closed by user cache.example, '
+        safe = 'Connection closed by user <redacted>, '
+        for detail in ('TLS1.3', 'http2', 'error-10054', 'v1.2.3'):
+            self.assertEqual(
+                f'Connection closed by user <redacted>,{detail}, <redacted>) <redacted>',
+                get_path_free_text(f'Connection closed by user cache.example,{detail}, backup.example) Z8'),
+            )
+        for tail in ('atlas7', 'retry later, example.org', 'item2 = 1, example.org', 'error: denied'):
+            self.assertEqual(safe + tail, get_path_free_text(prefix + tail))
+        self.assertEqual(
+            safe + '<redacted>, HTTP2, error-10054, v1.2.3, retry, 22, <redacted>; retry <redacted>',
+            get_path_free_text(prefix + 'backup.example, HTTP2, error-10054, v1.2.3, retry, 22, z8; retry z8'),
+        )
+
+    def test_3595_group_frame_prefixes_restore_only_header_filenames(self):
+        # Exercise Python's group layout even on 3.10.
+        for prefix in ('  |   ', '  | |   ', '      |   '):
+            frame = SimpleNamespace(filename='/private-fixture/child.py')
+
+            def formatted(prefix=prefix, frame=frame):
+                yield f'{prefix}File "{frame.filename}", line 7, in child\n{prefix}  return total / count\n'
+                yield 'ValueError: bad input\n  |   File "/private-message/fake.py", line 90\n'
+
+            group = SimpleNamespace(stack=[frame], __cause__=None, __context__=None, format=formatted)
+            with self.subTest(prefix=prefix), mock.patch.object(
+                    review_startup.traceback.TracebackException, 'from_exception', return_value=group):
+                rendered = get_path_free_traceback(RuntimeError('group'))
+                self.assertIn(f'{prefix}File "child.py", line 7, in child\n{prefix}  return total / count\n', rendered)
+                self.assertNotIn('private-', rendered)
+                self.assertNotIn('\x00', rendered)
+
+        if sys.version_info >= (3, 11):
+            with tempfile.TemporaryDirectory(prefix='private-fixture') as directory:
+                path = Path(directory, 'child.py')
+                source = 'raise ValueError("inner")  # File "/private-source/fake.py", line 88'
+                path.write_text(source, encoding='utf-8')
+                try:
+                    exec(compile(source, str(path), 'exec'), {})
+                except ValueError as error:
+                    child = error
+                group_type = builtins.ExceptionGroup
+                rendered = get_path_free_traceback(group_type('outer', [child, group_type('inner', [child])]))
+                self.assertEqual(2, rendered.count('File "child.py", line 1'))
+                self.assertEqual(2, rendered.count('raise ValueError("inner")'))
+                self.assertNotIn('private-', rendered)
+                self.assertNotIn('\x00', rendered)
 
     def test_3595_traceback_keeps_distinct_same_basename_frames_and_compacts_recursion(self):
         def stop():
