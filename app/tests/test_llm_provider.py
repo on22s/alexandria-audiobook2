@@ -58,7 +58,9 @@ class ServerErrorRetryTests(unittest.TestCase):
                      b'reasoning_effort low is not supported.\xed\xa0\x80',
                      b'{"message":"busy","message":"reasoning_effort low is not supported"}'):
             with self.subTest(body=body[:80]), llm_provider.apply_script_split_policy():
-                self.assert_sdk_decides(httpx2.Response(500, content=body))
+                response = httpx2.Response(500, content=body)
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+                self.assert_sdk_decides(response)
 
     def test_buffered_refusal_overrides_retry_header(self):
         for status in (400, 500):
@@ -68,11 +70,13 @@ class ServerErrorRetryTests(unittest.TestCase):
                 with self.subTest(status=status, body=body):
                     response = httpx2.Response(status, content=body, headers={"x-should-retry": "true"})
                     with patch.object(OpenAI, "_should_retry", return_value=True) as sdk:
-                        self.assertFalse(self.client._should_retry(response))
+                        self.assertIs(self.client._should_retry(response), False)
                         sdk.assert_not_called()
-        with patch.object(llm_provider, "get_reasoning_effort_error") as check:
-            self.assert_sdk_decides(httpx2.Response(502, text="reasoning_effort high is not supported"))
-            check.assert_not_called()
+        for status in (429, 502):
+            with self.subTest(status=status), patch.object(
+                    llm_provider, "get_reasoning_effort_error", wraps=llm_provider.get_reasoning_effort_error) as check:
+                self.assert_sdk_decides(httpx2.Response(status, text="reasoning_effort high is not supported"))
+                check.assert_not_called()
 
     def test_sdk_closes_unread_conflict_and_retries_without_reading(self):
         response = httpx2.Response(500, stream=httpx2.ByteStream(
