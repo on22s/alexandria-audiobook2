@@ -4659,7 +4659,7 @@ _IDENTITY_KEYS = frozenset({field.name for field in dataclasses.fields(LLMGenPar
     'chunks_attempted', 'chunks_total', 'digest', 'failover_model', 'failover_used', 'fingerprint',
     'first_person_narrator', 'instruct_context_chars', 'instruct_system', 'instruct_target_chars',
     'instruct_user', 'keep_scope', 'literal_source_preserving', 'llm_profile', 'model_binding',
-    'model_name', 'model_profile', 'options', 'overrides', 'params', 'pipeline',
+    'model_name', 'model_profile', 'native_cut_plan', 'options', 'overrides', 'params', 'pipeline',
     'prepared_text_sha256', 'primary_model', 'profile_context_length', 'profile_output_ceiling',
     'prompts', 'relocate_source_cuts', 'run_id', 'schema', 'secondary_endpoint', 'secondary_model',
     'segment_system', 'segment_user', 'settings', 'settings_sha256', 'sha256', 'source_path',
@@ -7711,29 +7711,34 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
     if settings.get("delivery_direction", "off") != "off":
         inputs["delivery_prompts"] = load_instruct_prompts(settings["delivery_direction"])
     chunk_size = settings.get("chunk_size", 0)
-    if ((chunk_size and len(text) > chunk_size) or is_three_pass_context_required(
-            chunk_size, settings.get("attribute_context_chars", 0),
-            settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
-            settings.get("instruct_context_chars", 0))):
+    if ((chunk_size and len(text) > chunk_size) or settings.get("reasoning_effort")
+            or is_three_pass_context_required(
+                chunk_size, settings.get("attribute_context_chars", 0),
+                settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
+                settings.get("instruct_context_chars", 0))):
         inputs["context_length"] = context_length
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False,
                                     allow_nan=False).encode("utf-8")).hexdigest()
 
 
 def get_script_sizing_settings(config):
-    """Size every pass with the prompts the worker selects from this config."""
-    from three_pass_generate import resolve_attribute_prompt
+    """Size every pass with the prompts and reasoning profile the worker selects."""
+    from three_pass_generate import _get_effective_reasoning_effort, resolve_attribute_prompt
     settings = resolve_three_pass_generation_settings(config)
+    llm = get_active_llm_config(config)
     # The worker's own resolver picks Pass 1 and Pass 3 (preset or delivery prompt).
-    params = get_three_pass_run_params(config, {}, generation_settings=settings)
+    params = get_three_pass_run_params(
+        config, {}, reasoning_effort=llm.get("reasoning_effort") or None, generation_settings=settings)
     prompts = {field: getattr(params, field) for field in (
         'segment_system_prompt', 'segment_user_prompt_template',
         'instruct_system_prompt', 'instruct_user_prompt_template')}
     variant, texts = resolve_attribute_prompt(config)
+    reasoning_effort = _get_effective_reasoning_effort(params) or None
     return {**settings, **{field: value for field, value in prompts.items() if value},
             'attribute_prompt_variant': variant,
             **({'attribute_prompt_texts': texts} if texts else {}),
-            **({'speaker_traits': True} if is_speaker_traits_prompt(texts) else {})}
+            **({'speaker_traits': True} if is_speaker_traits_prompt(texts) else {}),
+            **({'reasoning_effort': reasoning_effort} if reasoning_effort else {})}
 
 
 def get_cast_sizing_settings(settings, cast_path, cast_settings=None):

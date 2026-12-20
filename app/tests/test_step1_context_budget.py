@@ -13,7 +13,10 @@ from unittest.mock import patch
 import three_pass_generate as tp
 from tests.test_three_pass_generate import _answering_client
 from generate_script import LLMGenParams
+from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
+from llm_request_budget import get_prompt_token_estimate
 from lmstudio_settings import TokenBudgetError
+from routers import script
 from three_pass_run_spec import canonical_spec
 from tests.test_step1_plan_and_reasoning import _synthetic_cjk_book, _synthetic_english_book
 
@@ -68,15 +71,20 @@ class Step1ContextTests(unittest.TestCase):
         # Known cuts from the pre-context binary planner. Replaying the
         # historical score must never authorize a real rescue request.
         book = _synthetic_english_book(96)
-        for mode, stored in (("llm", "binary_tail_event_phrase_rank_bounded_splits"),
-                             ("auto", "binary_tail_parse_agreement_quote_roles_bounded_splits")):
+        for mode, stored, fresh in (
+                ("llm", "binary_tail_event_phrase_rank_bounded_splits", tp.CONTEXT_BINARY_RANK_CUT_PLAN),
+                ("auto", "binary_tail_parse_agreement_quote_roles_bounded_splits", tp.CONTEXT_BINARY_AUTO_CUT_PLAN)):
             params = LLMGenParams(context_length=8192, segmentation=mode)
             plan = tp.get_source_cut_plan({"relocate_source_cuts": stored})
             self.assertEqual(stored, plan)
             self.assertEqual(mode == "auto", tp.get_auto_quote_policy(plan))
             replay = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=plan)
             self.assertEqual([4957, 4966, 3310], [len(r["text"]) for r in replay])
-            self.assertEqual(plan, tp.get_context_cut_plan(True, 40000, params))
+            # Saved pre-#3480 binary plans also stay unscaled at <= 30,000 and ignore reasoning seeding.
+            small_replay = tp.get_segment_chunk_records(
+                book, 12000, replace(params, reasoning_effort="high"), relocate_source_cuts=plan)
+            self.assertEqual(2, len(small_replay))
+            self.assertEqual(fresh, tp.get_context_cut_plan(True, 40000, params))
 
     def test_all_targets_fit_tight_context_and_replay(self):
         params = LLMGenParams(context_length=8192, max_tokens=8192)
@@ -88,7 +96,7 @@ class Step1ContextTests(unittest.TestCase):
                                               chunk_size=size, params=params, options={},
                                               relocate_source_cuts=True)
                     spec = admitted["spec"]
-                    self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, tp.get_source_cut_plan(spec))
+                    self.assertEqual(tp.CONTEXT_BINARY_RANK_CUT_PLAN, tp.get_source_cut_plan(spec))
                     records = tp.get_segment_chunk_records(
                         book, size, params, relocate_source_cuts=tp.get_source_cut_plan(spec))
                     self.assertEqual(spec["chunk_digests"], tp.get_segment_chunk_digests(records))
@@ -111,9 +119,11 @@ class Step1ContextTests(unittest.TestCase):
         self.assertEqual(2, len(previous))
         self.assertEqual(previous, tp.get_segment_chunk_records(book, 12000, params, relocate_source_cuts=True))
         tight = replace(params, context_length=8192)
-        self.assertEqual(previous, tp.get_segment_chunk_records(
-            book, 12000, tight, relocate_source_cuts=tp.EVENT_PHRASE_RANK_CUT_PLAN))
-        for plan in (True, False, tp.NATIVE_AUTO_QUOTE_PLAN):
+        for saved_plan in (tp.EVENT_PHRASE_RANK_CUT_PLAN, False, tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN):
+            with self.subTest(saved_plan=saved_plan):
+                self.assertEqual(len(previous), len(tp.get_segment_chunk_records(
+                    book, 12000, tight, relocate_source_cuts=saved_plan)))
+        for plan in (True, tp.NATIVE_CONTEXT_CUT_PLAN, tp.NATIVE_AUTO_QUOTE_PLAN):
             with self.subTest(plan=plan):
                 self.assertGreater(len(tp.get_segment_chunk_records(
                     book, 12000, tight, relocate_source_cuts=plan)), len(previous))
@@ -187,13 +197,13 @@ class PlannerBoundaryTests(unittest.TestCase):
         params = LLMGenParams(context_length=8192, segmentation=json.loads('"quotes"'))
         for size in (12000, 30000):
             self.assertIs(True, tp.get_context_cut_plan(True, size, params))
-        self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, tp.get_context_cut_plan(True, 30001, params))
+        self.assertEqual(tp.CONTEXT_BINARY_RANK_CUT_PLAN, tp.get_context_cut_plan(True, 30001, params))
         self.assertIs(type(tp.get_context_cut_plan(1, 30001, params)), int)
 
     def test_small_targets_leave_output_only_overflow_to_preflight(self):
         source = _synthetic_english_book(18)
         params = LLMGenParams(context_length=32768, max_tokens=700, hard_max_tokens=700)
-        for plan in (False, True):
+        for plan in (tp.NATIVE_CONTEXT_CUT_PLAN, True):
             small = tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=plan)
             large = tp.get_segment_chunk_records(source, 30001, params, relocate_source_cuts=plan)
             self.assertEqual(1, len(small))
@@ -203,7 +213,8 @@ class PlannerBoundaryTests(unittest.TestCase):
         source = _synthetic_english_book(4)
         params = LLMGenParams(context_length=8192, system_prompt="S" * 27000)
         with self.assertRaises(TokenBudgetError):
-            tp.get_segment_chunk_records(source, 30000, params)
+            tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN)
+        self.assertEqual(1, len(tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=False)))
         self.assertEqual(1, len(tp.get_segment_chunk_records(source, 30001, params)))
 
     def test_saved_rank_relocation_does_not_reanalyze_quote_tails(self):
@@ -220,7 +231,7 @@ class PlannerBoundaryTests(unittest.TestCase):
     def test_continuation_is_budgeted_in_native_and_binary_layouts(self):
         source = "Mira turned. “Go home. " + " ".join(
             f"Walk past gate {i} and count the stones." for i in range(60)) + "”"
-        for plan in (False, True):
+        for plan in (tp.NATIVE_CONTEXT_CUT_PLAN, True):
             with patch.object(tp, "does_request_fit_context", wraps=tp.does_request_fit_context) as fit:
                 tp.get_segment_chunk_records(source, 600, LLMGenParams(context_length=8192),
                                              relocate_source_cuts=plan)
@@ -230,13 +241,17 @@ class PlannerBoundaryTests(unittest.TestCase):
     def test_binary_ranking_uses_configured_windows_and_saved_estimate(self):
         params = LLMGenParams(context_length=32768, reasoning_effort="high")
         source = "言葉" * 425
-        with patch.object(tp, "_get_rescue_request_budget", wraps=tp._get_rescue_request_budget) as budget:
-            tp.get_segment_chunk_records(source, 12000, params, relocate_source_cuts=True, context_windows=[17, 31])
-        self.assertEqual(2, budget.call_count)
-        for call in budget.call_args_list:
-            row = tp._get_rescue_request_budget(*call.args, **call.kwargs)
-            expected = tp.resolve_completion_ceiling(1, params, source_text=source)
-            self.assertEqual(expected, row["predicted_completion_tokens"])
+        expected_visible = tp.resolve_completion_ceiling(1, params, source_text=source)
+        for plan, expected_extra in ((tp.BINARY_TAIL_RANK_CUT_PLAN, 0), (True, 1024)):
+            with self.subTest(plan=plan):
+                with patch.object(tp, "_get_rescue_request_budget", wraps=tp._get_rescue_request_budget) as budget:
+                    tp.get_segment_chunk_records(
+                        source, 40000 if plan != True else 12000, params,
+                        relocate_source_cuts=plan, context_windows=[17, 31])
+                self.assertEqual(2, budget.call_count)
+                for call in budget.call_args_list:
+                    row = tp._get_rescue_request_budget(*call.args, **call.kwargs)
+                    self.assertEqual(expected_visible + expected_extra, row["predicted_completion_tokens"])
 
     def test_rescue_rejection_stops_scoring_and_large_target_searches_alternatives(self):
         source = _synthetic_english_book(12)
@@ -321,3 +336,472 @@ class RescueWindowTests(unittest.TestCase):
     def test_mismatched_window_and_context_counts_fail_loudly(self):
         with patch.object(tp, "_iter_rescue_contexts", return_value=iter(())), self.assertRaises(ValueError):
             tp.rescue_chunk_with_context(None, "fixture", ["Wait."], 0, LLMGenParams(), windows=[47])
+
+
+class NativeResumeParityTests(unittest.TestCase):
+    def _synthetic_gate_book(self):
+        return "\n\n".join(
+            f"Mira visited gate {i}. "
+            + "The river rose above the stone bridge before the fox came back. " * 6
+            for i in range(78)
+        ).strip()
+
+    def _run_cli(self, root, source, output, mode, *, interrupt_at_chunk=None, extra_args=(), omit_output=False):
+        args = ["three_pass_generate", str(source)]
+        if not omit_output:
+            args += ["--output", str(output)]
+        args += ["--segmentation", mode, "--chunk-size", "12000", *extra_args]
+        client = _answering_client()
+        top = tp.segment_chunk_adaptively
+        seen_chunks = 0
+
+        def part_reply(client_, model, chunk, params, **kw):
+            return [{"type": "NARRATOR", "text": chunk}] if len(chunk) <= 7500 else []
+
+        def segment(client_, model, chunk, params, **kw):
+            nonlocal seen_chunks
+            if kw.get("resolution_sink") is not None:
+                seen_chunks += 1
+                if interrupt_at_chunk is not None and seen_chunks == interrupt_at_chunk:
+                    raise KeyboardInterrupt
+            return top(client_, model, chunk, params, **kw)
+
+        stdout = io.StringIO()
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}), \
+                patch.object(sys, "argv", args), \
+                patch.object(tp, "ensure_ideal_settings",
+                             return_value=(False, {"context_length": 8192, "parallel": 1}, "fixture")), \
+                patch.object(tp, "segment_chunk", side_effect=part_reply), \
+                patch.object(tp, "segment_chunk_adaptively", side_effect=segment), \
+                contextlib.redirect_stdout(stdout):
+            try:
+                tp.main(client_factory=lambda *_: client)
+            except KeyboardInterrupt:
+                if interrupt_at_chunk is None:
+                    raise
+        return stdout.getvalue()
+
+    def test_legacy_native_cli_checkpoints_resume_to_publication_with_exact_source_parity(self):
+        book = self._synthetic_gate_book()
+        for mode, legacy_plan, expect_policy_key in (
+                ("llm", False, None),
+                ("auto", tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source, output = root / "book.txt", root / "book.json"
+                source.write_text(book, encoding="utf-8")
+                cfg = {
+                    "llm_mode": "local",
+                    "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                    "generation": {"max_tokens": 8192},
+                }
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                # Interrupt while creating a pre-#3480 native checkpoint (1 of 3 chunks accepted).
+                with patch.object(tp, "get_fresh_native_cut_plan", return_value=legacy_plan):
+                    self._run_cli(root, source, output, mode, interrupt_at_chunk=2)
+                cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
+                self.assertEqual(1, cp["chunks_done"])
+                self.assertEqual(["adaptive_split"], cp["resolutions"])
+                self.assertNotIn("relocate_source_cuts", cp["fingerprint"])
+                self.assertEqual(expect_policy_key, cp["fingerprint"].get("auto_quote_policy"))
+                self.assertFalse(output.exists())
+                # Resume under the current code through full CLI publication.
+                log = self._run_cli(root, source, output, mode)
+                self.assertIn("1/3 chunks already split", log)
+                rows = json.loads(output.read_text(encoding="utf-8"))
+                joined = " ".join(row["text"] for row in rows)
+                self.assertEqual(len(book.split()), len(joined.split()))
+                self.assertEqual(book.split(), joined.split())
+                self.assertEqual(1, joined.count("visited gate 15."))
+
+    def test_fresh_native_cli_pins_context_cut_policy_fits_context_and_resumes_cleanly(self):
+        book = self._synthetic_gate_book()
+        for mode, expected_field in (
+                ("llm", (tp.NATIVE_CUT_PLAN_KEY, tp.NATIVE_CONTEXT_CUT_PLAN)),
+                ("auto", ("auto_quote_policy", tp.NATIVE_AUTO_QUOTE_PLAN))):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source, output = root / "book.txt", root / "book.json"
+                source.write_text(book, encoding="utf-8")
+                cfg = {
+                    "llm_mode": "local",
+                    "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                    "generation": {"max_tokens": 8192},
+                }
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                self._run_cli(root, source, output, mode, interrupt_at_chunk=2)
+                cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
+                self.assertEqual(expected_field[1], cp["fingerprint"].get(expected_field[0]))
+                self.assertEqual(1, cp["chunks_done"])
+                self.assertEqual(["clean"], cp["resolutions"])
+                log = self._run_cli(root, source, output, mode)
+                self.assertIn("1/6 chunks already split", log)
+                rows = json.loads(output.read_text(encoding="utf-8"))
+                joined = " ".join(row["text"] for row in rows)
+                self.assertEqual(book.split(), joined.split())
+                self.assertEqual(1, joined.count("visited gate 15."))
+
+    def test_default_output_cli_resumes_legacy_native_checkpoint_without_duplication(self):
+        book = self._synthetic_gate_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            output = root / "annotated_script.json"
+            source.write_text(book, encoding="utf-8")
+            cfg = {
+                "llm_mode": "local",
+                "llm_local": {"model_name": "fixture", "base_url": "http://localhost:1234/v1"},
+                "generation": {"max_tokens": 8192},
+            }
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+                self._run_cli(root, source, output, "llm", interrupt_at_chunk=2, omit_output=True)
+            log = self._run_cli(root, source, output, "llm", omit_output=True)
+            self.assertIn("1/3 chunks already split", log)
+            rows = json.loads(output.read_text(encoding="utf-8"))
+            joined = " ".join(row["text"] for row in rows)
+            self.assertEqual(book.split(), joined.split())
+            self.assertEqual(1, joined.count("visited gate 15."))
+
+    def test_get_fresh_native_cut_plan_rules(self):
+        self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, tp.get_fresh_native_cut_plan(
+            12000, LLMGenParams(segmentation="auto", context_length=8192)))
+        self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_fresh_native_cut_plan(
+            12000, LLMGenParams(segmentation="llm", context_length=8192)))
+        self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_fresh_native_cut_plan(
+            30000, LLMGenParams(segmentation="llm", context_length=8192)))
+        self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_fresh_native_cut_plan(
+            40000, LLMGenParams(segmentation="llm", context_length=8192, reasoning_effort="high")))
+        # NATIVE_CONTEXT_CUT_PLAN sizes to context without relocating cuts.
+        left = ("Her badge read Rev. Alder. “Go!” she said. "
+                + "Mira saw the dog sleeping by the old gate in the dark " * 23
+                + "again. Mira ran past the Rev.")
+        source = left + " Alder. “Stop!” she cried."
+        native_recs = tp.get_segment_chunk_records(
+            source, len(left), LLMGenParams(context_length=32768),
+            relocate_source_cuts=tp.NATIVE_CONTEXT_CUT_PLAN)
+        self.assertTrue(native_recs[0]["text"].endswith("Rev."))
+        self.assertEqual(tp.NATIVE_CONTEXT_CUT_PLAN, tp.get_source_cut_plan(
+            {tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN}))
+        for bad_spec in (
+                {tp.NATIVE_CUT_PLAN_KEY: "unknown_plan"},
+                {tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN,
+                 "relocate_source_cuts": tp.CONTEXT_BINARY_RANK_CUT_PLAN},
+                {"auto_quote_policy": tp.NATIVE_AUTO_QUOTE_PLAN,
+                 tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN}):
+            with self.assertRaises(ValueError):
+                tp.get_source_cut_plan(bad_spec)
+        self.assertFalse(tp.get_fresh_native_cut_plan(
+            40000, LLMGenParams(segmentation="llm", context_length=8192)))
+        self.assertFalse(tp.get_fresh_native_cut_plan(
+            12000, LLMGenParams(segmentation="quotes", context_length=8192)))
+        self.assertFalse(tp.get_fresh_native_cut_plan(
+            12000, LLMGenParams(segmentation="llm", context_length=None)))
+        self.assertFalse(tp.is_verified_split_plan(tp.NATIVE_CONTEXT_CUT_PLAN))
+        self.assertFalse(tp.get_auto_quote_policy(tp.NATIVE_CONTEXT_CUT_PLAN))
+        self.assertTrue(tp.get_auto_quote_policy(tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN))
+        self.assertTrue(tp.get_auto_quote_policy(tp.NATIVE_AUTO_QUOTE_PLAN))
+        self.assertEqual(
+            {tp.NATIVE_CUT_PLAN_KEY: tp.NATIVE_CONTEXT_CUT_PLAN},
+            tp.get_saved_plan_fields(tp.NATIVE_CONTEXT_CUT_PLAN, params=LLMGenParams(segmentation="llm")),
+        )
+
+    def test_direct_run_three_pass_handles_fresh_legacy_and_corrupt_native_checkpoints(self):
+        book = self._synthetic_gate_book()
+        params = LLMGenParams(context_length=8192, max_tokens=8192, segmentation="llm")
+        # In-memory fresh run (output_path=None) uses NATIVE_CONTEXT_CUT_PLAN and sizes to 6 chunks.
+        seen_chunks = []
+        def stub_seg(_c, _m, chunk, _p, **_kw):
+            seen_chunks.append(chunk)
+            return [{"type": "NARRATOR", "text": chunk}]
+        with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_seg), \
+                patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                    [{**row, "instruct": "Calm."} for row in b])), \
+                contextlib.redirect_stdout(io.StringIO()):
+            tp.run_three_pass(None, "fixture", book, params, 12000)
+        self.assertEqual(6, len(seen_chunks))
+        self.assertEqual(book.split(), " ".join(seen_chunks).split())
+        # Direct run_three_pass with output_path resumes a pre-#3480 native checkpoint on its 3-chunk layout.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "legacy.json")
+            old_recs = tp.get_segment_chunk_records(book, 12000, params, relocate_source_cuts=False)
+            self.assertEqual(3, len(old_recs))
+            fp = tp.three_pass_fingerprint(book, "fixture", 12000, params, on_exhaustion="fail", keep_scope="line")
+            tp._save_three_pass_checkpoint(
+                out, fp, "segment", [{"type": "NARRATOR", "text": old_recs[0]["text"]}],
+                1, [], [], ["adaptive_split"],
+            )
+            resumed_seen = []
+            def stub_resume(_c, _m, chunk, _p, **_kw):
+                resumed_seen.append(chunk)
+                return [{"type": "NARRATOR", "text": chunk}]
+            with patch.object(tp, "segment_chunk_adaptively", side_effect=stub_resume), \
+                    patch.object(tp, "attribute_batch_voted", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "speaker": "NARRATOR"} for row in b], [1.0] * len(b))), \
+                    patch.object(tp, "instruct_batch", side_effect=lambda _c, _m, b, *_a, **_kw: (
+                        [{**row, "instruct": "Calm."} for row in b])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                out_rows = tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
+            self.assertEqual([r["text"] for r in old_recs[1:]], resumed_seen)
+            self.assertEqual(book.split(), " ".join(r["text"] for r in out_rows).split())
+        # Corrupt checkpoint on output_path fails loudly via checkpoint loader (never silently ignored).
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "out.json")
+            Path(tp.three_pass_checkpoint_path(out)).write_text("{corrupt", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Invalid three-pass checkpoint"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tp.run_three_pass(None, "fixture", book, params, 12000, output_path=out)
+
+
+class BatchReasoningPreflightTests(unittest.TestCase):
+    def _config(self, **llm_overrides):
+        return {
+            "llm_mode": "local",
+            "llm_local": {
+                "model_name": "fixture",
+                "base_url": "http://localhost:1234/v1",
+                **llm_overrides,
+            },
+            "generation": {
+                "three_pass_segmentation": "llm",
+                "max_tokens": 4096,
+                "three_pass_attribute_context_chars": 0,
+            },
+        }
+
+    def test_script_sizing_settings_and_identities_bind_effective_reasoning_effort(self):
+        plain_cfg = self._config()
+        high_cfg = self._config(reasoning_effort="high")
+        extra_cfg = self._config(provider_extra_body={"reasoning_effort": "medium"})
+        override_cfg = self._config(reasoning_effort="none", provider_extra_body={"reasoning_effort": "high"})
+
+        plain = script.get_script_sizing_settings(plain_cfg)
+        high = script.get_script_sizing_settings(high_cfg)
+        extra = script.get_script_sizing_settings(extra_cfg)
+        override = script.get_script_sizing_settings(override_cfg)
+
+        self.assertNotIn("reasoning_effort", plain)
+        self.assertEqual("high", high.get("reasoning_effort"))
+        self.assertEqual("medium", extra.get("reasoning_effort"))
+        self.assertEqual("none", override.get("reasoning_effort"))
+
+        text = "A lamp stood on the north pier."
+        self.assertNotEqual(
+            script.get_batch_script_sizing_identity(text, plain, [500], 2126),
+            script.get_batch_script_sizing_identity(text, high, [500], 2126),
+        )
+        self.assertNotEqual(
+            script.get_batch_script_sizing_identity(text, high, [500], 2126),
+            script.get_batch_script_sizing_identity(text, extra, [500], 2126),
+        )
+        self.assertNotEqual(
+            script.get_batch_script_sizing_identity(text, high, [500], 0),
+            script.get_batch_script_sizing_identity(text, high, [500], 2126),
+        )
+        self.assertNotEqual(tp.get_batch_config_digest(plain_cfg), tp.get_batch_config_digest(high_cfg))
+        self.assertNotEqual(tp.get_batch_config_digest(high_cfg), tp.get_batch_config_digest(extra_cfg))
+
+    def test_batch_preflight_and_worker_agree_on_rescue_with_profile_reasoning(self):
+        # 1. Context between plain rescue total (1926) and reasoning total (2950):
+        # with high reasoning enabled, even primary Step 1 exceeds 2126, so both
+        # preflight and digest-bound batch CLI refuse before any rescue call.
+        target = "A lamp stood on the north pier."
+        cfg = self._config(reasoning_effort="high")
+        settings = script.get_script_sizing_settings(cfg)
+        worker = tp.get_three_pass_run_params(cfg, {"context_length": 8192}, "high")
+        system, _ = tp.get_segment_request_prompts(worker, chunk=target)
+        rescue_user = tp._CONTEXT_SEGMENT_USER.format(
+            before="(start of book)", after="(end of book)", chunk=target)
+        plain_total = (len(system) + len(rescue_user) + 2) // 3 + 512 + 512
+        tight_context = plain_total + 200  # 2126
+        with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
+            script.get_batch_script_source_preflight({}, target, settings, tight_context, [500], None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, snap, out = root / "book.txt", root / "snap.txt", root / "out.json"
+            source.write_text(target, encoding="utf-8")
+            snap.write_bytes(source.read_bytes())
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            argv = [
+                "three_pass_generate", str(source), "--output", str(out), "--relocate-source-cuts",
+                "--batch-source-snapshot", str(snap), hashlib.sha256(snap.read_bytes()).hexdigest(),
+                "--batch-config-sha256", tp.get_batch_config_digest(cfg),
+            ]
+            client = _answering_client()
+            with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}), \
+                    patch.object(sys, "argv", argv), \
+                    patch.object(tp, "ensure_ideal_settings",
+                                 return_value=(False, {"context_length": tight_context, "parallel": 1}, "fixture")), \
+                    patch.object(tp, "segment_chunk_with_context") as rescue_call, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(TokenBudgetError):
+                    tp.main(client_factory=lambda *_: client)
+            rescue_call.assert_not_called()
+
+        # 2. Context where primary Step 1 WITH reasoning fits, plain rescue fits,
+        # and reasoning rescue is right at the boundary: preflight and batch CLI
+        # worker agree 100% both one token below and at the exact boundary.
+        cfg_multi = self._config(reasoning_effort="high")
+        cfg_multi["generation"]["three_pass_chunk_size"] = 600
+        cfg_multi["generation"]["context_rescue_windows"] = [500]
+        settings_multi = script.get_script_sizing_settings(cfg_multi)
+        book = "\n\n".join([
+            "Before context sentence on the pier. " * 16,
+            target,
+            "After context sentence by the boat. " * 16,
+        ])
+        chunks = [r["text"] for r in tp.get_segment_chunk_records(
+            book, 600, tp.get_three_pass_run_params(cfg_multi, {"context_length": 8192}, "high"),
+            relocate_source_cuts=True, context_windows=[500])]
+        self.assertEqual(3, len(chunks))
+        mid = chunks[1]
+        self.assertEqual(target, mid)
+        worker_multi = tp.get_three_pass_run_params(cfg_multi, {"context_length": 8192}, "high")
+        sys_mid, _ = tp.get_segment_request_prompts(worker_multi, chunk=mid)
+        mid_rescue_user = tp._CONTEXT_SEGMENT_USER.format(
+            before=chunks[0][-500:], after=chunks[2][:500], chunk=mid)
+        exact_mid_rescue = (
+            (len(sys_mid) + len(mid_rescue_user) + 2) // 3
+            + tp.resolve_completion_ceiling(len(mid.split()), worker_multi, source_text=mid)
+            + 1024 + 512
+        )
+        for ctx, expect_mid_rescue in ((exact_mid_rescue - 1, 0), (exact_mid_rescue, 1)):
+            with self.subTest(ctx=ctx, expect_mid_rescue=expect_mid_rescue):
+                rep = script.get_batch_script_source_preflight({}, book, settings_multi, ctx, [500], None)
+                mid_prompt = (len(sys_mid) + len(mid_rescue_user) + 2) // 3
+                mid_rows = [
+                    r for r in rep["requests"]
+                    if r["stage"] == "segment_context_rescue" and r["prompt_tokens"] == mid_prompt
+                ]
+                self.assertEqual(expect_mid_rescue, len(mid_rows))
+                w = replace(worker_multi, context_length=ctx, reasoning_allowance=1024)
+                with patch.object(tp, "call_llm_for_entries", return_value=[]) as send, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    tp.rescue_chunk_with_context(None, "fixture", chunks, 1, w, windows=[500], max_retries=0)
+                self.assertEqual(expect_mid_rescue, send.call_count)
+                # Full digest-bound batch CLI agrees on the middle chunk's rescue dispatch too.
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    source, snap, out = root / "book.txt", root / "snap.txt", root / "out.json"
+                    source.write_text(book, encoding="utf-8")
+                    snap.write_bytes(source.read_bytes())
+                    (root / "config.json").write_text(json.dumps(cfg_multi), encoding="utf-8")
+                    argv = [
+                        "three_pass_generate", str(source), "--output", str(out), "--relocate-source-cuts",
+                        "--batch-source-snapshot", str(snap), hashlib.sha256(snap.read_bytes()).hexdigest(),
+                        "--batch-config-sha256", tp.get_batch_config_digest(cfg_multi),
+                    ]
+                    client = _answering_client()
+                    def segment_reply(_c, _m, ch, _p, **kw):
+                        if ch == target:
+                            if kw.get("failure_sink") is not None:
+                                kw["failure_sink"].append({"context_required"})
+                            return []
+                        return [{"type": "NARRATOR", "text": ch}]
+                    with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}), \
+                            patch.object(sys, "argv", argv), \
+                            patch.object(tp, "ensure_ideal_settings",
+                                         return_value=(False, {"context_length": ctx, "parallel": 1}, "fixture")), \
+                            patch.object(tp, "segment_chunk_adaptively", side_effect=segment_reply), \
+                            patch.object(tp, "segment_chunk_with_context", return_value=[]) as cli_rescue, \
+                            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        with self.assertRaises(SystemExit) as caught:
+                            tp.main(client_factory=lambda *_, c=client: c)
+                    self.assertNotEqual(0, caught.exception.code)
+                    self.assertEqual(expect_mid_rescue, cli_rescue.call_count)
+
+    def test_initial_step1_layout_sizing_seeds_reasoning_allowance_at_8192_context(self):
+        english = "\n\n".join(
+            f"{i}. " + "Mira walked past the orchard before the river rose. " * 7
+            for i in range(95)
+        )
+        params = LLMGenParams(
+            context_length=8192, max_tokens=8192, hard_max_tokens=32768,
+            segmentation="llm", segment_output_ratio=3.0, reasoning_effort="high",
+        )
+        allowance = tp.get_initial_reasoning_allowance(params)
+        self.assertEqual(1024, allowance)
+        for plan in (True, tp.NATIVE_CONTEXT_CUT_PLAN):
+            with self.subTest(plan=plan):
+                records = tp.get_segment_chunk_records(english, 12000, params, relocate_source_cuts=plan)
+                self.assertEqual(english.split(), " ".join(r["text"] for r in records).split())
+                largest = 0
+                for rec in records:
+                    chunk = rec["text"]
+                    sys_p, tmpl = tp.get_segment_request_prompts(params, chunk=chunk)
+                    usr_p = tp.get_segment_user_prompt(tmpl.format(chunk=chunk), None)
+                    p_tok = get_prompt_token_estimate([{"content": sys_p}, {"content": usr_p}])
+                    c_tok = tp.resolve_completion_ceiling(len(chunk.split()), params, source_text=chunk)
+                    largest = max(largest, p_tok + c_tok + allowance + 512)
+                self.assertLessEqual(largest, 8192)
+        # Preflight reports segment totals including the 1024 reasoning allowance and all fit <= 8192.
+        quoted = "\n\n".join(
+            f'{i}. "Wait by the arch," Mira said. ' + "The river rose above the stone bridge. " * 6
+            for i in range(95)
+        )
+        cfg = self._config(reasoning_effort="high")
+        cfg["generation"].update({
+            "three_pass_chunk_size": 12000,
+            "max_tokens": 8192,
+            "three_pass_attribute_batch_size": 5,
+        })
+        settings = script.get_script_sizing_settings(cfg)
+        report = script.get_batch_script_source_preflight({}, quoted, settings, 8192, [500], None)
+        seg_rows = [r for r in report["requests"] if r["stage"] == "segment"]
+        self.assertTrue(seg_rows)
+        self.assertLessEqual(max(r["predicted_total_tokens"] for r in seg_rows), 8192)
+        for row in seg_rows:
+            self.assertGreaterEqual(row["predicted_completion_tokens"], 512 + 1024)
+        # Interrupted checkpoint's learned reasoning_allowance is also honored by preflight,
+        # unless reasoning_effort is explicitly disabled ("none").
+        saved_cp = {"stage": "segment", "chunks_done": 0, "segmented": [], "reasoning_allowance": 1600}
+        plain_settings = script.get_script_sizing_settings(self._config())
+        cp_report = tp.build_three_pass_request_preflight(
+            "A lamp stood on the north pier.", plain_settings, 8192, 1, [500],
+            interrupted_checkpoint=saved_cp)
+        cp_seg = [r for r in cp_report["requests"] if r["stage"] == "segment"][0]
+        self.assertEqual(512 + 1600, cp_seg["predicted_completion_tokens"])
+        off_settings = script.get_script_sizing_settings(self._config(reasoning_effort="none"))
+        off_report = tp.build_three_pass_request_preflight(
+            "A lamp stood on the north pier.", off_settings, 8192, 1, [500],
+            interrupted_checkpoint=saved_cp)
+        off_seg = [r for r in off_report["requests"] if r["stage"] == "segment"][0]
+        self.assertEqual(512, off_seg["predicted_completion_tokens"])
+
+    def test_batch_cli_refuses_when_profile_reasoning_changes_after_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, snap, out = root / "book.txt", root / "snap.txt", root / "script.json"
+            source.write_text("The river ran past the orchard.", encoding="utf-8")
+            snap.write_bytes(source.read_bytes())
+            cfg = self._config(reasoning_effort="high")
+            digest = tp.get_batch_config_digest(cfg)
+            cfg["llm_local"]["reasoning_effort"] = "low"
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            argv = [
+                "three_pass_generate", str(source), "--output", str(out), "--segmentation", "quotes",
+                "--batch-source-snapshot", str(snap), hashlib.sha256(snap.read_bytes()).hexdigest(),
+                "--batch-config-sha256", digest,
+            ]
+            errors = io.StringIO()
+            factory_calls = 0
+
+            def factory(*_args):
+                nonlocal factory_calls
+                factory_calls += 1
+                return _answering_client()
+
+            with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}), \
+                    patch.object(sys, "argv", argv), \
+                    patch.object(tp, "ensure_ideal_settings",
+                                 return_value=(False, {"context_length": 32768, "parallel": 1}, "fixture")), \
+                    contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    tp.main(client_factory=factory)
+            self.assertNotEqual(0, caught.exception.code)
+            self.assertIn("Batch generation settings changed after sizing. Run preflight again.", errors.getvalue())
+            self.assertEqual(0, factory_calls)
+            self.assertFalse(out.exists())

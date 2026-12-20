@@ -236,7 +236,7 @@ class Review6Regressions(unittest.TestCase):
         native_command = native_command[:native_command.index('--run-spec-receipt')]
         self.assertEqual(0, independent.worker(native_command, _factory(_payloads())))
         native = json.loads(Path(independent.artifact_paths()['checkpoint']).read_text())
-        self.assertEqual(worker.BINARY_TAIL_AUTO_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.CONTEXT_BINARY_AUTO_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertNotIn('auto_quote_policy', receipt['fingerprint'])
         # The parse gate's parser versions are bound by the receipt's spec, and
         # by the native fingerprint beside its marker (#2625).

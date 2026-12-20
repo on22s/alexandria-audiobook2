@@ -2668,6 +2668,10 @@ TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
 BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
 BINARY_TAIL_RANK_CUT_PLAN = 'binary_tail_event_phrase_rank_bounded_splits'
+CONTEXT_BINARY_AUTO_CUT_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+CONTEXT_BINARY_RANK_CUT_PLAN = 'context_binary_tail_event_phrase_rank_bounded_splits'
+NATIVE_CUT_PLAN_KEY = 'native_cut_plan'
+NATIVE_CONTEXT_CUT_PLAN = 'context_original_cuts'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2694,11 +2698,16 @@ ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = 'attached_qualifier_quote_roles_original_
 TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = 'timed_qualifier_quote_roles_original_cuts'
 MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
 REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
+PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
 NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
+_BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
+_CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
     MATRIX_REPORT_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2719,6 +2728,8 @@ _RANK_BOUNDARY_POLICIES = {
     TAIL_RANK_CUT_PLAN: 'event_phrase',
     BINARY_TAIL_AUTO_CUT_PLAN: 'event_phrase',
     BINARY_TAIL_RANK_CUT_PLAN: 'event_phrase',
+    CONTEXT_BINARY_AUTO_CUT_PLAN: 'event_phrase',
+    CONTEXT_BINARY_RANK_CUT_PLAN: 'event_phrase',
     CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
     SCOPED_QUOTE_CUT_PLAN: 'event_phrase',
     REFERENCE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2773,9 +2784,14 @@ def is_spec_literal_source_preserving(spec):
 
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
-        if spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS or "relocate_source_cuts" in spec:
+        if (spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS
+                or "relocate_source_cuts" in spec or NATIVE_CUT_PLAN_KEY in spec):
             raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
         return spec["auto_quote_policy"]
+    if spec and NATIVE_CUT_PLAN_KEY in spec:
+        if spec[NATIVE_CUT_PLAN_KEY] != NATIVE_CONTEXT_CUT_PLAN or "relocate_source_cuts" in spec:
+            raise ValueError("Saved generation checkpoint has an unknown or conflicting cut plan.")
+        return spec[NATIVE_CUT_PLAN_KEY]
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
@@ -2799,6 +2815,8 @@ def get_saved_cut_plan(plan, *, params=None):
 def get_saved_plan_fields(plan, *, params=None):
     if plan in NATIVE_QUOTE_PLANS:
         fields = {"auto_quote_policy": plan}
+    elif plan == NATIVE_CONTEXT_CUT_PLAN:
+        fields = {NATIVE_CUT_PLAN_KEY: plan}
     else:
         fields = {"relocate_source_cuts": get_saved_cut_plan(plan, params=params)} if plan else {}
     policy = get_segment_auto_quote_policy(params, plan) if params is not None else get_auto_quote_policy(plan)
@@ -2912,7 +2930,8 @@ def get_auto_quote_policy(plan):
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
     return plan is True or plan in (
-        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN,
+        CONTEXT_BINARY_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2940,11 +2959,21 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
     return get_source_cut_plan(identity), checkpoint, digest
 
 
+def get_fresh_native_cut_plan(chunk_size, params):
+    """Return the cut policy for a fresh native (unrelocated) run."""
+    if get_segment_auto_quote_policy(params):
+        return NATIVE_AUTO_QUOTE_PLAN
+    if params.context_length and params.segmentation != "quotes" and (
+            chunk_size <= 30000 or get_initial_reasoning_allowance(params)):
+        return NATIVE_CONTEXT_CUT_PLAN
+    return False
+
+
 def get_context_cut_plan(plan, chunk_size, params):
     """Version fresh context-sized layouts. Saved plans retain their original cuts."""
     if plan is True and params.context_length and (chunk_size > 30000 or params.segmentation != "quotes"):
-        return (BINARY_TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
-                else BINARY_TAIL_RANK_CUT_PLAN)
+        return (CONTEXT_BINARY_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
+                else CONTEXT_BINARY_RANK_CUT_PLAN)
     return plan
 
 
@@ -2964,18 +2993,21 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                             count_unspaced_scripts=True, context_windows=None):
     """Return (records, cached_forecast_or_None) for get_segment_chunk_records and planners."""
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
-    binary_search = relocate_source_cuts in (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN)
+    binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
+    context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
     count_tail = binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
-    if relocate_source_cuts in NATIVE_QUOTE_PLANS:
+    if context_sized_plan:
+        params = replace(params, reasoning_allowance=get_initial_reasoning_allowance(params))
+    if relocate_source_cuts in NATIVE_QUOTE_PLANS or relocate_source_cuts == NATIVE_CONTEXT_CUT_PLAN:
         relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
-    # Old small-target relocation plans were issued without context sizing.
-    # A fresh target uses the versioned binary plan, or native (unmoved) cuts.
+    # Old small-target plans (relocated or native) were issued without context
+    # sizing. Only versioned context-sized plans shrink <= 30,000 targets.
     small_target = chunk_size <= 30000
-    size_to_context = params.context_length and (not small_target or binary_search or not relocate_source_cuts)
+    size_to_context = params.context_length and (not small_target or context_sized_plan)
     if small_target and size_to_context:
         count_tail = True
     if not size_to_context and (not relocate or legacy):
@@ -3749,6 +3781,9 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                                         interrupted_checkpoint=interrupted_checkpoint,
                                         check_source_cuts=check_source_cuts,
                                         context_windows=context_windows))
+    layout_params = params
+    params = copy_run_params(
+        params, reasoning_allowance=get_initial_reasoning_allowance(params, interrupted_checkpoint))
 
     segmentation_report = {
         "mode": settings["segmentation"], "chunks": len(chunks),
@@ -3874,7 +3909,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # the largest chunk size whose predicted output would fit, for the
         # refusal message; None when the current one already fits
         "suggested_chunk_size": (
-            get_accepted_chunk_size(source_text, settings, params, output_ceiling,
+            get_accepted_chunk_size(source_text, settings, layout_params, output_ceiling,
                                     [chunks[index] for index in unresolved_analyses],
                                     context_windows=context_windows)
             if largest_completion > output_ceiling else None),
@@ -4748,10 +4783,20 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     if run_spec_receipt:
         count_unspaced_scripts = get_layout_output_estimate(run_spec_receipt["spec"])
     plan = get_context_cut_plan(plan, chunk_size, params)
-    if plan is None and output_path and get_segment_auto_quote_policy(params):
-        plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
-        if saved is not None:
-            count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
+    if plan is None:
+        if output_path and get_segment_auto_quote_policy(params):
+            plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            if saved is not None:
+                count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
+        else:
+            fresh_native = get_fresh_native_cut_plan(chunk_size, params)
+            if fresh_native and output_path:
+                try:
+                    plan, _, _ = get_output_source_cut_plan(output_path, source_text, fresh_native)
+                except (OSError, ValueError):
+                    plan = fresh_native
+            elif fresh_native:
+                plan = fresh_native
     if (run_spec_receipt is not None and get_segment_auto_quote_policy(params, plan) is True
             and "auto_quote_parser" in run_spec_receipt["spec"]
             and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
@@ -6777,8 +6822,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     # The Step 1 estimate that plans this run's layout: the receipt's or saved
     # checkpoint's when one is replayed, else the new run's (#3433).
     count_unspaced = get_layout_output_estimate(admitted_receipt['spec']) if admitted_receipt else True
-    if not admitted_receipt and not relocate and get_segment_auto_quote_policy(params):
-        relocate = NATIVE_AUTO_QUOTE_PLAN
+    if not admitted_receipt and not relocate:
+        relocate = get_fresh_native_cut_plan(chunk_size, params)
     if admitted_receipt is None and (args.output or get_segment_auto_quote_policy(params)):
         try:
             relocate, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
@@ -6789,13 +6834,15 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                              f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
     elif admitted_receipt is None:
         # An app run admitted before receipts keeps main's cut plan here, but
-        # its layout and identity need the estimate its progress was planned
-        # with, or the checkpoint it resumes no longer matches (#3433).
+        # its layout and identity need the saved plan and estimate, or the
+        # checkpoint it resumes no longer matches (#3433, #3480).
         try:
-            _, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+            saved_plan, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
         except (OSError, ValueError):
             saved_checkpoint = None  # The worker's own checkpoint loader decides, as on main.
         if saved_checkpoint is not None:
+            if not args.relocate_source_cuts:
+                relocate = saved_plan
             count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.

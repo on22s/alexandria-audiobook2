@@ -227,10 +227,10 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             unquoted_must_be_narrator=True,
         )
         self.assertEqual(
-            tp.BINARY_TAIL_AUTO_CUT_PLAN,
+            tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
             tp.get_context_cut_plan(True, 60000, params),
         )
-        self.assertTrue(tp.get_auto_quote_policy(tp.BINARY_TAIL_AUTO_CUT_PLAN))
+        self.assertTrue(tp.get_auto_quote_policy(tp.CONTEXT_BINARY_AUTO_CUT_PLAN))
         old_records = tp.get_segment_chunk_records(
             book, 60000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
         )
@@ -248,7 +248,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             relocate_source_cuts=True,
         )
         self.assertEqual(
-            tp.BINARY_TAIL_AUTO_CUT_PLAN,
+            tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
             spec_resolved["spec"]["relocate_source_cuts"],
         )
         self.assertEqual(len(new_records), spec_resolved["spec"]["chunk_count"])

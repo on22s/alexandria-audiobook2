@@ -187,7 +187,7 @@ class GenerationRunInfoTests(unittest.TestCase):
                     tp.three_pass_checkpoint_path(str(Path(tmp, 'out.json'))))
                 fingerprint = checkpoint['fingerprint']
                 self.assertIs(False, record['auto_quote_classifier'])
-                self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN if mode == "quotes" else tp.BINARY_TAIL_RANK_CUT_PLAN, record['relocate_source_cuts'])
+                self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN if mode == "quotes" else tp.CONTEXT_BINARY_RANK_CUT_PLAN, record['relocate_source_cuts'])
                 self.assertEqual(fingerprint['relocate_source_cuts'], record['relocate_source_cuts'])
                 self.assertNotIn('auto_quote_parser', record)
                 self.assertNotIn('auto_quote_parser', fingerprint)
@@ -195,7 +195,7 @@ class GenerationRunInfoTests(unittest.TestCase):
             run_generation(tmp, text=text, extra=('--relocate-source-cuts',))
             record = get_run_records(tmp)[0]['run']
         self.assertIs(True, record['auto_quote_classifier'])
-        self.assertEqual(tp.BINARY_TAIL_AUTO_CUT_PLAN, record['relocate_source_cuts'])
+        self.assertEqual(tp.CONTEXT_BINARY_AUTO_CUT_PLAN, record['relocate_source_cuts'])
         self.assertEqual(tp.get_parser_identity(), record['auto_quote_parser'])
 
     def test_retry_of_recorded_failures_is_recovered(self):
