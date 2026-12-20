@@ -37,7 +37,7 @@ echo "interpreter: $PY"; echo "ecapa: $ALEXANDRIA_SIBLING_PYTHON"
 GATE_LINES=6
 EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 
-mapfile -t ENTRIES <<< "$rows"
+mapfile -t ENTRIES < <(printf '%s' "$rows")
 echo "datasets: ${#ENTRIES[@]}"
 
 failures=0
@@ -73,7 +73,10 @@ for entry in "${ENTRIES[@]}"; do
             > "/tmp/half_${tag}_build.log" 2>&1
         brc=$?
         echo "BUILD $tag rc=$brc"
-        [ "$brc" -eq 0 ] || continue
+        if [ "$brc" -ne 0 ]; then
+            failures=$((failures + 1))
+            continue
+        fi
     fi
     [ -d "$WORK/$tag/half" ] || { echo "SKIP $tag - no half arm"; continue; }
     out="$WORK/$tag/half/adapter"

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import pickle
 from pathlib import Path
 import shutil
 import subprocess
@@ -231,6 +232,8 @@ class TightSelectionTests(unittest.TestCase):
         staging_root = self.work / ".staging"
         stage = staging_root / f"{key}.active"
         stale = staging_root / f"{key}.stale"
+        other = staging_root / "other.active"
+        other.mkdir(parents=True)
         stale.mkdir(parents=True)
         (stale / "leftover.txt").write_text("stale")
         argv = ["build", "--trained-zip", str(self.first), "--source-dir", str(self.book),
@@ -243,7 +246,8 @@ class TightSelectionTests(unittest.TestCase):
         self.assertEqual((key, gate_key, "build", ("control", "tight")), self.plan(seed=42))
         selection.publish_selection_build(self.root, stage, key, self.first, self.book, 42)
         self.assertFalse(stage.exists())
-        self.assertFalse(stale.exists())
+        self.assertTrue(other.is_dir())
+        self.assertTrue((stale / "leftover.txt").is_file())
         output = self.work / key
         inputs = [self.first.name, self.book.name, hashlib.sha256(self.first.read_bytes()).hexdigest(), 42]
         doc = json.loads((output / "arms.json").read_text())
@@ -257,6 +261,34 @@ class TightSelectionTests(unittest.TestCase):
         unstamped = json.loads((dup_stage / "arms.json").read_text())
         del unstamped["selection_input"]
         (dup_stage / "arms.json").write_text(json.dumps(unstamped))
+        before = (output / "arms.json").read_bytes()
+        selection.publish_selection_build(self.root, dup_stage, key, self.first, self.book, 42)
+        self.assertFalse(dup_stage.exists())
+        self.assertTrue(other.is_dir())
+        self.assertTrue((stale / "leftover.txt").is_file())
+        self.assertEqual(before, (output / "arms.json").read_bytes())
+
+        # The same winner can appear during the rename itself.
+        shutil.copytree(output, dup_stage)
+        (dup_stage / "arms.json").write_text(json.dumps(unstamped))
+        winner = output.rename(staging_root / "winner")
+
+        def lose_race(final):
+            os.rename(winner, final)
+            raise FileExistsError
+
+        with patch.object(Path, "rename", side_effect=lose_race):
+            try:
+                selection.publish_selection_build(self.root, dup_stage, key, self.first, self.book, 42)
+            except selection.SelectionPlanError as error:
+                self.fail(f"Rejected matching winner after rename race: {error}")
+        self.assertFalse(dup_stage.exists())
+        self.assertTrue(other.is_dir())
+        self.assertTrue((stale / "leftover.txt").is_file())
+        self.assertEqual(before, (output / "arms.json").read_bytes())
+        shutil.copytree(output, dup_stage)
+        (dup_stage / "arms.json").write_text(json.dumps(unstamped))
+        (output / "arms.json").write_text(json.dumps(unstamped))
         with self.assertRaisesRegex(selection.SelectionPlanError, "overwrite"):
             selection.publish_selection_build(self.root, dup_stage, key, self.first, self.book, 42)
         with self.assertRaisesRegex(selection.SelectionPlanError, "changed"):
@@ -270,8 +302,11 @@ class TightSelectionTests(unittest.TestCase):
         unstamped.pop("selection_input", None)
         (dup_stage / "arms.json").write_text(json.dumps(unstamped))
         with patch.object(Path, "rename", side_effect=OSError("boom")):
-            with self.assertRaisesRegex(selection.SelectionPlanError, "Failed to publish"):
+            with self.assertRaises((OSError, selection.SelectionPlanError)) as failure:
                 selection.publish_selection_build(self.root, dup_stage, key, self.first, self.book, 42)
+            self.assertIsInstance(failure.exception, selection.SelectionPlanError)
+            self.assertRegex(str(failure.exception), "Failed to publish")
+            self.assertIsInstance(failure.exception.__cause__, OSError)
 
     def test_extension_build_action_and_prepare_recovery(self):
         key, gate_6, _, _ = self.plan()
@@ -368,7 +403,7 @@ class TightSelectionTests(unittest.TestCase):
         (self.work / tag / "tight").mkdir()
         path.write_text(json.dumps(dict(doc, seed=True)))
         with self.assertRaisesRegex(ValueError, "invalid selection build"):
-            selection._read_build(path, 1)
+            selection.read_selection_build(path, 1)
         path.unlink()
         legacy = self.record(self.legacy)
         legacy.write_text("[" * 3000)
@@ -417,6 +452,7 @@ class TightSelectionTests(unittest.TestCase):
             cwd=self.root, text=True, capture_output=True, timeout=10,
         )
         self.assertEqual(1, bad_cmd.returncode)
+        self.assertIn("unsupported command", bad_cmd.stderr)
 
     def _setup_chain_fixture(self):
         from tests.test_support import copy_bash_fixture, write_python_bash_fixture
@@ -448,6 +484,8 @@ from pathlib import Path
 if sys.argv[1] == '-c':
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 elif sys.argv[1] == 'app/tight_selection.py':
+    if sys.argv[2] == os.environ.get('FAILED_COMMAND'):
+        sys.exit(int(os.environ['COMMAND_RC']))
     if os.environ.get('FAIL_PUBLISH') == '1' and len(sys.argv) > 2 and sys.argv[2] == 'publish':
         sys.stderr.write('simulated publish stop\\n')
         sys.exit(2)
@@ -456,6 +494,26 @@ elif sys.argv[1] == 'app/tight_selection.py':
     sys.path.insert(0, os.path.dirname(os.environ['PLANNER']))
     sys.argv = sys.argv[1:]
     runpy.run_path(os.environ['PLANNER'], run_name='__main__')
+elif os.environ.get('FAIL_BUILD') and 'build_' in sys.argv[2]:
+    sys.exit(72)
+elif os.environ.get('REAL_BUILD') and 'build_' in sys.argv[2]:
+    import errno
+    app = Path(os.environ['PLANNER']).parent
+    script = app.parent / sys.argv[2]
+    sys.argv = [str(script), *sys.argv[3:], '--n', '2', '--held-out', '1']
+    if script.name == 'build_half_arm.py':
+        sys.argv.extend(['--full-n', '2'])
+    if os.environ.get('REAL_BUILD') == 'interrupt':
+        def interrupt(doc, stream, **kwargs):
+            stream.write('{"seed":')
+            stream.flush()
+            raise OSError('interrupted')
+        json.dump = interrupt
+    if os.environ.get('REAL_BUILD') == 'cross_device':
+        def fail_replace(*args):
+            raise OSError(errno.EXDEV, 'cross-device')
+        os.replace = fail_replace
+    runpy.run_path(str(script), run_name='__main__')
 elif 'app/experiments/build_tight_dataset.py' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--out') + 1])
     seed = int(sys.argv[sys.argv.index('--seed') + 1])
@@ -485,6 +543,8 @@ elif 'app/train_lora.py' in sys.argv:
     out.mkdir(parents=True, exist_ok=True)
     (out / 'adapter_model.safetensors').write_bytes(b'adapter')
     (out / 'adapter_config.json').write_text('{}')
+    (out / 'training_meta.json').write_text('{}')
+    (out / 'ref_sample.wav').write_bytes(b'wav')
     with open('calls', 'a') as log:
         print(json.dumps(sys.argv[1:]), file=log)
 else:
@@ -498,6 +558,8 @@ else:
 
         script = runtime / (name + ".sh")
         copy_bash_fixture(repo / "ab_test_runtime" / script.name, script)
+        # Keep each runner's logs private, including concurrent test processes.
+        script.write_text(script.read_text().replace('"/tmp/', '"$R/'), newline="\n")
         calls = self.root / "calls"
         calls.write_text("")
         env = {**os.environ, "PLANNER": selection.__file__,
@@ -509,6 +571,20 @@ else:
                                   timeout=30, env=env)
         commands = [json.loads(line) for line in calls.read_text().splitlines() if line]
         return result, commands
+
+    def _assert_gate_paths(self, result, commands, expected):
+        calls = [cmd for cmd in commands if "app/experiments/verify_adapter_identity.py" in cmd]
+        self.assertEqual(len(expected), len(calls))
+        for cmd, (build, gate_key, arm, lines) in zip(calls, expected, strict=True):
+            data = self.work / build / arm
+            log = {"half": f"half_{gate_key}", "middle": f"mid_{gate_key}"}.get(arm, f"tw_{gate_key}_{arm}")
+            self.assertTrue((self.root / f"{log}_gate.log").exists())
+            self.assertIn(f"GATE  {gate_key}/{arm} rc=0", result.stdout)
+            self.assertEqual(data, Path(cmd[cmd.index("--dataset") + 1]))
+            self.assertEqual(data / "adapter", Path(cmd[cmd.index("--adapter") + 1]))
+            self.assertEqual(str(lines), cmd[cmd.index("--lines") + 1])
+            self.assertEqual(self.gates / f"tight_gate__{gate_key}__{arm}.json",
+                             Path(cmd[cmd.index("--out") + 1]))
 
     def test_all_five_chains_dispatch_exact_campaign_arms_and_share_builds(self):
         repo, runtime, interpreter = self._setup_chain_fixture()
@@ -530,16 +606,15 @@ else:
                         (self.gates / f"tight_gate__{gate_5}__{arm}.json").write_text("stale")
                 result, commands = self._run_chain(repo, runtime, interpreter, name)
                 self.assertEqual(0, result.returncode, result.stderr)
-                outputs = [Path(cmd[-1]).name for cmd in commands if "app/experiments/verify_adapter_identity.py" in cmd]
-                expected = [f"tight_gate__{gate_5}__control.json", f"tight_gate__{gate_5}__tight.json"]
+                expected = [(build_5, gate_5, arm, lines) for arm in ("control", "tight")]
                 if "wide" in name:
                     build_6, gate_6, _, _ = self.plan(seed=20260906, lines=lines)
-                    expected.extend([f"tight_gate__{gate_6}__control.json", f"tight_gate__{gate_6}__tight.json"])
+                    expected.extend((build_6, gate_6, arm, lines) for arm in ("control", "tight"))
                     receipt = self.work / build_6 / "arms.json"
                     self.assertTrue(receipt.exists())
                     self.assertEqual(selection.get_selection_input(self.first, self.book, 20260906),
                                      json.loads(receipt.read_text()).get("selection_input"))
-                self.assertEqual(expected, outputs)
+                self._assert_gate_paths(result, commands, expected)
                 builds = [cmd for cmd in commands if "app/experiments/build_tight_dataset.py" in cmd]
                 # wide builds seed 20260906 once; wideb reuses that shared build directory.
                 expected_builds = 1 if name == "tight_selection_wide_20260905" else 0
@@ -553,8 +628,7 @@ else:
                 (self.gates / f"tight_gate__{gate_5_6}__{ext}.json").write_text("stale")
                 result, commands = self._run_chain(repo, runtime, interpreter, name)
                 self.assertEqual(0, result.returncode, result.stderr)
-                outputs = [Path(cmd[-1]).name for cmd in commands if "app/experiments/verify_adapter_identity.py" in cmd]
-                self.assertEqual([f"tight_gate__{gate_5_6}__{ext}.json"], outputs)
+                self._assert_gate_paths(result, commands, [(build_5, gate_5_6, ext, 6)])
                 self.assertFalse(any("build_" in " ".join(cmd) for cmd in commands))
                 self.write_gate(build_5, gate_5_6, ext, 6)
             with self.subTest(chain=name, case="pair_stale_extension_valid"):
@@ -601,6 +675,7 @@ else:
         for ext_chain, ext in (("half_arm_20260905", "half"), ("middle_arm_20260905", "middle")):
             with self.subTest(partial_ext=ext):
                 doc = json.loads(receipt.read_text())
+                self.assertIn(ext, doc["arms"])
                 del doc["arms"][ext]
                 receipt.write_text(json.dumps(doc))
                 stray = self.work / build_1 / ext / "stale_partial.txt"
@@ -611,6 +686,7 @@ else:
                 self.assertIn(ext, json.loads(receipt.read_text())["arms"])
                 self.assertFalse(stray.exists())
             with self.subTest(missing_dir_ext=ext):
+                self.assertTrue((self.work / build_1 / ext).is_dir())
                 shutil.rmtree(self.work / build_1 / ext)
                 result, commands = self._run_chain(repo, runtime, interpreter, ext_chain)
                 self.assertEqual(0, result.returncode, result.stderr)
@@ -628,8 +704,12 @@ else:
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([], commands)
         for name, ext in (("half_arm_20260905", "half"), ("middle_arm_20260905", "middle")):
+            stray = self.work / self.legacy / ext / "partial"
+            stray.parent.mkdir()
+            stray.touch()
             result, commands = self._run_chain(repo, runtime, interpreter, name)
             self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse(stray.exists())
             self.assertTrue(any(f"build_{ext}_arm.py" in " ".join(cmd) for cmd in commands))
             self.assertEqual([f"tight_gate__{gate_1}__{ext}.json"],
                              [Path(cmd[-1]).name for cmd in commands if "verify_adapter_identity.py" in " ".join(cmd)])
@@ -667,6 +747,7 @@ else:
                 result, commands = self._run_chain(repo, runtime, interpreter, name)
                 self.assertEqual(1, result.returncode)
                 self.assertIn("Cannot read trained archive", result.stderr)
+                self.assertIn("planner error", result.stderr)
                 self.assertIn("FAILED ROWS:", result.stderr)
                 outputs = [Path(cmd[-1]).name for cmd in commands if "verify_adapter_identity.py" in " ".join(cmd)]
                 self.assertEqual(expected_outputs, outputs)
@@ -679,3 +760,211 @@ else:
                                                    extra_env={"CRASH_PLAN": "1"})
                 self.assertEqual(7, result.returncode)
                 self.assertEqual([], commands)
+
+    def test_empty_lists_malformed_rows_and_failed_builders(self):
+        fixture = self._setup_chain_fixture()
+        listing = fixture[1] / "tight_selection_books.json"
+        for name in ("tight_selection_finish_seed1_20260905", "tight_selection_wide_20260905",
+                     "tight_selection_wide_20260905b", "half_arm_20260905", "middle_arm_20260905"):
+            with self.subTest(chain=name):
+                listing.write_text('{"books":[]}')
+                result, commands = self._run_chain(*fixture, name)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("datasets: 0", result.stdout)
+                self.assertIn("ALL DONE", result.stdout)
+                self.assertEqual([], commands)
+                listing.write_text('{"books":[{"dataset":"a.zip"}]}')
+                result, commands = self._run_chain(*fixture, name)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn("ALL DONE", result.stdout)
+                self.assertEqual([], commands)
+                listing.write_text(json.dumps({"books": [{"dataset": self.first.name, "book": self.book.name}]}))
+                if not name.startswith("tight_selection"):
+                    self.record(self.legacy)
+                result, commands = self._run_chain(*fixture, name, {"FAIL_BUILD": "1"})
+                self.assertEqual(1, result.returncode)
+                self.assertIn("rc=72", result.stdout)
+                self.assertNotIn("ALL DONE", result.stdout)
+                self.assertEqual([], commands)
+                self.assertEqual([], list(self.work.glob(".staging/*")))
+
+    def test_publication_and_preparation_failures_stop_before_training(self):
+        fixture = self._setup_chain_fixture()
+        (fixture[1] / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name}]}))
+        for name in ("tight_selection_finish_seed1_20260905", "tight_selection_wide_20260905",
+                     "tight_selection_wide_20260905b", "half_arm_20260905", "middle_arm_20260905"):
+            command = "publish" if name.startswith("tight_selection") else "prepare"
+            if command == "prepare":
+                self.record(self.legacy)
+            for rc in (2, 7):
+                with self.subTest(chain=name, rc=rc):
+                    result, calls = self._run_chain(*fixture, name, {"FAILED_COMMAND": command,
+                                                                    "COMMAND_RC": str(rc)})
+                    self.assertEqual(1 if rc == 2 else rc, result.returncode)
+                    self.assertNotIn("ALL DONE", result.stdout)
+                    if rc == 2:
+                        self.assertIn(f"{command} error", result.stderr)
+                        self.assertIn("FAILED ROWS:", result.stderr)
+                    expected = (2 if rc == 2 and "wide" in name else 1) if command == "publish" else 0
+                    self.assertEqual(expected, len(calls))
+                    self.assertTrue(all("app/experiments/build_tight_dataset.py" in cmd for cmd in calls))
+                    self.assertEqual([], list(self.work.glob(".staging/*")))
+
+    def _make_historical_pair(self):
+        fixture = self._setup_chain_fixture()
+        runtime = fixture[1]
+        (runtime / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name, "tag": "Old-tag.zip"}]}))
+        self.book.mkdir()
+        wav = self.root / "tone.wav"
+        _write_long_wav(wav)
+        clips = [f"clip{i}.wav" for i in range(5)]
+        rows = [json.dumps({"start": i, "end": i + 0.5, "text": f"Line {i}",
+                            "audio_filepath": f"train/{clip}"}) for i, clip in enumerate(clips)]
+        with zipfile.ZipFile(self.book / "Volume.zip", "w") as volume:
+            volume.writestr("train/metadata.jsonl", "\n".join(rows))
+            for clip in clips:
+                volume.write(wav, "train/" + clip)
+        with zipfile.ZipFile(self.first, "w") as archive:
+            archive.writestr("metadata.jsonl", rows[0])
+        cache = self.root / "dedup_analysis/embeddings_cache.pkl"
+        cache.write_bytes(pickle.dumps({"Volume": ([[1., i / 2000] for i in range(5)], clips)}))
+        old = self.work / "Old_tag_s20260905"
+        # The pre-fix runner called this unchanged builder directly, without stamping.
+        argv = ["build", "--trained-zip", str(self.first), "--source-dir", str(self.book),
+                "--embeddings", str(cache), "--out", str(old), "--n", "2", "--held-out", "1",
+                "--seed", "20260905"]
+        with patch.object(sys, "argv", argv):
+            builder.main()
+        key, gate_key, action, _ = self.plan(alias="Old-tag.zip")
+        self.assertEqual("build", action)
+        result, commands = self._run_chain(*fixture, "tight_selection_finish_seed1_20260905",
+                                           {"REAL_BUILD": "1"})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.work / key / "arms.json").exists())
+        self._assert_gate_paths(result, commands, [(key, gate_key, arm, 6) for arm in ("control", "tight")])
+        return fixture, old, key, gate_key
+
+    def test_reader_counts_only_identical_unstamped_history_once(self):
+        _, old, key, _ = self._make_historical_pair()
+        receipt = old / "arms.json"
+        history = json.loads(receipt.read_text())
+        self.assertNotIn("selection_input", history)
+
+        def tags():
+            books = arm_stats.collect_books(self.work, ["control", "tight"], 1, np.random.default_rng(1))
+            return sorted(row["tag"] for row in books)
+
+        self.assertEqual([key], tags())
+        both = sorted([old.name, key])
+        fresh = self.work / key / "arms.json"
+        new = json.loads(fresh.read_text())
+        self.assertEqual(old.name, new["legacy_tag"])
+        for edit in ({"selection_input": "wrong"}, {"legacy_tag": "absent"}):
+            fresh.write_text(json.dumps(dict(new, **edit)))
+            self.assertEqual(both, tags())
+        fresh.write_text(json.dumps(new))
+        for edit in ({"selection_input": "different"}, {"seed": 20260906}):
+            receipt.write_text(json.dumps(dict(history, **edit)))
+            self.assertEqual(both, tags())
+        receipt.write_text("bad json")
+        self.assertEqual(both, tags())
+        receipt.write_text(json.dumps(history))
+        extra = old / "control/train/extra"
+        extra.touch()
+        self.assertEqual(both, tags())
+        extra.unlink()
+        for arm in ("control", "tight"):
+            clip = old / arm / "train/train_0001.wav"
+            audio = clip.read_bytes()
+            clip.write_bytes(audio[:-2] + b"xy")
+            self.assertEqual(both, tags())
+            clip.write_bytes(audio)
+        for directory in (old, self.work / key):
+            shutil.copytree(directory / "control", directory / "half")
+        self.assertEqual([key], tags())
+        (old / "half/train/metadata.jsonl").write_text("different")
+        extended = arm_stats.collect_books(self.work, ["tight", "half"], 1, np.random.default_rng(1))
+        self.assertEqual(both, sorted(row["tag"] for row in extended))
+
+    def test_interrupted_extension_preserves_pair_and_retries(self):
+        fixture, _, key, gate_key = self._make_historical_pair()
+        receipt = self.work / key / "arms.json"
+        for arm in ("control", "tight"):
+            self.write_gate(key, gate_key, arm, 6)
+        for arm in ("half", "middle"):
+            name = f"{arm}_arm_20260905"
+            before = receipt.read_bytes()
+            for failure in ("interrupt", "cross_device"):
+                with self.subTest(arm=arm, failure=failure):
+                    result, commands = self._run_chain(*fixture, name, {"REAL_BUILD": failure})
+                    self.assertEqual(1, result.returncode)
+                    self.assertNotIn("ALL DONE", result.stdout)
+                    self.assertEqual([], commands)
+                    self.assertEqual(before, receipt.read_bytes())
+                    self.assertEqual([], list(receipt.parent.glob(".tmp_*.json")))
+                    self.assertTrue((receipt.parent / arm / "train").is_dir())
+                    result, commands = self._run_chain(*fixture, "tight_selection_finish_seed1_20260905")
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual([], commands)
+            result, commands = self._run_chain(*fixture, name, {"REAL_BUILD": "1"})
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn(arm, json.loads(receipt.read_bytes())["arms"])
+            self._assert_gate_paths(result, commands, [(key, gate_key, arm, 6)])
+
+    def test_each_pair_campaign_publishes_from_a_clean_root(self):
+        fixture = self._setup_chain_fixture()
+        (fixture[1] / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name, "tag": "Alias.zip"}]}))
+        for name, lines in (("tight_selection_finish_seed1_20260905", 6),
+                            ("tight_selection_wide_20260905", 20),
+                            ("tight_selection_wide_20260905b", 6)):
+            with self.subTest(chain=name):
+                if self.work.exists():
+                    shutil.rmtree(self.work)
+                result, calls = self._run_chain(*fixture, name)
+                self.assertEqual(0, result.returncode, result.stderr)
+                seeds = [20260905, 20260906] if "wide" in name else [20260905]
+                builds = [cmd for cmd in calls if "app/experiments/build_tight_dataset.py" in cmd]
+                self.assertEqual(seeds, [int(cmd[cmd.index("--seed") + 1]) for cmd in builds])
+                expected = []
+                for seed, cmd in zip(seeds, builds, strict=True):
+                    key, gate_key, _, _ = self.plan(seed=seed, lines=lines)
+                    self.assertEqual(self.work / ".staging", Path(cmd[cmd.index("--out") + 1]).parent)
+                    receipt = self.work / key / "arms.json"
+                    self.assertTrue(receipt.is_file())
+                    doc = json.loads(receipt.read_text())
+                    self.assertEqual(f"Alias_s{seed}", doc.get("legacy_tag"))
+                    self.assertEqual(selection.get_selection_input(self.first, self.book, seed),
+                                     doc.get("selection_input"))
+                    expected.extend((key, gate_key, arm, lines) for arm in ("control", "tight"))
+                self._assert_gate_paths(result, calls, expected)
+
+    def test_cli_refuses_unknown_destinations_and_incomplete_stages(self):
+        work = self.root / "ab_test_runtime/tight_selection"
+        inputs = [self.first.name, self.book.name, hashlib.sha256(self.first.read_bytes()).hexdigest(), 42]
+        identity = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+        tag = f"selection_{identity}_s42"
+        stage = work / ".staging" / f"{tag}.active"
+        final = work / tag
+        pair = {"seed": 42, "arms": {"control": {}, "tight": {}}}
+        for directory in (stage, final):
+            (directory / "control").mkdir(parents=True)
+            (directory / "arms.json").write_text(json.dumps(pair))
+        (final / "tight").mkdir()
+        source = [str(self.first), str(self.book), "42"]
+        publish = ["publish", str(stage), tag, *source, self.first.name]
+        for args, reason in ((publish, "Invalid staged"),
+                             (["plan", self.first.name, *source, "6", "pair"], "Refusing unverified"),
+                             (["prepare", tag, *source, "half"], "Refusing unverified"),
+                             (publish, "Refusing to overwrite")):
+            with self.subTest(reason=reason, command=args[0]):
+                result = subprocess.run([sys.executable, selection.__file__, *args], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(pair, json.loads((final / "arms.json").read_text()))
+            if reason == "Invalid staged":
+                (stage / "tight").mkdir()

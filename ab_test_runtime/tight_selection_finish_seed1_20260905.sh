@@ -63,7 +63,7 @@ train_and_gate() {
     return 0
 }
 
-mapfile -t ENTRIES <<< "$rows"
+mapfile -t ENTRIES < <(printf '%s' "$rows")
 echo "datasets: ${#ENTRIES[@]}"
 
 # SEED 1 ONLY. Seed 2 was stopped on 2026-09-05 so the middle arm could take
@@ -96,11 +96,12 @@ for seed in 20260905; do
             brc=$?
             echo "BUILD $tag rc=$brc"
             if [ "$brc" -ne 0 ]; then
+                failures=$((failures + 1))
                 rm -rf "$stage"
                 continue
             fi
             "$PY" app/tight_selection.py publish "$stage" "$tag" \
-                "$ZIPS/_deduped/$zip" "$ZIPS/$book" "$seed"
+                "$ZIPS/_deduped/$zip" "$ZIPS/$book" "$seed" "$dataset"
             pub_rc=$?
             if [ "$pub_rc" -eq 2 ]; then
                 rm -rf "$stage"

@@ -569,7 +569,8 @@
     , "tests.test_argparse_help_strings.ArgparseHelpStringTest.test_the_check_recognises_the_shapes_it_must_allow"
   ]
   , "test_arm_audio_statistics": [
-    "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
+    "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_cli_keeps_readable_audio_when_history_is_corrupt"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_one_complete_pair_is_accepted"
   ]
   , "test_artifact_provenance_integrity": [
@@ -22694,12 +22695,18 @@
     "tests.test_tight_selection.TightSelectionTests.test_all_five_chains_dispatch_exact_campaign_arms_and_share_builds"
     , "tests.test_tight_selection.TightSelectionTests.test_bad_build_receipts_preserve_the_reason_for_refusal"
     , "tests.test_tight_selection.TightSelectionTests.test_chains_recover_interrupts_extend_history_repair_partials_and_continue_past_missing"
+    , "tests.test_tight_selection.TightSelectionTests.test_cli_refuses_unknown_destinations_and_incomplete_stages"
     , "tests.test_tight_selection.TightSelectionTests.test_cli_subcommands_exit_codes_and_output_contract"
+    , "tests.test_tight_selection.TightSelectionTests.test_each_pair_campaign_publishes_from_a_clean_root"
+    , "tests.test_tight_selection.TightSelectionTests.test_empty_lists_malformed_rows_and_failed_builders"
     , "tests.test_tight_selection.TightSelectionTests.test_extension_build_action_and_prepare_recovery"
     , "tests.test_tight_selection.TightSelectionTests.test_gate_replacement_between_reads_cannot_supply_a_score"
+    , "tests.test_tight_selection.TightSelectionTests.test_interrupted_extension_preserves_pair_and_retries"
     , "tests.test_tight_selection.TightSelectionTests.test_keys_separate_gate_lengths_while_sharing_builds"
     , "tests.test_tight_selection.TightSelectionTests.test_matching_history_reuses_and_extends_without_clobbering_legacy_gates"
     , "tests.test_tight_selection.TightSelectionTests.test_missing_corrupt_and_ambiguous_receipts_cannot_select_a_score"
+    , "tests.test_tight_selection.TightSelectionTests.test_publication_and_preparation_failures_stop_before_training"
+    , "tests.test_tight_selection.TightSelectionTests.test_reader_counts_only_identical_unstamped_history_once"
     , "tests.test_tight_selection.TightSelectionTests.test_rejects_unsupported_selection_arm"
     , "tests.test_tight_selection.TightSelectionTests.test_resume_remeasures_only_invalid_arms_and_requires_tight_for_extensions"
     , "tests.test_tight_selection.TightSelectionTests.test_shared_build_reuses_dataset_across_gate_lengths_and_counts_once"

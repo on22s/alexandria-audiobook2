@@ -1,14 +1,19 @@
+import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+import wave
 from unittest import mock
-
-from experiments import arm_audio_statistics as stats
 
 
 class ArmAudioStatisticsScopeTests(unittest.TestCase):
     def test_empty_scope_is_rejected(self):
         """A normal-looking zero-book artifact is not a measurement."""
+        from experiments import arm_audio_statistics as stats
+
         with tempfile.TemporaryDirectory() as work:
             with self.assertRaisesRegex(SystemExit, "nothing was measured"):
                 stats.collect_books(work, ["control", "tight"], 40,
@@ -16,6 +21,8 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
 
     def test_one_complete_pair_is_accepted(self):
         """The guard distinguishes real paired input from an empty scope."""
+        from experiments import arm_audio_statistics as stats
+
         with tempfile.TemporaryDirectory() as work:
             for arm in ("control", "tight"):
                 os.makedirs(os.path.join(work, "book", arm))
@@ -28,6 +35,23 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
         self.assertEqual(1, len(books))
         self.assertEqual({"control": 2, "tight": 2}, books[0]["clips"])
         self.assertEqual(2.0, books[0]["arms"]["tight"]["snr_db"])
+
+    def test_cli_keeps_readable_audio_when_history_is_corrupt(self):
+        script = Path(__file__).parents[1] / "experiments/arm_audio_statistics.py"
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work) / "selection_sample_s42"
+            for arm in ("control", "tight"):
+                train = directory / arm / "train"
+                train.mkdir(parents=True)
+                with wave.open(str(train / "clip.wav"), "wb") as clip:
+                    clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                    clip.writeframes(b"\x00\x10" * 4096)
+            (directory / "arms.json").write_text('{"seed":')
+            out = Path(work) / "stats.json"
+            result = subprocess.run([sys.executable, str(script), "--work", work, "--out", str(out)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([directory.name], [row["tag"] for row in json.loads(out.read_text())["per_book"]])
 
 
 if __name__ == "__main__":

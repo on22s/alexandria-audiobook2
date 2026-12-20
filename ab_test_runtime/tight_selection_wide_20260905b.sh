@@ -63,7 +63,7 @@ train_and_gate() {
     return 0
 }
 
-mapfile -t ENTRIES <<< "$rows"
+mapfile -t ENTRIES < <(printf '%s' "$rows")
 echo "datasets: ${#ENTRIES[@]}"
 
 failures=0
@@ -92,11 +92,12 @@ for seed in 20260905 20260906; do
             brc=$?
             echo "BUILD $tag rc=$brc"
             if [ "$brc" -ne 0 ]; then
+                failures=$((failures + 1))
                 rm -rf "$stage"
                 continue
             fi
             "$PY" app/tight_selection.py publish "$stage" "$tag" \
-                "$ZIPS/_deduped/$zip" "$ZIPS/$book" "$seed"
+                "$ZIPS/_deduped/$zip" "$ZIPS/$book" "$seed" "$dataset"
             pub_rc=$?
             if [ "$pub_rc" -eq 2 ]; then
                 rm -rf "$stage"

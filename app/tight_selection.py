@@ -36,15 +36,20 @@ def get_build_key(identity, seed):
     return f"selection_{identity}_s{seed}"
 
 
+def get_legacy_tag(dataset, seed):
+    stem = re.sub(rb"[^A-Za-z0-9]", b"_", dataset.removesuffix(".zip").encode())[:60]
+    return f"{stem.decode()}_s{seed}"
+
+
 def get_gate_key(identity, lines, seed):
     """Return the measurement artifact key for one input, gate length, and seed."""
     return f"selection_{identity}_l{lines}_s{seed}"
 
 
-def _read_build(path, seed):
+def read_selection_build(path, seed=None):
     build = _read_receipt(path)
     if (not isinstance(build, dict) or type(build.get("seed")) is not int
-            or build.get("seed") != seed or not isinstance(build.get("arms"), dict)
+            or (seed is not None and build["seed"] != seed) or not isinstance(build.get("arms"), dict)
             or not all(isinstance(build["arms"].get(name), dict) for name in ("control", "tight"))):
         raise ValueError("invalid selection build")
     return build
@@ -54,7 +59,16 @@ def _is_arm_built(directory, build, arm):
     return isinstance(build["arms"].get(arm), dict) and (directory / arm).is_dir()
 
 
-def publish_selection_build(runtime, stage, tag, trained_zip, source_dir, seed):
+def _read_verified_build(directory, identity, seed):
+    build = read_selection_build(directory / "arms.json", seed)
+    if build.get("selection_input") != identity:
+        raise ValueError("selection inputs do not match")
+    if not all((directory / name).is_dir() for name in ("control", "tight")):
+        raise ValueError("missing selection arm directory")
+    return build
+
+
+def publish_selection_build(runtime, stage, tag, trained_zip, source_dir, seed, dataset=None):
     """Stamp a staged build and publish it atomically under its planned build key."""
     from utils import atomic_json_write
 
@@ -63,7 +77,7 @@ def publish_selection_build(runtime, stage, tag, trained_zip, source_dir, seed):
         raise SelectionPlanError("Selection input changed during build")
     stage_path = Path(stage)
     try:
-        build = _read_build(stage_path / "arms.json", seed)
+        build = read_selection_build(stage_path / "arms.json", seed)
         if not all((stage_path / name).is_dir() for name in ("control", "tight")):
             raise ValueError("missing selection arm directory")
     except (OSError, ValueError, RecursionError) as error:
@@ -71,19 +85,23 @@ def publish_selection_build(runtime, stage, tag, trained_zip, source_dir, seed):
     if "selection_input" in build:
         raise SelectionPlanError("Refusing to relabel an existing selection")
     build["selection_input"] = identity
-    atomic_json_write(build, stage_path / "arms.json")
+    build["legacy_tag"] = get_legacy_tag(dataset or Path(trained_zip).name, seed)
+    atomic_json_write(build, stage_path / "arms.json", allow_nonatomic_fallback=False)
     final = Path(runtime) / "tight_selection" / tag
     final.parent.mkdir(parents=True, exist_ok=True)
-    if final.exists():
-        raise SelectionPlanError(f"Refusing to overwrite existing selection {tag}")
+    # A competing campaign can publish between the existence check and rename.
+    if not final.exists():
+        try:
+            stage_path.rename(final)
+            return
+        except OSError as error:
+            if not final.exists():
+                raise SelectionPlanError(f"Failed to publish selection {tag}: {error}") from error
     try:
-        stage_path.rename(final)
-    except OSError as error:
-        raise SelectionPlanError(f"Failed to publish selection {tag}: {error}") from error
-    staging_root = final.parent / ".staging"
-    if staging_root.is_dir():
-        for leftover in staging_root.glob(f"{tag}.*"):
-            shutil.rmtree(leftover, ignore_errors=True)
+        _read_verified_build(final, identity, seed)
+    except (OSError, ValueError, RecursionError) as error:
+        raise SelectionPlanError(f"Refusing to overwrite existing selection {tag}") from error
+    shutil.rmtree(stage_path)
 
 
 def prepare_extension_build(runtime, tag, trained_zip, source_dir, seed, arm):
@@ -96,11 +114,7 @@ def prepare_extension_build(runtime, tag, trained_zip, source_dir, seed, arm):
     directory = Path(runtime) / "tight_selection" / tag
     arms_path = directory / "arms.json"
     try:
-        build = _read_build(arms_path, seed)
-        if build.get("selection_input") != identity:
-            raise ValueError("selection inputs do not match")
-        if not all((directory / name).is_dir() for name in ("control", "tight")):
-            raise ValueError("missing selection arm directory")
+        build = _read_verified_build(directory, identity, seed)
     except (OSError, ValueError, RecursionError) as error:
         raise SelectionPlanError(f"Refusing unverified selection directory {tag}") from error
     ext_dir = directory / arm
@@ -110,7 +124,7 @@ def prepare_extension_build(runtime, tag, trained_zip, source_dir, seed, arm):
         ext_dir.unlink()
     if arm in build["arms"]:
         del build["arms"][arm]
-        atomic_json_write(build, arms_path)
+        atomic_json_write(build, arms_path, allow_nonatomic_fallback=False)
 
 
 def _get_measured_score(runtime, build_tag, gate_tag, arm, lines, *, check_legacy=False):
@@ -139,19 +153,14 @@ def get_selection_plan(runtime, dataset, trained_zip, source_dir, seed, lines, a
         raise SelectionPlanError("Dataset name is empty")
     runtime_path = Path(runtime)
     identity = get_selection_input(trained_zip, source_dir, seed)
-    stem = re.sub(rb"[^A-Za-z0-9]", b"_", dataset.removesuffix(".zip").encode())[:60]
-    legacy = f"{stem.decode()}_s{seed}"
+    legacy = get_legacy_tag(dataset, seed)
     fresh = get_build_key(identity, seed)
     gate_key = get_gate_key(identity, lines, seed)
     required = ("control", "tight") if arm == "pair" else ("tight", arm)
     for tag in (legacy, fresh):
         directory = runtime_path / "tight_selection" / tag
         try:
-            build = _read_build(directory / "arms.json", seed)
-            if build.get("selection_input") != identity:
-                raise ValueError("selection inputs do not match")
-            if not all((directory / name).is_dir() for name in ("control", "tight")):
-                raise ValueError("missing selection arm directory")
+            build = _read_verified_build(directory, identity, seed)
         except (OSError, ValueError, RecursionError) as error:
             if tag == legacy:
                 continue
@@ -185,8 +194,8 @@ def _main(argv):
             )
             print(build_tag, gate_tag, build_action, *pending)
         elif command == "publish":
-            stage, tag, trained_zip, source_dir, seed = argv[1:]
-            publish_selection_build(runtime, stage, tag, trained_zip, source_dir, int(seed))
+            stage, tag, trained_zip, source_dir, seed, dataset = argv[1:]
+            publish_selection_build(runtime, stage, tag, trained_zip, source_dir, int(seed), dataset)
         elif command == "prepare":
             tag, trained_zip, source_dir, seed, arm = argv[1:]
             prepare_extension_build(runtime, tag, trained_zip, source_dir, int(seed), arm)

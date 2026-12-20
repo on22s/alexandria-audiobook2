@@ -36,12 +36,15 @@ comparison is that book's tight arm against that book's own control arm.
 """
 import argparse, glob, json, os, statistics, sys
 
+from pathlib import Path
+
 import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
-from experiments.provenance import provenance  # noqa: E402
+from experiments.provenance import file_sha256, provenance  # noqa: E402
+from tight_selection import get_build_key, read_selection_build  # noqa: E402
 
 
 def clip_stats(path):
@@ -138,10 +141,46 @@ def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
     return {k: statistics.mean(r[k] for r in rows) for k in keys}, len(rows)
 
 
+def _same_training_files(first, second, arms):
+    for arm in arms:
+        left, right = first / arm / "train", second / arm / "train"
+        names = os.listdir(left)
+        if not names or set(names) != set(os.listdir(right)):
+            return False
+        if any(file_sha256(left / name) != file_sha256(right / name) for name in names):
+            return False
+    return True
+
+
+def _get_duplicate_history(work, tags, arms):
+    """Exclude an unstamped predecessor only when its measured files match."""
+    duplicates = set()
+    for tag in tags:
+        if not tag.startswith("selection_"):
+            continue
+        current = work / tag
+        try:
+            build = read_selection_build(current / "arms.json")
+            seed = build["seed"]
+            legacy = build["legacy_tag"]
+            if tag != get_build_key(build["selection_input"], seed) or legacy not in tags:
+                continue
+            prior = work / legacy
+            history = read_selection_build(prior / "arms.json", seed)
+            if "selection_input" not in history and _same_training_files(
+                    current, prior, {"control", "tight", *arms}):
+                duplicates.add(legacy)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # Missing or ambiguous evidence cannot justify dropping a book.
+            continue
+    return duplicates
+
+
 def collect_books(work, arms, sample, rng, with_dnsmos=False):
     """Return paired arm statistics, refusing a scope that measured nothing."""
     books = []
-    for tag in sorted(os.listdir(work)):
+    tags = set(os.listdir(work))
+    for tag in sorted(tags - _get_duplicate_history(Path(work), tags, arms)):
         dirs = {arm: os.path.join(work, tag, arm) for arm in arms}
         if not all(os.path.isdir(directory) for directory in dirs.values()):
             continue
