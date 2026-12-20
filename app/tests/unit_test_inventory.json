@@ -10921,6 +10921,13 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
   ]
+  , "test_issue_3278_voice_storage_book_faults": [
+    "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_only_admission_maps_generic_storage_errors"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_outcomes_match_the_shared_mapper"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_mixed_scopes_keep_caller_errors_and_non_book_modes"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_save_reports_journal_damage_and_preserves_both_files"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_script_and_scope_routes_keep_migration_actionable"
+  ]
   , "test_issue_3412_voice_422_schema": [
     "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_missing_script_and_bad_request_keep_distinct_422_bodies"
     , "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_only_routes_with_voice_refusals_publish_both_detail_shapes"
