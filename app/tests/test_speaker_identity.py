@@ -10,17 +10,20 @@ from speaker_identity import (build_speaker_consistency_report,
                               get_resolved_speaker_merge_map,
                               get_safe_alias_proposals,
                               get_saveable_alias_graph,
+                              get_speaker_head_after_possessive,
                               get_speaker_label_head,
                               get_speaker_label_index,
                               get_validated_alias_graph,
                               get_validated_alias_map,
                               is_group_speaker_label,
+                              is_plural_speaker_head,
                               is_speaker_merge_allowed, resolve_speaker_label,
                               stabilize_speaker_identities,
                               _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
                               _get_alias_roots, _identity_key,
                               get_case_folded,
                               _main_identity_key,
+                              _is_compound_modifier_preposition,
                               _is_extended_person_name, _is_identity_mark,
                               _uncertain_candidates)
 
@@ -1185,11 +1188,22 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             ("THE MRS.-OF-THE-HOUSE", ("THE MRS.-", "of")),
             ("THE CO-EDS-OF-THE-WEST", ("THE CO-EDS-", "of")),
             ("THE STAND-IN", ("THE STAND-", "in")),
+            ("-IN CHORUS", ("-IN CHORUS", None)),
+            ("A SCOUT.IN THE CROWD", ("A SCOUT.", "in")),
+            ("A SCOUT IN.THE CROWD", ("A SCOUT ", "in")),
             ("IN THE CROWD-", ("", "in")),
             ("MAN OF", ("MAN ", "of")),
+            ("A " + "X" * 260 + " OF", ("A " + "X" * 260 + " ", "of")),
         ):
             with self.subTest(head_label=label):
                 self.assertEqual(expected, get_speaker_label_head(label))
+        self.assertIs(False, _is_compound_modifier_preposition("A MAN IN THE CROWD", 6, 8))
+        self.assertEqual(("CAT AND BOB", True, False),
+                         get_speaker_head_after_possessive("ALICE'S CAT AND BOB"))
+        self.assertIs(False, is_plural_speaker_head("BENNETS"))
+        self.assertIs(True, is_plural_speaker_head(head_text="THE HIKERS"))
+        with self.assertRaises(TypeError):
+            is_plural_speaker_head("THE HIKERS", "of")
         for prep in ("of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
                      "into", "onto", "upon", "over", "under", "near", "behind", "beside",
                      "about", "around", "between", "through"):
@@ -1272,7 +1286,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 self.assertTrue(is_group_speaker_label(label))
         for label in ("ALICE", "ANDREW", "", None):
             with self.subTest(single_label=label):
-                self.assertFalse(is_group_speaker_label(label))
+                self.assertIs(False, is_group_speaker_label(label))
 
         for protected in ("NARRATOR", "NARRATION", "NARRATIVE", "UNKNOWN"):
             with self.subTest(protected=protected):
