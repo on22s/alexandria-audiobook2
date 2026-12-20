@@ -10415,8 +10415,12 @@
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_book_still_refuses"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_upload_still_refuses"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_changed_bytes_at_the_same_path_still_refuse"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_confirmation_expires_on_changed_run_or_destination_bytes"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_generate_after_cancel_preserves_progress_until_confirmed"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_generate_after_cancel_without_selection_uses_the_same_confirmation"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_identical_bytes_at_another_upload_path_cannot_resume"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_reselecting_the_same_upload_resumes"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_stale_or_partial_discard_confirmation_preserves_progress"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_two_changes_are_both_named"
     , "tests.test_issue_2760_recovery_refusals.FailedRunTests.test_reselecting_after_a_failed_run_still_recovers"
     , "tests.test_issue_2760_recovery_refusals.ReceiptMismatchTests.test_only_a_spec_mismatch_is_a_setup_refusal"
@@ -19109,6 +19113,7 @@
   , "test_script_recovery_integration": [
     "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_32_real_poller_observer_terminal_orders"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_failed_cancel_keeps_timer_and_manual_worker_polling_until_stop"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_generate_conflict_requires_current_consent_for_one_start_over"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_last_error_keeps_provider_status_and_chunk_quote_rule"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_listener_case_detects_reservation_mutation"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_named_and_three_way_registered_listener_schedules"
@@ -19116,6 +19121,7 @@
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_pairs_each_rule_with_its_code_and_explains_the_stop"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_restored_tab_without_upload_identity_refuses_start_over_prompt"
   ]
   , "test_script_recovery_matrix": [
     "tests.test_script_recovery_matrix.ScriptRecoveryMatrixTests.test_matrix"
