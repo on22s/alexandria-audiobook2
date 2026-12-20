@@ -2939,6 +2939,71 @@ _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
 _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
 _PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
+_WRITTEN_MIMIC_PLURAL_NOUN = (
+    r"(?:posters|signs|banners|headlines|placards|notices|"
+    r"billboards|signboards|noticeboards|chalkboards|blackboards|whiteboards|"
+    r"bulletin\s+boards|marquees|"
+    r"leaflets|flyers|fliers|pamphlets|handbills|captions|labels|tags|plaques|"
+    r"memos|bulletins|circulars|announcements|proclamations|edicts|decrees|"
+    r"letters|notes|postcards|telegrams|scrolls|menus|brochures|catalogs|catalogues|"
+    r"manuals|books|newspapers|magazines|journals|diaries|entries|"
+    r"records|files|documents|reports|charts|maps|diagrams|"
+    r"screens|displays|walls|cards|tickets|badges|stickers|articles|"
+    r"inscriptions|engravings|murals|tombstones|gravestones|headstones|monuments|tablets|"
+    r"(?:front|title|cover|book|printed|torn|yellowed)\s+pages)"
+)
+_WRITTEN_MIMIC_SINGULAR_NOUN = (
+    r"(?:poster|sign|banner|headline|placard|notice|"
+    r"billboard|signboard|noticeboard|chalkboard|blackboard|whiteboard|"
+    r"bulletin\s+board|marquee|"
+    r"leaflet|flyer|flier|pamphlet|handbill|caption|label|tag|plaque|"
+    r"memo|bulletin|circular|announcement|proclamation|edict|decree|"
+    r"letter|note|postcard|telegram|scroll|menu|brochure|catalog|catalogue|"
+    r"manual|book|newspaper|magazine|journal|diary|entry|"
+    r"record|file|document|report|chart|map|diagram|"
+    r"(?:front|title|cover)\s+page|screen|display|"
+    r"wall|card|ticket|badge|sticker|article|"
+    r"inscription|engraving|mural|tombstone|gravestone|headstone|monument|tablet)"
+)
+_WRITTEN_MIMIC_DET = (
+    r"(?i:the|a|an|this|that|these|those|each|every|its|their|our|one|another|"
+    r"several|many|some|all|both|few|numerous|countless|various|other)"
+)
+_WRITTEN_MIMIC_ADJ = (
+    r"(?:old|new|fresh|faded|fading|torn|weathered|peeling|yellowed|"
+    r"crinkled|crumpled|folded|sealed|unopened|framed|laminated|glossy|"
+    r"crisp|neat|bold|bright|dark|dim|dusty|dirty|clean|wet|damp|dry|"
+    r"worn|ragged|tattered|stained|scratched|cracked|broken|"
+    r"neon|glowing|flashing|blinking|lit|illuminated|hanging|"
+    r"painted|printed|handwritten|typed|engraved|carved|etched|stenciled|"
+    r"stamped|embossed|chalked|scrawled|"
+    r"wooden|wood|brass|metal|iron|steel|tin|copper|gold|golden|silver|"
+    r"stone|marble|granite|glass|paper|parchment|cardboard|plastic|"
+    r"cloth|canvas|fabric|silk|linen|leather|brick|concrete|"
+    r"large|small|big|little|tiny|huge|giant|enormous|massive|"
+    r"tall|short|wide|narrow|long|broad|thin|thick|heavy|flat|square|round|"
+    r"red|blue|green|yellow|white|black|gray|grey|brown|orange|purple|pink|"
+    r"crimson|scarlet|pale|"
+    r"front|back|title|cover|street|road|highway|wall|door|gate|window|"
+    r"shop|store|storefront|hall|hallway|lobby|station|subway|platform|"
+    r"alley|corner|fence|yard|warning|caution|danger|wanted|missing|"
+    r"campaign|election|concert|theater|theatre|circus|advertising|promotional|"
+    r"official|public|local|city|town|village|market|railway|airport|"
+    r"hospital|museum|library|office|hotel|inn|tavern|pub|bar|cafe|restaurant)"
+    r"\s+"
+)
+_WRITTEN_MIMIC_ABBREV_GUARD = (
+    r"(?<!\b[A-Z])(?<!\b[A-Z][a-z])(?<!\b[A-Z][a-z]{2})"
+    r"(?<!\b[A-Z][a-z]{3})(?<!\b[A-Z][a-z]{4})(?<!\b[A-Z][a-z]{5})"
+)
+_WRITTEN_MIMIC_SENT_BOUNDARY = (
+    rf"(?:^|[!?\n]\s*|{_WRITTEN_MIMIC_ABBREV_GUARD}\.\s+)"
+)
+_WRITTEN_MIMIC_CLAUSE_BOUNDARY = r"(?:^|[.!?;,:\n])\s*"
+_WRITTEN_PREP_PHRASE = (
+    r"(?:\s+(?:along|on|by|in|at|over|near|above|across|around|outside|inside|beside|behind|beneath|under|from|of|for)"
+    r"(?:\s+[a-z’'-]+){1,4})?"
+)
 _MIMICRY_VERB_PHRASE = (
     r"(?:\s+[\w’'-]+ly)?"
     r"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
@@ -2948,6 +3013,18 @@ _MIMICRY_PRONOUN_PREFIX = re.compile(rf"\b{_PERSONAL_PRONOUN_SUBJECT}{_MIMICRY_V
 _MIMICRY_NAMED_PREFIX = re.compile(
     rf"(?:^|[.!?;,:\n])\s*(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
+_WRITTEN_MIMIC_PREFIX = re.compile(
+    rf"(?:"
+    rf"{_WRITTEN_MIMIC_SENT_BOUNDARY}"
+    rf"(?:(?i:{_WRITTEN_MIMIC_PLURAL_NOUN})|"
+    rf"(?i:{_WRITTEN_MIMIC_ADJ})(?:{_WRITTEN_MIMIC_ADJ})?{_WRITTEN_MIMIC_PLURAL_NOUN})|"
+    rf"[;,:]\s+(?:{_WRITTEN_MIMIC_ADJ}){{0,2}}{_WRITTEN_MIMIC_PLURAL_NOUN}|"
+    rf"{_WRITTEN_MIMIC_CLAUSE_BOUNDARY}"
+    rf"(?:(?i:each|every)\s+page|"
+    rf"{_WRITTEN_MIMIC_DET}\s+(?:{_WRITTEN_MIMIC_ADJ}){{0,2}}"
+    rf"(?:{_WRITTEN_MIMIC_PLURAL_NOUN}|{_WRITTEN_MIMIC_SINGULAR_NOUN}))"
+    rf")\b{_WRITTEN_PREP_PHRASE}{_MIMICRY_VERB_PHRASE}",
+)
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
     r"(?:\s+[\w’'-]+ly)?\s+called\s*[,;:]?\s*$")
@@ -2992,6 +3069,8 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
              _QUOTED_CLAUSE_END.search(quoted_text)) or
             _DIALOGUE_QUOTE_SUFFIX.search(suffix)):
         return None
+    if allow_ambiguous and _WRITTEN_MIMIC_PREFIX.search(prefix):
+        return "LEXICAL_QUOTE"
     if allow_ambiguous and _MIMICRY_NAMED_PREFIX.search(prefix) and re.search(r"[!?！？]", quoted_text):
         return "AMBIGUOUS"
     if (_LEXICAL_RELATION_CONTEXT.search(prefix) or (title_context and _LEXICAL_TITLE_CONTEXT.search(prefix)) or
@@ -3152,7 +3231,7 @@ _AUTO_READ_DOC_NOUN = rf"(?:{_AUTO_WRITTEN_DOCUMENT}|decree|note|scroll|paper|me
 _AUTO_READ_LEAD = re.compile(
     rf"(?:{_AUTO_GROUNDED_SUBJECT}|"
     rf"{_AUTO_DOC_SUBJECT_PREFIX}\s+(?:{_AUTO_DOC_MODIFIER}\s+)?{_AUTO_READ_DOC_NOUN})\s+"
-    rf"reads?,?\s+(?:as\s+follows|thus)",
+    rf"reads?(?:,?\s+(?:as\s+follows|thus))?",
     re.I,
 )
 _AUTO_READ_IN_DOC_LEAD = re.compile(
@@ -4108,18 +4187,16 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 role = "AMBIGUOUS"
                 if abstention_sink is not None:
                     abstention_sink.append({"start": start, "end": end, "reason": abstention.reason})
+            if (role == "NARRATOR" and _is_auto_letter_lead(text[:start])
+                    and _is_quoted_letter_span(text, start, end, cont_set, prefix=prefix)):
+                role = None
             if role == "AMBIGUOUS":
                 role = None
             elif role == "NARRATOR" or (attached and role == "SPOKEN" and _AUTO_ARTICLE.search(prefix)):
                 # Literal regions may voice a display or absorb the article as a speaker label.
                 changed = True
             elif (role is None and not (attached and (_AUTO_ARTICLE.search(prefix) or _AUTO_ORIGIN_PREDICATE.match(suffix)))
-                  and not ((_AUTO_BARE_READ.search(prefix)
-                            or (bool(cont_set) and any(start < offset < end for offset in cont_set)
-                                and _is_auto_letter_lead(text[:start])))
-                           and not _contains_paired_quote(
-                               "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
-                               if cont_set else body))):
+                  and not _is_quoted_letter_span(text, start, end, cont_set, prefix=prefix, allow_inline_read=True)):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
@@ -4849,6 +4926,76 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
     return {**analysis, "unverified_carried_ranges": [(0, stop), *ranges[1:]]}
 
 
+def _is_quoted_letter_span(source_text, start, end, cont_set, *, prefix=None, allow_inline_read=False):
+    """True when paired quote `(start, end)` is a reopened or paragraph-read letter (#3482, Rule 15)."""
+    has_cont = bool(cont_set) and any(start < offset < end for offset in cont_set)
+    body = source_text[start + 1:end]
+    stripped_body = (
+        "".join(ch for offset, ch in enumerate(body, start + 1) if offset not in cont_set)
+        if has_cont else body
+    )
+    if _contains_paired_quote(stripped_body):
+        return False
+    lead_prefix = source_text[:start] if prefix is None else prefix
+    if has_cont:
+        return bool(_AUTO_BARE_READ.search(lead_prefix) or _is_auto_letter_lead(source_text[:start]))
+    if allow_inline_read:
+        return bool(_AUTO_BARE_READ.search(lead_prefix))
+    return bool(
+        _BLANK_LINE.search(lead_prefix[len(lead_prefix.rstrip()):])
+        and _AUTO_BARE_READ.search(lead_prefix)
+    )
+
+
+def _get_reopened_letter_ranges(source_text):
+    """Return [(start, end + 1), ...] for quoted letters after a reading/writing lead (#3482)."""
+    continuations = []
+    paired = _paired_quote_intervals(source_text, 0, len(source_text), continuations)
+    if not paired:
+        return []
+    cont_set = set(continuations)
+    return [
+        (start, end + 1)
+        for start, end in paired
+        if _is_quoted_letter_span(source_text, start, end, cont_set)
+    ]
+
+
+def _get_narrator_outside_with_letters(source_text, source_regions, letter_ranges):
+    """Return narration runs merging `NARRATOR` regions with `SPOKEN` regions inside `letter_ranges`."""
+    merged = []
+    run = []
+    cursor = 0
+    for region in source_regions:
+        text = str(region.get("text") or "")
+        placed = _place_row(source_text, text, cursor)
+        region_span = None
+        if placed is not None:
+            end = placed[1]
+            if "\n" in text and end - placed[0] < len(text.strip()):
+                for line in text.splitlines()[1:]:
+                    line_text = line.strip()
+                    line_placed = _place_row(source_text, line_text, end) if line_text else None
+                    if line_placed is not None:
+                        end = line_placed[1]
+            cursor = end
+            region_span = (placed[0], end)
+        is_allowed = region.get("type") == "NARRATOR" or (
+            region.get("type") == "SPOKEN"
+            and region_span is not None
+            and any(l_start <= region_span[0] and region_span[1] <= l_end for l_start, l_end in letter_ranges)
+        )
+        if is_allowed:
+            if text:
+                run.append(text)
+        elif run:
+            merged.append(" ".join(run))
+            run = []
+    if run:
+        merged.append(" ".join(run))
+    return merged
+
+
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True, *, model_system=False):
@@ -4996,6 +5143,11 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                     # establish speech in the next plain paragraph (#2901).
                     if word and not _BLANK_LINE.search(source_text, start, word.start()):
                         speech_starts.add(word.start())
+    letter_ranges = (
+        _get_reopened_letter_ranges(source_text) if quoted_must_be_spoken else []
+    )
+    if letter_ranges:
+        unverified_ranges = [*unverified_ranges, *letter_ranges]
     unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges,
                                                          speech_starts=speech_starts)
                           if unverified_ranges else set())
@@ -5006,6 +5158,11 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         end = source_text.find("\n", start)
         content_ranges.append((start, len(source_text) if end < 0 else end))
     spoken_ranges = content_ranges
+    narrator_ranges = [*content_ranges, *letter_ranges] if letter_ranges else content_ranges
+    narrator_outside = (
+        [*outside, *_get_narrator_outside_with_letters(source_text, source_analysis["regions"], letter_ranges)]
+        if letter_ranges else outside
+    )
     inner_terms = source_analysis.get("inner_quote_terms")
     if inner_terms and _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
         # An identical term elsewhere may carry real outer delimiters.
@@ -5033,9 +5190,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                              "rule": "nested_pair_only",
                              "message": "SPOKEN text is only the phrase quoted inside single-quoted speech; the surrounding words are the speech."})
             continue
-        expected = inside if entry.get("type") == "SPOKEN" else outside
+        expected = inside if entry.get("type") == "SPOKEN" else narrator_outside
         other = outside if entry.get("type") == "SPOKEN" else inside
-        ranges = spoken_ranges if entry_type == "SPOKEN" else content_ranges
+        ranges = spoken_ranges if entry_type == "SPOKEN" else narrator_ranges
         if _has_quote_delimiter(text, expected + other,
                                 _get_allowed_nested_quote_positions(text, ranges, source_text,
                                                                     placed[0] if placed else None), german_inches):
@@ -5800,11 +5957,18 @@ def _get_system_checkpoint_end(rows, cursor, source, analysis):
     return None
 
 
-def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None):
+def _get_ordinary_checkpoint_end(rows, cursor, source, *, system_analysis=None, check_labels=True):
     """Locate the existing exact-word boundary before a role-checked chunk."""
     end = _get_checkpoint_word_end(rows, cursor, source, system_analysis is not None)
     if end is None and system_analysis is not None:
-        return _get_system_checkpoint_end(rows, cursor, source, system_analysis)
+        end = _get_system_checkpoint_end(rows, cursor, source, system_analysis)
+    if (check_labels and end is not None
+            and any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end])):
+        regions = (system_analysis or analyze_outer_quote_regions(source)).get("regions") or [
+            {"type": "NARRATOR", "text": source}
+        ]
+        if _get_source_label_mismatch(rows[cursor:end], regions, model_system=system_analysis is not None)[0] is not None:
+            return None
     return end
 
 
@@ -6329,6 +6493,73 @@ def _get_pause_sequence(source, spans, first=0):
             for text, name, owner in pieces]
 
 
+def _get_source_label_mismatch(rows, regions, *, model_system=False):
+    """Return (mismatch_index, normalized_rows) for rows carrying `source_label` (#3367).
+
+    Accepts a `source_label` only when the source `regions` carry a matching
+    printed label at the same word offset (or as a continuation of an already
+    matched labeled SYSTEM region). Returns `(None, rows)` when valid.
+    """
+    if not any(isinstance(row, dict) and row.get("source_label") for row in rows):
+        return None, rows
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return index, rows
+
+    from three_pass_generate import get_deterministic_named_entry
+    from utils import is_nonverbal_text
+
+    region_counts = _get_pause_word_counts([region["text"] for region in regions])
+    labels_by_offset = {}
+    offset = 0
+    for region, count in zip(regions, region_counts, strict=True):
+        if region.get("source_label"):
+            labels_by_offset.setdefault(offset, []).append((offset + count, region))
+        offset += count
+
+    row_counts = _get_pause_word_counts([row["text"] for row in rows])
+    normalized = list(rows)
+    active_region = None
+    row_offset = 0
+    for index, (row, count) in enumerate(zip(rows, row_counts, strict=True)):
+        label = row.get("source_label")
+        if label:
+            if not isinstance(label, str):
+                return index, rows
+            bucket = labels_by_offset.get(row_offset)
+            if bucket:
+                pick = 0
+                if count == 0 and len(bucket) > 1:
+                    for bi, (_, cand) in enumerate(bucket):
+                        if cand["text"] == row["text"]:
+                            pick = bi
+                            break
+                reg_end, region = bucket.pop(pick)
+                active_region = (reg_end, region)
+            elif (active_region is not None and is_model_system_row(row, model_system)
+                  and row_offset < active_region[0]):
+                region = active_region[1]
+            else:
+                return index, rows
+            printed = region["source_label"]
+            if label != printed:
+                if not label.replace(":", "").replace("：", "").strip():
+                    return index, rows
+                # Compare both cues on the same printed speech. Nonverbal
+                # attribution ignores the cue, so it cannot prove a match.
+                text = region["text"]
+                if (is_nonverbal_text(text)
+                        or get_deterministic_named_entry(dict(text=text, source_label=label))
+                        != get_deterministic_named_entry(dict(text=text, source_label=printed))):
+                    return index, rows
+                # Count the printed words without rewriting the saved row.
+                normalized[index] = dict(row, source_label=printed)
+        else:
+            active_region = None
+        row_offset += count
+    return None, normalized
+
+
 def _get_pause_mismatch(source, rows, pauses, model_system, regions):
     """Consume each reply mark once, in source order at its word position."""
     def folded(text):
@@ -6346,37 +6577,9 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions):
         for index, row in enumerate(rows):
             if not isinstance(row, dict) or not isinstance(row.get("text"), str):
                 return index
-        # Only a supplied cue can reach deterministic speaker attribution.
-        # Count these offsets without the labels on either side.
-        if any(row.get("source_label") for row in rows):
-            def get_labels(entries):
-                counts = _get_pause_word_counts([entry["text"] for entry in entries])
-                offset = 0
-                for index, count in enumerate(counts):
-                    if label := entries[index].get("source_label"):
-                        yield index, offset, label
-                    offset += count
-
-            from three_pass_generate import get_deterministic_named_entry
-            from utils import is_nonverbal_text
-
-            labels = {offset: regions[i] for i, offset, _ in get_labels(regions)}
-            rows = list(rows)
-            for index, offset, label in get_labels(rows):
-                region = labels.pop(offset, None)
-                if region is None:
-                    return index
-                printed = region["source_label"]
-                if label != printed:
-                    # Compare both cues on the same printed speech. Nonverbal
-                    # attribution ignores the cue, so it cannot prove a match.
-                    text = region["text"]
-                    if (not isinstance(label, str) or is_nonverbal_text(text)
-                            or get_deterministic_named_entry(dict(text=text, source_label=label))
-                            != get_deterministic_named_entry(dict(text=text, source_label=printed))):
-                        return index
-                    # Count the printed words without rewriting the saved row.
-                    rows[index] = dict(rows[index], source_label=printed)
+    label_mismatch, rows = _get_source_label_mismatch(rows, regions, model_system=model_system)
+    if label_mismatch is not None:
+        return label_mismatch
     texts, label_words = _get_pause_row_texts(rows, regions)
     # A cut fixes the literal prefix or suffix. Keep its ellipsis in the
     # ordered walk, so it cannot double as a neighbour's mark. Consume
@@ -6715,19 +6918,36 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
         rows, cursor, chunk, system_analysis=analysis if model_system else None)
 
 
-def _get_saved_range_end(rows, cursor, source, final):
+def _get_saved_range_end(rows, cursor, source, final, *, check_labels=True):
     if not final:
-        return _get_ordinary_checkpoint_end(rows, cursor, source)
+        return _get_ordinary_checkpoint_end(rows, cursor, source, check_labels=check_labels)
     saved = " ".join(row.get("text", "") for row in rows[cursor:] if isinstance(row, dict))
     if any(words(saved) == target for words, target in _iter_checkpoint_word_variants(source)):
         return len(rows)
     return None
 
 
+def _check_ordinary_range_labels(rows, cursor, end, chunks, analyses):
+    """Validate `source_label` rows in `rows[cursor:end]` against per-chunk `analyses` (#3367)."""
+    if end is None or not any(isinstance(row, dict) and row.get("source_label") for row in rows[cursor:end]):
+        return end
+    chunk_analyses = analyses if analyses else [analyze_outer_quote_regions(chunk) for chunk in chunks]
+    chunk_regions = [
+        region
+        for chunk, analysis in zip(chunks, chunk_analyses, strict=True)
+        for region in (analysis["regions"] or [{"type": "NARRATOR", "text": chunk}])
+    ]
+    if _get_source_label_mismatch(rows[cursor:end], chunk_regions)[0] is not None:
+        return None
+    return end
+
+
 def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     """Check complete pauses at their positions in the ordinary word comparison."""
     source = " ".join(chunks)
-    end = _get_saved_range_end(rows, cursor, source, final)
+    end = _check_ordinary_range_labels(
+        rows, cursor, _get_saved_range_end(rows, cursor, source, final, check_labels=False), chunks, analyses
+    )
     if not any(a.get("auto_quote_pauses") for a in analyses):
         return end
     if end is None:
@@ -6738,7 +6958,12 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
             if not analysis.get("auto_quote_pauses"):
                 continue
             if start < index:
-                cursor = _get_ordinary_checkpoint_end(rows, cursor, " ".join(chunks[start:index]))
+                next_cursor = _get_ordinary_checkpoint_end(
+                    rows, cursor, " ".join(chunks[start:index]), check_labels=False
+                )
+                cursor = _check_ordinary_range_labels(
+                    rows, cursor, next_cursor, chunks[start:index], analyses[start:index]
+                )
                 if cursor is None:
                     return None
             cursor = _get_exact_chunk_end(rows, cursor, chunks[index], analysis, auto_quote_roles=True)
@@ -6747,7 +6972,8 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
             start = index + 1
         if start == len(chunks) and not final:
             return cursor
-        return _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final)
+        tail_end = _get_saved_range_end(rows, cursor, " ".join(chunks[start:]), final, check_labels=False)
+        return _check_ordinary_range_labels(rows, cursor, tail_end, chunks[start:], analyses[start:])
 
     pauses = []
     regions = []
@@ -7925,9 +8151,10 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "message": "This SYSTEM row has too many unpaired quote marks to check."}
                         for number in quote_analysis.get("system_unverified_rows", ()))
     source_tokens = tokens(source_text)
+    label_regions = None
     if any(isinstance(entry, dict) and entry.get("source_label") for entry in entries):
-        source_regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions", [])
-        label_source = _get_label_rewritten_source(entries, source_regions)
+        label_regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions", [])
+        label_source = _get_label_rewritten_source(entries, label_regions)
         if label_source is not None:
             source_tokens = tokens(label_source)
     output_text = " ".join(output_parts)
@@ -8000,6 +8227,14 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
+    if label_regions is not None and not any(f["code"] == "quote_region_misclassified" for f in findings):
+        label_mismatch, _ = _get_source_label_mismatch(entries, label_regions, model_system=model_system)
+        if label_mismatch is not None:
+            findings.append({
+                "code": "quote_region_misclassified",
+                "entry_number": label_mismatch + 1,
+                "message": "Preserve the source text and order, keeping spoken quotations separate from narration.",
+            })
     if source_cut is not None:
         findings.append(source_cut)
     findings.extend(_introduced_character_findings(
@@ -8471,8 +8706,9 @@ _HEBREW_PREFIX_RE = re.compile(r"(?:[וש]?[בלכמה]|[וש])$")
 # Korean honorifics and postpositional particles attached without a space.
 _KOREAN_SUFFIX_RE = re.compile(
     r"(?:씨|님|군|양)?"
+    r"(?:(?:이시다|이셨다|이셔서|이시며|이시고|이시라|이신|이시|인)|"
     r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
-    r"[은는도만]?"
+    r"[은는도만]?)"
 )
 # A consonant-final given name can insert 이 before a particle.
 # Keep this distinct from the subject particle 이 and the honorifics above.
@@ -8796,8 +9032,28 @@ def is_attested_name(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
             == NAME_ATTESTATION_ATTESTED)
 
 
+def _build_combining_mark_class():
+    """Return a regex character-class body for Unicode combining marks (Mn/Mc/Me) (#3417)."""
+    ranges = []
+    start = end = None
+    for lo, hi in ((0x0300, 0x20000), (0xE0100, 0xE01F0)):
+        for cp in range(lo, hi):
+            if unicodedata.category(chr(cp)) in ("Mn", "Mc", "Me"):
+                if start is None:
+                    start = end = cp
+                elif cp == end + 1:
+                    end = cp
+                else:
+                    ranges.append((start, end))
+                    start = end = cp
+    if start is not None:
+        ranges.append((start, end))
+    return "".join(chr(a) if a == b else f"{chr(a)}-{chr(b)}" for a, b in ranges)
+
+
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
-_TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
+_COMBINING_MARK_CHARS = _build_combining_mark_class()
+_TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + _COMBINING_MARK_CHARS + r"-]*"
 # _TAG_DOTTED_TITLE is defined above from DOTTED_TITLE_PREFIXES (#2386, Rule 15).
 # St. may also introduce a direct tag, but only with a titled match.
 _TAG_ALIAS_TITLE = r"st\."
@@ -18215,8 +18471,9 @@ def _get_tag_source_index(source_text):
     # Scan whole words once per book. A prefix of a longer word cannot
     # establish an undotted name. A lone letter can also name the letter
     # itself, so an initial always needs a roster match (#2918).
-    undotted = {word[0].casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
-                if len(word[0]) > 1 and word[0][0].isupper()
+    undotted = {unicodedata.normalize("NFC", word[0]).casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
+                if sum(1 for ch in word[0] if unicodedata.category(ch) not in ("Mn", "Mc", "Me")) > 1
+                and word[0][0].isupper()
                 and not _TAG_PERIOD.match(folded, word.end())}
     return spans, span_index, folded, offsets, undotted
 
@@ -18259,7 +18516,10 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     # The tag and answer paths share one form/identity index (#2509, Rule 15).
     form_index, identities, established_forms, identity_labels = (
         _get_attribution_name_resolution(established_names, aliases, alias_index))
-    roster_keys = {remove_silent_word_characters(label).casefold() for label in established_names}
+    roster_keys = {
+        unicodedata.normalize("NFC", remove_silent_word_characters(label)).casefold()
+        for label in established_names
+    }
     spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
         source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
@@ -18325,7 +18585,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 and _TAG_PERIOD.match(match.string, match.end("after"))):
             # Source attestation alone would let "said J. P. Huddle."
             # prove J. Neither a partial roster name nor an alias suffices.
-            key = remove_silent_word_characters(name).casefold()
+            key = unicodedata.normalize("NFC", remove_silent_word_characters(name)).casefold()
             # Keep the title guard when the matcher backed off a longer
             # subject ("Capt. Ben with the air of a tired man").
             if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
