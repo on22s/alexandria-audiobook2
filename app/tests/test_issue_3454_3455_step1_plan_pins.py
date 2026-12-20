@@ -20,15 +20,23 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 import core
 from generate_script import LLMGenParams, split_into_chunk_records
 from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
 from pass_quality import split_outer_quote_regions
 from routers import script
 import run_spec_receipt
+from script_selection_binding import _digest, capture_generation_selection
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
 from utils import atomic_json_write
+
+
+class _CancelStep1(BaseException):
+    """Sentinel exception to stop a scripted worker cleanly after chunk 1."""
 
 
 def _rank_book():
@@ -154,17 +162,6 @@ def _default_fp_settings():
     }
 
 
-def _call_or_fail(testcase, label, fn, *args, **kwargs):
-    """Turn unexpected runtime errors into AssertionError so mutants register as failures."""
-    try:
-        return fn(*args, **kwargs)
-    except AssertionError:
-        raise
-    except Exception as exc:
-        testcase.fail(f"{label} raised unexpected {type(exc).__name__}: {exc}")
-        raise AssertionError("unreachable") from exc
-
-
 def _write_config(root, *, context_length=8192, max_tokens=8192, chunk_size=12000,
                   segmentation="llm", quoted_must_be_spoken=True,
                   unquoted_must_be_narrator=True, profile_output_ceiling=None):
@@ -215,29 +212,23 @@ class CanonicalSpecDefaultsTests(unittest.TestCase):
             prepared_text=book, model_name="fixture-model", chunk_size=12000,
             params=params, options=options, settings={"chunk_size": 12000},
         )
-        default_bundle = _call_or_fail(self, "default canonical_spec", run_spec.canonical_spec, **common)
-        explicit_false = _call_or_fail(
-            self, "explicit False canonical_spec", run_spec.canonical_spec,
+        default_bundle = run_spec.canonical_spec(**common)
+        explicit_false = run_spec.canonical_spec(
             legacy_runtime=False, relocate_source_cuts=False, **common,
         )
-        legacy_true = _call_or_fail(
-            self, "legacy_runtime=True canonical_spec", run_spec.canonical_spec,
+        legacy_true = run_spec.canonical_spec(
             legacy_runtime=True, relocate_source_cuts=False, **common,
         )
-        relocate_true = _call_or_fail(
-            self, "relocate_source_cuts=True canonical_spec", run_spec.canonical_spec,
+        relocate_true = run_spec.canonical_spec(
             legacy_runtime=False, relocate_source_cuts=True, **common,
         )
-        both_true = _call_or_fail(
-            self, "both True canonical_spec", run_spec.canonical_spec,
+        both_true = run_spec.canonical_spec(
             legacy_runtime=True, relocate_source_cuts=True, **common,
         )
-        legacy_plan = _call_or_fail(
-            self, "LEGACY_CUT_PLAN canonical_spec", run_spec.canonical_spec,
+        legacy_plan = run_spec.canonical_spec(
             relocate_source_cuts=tp.LEGACY_CUT_PLAN, **common,
         )
-        native_auto = _call_or_fail(
-            self, "NATIVE_AUTO_QUOTE_PLAN canonical_spec", run_spec.canonical_spec,
+        native_auto = run_spec.canonical_spec(
             relocate_source_cuts=tp.NATIVE_AUTO_QUOTE_PLAN, **common,
         )
 
@@ -291,18 +282,15 @@ class CanonicalSpecDefaultsTests(unittest.TestCase):
         # Rank relocation book confirms default False splits 'Rev. Alder.' while True keeps it.
         rank_book, rank_size = _rank_book()
         rank_params = LLMGenParams(context_length=32768, max_tokens=8192, segmentation="llm")
-        rank_default = _call_or_fail(
-            self, "rank default canonical_spec", run_spec.canonical_spec,
+        rank_default = run_spec.canonical_spec(
             prepared_text=rank_book, model_name="fixture-model", chunk_size=rank_size,
             params=rank_params, options={}, settings={},
         )
-        rank_true = _call_or_fail(
-            self, "rank True canonical_spec", run_spec.canonical_spec,
+        rank_true = run_spec.canonical_spec(
             prepared_text=rank_book, model_name="fixture-model", chunk_size=rank_size,
             params=rank_params, options={}, settings={}, relocate_source_cuts=True,
         )
-        rank_none = _call_or_fail(
-            self, "rank None canonical_spec", run_spec.canonical_spec,
+        rank_none = run_spec.canonical_spec(
             prepared_text=rank_book, model_name="fixture-model", chunk_size=rank_size,
             params=rank_params, options={}, settings={}, relocate_source_cuts=None,
         )
@@ -310,6 +298,30 @@ class CanonicalSpecDefaultsTests(unittest.TestCase):
         self.assertIn("Rev. Alder.", rank_true["chunk_records"][1]["text"])
         self.assertEqual(rank_default["chunk_records"], rank_none["chunk_records"])
         self.assertNotIn("relocate_source_cuts", rank_none["spec"])
+
+        # Unspaced CJK book confirms default count_unspaced_scripts=True persists OUTPUT_ESTIMATE_KEY.
+        cjk = _cjk_quoted_book()
+        cjk_params = LLMGenParams(
+            context_length=32768, max_tokens=4096, hard_max_tokens=4096,
+            segmentation="auto", auto_quote_roles=True,
+        )
+        cjk_default = run_spec.canonical_spec(
+            prepared_text=cjk, model_name="fixture-model", chunk_size=40000,
+            params=cjk_params, options={}, settings={},
+            relocate_source_cuts=tp.NATIVE_AUTO_QUOTE_PLAN,
+        )
+        cjk_old = run_spec.canonical_spec(
+            prepared_text=cjk, model_name="fixture-model", chunk_size=40000,
+            params=cjk_params, options={}, settings={},
+            relocate_source_cuts=tp.NATIVE_AUTO_QUOTE_PLAN, count_unspaced_scripts=False,
+        )
+        self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE, cjk_default["spec"].get(tp.OUTPUT_ESTIMATE_KEY))
+        self.assertNotIn(tp.OUTPUT_ESTIMATE_KEY, cjk_old["spec"])
+        self.assertEqual((5, 3), (cjk_default["chunk_count"], cjk_old["chunk_count"]))
+        self.assertNotEqual(
+            run_spec.spec_digest(cjk_default["spec"]),
+            run_spec.spec_digest(cjk_old["spec"]),
+        )
 
 
 class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
@@ -360,16 +372,11 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                          "segment_output_ratio": 3.0}
 
         # Omitted relocate_source_cuts defaults to True (relocated).
-        default_chunks, _, _, _ = _call_or_fail(
-            self, "quote plan default", tp._get_three_pass_quote_plan,
-            rank_book, base_settings, wide_params,
-        )
-        true_chunks, _, _, _ = _call_or_fail(
-            self, "quote plan True", tp._get_three_pass_quote_plan,
+        default_chunks, _, _, _ = tp._get_three_pass_quote_plan(rank_book, base_settings, wide_params)
+        true_chunks, _, _, _ = tp._get_three_pass_quote_plan(
             rank_book, {**base_settings, "relocate_source_cuts": True}, wide_params,
         )
-        false_chunks, _, _, _ = _call_or_fail(
-            self, "quote plan False", tp._get_three_pass_quote_plan,
+        false_chunks, _, _, _ = tp._get_three_pass_quote_plan(
             rank_book, {**base_settings, "relocate_source_cuts": False}, wide_params,
         )
         self.assertIn("Rev. Alder.", default_chunks[1])
@@ -405,13 +412,11 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
             (False, 2, 0),
         ):
             with self.subTest(plan=plan):
-                chunks, _, _, _ = _call_or_fail(
-                    self, f"quote plan {plan}", tp._get_three_pass_quote_plan,
+                chunks, _, _, _ = tp._get_three_pass_quote_plan(
                     cjk, {**auto_settings, "relocate_source_cuts": plan}, auto_params,
                 )
                 self.assertEqual(expected_chunks, len(chunks))
-                report = _call_or_fail(
-                    self, f"preflight {plan}", tp.build_three_pass_request_preflight,
+                report = tp.build_three_pass_request_preflight(
                     cjk, {**auto_settings, "relocate_source_cuts": plan}, 4500, 1,
                 )
                 self.assertEqual(expected_chunks, report["segmentation"]["chunks"])
@@ -420,13 +425,11 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
         # Preflight must apply settings["relocate_source_cuts"] onto params.auto_quote_roles
         # for the Step 1 prompt budget (not just inside _get_three_pass_quote_plan).
         auto_off_params = replace(auto_params, auto_quote_roles=False)
-        rep_with_plan = _call_or_fail(
-            self, "preflight auto prompt with plan", tp.build_three_pass_request_preflight,
+        rep_with_plan = tp.build_three_pass_request_preflight(
             cjk, {**auto_settings, "relocate_source_cuts": tp.NATIVE_AUTO_QUOTE_PLAN},
             4500, 1, params=auto_off_params,
         )
-        rep_without_key = _call_or_fail(
-            self, "preflight auto prompt without key", tp.build_three_pass_request_preflight,
+        rep_without_key = tp.build_three_pass_request_preflight(
             cjk, auto_settings, 4500, 1, params=auto_off_params,
         )
         seg_with = [r["prompt_tokens"] for r in rep_with_plan["requests"] if r["stage"] == "segment"]
@@ -464,8 +467,7 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                 out = root / f"direct_{flag}.json"
                 client, sent = _scripted_client()
                 with contextlib.redirect_stdout(io.StringIO()):
-                    rows = _call_or_fail(
-                        self, f"run_three_pass flag={flag}", tp.run_three_pass,
+                    rows = tp.run_three_pass(
                         client, "fixture-model", book, tight_params, 12000,
                         output_path=str(out), relocate_source_cuts=flag,
                     )
@@ -478,8 +480,7 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
             # Rank book confirms relocation behavior under explicit True vs False.
             client, sent = _scripted_client()
             with contextlib.redirect_stdout(io.StringIO()):
-                _call_or_fail(
-                    self, "run_three_pass rank flag=True", tp.run_three_pass,
+                tp.run_three_pass(
                     client, "fixture-model", rank_book, wide_params, rank_size,
                     relocate_source_cuts=True,
                 )
@@ -514,8 +515,7 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                 }
                 client, sent = _scripted_client()
                 with contextlib.redirect_stdout(io.StringIO()):
-                    rows = _call_or_fail(
-                        self, f"run_three_pass receipt={receipt_flag}", tp.run_three_pass,
+                    rows = tp.run_three_pass(
                         client, "fixture-model", book, tight_params, 12000,
                         output_path=str(out), relocate_source_cuts=caller_flag,
                         run_spec_receipt=receipt,
@@ -534,16 +534,7 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                 ), \
                 contextlib.redirect_stdout(stdout_buf), \
                 contextlib.redirect_stderr(stderr_buf):
-            try:
-                _call_or_fail(
-                    self, f"tp.main {argv}", tp.main,
-                    client_factory=lambda *_args, **_kwargs: client,
-                )
-            except SystemExit as exc:
-                self.fail(
-                    f"tp.main {argv} raised unexpected {type(exc).__name__}: {exc}\n"
-                    f"{stdout_buf.getvalue()[-400:]}"
-                )
+            tp.main(client_factory=lambda *_args, **_kwargs: client)
         return stdout_buf.getvalue()
 
     def _save_real_event_phrase_checkpoint(self, root, source, output):
@@ -622,25 +613,32 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                     llm_profile=cfg["llm_local"], relocate_source_cuts=receipt_flag,
                     provider_request_sha256=run_spec.get_provider_request_digest(cfg["llm_local"], None),
                 )
-                receipt = {
-                    "schema": 1,
-                    "run_id": "a" * 32,
-                    "spec": bundle["spec"],
-                    "fingerprint": bundle["fingerprint"],
-                    "chunk_count": bundle["chunk_count"],
-                    "prepared_text_sha256": hashlib.sha256(book.encode("utf-8")).hexdigest(),
-                    "sha256": "b" * 64,
-                }
+                source_sha = hashlib.sha256(book.encode("utf-8")).hexdigest()
+                receipt = run_spec_receipt.build_receipt(
+                    book_token="tok-cli",
+                    source_path=str(source),
+                    source_sha256=source_sha,
+                    prepared_sha256=source_sha,
+                    options={
+                        "strip_front_matter": True,
+                        "first_person_narrator": None,
+                        "cast_sha256": None,
+                    },
+                    settings={"digest": run_spec.spec_digest(bundle["spec"])},
+                    fingerprint=bundle["fingerprint"],
+                    chunk_count=bundle["chunk_count"],
+                    run_id="a" * 32,
+                    spec=bundle["spec"],
+                )
                 receipt_path = root / "receipt.json"
-                atomic_json_write(receipt, receipt_path, allow_nonatomic_fallback=False)
+                receipt_path.write_bytes(run_spec_receipt.receipt_bytes(receipt))
                 client, sent = _scripted_client()
                 argv = ["three_pass_generate", str(source), "--segmentation", "llm",
                         "--chunk-size", "12000", "--run-spec-receipt", str(receipt_path),
-                        "--run-spec-digest", "b" * 64]
+                        "--run-spec-digest", receipt["sha256"]]
                 if pass_cli_flag:
                     argv.append("--relocate-source-cuts")
-                with patch.object(run_spec_receipt, "load_receipt_file", return_value=receipt):
-                    cli_stdout = self._run_cli_main(root, source, argv, client)
+                cli_stdout = self._run_cli_main(root, source, argv, client)
                 self.assertIn(f"Plan: Step 1 ~ {len(expected)} chunks", cli_stdout)
                 self.assertEqual(expected, sent)
 
@@ -664,8 +662,6 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
 
         # (e) App-run branch (--active-book-token, no receipt, no --relocate-source-cuts) reads saved plan.
         with self.subTest(case="active_book_token_saved_plan"), tempfile.TemporaryDirectory() as tmp:
-            from script_selection_binding import _digest, capture_generation_selection
-
             root = Path(tmp)
             cfg = _write_config(root)
             source, output = root / "book.txt", root / "annotated_script.json"
@@ -731,10 +727,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                     "chunk_size": 12000,
                     **tp.get_saved_plan_fields(plan, params=tight_params),
                 }
-                records = _call_or_fail(
-                    self, f"_get_admitted_chunk_records {plan}",
-                    script._get_admitted_chunk_records, book, spec,
-                )
+                records = script._get_admitted_chunk_records(book, spec)
                 self.assertEqual(expected_count, len(records))
 
         rank_book, rank_size = _rank_book()
@@ -767,16 +760,14 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                     patch.object(script, "get_active_reasoning_effort", return_value=None), \
                     patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 8192}):
                 # (a) Fresh admission defaults to relocated plan (5 chunks).
-                fresh = _call_or_fail(
-                    self, "resolve fresh", script.resolve_authoritative_run_spec,
+                fresh = script.resolve_authoritative_run_spec(
                     book, str(source), options, captured, "1" * 32,
                 )
                 self.assertEqual(tp.CONTEXT_BINARY_RANK_CUT_PLAN, fresh["spec"].get("relocate_source_cuts"))
                 self.assertEqual(5, fresh["chunk_count"])
 
                 # (b) Saved receipt with unrelocated plan (3 chunks) is preserved.
-                saved_false = _call_or_fail(
-                    self, "resolve saved_false", script.resolve_authoritative_run_spec,
+                saved_false = script.resolve_authoritative_run_spec(
                     book, str(source), options, captured, "2" * 32,
                     saved_receipt={
                         "spec": {
@@ -790,8 +781,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                 self.assertEqual(3, saved_false["chunk_count"])
 
                 # (c) Saved receipt overrides native_plan even when legacy_runtime=True.
-                saved_wins = _call_or_fail(
-                    self, "resolve saved_wins", script.resolve_authoritative_run_spec,
+                saved_wins = script.resolve_authoritative_run_spec(
                     book, str(source), options, captured, "3" * 32,
                     legacy_runtime=True, native_plan=False,
                     saved_receipt={
@@ -824,8 +814,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                     {"legacy_runtime": False, "legacy_layout": True},
                 ):
                     with self.subTest(**kw):
-                        resolved = _call_or_fail(
-                            self, f"resolve native_plan {kw}", script.resolve_authoritative_run_spec,
+                        resolved = script.resolve_authoritative_run_spec(
                             rank_book, str(rank_source), options, rank_captured, "4" * 32,
                             native_plan=tp.EVENT_PHRASE_RANK_CUT_PLAN, **kw,
                         )
@@ -833,10 +822,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                             tp.EVENT_PHRASE_RANK_CUT_PLAN,
                             resolved["spec"].get("relocate_source_cuts"),
                         )
-                        admitted_recs = _call_or_fail(
-                            self, f"admitted records {kw}",
-                            script._get_admitted_chunk_records, rank_book, resolved["spec"],
-                        )
+                        admitted_recs = script._get_admitted_chunk_records(rank_book, resolved["spec"])
                         self.assertEqual(
                             tp.get_segment_chunk_digests(admitted_recs),
                             resolved["spec"].get("chunk_digests"),
@@ -856,8 +842,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
             job = {"filename": "book.txt", "output_path": str(output)}
 
             with patch.object(script, "DATA_DIR", str(root)):
-                fresh_report, fresh_identity = _call_or_fail(
-                    self, "batch sizing fresh", script.get_batch_script_sizing,
+                fresh_report, fresh_identity = script.get_batch_script_sizing(
                     job, cjk, settings, 4500, None, None,
                 )
             self.assertEqual(8, fresh_report["segmentation"]["chunks"])
@@ -891,8 +876,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
                 1, [], [], ["clean"],
             )
             with patch.object(script, "DATA_DIR", str(root)):
-                saved_report, _ = _call_or_fail(
-                    self, "batch sizing saved", script.get_batch_script_sizing,
+                saved_report, _ = script.get_batch_script_sizing(
                     job, cjk, settings, 4500, None, None,
                 )
             self.assertEqual(2, saved_report["segmentation"]["chunks"])
@@ -936,9 +920,7 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         )
         for label, receipt, cp, exp_plan, exp_cu in cases:
             with self.subTest(label=label):
-                sized = _call_or_fail(
-                    self, label, script.get_resume_sizing_settings, base, receipt, cp,
-                )
+                sized = script.get_resume_sizing_settings(base, receipt, cp)
                 self.assertEqual(
                     {"chunk_size": 12000, "relocate_source_cuts": exp_plan,
                      "count_unspaced_scripts": exp_cu},
@@ -958,7 +940,7 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         self.assertEqual(409, plan_err.exception.status_code)
 
     def _run_start_script_gen_sizing_probe(self, cjk, *, receipt_plan, receipt_cu, cp_plan, cp_cu,
-                                           write_receipt):
+                                           write_receipt, valid_selection=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "book.txt"
@@ -986,23 +968,40 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
                 1, [], [], ["clean"],
             )
             state = {"input_file_path": str(source)}
-            fake_receipt = None
+            if valid_selection:
+                atomic_json_write(state, root / "state.json", allow_nonatomic_fallback=False)
+                selection = capture_generation_selection(str(root), str(source))
+                state.update({
+                    "script_generation_input_file": str(source),
+                    "script_generation_selection": selection,
+                    "script_generation_base_sha256": None,
+                })
             if write_receipt:
                 spec_fields = {
                     **tp.get_saved_plan_fields(receipt_plan, params=params),
                     **tp.get_output_estimate_fields(receipt_cu, cjk),
                 }
-                fake_receipt = {
-                    "schema": 1,
-                    "run_id": "a" * 32,
-                    "spec": {"params": {"context_length": 4500}, **spec_fields},
-                    "fingerprint": cp_fp,
-                    "chunk_count": 1,
-                    "prepared_text_sha256": hashlib.sha256(cjk.encode("utf-8")).hexdigest(),
-                    "sha256": "b" * 64,
-                }
+                source_sha = hashlib.sha256(cjk.encode("utf-8")).hexdigest()
+                spec = {"params": {"context_length": 4500}, **spec_fields}
+                real_receipt = run_spec_receipt.build_receipt(
+                    book_token="tok-probe",
+                    source_path=str(source),
+                    source_sha256=source_sha,
+                    prepared_sha256=source_sha,
+                    options={"strip_front_matter": True, "first_person_narrator": None, "cast_sha256": None},
+                    settings={"digest": run_spec.spec_digest(spec)},
+                    fingerprint=cp_fp,
+                    chunk_count=1,
+                    run_id="a" * 32,
+                    spec=spec,
+                )
+                Path(run_spec_receipt.receipt_path(root)).write_bytes(
+                    run_spec_receipt.receipt_bytes(real_receipt)
+                )
+                state[run_spec_receipt.STATE_DIGEST] = real_receipt["sha256"]
             atomic_json_write(state, root / "state.json", allow_nonatomic_fallback=False)
             seen = []
+            scheduled = []
             real_preflight = tp.build_three_pass_request_preflight
 
             def spy_preflight(*args, **kwargs):
@@ -1010,8 +1009,20 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
                 seen.append((dict(args[1]), report))
                 return report
 
+            def reserve(*_args, **_kwargs):
+                core._task_claims["script"] = {"id": "c" * 32, "phase": "pending"}
+                return "c" * 32
+
+            def register(*args, **_kwargs):
+                scheduled.append(args)
+                claim = core._task_claims.get("script")
+                if isinstance(claim, dict):
+                    claim["phase"] = "done"
+
             states = {name: dict(value, running=False) for name, value in core.process_state.items()}
-            outcome = None
+            api = FastAPI()
+            api.add_exception_handler(core.AppError, core.handle_app_error)
+            api.include_router(script.router)
             with patch.object(script, "DATA_DIR", str(root)), \
                     patch.object(script, "SCRIPT_PATH", str(script_path)), \
                     patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
@@ -1021,23 +1032,21 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
                     patch.object(script, "get_active_reasoning_effort", return_value=None), \
                     patch.object(script, "get_planned_request_context",
                                  return_value={"known": True, "context": 4500}), \
-                    patch.object(script, "_load_recovery_receipt", return_value=fake_receipt), \
-                    patch.object(script, "_get_recovery_provenance"), \
-                    patch.object(script, "_get_interrupted_legacy_cut", return_value=None), \
+                    patch.object(script, "reserve_background_task", side_effect=reserve), \
+                    patch.object(script, "register_claimed_background_task", side_effect=register), \
+                    patch.object(core, "_task_claims", {}), \
+                    patch.object(core, "_gpu_leases", {}), \
+                    patch.object(core, "acquire_gpu_lock", return_value=None), \
                     patch.object(script, "build_three_pass_request_preflight", side_effect=spy_preflight):
-                try:
-                    script.start_script_generation(script.BackgroundTasks(), str(source), None)
-                except (script.AppError, script.HTTPException) as exc:
-                    outcome = exc
-            return seen, outcome
+                response = TestClient(api).post("/api/generate_script")
+            return seen, response, scheduled
 
     def test_start_script_generation_resume_sizing_prefers_receipt_and_falls_back_to_checkpoint(self):
         cjk = _cjk_quoted_book()
 
         # (a) Receipt (PARSE_AGREEMENT, cu=False -> 2 chunks) beats checkpoint (NATIVE_AUTO, cu=True -> 9 chunks).
-        seen, _ = _call_or_fail(
-            self, "start_script_generation receipt beats cp (2 vs 9)",
-            self._run_start_script_gen_sizing_probe,
+        # The deliberate receipt-vs-checkpoint conflict is refused with HTTP 409 downstream.
+        seen, response, scheduled = self._run_start_script_gen_sizing_probe(
             cjk,
             receipt_plan=tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, receipt_cu=False,
             cp_plan=tp.NATIVE_AUTO_QUOTE_PLAN, cp_cu=True,
@@ -1050,11 +1059,11 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         self.assertIs(False, settings.get("count_unspaced_scripts"))
         self.assertEqual(2, report["segmentation"]["chunks"])
         self.assertIs(False, report["exceeds_output_ceiling"])
+        self.assertEqual(409, response.status_code)
+        self.assertEqual([], scheduled)
 
         # (b) Reversed: Receipt (NATIVE_AUTO, cu=True -> 9 chunks) beats checkpoint (PARSE_AGREEMENT, cu=False -> 2 chunks).
-        seen, _ = _call_or_fail(
-            self, "start_script_generation receipt beats cp (9 vs 2)",
-            self._run_start_script_gen_sizing_probe,
+        seen, response, scheduled = self._run_start_script_gen_sizing_probe(
             cjk,
             receipt_plan=tp.NATIVE_AUTO_QUOTE_PLAN, receipt_cu=True,
             cp_plan=tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, cp_cu=False,
@@ -1066,11 +1075,11 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, settings.get("relocate_source_cuts"))
         self.assertIs(True, settings.get("count_unspaced_scripts"))
         self.assertEqual(9, report["segmentation"]["chunks"])
+        self.assertEqual(409, response.status_code)
+        self.assertEqual([], scheduled)
 
         # (c) No receipt: checkpoint (PARSE_AGREEMENT, cu=True -> 2 chunks, exceeds ceiling -> HTTP 400).
-        seen, outcome = _call_or_fail(
-            self, "start_script_generation cp fallback (2, refuses)",
-            self._run_start_script_gen_sizing_probe,
+        seen, response, scheduled = self._run_start_script_gen_sizing_probe(
             cjk,
             receipt_plan=None, receipt_cu=False,
             cp_plan=tp.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, cp_cu=True,
@@ -1083,17 +1092,15 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         self.assertIs(True, settings.get("count_unspaced_scripts"))
         self.assertEqual(2, report["segmentation"]["chunks"])
         self.assertIs(True, report["exceeds_output_ceiling"])
-        self.assertIsInstance(outcome, script.HTTPException)
-        self.assertEqual(400, outcome.status_code)
+        self.assertEqual(400, response.status_code)
+        self.assertEqual([], scheduled)
 
-        # (d) No receipt: checkpoint (NATIVE_AUTO, cu=True -> 9 chunks vs fresh 8).
-        seen, _ = _call_or_fail(
-            self, "start_script_generation cp fallback (9)",
-            self._run_start_script_gen_sizing_probe,
+        # (d) No receipt: checkpoint (NATIVE_AUTO, cu=True -> 9 chunks vs fresh 8) admits cleanly (HTTP 200).
+        seen, response, scheduled = self._run_start_script_gen_sizing_probe(
             cjk,
             receipt_plan=None, receipt_cu=False,
             cp_plan=tp.NATIVE_AUTO_QUOTE_PLAN, cp_cu=True,
-            write_receipt=False,
+            write_receipt=False, valid_selection=True,
         )
         self.assertEqual(1, len(seen))
         settings, report = seen[0]
@@ -1101,6 +1108,271 @@ class ResumeSizingPrecedenceTests(unittest.TestCase):
         self.assertEqual(tp.NATIVE_AUTO_QUOTE_PLAN, settings.get("relocate_source_cuts"))
         self.assertIs(True, settings.get("count_unspaced_scripts"))
         self.assertEqual(9, report["segmentation"]["chunks"])
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, len(scheduled))
+        command = scheduled[0][4]
+        self.assertIn("--require-matching-checkpoint", command)
+        self.assertNotIn("--run-spec-receipt", command)
+
+
+class RouteToWorkerReceiptSeamTests(unittest.TestCase):
+    """End-to-end route -> saved receipt -> worker CLI dispatch, resume and mismatch refusal."""
+
+    @contextlib.contextmanager
+    def _route_env(self, root, source, script_path, *, context_length=32768, preflight_sink=None):
+        claim_seq = iter(["1" * 32, "2" * 32, "3" * 32, "4" * 32])
+        scheduled = []
+
+        def reserve(*_args, **_kwargs):
+            claim_id = next(claim_seq)
+            core._task_claims["script"] = {"id": claim_id, "phase": "pending"}
+            return claim_id
+
+        def register(*args, **_kwargs):
+            scheduled.append(args)
+            claim = core._task_claims.get("script")
+            if isinstance(claim, dict):
+                claim["phase"] = "done"
+
+        states = {name: dict(value, running=False) for name, value in core.process_state.items()}
+        api = FastAPI()
+        api.add_exception_handler(core.AppError, core.handle_app_error)
+        api.include_router(script.router)
+
+        real_preflight = tp.build_three_pass_request_preflight
+
+        def spy_preflight(*args, **kwargs):
+            report = real_preflight(*args, **kwargs)
+            if preflight_sink is not None:
+                preflight_sink.append((dict(args[1]), report))
+            return report
+
+        with patch.object(script, "DATA_DIR", str(root)), \
+                patch.object(script, "SCRIPT_PATH", str(script_path)), \
+                patch.object(script, "CONFIG_PATH", str(root / "config.json")), \
+                patch.object(script, "process_state", states), \
+                patch.object(core, "process_state", states), \
+                patch.object(script, "check_global_gpu_lock"), \
+                patch.object(script, "get_active_reasoning_effort", return_value=None), \
+                patch.object(script, "get_planned_request_context",
+                             return_value={"known": True, "context": context_length}), \
+                patch.object(script, "reserve_background_task", side_effect=reserve), \
+                patch.object(script, "register_claimed_background_task", side_effect=register), \
+                patch.object(core, "_task_claims", {}), \
+                patch.object(core, "_gpu_leases", {}), \
+                patch.object(core, "acquire_gpu_lock", return_value=None), \
+                patch.object(script, "build_three_pass_request_preflight", side_effect=spy_preflight):
+            yield TestClient(api), scheduled
+
+    def _dispatch_captured_worker(self, root, command, client, *, context_length=32768):
+        argv = [command[0]] + list(command[3:])
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}), \
+                patch.object(sys, "argv", argv), \
+                patch.object(
+                    tp, "ensure_ideal_settings",
+                    return_value=(False, {"context_length": context_length, "parallel": 1}, "fixture-model"),
+                ), \
+                contextlib.redirect_stdout(stdout_buf), \
+                contextlib.redirect_stderr(stderr_buf):
+            tp.main(client_factory=lambda *_args, **_kwargs: client)
+        return stdout_buf.getvalue(), stderr_buf.getvalue()
+
+    def test_route_admission_writes_receipt_dispatches_worker_and_resumes_end_to_end(self):
+        cjk = _cjk_quoted_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_text(cjk, encoding="utf-8")
+            script_path = root / "annotated_script.json"
+            cfg = _write_config(
+                root, context_length=32768, max_tokens=4096, chunk_size=40000,
+                segmentation="auto", profile_output_ceiling=4096,
+            )
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+
+            params = tp.get_three_pass_run_params(cfg, {"context_length": 32768})
+            expected_chunks = [
+                r["text"] for r in tp.get_segment_chunk_records(
+                    cjk, 40000, params,
+                    relocate_source_cuts=True, count_unspaced_scripts=True,
+                )
+            ]
+            old_estimate_chunks = tp.get_segment_chunk_records(
+                cjk, 40000, params,
+                relocate_source_cuts=True, count_unspaced_scripts=False,
+            )
+            self.assertEqual((5, 2), (len(expected_chunks), len(old_estimate_chunks)))
+
+            preflight_seen = []
+            with self._route_env(root, source, script_path, context_length=32768,
+                                 preflight_sink=preflight_seen) as (http_client, scheduled):
+                # 1. Fresh POST /api/generate_script -> HTTP 200, writes real receipt on disk.
+                resp1 = http_client.post("/api/generate_script")
+                self.assertEqual(200, resp1.status_code, resp1.text)
+                self.assertEqual("started", resp1.json()["status"])
+                self.assertEqual(1, len(scheduled))
+                cmd1 = scheduled[0][4]
+                expected_receipt_path = run_spec_receipt.receipt_path(str(root))
+                self.assertIn("--run-spec-receipt", cmd1)
+                self.assertIn("--run-spec-digest", cmd1)
+                self.assertEqual(expected_receipt_path, cmd1[cmd1.index("--run-spec-receipt") + 1])
+
+                receipt1 = run_spec_receipt.load_receipt(str(root))
+                self.assertIsNotNone(receipt1)
+                self.assertEqual(receipt1["sha256"], cmd1[cmd1.index("--run-spec-digest") + 1])
+                self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE,
+                                 receipt1["spec"].get(tp.OUTPUT_ESTIMATE_KEY))
+                self.assertEqual(len(expected_chunks), receipt1["chunk_count"])
+                state1 = json.loads((root / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt1["sha256"], state1.get(run_spec_receipt.STATE_DIGEST))
+
+                # 2. Dispatch captured worker command against the real saved receipt; stop after chunk 1.
+                cp_path = tp.three_pass_checkpoint_path(str(script_path))
+                base_client1, sent1 = _scripted_client()
+
+                def cancel_after_first(**kwargs):
+                    if Path(cp_path).exists():
+                        saved = tp.load_generation_delta_checkpoint(cp_path)
+                        if saved and saved.get("chunks_done", 0) >= 1:
+                            raise _CancelStep1("cancel after chunk 1")
+                    return base_client1.chat.completions.create(**kwargs)
+
+                cancel_client = SimpleNamespace(
+                    chat=SimpleNamespace(completions=SimpleNamespace(create=cancel_after_first))
+                )
+                with self.assertRaises(_CancelStep1):
+                    self._dispatch_captured_worker(root, cmd1, cancel_client, context_length=32768)
+                self.assertEqual([expected_chunks[0]], sent1)
+
+                cp1, _ = get_generation_checkpoint_snapshot(cp_path)
+                self.assertEqual(1, cp1["chunks_done"])
+                self.assertEqual(receipt1["fingerprint"], cp1["fingerprint"])
+                self.assertEqual(run_spec_receipt.get_checkpoint_spec_digest(receipt1),
+                                 cp1.get(run_spec_receipt.CHECKPOINT_DIGEST))
+
+                # 3. Revoke active run ownership (matching cancel_script_generation) and resume via route.
+                state_after_cancel = json.loads((root / "state.json").read_text(encoding="utf-8"))
+                revoked_run_id = state_after_cancel.pop("script_generation_run_id")
+                state_after_cancel["script_generation_cancel_requested_run_id"] = revoked_run_id
+                atomic_json_write(state_after_cancel, root / "state.json", allow_nonatomic_fallback=False)
+
+                preflight_seen.clear()
+                resp2 = http_client.post("/api/generate_script")
+                self.assertEqual(200, resp2.status_code, resp2.text)
+                self.assertEqual("started", resp2.json()["status"])
+                self.assertEqual(2, len(scheduled))
+                self.assertEqual(1, len(preflight_seen))
+                resume_settings, resume_report = preflight_seen[0]
+                self.assertIs(True, resume_settings.get("saved_layout"))
+                self.assertIs(True, resume_settings.get("count_unspaced_scripts"))
+                self.assertEqual(len(expected_chunks), resume_report["segmentation"]["chunks"])
+
+                cmd2 = scheduled[1][4]
+                self.assertIn("--require-matching-checkpoint", cmd2)
+                self.assertIn("--run-spec-receipt", cmd2)
+                self.assertIn("--run-spec-digest", cmd2)
+                self.assertEqual(expected_receipt_path, cmd2[cmd2.index("--run-spec-receipt") + 1])
+
+                receipt2 = run_spec_receipt.load_receipt(str(root))
+                self.assertIsNotNone(receipt2)
+                self.assertNotEqual(receipt1["run_id"], receipt2["run_id"])
+                self.assertNotEqual(receipt1["sha256"], receipt2["sha256"])
+                self.assertEqual(receipt2["sha256"], cmd2[cmd2.index("--run-spec-digest") + 1])
+                self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE,
+                                 receipt2["spec"].get(tp.OUTPUT_ESTIMATE_KEY))
+                self.assertEqual(len(expected_chunks), receipt2["chunk_count"])
+
+                # 4. Dispatch captured resume worker command to completion against the real rebound receipt.
+                client2, sent2 = _scripted_client()
+                resume_stdout, _ = self._dispatch_captured_worker(
+                    root, cmd2, client2, context_length=32768,
+                )
+                self.assertIn(f"Plan: Step 1 ~ {len(expected_chunks)} chunks", resume_stdout)
+                self.assertEqual(expected_chunks[1:], sent2)
+
+                published = json.loads(script_path.read_text(encoding="utf-8"))
+                self.assertEqual(_norm_cjk_chars(cjk),
+                                 _norm_cjk_chars("".join(r["text"] for r in published)))
+                cp2, _ = get_generation_checkpoint_snapshot(cp_path)
+                self.assertEqual(len(expected_chunks), cp2["chunks_done"])
+                self.assertEqual(receipt2["fingerprint"], cp2["fingerprint"])
+                self.assertEqual(run_spec_receipt.get_checkpoint_spec_digest(receipt2),
+                                 cp2.get(run_spec_receipt.CHECKPOINT_DIGEST))
+
+    def test_receipt_seam_refuses_digest_mismatch_tampering_and_plan_drift(self):
+        cjk = _cjk_quoted_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_text(cjk, encoding="utf-8")
+            script_path = root / "annotated_script.json"
+            _write_config(
+                root, context_length=32768, max_tokens=4096, chunk_size=40000,
+                segmentation="auto", profile_output_ceiling=4096,
+            )
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+
+            with self._route_env(root, source, script_path, context_length=32768) as (http_client, scheduled):
+                resp = http_client.post("/api/generate_script")
+                self.assertEqual(200, resp.status_code, resp.text)
+                cmd = list(scheduled[0][4])
+                self.assertIn("--run-spec-receipt", cmd)
+                self.assertIn("--run-spec-digest", cmd)
+                receipt_path = Path(cmd[cmd.index("--run-spec-receipt") + 1])
+                self.assertTrue(receipt_path.is_file())
+                original_bytes = receipt_path.read_bytes()
+                original_receipt = run_spec_receipt.load_receipt_file(str(receipt_path))
+
+                # (a) CLI refuses mismatched --run-spec-digest before any LLM call.
+                bad_digest_cmd = list(cmd)
+                bad_digest_cmd[bad_digest_cmd.index("--run-spec-digest") + 1] = "0" * 64
+                client, sent = _scripted_client()
+                with self.assertRaises(SystemExit) as raised:
+                    self._dispatch_captured_worker(root, bad_digest_cmd, client, context_length=32768)
+                self.assertEqual(2, raised.exception.code)
+                self.assertEqual([], sent)
+
+                # (b) Worker and router both refuse a tampered receipt on disk.
+                tampered = dict(original_receipt, chunk_count=original_receipt["chunk_count"] + 1)
+                receipt_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+                client, sent = _scripted_client()
+                with self.assertRaises(SystemExit) as raised_tamper:
+                    self._dispatch_captured_worker(root, cmd, client, context_length=32768)
+                self.assertEqual(2, raised_tamper.exception.code)
+                self.assertEqual([], sent)
+
+                resp_tamper = http_client.post("/api/generate_script")
+                self.assertEqual(409, resp_tamper.status_code)
+                self.assertEqual(1, len(scheduled))
+
+                # (c) Router refuses when the committed receipt file is missing (STATE_DIGEST mismatch).
+                receipt_path.unlink()
+                resp_missing = http_client.post("/api/generate_script")
+                self.assertEqual(409, resp_missing.status_code)
+                self.assertEqual(1, len(scheduled))
+
+                # (d) Restore receipt and verify plan-drift refusal when spec drops OUTPUT_ESTIMATE_KEY.
+                receipt_path.write_bytes(original_bytes)
+                drifted_spec = dict(original_receipt["spec"])
+                drifted_spec.pop(tp.OUTPUT_ESTIMATE_KEY, None)
+                drifted_body = {
+                    k: v for k, v in original_receipt.items() if k != "sha256"
+                }
+                drifted_body["spec"] = drifted_spec
+                drifted_receipt = run_spec_receipt._sign_receipt(drifted_body)
+                receipt_path.write_bytes(run_spec_receipt.receipt_bytes(drifted_receipt))
+                drifted_cmd = list(cmd)
+                drifted_cmd[drifted_cmd.index("--run-spec-digest") + 1] = drifted_receipt["sha256"]
+
+                client, sent = _scripted_client()
+                with self.assertRaises(SystemExit) as raised_drift:
+                    self._dispatch_captured_worker(root, drifted_cmd, client, context_length=32768)
+                self.assertEqual(1, raised_drift.exception.code)
+                self.assertEqual([], sent)
 
 
 class DirectAutoResumePost3433Tests(unittest.TestCase):
@@ -1142,9 +1414,7 @@ class DirectAutoResumePost3433Tests(unittest.TestCase):
                 )
                 client, sent = _scripted_client()
                 with contextlib.redirect_stdout(io.StringIO()):
-                    rows = _call_or_fail(
-                        self, f"direct Auto post-#3433 caller_cu={caller_cu}",
-                        tp.run_three_pass,
+                    rows = tp.run_three_pass(
                         client, "fixture-model", cjk, auto_wide, 40000,
                         output_path=str(out), count_unspaced_scripts=caller_cu,
                     )
@@ -1190,9 +1460,7 @@ class DirectAutoResumePost3433Tests(unittest.TestCase):
             )
             client, sent = _scripted_client()
             with contextlib.redirect_stdout(io.StringIO()):
-                rows = _call_or_fail(
-                    self, "direct Auto post-#3433 PARSE_AGREEMENT",
-                    tp.run_three_pass,
+                rows = tp.run_three_pass(
                     client, "fixture-model", cjk, auto_tight, 12000,
                     output_path=str(out),
                 )
@@ -1226,9 +1494,7 @@ class DirectAutoResumePost3433Tests(unittest.TestCase):
             )
             client, sent = _scripted_client()
             with contextlib.redirect_stdout(io.StringIO()):
-                rows = _call_or_fail(
-                    self, "direct Auto pre-#3433",
-                    tp.run_three_pass,
+                rows = tp.run_three_pass(
                     client, "fixture-model", cjk, auto_wide, 40000,
                     output_path=str(out), count_unspaced_scripts=True,
                 )
