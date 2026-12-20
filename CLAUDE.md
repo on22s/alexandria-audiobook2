@@ -619,45 +619,73 @@ line with `pgrep -f` or `pkill -f`, per Rule 22):
 pgrep -a python
 ```
 
-Pick the numeric PID for the exact AA2 process, then inspect or record it:
+Assign the numeric PID of the exact AA2 process to a variable, then inspect or
+record it without interrupting the job:
 
 ```bash
+pid=12345
+
 # Quick snapshot of every thread's current stack ("stuck or slow?")
-py-spy dump --pid <pid>
+py-spy dump --pid "$pid"
 
 # Flame graph over 60 seconds without restarting the job (3 seconds works for a smoke check)
-py-spy record --pid <pid> --duration 60 -o profile.svg
+py-spy record --pid "$pid" --duration 60 -o /tmp/profile.svg
 ```
 
 On Linux, check `cat /proc/sys/kernel/yama/ptrace_scope` before attaching.
-Verified on Linux with `py-spy 0.4.4` and `ptrace_scope=1`:
+Verified on Linux with `py-spy 0.4.4` and `ptrace_scope=1`: attaching with
+`py-spy dump --pid "$pid"` or `py-spy record --pid "$pid"` from another
+terminal, from a sibling command in the same shell, or against a detached
+`systemd-run --user` process fails with exit 1 (`Permission Denied`), because
+`ptrace_scope=1` restricts tracing to ancestor processes unless the target calls
+`prctl(PR_SET_PTRACER, ...)`.
 
-- Running `py-spy dump --pid <pid>` or `py-spy record --pid <pid>` from another
-  terminal, from a sibling command in the same shell, or against a detached
-  `systemd-run --user` process fails with exit 1 and
-  `Permission Denied: Try running again with elevated permissions by going 'sudo env "PATH=$PATH" !!'`.
-  Under `ptrace_scope=1`, the tracer must be an ancestor of the target process
-  (unless the target calls `prctl(PR_SET_PTRACER, ...)`).
-- To attach to an already-running AA2 job on Linux when `ptrace_scope=1`, use
-  one of these options (none of these three elevated options were run during
-  verification):
-  - `sudo env "PATH=$PATH" py-spy dump --pid <pid>` (or `record` with the same
-    prefix). Passing `PATH` lets `root` find a user-installed `py-spy` in
-    `~/.local/bin`.
-  - Grant `CAP_SYS_PTRACE` to the resolved `py-spy` binary. Keep access tight,
-    because that capability lets the binary inspect other processes.
-  - Temporarily set `sudo sysctl kernel.yama.ptrace_scope=0`, then restore `1`
-    when done. This weakens ptrace isolation for same-UID processes while active.
-- Two unprivileged paths work even with `ptrace_scope=1` (both verified with
-  exit 0 on Linux):
-  - Launch a reproducible command under `py-spy record` so `py-spy` is the
-    parent process (for unit tests, run from `app/`):
-    `py-spy record --duration 60 -o profile.svg -- python -m unittest tests.test_script_preflight`
-    (verified with `--duration 3`, which wrote a flame graph with 299 samples
-    and 0 errors).
-  - Inside the subshell or script that launched a direct child, replace the
-    parent shell process with `exec` so `py-spy` inherits the parent PID:
-    `exec py-spy dump --pid <child_pid>`.
+To attach to an already-running non-descendant AA2 job on Linux when
+`ptrace_scope=1`, preserve the host's Yama `ptrace` policy (do not lower
+`kernel.yama.ptrace_scope`). Use authorized elevated permission with an
+administrator-verified `py-spy` binary at a trusted absolute path (for example,
+`/usr/local/bin/py-spy`) via `sudo` or `CAP_SYS_PTRACE`. Never forward a
+user-writable `PATH` into `sudo`. Elevated attach options were not executed
+during verification:
+
+```bash
+pid=12345
+sudo /usr/local/bin/py-spy dump --pid "$pid"
+sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o /tmp/profile.svg
+```
+
+Two unprivileged paths work even with `ptrace_scope=1` (both verified with exit
+0 on Linux). First, launch a disposable repro or smoke run as a child of
+`py-spy record` so `py-spy` is the parent process. A duration-limited spawn
+(`--duration`) terminates the spawned child process when the timer expires,
+unlike `--pid` attach, which detaches and leaves an already-running job
+untouched. Reserve duration-limited spawns strictly for disposable smoke or
+repro runs. Omit `--duration` if the spawned command should run to completion,
+and use `--pid` attach for an already-running job you must not interrupt. For
+unit tests, run from the repository root with `PYTHONPATH=.:app` so root
+packages such as `alexandria_alignment` resolve (in a git worktree without a
+local `app/env`, set `PY` to the main checkout's `app/env/bin/python`):
+
+```bash
+PY=app/env/bin/python
+
+# Disposable duration-limited smoke run (terminates the child if still running at 3 s)
+PYTHONPATH=.:app py-spy record --duration 3 -o /tmp/profile.svg -- \
+  "$PY" -m unittest tests.test_script_preflight
+
+# Omit --duration to let a spawned command run to completion
+PYTHONPATH=.:app py-spy record -o /tmp/profile.svg -- \
+  "$PY" -m unittest tests.test_script_preflight
+```
+
+Second, inside the subshell or script that launched a direct child, replace the
+parent shell process with `exec` so `py-spy` inherits the parent PID and
+inspects the child without interrupting it:
+
+```bash
+pid=12345  # or pid="$!" right after launching the direct child with &
+exec py-spy dump --pid "$pid"
+```
 
 ### Report an ETA without being asked
 
