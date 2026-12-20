@@ -10,6 +10,14 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const {
+  REQUIRED_SEEDED_SELECTORS,
+  SEEDED_TABS,
+  activateAuditTab,
+  collectSeededCoverage,
+  findMissingSeededSelectors,
+  prepareSeededTab,
+} = require('./seed-project');
 
 const URL = process.env.AA2_URL || 'http://127.0.0.1:8765/';
 const BROWSER = process.env.AA2_BROWSER ||
@@ -50,12 +58,16 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
   const runAxe = () => page.evaluate(async () =>
     await window.axe.run(document, { runOnly: { type: 'rule', values: ['color-contrast'] } }));
 
+  const requireSeeded = process.env.AA2_REQUIRE_SEEDED === '1';
+  const seededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+  const seededFindings = [];
   const results = [];
   for (const theme of THEMES) {
+    const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
     await page.evaluate((theme) => {
       const root = document.documentElement;
-      if (theme === 'light') root.removeAttribute('data-theme');
-      else root.setAttribute('data-theme', theme);
+      if (theme === 'light') { root.removeAttribute('data-theme'); }
+      else { root.setAttribute('data-theme', theme); }
     }, theme);
     await settle();
     const body = await page.evaluate(() => ({
@@ -64,11 +76,16 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
     }));
     const surfaces = [];
     for (const tab of TABS) {
-      await page.evaluate((tab) => {
-        document.querySelectorAll('.tab-content').forEach((el) => {
-          el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important');
-        });
-      }, tab);
+      await activateAuditTab(page, tab);
+      if (Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab)) {
+        const waitMs = theme === THEMES[0] ? 5000 : 1000;
+        await prepareSeededTab(page, tab, { timeoutMs: waitMs });
+        const tabCoverage = await collectSeededCoverage(page, tab);
+        for (const [sel, count] of Object.entries(tabCoverage)) {
+          themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
+          seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
+        }
+      }
       const res = await runAxe();
       surfaces.push({
         tab,
@@ -83,14 +100,17 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
         incomplete: res.incomplete.map((i) => ({ id: i.id, nodes: i.nodes.length })),
       });
     }
-    results.push({ theme, body, surfaces });
+    if (requireSeeded) {
+      seededFindings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
+    }
+    results.push({ theme, body, surfaces, seededCoverage: themeSeededCoverage });
   }
   await browser.close();
 
   const report = {
     tool: 'axe-core ' + require('axe-core/package.json').version +
       ' via puppeteer-core on ' + path.basename(BROWSER),
-    url: URL, date: new Date().toISOString(), results,
+    url: URL, date: new Date().toISOString(), requireSeeded, seededCoverage, seededFindings, results,
   };
   fs.writeFileSync(OUT, JSON.stringify(report, null, 2));
   let total = 0;
@@ -99,6 +119,12 @@ const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting
     total += n;
     console.log(`${r.theme}: ${n} color-contrast violations`);
   }
-  console.log(`total: ${total}; report: ${OUT}`);
-  process.exitCode = total === 0 ? 0 : 1;
+  if (!requireSeeded) {
+    const emptySeeded = REQUIRED_SEEDED_SELECTORS.filter((sel) => !(seededCoverage[sel] >= 1));
+    if (emptySeeded.length > 0) {
+      console.log(`WARNING: unseeded selectors with 0 elements: ${emptySeeded.join(', ')} (run npm run audit:seeded)`);
+    }
+  }
+  console.log(`total: ${total}; seeded=${JSON.stringify(seededCoverage)}; missing_seeded=${seededFindings.length}; report: ${OUT}`);
+  process.exitCode = total === 0 && seededFindings.length === 0 ? 0 : 1;
 })().catch((error) => { console.error(error); process.exit(1); });

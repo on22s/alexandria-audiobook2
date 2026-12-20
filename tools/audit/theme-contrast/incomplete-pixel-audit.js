@@ -6,6 +6,14 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
 const { PNG } = require('pngjs');
+const {
+  REQUIRED_SEEDED_SELECTORS,
+  SEEDED_TABS,
+  activateAuditTab,
+  collectSeededCoverage,
+  findMissingSeededSelectors,
+  prepareSeededTab,
+} = require('./seed-project');
 const AXE = path.join(__dirname, 'node_modules/axe-core/axe.min.js');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 const TABS = ['home', 'setup', 'script', 'voices', 'audio', 'designer', 'casting',
@@ -40,17 +48,29 @@ function ratio(a, b) { const x = luminance(a), y = luminance(b); return (Math.ma
     }
     setTimeout(resolve, 350);
   }));
+  const requireSeeded = process.env.AA2_REQUIRE_SEEDED === '1';
+  const seededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
+  const seededFindings = [];
   const records = [];
 
   for (const theme of THEMES) {
+    const themeSeededCoverage = Object.fromEntries(REQUIRED_SEEDED_SELECTORS.map((s) => [s, 0]));
     await page.evaluate(t => {
       const root = document.documentElement;
-      if (t === 'light') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+      if (t === 'light') { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', t); }
     }, theme);
     await settle();
     for (const tab of TABS) {
-      await page.evaluate(tab => document.querySelectorAll('.tab-content').forEach(el =>
-        el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important')), tab);
+      await activateAuditTab(page, tab);
+      if (Object.prototype.hasOwnProperty.call(SEEDED_TABS, tab)) {
+        const waitMs = theme === THEMES[0] ? 5000 : 1000;
+        await prepareSeededTab(page, tab, { timeoutMs: waitMs });
+        const tabCoverage = await collectSeededCoverage(page, tab);
+        for (const [sel, count] of Object.entries(tabCoverage)) {
+          themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
+          seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
+        }
+      }
       const axeResult = await page.evaluate(async () => await window.axe.run(document,
         { runOnly: { type: 'rule', values: ['color-contrast'] } }));
       for (const inc of axeResult.incomplete) {
@@ -90,20 +110,33 @@ function ratio(a, b) { const x = luminance(a), y = luminance(b); return (Math.ma
         }
       }
     }
+    if (requireSeeded) {
+      seededFindings.push(...findMissingSeededSelectors(theme, REQUIRED_SEEDED_SELECTORS, themeSeededCoverage));
+    }
   }
   await browser.close();
   const bad = records.filter(r => !r.pass);
   const out = {
     tool: `axe-core incomplete nodes + screenshot pixel sampling on Edge, live app, ${THEMES.length} themes`,
     url: process.env.AA2_URL || 'http://127.0.0.1:8765/', date: new Date().toISOString(),
+    requireSeeded,
+    seededCoverage,
+    seededFindings,
     summary: { nodes_sampled: records.length, failures: bad.length,
+      missing_seeded: seededFindings.length,
       min_ratio: Math.min(...records.filter(r => r.pixel_ratio != null).map(r => r.pixel_ratio)).toFixed(4) },
     records,
   };
   const outPath = process.env.AA2_PIXEL_OUT || path.join(__dirname, 'incomplete-pixel-results.json');
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
   console.log(JSON.stringify(out.summary));
-  for (const r of bad.slice(0, 20)) console.log(`${r.theme}/${r.tab} ${r.target.join(' ')} ${r.pixel_ratio?.toFixed(2)} ${r.textColor} on ${r.sampledBg}`);
+  if (!requireSeeded) {
+    const emptySeeded = REQUIRED_SEEDED_SELECTORS.filter((sel) => !(seededCoverage[sel] >= 1));
+    if (emptySeeded.length > 0) {
+      console.log(`WARNING: unseeded selectors with 0 elements: ${emptySeeded.join(', ')} (run npm run pixels:seeded)`);
+    }
+  }
+  for (const r of bad.slice(0, 20)) { console.log(`${r.theme}/${r.tab} ${r.target.join(' ')} ${r.pixel_ratio?.toFixed(2)} ${r.textColor} on ${r.sampledBg}`); }
   console.log(`report: ${outPath}`);
-  process.exitCode = bad.length === 0 ? 0 : 1;
+  process.exitCode = bad.length === 0 && seededFindings.length === 0 ? 0 : 1;
 })().catch(error => { console.error(error); process.exit(1); });
