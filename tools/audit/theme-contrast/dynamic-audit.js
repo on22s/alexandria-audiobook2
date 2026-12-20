@@ -6,6 +6,13 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
+const {
+  SEEDED_TABS,
+  activateAuditTab,
+  collectSeededCoverage,
+  findMissingSeededSelectors,
+  prepareSeededTab,
+} = require('./seed-project');
 const AXE = path.join(__dirname, 'node_modules/axe-core/axe.min.js');
 const THEMES = ['light', 'night', 'super-night', 'cyberpunk', 'bread', 'leek', 'pc98', 'pc98-dark'];
 
@@ -67,27 +74,29 @@ function violationsOf(res) {
   const run = (selector) => page.evaluate(async (selector) => await window.axe.run(
     selector ? document.querySelector(selector) : document,
     { runOnly: { type: 'rule', values: ['color-contrast'] } }), selector);
-  const showTab = (tab) => page.evaluate((tab) => {
-    document.querySelectorAll('.tab-content').forEach((el) =>
-      el.style.setProperty('display', el.id === tab + '-tab' ? 'block' : 'none', 'important'));
-  }, tab);
+  const showTab = (tab) => activateAuditTab(page, tab);
   const surface = async (theme, name, selector) => {
     // Theme transitions are settled once per theme; forcing a surface's display
     // is synchronous layout. Finishing animations here collapses the drawer.
     const res = await run(selector);
     return { theme, surface: name, nodes_evaluated: nodeCount(res), violations: violationsOf(res) };
   };
+  const requireSeeded = process.env.AA2_REQUIRE_SEEDED === '1';
+  const editorSelectors = SEEDED_TABS.editor;
+  const seededCoverage = Object.fromEntries(editorSelectors.map((s) => [s, 0]));
+  const seededFindings = [];
   const report = [];
   const zeroNode = [];
   const record = (r) => {
     report.push(r);
-    if (r.nodes_evaluated === 0) zeroNode.push(`${r.theme}/${r.surface}`);
+    if (r.nodes_evaluated === 0) { zeroNode.push(`${r.theme}/${r.surface}`); }
   };
 
   for (const theme of THEMES) {
+    const themeSeededCoverage = Object.fromEntries(editorSelectors.map((s) => [s, 0]));
     await page.evaluate((t) => {
       const root = document.documentElement;
-      if (t === 'light') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+      if (t === 'light') { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', t); }
     }, theme);
     await settle();
     await showTab('home');
@@ -106,6 +115,15 @@ function violationsOf(res) {
     // 2. Editor tool drawer — every <details data-editor-tool> must be open,
     //    not merely visible, or its contents have no layout for axe to audit.
     await showTab('editor');
+    await prepareSeededTab(page, 'editor', { timeoutMs: theme === THEMES[0] ? 5000 : 1000 });
+    const editorCoverage = await collectSeededCoverage(page, 'editor');
+    for (const [sel, count] of Object.entries(editorCoverage)) {
+      themeSeededCoverage[sel] = (themeSeededCoverage[sel] || 0) + count;
+      seededCoverage[sel] = (seededCoverage[sel] || 0) + count;
+    }
+    if (requireSeeded) {
+      seededFindings.push(...findMissingSeededSelectors(theme, editorSelectors, themeSeededCoverage));
+    }
     await page.evaluate(() => {
       if (typeof toggleEditorTools === 'function') toggleEditorTools(true);
       document.querySelectorAll('#editor-tool-drawer [data-editor-tool]').forEach((el) => {
@@ -176,16 +194,26 @@ function violationsOf(res) {
   const out = {
     tool: `axe-core ${require('axe-core/package.json').version} + CDP on Edge, live app; every surface records nodes evaluated and must meet a minimum`,
     url: process.env.AA2_URL || 'http://127.0.0.1:8765/', date: new Date().toISOString(),
+    requireSeeded,
+    seededCoverage,
+    seededFindings,
     summary: { surfaces_with_axe: report.filter(r => r.nodes_evaluated != null).length,
       violations: bad.reduce((n, r) => n + r.violations.length, 0),
       zero_node_surfaces: zeroNode, under_covered_surfaces: underCovered,
+      missing_seeded: seededFindings.length,
       placeholders: ph.length, min_placeholder_ratio: ph.length ? Math.min(...ph) : null },
     report,
   };
   const outPath = process.env.AA2_DYNAMIC_OUT || path.join(__dirname, 'dynamic-results.json');
   fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
   console.log(JSON.stringify(out.summary));
+  if (!requireSeeded) {
+    const emptySeeded = editorSelectors.filter((sel) => !(seededCoverage[sel] >= 1));
+    if (emptySeeded.length > 0) {
+      console.log(`WARNING: unseeded selectors with 0 elements: ${emptySeeded.join(', ')} (run npm run dynamic:seeded)`);
+    }
+  }
   console.log(`report: ${outPath}`);
   process.exitCode = out.summary.violations === 0 && zeroNode.length === 0 &&
-    underCovered.length === 0 ? 0 : 1;
+    underCovered.length === 0 && seededFindings.length === 0 ? 0 : 1;
 })().catch((error) => { console.error(error); process.exit(1); });
