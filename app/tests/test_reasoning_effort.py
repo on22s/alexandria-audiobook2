@@ -17,6 +17,7 @@ from generate_script import LLMGenParams, call_llm_for_entries
 import llm_provider
 from routers import system
 from tests import test_llm_profile_requests_js as setup
+from tests.test_llm_provider import iter_ambiguous_effort_errors
 
 
 UNSUPPORTED = 'reasoning_effort "medium" is not supported by the chat template'
@@ -152,6 +153,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
 
     def test_generation_stops_for_declared_charset_json_refusal(self):
         cases = (
+            ("utf-8", {"error": {"message": "reasoning_effort high is not supported"}}),
             ("iso-2022-jp", {"error": "reasoning_effort high is not supported by 日本語モデル"}),
             ("iso-2022-jp", "reasoning_effort high is not supported by 日本語モデル"),
             ("cp932", {"error": "reasoning_effort high is not supported by ﾂ―model"}),
@@ -192,6 +194,45 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                     self.assertEqual(500, attempts[0]["http_status"])
                     self.assertEqual("reasoning_effort", attempts[0]["error_category"])
                     self.assertEqual("error.llm.effort_unsupported", attempts[0]["message_key"])
+
+    def test_generation_retries_and_fails_over_after_ambiguous_sdk_error(self):
+        for label, charset, body in iter_ambiguous_effort_errors():
+            for budget in (0, 1):
+                calls, attempts = [], []
+
+                def respond(request, calls=calls, budget=budget, body=body, charset=charset):
+                    calls.append(request.url.host)
+                    if len(calls) == budget + 1:
+                        return httpx2.Response(500, content=body, headers={
+                            "content-type": f"application/json; charset={charset}"})
+                    return httpx2.Response(503, text="busy")
+
+                with self.subTest(case=label, charset=charset, budget=budget), \
+                        httpx2.Client(transport=httpx2.MockTransport(respond)) as http, \
+                        llm_provider.apply_script_split_policy(), patch("time.sleep"), \
+                        patch("generate_script.pause_for_operator", return_value=False) as pause, \
+                        redirect_stdout(io.StringIO()):
+                    primary, standby = [
+                        llm_provider.OpenAI(base_url=f"https://{name}.invalid/v1", api_key="fixture",
+                                            http_client=http, max_retries=budget)
+                        for name in ("primary", "standby")]
+                    client = llm_provider.FailoverClient(primary, "qwen4", standby, "backup")
+                    params = LLMGenParams(
+                        reasoning_effort="high", api_retry_limit=1, on_api_exhaustion="pause",
+                        response_schema={"schema": {"type": "array"}})
+                    result = call_llm_for_entries(
+                        client, "qwen4", "System", "Hello", params, "effort.log", "fixture",
+                        max_retries=0, attempt_observer=attempts.append)
+                    self.assertEqual([], result)
+                    per_provider = 2 * (budget + 1)
+                    self.assertEqual(["primary.invalid"] * per_provider + ["standby.invalid"] * per_provider, calls)
+                    self.assertTrue(client.switched)
+                    pause.assert_called_once()
+                    self.assertEqual([500, 503, 503, 503], [a["http_status"] for a in attempts])
+                    for attempt in attempts:
+                        self.assertEqual("server_error", attempt["error_category"])
+                        self.assertTrue(attempt["retryable"])
+                        self.assertIsNone(attempt.get("message_key"))
 
     def test_levels_come_only_from_the_refusal_and_other_500s_still_retry(self):
         from types import SimpleNamespace

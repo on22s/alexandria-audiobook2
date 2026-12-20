@@ -72,9 +72,9 @@ def get_reasoning_effort_error(error):
     if status not in (400, 422, 500):
         return None
     body = getattr(error, "body", None)
-    # The SDK can leave a BOM or replacement characters in an unparsed
-    # error string. Use the same buffered bytes as the retry decision.
-    response = getattr(error, "response", None) if isinstance(body, str) else error
+    # The SDK can discard duplicate keys or replace invalid bytes while
+    # parsing the body. Use the same buffered bytes as the retry decision.
+    response = error if isinstance(error, httpx2.Response) else getattr(error, "response", None)
     if isinstance(response, httpx2.Response):
         try:
             raw = response.content

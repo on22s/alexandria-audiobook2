@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx2
-from openai import InternalServerError, OpenAI
+from openai import APIStatusError, InternalServerError, OpenAI
 from pydantic import ValidationError
 
 from config_settings import LLMConfig
@@ -13,6 +13,16 @@ from llm_provider import (ConfiguredOpenAI, MissingAPIKeyError, get_profile_time
                           merge_provider_extra_body, classify_llm_error, get_retry_delay,
                           is_failover_eligible, is_official_openai_endpoint, resolve_api_key,
                           resolve_client_api_key)
+
+
+def iter_ambiguous_effort_errors():
+    message = "reasoning_effort high is not supported"
+    for charset, busy in (("utf-8", "busy"), ("iso-2022-jp", "日本語"),
+                          ("cp932", "この版"), ("latin-1", "occupé")):
+        text = '{"error":{"message":"' + busy + '","message":"' + message + '"}}'
+        yield "duplicate", charset, text.encode(charset)
+    for label, invalid in (("invalid byte", b"\xff"), ("surrogate", b"\xed\xa0\x80")):
+        yield label, "utf-8", b'{"error":{"message":"' + message.encode() + b'.' + invalid + b'"}}'
 
 
 class ServerErrorRetryTests(unittest.TestCase):
@@ -48,6 +58,48 @@ class ServerErrorRetryTests(unittest.TestCase):
                             parse.assert_not_called()
                     self.assertIs(closed, response.is_closed)
                     self.assertFalse(response.is_stream_consumed)
+
+    def test_status_error_uses_only_buffered_response_bytes(self):
+        message = "reasoning_effort high is not supported"
+        request = httpx2.Request("POST", "https://fixture.invalid")
+        for body in (message, {"message": message}, [], None):
+            with self.subTest(body=body):
+                response = httpx2.Response(500, request=request, json={"error": {"message": message}})
+                error = APIStatusError("busy", response=response, body=body)
+                self.assertEqual("reasoning_effort", classify_llm_error(error)["category"])
+
+                empty = httpx2.Response(500, request=request, content=b"")
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(
+                    APIStatusError(message, response=empty, body=body)))
+                unread = httpx2.Response(500, request=request, stream=httpx2.ByteStream(message.encode()))
+                self.addCleanup(unread.close)
+                with patch.object(unread, "read", wraps=unread.read) as read:
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(
+                        APIStatusError(message, response=unread, body=body)))
+                    read.assert_not_called()
+                    self.assertFalse(unread.is_stream_consumed)
+
+    def test_sdk_final_ambiguous_object_keeps_application_retry(self):
+        for label, charset, body in iter_ambiguous_effort_errors():
+            for budget in (0, 1):
+                with self.subTest(case=label, charset=charset, budget=budget):
+                    final = httpx2.Response(500, content=body, headers={
+                        "content-type": f"application/json; charset={charset}"})
+                    responses = iter([httpx2.Response(503), final] if budget else [final])
+                    transport = httpx2.MockTransport(lambda _, queue=responses: next(queue))
+                    with httpx2.Client(transport=transport) as http, \
+                            patch("time.sleep"):
+                        client = llm_provider.OpenAI(api_key="fixture", http_client=http, max_retries=budget)
+                        with self.assertRaises(InternalServerError) as ctx:
+                            client.chat.completions.create(model="model", messages=[])
+                    error = ctx.exception
+                    self.assertIs(error.response, final)
+                    self.assertIsInstance(error.body, dict)
+                    self.assertIn("reasoning_effort", error.body["message"])
+                    self.assertIsNone(llm_provider.get_reasoning_effort_error(error))
+                    details = classify_llm_error(error)
+                    self.assertEqual("server_error", details["category"])
+                    self.assertTrue(details["retryable"])
 
     def test_invalid_buffered_body_leaves_retry_to_sdk(self):
         for body in (b"[" * 5000 + b"]" * 5000, b"not JSON", b'{"error":',
