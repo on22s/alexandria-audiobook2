@@ -1160,15 +1160,15 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 element.tag = name
             if any(not key.startswith('{') and key != key.translate(_ASCII_LOWER)
                    for key in element.attrib):
-                # Fold ASCII letters only. Keep the last spelling of a repeated
-                # attribute to match extraction's dict(attrs), except any true
-                # aria-hidden stays true to match is_aria_hidden.
+                # HTML keeps the first attribute. Extraction uses the last
+                # id for TOC anchors and honors any true aria-hidden value.
                 attrs = {}
                 for key, value in element.items():
                     folded = key if key.startswith('{') else key.translate(_ASCII_LOWER)
                     if folded == 'aria-hidden' and is_aria_hidden(attrs):
                         continue
-                    attrs[folded] = value
+                    if folded not in attrs or folded in ('id', 'aria-hidden'):
+                        attrs[folded] = value
                 element.attrib = attrs
             # HTML extraction narrates hidden, but still honors aria-hidden.
             element.attrib.pop('hidden', None)

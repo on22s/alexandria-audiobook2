@@ -298,10 +298,10 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(['Alder', 'Birch', 'Cedar', 'Elm'], [s['text'] for s in segments])
                 self.assertEqual(clips, _clips(_build(output, chunks)[0])[0])
 
-    def test_html_last_attribute_wins_before_navigation_and_smil(self):
+    def test_html_last_id_and_first_class_win_before_navigation_and_smil(self):
         for attributes, classes in (
-            ('ID="other" id="nav:grove"', 'CLASS="other" class="Voice"'),
-            ('id="other" ID="nav:grove"', 'class="other" CLASS="Voice"'),
+            ('ID="other" id="nav:grove"', 'CLASS="Voice" class="other"'),
+            ('id="other" ID="nav:grove"', 'class="Voice" CLASS="other"'),
             ('ID="nav:grove"', 'CLASS="Voice"'),
         ):
             with self.subTest(attributes=attributes, classes=classes):
@@ -323,6 +323,23 @@ class StructuredChunkTests(unittest.TestCase):
                     self.assertEqual('ch1.xhtml#nav:grove', unquote(smil.find('.//' + SMIL + 'text').get('src')))
                     self.assertEqual({'id': 'nav:grove', 'class': 'Voice'}, page.find('.//' + XHTML + 'ol').attrib)
                     self.assertEqual({'href': '#nav:grove'}, page.find('.//' + XHTML + 'a').attrib)
+
+    def test_html_links_keep_first_destination_and_data_on_reexport(self):
+        for attributes in (
+            'href="#Vale" HREF="#Rise" data-kind="x" DATA-KIND="y" id="First" ID="Last"',
+            'HREF="#Vale" href="#Rise" DATA-KIND="x" data-kind="y" ID="First" id="Last"',
+            'Href="#Vale" Data-Kind="x" Id="Last"',
+        ):
+            with self.subTest(attributes=attributes):
+                body = (f'<p><a {attributes}>Brook</a></p>'
+                        '<p id="Vale">Fern</p><p id="Rise">Grove</p>')
+                raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Brook')
+                for _ in range(2):
+                    raw = _build(raw, ['Brook', 'Fern', 'Grove'])[0]
+                    page = _clips(raw)[1]
+                    link = page.find('.//' + XHTML + 'a')
+                    self.assertEqual({'href': '#Vale', 'data-kind': 'x', 'id': 'Last'}, link.attrib)
+                    self.assertEqual('Fern', page.find(f".//*[@id='{link.get('href')[1:]}']").text)
 
     def test_html_mixed_case_id_collisions_match_extraction_and_toc(self):
         cases = (
@@ -374,6 +391,8 @@ class StructuredChunkTests(unittest.TestCase):
             ('ARIA-HIDDEN="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
             ('aria-hidden="false" ARIA-HIDDEN="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
             ('aria-hidden="true" ARIA-HIDDEN="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" Aria-Hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('Aria-Hidden="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
             ('ARIA-HIDDEN=" TRUE " aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': ' TRUE '}),
             ('ARIA-HIDDEN="false" Aria-Hidden="true" aria-hidden="false"',
              ['Alder', 'Birch'], {'aria-hidden': 'true'}),
