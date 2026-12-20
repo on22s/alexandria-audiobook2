@@ -6953,7 +6953,7 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system):
         # single punctuation mark that kept its quotation marks.
         opener = cut_openers.get((offset, end))
         if row.get("type") == "NARRATOR" and opener:
-            if not row["text"].startswith(opener):
+            if not row["text"].lstrip().startswith(opener):
                 return False
         elif not (len(saved) == 1 and unicodedata.category(saved).startswith("P")
                   and row.get("type") == "NARRATOR" and _CHECKPOINT_QUOTE_MARK.search(row["text"])):

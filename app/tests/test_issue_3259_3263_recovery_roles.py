@@ -289,19 +289,106 @@ class RecoveryRolesTests(unittest.TestCase):
                         _flip(rows, 3), [source], 1, segment_chunk_counts=counts, **options))
 
     def test_legacy_cut_requires_the_source_opener_on_the_saved_row(self):
-        for first, last in (("“Check the latch.", "Then wait.”"), ("「門を閉めて。", "待って。」")):
+        for pair, sample, tail in (
+                ("“”", "Check the latch.", "Then wait."),
+                ("«»", "Check the latch.", "Then wait."),
+                ("「」", "門を閉めて。", "待って。"),
+                ("„“", "Check the latch.", "Then wait."),
+                ('""', "Check the latch.", "Then wait.")):
+            left, right = pair
+            first = left + sample
+            last = tail + right
             chunks = [first, last]
             options = _options(chunks)
             analysis = next(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))
-            body = first[1:]
-            for text in (first, body, body + last[-1], "«" + body, body + first[0]):
+            wrong = "«" if left != "«" else "“"
+            cases = (
+                ("verbatim", first, True),
+                ("trailing-whitespace", first + " \t", True),
+                ("leading-space", " " + first, True),
+                ("leading-tab", "\t" + first, True),
+                ("leading-nbsp", "\u00a0" + first, True),
+                ("leading-newline", "\n" + first, True),
+                ("leading-ideographic-space", "\u3000" + first, True),
+                ("leading-and-trailing", " \t" + first + " \n", True),
+                ("missing-opener", sample, False),
+                ("closer-only", sample + right, False),
+                ("wrong-opener", wrong + sample, False),
+                ("misplaced-opener", sample + left, False),
+                ("padded-missing-opener", " " + sample, False),
+                ("padded-misplaced-opener", "\t" + sample + left, False),
+                ("padded-wrong-opener", "\u00a0" + wrong + sample, False),
+            )
+            for label, text, expected in cases:
                 rows = [dict(type="NARRATOR", text=text)]
-                with self.subTest(text=text):
-                    self.assertEqual(1 if text == first else None, pq._get_exact_chunk_end(
+                with self.subTest(pair=pair, label=label):
+                    self.assertEqual(1 if expected else None, pq._get_exact_chunk_end(
                         rows, 0, first, analysis, auto_quote_roles=True, segmentation="auto"))
                     for counts in (None, [1]):
-                        self.assertEqual(text == first, pq.is_completed_prefix_matching(
+                        self.assertEqual(expected, pq.is_completed_prefix_matching(
                             rows, chunks, 1, segment_chunk_counts=counts, **options))
+
+    def test_route_and_worker_accept_padded_cut_opener_and_refuse_missing_or_misplaced(self):
+        from fastapi import HTTPException
+        from routers import script
+        from tests.test_recovery_validation_matrix import ReviewRegressionTests
+
+        helper = ReviewRegressionTests()
+        lead = helper.PLAQUE.format("Lea") + " " + helper.LEAD
+        suffix = helper._records(lead + " Lea, who had brought the records.", len(lead))
+        controls = dict(segmentation="auto", auto_quote_roles=True,
+                        quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+        for pair in ("“”", "«»", "「」", "„“", '""'):
+            left, right = pair
+            first = f"{left}Leave the lantern lit."
+            body = f"Keep it by the door.{right} Ada waited."
+            records = [dict(text=first, continues_paragraph_to_next=True),
+                       dict(text=body, continues_paragraph_to_next=False), *suffix]
+            texts = [r["text"] for r in records]
+            resolutions = [item or "clean" for item in worker.get_step1_quote_resolutions(texts, controls, 3)]
+            spec = dict(params=controls, relocate_source_cuts=worker.AUTO_QUOTE_CUT_PLAN,
+                        chunk_digests=worker.get_segment_chunk_digests(records))
+            r1 = [dict(type="SPOKEN", text="Keep it by the door."), dict(type="NARRATOR", text="Ada waited.")]
+            r2 = _drop_comma(texts[2])
+            wrong = "«" if left != "«" else "“"
+            for label, text, expected in (
+                    ("verbatim", first, True),
+                    ("trailing-whitespace", first + " \t", True),
+                    ("leading-space", " " + first, True),
+                    ("leading-tab", "\t" + first, True),
+                    ("leading-nbsp", "\u00a0" + first, True),
+                    ("leading-newline", "\n" + first, True),
+                    ("leading-ideographic-space", "\u3000" + first, True),
+                    ("missing-opener", first[1:], False),
+                    ("misplaced-opener", first[1:] + left, False),
+                    ("padded-missing-opener", " " + first[1:], False),
+                    ("padded-misplaced-opener", "\t" + first[1:] + left, False),
+                    ("padded-wrong-opener", "\u00a0" + wrong + first[1:], False)):
+                r0 = [dict(type="NARRATOR", text=text)]
+                for counted in (True, False):
+                    route_cp = dict(stage="segment", segmented=r0, chunks_done=1, resolutions=resolutions[:1])
+                    worker_groups = [r0, r1, r2]
+                    worker_cp = dict(stage="segment", segmented=sum(worker_groups, []), chunks_done=3,
+                                     resolutions=resolutions[:3])
+                    if counted:
+                        route_cp["segment_chunk_counts"] = [1]
+                        worker_cp["segment_chunk_counts"] = [len(rs) for rs in worker_groups]
+                    with self.subTest(pair=pair, label=label, counted=counted):
+                        if expected:
+                            self.assertIsNone(script._get_verified_checkpoint_cut(
+                                route_cp, records, spec, legacy=True))
+                            cut = worker.get_interrupted_checkpoint_cut(records, worker_cp, controls)
+                            self.assertEqual("unresolved_source_cut", cut["code"])
+                        else:
+                            with patch.object(script, "record_recovery_refusal",
+                                              wraps=script.record_recovery_refusal) as refusal:
+                                with self.assertRaises(HTTPException) as err:
+                                    script._get_verified_checkpoint_cut(route_cp, records, spec, legacy=True)
+                                self.assertEqual(409, err.exception.status_code)
+                                self.assertEqual(["checkpoint.segmented"],
+                                                 [call.args[1] for call in refusal.call_args_list])
+                            with self.assertRaises(ValueError):
+                                worker.get_interrupted_checkpoint_cut(records, worker_cp, controls)
 
     def test_completed_count_cannot_exceed_admitted_chunks(self):
         source = "She stopped. “Wait!” He turned."
