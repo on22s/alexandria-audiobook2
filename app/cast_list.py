@@ -98,11 +98,11 @@ _GROUP_LEADING_DETERMINERS_WITH_COUNT = frozenset({
     "a", "my", "your", "his", "her", "its", "our", "their",
 })
 _GROUP_HYPHEN_RE = re.compile(r"[\u2010\u2011\u2012\u2013\u2014\u2212]")
-_GROUP_WORD_TOKEN_RE = re.compile(
-    r"(?:\d{1,3}(?:,\d{3})+(?![^\W_])|[^\W_]+)"
-    r"(?:-(?:\d{1,3}(?:,\d{3})+(?![^\W_])|[^\W_]+))*"
-)
-_GROUP_DIGIT_COUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
+_GROUP_DIGIT_SEPARATOR_RE = re.compile(r"[,\u00a0\u202f\u2009\u066c\uff0c]")
+_GROUPED_DIGITS = rf"\d{{1,3}}(?:{_GROUP_DIGIT_SEPARATOR_RE.pattern}\d{{3}})+"
+_GROUP_WORD_PART = rf"(?:{_GROUPED_DIGITS}(?![^\W_])|[^\W_]+)"
+_GROUP_WORD_TOKEN_RE = re.compile(rf"{_GROUP_WORD_PART}(?:-{_GROUP_WORD_PART})*")
+_GROUP_DIGIT_COUNT_RE = re.compile(rf"{_GROUPED_DIGITS}|\d+")
 _GROUP_CARDINAL_UNITS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
     "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -115,6 +115,9 @@ _GROUP_CARDINAL_TENS = {
 }
 _GROUP_CARDINAL_SCALES = {
     "dozen": 12, "hundred": 100, "thousand": 1000, "million": 1_000_000,
+    "billion": 10**9, "trillion": 10**12, "quadrillion": 10**15, "quintillion": 10**18,
+    "sextillion": 10**21, "septillion": 10**24, "octillion": 10**27,
+    "nonillion": 10**30, "decillion": 10**33,
 }
 _GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
 _GROUP_PREPOSITIONS = frozenset({
@@ -157,7 +160,7 @@ def _split_cardinal_token(word):
     atoms = []
     for part in word.split("-"):
         if _GROUP_DIGIT_COUNT_RE.fullmatch(part):
-            atoms.append(int(part.replace(",", "")))
+            atoms.append(int(_GROUP_DIGIT_SEPARATOR_RE.sub("", part)))
         elif (part in _GROUP_CARDINAL_UNITS
               or part in _GROUP_CARDINAL_TENS
               or part in _GROUP_CARDINAL_SCALES):
@@ -294,9 +297,8 @@ def _is_cast_group_or_plural_label(name):
     if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
         return False
     normalized_head = _GROUP_HYPHEN_RE.sub("-", head_text.lower())
-    head_words = [word for word in normalized_head.split() if _ATTESTATION_TOKEN_RE.search(word)]
-    # Normalize hyphens and comma-grouped digits before scanning modifiers so compound
-    # adjectives ("two-faced", "twenty-year-old") stay singular while counts >= 2 match.
+    last_word = next(word for word in reversed(head_text.split()) if _ATTESTATION_TOKEN_RE.search(word))
+    # Keep compounds intact for counts, including grouped digits with space separators.
     head_tokens = _GROUP_WORD_TOKEN_RE.findall(normalized_head)
     modifiers = head_tokens[:-1]
     has_plural_determiner, starts_with_plural_count = _has_plural_modifier(modifiers)
@@ -310,15 +312,21 @@ def _is_cast_group_or_plural_label(name):
             return True
     if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
+    # Preserve name boundaries (AIDE—WES) separately from the normalized
+    # count tokens. An explicit count can qualify a compound like TWO EX–MRS.
+    if not has_plural_determiner:
+        last_word = re.split(r"[–—]", last_word)[-1]
+    last_word = _GROUP_HYPHEN_RE.sub("-", last_word)
+    if not has_plural_determiner:
+        last_word = last_word.rstrip("-")
     if not (possessives or phrase[0] in ("the", "other", "most")
             or starts_with_plural_count
             or (has_plural_determiner and (
-                "-" in head_words[-1]
+                "-" in last_word
                 or phrase[0] in _GROUP_LEADING_DETERMINERS_WITH_COUNT))):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_words[-1] if has_plural_determiner else head_words[-1].rstrip("-")
     head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
@@ -668,54 +676,17 @@ def _is_cast_group_alias(alias):
 
 def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None, *, contested=()):
     """Return a refusal reason when an attested group/plural row merges two or more aliases (#3481)."""
-    from three_pass_generate import is_cast_alias_allowed
-    prior_map = prior_persons or {}
-    parsed_rows = []
-    group_alias_keys = set()
-    attested = []
-    for row in rows:
-        name = row["name"]
-        name_key = get_speaker_identity_key(name)
-        if not name_key:
+    attested, _, _ = get_cast_attested_in_source(
+        rows, source_text, prior_keys=prior_set, contested=contested)
+    previous = []
+    for key, (owner, _, labels) in (prior_persons or {}).items():
+        if key != owner:
             continue
-        if not (name_key in prior_set or get_cast_label_attestation(name, source_text)):
-            continue
-        owner = prior_map[name_key][0] if name_key in prior_map else name_key
-        attested_aliases = []
-        for alias in row.get("aliases") or ():
-            alias_key = get_speaker_identity_key(alias)
-            if alias_key and (alias_key in prior_set or get_cast_label_attestation(alias, source_text)):
-                attested_aliases.append((alias, alias_key))
-        attested.append((name, name_key, owner, attested_aliases))
-    prior_owners = {key: person[0] for key, person in prior_map.items() if key != person[0]}
-    # Carried and fresh multi-owner contests leave all claimants before group checks.
-    _, effective_contested = _get_effective_alias_claims(
-        prior_owners,
-        ((owner, owner, (alias for alias, _ in aliases)) for _, _, owner, aliases in attested),
-        contested,
-    )
-    for name, name_key, owner, aliases in attested:
-        alias_keys = set()
-        for alias, alias_key in aliases:
-            if alias_key in effective_contested:
-                continue
-            if alias_key == name_key:
-                if owner != name_key and alias != name and _is_cast_group_alias(alias):
-                    group_alias_keys.add(alias_key)
-            elif is_cast_alias_allowed(alias, "CHARACTER"):
-                alias_keys.add(alias_key)
-                if _is_cast_group_or_plural_label(alias):
-                    group_alias_keys.add(alias_key)
-        parsed_rows.append((name, name_key, alias_keys))
-    combined_rows = _resolve_person_combined_aliases(
-        parsed_rows, prior_persons, contested=effective_contested)
-    for component_names, combined in combined_rows.values():
-        if len(combined) >= 2 and (
-            any(_is_cast_group_or_plural_label(label) for label in component_names)
-            or any(key in group_alias_keys for key in combined)
-        ):
-            return _GROUP_TOO_MANY_ALIASES_REASON
-    return None
+        spellings = [labels] if isinstance(labels, str) else labels
+        name = next(label for label in spellings if get_speaker_identity_key(label) == owner)
+        previous.append({"name": name, "aliases": [label for label in spellings if label != name]})
+    _, _, _, refused = _resolve_cast_window(previous, attested, contested)
+    return _GROUP_TOO_MANY_ALIASES_REASON if refused else None
 
 
 def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=()):
@@ -1111,9 +1082,18 @@ def build_incremental_prompt(text, cast, *, instruction=INCREMENTAL_PROMPT):
 
 def merge_cast_window(previous, contribution, contested=frozenset()):
     """Union established identities; drop conflicting aliases and carry contested keys (#3420)."""
-    from three_pass_generate import get_cast_from_data, is_cast_alias_allowed
+    from three_pass_generate import get_cast_from_data
     if previous:
         get_cast_from_data(previous)
+    merged, dropped, conflicts, _ = _resolve_cast_window(previous, contribution, contested)
+    if merged:
+        get_cast_from_data(merged)  # Safety invariant: all owners checked together.
+    return merged, dropped, conflicts
+
+
+def _resolve_cast_window(previous, contribution, contested):
+    """Reserve canonical names before alias claims and preview the exact merge for admission."""
+    from three_pass_generate import is_cast_alias_allowed
     contested_in = frozenset(contested)
     newly_contested = set()
     merged = [{"name": row["name"], "aliases": list(row["aliases"])} for row in previous]
@@ -1185,7 +1165,7 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
             if alias_key in contested_in:
                 dropped.append((alias, name, "contested in an earlier window"))
                 continue
-            if not is_cast_alias_allowed(alias, name):
+            if not is_cast_alias_allowed(alias, "CHARACTER"):
                 dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
                 continue
             if alias_key in canonical_by_key and canonical_by_key[alias_key] != name:
@@ -1201,15 +1181,21 @@ def merge_cast_window(previous, contribution, contested=frozenset()):
                 group_names.add(name)
             accepted_for_name.append(alias)
             existing_alias_keys.add(alias_key)
-    for name, accepted_for_name in accepted_by_name.items():
-        if name in group_names and len(existing_keys_by_name[name]) >= 2:
-            for alias in accepted_for_name:
+    refused = False
+    for name, aliases in accepted_by_name.items():
+        # Protected groups (e.g. THE TWINS) still require a retry for two
+        # people, even though the speaker guard also blocks each single merge.
+        too_many = name in group_names and len(existing_keys_by_name[name]) >= 2
+        if aliases and too_many:
+            refused = True
+        for alias in aliases:
+            if not is_cast_alias_allowed(alias, name):
+                dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
+            elif too_many:
                 dropped.append((alias, name, _GROUP_MERGE_DROPPED_REASON))
-        else:
-            by_name[name]["aliases"].extend(accepted_for_name)
-    if merged:
-        get_cast_from_data(merged)  # Safety invariant: all owners checked together.
-    return merged, dropped, contested_in | newly_contested
+            else:
+                by_name[name]["aliases"].append(alias)
+    return merged, dropped, contested_in | newly_contested, refused
 
 
 def _get_terminal_failure(exc, discarded):
