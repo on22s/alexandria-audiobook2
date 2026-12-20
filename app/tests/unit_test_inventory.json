@@ -3316,6 +3316,7 @@
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_incremental_passes_prior_keys_to_attestation"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_merge_cast_window_continue_branches_keep_later_aliases_and_claims"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_prior_window_or_contested_alias_is_never_promoted"
+    , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_punctuation_only_alias_does_not_hide_later_attested_alias"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_refused_row_aliases_are_recorded_as_dropped"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_self_alias_does_not_stop_row"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_three_window_contested_alias_end_to_end_incremental_and_provenance"

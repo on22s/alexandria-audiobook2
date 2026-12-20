@@ -192,6 +192,12 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
         self.assertEqual([], kept_contested)
         self.assertEqual([("ALLY", "ROBERTA", "its character's name is not attested")], dropped_contested)
 
+    def test_punctuation_only_alias_does_not_hide_later_attested_alias(self):
+        kept, dropped, refused = cast_list.get_cast_attested_in_source(
+            [{"name": "ALICE", "aliases": ["---", "DORA"]}], SYNTHETIC_TEXT)
+        self.assertEqual([{"name": "ALICE", "aliases": ["DORA"]}], kept)
+        self.assertEqual(([], []), (dropped, refused))
+
     def test_self_alias_does_not_stop_row(self):
         # Kills R20: a self-alias is skipped rather than stopping the rest of the row's aliases.
         kept, dropped, refused = cast_list.get_cast_attested_in_source(
@@ -1113,6 +1119,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
     def test_same_key_group_alias_survives_attestation_only_for_prior_allowed_variants(self):
         for name, alias, prior, expected in (
             ("THEMEN", "THE MEN", True, ["THE MEN"]),
+            ("T. HEMEN", "THE MEN", True, ["THE MEN"]),
             ("THEMEN", "THE MEN", False, []),
             ("THE MEN", "THE MEN", True, []),
             ("THEMEN", "THE-MEN", True, ["THE-MEN"]),
