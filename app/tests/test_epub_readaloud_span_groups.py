@@ -377,8 +377,8 @@ class StructuredChunkTests(unittest.TestCase):
             ('ARIA-HIDDEN=" TRUE " aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': ' TRUE '}),
             ('ARIA-HIDDEN="false" Aria-Hidden="true" aria-hidden="false"',
              ['Alder', 'Birch'], {'aria-hidden': 'true'}),
-            ('ARIA-HIDDEN="true" aria-hidden="false" CLASS="Voice"',
-             ['Alder', 'Birch'], {'aria-hidden': 'true', 'class': 'Voice'}),
+            ('ARIA-HIDDEN="true" aria-hidden="false" ACCESSKEY="x" CLASS="Voice"',
+             ['Alder', 'Birch'], {'aria-hidden': 'true', 'accesskey': 'x', 'class': 'Voice'}),
             ('ARIA-HIDDEN="false" aria-hidden="false"',
              ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
         )
