@@ -245,6 +245,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
     def test_3595_ssh_host_lists_stop_before_prose_and_fields(self):
         cases = [
+            # A bare host counts toward the two-host threshold. A user and a protocol do not.
+            ('cache.example, z8', '<redacted>, z8'),
+            ('cache.example, a.lan, z8', '<redacted>, <redacted>, <redacted>'),
+            ('cache.example, a.lan, b.lan, z8', '<redacted>, <redacted>, <redacted>, <redacted>'),
+            ('invalid user test7, HTTP2, a.lan, z8', 'invalid user <redacted>, HTTP2, <redacted>, z8'),
+            ('invalid user test7, HTTP2, a.lan, b.lan, z8',
+             'invalid user <redacted>, HTTP2, <redacted>, <redacted>, <redacted>'),
             ('invalid user zq7, atlas7 port 22', 'invalid user <redacted>, <redacted> port 22'),
             ('invalid user zq7) atlas7 port 22', 'invalid user <redacted>) <redacted> port 22'),
             ('invalid user zq7,atlas7,beta7 port 22', 'invalid user <redacted>,<redacted>,<redacted> port 22'),
@@ -266,6 +273,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
     def test_3595_role_and_count_hosts_hide_repeats(self):
         cases = [
+            # Numeric hosts cannot rely on the repeat pass, which preserves bare counts.
+            ('Connection closed by peer 123 port 22', 'Connection closed by peer <redacted> port 22'),
+            ('Connection closed by peer TLS1.3; Connection reset by server a.lan',
+             'Connection closed by peer TLS1.3; Connection reset by server <redacted>'),
             ('Connection closed by peer atlas.internal port 22', 'Connection closed by peer <redacted> port 22'),
             ('Connection closed by server atlas.internal port 22', 'Connection closed by server <redacted> port 22'),
             ('Connection closed by peer (fe80::1); retry fe80::1',
