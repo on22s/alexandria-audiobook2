@@ -274,6 +274,45 @@ class RecoveryRolesTests(unittest.TestCase):
                         worker.get_interrupted_checkpoint_cut(
                             records, dict(state, segmented=_flip(w_ret, index)), controls)
 
+    def test_retained_symbols_keep_their_spoken_role(self):
+        for symbol in ("⚑", "★", "♪", "♥", "+", "$"):
+            source = CHUNK1_QUOTED.replace("Beside the cellar door,", symbol)
+            options = _options([source])
+            rows = _exact_regions(source)
+            self.assertEqual(dict(type="SPOKEN", text=symbol), rows[3])
+            rows[3] = dict(rows[3], text=f"“{symbol}”")
+            for counts in (None, [len(rows)]):
+                with self.subTest(symbol=symbol, counts=counts):
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        rows, [source], 1, segment_chunk_counts=counts, **options))
+                    self.assertFalse(pq.is_completed_prefix_matching(
+                        _flip(rows, 3), [source], 1, segment_chunk_counts=counts, **options))
+
+    def test_legacy_cut_requires_the_source_opener_on_the_saved_row(self):
+        for first, last in (("“Check the latch.", "Then wait.”"), ("「門を閉めて。", "待って。」")):
+            chunks = [first, last]
+            options = _options(chunks)
+            analysis = next(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))
+            body = first[1:]
+            for text in (first, body, body + last[-1], "«" + body, body + first[0]):
+                rows = [dict(type="NARRATOR", text=text)]
+                with self.subTest(text=text):
+                    self.assertEqual(1 if text == first else None, pq._get_exact_chunk_end(
+                        rows, 0, first, analysis, auto_quote_roles=True, segmentation="auto"))
+                    for counts in (None, [1]):
+                        self.assertEqual(text == first, pq.is_completed_prefix_matching(
+                            rows, chunks, 1, segment_chunk_counts=counts, **options))
+
+    def test_completed_count_cannot_exceed_admitted_chunks(self):
+        source = "She stopped. “Wait!” He turned."
+        rows = _exact_regions(source)
+        options = _options([source], "quotes")
+        self.assertTrue(pq.is_completed_prefix_matching(rows, [source], 1, segment_chunk_counts=[3], **options))
+        for done, counts in ((2, None), (2, [2, 1]), (1, [2, 1]), (-1, None)):
+            with self.subTest(done=done, counts=counts):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    rows, [source], done, segment_chunk_counts=counts, **options))
+
     def test_malformed_and_unhashable_row_types_return_false_without_raising(self):
         options = _options([CHUNK1_QUOTED])
         rows = _exact_regions(CHUNK1_QUOTED)
