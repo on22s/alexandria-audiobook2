@@ -180,3 +180,144 @@ class RescueBudgetTests(unittest.TestCase):
         for delta in (-1, 0):
             p = replace(params, context_length=prompt + 1000 + 512 + delta)
             self.assertEqual(delta == 0, tp._rescue_prompt_fits(chunk, before, after, overhead, p))
+
+
+class PlannerBoundaryTests(unittest.TestCase):
+    def test_only_explicit_fresh_plans_upgrade_and_quotes_keep_small_cuts(self):
+        params = LLMGenParams(context_length=8192, segmentation=json.loads('"quotes"'))
+        for size in (12000, 30000):
+            self.assertIs(True, tp.get_context_cut_plan(True, size, params))
+        self.assertEqual(tp.BINARY_TAIL_RANK_CUT_PLAN, tp.get_context_cut_plan(True, 30001, params))
+        self.assertIs(type(tp.get_context_cut_plan(1, 30001, params)), int)
+
+    def test_small_targets_leave_output_only_overflow_to_preflight(self):
+        source = _synthetic_english_book(18)
+        params = LLMGenParams(context_length=32768, max_tokens=700, hard_max_tokens=700)
+        for plan in (False, True):
+            small = tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=plan)
+            large = tp.get_segment_chunk_records(source, 30001, params, relocate_source_cuts=plan)
+            self.assertEqual(1, len(small))
+            self.assertGreater(len(large), 1)
+
+    def test_native_large_layout_retains_historical_prompt_selection(self):
+        source = _synthetic_english_book(4)
+        params = LLMGenParams(context_length=8192, system_prompt="S" * 27000)
+        with self.assertRaises(TokenBudgetError):
+            tp.get_segment_chunk_records(source, 30000, params)
+        self.assertEqual(1, len(tp.get_segment_chunk_records(source, 30001, params)))
+
+    def test_saved_rank_relocation_does_not_reanalyze_quote_tails(self):
+        left = ("Her badge read Rev. Alder. “Go!” she said. "
+                + "Mira saw the dog sleeping by the old gate in the dark " * 23
+                + "again. Mira ran past the Rev.")
+        source = left + " Alder. “Stop!” she cried."
+        with patch.object(tp, "iter_chunk_quote_analyses", wraps=tp.iter_chunk_quote_analyses) as tails:
+            records = tp.get_segment_chunk_records(source, len(left), LLMGenParams(context_length=8192),
+                                                   relocate_source_cuts=tp.EVENT_PHRASE_RANK_CUT_PLAN)
+        self.assertIn("Rev. Alder.", records[1]["text"])
+        tails.assert_not_called()
+
+    def test_continuation_is_budgeted_in_native_and_binary_layouts(self):
+        source = "Mira turned. “Go home. " + " ".join(
+            f"Walk past gate {i} and count the stones." for i in range(60)) + "”"
+        for plan in (False, True):
+            with patch.object(tp, "does_request_fit_context", wraps=tp.does_request_fit_context) as fit:
+                tp.get_segment_chunk_records(source, 600, LLMGenParams(context_length=8192),
+                                             relocate_source_cuts=plan)
+            self.assertTrue(any("The previous passage ended inside a quotation." in call.args[1]
+                                for call in fit.call_args_list), plan)
+
+    def test_binary_ranking_uses_configured_windows_and_saved_estimate(self):
+        params = LLMGenParams(context_length=32768, reasoning_effort="high")
+        source = "言葉" * 425
+        with patch.object(tp, "_get_rescue_request_budget", wraps=tp._get_rescue_request_budget) as budget:
+            tp.get_segment_chunk_records(source, 12000, params, relocate_source_cuts=True, context_windows=[17, 31])
+        self.assertEqual(2, budget.call_count)
+        for call in budget.call_args_list:
+            row = tp._get_rescue_request_budget(*call.args, **call.kwargs)
+            expected = tp.resolve_completion_ceiling(1, params, source_text=source)
+            self.assertEqual(expected, row["predicted_completion_tokens"])
+
+    def test_rescue_rejection_stops_scoring_and_large_target_searches_alternatives(self):
+        source = _synthetic_english_book(12)
+        params = LLMGenParams(context_length=32768)
+        for size in (30000, 30001):
+            with patch.object(tp, "_get_rescue_request_budget", return_value=None) as budget, \
+                    patch.object(tp, "split_into_chunk_records", wraps=tp.split_into_chunk_records) as split:
+                tp.get_segment_chunk_records(source, size, params, relocate_source_cuts=True, context_windows=[10, 20])
+            self.assertEqual(size > 30000, split.call_count > 1)
+            self.assertEqual(split.call_count, budget.call_count)
+
+    def test_large_target_checks_attribution_before_accepting_top_layout(self):
+        source = _synthetic_english_book(12)
+        params = LLMGenParams(context_length=32768)
+        with patch.object(tp, "does_attribute_layout_fit", side_effect=lambda text, entries, p: len(entries) > 1):
+            small = tp.get_segment_chunk_records(source, 30000, params, relocate_source_cuts=True)
+            large = tp.get_segment_chunk_records(source, 30001, params, relocate_source_cuts=True)
+        self.assertEqual(1, len(small))
+        self.assertGreater(len(large), 1)
+
+    def test_preflight_carries_bracket_roles_without_a_learned_allowance(self):
+        settings = dict(chunk_size=12000, segmentation="llm", segment_output_ratio=3.0, max_tokens=4096,
+                        bracket_roles={"square": "speech"})
+        with patch.object(tp, "_get_three_pass_quote_plan", wraps=tp._get_three_pass_quote_plan) as plan:
+            tp.build_three_pass_request_preflight("[Wait here.]", settings, 8192, 1)
+        params = plan.call_args.args[2]
+        self.assertEqual(settings["bracket_roles"], params.bracket_roles)
+        self.assertEqual(0, params.reasoning_allowance)
+
+
+class RescueWindowTests(unittest.TestCase):
+    def test_saved_layout_window_thresholds_preserve_legacy_rounding(self):
+        # Issued layouts included the unformatted template and a half-chunk echo plus 64 tokens.
+        system = "S" * 511
+        for size in (1001, 1003):
+            chunk = "x" * size
+            chunks = ["B" * 121, chunk, "A" * 86]
+            expected = tp._CONTEXT_SEGMENT_USER.format(before="B" * 63, after="A" * 63, chunk=chunk)
+            prompt = (len(system) + len(tp._CONTEXT_SEGMENT_USER) + size + 126 + 2) // 3
+            total = prompt + (size + 1) // 2 + 64
+            for context, limit, fits in ((total - 1, None, False), (total, None, True),
+                                         (32768, prompt - 1, False), (32768, prompt, True),
+                                         (32768, prompt + 1, True)):
+                with self.subTest(size=size, context=context, limit=limit):
+                    params = LLMGenParams(context_length=context, max_input_tokens=limit)
+                    self.assertEqual([expected] if fits else [], list(
+                        tp._iter_layout_rescue_windows(chunks, 1, system, params, [63])))
+
+    def test_saved_allowance_is_clamped_and_prompt_rounds_up(self):
+        for learned in (-1, 0, 1577):
+            params = LLMGenParams(max_input_tokens=9999, reasoning_effort="high", reasoning_allowance=learned)
+            for length in range(6, 12):
+                row = tp._get_rescue_request_budget(chunk="Hello.", system_chars=3, user_prompt="U" * length,
+                                                    params=params, saved_estimate=True)
+                self.assertEqual(1 + (length + 2) // 3, row["prompt_tokens"])
+                self.assertEqual(512 + max(0, learned), row["predicted_completion_tokens"])
+
+    def test_default_windows_are_used_for_ranking_and_requests(self):
+        params = LLMGenParams(context_length=32768)
+        chunks = ["A lamp stood on the table."]
+        self.assertEqual(3, len(list(tp._iter_layout_rescue_windows(chunks, 0, "Segment.", params))))
+        self.assertEqual(3, len(list(tp._iter_planned_rescue_requests(
+            chunks=chunks, index=0, segment_system="Segment.", params=params))))
+
+    def test_worker_sends_exact_neighbors_and_budgets_carried_quote_policy(self):
+        chunks = ["The gate was open. " * 8, "Wait for the boat.", "The rain stopped. " * 7]
+        analysis = {"auto_quote_spans": [(0, len(chunks[1]))]}
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True, segment_system_prompt="Segment.")
+        system = tp.get_auto_segment_prompt("Segment.")
+        windows = [47, 63]
+        users = [tp._CONTEXT_SEGMENT_USER.format(before=chunks[0][-width:], after=chunks[2][:width],
+                                                chunk=chunks[1]) for width in windows]
+        totals = [(len(system) + len(user) + 2) // 3 + 512 + 512 for user in users]
+        for limit, count in ((totals[0] - 1, 0), (totals[0], 1), (totals[1], 2)):
+            p = replace(params, context_length=limit)
+            rows = list(tp._iter_planned_rescue_requests(chunks, 1, system, p, windows))
+            self.assertEqual(totals[:count], [row["predicted_total_tokens"] for row in rows])
+            with patch.object(tp, "_call_segment", return_value=[]) as send, contextlib.redirect_stdout(io.StringIO()):
+                tp.rescue_chunk_with_context(None, "fixture", chunks, 1, p, windows=windows, quote_analysis=analysis)
+            self.assertEqual([(system, user) for user in users[:count]], [c.args[3:5] for c in send.call_args_list])
+
+    def test_mismatched_window_and_context_counts_fail_loudly(self):
+        with patch.object(tp, "_iter_rescue_contexts", return_value=iter(())), self.assertRaises(ValueError):
+            tp.rescue_chunk_with_context(None, "fixture", ["Wait."], 0, LLMGenParams(), windows=[47])
