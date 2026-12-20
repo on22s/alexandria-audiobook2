@@ -84,7 +84,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
     def get_params(self, **changes):
         return gs.LLMGenParams(max_tokens=10000, hard_max_tokens=16384, context_length=16384,
             temperature=0, structured_output='off', api_retry_limit=0,
-            attribute_system_prompt='ATTRIBUTE', user_prompt_template='{batch}',
+            segment_user_prompt_template='{chunk}', attribute_system_prompt='ATTRIBUTE', user_prompt_template='{batch}',
             instruct_system_prompt='INSTRUCT', instruct_user_prompt_template='{batch}', **changes)
 
     def run_pipeline(self, transport, count=4, words=30, params=None, client=None, **options):
@@ -268,7 +268,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
             {'llm': {'max_output_tokens': 2000}, 'generation': {'max_tokens': 10000}},
             {'context_length': 16384})
         self.assertEqual((2000, 10000), (original.max_tokens, original.task_max_tokens))
-        params = replace(original, attribute_system_prompt='ATTRIBUTE', user_prompt_template='{batch}',
+        params = replace(original, segment_user_prompt_template='{chunk}', attribute_system_prompt='ATTRIBUTE', user_prompt_template='{batch}',
             instruct_system_prompt='INSTRUCT', instruct_user_prompt_template='{batch}',
             structured_output='off', reasoning_allowance=4000, observed_calls=1)
         transport = IndexedTransport()

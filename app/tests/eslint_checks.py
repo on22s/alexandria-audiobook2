@@ -6,8 +6,10 @@ pages with the real config and real ESLint, in a fresh Git repository.
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,16 +70,20 @@ class EslintGateTests(unittest.TestCase):
         pins=None,
         ignores=None,
         config_override=None,
-        link_modules=True,
+        include_modules=True,
         include_lock=True,
         lock_override=None,
+        dest=None,
     ):
-        tools = self.root / "tools-copy"
+        tools = dest if dest is not None else (self.root / "tools-copy")
         shutil.rmtree(tools, ignore_errors=True)
-        tools.mkdir()
-        if link_modules:
-            (tools / "node_modules").symlink_to(eslint_gate.TOOLS / "node_modules",
-                                                target_is_directory=True)
+        tools.mkdir(parents=True)
+        if include_modules:
+            shutil.copytree(
+                eslint_gate.TOOLS / "node_modules",
+                tools / "node_modules",
+                symlinks=True,
+            )
         manifest = json.loads((eslint_gate.TOOLS / "package.json").read_text(encoding="utf-8"))
         if pins is not None:
             manifest["dependencies"] = pins
@@ -99,6 +105,43 @@ class EslintGateTests(unittest.TestCase):
                 config = config.replace("export default [", f"export default [{{ ignores: {ignores} }},")
         (tools / "eslint.config.mjs").write_text(config, encoding="utf-8")
         return tools
+
+    @contextlib.contextmanager
+    def _replace_manifest(self, path, payload):
+        original_mode = stat.S_IMODE(path.stat().st_mode)
+        original = path.read_bytes()
+        try:
+            if payload == "directory":
+                path.unlink()
+                path.mkdir()
+            elif payload == "unreadable":
+                path.chmod(0)
+            else:
+                path.write_bytes(payload)
+            yield
+        finally:
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                path.rmdir()
+            path.touch(exist_ok=True)
+            path.chmod(original_mode)
+            path.write_bytes(original)
+
+    @contextlib.contextmanager
+    def _park_as_symlink(self, path, tools):
+        parked = tools / f".parked-{path.name}"
+        self.assertFalse(path.is_symlink(), str(path))
+        self.assertFalse(parked.exists(), str(parked))
+        is_dir = path.is_dir()
+        path.rename(parked)
+        try:
+            path.symlink_to(parked, target_is_directory=is_dir)
+            yield parked
+        finally:
+            if path.is_symlink():
+                path.unlink()
+            parked.rename(path)
 
     def test_braced_if_for_while_else_and_do_pass(self):
         source = (
@@ -575,12 +618,13 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("app/static/index.html:1:58: fatal Parsing error", output)
 
     def test_missing_eslint_binary_and_node_fail_closed(self):
-        empty = self.copy_tools(link_modules=False)
+        empty = self.copy_tools(include_modules=False)
         output = self.check("const ok = true;\n", 2, tools=empty)
         self.assertIn("eslint is not installed", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        self.assertIn("node_modules/eslint/package.json", output)
+        self.assertIn(eslint_gate.INSTALL, output)
 
-        no_bin = self.copy_tools(link_modules=False)
+        no_bin = self.copy_tools(include_modules=False)
         manifest = json.loads((eslint_gate.TOOLS / "package.json").read_text(encoding="utf-8"))
         for name, version in manifest["dependencies"].items():
             pkg = no_bin / "node_modules" / name / "package.json"
@@ -588,41 +632,64 @@ class EslintGateTests(unittest.TestCase):
             pkg.write_text(json.dumps({"version": version}), encoding="utf-8")
         output = self.check("const ok = true;\n", 2, tools=no_bin)
         self.assertIn("ESLint executable is missing", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        self.assertIn(eslint_gate.INSTALL, output)
 
         with patch.object(eslint_gate.shutil, "which", return_value=None):
             output = self.check("const ok = true;\n", 2)
         self.assertIn("node is not on PATH", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        self.assertIn(eslint_gate.INSTALL, output)
 
     def test_version_mismatches_and_missing_pins_fail_closed(self):
-        self.check("const ok = true;\n", 0, tools=self.copy_tools())
+        tools = self.copy_tools()
+        self.check("const ok = true;\n", 0, tools=tools)
+        manifest_path = tools / "package.json"
+        base_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
         for name, version in pins.items():
             with self.subTest(package=name):
-                mismatch = self.copy_tools(pins={**pins, name: "0.0.0"})
-                output = self.check(SHARED, 2, tools=mismatch)
+                manifest_path.write_text(
+                    json.dumps({**base_manifest, "dependencies": {**pins, name: "0.0.0"}}),
+                    encoding="utf-8",
+                )
+                output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(f"Required version: {name} 0.0.0, installed {version}", output)
-                self.assertIn("npm --prefix tools/eslint ci", output)
+                self.assertIn(f"node_modules/{name}/package.json", output)
+                self.assertIn(eslint_gate.INSTALL, output)
 
-                missing = self.copy_tools(pins={k: v for k, v in pins.items() if k != name})
-                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=missing))
+                manifest_path.write_text(
+                    json.dumps({**base_manifest, "dependencies": {k: v for k, v in pins.items() if k != name}}),
+                    encoding="utf-8",
+                )
+                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=tools))
 
-                empty_pin = self.copy_tools(pins={**pins, name: ""})
-                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=empty_pin))
+                manifest_path.write_text(
+                    json.dumps({**base_manifest, "dependencies": {**pins, name: ""}}),
+                    encoding="utf-8",
+                )
+                self.assertIn(f"must pin {name}", self.check(SHARED, 2, tools=tools))
 
-        bad_manifest = self.copy_tools()
-        (bad_manifest / "package.json").write_text("[]", encoding="utf-8")
-        self.assertIn("must contain a JSON object", self.check(SHARED, 2, tools=bad_manifest))
+        manifest_path.write_text("[]", encoding="utf-8")
+        output = self.check(SHARED, 2, tools=tools)
+        self.assertIn("must contain a JSON object", output)
+        self.assertIn("Restore", output)
+        self.assertIn(eslint_gate.INSTALL, output)
 
     def test_package_lock_validation_fails_closed_with_installed_modules(self):
-        missing = self.copy_tools(include_lock=False)
-        output = self.check(SHARED, 2, tools=missing)
-        self.assertIn("package-lock.json", output)
+        tools = self.copy_tools()
+        lock_path = tools / "package-lock.json"
+        base_lock = json.loads(lock_path.read_text(encoding="utf-8"))
 
-        corrupt = self.copy_tools(lock_override="{not valid json")
-        output = self.check(SHARED, 2, tools=corrupt)
+        lock_path.unlink()
+        output = self.check(SHARED, 2, tools=tools)
+        self.assertIn("package-lock.json", output)
+        self.assertIn("Restore", output)
+        self.assertIn(eslint_gate.INSTALL, output)
+
+        lock_path.write_text("{not valid json", encoding="utf-8")
+        output = self.check(SHARED, 2, tools=tools)
         self.assertIn("ESLint gate failed:", output)
+        self.assertIn("Restore", output)
+        self.assertIn(eslint_gate.INSTALL, output)
 
         for label, bad_lock, expected in (
             ("not_object", "[]", "must contain a packages object"),
@@ -630,90 +697,593 @@ class EslintGateTests(unittest.TestCase):
             ("missing_root_deps", {"packages": {}}, "must declare root dependencies"),
         ):
             with self.subTest(case=label):
-                tools = self.copy_tools(lock_override=bad_lock)
-                self.assertIn(expected, self.check(SHARED, 2, tools=tools))
+                lock_path.write_text(
+                    bad_lock if isinstance(bad_lock, str) else json.dumps(bad_lock),
+                    encoding="utf-8",
+                )
+                output = self.check(SHARED, 2, tools=tools)
+                self.assertIn(expected, output)
+                self.assertIn("Restore", output)
+                self.assertIn(eslint_gate.INSTALL, output)
 
-        base_lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
         pins = {"eslint": "10.17.0", "parse5": "8.1.1", "entities": "9.0.0"}
         for name, version in pins.items():
             with self.subTest(locked_version_mismatch=name):
                 altered = json.loads(json.dumps(base_lock))
                 altered["packages"][f"node_modules/{name}"]["version"] = "0.0.0"
-                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                lock_path.write_text(json.dumps(altered), encoding="utf-8")
+                output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(f"locks {name} 0.0.0, expected {version}", output)
 
             with self.subTest(locked_entry_missing=name):
                 altered = json.loads(json.dumps(base_lock))
                 del altered["packages"][f"node_modules/{name}"]
-                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                lock_path.write_text(json.dumps(altered), encoding="utf-8")
+                output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(f"locks {name} None, expected {version}", output)
 
             with self.subTest(root_dep_mismatch=name):
                 altered = json.loads(json.dumps(base_lock))
                 altered["packages"][""]["dependencies"][name] = "0.0.0"
-                output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=altered))
+                lock_path.write_text(json.dumps(altered), encoding="utf-8")
+                output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(f"root pin for {name} is 0.0.0, expected {version}", output)
+                self.assertIn("Restore the tracked manifest file in tools/eslint", output)
+                self.assertIn(eslint_gate.INSTALL, output)
 
     def test_truncated_lock_fails_with_installed_modules(self):
-        lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        tools = self.copy_tools()
+        lock_path = tools / "package-lock.json"
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
         packages = lock["packages"]
         direct = {f"node_modules/{name}" for name in packages[""]["dependencies"]}
         lock["packages"] = {key: packages[key] for key in direct | {""}}
-        tools = self.copy_tools(lock_override=lock)
+        lock_path.write_text(json.dumps(lock), encoding="utf-8")
         self.assertTrue((tools / "node_modules/eslint/bin/eslint.js").is_file())
         self.assertIn("package-lock.json", self.check(SHARED, 2, tools=tools))
 
         lock["packages"] = packages
         packages[""]["dependencies"]["missing-root-package"] = "1"
-        self.assertIn("missing-root-package", self.check(SHARED, 2, tools=self.copy_tools(lock_override=lock)))
-
-    def _copy_tools_with_mutable_node_modules(self, *, lock_override=None, expand=(), omit=()):
-        tools = self.copy_tools(link_modules=False, lock_override=lock_override)
-        source_modules = eslint_gate.TOOLS / "node_modules"
-        target_modules = tools / "node_modules"
-        target_modules.mkdir()
-        expand_set = set(expand)
-        omit_set = set(omit)
-        for entry in source_modules.iterdir():
-            if entry.name in omit_set:
-                continue
-            dest = target_modules / entry.name
-            if entry.name in expand_set and entry.is_dir():
-                dest.mkdir()
-                for child in entry.iterdir():
-                    (dest / child.name).symlink_to(child, target_is_directory=child.is_dir())
-            else:
-                dest.symlink_to(entry, target_is_directory=entry.is_dir())
-        return tools
+        lock_path.write_text(json.dumps(lock), encoding="utf-8")
+        self.assertIn("missing-root-package", self.check(SHARED, 2, tools=tools))
 
     def test_installed_transitive_package_versions_match_lock(self):
-        base_lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
+        tools = self.copy_tools()
+        lock_path = tools / "package-lock.json"
+        base_lock_text = lock_path.read_text(encoding="utf-8")
+        base_lock = json.loads(base_lock_text)
         uri_version = base_lock["packages"]["node_modules/uri-js"]["version"]
 
-        bad_lock = json.loads(json.dumps(base_lock))
+        bad_lock = json.loads(base_lock_text)
         bad_lock["packages"]["node_modules/uri-js"]["version"] = "0.0.0"
-        output = self.check(SHARED, 2, tools=self.copy_tools(lock_override=bad_lock))
-        self.assertIn(f"Required version: node_modules/uri-js 0.0.0, installed {uri_version}", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        lock_path.write_text(json.dumps(bad_lock), encoding="utf-8")
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn(f"Required version: node_modules/uri-js 0.0.0, installed {uri_version}", output)
+            self.assertIn("node_modules/uri-js/package.json", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            lock_path.write_text(base_lock_text, encoding="utf-8")
 
-        missing_pkg = self._copy_tools_with_mutable_node_modules(omit=("uri-js",))
-        output = self.check(SHARED, 2, tools=missing_pkg)
-        self.assertIn("node_modules/uri-js is not installed", output)
-        self.assertIn("npm --prefix tools/eslint ci", output)
+        uri_dir = tools / "node_modules" / "uri-js"
+        parked = tools / ".parked-missing-uri-js"
+        uri_dir.rename(parked)
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("node_modules/uri-js is not installed", output)
+            self.assertIn("node_modules/uri-js/package.json", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            parked.rename(uri_dir)
 
+        pkg_json = uri_dir / "package.json"
         for manifest_body, expected in (
             (json.dumps({"version": "9.9.9"}),
              f"Required version: node_modules/uri-js {uri_version}, installed 9.9.9"),
             ("[]", f"Required version: node_modules/uri-js {uri_version}, installed None"),
         ):
             with self.subTest(manifest_body=manifest_body):
-                tampered = self._copy_tools_with_mutable_node_modules(expand=("uri-js",))
-                pkg_json = tampered / "node_modules" / "uri-js" / "package.json"
-                pkg_json.unlink()
-                pkg_json.write_text(manifest_body, encoding="utf-8")
-                output = self.check(SHARED, 2, tools=tampered)
+                with self._replace_manifest(pkg_json, manifest_body.encode("utf-8")):
+                    output = self.check(SHARED, 2, tools=tools)
                 self.assertIn(expected, output)
-                self.assertIn("npm --prefix tools/eslint ci", output)
+                self.assertIn("node_modules/uri-js/package.json", output)
+                self.assertIn(eslint_gate.INSTALL, output)
+
+    def test_malformed_and_unreadable_package_manifests_report_path_and_repair_command(self):
+        tools = self.copy_tools()
+        lock = json.loads((tools / "package-lock.json").read_text(encoding="utf-8"))
+        uri_version = lock["packages"]["node_modules/uri-js"]["version"]
+        hookified_version = lock["packages"]["node_modules/qified/node_modules/hookified"]["version"]
+
+        # Direct, transitive, and locked nested dependencies: all malformed, structural,
+        # directory, and symlink manifest defects must emit exit 2, exact package.json path,
+        # and the full repair command.
+        for pkg, label, version in (
+            ("eslint", "eslint", "10.17.0"),
+            ("uri-js", "node_modules/uri-js", uri_version),
+            ("qified/node_modules/hookified", "node_modules/qified/node_modules/hookified", hookified_version),
+        ):
+            pkg_json = tools / "node_modules" / pkg / "package.json"
+            rel_manifest = f"node_modules/{pkg}/package.json"
+            for case, payload, expected in (
+                ("invalid_json", b"{not valid json", "is not valid JSON"),
+                ("non_utf8", b"\xff\xfe{\"version\":\"1\"}", "is not valid UTF-8"),
+                ("array_json", b"[]", "must contain a JSON object"),
+                ("null_json", b"null", "must contain a JSON object"),
+                ("empty_object", b"{}", f"Required version: {label} {version}, installed None"),
+                ("missing_version", b'{"name":"sample"}', f"Required version: {label} {version}, installed None"),
+                ("numeric_version", b'{"version":42}', f"Required version: {label} {version}, installed 42"),
+                ("wrong_version", b'{"version":"9.9.9"}', f"Required version: {label} {version}, installed 9.9.9"),
+                ("directory", "directory", "expected a file, found a directory"),
+            ):
+                with self.subTest(pkg=pkg, case=case):
+                    with self._replace_manifest(pkg_json, payload):
+                        output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn(rel_manifest, output)
+                    self.assertIn(expected, output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                    self.assertNotIn("Traceback (most recent call last)", output)
+
+            with self.subTest(pkg=pkg, case="symlink_manifest"):
+                with self._park_as_symlink(pkg_json, tools):
+                    output = self.check(SHARED, 2, tools=tools)
+                self.assertIn(rel_manifest, output)
+                self.assertIn("symlink", output)
+                self.assertIn(eslint_gate.INSTALL, output)
+                self.assertNotIn("Traceback (most recent call last)", output)
+
+        # Unreadable installed manifest (read_text, is_file, and is_symlink OSError paths).
+        target_pj = tools / "node_modules" / "uri-js" / "package.json"
+        orig_read_text = Path.read_text
+        orig_is_file = Path.is_file
+        orig_is_symlink = Path.is_symlink
+
+        def fail_read(path_self, *args, **kwargs):
+            if path_self == target_pj:
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_read_text(path_self, *args, **kwargs)
+
+        def fail_is_file(path_self):
+            if path_self == target_pj:
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_is_file(path_self)
+
+        def fail_is_symlink(path_self):
+            if path_self == target_pj:
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_is_symlink(path_self)
+
+        for label, attr, side_effect in (
+            ("read_text", "read_text", fail_read),
+            ("is_file", "is_file", fail_is_file),
+            ("is_symlink", "is_symlink", fail_is_symlink),
+        ):
+            with self.subTest(unreadable=label):
+                with patch.object(Path, attr, side_effect):
+                    output = self.check(SHARED, 2, tools=tools)
+                self.assertIn("cannot read", output)
+                self.assertIn("node_modules/uri-js/package.json", output)
+                self.assertIn(eslint_gate.INSTALL, output)
+
+        # Root package.json and package-lock.json: all 6 failure modes emit exit 2,
+        # manifest path, restore guidance, and full repair command with zero tracebacks.
+        root_cases = {
+            "package.json": (
+                ("invalid_json", b"{bad", "is not valid JSON"),
+                ("non_utf8", b"\xff\xfe", "is not valid UTF-8"),
+                ("non_object", b"[]", "must contain a JSON object"),
+                ("invalid_shape", b"{}", "must pin eslint in dependencies"),
+                ("directory", "directory", "cannot read"),
+            ),
+            "package-lock.json": (
+                ("invalid_json", b"{bad", "is not valid JSON"),
+                ("non_utf8", b"\xff\xfe", "is not valid UTF-8"),
+                ("non_object", b"[]", "must contain a packages object"),
+                ("invalid_shape", b"{}", "must contain a packages object"),
+                ("directory", "directory", "cannot read"),
+            ),
+        }
+        for fname, cases in root_cases.items():
+            target = tools / fname
+            for case, payload, expected in cases:
+                with self.subTest(root_file=fname, case=case):
+                    with self._replace_manifest(target, payload):
+                        output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn(str(target), output)
+                    self.assertIn(expected, output)
+                    self.assertIn("Restore", output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                    self.assertNotIn("Traceback (most recent call last)", output)
+
+            with self.subTest(root_file=fname, case="unreadable"):
+                def fail_root_read(path_self, *args, _target=target, **kwargs):
+                    if path_self == _target:
+                        raise PermissionError(13, "denied", str(path_self))
+                    return orig_read_text(path_self, *args, **kwargs)
+
+                with patch.object(Path, "read_text", fail_root_read):
+                    output = self.check(SHARED, 2, tools=tools)
+                self.assertIn(str(target), output)
+                self.assertIn("cannot read", output)
+                self.assertIn("Restore", output)
+                self.assertIn(eslint_gate.INSTALL, output)
+                self.assertNotIn("Traceback (most recent call last)", output)
+
+        self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+
+    def test_unexpected_and_shadowing_node_modules_fail_with_path_and_repair_command(self):
+        tools = self.copy_tools()
+        nm = tools / "node_modules"
+
+        # Clean install with legitimate nested packages, .bin symlinks, .package-lock.json,
+        # and nested .bin (with a symlink inside) passes.
+        qnm_bin = nm / "qified" / "node_modules" / ".bin"
+        qnm_bin.mkdir()
+        (qnm_bin / "hookified-bin").symlink_to("../hookified/package.json")
+        try:
+            self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+        finally:
+            shutil.rmtree(qnm_bin)
+
+        uri_version = json.loads(
+            (tools / "package-lock.json").read_text(encoding="utf-8")
+        )["packages"]["node_modules/uri-js"]["version"]
+
+        # Stale, matching, malformed, scoped, empty, .bin, and symlink nested shadows under ajv.
+        ajv_nm = nm / "ajv" / "node_modules"
+        ajv_cases = [
+            ("stale_uri", "uri-js/package.json", json.dumps({"version": "4.2.2"}),
+             "ajv/node_modules/uri-js"),
+            ("same_version_uri", "uri-js/package.json", json.dumps({"version": uri_version}),
+             "ajv/node_modules/uri-js"),
+            ("bad_json_uri", "uri-js/package.json", "{bad", "ajv/node_modules/uri-js"),
+            ("scoped_pkg", "@scope/pkg/package.json", json.dumps({"version": "0.1.0"}),
+             "ajv/node_modules/@scope/pkg"),
+            ("scoped_locked_name", "@eslint-community/eslint-utils/package.json",
+             json.dumps({"version": "4.10.1"}), "ajv/node_modules/@eslint-community/eslint-utils"),
+            ("scope_file", "@file", "not a dir", "ajv/node_modules/@file"),
+            ("bin_dir", ".bin/fake", "", "ajv/node_modules/.bin"),
+        ]
+        for label, rel, body, expected_path in ajv_cases:
+            with self.subTest(case=label):
+                dest = ajv_nm / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    dest.write_text(body, encoding="utf-8")
+                    output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn(expected_path, output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                finally:
+                    shutil.rmtree(ajv_nm)
+
+        for label, setup in (
+            ("empty_scope", lambda p: (p / "@empty-scope").mkdir(parents=True)),
+            ("empty_nm", lambda p: p.mkdir(parents=True)),
+            ("broken_symlink_nm", lambda p: p.symlink_to(self.root / "missing-target")),
+            ("dir_symlink_nm", lambda p: p.symlink_to(self.root, target_is_directory=True)),
+        ):
+            with self.subTest(case=label):
+                try:
+                    setup(ajv_nm)
+                    output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn("ajv/node_modules", output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                finally:
+                    if ajv_nm.is_symlink():
+                        ajv_nm.unlink()
+                    elif ajv_nm.exists():
+                        shutil.rmtree(ajv_nm)
+
+        # Deep subpath nested node_modules inside a package.
+        deep_nm = nm / "ajv" / "lib" / "node_modules"
+        deep_pkg = deep_nm / "uri-js" / "package.json"
+        deep_pkg.parent.mkdir(parents=True)
+        try:
+            deep_pkg.write_text(json.dumps({"version": "4.2.2"}), encoding="utf-8")
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("ajv/lib/node_modules", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            shutil.rmtree(deep_nm)
+
+        # Extra nested package (or empty scope) alongside a legitimate locked nested package.
+        qnm = nm / "qified" / "node_modules"
+        for label, rel in (("unscoped", "uri-js"), ("scoped", "@scope/shadow")):
+            with self.subTest(beside_legit=label):
+                extra = qnm / rel / "package.json"
+                extra.parent.mkdir(parents=True)
+                try:
+                    extra.write_text(json.dumps({"version": "0.1.0"}), encoding="utf-8")
+                    output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn(f"qified/node_modules/{rel}", output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                finally:
+                    shutil.rmtree(qnm / rel.split("/", 1)[0])
+
+        empty_qscope = qnm / "@empty-scope"
+        empty_qscope.mkdir()
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("qified/node_modules/@empty-scope", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            empty_qscope.rmdir()
+
+        # Depth-3 nested package inside a legitimate nested package.
+        depth3_nm = qnm / "hookified" / "node_modules"
+        extra3 = depth3_nm / "extra" / "package.json"
+        extra3.parent.mkdir(parents=True)
+        try:
+            extra3.write_text(json.dumps({"version": "0.1.0"}), encoding="utf-8")
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("qified/node_modules/hookified/node_modules/extra", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            shutil.rmtree(depth3_nm)
+
+        # Unexpected top-level package, scoped package, hidden entry, empty scope,
+        # regular file directly under node_modules, and unlisted symlink.
+        for label, rel, cleanup_rel in (
+            ("extra_root", "extra-pkg/package.json", "extra-pkg"),
+            ("extra_scoped_root", "@eslint/extra-pkg/package.json", "@eslint/extra-pkg"),
+            ("extra_dot_root", ".staging/package.json", ".staging"),
+        ):
+            with self.subTest(root_extra=label):
+                extra = nm / rel
+                extra.parent.mkdir(parents=True)
+                try:
+                    extra.write_text(json.dumps({"version": "1.0.0"}), encoding="utf-8")
+                    output = self.check(SHARED, 2, tools=tools)
+                    self.assertIn(f"node_modules/{cleanup_rel}", output)
+                    self.assertIn(eslint_gate.INSTALL, output)
+                finally:
+                    shutil.rmtree(nm / cleanup_rel)
+
+        empty_scope_root = nm / "@empty-scope"
+        empty_scope_root.mkdir()
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("node_modules/@empty-scope", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            empty_scope_root.rmdir()
+
+        extra_regular_file = nm / "unexpected-extra.txt"
+        extra_regular_file.write_text("stray file", encoding="utf-8")
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("node_modules/unexpected-extra.txt", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            extra_regular_file.unlink()
+
+        unlisted_link = nm / "external-probe"
+        unlisted_link.symlink_to(self.root, target_is_directory=True)
+        try:
+            output = self.check(SHARED, 2, tools=tools)
+            self.assertIn("node_modules/external-probe", output)
+            self.assertIn(eslint_gate.INSTALL, output)
+        finally:
+            unlisted_link.unlink()
+
+        # Symlinks at locked node_modules, top-level package, scope, scoped package,
+        # nested node_modules, and nested package locations must all fail closed.
+        for label, target, expected_sub in (
+            ("root_node_modules", nm, "node_modules"),
+            ("locked_top_pkg", nm / "uri-js", "node_modules/uri-js"),
+            ("locked_scope", nm / "@eslint", "node_modules/@eslint"),
+            ("locked_scoped_pkg", nm / "@eslint" / "core", "node_modules/@eslint/core"),
+            ("locked_nested_nm", nm / "qified" / "node_modules", "node_modules/qified/node_modules"),
+            ("locked_nested_pkg", nm / "qified" / "node_modules" / "hookified",
+             "node_modules/qified/node_modules/hookified"),
+        ):
+            with self.subTest(locked_symlink=label):
+                with self._park_as_symlink(target, tools):
+                    output = self.check(SHARED, 2, tools=tools)
+                self.assertIn(expected_sub, output)
+                self.assertIn("symlink", output)
+                self.assertIn(eslint_gate.INSTALL, output)
+                self.assertNotIn("Traceback (most recent call last)", output)
+
+        # OSError while inspecting node_modules, a scope dir, or walking a package.
+        orig_iterdir = Path.iterdir
+        orig_is_dir = Path.is_dir
+        orig_walk = eslint_gate.os.walk
+
+        def fail_nm_iterdir(path_self):
+            if path_self == nm:
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_iterdir(path_self)
+
+        def fail_scope_is_dir(path_self):
+            if path_self == nm / "@eslint":
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_is_dir(path_self)
+
+        def fail_scope_iterdir(path_self):
+            if path_self == nm / "@eslint":
+                raise PermissionError(13, "denied", str(path_self))
+            return orig_iterdir(path_self)
+
+        def fail_walk(top, followlinks=False, onerror=None):
+            if Path(top) == nm / "ajv" and onerror is not None:
+                onerror(PermissionError(13, "denied", top))
+            return orig_walk(top, followlinks=followlinks, onerror=onerror)
+
+        for label, target_obj, attr, side_effect, expected_sub in (
+            ("nm_iterdir", Path, "iterdir", fail_nm_iterdir, "node_modules"),
+            ("scope_is_dir", Path, "is_dir", fail_scope_is_dir, "@eslint"),
+            ("scope_iterdir", Path, "iterdir", fail_scope_iterdir, "@eslint"),
+            ("pkg_walk", eslint_gate.os, "walk", fail_walk, "node_modules/ajv"),
+        ):
+            with self.subTest(inspect_error=label):
+                with patch.object(target_obj, attr, side_effect):
+                    output = self.check(SHARED, 2, tools=tools)
+                self.assertIn("cannot inspect", output)
+                self.assertIn(expected_sub, output)
+                self.assertIn(eslint_gate.INSTALL, output)
+
+        self.assertIn("0 findings", self.check(SHARED, 0, tools=tools))
+
+    def _prepare_cli(self):
+        self.script.write_text(SHARED, encoding="utf-8")
+        tools = self.copy_tools(dest=self.root / "tools" / "eslint")
+        cli = self.root / "app" / "eslint_gate.py"
+        shutil.copyfile(eslint_gate.__file__, cli)
+
+        def run_cli():
+            result = subprocess.run(
+                [sys.executable, str(cli)], cwd=self.root, capture_output=True, text=True,
+                env={**os.environ, "PYTHONINTMAXSTRDIGITS": "4300"},
+            )
+            return result.returncode, result.stdout + result.stderr
+
+        return tools, run_cli
+
+    def test_cli_manifest_parser_errors_and_root_pin_repair(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
+        lock_path = tools / "package-lock.json"
+        install = "npm --prefix tools/eslint ci --ignore-scripts --no-audit --no-fund"
+        restore = "Restore the tracked manifest file in tools/eslint"
+        for manifest in (
+            tools / "package.json", lock_path, nm / "eslint/package.json",
+            nm / "uri-js/package.json", nm / "qified/node_modules/hookified/package.json",
+        ):
+            # Keep the real pins intact so accepting a bad token can produce a false pass.
+            original = manifest.read_bytes().rstrip()
+            self.assertTrue(original.endswith(b"}"))
+            for case, token in (
+                ("zero", b"0"), ("NaN", b"NaN"), ("Infinity", b"Infinity"),
+                ("-Infinity", b"-Infinity"), ("deep", b"[" * 2000 + b"]" * 2000),
+                ("integer", b"1" + b"0" * 5000),
+            ):
+                with self.subTest(manifest=manifest, case=case):
+                    payload = original[:-1] + b',"probe":' + token + b'}'
+                    with self._replace_manifest(manifest, payload):
+                        rc, out = run_cli()
+                    if case == "zero":
+                        self.assertEqual(0, rc, out)
+                        self.assertIn("ESLint checked 3 files, 0 findings", out)
+                        continue
+                    self.assertEqual(2, rc, out)
+                    self.assertIn(f"{manifest} is not valid JSON", out)
+                    if case in ("NaN", "Infinity", "-Infinity"):
+                        self.assertIn(f"Invalid JSON constant: {case}", out)
+                    if manifest.parent == tools:
+                        self.assertIn(restore, out)
+                    self.assertIn(install, out)
+                    self.assertNotIn("Traceback", out)
+
+        lock = json.loads(lock_path.read_bytes())
+        lock["packages"][""]["dependencies"]["eslint"] = "0.0.0"
+        with self._replace_manifest(lock_path, json.dumps(lock).encode()):
+            rc, out = run_cli()
+        self.assertEqual(2, rc, out)
+        self.assertIn(f"{lock_path} root pin for eslint is 0.0.0", out)
+        self.assertIn(restore, out)
+        self.assertIn(install, out)
+
+    def test_cli_names_broken_locked_links_before_reading_manifests(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
+        for link, destination in (
+            (nm / "eslint", "missing"), (nm / "uri-js", "missing"),
+            (nm / "qified/node_modules/hookified", "missing"),
+            (nm / "@eslint", "@eslint"), (nm / "@eslint/core", "core"),
+            (nm, "node_modules"), (nm / "qified/node_modules", "node_modules"),
+        ):
+            with self.subTest(link=link):
+                with self._park_as_symlink(link, tools):
+                    link.unlink()
+                    link.symlink_to(destination, target_is_directory=True)
+                    rc, out = run_cli()
+                self.assertEqual(2, rc, out)
+                self.assertIn("symlink", out)
+                self.assertTrue(out.splitlines()[0].endswith(f": {link}"), out)
+                self.assertIn(eslint_gate.INSTALL, out)
+                self.assertNotIn("Traceback", out)
+
+    def test_cli_refusals_for_symlinks_manifests_and_extra_files(self):
+        tools, run_cli = self._prepare_cli()
+        nm = tools / "node_modules"
+        rc, out = run_cli()
+        self.assertEqual(0, rc, out)
+        self.assertIn("ESLint checked 3 files, 0 findings", out)
+
+        # Locked symlink escapes: top-level package, scope, nested package, and manifest.
+        for label, target, expected_rel in (
+            ("locked_top_pkg", nm / "uri-js", "tools/eslint/node_modules/uri-js"),
+            ("locked_scope", nm / "@eslint", "tools/eslint/node_modules/@eslint"),
+            ("locked_nested_pkg", nm / "qified" / "node_modules" / "hookified",
+             "tools/eslint/node_modules/qified/node_modules/hookified"),
+            ("locked_manifest", nm / "uri-js" / "package.json",
+             "tools/eslint/node_modules/uri-js/package.json"),
+        ):
+            with self.subTest(cli_symlink=label):
+                with self._park_as_symlink(target, tools):
+                    rc, out = run_cli()
+                self.assertEqual(2, rc, out)
+                self.assertIn(expected_rel, out)
+                self.assertIn(eslint_gate.INSTALL, out)
+                self.assertNotIn("Traceback (most recent call last)", out)
+
+        # Installed manifest refusals must include exact package.json path on CLI.
+        for pkg in ("eslint", "uri-js", "qified/node_modules/hookified"):
+            manifest = nm / pkg / "package.json"
+            expected_rel = f"tools/eslint/node_modules/{pkg}/package.json"
+            for case, payload in (
+                ("directory", "directory"),
+                ("empty", b"{}"),
+                ("missing_version", b'{"name":"sample"}'),
+                ("numeric_version", b'{"version":42}'),
+            ):
+                with self.subTest(cli_installed=pkg, case=case):
+                    with self._replace_manifest(manifest, payload):
+                        rc, out = run_cli()
+                    self.assertEqual(2, rc, out)
+                    self.assertIn(expected_rel, out)
+                    self.assertIn(eslint_gate.INSTALL, out)
+                    self.assertNotIn("Traceback (most recent call last)", out)
+
+        # Tracked root manifest refusals: all 6 failure modes on both files via CLI.
+        root_payloads = [
+            ("json", b"{oops"),
+            ("utf8", b"\xff"),
+            ("non_object", b"[]"),
+            ("invalid_shape", b"{}"),
+            ("directory", "directory"),
+        ]
+        if getattr(os, "geteuid", lambda: 1)() != 0:
+            root_payloads.append(("unreadable", "unreadable"))
+        for fname in ("package.json", "package-lock.json"):
+            manifest = tools / fname
+            expected_rel = f"tools/eslint/{fname}"
+            for case, payload in root_payloads:
+                with self.subTest(cli_root=fname, case=case):
+                    with self._replace_manifest(manifest, payload):
+                        rc, out = run_cli()
+                    self.assertEqual(2, rc, out)
+                    self.assertIn(expected_rel, out)
+                    self.assertIn("Restore", out)
+                    self.assertIn(eslint_gate.INSTALL, out)
+                    self.assertNotIn("Traceback (most recent call last)", out)
+
+        # Unexpected regular file directly under node_modules via CLI.
+        stray = nm / "unexpected-regular.txt"
+        stray.write_text("stray", encoding="utf-8")
+        try:
+            rc, out = run_cli()
+        finally:
+            stray.unlink()
+        self.assertEqual(2, rc, out)
+        self.assertIn("tools/eslint/node_modules/unexpected-regular.txt", out)
+        self.assertIn(eslint_gate.INSTALL, out)
+        self.assertNotIn("Traceback (most recent call last)", out)
+
+        rc, out = run_cli()
+        self.assertEqual(0, rc, out)
+        self.assertIn("ESLint checked 3 files, 0 findings", out)
 
     def test_nested_and_hoisted_lock_dependencies(self):
         lock = json.loads((eslint_gate.TOOLS / "package-lock.json").read_text(encoding="utf-8"))
@@ -724,8 +1294,7 @@ class EslintGateTests(unittest.TestCase):
         packages[parent]["dependencies"]["@fixture/child"] = "1"
         packages[child] = {"version": "1", "dependencies": {"leaf": "1", "eslint": "*"}}
         packages[leaf] = {"version": "1"}
-        nested_tools = self._copy_tools_with_mutable_node_modules(
-            lock_override=lock, expand=("eslint",))
+        nested_tools = self.copy_tools(lock_override=lock)
         for rel in (child, leaf):
             pkg = nested_tools / rel / "package.json"
             pkg.parent.mkdir(parents=True)
