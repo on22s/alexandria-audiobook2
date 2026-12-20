@@ -155,9 +155,17 @@ def _is_cast_group_or_plural_label(name):
     phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
     if not phrase:
         return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase):
+    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
         return False
+    head_words = head_text.lower().split()
+    has_plural_determiner = (
+        head_words[0] in _GROUP_PLURAL_DETERMINERS
+        or (head_words[0] == "the"
+            and any(word in (_GROUP_PLURAL_DETERMINERS - {"other", "most"}) for word in head_words[1:2]))
+    )
     head = phrase[-1]
+    if head in _GROUP_EXCLUDED_PERSONAL_TITLES and not has_plural_determiner:
+        return False
     if (prep_index < len(tokens) and tokens[prep_index] == "of"
             and head in (_GROUP_PLURAL_DETERMINERS - {"other"})):
         return True
@@ -167,7 +175,7 @@ def _is_cast_group_or_plural_label(name):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1].rstrip("-").lower()
+    last_word = head_words[-1] if has_plural_determiner else head_words[-1].rstrip("-")
     head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
@@ -491,6 +499,7 @@ def _get_mapping_rows_refusal_reason(rows, source_text, prior_set, prior_persons
 def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None):
     """Return a refusal reason when an attested group/plural row merges two or more aliases (#3481)."""
     from three_pass_generate import is_cast_alias_allowed
+    prior_map = prior_persons or {}
     parsed_rows = []
     group_alias_keys = set()
     for row in rows:
@@ -505,11 +514,14 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
             alias_key = get_speaker_identity_key(alias)
             if (alias_key and is_cast_alias_allowed(alias, "CHARACTER")
                     and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
-                # A spaced spelling can reveal a group without adding a distinct alias.
-                if _is_cast_group_or_plural_label(alias):
-                    group_alias_keys.add(alias_key)
                 if alias_key != name_key:
                     alias_keys.add(alias_key)
+                    if _is_cast_group_or_plural_label(alias):
+                        group_alias_keys.add(alias_key)
+                elif (alias_key in prior_map and prior_map[alias_key][0] != alias_key
+                      and alias != name and _is_cast_group_or_plural_label(alias)):
+                    # A spaced spelling on a prior alias row can reveal a group without adding a new key.
+                    group_alias_keys.add(alias_key)
         parsed_rows.append((name, name_key, alias_keys))
     for component_names, combined in _resolve_person_combined_aliases(parsed_rows, prior_persons).values():
         if len(combined) >= 2 and (

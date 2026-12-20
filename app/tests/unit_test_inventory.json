@@ -3320,6 +3320,7 @@
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_refused_row_aliases_are_recorded_as_dropped"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_self_alias_does_not_stop_row"
     , "tests.test_cast_round3_design.CastRound3PromotionAndContestedTests.test_three_window_contested_alias_end_to_end_incremental_and_provenance"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_counted_plurals_refuse_two_person_merge_in_merge_and_incremental_cli"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_cyclic_and_contested_mapping_replies_are_order_independent"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_extra_pronoun_keys_are_folded_and_disjoint_from_pass_quality"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_frozen_mapping_shape_table_through_request_cast_list"
