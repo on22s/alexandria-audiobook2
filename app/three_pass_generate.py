@@ -6553,20 +6553,26 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
 
 def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
                               params, strip_front_matter, source_normalizations, before_replace):
-    """Publish a saved book and its paired backup under the library journal.
+    """Publish a saved book and its paired backups under the library journal.
 
     The batch dispatcher holds the output file lock throughout generation.
-    Restore both siblings with the same timestamp. An absent marker means
-    remove the live metadata when restoring the old script.
+    Restore all siblings with the same timestamp. An absent marker means
+    remove that live companion when restoring the old script. Identity-bound
+    sound-design companions are backed up and removed so the replacement does
+    not inherit stale cues or fail book-identity validation on load.
     """
     from book_state_transaction import apply_book_state_locked, ensure_saved_book_state
-    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+    from project_scope_files import MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES, capture_scope_file
     from readalong_export import get_saved_script_normalization_metadata
+    from sound_design_registry import MAX_REGISTRY_BYTES, get_saved_sound_design_path
+    from sound_design_renditions import MAX_RENDITION_BYTES, get_saved_sound_renditions_path
     from utils import get_timestamped_backup_path
 
     script = Path(output_path)
     root = script.parent
     meta = script.with_suffix(".meta.json")
+    sound_design = Path(get_saved_sound_design_path(output_path))
+    sound_renditions = Path(get_saved_sound_renditions_path(output_path))
     metadata = {"strip_front_matter": strip_front_matter}
     if params.bracket_roles:
         metadata[BRACKET_ROLES_KEY] = params.bracket_roles
@@ -6574,22 +6580,40 @@ def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_byte
         metadata[MODEL_SYSTEM_KEY] = True
     metadata.update(get_saved_script_normalization_metadata(source_normalizations, script_bytes))
 
-    with ensure_saved_book_state(data_dir, root), file_lock(meta):
+    companions = (
+        (meta, MAX_SCOPE_METADATA_BYTES, False),
+        (sound_design, MAX_REGISTRY_BYTES, True),
+        (sound_renditions, MAX_RENDITION_BYTES, True),
+    )
+
+    with ensure_saved_book_state(data_dir, root), file_lock(meta), \
+            file_lock(sound_design), file_lock(sound_renditions):
         script_info, old_script = capture_scope_file(
             root, script.name, limit=MAX_SCRIPT_BYTES, include_bytes=True)
         if old_script is None:
             raise ValueError("Saved script disappeared before batch replacement")
-        meta_info, old_meta = capture_scope_file(root, meta.name, include_bytes=True)
+        captured = [
+            (path, limit, remove_live, *capture_scope_file(root, path.name, limit=limit, include_bytes=True))
+            for path, limit, remove_live in companions
+        ]
         backup = get_timestamped_backup_path(script.name)
-        meta_backup = meta.name + backup[len(script.name):]
-        absent = meta_backup + ".absent"
+        suffix = backup[len(script.name):]
         replacements = {
             backup: old_script,
-            meta_backup if old_meta is not None else absent: old_meta if old_meta is not None else b"",
             script.name: script_bytes,
             meta.name: json.dumps(metadata, allow_nan=False).encode("utf-8"),
             Path(three_pass_manifest_path(output_path)).name: manifest_bytes,
         }
+        removals = []
+        backup_names = [backup]
+        for path, _limit, remove_live, _info, old_bytes in captured:
+            companion_backup = path.name + suffix
+            absent = companion_backup + ".absent"
+            backup_names.extend((companion_backup, absent))
+            replacements[companion_backup if old_bytes is not None else absent] = (
+                old_bytes if old_bytes is not None else b"")
+            if remove_live:
+                removals.append(path.name)
 
         checked = False
 
@@ -6599,14 +6623,15 @@ def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_byte
             # On the first call staging has pinned all targets. Close the gap
             # between reading the backup bytes and the journal's own checks.
             if not checked:
-                if any(os.path.lexists(root / name) for name in (backup, meta_backup, absent)):
+                if any(os.path.lexists(root / name) for name in backup_names):
                     raise ValueError("Batch backup already exists")
                 if (capture_scope_file(root, script.name, limit=MAX_SCRIPT_BYTES)[0] != script_info
-                        or capture_scope_file(root, meta.name)[0] != meta_info):
+                        or any(capture_scope_file(root, path.name, limit=limit)[0] != info
+                               for path, limit, _remove_live, info, _old_bytes in captured)):
                     raise ValueError("Saved book changed before batch replacement")
                 checked = True
 
-        apply_book_state_locked(root, replacements, [], before_replace=require_current_backup)
+        apply_book_state_locked(root, replacements, removals, before_replace=require_current_backup)
     return backup
 
 
@@ -7088,6 +7113,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
     defer_publication = active_run_id is not None or chunks_path is not None or args.batch_backup_output
+    if args.batch_backup_output and chunks_path is None:
+        # Recover any interrupted saved-book journal before run_three_pass
+        # reads or rewrites the completion manifest, then release it before
+        # model calls begin.
+        from book_state_transaction import ensure_saved_book_state
+        with ensure_saved_book_state(data_dir, Path(output_path).parent):
+            pass
 
     def record_generation_run_info(resume, plan):
         from review_startup import record_run_info

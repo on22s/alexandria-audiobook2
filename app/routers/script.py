@@ -7963,6 +7963,11 @@ def ensure_batch_script_output(job, state):
                 # so sibling workers can still generate different books together.
                 with _batch_destination_lock:
                     claim.enter_context(ensure_saved_book_destination_available(candidate))
+            # Recover any interrupted saved-book journal before resolving
+            # collisions or starting generation, then release the journal so
+            # sibling workers and library operations stay unblocked.
+            with ensure_saved_book_state(DATA_DIR, Path(candidate).parent):
+                pass
             claim.enter_context(file_lock(candidate))
             if state.get("cancel"):
                 yield None

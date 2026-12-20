@@ -1648,10 +1648,12 @@
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_backup_collision_and_disappeared_script_refuse_publication"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_backups_restore_exact_bytes_or_remove_previously_absent_metadata"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_changed_backup_inputs_are_preserved"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_crashed_replacement_subprocess_retries_cleanly_under_both_journal_protocols"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_default_choice_clears_old_roles_under_saved_book_and_metadata_locks"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_disk_failure_between_live_writes_rolls_back_backups_and_pair"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_dispatch_binds_source_repairs_and_reports_the_actual_backup"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_dispatched_replacement_uses_only_run_metadata_even_on_late_error"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_ensure_batch_script_output_recovers_before_collision_and_releases_journal"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_failed_new_output_never_records_a_bracket_choice"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_interrupted_publication_recovers_on_saved_book_admission_in_either_order"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_metadata_replace_error_rolls_back"
@@ -1661,6 +1663,9 @@
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_publication_controls_require_keywords"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_reserve_before_output_lock_only_for_replace_policy"
     , "tests.test_batch_replace_metadata.BatchReplacementTests.test_script_size_limit_applies_to_backup_and_recheck"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_sound_design_companion_locks_limits_collisions_changes_and_rollback"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_sound_design_companions_backed_up_removed_and_restorable_for_any_book_id"
+    , "tests.test_batch_replace_metadata.BatchReplacementTests.test_worker_main_recovers_saved_journal_before_run_three_pass_and_releases_it"
   ]
   , "test_batch_result_shape": [
     "tests.test_batch_result_shape.BatchQualityNoneTests.test_experiment_skips_none_peak_without_raising"
