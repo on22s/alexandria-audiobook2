@@ -609,8 +609,11 @@ What to check before assuming something's a bug:
 
 When logs and `/api/status/eta` do not show where a running job spends its time,
 use `py-spy` (pinned in `app/requirements-debug.txt`, installed outside
-`app/env`). It samples from outside the process with no app code changes and
-without restarting the job.
+`app/env`). It attaches from outside the process without restarting the job or
+changing its code. By default, `py-spy` briefly pauses the job for each sample.
+The job resumes after each pause and can run to completion. If the job must
+keep running during sampling, add `--nonblocking` to `dump` or `record`.
+With this option, `py-spy` may occasionally miss a sample or report a partial stack.
 
 Find the target PID safely by reading the process list (never match a command
 line with `pgrep -f` or `pkill -f`, per Rule 22):
@@ -619,8 +622,10 @@ line with `pgrep -f` or `pkill -f`, per Rule 22):
 pgrep -a python
 ```
 
-Assign the numeric PID of the exact AA2 process to a variable, then inspect or
-record it without interrupting the job:
+Set `pid` to the numeric PID of the AA2 process you want to inspect.
+For each recording, `mktemp -d` creates a fresh private directory that you own
+with mode `0700`. The unique path prevents overwrites and keeps other users
+from reading the stack traces even if the SVG has mode `0644` in shared `/tmp`.
 
 ```bash
 pid=12345
@@ -629,7 +634,8 @@ pid=12345
 py-spy dump --pid "$pid"
 
 # Flame graph over 60 seconds without restarting the job (3 seconds works for a smoke check)
-py-spy record --pid "$pid" --duration 60 -o /tmp/profile.svg
+out_dir="$(mktemp -d)" &&
+  py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
 ```
 
 On Linux, check `cat /proc/sys/kernel/yama/ptrace_scope` before attaching.
@@ -645,24 +651,27 @@ To attach to an already-running non-descendant AA2 job on Linux when
 `kernel.yama.ptrace_scope`). Use authorized elevated permission with an
 administrator-verified `py-spy` binary at a trusted absolute path (for example,
 `/usr/local/bin/py-spy`) via `sudo` or `CAP_SYS_PTRACE`. Never forward a
-user-writable `PATH` into `sudo`. Elevated attach options were not executed
-during verification:
+user-writable `PATH` into `sudo`. Create the private directory as the operator
+before running the profiler with `sudo`. We did not run these elevated commands
+during verification.
 
 ```bash
 pid=12345
 sudo /usr/local/bin/py-spy dump --pid "$pid"
-sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o /tmp/profile.svg
+out_dir="$(mktemp -d)" &&
+  sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
 ```
 
 Two unprivileged paths work even with `ptrace_scope=1` (both verified with exit
 0 on Linux). First, launch a disposable repro or smoke run as a child of
 `py-spy record` so `py-spy` is the parent process. A duration-limited spawn
 (`--duration`) terminates the spawned child process when the timer expires,
-unlike `--pid` attach, which detaches and leaves an already-running job
-untouched. Reserve duration-limited spawns strictly for disposable smoke or
-repro runs. Omit `--duration` if the spawned command should run to completion,
-and use `--pid` attach for an already-running job you must not interrupt. For
-unit tests, run from the repository root with `PYTHONPATH=.:app` so root
+so reserve timed spawns for disposable smoke or repro runs.
+Omit `--duration` if the spawned command should run to completion.
+For an existing job, use `--pid`. When the timer expires, `py-spy` detaches
+and leaves the job running.
+
+For unit tests, run from the repository root with `PYTHONPATH=.:app` so root
 packages such as `alexandria_alignment` resolve (in a git worktree without a
 local `app/env`, set `PY` to the main checkout's `app/env/bin/python`):
 
@@ -670,17 +679,19 @@ local `app/env`, set `PY` to the main checkout's `app/env/bin/python`):
 PY=app/env/bin/python
 
 # Disposable duration-limited smoke run (terminates the child if still running at 3 s)
-PYTHONPATH=.:app py-spy record --duration 3 -o /tmp/profile.svg -- \
-  "$PY" -m unittest tests.test_script_preflight
+out_dir="$(mktemp -d)" &&
+  PYTHONPATH=.:app py-spy record --duration 3 -o "$out_dir/profile.svg" -- \
+    "$PY" -m unittest tests.test_script_preflight
 
 # Omit --duration to let a spawned command run to completion
-PYTHONPATH=.:app py-spy record -o /tmp/profile.svg -- \
-  "$PY" -m unittest tests.test_script_preflight
+out_dir="$(mktemp -d)" &&
+  PYTHONPATH=.:app py-spy record -o "$out_dir/profile.svg" -- \
+    "$PY" -m unittest tests.test_script_preflight
 ```
 
 Second, inside the subshell or script that launched a direct child, replace the
 parent shell process with `exec` so `py-spy` inherits the parent PID and
-inspects the child without interrupting it:
+captures the child's stack.
 
 ```bash
 pid=12345  # or pid="$!" right after launching the direct child with &
