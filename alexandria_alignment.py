@@ -2087,6 +2087,13 @@ _UTF8_CONTRADICTION_MIN_SEQUENCES = 8
 # One multi-byte UTF-8 sequence: a non-ASCII character of the UTF-8 reading.
 _UTF8_SEQUENCE_RE = re.compile(r'[^\x00-\x7f\udc80-\udcff]')
 _INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
+# Known Windows-1251 byte pairs that form accidental UTF-8 sequences:
+# word-ending Р/С before closing punctuation/ellipsis/dash or Р before NBSP,
+# and standalone preposition В before NBSP + Cyrillic letter, digit, or «.
+_CP1251_PUNCTUATION_COLLISION_RE = re.compile(
+    rb'(?<=[\xc0-\xff])(?:[\xd0\xd1][\x85\x92\x94\x96\x97\x9b\xbb](?![\xc0-\xff])|\xd0\xa0)'
+    rb'|(?<![\xc0-\xff])\xc2\xa0(?=[0-9\xab\xc0-\xff])'
+)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2327,12 +2334,12 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # One accidental pair (С… in cp1251 or Å followed by NBSP in
         # cp1252) can spell a plausible character. Require two before
         # overruling legacy evidence. Unrelated scripts like ß… never vote.
-        # In cp1251, Р or С before punctuation can spell a UTF-8 Cyrillic
-        # letter repeatedly. В before NBSP spells NBSP. Discount isolated
-        # pairs only beside independent legacy letters in this run. Keep
-        # consecutive UTF-8 letters and mixed title delimiters as evidence.
+        # In cp1251, word-ending Р or С before closing punctuation/NBSP and
+        # standalone В before NBSP can spell accidental UTF-8 pairs repeatedly.
+        # Match only those known byte pairs beside independent legacy letters so
+        # isolated UTF-8 letters such as А Б remain detected as evidence.
         if name == 'cp1251' and target is None and re.search(r'[\udcc0-\udcff]', text):
-            text = re.sub(r'(?<![\u0400-\u04ff])[\u0400-\u04ff\xa0](?![\u0400-\u04ff])', ' ', text)
+            text = _CP1251_PUNCTUATION_COLLISION_RE.sub(b'  ', body).decode('utf-8', 'surrogateescape')
         plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(text)
                      if _is_epub_utf8_reading_plausible(m[0], name))
         suspect = target is None and next(plausible, None) is not None and next(plausible, None) is not None
@@ -2537,6 +2544,66 @@ def _get_navigation_labels(text):
     return [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
 
 
+def _get_japanese_common_profile(text):
+    """Return ``(common_share, common_count)`` over non-ASCII Japanese characters."""
+    common = total = 0
+    for char in text:
+        if char.isascii() or '\u3000' <= char <= '\u303f':
+            continue
+        total += 1
+        if '\u3040' <= char <= '\u30ff':
+            common += 1
+        elif '\u4e00' <= char <= '\u9fff':
+            encoded = char.encode('cp932', 'ignore')
+            if len(encoded) == 2 and 0x889F <= ((encoded[0] << 8) | encoded[1]) <= 0x9872:
+                common += 1
+    return (common / total if total else 0.0), common
+
+
+def _is_short_cp1251_cyrillic_tie(utf8, declared):
+    """Preserve short cp1251 Cyrillic ties (С…, Её) without hiding Latin UTF-8 (À la porte)."""
+    if re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', utf8):
+        return True
+    if re.search(r'[^\x00-\x7f]{2}', utf8):
+        return False
+    def parse_visible(text):
+        # The caller bounds the navigation member before parsing its visible XML.
+        return ET.fromstring(cut_xml_subtrees(text, skip_tags=('script', 'style')).visible)  # nosec B314
+
+    try:
+        u_root = parse_visible(utf8)
+        d_root = parse_visible(declared)
+    except (ValueError, ET.ParseError, expat.ExpatError):
+        return False
+    tags = frozenset({'a', 'text', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'title', 'navInfo'})
+
+    def non_ascii_blocks(root):
+        blocks = []
+        for node in root.iter():
+            if node.tag.rsplit('}', 1)[-1] not in tags:
+                continue
+            if any(child is not node and child.tag.rsplit('}', 1)[-1] in tags for child in node.iter()):
+                continue
+            block = ''.join(node.itertext())
+            if not block.isascii():
+                blocks.append(block)
+        return blocks
+
+    u_blocks = non_ascii_blocks(u_root)
+    d_blocks = non_ascii_blocks(d_root)
+    if not u_blocks or len(u_blocks) != len(d_blocks):
+        return False
+    total_non_ascii = sum(1 for c in ''.join(d_root.itertext()) if not c.isascii())
+    if sum(1 for block in d_blocks for c in block if not c.isascii()) != total_non_ascii:
+        return False
+    return all(
+        re.fullmatch(r'[\x00-\x7f]*[^\x00-\x7f][\x00-\x7f]*', u)
+        and not re.search(r'[\u0400-\u04ff]', u)
+        and re.fullmatch(r'[^A-Za-z\u0080-\uffff]*[\u0400-\u04ff]{2}[^A-Za-z\u0080-\uffff]*', d)
+        for u, d in zip(u_blocks, d_blocks, strict=True)
+    )
+
+
 def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only=False):
     """Choose one reading for narration, generated links and retained copies."""
     name = _get_epub_legacy_encoding(raw)
@@ -2561,9 +2628,11 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
         else:
             # An ASCII XML prefix rules out both byte orders of UTF-16.
             if codec.name.startswith('utf-16'):
-                raise EpubMarkupRefusal(
-                    f'EPUB resource declares {label} but lacks UTF-16 markup bytes. '
-                    f'Correct the XML encoding declaration: {resource!r}')
+                if exporting:
+                    raise EpubMarkupRefusal(
+                        f'EPUB resource declares {label} but lacks UTF-16 markup bytes. '
+                        f'Correct the XML encoding declaration: {resource!r}')
+                return None, []
             return raw, []
     try:
         _check_retained_epub_xml_declaration(raw)
@@ -2603,16 +2672,16 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
     if name and not multibyte:
         if refusal is None or retained_only:
             return raw, []
-        # A single sequence may be a Cyrillic capital and punctuation
-        # (С…) or two Cyrillic letters (Её). Keep Я… vs U+07C5 refused.
-        if name == 'cp1251' and re.fullmatch(r'[\x00-\x7f]*[^\x00-\x7f][\x00-\x7f]*', utf8):
+        # A single sequence may be a Cyrillic capital and punctuation (С…)
+        # or pure two-letter Cyrillic labels (Её, even repeated). Keep
+        # Я… vs U+07C5 and mixed Cyrillic+Latin labels like À la porte refused.
+        if name == 'cp1251':
             try:
                 declared = raw.decode(name)
             except UnicodeDecodeError:
                 pass  # Only UTF-8 decodes, for example И (D0 98).
             else:
-                if (re.search(r'[\u0400-\u04ff]', utf8)
-                        or re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff]{2}[\x00-\x7f]*', declared)):
+                if _is_short_cp1251_cyrillic_tie(utf8, declared):
                     if exporting:
                         return raw, []
                     return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
@@ -2642,10 +2711,15 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
         return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
     labels = ''.join(u[0] for u, _ in pairs)
     if name in ('shift_jis', 'cp932'):
-        # Both codecs can read a short UTF-8 title such as はじめに.
-        # Never silently narrate the conflicting Japanese reading.
-        if re.search(r'[\u3040-\u30ff\u3400-\u9fff]', labels):
-            raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
+        # Refuse clear UTF-8 Japanese labels (common kana or JIS Level 1
+        # kanji outscoring the declared reading), but preserve ambiguous
+        # dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥 with a warning.
+        u_share, u_common = _get_japanese_common_profile(labels)
+        d_share, _ = _get_japanese_common_profile(''.join(g[0] for _, g in pairs))
+        if u_common >= 2 and u_share >= 0.5 and u_share - d_share >= 0.25:
+            if exporting:
+                raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
+            return None, []
         choice = None
     else:
         choice = evidence.get_heading_choice(resource, pairs) if evidence else None
