@@ -992,9 +992,9 @@ def _is_extended_person_name(first, second):
 
 
 _GROUP_PREPOSITIONS = frozenset({
-    "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
+    "of", "in", "with", "from", "on", "off", "at", "by", "for", "to", "without",
     "into", "onto", "upon", "over", "under", "near", "behind", "beside",
-    "about", "around", "between", "through",
+    "about", "around", "between", "through", "outside", "inside", "aboard",
 })
 _GROUP_PAREN_TAG_RE = re.compile(
     r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
@@ -1005,6 +1005,11 @@ _GROUP_KEYWORD_RE = re.compile(
 _GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
 _GROUP_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
 _COMPOUND_TAIL_WORD_RE = re.compile(r"\s+([^\W_]+)")
+_COMPOUND_MODIFIER_PREFIXES = frozenset({"out", "up", "down"})
+_GROUP_POSTNOMINAL_MODIFIERS = frozenset({
+    "backstage", "upstairs", "downstairs", "abroad", "nearby",
+    "present", "available", "tonight", "today",
+})
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -1023,8 +1028,9 @@ _GROUP_PLURAL_DETERMINERS = frozenset({
     "most", "few", "these", "those", "other",
 })
 _GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
-    "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
-    "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
+    "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "capt",
+    "major", "colonel", "col", "general", "gen", "professor", "prof", "rev",
+    "lt", "sgt", "fr", "st", "father", "mother", "uncle", "aunt",
 })
 _GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
 _GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
@@ -1048,15 +1054,21 @@ def _is_compound_modifier_preposition(label, start, end):
     if not before_hyphen and not after_hyphen:
         return False
     prefix = _GROUP_WORD_TOKEN_RE.findall(label[:start].lower())
-    if prefix and prefix[-1] in _GROUP_OR_PLURAL_HEAD_WORDS:
-        return False
-    # A prefix can be part of the noun itself, as in THE IN-CROWD.
-    if not before_hyphen and all(
-            word in {"a", "an", "the"} or word in _GROUP_PLURAL_DETERMINERS
-            for word in prefix):
-        return True
-    # STAND-IN CHORUS has a following noun. CREW-IN-RESIDENCE OF ...
-    # and CREW ON-CALL IN ... end the compound before another phrase.
+    if before_hyphen and after_hyphen:
+        if not prefix or prefix[-1] not in _COMPOUND_MODIFIER_PREFIXES:
+            return False
+    else:
+        # A prefix can be part of the noun itself, as in THE IN-CROWD or THE OFF-DUTY CREW.
+        if not before_hyphen and all(
+                word in {"a", "an", "the"} or word in _GROUP_PLURAL_DETERMINERS
+                for word in prefix):
+            return True
+        head_prefix, has_possessive, _ = get_speaker_head_after_possessive(label[:start])
+        if is_plural_speaker_head(head_prefix, preposition=label[start:end].lower(),
+                                  has_possessive=has_possessive):
+            return False
+    # STAND-IN CHORUS and OUT-OF-TOWN CROWD have a following noun.
+    # CREW ON-CALL IN ... and THE STAND-IN end before another phrase or at EOL.
     following = _COMPOUND_TAIL_WORD_RE.search(label, end)
     return bool(following and following.group(1).lower() not in _GROUP_PREPOSITIONS)
 
@@ -1065,9 +1077,15 @@ def get_speaker_label_head(label):
     """Return the phrase before the first preposition and the preposition itself."""
     for match in _GROUP_WORD_TOKEN_RE.finditer(label):
         word = match.group().lower()
-        if word in _GROUP_PREPOSITIONS and not _is_compound_modifier_preposition(
-                label, match.start(), match.end()):
-            return label[:match.start()], word
+        if word not in _GROUP_PREPOSITIONS:
+            continue
+        if _is_compound_modifier_preposition(label, match.start(), match.end()):
+            continue
+        prefix = _GROUP_WORD_TOKEN_RE.findall(label[:match.start()].lower())
+        if (prefix and all(tok in {"a", "an", "the"} for tok in prefix)
+                and _COMPOUND_TAIL_WORD_RE.search(label, match.end())):
+            continue
+        return label[:match.start()], word
     return label, None
 
 
@@ -1089,9 +1107,13 @@ def get_speaker_head_after_possessive(head_text):
 def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
                            any_preposition_quantifier=False):
     """True when an uppercase speaker head phrase denotes multiple or collective speakers."""
-    phrase = [tok.lower() for tok in _GROUP_WORD_TOKEN_RE.findall(head_text)]
-    if not phrase:
+    word_matches = list(_GROUP_WORD_TOKEN_RE.finditer(head_text))
+    if not word_matches:
         return False
+    while len(word_matches) > 1 and word_matches[-1].group().lower() in _GROUP_POSTNOMINAL_MODIFIERS:
+        word_matches.pop()
+    head_text = head_text[:word_matches[-1].end()]
+    phrase = [match.group().lower() for match in word_matches]
     head = phrase[-1]
     if head in _GROUP_EXCLUDED_PERSONAL_TITLES:
         return False
@@ -1104,15 +1126,20 @@ def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
     if (determined and (preposition == "of" or any_preposition_quantifier)
             and head != "other" and head in _GROUP_PLURAL_DETERMINERS):
         return True
-    # Keep an unqualified name such as BENNETS singular. A complement
-    # supplies context for a bare plural such as HIKERS IN THE GROUP.
+    # Keep an unqualified name such as BENNETS singular, and keep an
+    # undeterminered titled name such as DR. ELIAS WATERS singular even with
+    # a given name before a surname ending in s. A complement supplies context
+    # for a bare plural such as HIKERS IN THE GROUP.
     modifier = phrase[-2] if len(phrase) > 1 else None
+    first_title = phrase[1] if len(phrase) > 1 and phrase[0] == "ex" else phrase[0]
     if (modifier not in {"lady", "lord", "gentleman"}
-            and (modifier in _GROUP_EXCLUDED_PERSONAL_TITLES or not (determined or preposition))):
+            and (modifier in _GROUP_EXCLUDED_PERSONAL_TITLES
+                 or (not determined and first_title in _GROUP_EXCLUDED_PERSONAL_TITLES)
+                 or not (determined or preposition))):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1].rstrip(_GROUP_HYPHENS)
+    last_word = head_text.split()[-1]
     compound = len(head) >= 2 and any(mark in last_word for mark in _GROUP_HYPHENS)
     head_len = len(last_word) if compound else len(head)
     return (head_len >= 4 and head.endswith("s")

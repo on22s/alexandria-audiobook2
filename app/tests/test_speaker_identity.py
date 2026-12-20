@@ -1204,9 +1204,9 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIs(True, is_plural_speaker_head(head_text="THE HIKERS"))
         with self.assertRaises(TypeError):
             is_plural_speaker_head("THE HIKERS", "of")
-        for prep in ("of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
+        for prep in ("of", "in", "with", "from", "on", "off", "at", "by", "for", "to", "without",
                      "into", "onto", "upon", "over", "under", "near", "behind", "beside",
-                     "about", "around", "between", "through"):
+                     "about", "around", "between", "through", "outside", "inside", "aboard"):
             with self.subTest(preposition=prep):
                 self.assertFalse(is_group_speaker_label(f"A SCOUT {prep} THE CROWD"))
         for label in ("THE MOTHER OF THE TWINS", "a man in the crowd",
@@ -1246,6 +1246,24 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
 
     def test_compound_boundaries_before_and_after_the_head(self):
         self.assertIs(False, _is_compound_modifier_preposition("THE CREW ON-CALL", 9, 11))
+        self.assertIs(False, _is_compound_modifier_preposition("-OF-THE-GROUP", 1, 3))
+        self.assertIs(False, _is_compound_modifier_preposition("THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN", 14, 16))
+        self.assertEqual(("THE ", "in"), get_speaker_label_head("THE IN"))
+        self.assertEqual(("THE OFF DUTY CREW ", "in"), get_speaker_label_head("THE OFF DUTY CREW IN THE CROWD"))
+        self.assertEqual(("AN INSIDE CHORUS", None), get_speaker_label_head("AN INSIDE CHORUS"))
+        self.assertEqual(("A BY THE BOOK COMMITTEE", None), get_speaker_label_head("A BY THE BOOK COMMITTEE"))
+        self.assertEqual(("THE OUTSIDE CROWD", None), get_speaker_label_head("THE OUTSIDE CROWD"))
+        self.assertEqual(("THE INSIDE CHORUS", None), get_speaker_label_head("THE INSIDE CHORUS"))
+        self.assertEqual(("THE CREW ", "off"), get_speaker_label_head("THE CREW OFF DUTY IN THE CROWD"))
+        self.assertEqual(("THE CREW ", "outside"), get_speaker_label_head("THE CREW OUTSIDE IN THE CROWD"))
+        self.assertEqual(("A GUARD ", "off"), get_speaker_label_head("A GUARD OFF-DUTY IN THE CROWD"))
+        self.assertEqual(("THE STAND-", "in"), get_speaker_label_head("THE STAND-IN OF THE GROUP"))
+        self.assertEqual(("TWO-", "in"), get_speaker_label_head("TWO-IN"))
+        self.assertEqual(("ALICE'S DR. VANCE FANS ", "on"),
+                         get_speaker_label_head("ALICE'S DR. VANCE FANS ON-CALL TONIGHT IN THE CROWD"))
+        self.assertEqual(("THE UP-TO-DATE CHORUS", None), get_speaker_label_head("THE UP-TO-DATE CHORUS"))
+        self.assertEqual(("THE DOWN-TO-EARTH LEADER ", "of"),
+                         get_speaker_label_head("THE DOWN-TO-EARTH LEADER OF THE CHORUS"))
         for hyphen in ("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2212"):
             for label, head, prep in (
                 ("THE IN-HOUSE CHORUS", "THE IN-HOUSE CHORUS", None),
@@ -1256,13 +1274,22 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                 ("TWO IN-GROUPS", "TWO IN-GROUPS", None),
                 ("TWO-OF-THE-GROUP", "TWO-", "of"),
                 ("THE CREW ON-CALL TONIGHT IN THE CROWD", "THE CREW ", "on"),
+                ("THE CREW OFF-DUTY IN THE CROWD", "THE CREW ", "off"),
+                ("THE OFF-DUTY CREW IN THE CROWD", "THE OFF-DUTY CREW ", "in"),
                 ("THE OUT-OF-TOWN CROWD", "THE OUT-OF-TOWN CROWD", None),
                 ("THE CREW ON-CALL IN THE CROWD", "THE CREW ", "on"),
                 ("THE CREW-IN-RESIDENCE OF THE GROUP", "THE CREW-", "in"),
+                ("THE CREW-IN-RESIDENCE JUST OUTSIDE THE CROWD", "THE CREW-", "in"),
                 ("THE NAVIGATOR-OF-THE-GROUP FROM TOWN", "THE NAVIGATOR-", "of"),
+                ("THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN", "THE NAVIGATOR-", "of"),
                 ("THE CREW ON-CALL", "THE CREW ", "on"),
                 ("THE HIKERS ON-CALL IN THE GROUP", "THE HIKERS ", "on"),
+                ("THE HIKERS ON-CALL TONIGHT IN THE GROUP", "THE HIKERS ", "on"),
+                ("HIKERS OFF-DUTY TONIGHT IN THE GROUP", "HIKERS ", "off"),
+                ("THE HIKERS' ON-CALL CREW IN THE CROWD", "THE HIKERS' ON-CALL CREW ", "in"),
+                ("THE HIKERS' CREW ON-CALL IN THE CROWD", "THE HIKERS' CREW ", "on"),
                 ("THE PILOT-IN-TRAINING FROM THE GROUP", "THE PILOT-", "in"),
+                ("THE PILOT-IN-TRAINING JUST OUTSIDE THE GROUP", "THE PILOT-", "in"),
             ):
                 with self.subTest(label=label, hyphen=hyphen):
                     self.assertEqual((head.replace("-", hyphen), prep),
@@ -1270,6 +1297,55 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
             self.assertTrue(is_plural_speaker_head(f"THE CO{hyphen}EDS{hyphen}"))
             self.assertFalse(is_plural_speaker_head(f"THE WES{hyphen}"))
             self.assertFalse(is_plural_speaker_head(f"THE AB{hyphen}S"))
+
+    def test_postnominal_modifiers_and_titled_full_names_before_complements(self):
+        for modifier in ("backstage", "upstairs", "downstairs", "abroad", "nearby",
+                         "present", "available", "tonight", "today"):
+            with self.subTest(postnominal=modifier):
+                self.assertTrue(is_group_speaker_label(f"THE CREW {modifier.upper()} IN THE CROWD"))
+                self.assertTrue(is_plural_speaker_head(f"THE CREW {modifier.upper()}"))
+                self.assertFalse(is_group_speaker_label(f"A GUARD {modifier.upper()} IN THE CROWD"))
+        self.assertTrue(is_group_speaker_label("THE CREW BACKSTAGE TONIGHT IN THE CROWD"))
+        self.assertTrue(is_plural_speaker_head("CREW BACKSTAGE"))
+        self.assertTrue(is_plural_speaker_head("THE CO-EDS BACKSTAGE"))
+        self.assertFalse(is_plural_speaker_head("BACKSTAGE"))
+        self.assertFalse(is_group_speaker_label("THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN"))
+        self.assertFalse(is_group_speaker_label("THE PILOT-IN-TRAINING JUST OUTSIDE THE GROUP"))
+        self.assertFalse(is_group_speaker_label("A GUIDE-FOR-THE-GROUP BACKSTAGE"))
+        for label in (
+            "THE CREW OFF-DUTY IN THE CROWD", "THE CREW OFF DUTY IN THE CROWD",
+            "THE OFF-DUTY CREW IN THE CROWD", "THE OFF DUTY CREW IN THE CROWD",
+            "THE CREW OUTSIDE IN THE CROWD", "THE OUTSIDE CROWD",
+            "THE INSIDE CHORUS", "THE HIKERS ON-CALL TONIGHT IN THE GROUP",
+            "THE HIKERS OFF-DUTY TONIGHT IN THE GROUP", "THE HIKERS BACKSTAGE IN THE GROUP",
+            "THE HIKERS' ON-CALL CREW IN THE CROWD", "THE HIKERS' CREW ON-CALL IN THE CROWD",
+            "THE DR. ELIAS WATERS FANS IN THE CROWD", "ALICE'S DR. VANCE FANS IN THE CROWD",
+            "THE DOCTORS IN THE CROWD", "TWO DOCTORS IN THE CROWD",
+        ):
+            with self.subTest(group=label):
+                self.assertTrue(is_group_speaker_label(label))
+        for label in (
+            "DR. ELIAS WATERS IN THE CROWD", "DR. WATERS IN THE CROWD",
+            "MR. JOHN WATERS IN THE CROWD", "MRS. ANNA WATERS IN THE CROWD",
+            "PROF. CHARLES DAVIS IN THE CROWD", "CAPT. ELIAS WATERS IN THE CROWD",
+            "LADY ANNA WATERS IN THE CROWD", "LORD HENRY WATERS IN THE CROWD",
+            "EX-MRS. ANNA WATERS IN THE CROWD", "REV. DR. ELIAS WATERS IN THE CROWD",
+            "EX IN THE CROWD", "A GUARD OFF-DUTY IN THE CROWD",
+            "A GUARD OFF DUTY IN THE CROWD", "THE OFF-DUTY GUARD IN THE CROWD",
+            "A MAN OUTSIDE THE CROWD", "THE POLICE OFFICER IN THE CROWD",
+            "THE FAMILY DOCTOR IN THE CROWD", "THE CREW MEMBER IN THE CROWD",
+            "THE CREW CAPTAIN IN THE CROWD", "THE TEAM LEADER IN THE CROWD",
+            "THE HIKERS' ON-CALL GUIDE IN THE CROWD",
+        ):
+            with self.subTest(singular=label):
+                self.assertFalse(is_group_speaker_label(label))
+        for head in ("DR. ELIAS WATERS", "MR. JOHN WATERS", "MRS. ANNA WATERS",
+                     "PROF. CHARLES DAVIS", "LADY ANNA WATERS", "LORD HENRY WATERS",
+                     "EX-MRS. ANNA WATERS", "REV. DR. ELIAS WATERS"):
+            with self.subTest(titled_head=head):
+                self.assertFalse(is_plural_speaker_head(head, preposition="from"))
+        self.assertTrue(is_plural_speaker_head("EX-HIKERS", preposition="in"))
+        self.assertTrue(is_plural_speaker_head("DR. VANCE FANS", preposition="in", has_possessive=True))
 
     def test_bare_and_titled_heads_before_complements(self):
         for head in ("THE LADY GUARDS", "LADY GUARDS", "LORD GUARDS", "THE LADY KNIGHTS",
@@ -1314,11 +1390,12 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                            "many", "most", "few", "these", "those"):
             with self.subTest(quantifier=quantifier):
                 self.assertTrue(is_group_speaker_label(f"{quantifier.upper()} IN THE CROWD"))
-        for title in ("mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain",
-                      "major", "colonel", "general", "professor", "father", "mother",
-                      "uncle", "aunt"):
+        for title in ("mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "capt",
+                      "major", "colonel", "col", "general", "gen", "professor", "prof", "rev",
+                      "lt", "sgt", "fr", "st", "father", "mother", "uncle", "aunt"):
             with self.subTest(title=title):
                 self.assertFalse(is_group_speaker_label(f"THE {title.upper()} FRIENDS IN THE CROWD"))
+                self.assertFalse(is_plural_speaker_head(f"{title.upper()}. ELIAS WATERS", preposition="from"))
         for singular_men in ("specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
                              "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen"):
             with self.subTest(singular_men=singular_men):
