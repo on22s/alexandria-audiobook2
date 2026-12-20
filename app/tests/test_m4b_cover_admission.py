@@ -189,25 +189,30 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 nonlocal loop_id
                 loop_id = threading.get_ident()
                 tick_interval = 0.02
-                max_loop_stall = 0.4
-                max_stall = 0.0
+                stop_heartbeat = threading.Event()
+                ticks = 0
+
+                def beat():
+                    nonlocal ticks
+                    while not stop_heartbeat.wait(tick_interval):
+                        ticks += 1
+
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
                     arrived_wait = asyncio.create_task(asyncio.to_thread(arrived.wait, 10.0))
+                    heartbeat = threading.Thread(target=beat, name='cover-heartbeat')
+                    heartbeat.start()
                     try:
                         while not task.done() and not arrived_wait.done():
-                            tick_start = time.monotonic()
+                            before = ticks
                             await asyncio.wait(
                                 {task, arrived_wait},
                                 timeout=tick_interval,
                                 return_when=asyncio.FIRST_COMPLETED,
                             )
-                            tick_stall = max(0.0, time.monotonic() - tick_start - tick_interval)
-                            if tick_stall > max_stall:
-                                max_stall = tick_stall
-                            if max_stall >= max_loop_stall:
-                                break
-                        self.assertLess(max_stall, max_loop_stall)
+                            # A process pause stops both threads. Only count ticks the
+                            # peer actually ran while the event loop could not respond.
+                            self.assertLess(ticks - before, 20, 'event loop stalled before decode')
                         self.assertTrue(arrived.is_set())
                         self.assertTrue(threads)
                         self.assertNotIn(loop_id, threads)
@@ -216,14 +221,17 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                         self.assertFalse(task.done())
                         self.assertNotIn(loop_id, threads)
                     finally:
+                        stop_heartbeat.set()
                         arrived.set()
                         timer = stop_watchdog()
+                        heartbeat.join(20.0)
                         try:
                             await arrived_wait
                         finally:
                             try:
                                 response = await task
                             finally:
+                                self.assertFalse(heartbeat.is_alive())
                                 if timer is not None:
                                     self.assertFalse(timer.is_alive())
                     self.assertNotIn(loop_id, threads)
