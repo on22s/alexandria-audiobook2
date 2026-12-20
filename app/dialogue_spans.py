@@ -2221,7 +2221,7 @@ def _is_capitalized_name(token):
     if not nfc or not nfc[0].isupper() or not any(ch.islower() for ch in nfc):
         return False
     # Marks left after NFC should not hide adjacent capitals or a plural suffix.
-    letters = "".join(ch for ch in nfc if not unicodedata.combining(ch))
+    letters = "".join(ch for ch in nfc if unicodedata.category(ch) not in ("Mn", "Mc"))
     for index, part in enumerate(re.split(r"['’ʼ-]", letters)):
         if not part or not part[0].isupper() or (index and not any(ch.islower() for ch in part)):
             return False

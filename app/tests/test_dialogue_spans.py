@@ -7911,6 +7911,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Mr. vale said.", "Mr. Is said.",
                 "Mr. PhDs said.", "Dr. MDs said.", "Mr. URLs said.",
                 "Mr. Valeʼs Note said.", "Mr. PhDs-Smith said.", "Mr. X\u0301s said.",
+                "Mr. X\u0903s said.", "Mr. X\u034fs said.", "Mr. A\u0903Ba said.",
+                "Mr. PhD\u034fs-Smith said.", "Mr. X\ufe00s said.",
+                "Mr. Ed-ABc said.", "Mr. VAlid said.", "Mr. AB-Smith said.", "Mr. Smith-PhDs said.",
                 "Mr. VALEs said.", "Mr. OKs said.", "Mr. ABCde said.",
                 "Mr. Sir Vale said.", "Miss Mr. Vale said.", "Mr. Mr. Vale said.",
                 "Dr. Dr. Vale said.", "Lady Capt. Vale said.",
@@ -7922,6 +7925,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
         self.assertFalse(dialogue_spans._is_capitalized_name(""))
+        for bad_name in ("Vale-", "O''Brien", "X"):
+            with self.subTest(bad_name=bad_name):
+                self.assertFalse(dialogue_spans._is_capitalized_name(bad_name))
         # Keep genuine titled shapes, mixed-case surnames, and valid stacked titles working.
         for tail in (
                 "Mr. O'Brien said.", "Mrs. Smith-Jones said.", "Msgr. Vale asked.",
@@ -7935,6 +7941,50 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             with self.subTest(f2_accept=tail):
                 self.assertEqual(len(tail), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
 
+        # Spy argument types for N1-N3 and ensure article stripping stays anchored (F25).
+        # Run before F3 so N1/N2 raise AssertionError instead of short-circuiting with errors.
+        real_merge_allowed = dialogue_spans.is_speaker_merge_allowed
+        seen_merge_args = []
+
+        def check_merge_args(first, second):
+            self.assertIsInstance(first, str)
+            self.assertIsInstance(second, str)
+            seen_merge_args.append((first, second))
+            return real_merge_allowed(first, second)
+
+        with patch.object(dialogue_spans, "is_speaker_merge_allowed", side_effect=check_merge_args):
+            self.assertEqual(
+                frozenset({"noor"}),
+                dialogue_spans._get_corroborated_names((123, "NOOR")),
+            )
+            self.assertEqual(
+                frozenset({"the crowd"}),
+                dialogue_spans._get_corroborated_names(("THE CROWD",)),
+            )
+            self.assertEqual(
+                frozenset({"anne-marie", "mira-the-guide"}),
+                dialogue_spans._get_corroborated_names(("ANNE-MARIE", "MIRA-THE-GUIDE")),
+            )
+            role_src = f'{self._REPLY_LEAD} said the crowd.\n\n"Steady!" she said.'
+            self.assertEqual(
+                ['Ah', 'Yes,', 'Wait by the sluice.\n\n"The “padlock', 'Steady!'],
+                [role_src[a:b] for a, b in dialogue_spans.spoken_spans(
+                    role_src, "paired_quotes", speaker_names=("THE CROWD",))],
+            )
+        self.assertEqual(
+            [
+                ("NOOR", "NOOR"),
+                ("THE CROWD", "THE CROWD"),
+                ("crowd", "crowd"),
+                ("ANNE-MARIE", "ANNE-MARIE"),
+                ("MIRA-THE-GUIDE", "MIRA-THE-GUIDE"),
+                ("THE CROWD", "THE CROWD"),
+                ("crowd", "crowd"),
+                ("crowd", "crowd"),
+            ],
+            seen_merge_args,
+        )
+
         # F3: article-prefixed reserved labels never enter corroborated_names,
         # and skipping invalid/reserved entries never stops processing later names.
         self.assertEqual(
@@ -7942,7 +7992,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             dialogue_spans._get_corroborated_names((
                 "THE NARRATOR", "THE UNKNOWN", "THE NARRATION", "THE NARRATIVE",
                 "A NARRATOR", "AN UNKNOWN",
-                "THE-NARRATOR", "A-NARRATOR",
+                "THE-NARRATOR", "A-NARRATOR", "AN-UNKNOWN",
             )),
         )
         self.assertEqual(
@@ -7988,10 +8038,12 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             dialogue_spans._get_corroborated_names(("CROWD", "EVERYONE")),
         )
         self.assertEqual(frozenset({"the crowd"}), dialogue_spans._get_corroborated_names(("THE CROWD",)))
-        self.assertEqual(
-            [(8, "Alice")],
-            dialogue_spans.speaker_labels('  Alice “Hello.”', minimum_repeats=1, speaker_names=["Alice"]),
-        )
+        for label_src in ('  Alice “Hello.”', "\u00ad Alice “Hello.”"):
+            with self.subTest(label_src=label_src):
+                self.assertEqual(
+                    [(8, "Alice")],
+                    dialogue_spans.speaker_labels(label_src, minimum_repeats=1, speaker_names=["Alice"]),
+                )
         # B09: paired curly quotes inside the reply prevent mixed-reprise split.
         b09_src = '"The tide was rising.\n\n"I saw “reef" she said.\n\n"Step “back” now!" he said.'
         self.assertEqual(1, len(_spoken_texts(b09_src)))
