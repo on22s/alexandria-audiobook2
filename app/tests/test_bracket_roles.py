@@ -1070,17 +1070,18 @@ class BatchTests(unittest.TestCase):
                 return None
             return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
-        real_data_dir = os.path.realpath(core.DATA_DIR)
-        real_lock = Path(real_data_dir) / ".task_ownership" / "task-batch_script.lock"
-        before_lock = stat_key(real_lock)
         with tempfile.TemporaryDirectory() as shared_tmp:
             shared_lock = Path(shared_tmp) / ".task_ownership" / "task-batch_script.lock"
-            with patch.object(core, "DATA_DIR", shared_tmp):
+            with patch.object(core, "DATA_DIR", shared_tmp), \
+                    patch.object(script, "DATA_DIR", shared_tmp), \
+                    patch.object(scripts_library, "DATA_DIR", shared_tmp):
                 self.assertEqual(os.path.realpath(shared_tmp), os.path.realpath(core.DATA_DIR))
                 with acquire_task_lease(core.DATA_DIR, "batch_script", ["batch_script"]):
                     self.assertTrue(shared_lock.exists())
+                    before_lock = stat_key(shared_lock)
+                    self.assertIsNotNone(before_lock)
                     self.test_each_book_runs_with_its_own_choice()
-        self.assertEqual(before_lock, stat_key(real_lock))
+                    self.assertEqual(before_lock, stat_key(shared_lock))
 
     def test_two_copies_run_at_once_without_task_lock_collision(self):
         app_dir = str(Path(__file__).resolve().parents[1])

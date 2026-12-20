@@ -19,8 +19,9 @@
 #  6. `--procs` above the maximum is refused, and so is an --out that already
 #     holds a database (an archive, or only db/); a run at the maximum has at
 #     most 4 processes in its fuzz process group;
-#  7. the memory check polls at least every 2 s, and the memory stop acts
-#     within 2 s of available memory falling, and not before (run first, so the
+#  7. the memory check polls at least every 2 s, the memory stop acts
+#     within 2 s of available memory falling and not before, and both avail_gb
+#     and stop_avail_kb use only the first MemAvailable line (run first, so the
 #     memory code is verified with known values before any real run);
 #  8. SIGTERM, SIGINT, and a second SIGTERM during cleanup each leave no fuzz
 #     process and no scratch tree, and the example database packed;
@@ -34,8 +35,9 @@
 #     keeps db/, and records both the interruption and pack: failed;
 # 12. a full disk during the normal pack (ulimit -f 64) still exits 2 and leaves
 #     meta.json intact and valid JSON (atomic write_json), a main-flow
-#     write_json failure exits nonzero before fuzzing starts, and meta.json
-#     keeps mode 0666 & ~umask (0644 under umask 022).
+#     write_json failure exits nonzero before fuzzing starts, a new meta.json
+#     keeps mode 0666 & ~umask (0644 under umask 022, 0600 under umask 077),
+#     and an existing meta.json keeps its mode (0640) across later writes.
 # A case whose run.sh output explains a failure prints that output. A case whose
 # run was refused or stopped by this machine (too little available memory, or no
 # uv) is INVALID, not FAIL, only after this script verifies the same precondition
@@ -306,21 +308,41 @@ if [ "$self_fixed" = 16 ]; then
 else
   fail "selftest memory reading returned '${self_fixed:-empty}' GB on fixed 16 GB meminfo"
 fi
+# Verify run.sh's avail_gb stops at the first MemAvailable line (13, not 1316).
+DUP_MEM="$ST/dup-meminfo"
+printf 'MemTotal: 999999999 kB\nMemFree: 0 kB\nMemAvailable: 13631488 kB\nMemAvailable: 16777216 kB\n' > "$DUP_MEM"
+env -u AA2_HYPFUZZ_MIN_AVAIL_GB AA2_HYPFUZZ_MEMINFO="$DUP_MEM" "$RUN" fuzz --repo "$REPO" --ref nonexistent-ref --budget 5 --procs 1 --out "$ST/dup-mem" > "$ST/dup-mem.out" 2>&1
+dup_rc=$?
+if [ "$dup_rc" -eq 2 ] && grep -q 'only 13 GB available; need 14' "$ST/dup-mem.out"; then
+  pass "memory stop: avail_gb read first MemAvailable line (13 GB) on duplicate-line meminfo"
+else
+  fail "memory stop: avail_gb duplicate-line check rc=$dup_rc"
+  show_output "$ST/dup-mem.out"
+fi
 # Run before the first real fuzz run so run.sh's memory code and default 14 GB
 # floor are tested with known values (16 GB -> 13 GB, MemFree: 0) before any
 # real INVALID is trusted. Unset AA2_HYPFUZZ_MIN_AVAIL_GB so run.sh uses its own
 # default floor.
 # The fake meminfo is a FIFO: each read by run.sh waits for this writer, which
 # logs the time of every read, so the poll interval is measured, not inferred.
+# After the drop it emits two MemAvailable lines (13 GB, then 16 GB) so
+# stop_avail_kb must also stop at the first match.
 FAKE="$ST/meminfo"
 mkfifo "$FAKE"
 echo 16777216 > "$ST/memvalue"
 (
+  trap '' PIPE
   while :; do
-    exec 3> "$FAKE"
-    date +%s.%N >> "$ST/memreads"
-    printf 'MemTotal: 999999999 kB\nMemFree: 0 kB\nMemAvailable: %s kB\n' "$(cat "$ST/memvalue")" >&3
+    exec 3> "$FAKE" || exit 0
+    mem_val=$(cat "$ST/memvalue")
+    if [ "$mem_val" = 13631488 ]; then
+      printf 'MemTotal: 999999999 kB\nMemFree: 0 kB\nMemAvailable: %s kB\nMemAvailable: 16777216 kB\n' "$mem_val" >&3 2>/dev/null || true
+    else
+      printf 'MemTotal: 999999999 kB\nMemFree: 0 kB\nMemAvailable: %s kB\n' "$mem_val" >&3 2>/dev/null || true
+    fi
     exec 3>&-
+    date +%s.%N >> "$ST/memreads"
+    sleep 0.05
   done
 ) &
 MEM_WRITER=$!
@@ -376,6 +398,12 @@ if [ "$(meta "$OUTM" meminfo)" = "$FAKE" ]; then
 else
   fail "memory stop: meta.json meminfo='$(meta "$OUTM" meminfo)', expected '$FAKE'"
 fi
+stop_kb=$(meta "$OUTM" fuzz_mem_avail_kb)
+if [ "$stop_kb" = 13631488 ]; then
+  pass "memory stop: stop_avail_kb read first MemAvailable line (13631488 kB)"
+else
+  fail "memory stop: fuzz_mem_avail_kb='${stop_kb:-empty}', expected 13631488"
+fi
 # A genuine mid-run low-memory stop (13 GB) that recovers to 16 GB before
 # selftest reads memory must be classified INVALID (with reason), not FAIL.
 rec_out=$(
@@ -415,6 +443,20 @@ if [ "$meta_mode" = "$want_mode" ]; then
   pass "meta.json mode is $meta_mode (matches umask)"
 else
   fail "meta.json mode is ${meta_mode:-missing}, expected $want_mode"
+fi
+UMASK_OUT="$ST/umask077"
+( umask 077; exec "$RUN" fuzz --procs 1 --out "$UMASK_OUT" --repo "$REPO" --budget 30 -- tests/test_plain.py ) > "$ST/umask077.out" 2>&1
+umask_rc=$?
+if invalid_if_env umask077 "$ST/umask077.out" "$UMASK_OUT"; then
+  :
+else
+  umask_mode=$(stat -c '%a' "$UMASK_OUT/meta.json" 2>/dev/null || true)
+  if [ "$umask_rc" -eq 3 ] && [ "$umask_mode" = 600 ]; then
+    pass "new meta.json mode is 600 under umask 077"
+  else
+    fail "umask 077: rc=$umask_rc, meta.json mode=${umask_mode:-missing}, expected 600"
+    show_output "$ST/umask077.out"
+  fi
 fi
 if [ "$MEMINFO" = "/proc/meminfo" ]; then
   if [ -z "$(meta "$OUT" meminfo)" ]; then
@@ -723,12 +765,13 @@ echo "== a tar failure in the normal pack"
 packfail_case() {
   # A file tar cannot read, planted in db/ while the run fuzzes, makes the
   # normal pack's tar fail. No signal is sent.
-  local out="$ST/packfail" rc keys
+  local out="$ST/packfail" rc keys meta_mode
   case_start
   "$RUN" fuzz --repo "$REPO" --budget 20 --procs 1 --out "$out" > "$ST/packfail.out" 2>&1 &
   BG_PID=$!
   wait_for_fuzz "$out" 0
   if [ -d "$out/db" ] && [ ! -e "$out/db.tar.gz" ]; then
+    [ -f "$out/meta.json" ] && chmod 640 "$out/meta.json"
     mkdir -p "$out/db/zzunreadable"
     echo planted > "$out/db/zzunreadable/value"
     chmod 000 "$out/db/zzunreadable/value"
@@ -738,6 +781,12 @@ packfail_case() {
   BG_PID=''
   [ -e "$out/db/zzunreadable/value" ] && chmod 600 "$out/db/zzunreadable/value"
   invalid_if_env packfail "$ST/packfail.out" "$out" && return
+  meta_mode=$(stat -c '%a' "$out/meta.json" 2>/dev/null || true)
+  if [ "$meta_mode" = 640 ]; then
+    pass "packfail: existing meta.json kept mode 640 across later writes"
+  else
+    fail "packfail: meta.json mode=${meta_mode:-missing}, expected 640"
+  fi
   keys=$(find "$out/db" -mindepth 1 -maxdepth 1 -type d ! -name zzunreadable 2>/dev/null | wc -l)
   if [ "$rc" -eq 2 ] && grep -q 'could not pack' "$ST/packfail.out" \
       && [ ! -e "$out/db.tar.gz" ] && [ ! -e "$out/db.tar.gz.part" ] \

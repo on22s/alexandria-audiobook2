@@ -871,7 +871,8 @@ class StartOverAdmissionTests(unittest.TestCase):
                         response = self.post_generation(client, route, json=request)
                     self.assertTrue(failed)
                     if phase != 'cleanup':
-                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual(507 if phase in ('publishing', 'committed') else 409,
+                                         response.status_code, response.text)
                         self.assertEqual(a_terminal, client.get('/api/status/script').json())
                         actual = {path: path.read_bytes() if path.exists() else None for path in before}
                         self.assertEqual(before, actual, 'Refusal changed state or recovery data')
@@ -1532,7 +1533,8 @@ class StartOverAdmissionTests(unittest.TestCase):
                             self.assertEqual(2, worker.call_count)
                             continue
 
-                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual(507 if fault == 'precommit' else 409,
+                                         response.status_code, response.text)
                         self.assertEqual(a_terminal, terminal)
                         worker.assert_not_called()
                         self.assertFalse(core.is_task_running('script'))

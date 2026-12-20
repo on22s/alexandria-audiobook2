@@ -4,9 +4,25 @@
 
 # Alexandria Audiobook2
 
-[English](README.md) | [中文](README_CN.md) | 日本語 | [Español](README_ES.md) · [音声サンプル](https://github.com/user-attachments/files/25276110/sample.mp3)
+[![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#動作要件)
+[![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
 
-Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上げるオーディオブックに変換します。`.txt`、`.md`、`.epub` を読み込み、言語モデル（LLM）が話者と読み方を指定した台本を作成し、音声合成モデル（Qwen3-TTS）が読み上げます。完成した音声は MP3 や、章付きの M4B として書き出せます。
+[English](README.md) | [中文](README_CN.md) | 日本語 | [Español](README_ES.md) · [**音声サンプルを聴く (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
+
+Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上げるオーディオブックに変換します。`.txt`、`.md`、`.epub` を読み込み、言語モデル（LLM）が話者と読み方を指定した台本を作成し、音声合成モデルが読み上げます。完成した音声は MP3 や章付きの M4B として書き出せます。
+
+- チェックポイント、一時停止、再開に対応した 3 パスの LLM 台本作成・レビュー。
+- CustomVoice・Clone・Voice Design・LoRA 音声向けのローカル Qwen3-TTS と、CustomVoice・Clone 用の外部 Gradio プールに対応。
+- アライメント、データセット構築、LoRA 学習、プロファイリング、命名、ブラインド評価のための Voice Lab ツールを同梱。
+- 結合 MP3、章別ファイル、章付き M4B、Audacity パッケージ、EPUB リード・アロング形式で書き出し可能。
+- 英語・中国語・日本語・スペイン語の README と UI ローカライズに加え、10 言語の TTS に対応。
+
+| 台本生成 | キャラクターの声とシリーズキャスト |
+| :---: | :---: |
+| <img width="100%" src="docs/screenshots/script.png" alt="アップロード、別名統合、レビュー設定を表示する Script タブ"> | <img width="100%" src="docs/screenshots/voices.png" alt="ペルソナ生成、LoRA 提案、シリーズキャストを表示する Voices タブ"> |
 
 ## はじめに
 

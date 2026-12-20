@@ -148,7 +148,7 @@ _TAG_ATTRIBUTES.update((tag, frozenset(_TAG_ATTRIBUTES[tag]) | names)
                        for tag, names in _OBSOLETE_ATTRIBUTES.items())
 
 _DECLARATION = re.compile(
-    r"<(?:!--.*--|(?i:!doctype\s+.+)|\?xml\s+.*\?|!ENTITY\s+.+|!\[CDATA\[.*\]\])>")
+    r"<(?:!--(?:[^-]|-(?!->))*--|(?i:!doctype\s+[^<>]+)|\?xml\s+(?:[^?]|\?(?!>))*\?|!ENTITY\s+[^<>]+|!\[CDATA\[(?:[^\]]|\](?!\]>))*\]\])>")
 # HTMLParser repairs malformed attributes. Require real separators and values.
 _START = re.compile(r"""<[A-Za-z][A-Za-z0-9]*(?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?>""")
 _END = re.compile(r"</[A-Za-z][A-Za-z0-9]*\s*>")
@@ -314,7 +314,10 @@ def get_html_lines(chunks):
                     if 0 <= j < len(lines) and lines[j][3]]
         neighbours = [n for n, _ in adjacent]
         if (i in explicit or name == "!" or i in pairs or parents.get(i) in pairs
-                or (name in ("audio", "video") and attrs.get("src"))):
+                or (name in ("audio", "video") and attrs.get("src"))
+                or (name in _VOID and name not in _PARENTS and (
+                    (i - 1 in pairs and not lines[i - 1][3][0].startswith("/"))
+                    or (i + 1 in pairs and lines[i + 1][3][0].startswith("/"))))):
             result = "markup"
         elif not neighbours:
             result = "story"
