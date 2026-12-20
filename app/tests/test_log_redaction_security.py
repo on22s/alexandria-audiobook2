@@ -2,7 +2,11 @@
 
 All host names, user names, addresses, and paths in this file are synthetic.
 """
+import builtins
+import contextlib
+import io
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -245,7 +249,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ('invalid user zq7) atlas7 port 22', 'invalid user <redacted>) <redacted> port 22'),
             ('invalid user zq7,atlas7,beta7 port 22', 'invalid user <redacted>,<redacted>,<redacted> port 22'),
             ('user)zq7)beta7', '<redacted>)<redacted>)<redacted>'),
-            ('authenticated user "test name" from node,xy7) z8, port = 22; retry z8',
+            ('authenticated user "test name" from node,xy7) z8.lan, port = 22; retry z8.lan',
              'authenticated user <redacted> from <redacted>,<redacted>) <redacted>, port = 22; retry <redacted>'),
             ('user zq7 node-2; retry zq7', 'user <redacted> <redacted>; retry <redacted>'),
             ('user bob node-2,more7 port 22', 'user <redacted> <redacted>,<redacted> port 22'),
@@ -436,6 +440,150 @@ class LogRedactionSecurityTests(unittest.TestCase):
                 self.assertNotIn('fake', rendered)
                 self.assertIn('File "secret.py", line 2, in <module>', rendered)
                 self.assertIn('File "syntax.py", line 1', rendered)
+
+    def test_3595_comma_after_ssh_host_preserves_diagnostics_and_hides_second_endpoints(self):
+        script_path = Path(__file__).resolve().parent.parent / 'review_script.py'
+
+        def format_via_review_cli_hook(message):
+            original_hook = sys.excepthook
+            original_import = builtins.__import__
+
+            def synthetic_import(name, globals=None, locals=None, fromlist=(), level=0):
+                if name == 'core' and globals and Path(globals.get('__file__', '')).name == 'review_script.py':
+                    raise RuntimeError(message)
+                return original_import(name, globals, locals, fromlist, level)
+
+            destination = io.StringIO()
+            with tempfile.TemporaryDirectory() as tmp:
+                startup_log = Path(tmp, 'startup.log')
+                with mock.patch.dict(os.environ, {review_startup.ENV_PATH: str(startup_log)}):
+                    with mock.patch.object(builtins, '__import__', synthetic_import):
+                        try:
+                            runpy.run_path(str(script_path), run_name='__main__')
+                        except RuntimeError as error:
+                            with contextlib.redirect_stderr(destination):
+                                sys.excepthook(type(error), error, error.__traceback__)
+                        finally:
+                            sys.excepthook = original_hook
+                            review_startup.CURRENT.set(None)
+            return destination.getvalue().splitlines()[-1]
+
+        diagnostics = ('TLS1.3', 'HTTP2', 'error-10054', 'v1.2.3')
+        for detail in diagnostics:
+            for host in ('cache.сервер', 'cache.example'):
+                message = f'Connection closed by user zoë-worker {host}, {detail} negotiation failed'
+                expected = f'Connection closed by user <redacted> <redacted>, {detail} negotiation failed'
+                with self.subTest(kind='user-host', host=host, detail=detail):
+                    self.assertEqual(expected, get_path_free_text(message))
+                    self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                    self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
+            auth_message = f'Connection closed by invalid user zoë-worker, {detail} negotiation failed'
+            auth_expected = f'Connection closed by invalid user <redacted>, {detail} negotiation failed'
+            with self.subTest(kind='invalid-user', detail=detail):
+                self.assertEqual(auth_expected, get_path_free_text(auth_message))
+                self.assertEqual(f'RuntimeError ({auth_expected})', get_safe_error(RuntimeError(auth_message)))
+                self.assertEqual(f'RuntimeError: {auth_expected}', format_via_review_cli_hook(auth_message))
+            paren_message = f'Connection closed by user zoë-worker cache.сервер) {detail} negotiation failed'
+            paren_expected = f'Connection closed by user <redacted> <redacted>) {detail} negotiation failed'
+            with self.subTest(kind='paren-space', detail=detail):
+                self.assertEqual(paren_expected, get_path_free_text(paren_message))
+
+        second_endpoints = (
+            'backup.example.org',
+            'backup.сервер',
+            '192.0.2.10',
+            '[2001:db8::1]:2222',
+            '[2001:db8::1]',
+            'ops@relay.example.net',
+            'atlas7 port 22',
+        )
+        for host in ('cache.сервер', 'cache.example'):
+            for second in second_endpoints:
+                message = f'Connection closed by user zoë-worker {host}, {second} failed'
+                expected_second = '<redacted> port 22' if second.endswith(' port 22') else '<redacted>'
+                expected = f'Connection closed by user <redacted> <redacted>, {expected_second} failed'
+                with self.subTest(kind='second-endpoint', host=host, second=second):
+                    self.assertEqual(expected, get_path_free_text(message))
+                    self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+
+        # Chained real second endpoint followed by a comma-separated diagnostic code.
+        chained = (
+            'Connection closed by user zoë-worker cache.сервер, backup.example.org, '
+            'TLS1.3 negotiation failed; retry backup.example.org'
+        )
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>, <redacted>, '
+            'TLS1.3 negotiation failed; retry <redacted>',
+            get_path_free_text(chained),
+        )
+
+    def test_3595_traceback_keeps_distinct_same_basename_frames_and_compacts_recursion(self):
+        def stop():
+            raise ValueError('synthetic failure at end of distinct calls')
+
+        # 5 distinct directories sharing basename/function/line must not collapse.
+        with tempfile.TemporaryDirectory() as tmp:
+            next_call = stop
+            for number in reversed(range(1, 6)):
+                path = Path(tmp, f'private_dir_{number}', 'worker.py')
+                path.parent.mkdir()
+                name = f'branch_{number}'
+                code = f'def invoke():\n    return {name}()\n'
+                path.write_text(code, encoding='utf-8')
+                env = {name: next_call}
+                exec(compile(code, str(path), 'exec'), env)
+                next_call = env['invoke']
+            try:
+                next_call()
+            except ValueError as error:
+                distinct_trace = get_path_free_traceback(error)
+
+        for number in range(1, 6):
+            self.assertIn(f'return branch_{number}()', distinct_trace)
+            self.assertNotIn(f'private_dir_{number}', distinct_trace)
+        self.assertEqual(5, distinct_trace.count('File "worker.py", line 2, in invoke'))
+        self.assertNotIn('Previous line repeated', distinct_trace)
+
+        # Genuine recursion (same file/line/name repeating 5 times) must still compact cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'private_recursive_dir', 'worker.py')
+            path.parent.mkdir()
+            code = (
+                'def recurse(n):\n'
+                '    if n <= 1:\n'
+                '        raise ValueError("recursion bottom")\n'
+                '    return recurse(n - 1)\n'
+            )
+            path.write_text(code, encoding='utf-8')
+            env = {}
+            exec(compile(code, str(path), 'exec'), env)
+            try:
+                env['recurse'](6)
+            except ValueError as error:
+                recursive_trace = get_path_free_traceback(error)
+
+        self.assertEqual(3, recursive_trace.count('File "worker.py", line 4, in recurse'))
+        self.assertIn('[Previous line repeated 2 more times]', recursive_trace)
+        self.assertNotIn('private_recursive_dir', recursive_trace)
+
+        # Forged frame headers in distinct dirs still stay separate and never leak directories.
+        next_call = stop
+        for number in reversed(range(1, 6)):
+            forged = f'/home/private_{number}", line 88\nhidden/worker.py'
+            name = f'branch_{number}'
+            code = f'def invoke():\n    return {name}()\n'
+            env = {name: next_call}
+            exec(compile(code, forged, 'exec'), env)
+            next_call = env['invoke']
+        try:
+            next_call()
+        except ValueError as error:
+            forged_distinct_trace = get_path_free_traceback(error)
+        self.assertEqual(5, forged_distinct_trace.count('File "worker.py", line 2, in invoke'))
+        self.assertNotIn('Previous line repeated', forged_distinct_trace)
+        self.assertNotIn('private_', forged_distinct_trace)
+        self.assertNotIn('hidden/', forged_distinct_trace)
+        self.assertNotIn('line 88', forged_distinct_trace)
 
     def test_3256_curly_quoted_hosts_are_redacted(self):
         cases = [

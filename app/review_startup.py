@@ -1058,9 +1058,10 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
         def is_host_tail(candidate, end_limit):
             if candidate is None or _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit):
                 return False
-            # A comma followed by a space can also introduce prose.
+            # A comma or closing paren followed by whitespace can introduce prose
+            # or diagnostic codes (TLS1.3, HTTP2, error-10054, v1.2.3).
             gap = line[candidate.start():candidate.start('host')]
-            return not re.match(r"[,)][ \t]+$", gap) or _is_ssh_host(line, candidate)
+            return not re.match(r"[,)][ \t]+$", gap) or _is_ssh_host(line, candidate, allow_digit=False)
 
         def append_hosts(first, end_limit):
             # Consume each comma or parenthesis and the next host once.
@@ -1628,14 +1629,23 @@ def get_path_free_traceback(error):
     """
     chunks = []
     syntax_source = False
-    # Clean filenames while they are still structured. A directory can itself
-    # contain a complete '", line N' header followed by a newline.
+    # Replace each distinct frame path with a unique single-line token before
+    # formatting so forged '", line N\n' headers cannot split a frame while
+    # Python's stack compaction still distinguishes different directories.
     trace = traceback.TracebackException.from_exception(error)
+    tokens = {}
+    safe_names = {}
     pending = [trace]
     while pending:
         item = pending.pop()
         for summary in item.stack:
-            summary.filename = get_safe_file_name(summary.filename)
+            raw = summary.filename
+            token = tokens.get(raw)
+            if token is None:
+                token = f'\x00{len(tokens)}\x00'
+                tokens[raw] = token
+                safe_names[token] = get_safe_file_name(raw)
+            summary.filename = token
         if getattr(item, 'filename', None):  # SyntaxError
             item.filename = get_safe_file_name(item.filename)
         pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
@@ -1650,7 +1660,9 @@ def get_path_free_traceback(error):
         frame = _TRACEBACK_FILE.match(chunk)
         syntax_source = bool(frame and not chunk[frame.end():].strip())
         if frame:
-            chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
+            raw_name = frame.group(2)
+            safe_name = safe_names.get(raw_name) or get_safe_file_name(raw_name)
+            chunks.append(frame.group(1) + safe_name + frame.group(3)
                           + get_path_free_text(chunk[frame.end():], syntax_source=True, frame_source=True))
         else:
             chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
