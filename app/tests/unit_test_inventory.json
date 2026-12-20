@@ -6311,9 +6311,12 @@
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_publishing_prior_book_checkpoint_still_refuses_with_409"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_retry_with_completed_other_selection_checkpoint_does_not_discard"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_same_book_completed_checkpoint_is_not_discarded"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_and_wait_fails_on_timeout"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_over_ignores_changed_script_base_of_discarded_checkpoint"
+    , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_over_ignores_edited_publication_of_discarded_checkpoint"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_start_without_checkpoint_clears_recovery_cast_invalidated_flag"
     , "tests.test_disc2623_tester_bugs.Bug1CompletedOtherSelectionCheckpointTests.test_unreadable_checkpoint_with_other_selection_refuses_with_409_and_keeps_file"
+    , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_apply_refusal_after_mid_click_voices_reload_reenables_button_js"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_apply_stable_seeds_succeeds_after_autosave_advances_revision_js"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_narrator_strategy_returns_updated_seed_changes"
     , "tests.test_disc2623_tester_bugs.Bug2StableSeedRepairAfterAutosaveTests.test_narrator_strategy_seed_banner_safeguard_and_reload_reset_js"
@@ -9482,6 +9485,8 @@
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_failed_untracked_query_is_dirty_unknown_and_temp_is_owned"
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_get_source_state_avoids_bash4_only_features"
     , "tests.test_gpu_job.SourceStatePortabilityTest.test_source_state_is_stable_without_writing_to_tmpdir"
+    , "tests.test_gpu_job.SourceStatePortabilityTest.test_state_only_handles_large_untracked_and_unknown_branches"
+    , "tests.test_gpu_job.SourceStatePortabilityTest.test_tree_state_handles_large_dirty_status_without_broken_pipe"
     , "tests.test_gpu_job.TerminalMarkerTest.test_a_failing_run_records_exactly_one_terminal_line"
     , "tests.test_gpu_job.TerminalMarkerTest.test_a_normal_run_records_exactly_one_terminal_line"
     , "tests.test_gpu_job.TerminalMarkerTest.test_an_interrupted_job_still_records_a_terminal_line"
@@ -10415,8 +10420,12 @@
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_book_still_refuses"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_upload_still_refuses"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_changed_bytes_at_the_same_path_still_refuse"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_confirmation_expires_on_changed_run_or_destination_bytes"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_generate_after_cancel_preserves_progress_until_confirmed"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_generate_after_cancel_without_selection_uses_the_same_confirmation"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_identical_bytes_at_another_upload_path_cannot_resume"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_reselecting_the_same_upload_resumes"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_stale_or_partial_discard_confirmation_preserves_progress"
     , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_two_changes_are_both_named"
     , "tests.test_issue_2760_recovery_refusals.FailedRunTests.test_reselecting_after_a_failed_run_still_recovers"
     , "tests.test_issue_2760_recovery_refusals.ReceiptMismatchTests.test_only_a_spec_mismatch_is_a_setup_refusal"
@@ -10951,6 +10960,17 @@
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_ratio_uses_the_findings_own_maximum"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_short_reply_keeps_its_wording_unless_context_leaked"
     , "tests.test_issue_3269_retry_direction.RetryDirectionTests.test_two_step_extra_text_gets_no_bonus"
+  ]
+  , "test_issue_3278_voice_storage_book_faults": [
+    "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_only_admission_maps_generic_storage_errors"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_book_outcomes_match_the_shared_mapper"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_mixed_scopes_keep_caller_errors_and_non_book_modes"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_save_reports_journal_damage_and_preserves_both_files"
+    , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_script_and_scope_routes_keep_migration_actionable"
+  ]
+  , "test_issue_3412_voice_422_schema": [
+    "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_missing_script_and_bad_request_keep_distinct_422_bodies"
+    , "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_only_routes_with_voice_refusals_publish_both_detail_shapes"
   ]
   , "test_issue_3433_step1_estimate_resume": [
     "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_batch_sizing_admits_progress_saved_before_3433_on_its_own_estimate"
@@ -14156,7 +14176,14 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
   , "test_pip_audit": [
-    "tests.test_pip_audit.PipAuditTests.test_direct_installer_pins_are_audited_or_explicitly_excluded"
+    "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
+    , "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"
+    , "tests.test_pip_audit.AuditReviewTests.test_audit_errors_cannot_look_clean"
+    , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
+    , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
+    , "tests.test_pip_audit.AuditReviewTests.test_rejects_noncanonical_and_malformed_versions"
+    , "tests.test_pip_audit.PipAuditTests.test_direct_installer_pins_are_audited_or_explicitly_excluded"
+    , "tests.test_pip_audit.PipAuditTests.test_workflow_checks_unfiltered_report_and_preserves_audit_status"
   ]
   , "test_pipeline_repeat_scoring": [
     "tests.test_pipeline_repeat_scoring.PipelineRepeatScoringTests.test_duplicate_gold_ids_fail_loudly_and_empty_population_is_explicit"
@@ -19143,6 +19170,7 @@
   , "test_script_recovery_integration": [
     "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_32_real_poller_observer_terminal_orders"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_failed_cancel_keeps_timer_and_manual_worker_polling_until_stop"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_generate_conflict_requires_current_consent_for_one_start_over"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_last_error_keeps_provider_status_and_chunk_quote_rule"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_listener_case_detects_reservation_mutation"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_named_and_three_way_registered_listener_schedules"
@@ -19150,6 +19178,8 @@
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_pairs_each_rule_with_its_code_and_explains_the_stop"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_panel_uses_only_own_rule_arrays_and_keeps_recovery_actions"
     , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_persona_survives_script_selection_change"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_reselect_guidance_names_the_local_generate_button"
+    , "tests.test_script_recovery_integration.ScriptRecoveryIntegrationTests.test_restored_tab_without_upload_identity_refuses_start_over_prompt"
   ]
   , "test_script_recovery_matrix": [
     "tests.test_script_recovery_matrix.ScriptRecoveryMatrixTests.test_matrix"
@@ -23443,7 +23473,10 @@
     , "tests.test_ui_contract.UIContractTests.test_casting_review_badges_override_bootstrap_utilities"
     , "tests.test_ui_contract.UIContractTests.test_dark_navbar_focus_rings_use_a_light_outline"
     , "tests.test_ui_contract.UIContractTests.test_error_toasts_are_assertive_but_other_toasts_are_polite"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_checks_all_controls_and_surrounding_surface"
+    , "tests.test_ui_contract.UIContractTests.test_focus_audit_evaluates_composite_halo_and_single_collector"
     , "tests.test_ui_contract.UIContractTests.test_focus_audit_fails_when_required_selector_matches_zero"
+    , "tests.test_ui_contract.UIContractTests.test_focus_collar_contrast_matches_chrome_pixels"
     , "tests.test_ui_contract.UIContractTests.test_hover_fill_colors_and_all_theme_audit_coverage"
     , "tests.test_ui_contract.UIContractTests.test_keyboard_skip_link_targets_single_focusable_main"
     , "tests.test_ui_contract.UIContractTests.test_light_surface_outline_buttons_use_aa_colors"
@@ -23457,6 +23490,9 @@
     , "tests.test_ui_contract.UIContractTests.test_system_status_preserves_navigation_list_semantics"
     , "tests.test_ui_contract.UIContractTests.test_tab_panels_are_labelled_regions_matching_nav_links"
     , "tests.test_ui_contract.UIContractTests.test_task_guide_and_help_disabled_focus_outlines_meet_contrast"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_scripts_use_shared_seeding_and_syntax_check"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_seed_helper_is_isolated_synthetic_and_accepted_by_api"
+    , "tests.test_ui_contract.UIContractTests.test_theme_contrast_tab_revisit_and_stale_node_recovery"
     , "tests.test_ui_contract.UIContractTests.test_theme_text_and_input_border_contrast"
     , "tests.test_ui_contract.UIContractTests.test_ui_docs_cover_required_review_dimensions"
   ]
