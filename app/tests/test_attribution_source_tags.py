@@ -188,6 +188,15 @@ class SourceTagTests(unittest.TestCase):
             # Prefix and suffix word characters prevent matching a bare name.
             ('_Kit came.', 'Kit', {}),
             ('aKit came.', 'Kit', {}),
+            ("Jo's hat fell.", 'Jo', {}),
+            ('Jo’s hat fell.', 'Jo', {}),
+            ('Jo-Ann came.', 'Jo', {}),
+            ('Jo-Ann came.', 'Jo-Ann', {0: 'JO-ANN'}),
+            ("O'Neil came.", "O'Neil", {0: "O'NEIL"}),
+            ('O’Neil came.', 'O’Neil', {0: 'O’NEIL'}),
+            ("X'Jo came. Jo. Jo.", 'Jo', {}),
+            ('X’Jo came. Jo. Jo.', 'Jo', {}),
+            ('X-Jo came. Jo. Jo.', 'Jo', {}),
             ('Jo_ came.', 'Jo', {}),
             ('Jo2 came.', 'Jo', {}),
             # Initial capitalization, NFC normalization, and Unicode casefolding.
@@ -196,6 +205,14 @@ class SourceTagTests(unittest.TestCase):
             ('The bill paid. Bill. Bill.', 'Bill', {}),
             ('ǅo came. Ǆo. Ǆo.', 'Ǆo', {}),
             ('Éd came.', 'Éd', {0: 'ÉD'}),
+            ('JO came.', 'Jo', {0: 'JO'}),
+            ('ÉD came.', 'Éd', {0: 'ÉD'}),
+            ('É came.', 'É', {}),
+            ('Éva came.', 'Éva', {0: 'ÉVA'}),
+            ('Ǆo came.', 'Ǆo', {0: 'ǄO'}),
+            ('jO came. Jo. Jo.', 'Jo', {}),
+            ('Ｊｏ came. Jo. Jo.', 'Jo', {}),
+            ('Aǰ came.', 'Aǰ', {0: 'AJ\u030c'}),
             ('KIT came.', 'Kit', {0: 'KIT'}),
             ('McLeod came.', 'McLeod', {0: 'MCLEOD'}),
             ('Jose\u0301 came.', 'José', {0: 'JOSÉ'}),
@@ -204,6 +221,12 @@ class SourceTagTests(unittest.TestCase):
             # Same-line period spacing, occurrence order, and adjacent punctuation.
             ('Ben .', 'Ben', {}),
             ('Ben\t.', 'Ben', {}),
+            ('Ben \t .', 'Ben', {}),
+            ('Ben  .', 'Ben', {}),
+            ('Ben\t\t.', 'Ben', {}),
+            ('Ben\t  \t  .', 'Ben', {}),
+            ('Ben...', 'Ben', {}),
+            ('Ben \n\t.', 'Ben', {0: 'BEN'}),
             ('Ben\n.', 'Ben', {0: 'BEN'}),
             ('Ben\r.', 'Ben', {0: 'BEN'}),
             ('Ben\v.', 'Ben', {0: 'BEN'}),
@@ -219,6 +242,107 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(prior=prior, name=name):
                 source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
                 self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_only_spaces_and_tabs_can_separate_a_name_from_its_period(self):
+        # Other Unicode whitespace, zero-width space and punctuation end the name.
+        for separator in ('\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
+                          '\u2006\u2007\u2008\u2009\u200a\u200b\u2028\u2029\u202f\u205f\u3000'
+                          ';:!?…．。'):
+            with self.subTest(separator=separator):
+                source = f'Ben{separator}. “{self.TEXT}” said Ben. Vale left.'
+                self.assertEqual({0: 'BEN'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_keys_preserve_the_whole_token_before_speaker_resolution(self):
+        import pass_quality as pq
+
+        # Roster and attestation checks can hide changes to the indexed spelling.
+        for source, expected in (
+            ('Jo. Wait. Jo', {'jo'}),
+            ('Jo. JO. ÉD. Éva. Ǆo. Jo\t .', set()),
+            ('jo ben éva ǅ ǅoo JoE', {'joe'}),
+            ('Jo\u00ad. Kit. Ben.', set()),
+            ('Jo\u00ad. J\u2060o. K\u00ad\u2060it', {'kit'}),
+            ('J É ẞ A\u0301\u20dd ǅo jO 中a', set()),
+            ('JO ÉD Éva Ǆo Ⅲo İo Βο Дя', {'jo', 'éd', 'éva', 'ǆo', 'ⅲo', 'i\u0307o', 'βο', 'дя'}),
+            # NFC composes the capital I before casefold expands it again.
+            ('I\u0307\u0316o', {'i\u0307\u0316o'}),
+            ('A-ı JoʼVi', {'a-ı', 'joʼvi'}),
+            ('E\u0301d Xı Aǰ Straße Ｊｏ', {'éd', 'xı', 'aj\u030c', 'strasse', 'ｊｏ'}),
+            ('2Jo _Jo xJo २Jo éJo', set()),
+            ('.Vi 2-Jo _-Bo -Ed', {'jo', 'bo', 'vi', 'ed'}),
+            ("'Jo ’Bo", {'jo', 'bo'}),
+            ("A_ B2 C’ D' E-", {'a_', 'b2', 'c’', "d'", 'e-'}),
+            ('Jo_ Jo2 Jo२ Jo²', {'jo_', 'jo2', 'jo२', 'jo²'}),
+            ("Jo’ Jo' Jo- Jo’s Jo's Jo-Kit", {'jo’', "jo'", 'jo-', 'jo’s', "jo's", 'jo-kit'}),
+            ('Jo\u0903 Jo\u20dd Jo\U000e0100', {'jo\u0903', 'jo\u20dd', 'jo\U000e0100'}),
+            ('Alexandria-Silverstone', {'alexandria-silverstone'}),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, pq._get_tag_source_index(source)[-1])
+
+        for separator in '‘‐‑–—·/:\u200b\u200c\u200d':
+            with self.subTest(separator=separator):
+                self.assertEqual({'jo', 'vi'}, pq._get_tag_source_index(f'Jo{separator}Vi')[-1])
+
+    def test_source_index_maps_folded_text_back_to_raw_positions(self):
+        from array import array
+        import pass_quality as pq
+
+        for source, folded, positions in (
+            ('Jo\u200bVi', 'Jo\u200bVi', [0, 1, 2, 3, 4]),
+            ('J\u00ado\u200bV\u2060i', 'Jo\u200bVi', [0, 2, 3, 4, 6]),
+            ('\u2060J\u00ad\u2060o\u00ad', 'Jo', [1, 4]),
+        ):
+            with self.subTest(source=source):
+                _, _, text, offsets, _ = pq._get_tag_source_index(source)
+                self.assertEqual(folded, text)
+                self.assertEqual(positions, list(offsets))
+                # Keep identity offsets lazy and folded offsets compact and indexable.
+                if source == folded:
+                    self.assertIsInstance(offsets, range)
+                else:
+                    self.assertIsInstance(offsets, array)
+                    self.assertGreaterEqual(offsets.itemsize, 8)
+                    self.assertIsInstance(offsets[0], int)
+
+    def test_quote_index_trims_only_horizontal_padding_inside_raw_spans(self):
+        import pass_quality as pq
+
+        # Only the first quote has removable padding.
+        for pad in ('\n\r\v\f\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004'
+                    '\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u2028\u205f\u3000'):
+            with self.subTest(pad=pad):
+                source = f'“\t\xa0Go, \u202f” “{pad}Stop.{pad}”'
+                spans, index, *_ = pq._get_tag_source_index(source)
+                self.assertEqual([(1, 8), (11, 18)], spans)
+                self.assertEqual({6: (3, 0), 18: (11, 1)}, index)
+        # A paragraph break inside a continuing quote needs a second opener.
+        spans, index, *_ = pq._get_tag_source_index('“\u2029“Stop.”')
+        self.assertEqual([(1, 8)], spans)
+        self.assertEqual({8: (1, 0)}, index)
+        spans, index, *_ = pq._get_tag_source_index('“Stop.\u2029”')
+        self.assertEqual([(1, 7)], spans)
+        self.assertEqual({7: (1, 0)}, index)
+
+    def test_quote_index_keeps_outer_siblings_and_discards_both_crossing_spans(self):
+        import pass_quality as pq
+
+        for source, expected in (
+            ('“First. ‘Second.” Third.’', []),
+            ('‘First. “Second.’ Third.”', []),
+            ('“Wait.” ‘First. “Second.’ Third.” ‘Fourth.’', ['Wait.', 'Fourth.']),
+            ('“First. ‘Second.’ End.”', ['First. ‘Second.’ End.']),
+            ('‘First. “Second.” End.’', ['First. “Second.” End.']),
+            ('“First. ‘Second.” Third.’ “Fourth. ‘Fifth.” Sixth.’', []),
+            ('“Go.” ‘Wait.’ “Stay.” ‘Stop.’', ['Go.', 'Wait.', 'Stay.', 'Stop.']),
+        ):
+            with self.subTest(source=source):
+                try:
+                    spans, index, *_ = pq._get_tag_source_index(source)
+                except TypeError as error:
+                    self.fail(f'Crossing quotes must leave a usable index even if no spans remain: {error}')
+                self.assertEqual(expected, [source[a:b] for a, b in spans])
+                self.assertEqual({b: (a, pos) for pos, (a, b) in enumerate(spans)}, index)
 
     def test_tag_source_index_handles_single_quotes_and_crossings(self):
         for source in (
@@ -236,6 +360,15 @@ class SourceTagTests(unittest.TestCase):
         possessive_frozen = [{'type': 'SPOKEN', 'text': 'Bring the boys’ silver lantern,'}]
         self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
             possessive_frozen, possessive_source, self.NAMES))
+
+        # At the 160-character limit the next opener still counts.
+        # Using its content start or closer puts it outside the reporting window.
+        for distance, expected in ((160, {0: 'MARA'}), (161, {})):
+            with self.subTest(distance=distance):
+                gap = ' Mara said.'.ljust(distance - 1)
+                source = f'“Wait.” ‘Bring the boys’ silver lantern,’{gap}“Now.” “Done.”'
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    possessive_frozen, source, self.NAMES))
 
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
