@@ -1,4 +1,5 @@
 """Metadata-only diagnostics from the real candidate and persona workflows."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from datetime import datetime, timezone
 import hashlib
@@ -6,9 +7,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
+from book_state_transaction import get_book_snapshot
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import generate_personas as personas
@@ -64,7 +68,7 @@ class TraceTests(unittest.TestCase):
 
     def test_exact_archive_events_do_not_normalize_the_saved_voice(self):
         now = datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
-        noop = dict(ts="2026-03-04T05:06:07Z", stage="design_archive_previous", action="noop",
+        noop = dict(seq=None, ts="2026-03-04T05:06:07Z", stage="design_archive_previous", action="noop",
                     voice_type="none", versioned=False, step=None, active_before=None, active_after=None,
                     count_before=0, count_after=0, active_before_in_list=False,
                     active_before_diff_keys=[], duplicate_audio_pairs=0)
@@ -99,12 +103,14 @@ class TraceTests(unittest.TestCase):
             vc.record_candidate_transition(self.root, "design_archive_previous", DRIFT, after,
                                            versioned=True, step="2/3")
         output.assert_called_once_with(
-            "[voice-candidate] stage=design_archive_previous action=appended type=clone "
+            "[voice-candidate] seq=1 stage=design_archive_previous action=appended type=clone "
             f"versioned=True step=2/3 active={token(ID)}->{token(after['active_candidate'])} "
             f"count=1->2 in_list=True diff_keys={','.join(TAGS)} dup_audio=1", flush=True)
+        self.assertEqual(1, json.loads(self.path.read_text())["seq"])
         self.assert_private(self.path.read_text())
         events = self.report()
         self.assertEqual([json.loads(self.path.read_text())], events)
+        self.assertEqual(1, events[0]["seq"])
         self.assertEqual(TAGS, events[0]["active_before_diff_keys"])
         self.assertEqual("2/3", events[0]["step"])
         self.assertIs(True, events[0]["versioned"])
@@ -117,7 +123,8 @@ class TraceTests(unittest.TestCase):
                 {"active_before": "z"*16}, {"count_after": True}, {"count_before": -1},
                 {"duplicate_audio_pairs": 10**12 + 1}, {"active_before_in_list": 1},
                 {"step": "0/2"}, {"step": "2/1"}, {"step": "1/101"}, {"voice_type": []},
-                {"ts": "2026-01-01T01:02:03Z\n"}, {"stage": None}, {"active_after": []}]
+                {"ts": "2026-01-01T01:02:03Z\n"}, {"stage": None}, {"active_after": []},
+                {"seq": 0}, {"seq": -1}, {"seq": True}, {"seq": 10**12 + 1}, {"seq": "1"}]
         self.path.write_bytes(b"\xff\n{bad\n[]\n" + b"[\n" + b"["*2000 + b"\n" +
                               b"".join((json.dumps({**event, **change}) + "\n").encode() for change in bad + [{}]))
         self.assertEqual([event], self.report())
@@ -166,10 +173,17 @@ class TraceTests(unittest.TestCase):
                 self.fail("A failed live log must still allow the file write")
         self.assertTrue(self.path.is_file())
         self.assertTrue(Path(str(self.path) + ".lock").is_file())
+        self.assertTrue((self.root / vc._SEQ_FILE).is_file())
+        self.assertTrue((self.root / (vc._SEQ_FILE + ".lock")).is_file())
         self.assertIs(False, json.loads(self.path.read_bytes())["versioned"])
-        self.assertEqual(str(self.path), lock.call_args.args[0])
-        self.assertLess(lock.call_args.kwargs["timeout"], 1)
-        self.assertTrue(lock.call_args.kwargs["lock_handle"].closed)
+        self.assertEqual(2, lock.call_count)
+        seq_call, event_call = lock.call_args_list
+        self.assertEqual(str(self.root / vc._SEQ_FILE), seq_call.args[0])
+        self.assertEqual(0.05, seq_call.kwargs["timeout"])
+        self.assertTrue(seq_call.kwargs["lock_handle"].closed)
+        self.assertEqual(str(self.path), event_call.args[0])
+        self.assertEqual(0.2, event_call.kwargs["timeout"])
+        self.assertTrue(event_call.kwargs["lock_handle"].closed)
         original = self.path.read_bytes()
         with file_lock(self.path):
             vc.record_candidate_transition(self.root, "add", {}, {}, logger=logger)
@@ -196,6 +210,22 @@ class TraceTests(unittest.TestCase):
             vc.record_candidate_transition(self.root, "add", {}, {}, logger=logger)
             self.assertFalse(self.path.exists())
             self.assertEqual(original, target.read_bytes())
+            lock_path.unlink()
+            seq_path = self.root / vc._SEQ_FILE
+            seq_target = self.root / "seq_target"
+            seq_target.write_bytes(b"42\n")
+            seq_path.unlink()
+            seq_path.symlink_to(seq_target)
+            self.assertIsNone(vc.reserve_candidate_event_seqs(self.root))
+            self.assertTrue(seq_path.is_symlink())
+            self.assertEqual(b"42\n", seq_target.read_bytes())
+            seq_path.unlink()
+            seq_lock = Path(str(seq_path) + ".lock")
+            seq_lock.unlink()
+            seq_lock.symlink_to(seq_target)
+            self.assertIsNone(vc.reserve_candidate_event_seqs(self.root))
+            self.assertFalse(seq_path.exists())
+            self.assertEqual(b"42\n", seq_target.read_bytes())
 
     def design(self, version=None):
         config = {NAME: {"versions": {version: DRIFT}} if version else DRIFT}
@@ -229,6 +259,7 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(["appended", "appended", "reused", "appended", "reused", "appended"],
                          [e["action"] for e in events])
         self.assertEqual([1, 2, 2, 3, 3, 4], [e["count_after"] for e in events])
+        self.assertEqual([1, 2, 3, 4, 5, 6], [e["seq"] for e in events])
 
     def test_concurrent_edits_and_removed_speakers_win(self):
         path = self.root / "voices.json"
@@ -236,16 +267,21 @@ class TraceTests(unittest.TestCase):
         generated = {NAME: {**DRIFT, "versions": {SECRET: DRIFT}}}
         for current in ({NAME: {"candidates": [], "active_candidate": NAME, "versions": {}}}, {}):
             path.write_text(json.dumps(current))
-            with patch("builtins.print") as output:
+            with patch("builtins.print") as output, \
+                 patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append:
                 merged = personas.save_generated_voice_config(path, generated, initial, [NAME], {})
             self.assertEqual(3, output.call_count)
+            self.assertEqual(1, append.call_count)
             self.assert_private(str(output.call_args_list))
             for key in ("candidates", "active_candidate", "versions"):
                 self.assertEqual(current.get(NAME, {}).get(key), merged.get(NAME, {}).get(key))
             events = self.report()
             self.assertEqual([False, False, True], sorted(e["versioned"] for e in events))
+            self.assertEqual(3, len({e["seq"] for e in events}))
+            self.assertEqual([e["seq"] for e in events], sorted(e["seq"] for e in events))
             self.assertTrue(all(e["stage"] == "save_merge_skip" and e["action"] == "skipped" for e in events))
             self.path.unlink()
+        self.assertEqual(b"6\n", (self.root / vc._SEQ_FILE).read_bytes())
 
     def test_concurrent_creation_and_unchanged_fields(self):
         path = self.root / "voice_config.json"
@@ -261,14 +297,24 @@ class TraceTests(unittest.TestCase):
         self.assertTrue(all(e["active_before"] is None for e in events))
 
     def test_design_survives_formatting_and_storage_failures(self):
-        with patch.object(vc, "_append_candidate_event", side_effect=OSError(SECRET)):
+        with patch.object(vc, "_append_candidate_events", side_effect=OSError(SECRET)):
             try:
                 self.assertEqual(2, len(self.design()))
             except OSError:
                 self.fail("Trace persistence must never interrupt preview generation")
-        with patch.object(vc, "describe_candidate_transition", side_effect=RuntimeError(SECRET)):
-            self.assertEqual([], self.design())
+        with patch.object(personas, "describe_candidate_transition", side_effect=RuntimeError(SECRET)):
+            try:
+                self.assertEqual([], self.design())
+            except RuntimeError:
+                self.fail("A failed transition description must never interrupt preview generation")
         self.assertFalse(self.path.exists())
+        with patch.object(personas, "_save_generated_preview", return_value=False), \
+             patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
+             patch("builtins.print"):
+            with self.assertRaises(RuntimeError):
+                personas.design_from_chosen_line({NAME: DRIFT}, NAME, LINE, [LINE], FakeEngine(self.root), self.root)
+        self.assertEqual(1, append.call_count)
+        self.assertEqual(["design_archive_previous"], [e["stage"] for e in self.report()])
 
 
 class RouteTraceTests(unittest.TestCase):
@@ -329,9 +375,161 @@ class RouteTraceTests(unittest.TestCase):
         self.assertTrue(all(e["versioned"] for e in events))
 
     def test_voice_operations_survive_io_failure(self):
-        with patch.object(vc, "_append_candidate_event", side_effect=OSError(SECRET)):
+        with patch.object(vc, "_append_candidate_events", side_effect=OSError(SECRET)):
             self.exercise()
         self.assertEqual([], vc.get_candidate_events(self.config.parent))
+
+    def test_select_batches_archive_and_apply_in_one_write(self):
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        self.assertEqual(200, self.add(fixtures.DESIGNED, NAME).status_code)
+        with patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append:
+            self.assertEqual(NAME, self.use(NAME)["active_candidate"])
+        self.assertEqual(1, append.call_count)
+        self.assertEqual(b"3\n", (self.config.parent / vc._SEQ_FILE).read_bytes())
+        events = vc.get_candidate_events(self.config.parent)
+        self.assertEqual(["add", "select_archive_previous", "select_apply"], [e["stage"] for e in events])
+        self.assertEqual([1, 2, 3], [e["seq"] for e in events])
+        # Mutating the config dict inside publish must not alter the captured after snapshot.
+        orig_write = voices.atomic_json_write
+
+        def mutating_write(data, path, **kwargs):
+            orig_write(data, path, **kwargs)
+            data["ALICE"]["candidates"] = []
+
+        with patch.object(voices, "atomic_json_write", side_effect=mutating_write):
+            self.assertEqual(200, self.add(fixtures.DESIGNED, "after-copy").status_code)
+        self.assertEqual(3, vc.get_candidate_events(self.config.parent)[-1]["count_after"])
+
+    def test_contended_trace_lock_does_not_block_unrelated_voice_save(self):
+        root = self.config.parent
+        main = {"type": "clone", "ref_audio": "one.wav", "description": "Synthetic",
+                "ref_text": LINE, "seed": 12}
+        cards = {f"Synthetic{i}": {**main, "candidates": []} for i in range(65)}
+        edited = {k: {**v, "candidates": [{"candidate_id": "human", **main}]} for k, v in cards.items()}
+        generated = {k: {**v, "candidates": [{"candidate_id": "generated", **main}]} for k, v in cards.items()}
+        Path(root, "annotated_script.json").write_bytes(Path(voices.SCRIPT_PATH).read_bytes())
+        self.config.write_text(json.dumps({**edited, "ALICE": main}))
+        snapshot = get_book_snapshot(root, include_voices=False)
+        entered = threading.Event()
+        orig_load = personas.safe_load_json
+        orig_record = personas.record_candidate_transitions
+        orig_reserve = personas.reserve_candidate_event_seqs
+        reserve_lock_held = []
+        flush_lock_held = []
+
+        def read(*args, **kwargs):
+            if str(args[0]) == str(self.config):
+                entered.set()
+            return orig_load(*args, **kwargs)
+
+        def check_lock():
+            try:
+                with file_lock(self.config, timeout=0.01):
+                    return False
+            except TimeoutError:
+                return True
+
+        def reserve(*args, **kwargs):
+            reserve_lock_held.append(check_lock())
+            return orig_reserve(*args, **kwargs)
+
+        def record(*args, **kwargs):
+            flush_lock_held.append(check_lock())
+            return orig_record(*args, **kwargs)
+
+        with patch.object(personas, "safe_load_json", read), \
+             patch.object(personas, "reserve_candidate_event_seqs", reserve), \
+             patch.object(personas, "record_candidate_transitions", record), \
+             patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
+             patch("builtins.print"), \
+             file_lock(root / vc._EVENT_FILE), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            start = time.monotonic()
+            save = executor.submit(personas.save_generated_voice_config, str(self.config),
+                                   generated, cards, cards, {}, book_snapshot=snapshot)
+            self.assertTrue(entered.wait(timeout=5))
+            response = self.add(main, NAME)
+            add_elapsed = time.monotonic() - start
+            save.result()
+            save_elapsed = time.monotonic() - start
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertLess(add_elapsed, 2.0)
+        self.assertLess(save_elapsed, 2.0)
+        self.assertEqual(2, append.call_count)
+        self.assertEqual([True], reserve_lock_held)
+        self.assertEqual([False], flush_lock_held)
+        latest = json.loads(self.config.read_text())
+        self.assertTrue(all(latest[k] == edited[k] for k in cards))
+        self.assertEqual([NAME], [c["candidate_id"] for c in latest["ALICE"]["candidates"]])
+
+    def test_out_of_order_flush_preserves_commit_order(self):
+        root = self.config.parent
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        paused = threading.Event()
+        resume = threading.Event()
+        original = voices.record_candidate_transitions
+
+        def record(target_root, transitions, **kwargs):
+            if any(item[0] == "add" for item in transitions):
+                paused.set()
+                self.assertTrue(resume.wait(timeout=5))
+            return original(target_root, transitions, **kwargs)
+
+        with patch.object(voices, "record_candidate_transitions", record), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.add, fixtures.DESIGNED, NAME)
+            try:
+                self.assertTrue(paused.wait(timeout=5))
+                self.assertEqual(1, len(json.loads(self.config.read_text())["ALICE"]["candidates"]))
+                deleted = self.client.delete(f"/api/voices/ALICE/candidates/{NAME}")
+                self.assertEqual(200, deleted.status_code, deleted.text)
+            finally:
+                resume.set()
+            self.assertEqual(200, pending.result().status_code)
+        self.assertEqual([], json.loads(self.config.read_text())["ALICE"]["candidates"])
+        events = vc.get_candidate_events(root)
+        self.assertEqual([("add", 0, 1, 1), ("delete", 1, 0, 2)],
+                         [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
+
+    def test_failed_commit_does_not_reserve_sequence_or_write_events(self):
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        with patch.object(voices, "atomic_json_write", side_effect=OSError(SECRET)), \
+             patch.object(voices, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as reserve:
+            with self.assertRaises(OSError):
+                self.add(fixtures.DESIGNED, NAME)
+        reserve.assert_not_called()
+        self.assertEqual([], vc.get_candidate_events(self.config.parent))
+
+    def test_busy_seq_lock_fails_open_without_retrying_on_flush(self):
+        root = self.config.parent
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        with file_lock(root / vc._SEQ_FILE), \
+             patch.object(voices, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
+             patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as flush_reserve:
+            response = self.add(fixtures.DESIGNED, NAME)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(1, lock_reserve.call_count)
+        flush_reserve.assert_not_called()
+        events = vc.get_candidate_events(root)
+        self.assertEqual(1, len(events))
+        self.assertIsNone(events[0]["seq"])
+
+    def test_legacy_non_string_type_does_not_suppress_traces(self):
+        self.config.write_text(json.dumps({"ALICE": {"type": "clone", "ref_audio": "one.wav"}}))
+        first = self.client.post("/api/voices/ALICE/candidates",
+                                 json={"candidate_id": "legacy", "config": {"type": [], "ref_audio": "two.wav"}})
+        second = self.client.post("/api/voices/ALICE/candidates",
+                                  json={"candidate_id": "normal", "config": {"type": "clone", "ref_audio": "two.wav"}})
+        self.assertEqual([200, 200], [first.status_code, second.status_code])
+        stored = json.loads(self.config.read_text())["ALICE"]["candidates"]
+        self.assertEqual(["legacy", "normal"], [item["candidate_id"] for item in stored])
+        api = FastAPI()
+        api.include_router(system.router)
+        with patch.object(system, "DATA_DIR", str(self.config.parent)), TestClient(api) as client:
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+        self.assertEqual([("add", 0, 1, 0, 1), ("add", 1, 2, 0, 2)],
+                         [(e["stage"], e["count_before"], e["count_after"],
+                           e["duplicate_audio_pairs"], e["seq"]) for e in events])
 
 
 class TraceBoundaryTests(unittest.TestCase):
@@ -524,9 +722,135 @@ class TraceBoundaryTests(unittest.TestCase):
         limit = len(json.dumps(event).encode("ascii")) + 1
         with patch.object(vc, "_EVENT_BYTES", limit), patch.object(vc, "file_lock", wraps=file_lock) as lock, \
              patch.object(tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as temp:
-            vc._append_candidate_event(self.root, event)
+            vc._append_candidate_events(self.root, [event])
         self.assertEqual(0.2, lock.call_args.kwargs["timeout"])
         self.assertTrue(self.path.is_file())
         self.assertEqual(self.root, temp.call_args.kwargs.get("dir"))
         self.assertEqual(limit, self.path.stat().st_size)
         self.assertEqual([event], vc.get_candidate_events(self.root))
+
+    def test_sequence_ordering_retention_and_validation(self):
+        self.assertEqual(1, vc._SEQ_LIMIT // 10**12)
+        base_event = vc.describe_candidate_transition("delete", {}, {})
+        for seq, accepted in ((None, True), (1, True), (10**12, True), (0, False),
+                              (-1, False), (10**12 + 1, False), (True, False), ("1", False)):
+            self.assertIs(accepted, vc._is_safe_event(dict(base_event, seq=seq)))
+        newer = [dict(base_event, seq=n, stage="add") for n in range(2, 53)]
+        vc._append_candidate_events(self.root, newer)
+        vc._append_candidate_events(self.root, [dict(base_event, seq=1, stage="delete")])
+        events = vc.get_candidate_events(self.root)
+        self.assertEqual(list(range(3, 53)), [e["seq"] for e in events])
+        self.assertTrue(all(e["stage"] == "add" for e in events))
+        # High-seq line prepended before 50 lower-seq lines must still win on read.
+        lines = [json.dumps(dict(base_event, seq=53, stage="select_apply"))]
+        lines += [json.dumps(e) for e in events]
+        lines.append(json.dumps(dict(base_event, seq=None, stage="delete")))
+        self.path.write_text("\n".join(lines) + "\n")
+        ordered = vc.get_candidate_events(self.root)
+        self.assertEqual([*range(5, 54), None], [e["seq"] for e in ordered])
+
+    def test_sequence_counter_limits_and_corruption_fail_safe(self):
+        seq_path = self.root / vc._SEQ_FILE
+        for bad_count in (0, -1, True, "1"):
+            self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, bad_count))
+        self.assertFalse(seq_path.exists())
+        self.assertEqual(1, vc.reserve_candidate_event_seqs(self.root, 1))
+        self.assertEqual(2, vc.reserve_candidate_event_seqs(self.root, 3))
+        self.assertEqual(b"4\n", seq_path.read_bytes())
+        for content in (b"", b"abc\n", b"-1\n", b"1" * (vc._SEQ_BYTES + 1), b"\xff\n"):
+            seq_path.write_bytes(content)
+            self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 1))
+            self.assertEqual(content, seq_path.read_bytes())
+        exact_limit = (f"{vc._SEQ_LIMIT - 1}\n").encode("ascii")
+        seq_path.write_bytes(exact_limit)
+        self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 2))
+        self.assertEqual(exact_limit, seq_path.read_bytes())
+        self.assertEqual(vc._SEQ_LIMIT, vc.reserve_candidate_event_seqs(self.root, 1))
+        self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 1))
+        padded = b" " * (vc._SEQ_BYTES - 2) + b"7\n"
+        self.assertEqual(vc._SEQ_BYTES, len(padded))
+        seq_path.write_bytes(padded)
+        self.assertEqual(8, vc.reserve_candidate_event_seqs(self.root, 1))
+        with patch("builtins.open") as opener:
+            stream = opener.return_value.__enter__.return_value
+            stream.read.return_value = b"9\n"
+            with patch.object(vc, "file_lock"), patch.object(vc.os.path, "lexists", return_value=True):
+                self.assertEqual(10, vc.reserve_candidate_event_seqs(self.root, 1))
+            stream.read.assert_called_once_with(vc._SEQ_BYTES + 1)
+
+    def test_batch_helpers_isolate_errors_and_preserve_caller_dicts(self):
+        with patch.object(vc, "file_lock") as lock, \
+             patch.object(vc, "_append_candidate_events") as append, \
+             patch.object(vc, "reserve_candidate_event_seqs") as reserve:
+            vc.record_candidate_events(self.root, [], assign_seq=True)
+            vc.record_candidate_transitions(self.root, [])
+            vc.record_candidate_events(self.root, [{"bad": True}], assign_seq=True)
+        lock.assert_not_called()
+        append.assert_not_called()
+        reserve.assert_not_called()
+        with patch.object(vc, "file_lock") as lock:
+            vc._append_candidate_events(self.root, [])
+        lock.assert_not_called()
+        preset = vc.describe_candidate_transition("delete", {}, {}, seq=5)
+        with patch.object(vc, "reserve_candidate_event_seqs") as reserve, patch("builtins.print"):
+            vc.record_candidate_events(self.root, [preset], assign_seq=True)
+        reserve.assert_not_called()
+        self.path.unlink()
+        unsequenced = vc.describe_candidate_transition("add", {}, {})
+        with patch("builtins.print"):
+            vc.record_candidate_events(self.root, [preset, unsequenced], assign_seq=True)
+        self.assertIsNone(unsequenced["seq"])
+        self.assertEqual([(1, "add"), (5, "delete")], [(e["seq"], e["stage"]) for e in vc.get_candidate_events(self.root)])
+        orig_describe = vc.describe_candidate_transition
+        with patch.object(vc, "describe_candidate_transition",
+                          side_effect=[RuntimeError(SECRET), orig_describe("add", {}, {}, seq=6)]), \
+             patch("builtins.print"):
+            try:
+                vc.record_candidate_transitions(self.root, [("delete", {}, {}, False, None, None),
+                                                            ("add", {}, {}, False, None, 6)])
+            except RuntimeError:
+                self.fail("A failing transition in a batch must not drop siblings")
+        self.assertEqual([1, 5, 6], [e["seq"] for e in vc.get_candidate_events(self.root)])
+        with patch.object(vc, "reserve_candidate_event_seqs", return_value=None), patch("builtins.print"):
+            vc.record_candidate_events(self.root, [unsequenced], assign_seq=True)
+        self.assertEqual([1, 5, 6, None], [e["seq"] for e in vc.get_candidate_events(self.root)])
+
+    def test_duplicate_audio_pairs_skips_malformed_type_and_strings(self):
+        rows = [
+            {"candidate_id": "a", "type": "clone", "ref_audio": "x.wav"},
+            {"candidate_id": "b", "type": "clone", "ref_audio": "x/wav"},
+            {"candidate_id": "c", "type": "clone", "ref_audio": "x.wav"},
+            {"candidate_id": "d", "ref_audio": "y.wav"},
+            {"candidate_id": "e", "type": None, "ref_audio": "y.wav"},
+            {"candidate_id": "bad1", "type": [], "ref_audio": "x.wav"},
+            {"candidate_id": "bad2", "type": {}, "ref_audio": "x.wav"},
+            {"candidate_id": "bad3", "type": 1, "ref_audio": "x.wav"},
+            {"candidate_id": "bad4", "type": True, "ref_audio": "x.wav"},
+            {"candidate_id": "bad5", "type": "clone", "ref_audio": ["x.wav"]},
+            {"candidate_id": ["bad6"], "type": "clone", "ref_audio": "x.wav"},
+        ]
+        self.assertEqual(2, vc._get_duplicate_audio_pairs(rows))
+
+    def test_save_without_conflicts_does_not_reserve_sequence(self):
+        path = self.root / "voice_config.json"
+        existing = {NAME: {"active_candidate": NAME}}
+        path.write_text(json.dumps(existing))
+        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(personas, "record_candidate_transitions") as record:
+            self.assertEqual(existing, personas.save_generated_voice_config(path, existing, existing, [NAME], {}))
+        reserve.assert_not_called()
+        record.assert_not_called()
+
+    def test_merge_write_failure_does_not_reserve_sequence_or_emit(self):
+        path = self.root / "voice_config.json"
+        initial = {NAME: {"candidates": []}}
+        current = {NAME: {"candidates": [{"candidate_id": "human"}]}}
+        generated = {NAME: {"candidates": [{"candidate_id": "auto"}], "description": "new"}}
+        path.write_text(json.dumps(current))
+        with patch.object(personas, "_atomic_json_write", side_effect=OSError(SECRET)), \
+             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(personas, "record_candidate_transitions") as record:
+            with self.assertRaises(OSError):
+                personas.save_generated_voice_config(path, generated, initial, [NAME], {})
+        reserve.assert_not_called()
+        record.assert_not_called()

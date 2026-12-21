@@ -14,7 +14,7 @@ import argparse
 import shutil
 import tempfile
 import hashlib
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -23,7 +23,13 @@ from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chu
                              ensure_run_request_params)
 
 from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
-from voice_candidates import get_entry_with_current_candidate, record_candidate_transition
+from voice_candidates import (
+    describe_candidate_transition,
+    get_entry_with_current_candidate,
+    record_candidate_events,
+    record_candidate_transitions,
+    reserve_candidate_event_seqs,
+)
 from casting_catalog import get_persona_clone_entry
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
@@ -966,14 +972,20 @@ def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root
         raise ValueError("Generate a persona for this character first; a chosen line reuses its description")
     previous = target
     target = get_entry_with_current_candidate(previous)
-    record_candidate_transition(root, "design_archive_previous", previous, target,
-                                versioned=bool(version_id), step=step)
+    pending = []
+    with suppress(Exception):
+        pending.append(describe_candidate_transition(
+            "design_archive_previous", previous, target, versioned=bool(version_id), step=step))
     # The preview saver writes one speaker's entry; hand it the target alone.
     designed = {speaker: target}
-    if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
-        raise RuntimeError(f"Voice design failed for {speaker}")
-    record_candidate_transition(root, "design_save_new", target, designed[speaker],
-                                versioned=bool(version_id), step=step)
+    try:
+        if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
+            raise RuntimeError(f"Voice design failed for {speaker}")
+        with suppress(Exception):
+            pending.append(describe_candidate_transition(
+                "design_save_new", target, designed[speaker], versioned=bool(version_id), step=step))
+    finally:
+        record_candidate_events(root, pending, assign_seq=True)
     if version_id:
         entry["versions"][version_id] = designed[speaker]
     else:
@@ -1543,15 +1555,19 @@ def get_validated_voice_alias_map(voice_config):
 
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals, book_snapshot=None):
     """Publish generated changes while preserving newer human edits."""
-    def trace_skip(before, latest, versioned=False):
-        record_candidate_transition(os.path.dirname(path), "save_merge_skip",
-                                    before if isinstance(before, dict) else {},
-                                    latest if isinstance(latest, dict) else {}, versioned=versioned)
+    root = os.path.dirname(path)
+    pending_skips = []
 
-    book_guard = ensure_book_state(os.path.dirname(path)) if book_snapshot is not None else nullcontext()
+    def queue_skip(before, latest, versioned):
+        pending_skips.append((before if isinstance(before, dict) else {},
+                              latest if isinstance(latest, dict) else {},
+                              versioned))
+
+    seq_start = None
+    book_guard = ensure_book_state(root) if book_snapshot is not None else nullcontext()
     with book_guard, file_lock(path):
         if book_snapshot is not None:
-            require_book_snapshot_current(os.path.dirname(path), book_snapshot)
+            require_book_snapshot_current(root, book_snapshot)
         current = safe_load_json(path, default=None) if os.path.exists(path) else {}
         existing_aliases = get_validated_voice_alias_map(current)
         merged = copy.deepcopy(current)
@@ -1565,7 +1581,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     original = before if isinstance(before, dict) else {}
                     for field in ("candidates", "active_candidate", "versions"):
                         if value.get(field, missing) != original.get(field, missing):
-                            trace_skip(original, latest, field == "versions")
+                            queue_skip(original, latest, field == "versions")
             if before is not missing and latest is missing:
                 continue  # A human removed this entry during generation.
             if isinstance(value, dict):
@@ -1586,7 +1602,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 if version != old_version and current_versions.get(version_id, missing) == old_version:
                                     merged[speaker].setdefault(field, {})[version_id] = copy.deepcopy(version)
                                 elif version != old_version:
-                                    trace_skip(old_version, current_versions.get(version_id), True)
+                                    queue_skip(old_version, current_versions.get(version_id), True)
                             continue
                         old = before.get(field, missing)
                         new = value.get(field, missing)
@@ -1596,7 +1612,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                             else:
                                 merged[speaker][field] = copy.deepcopy(new)
                         elif new != old and field in ("candidates", "active_candidate", "versions"):
-                            trace_skip(before, latest, field == "versions")
+                            queue_skip(before, latest, field == "versions")
             elif latest == before and value != before:
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
@@ -1613,6 +1629,15 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         get_validated_voice_alias_map(merged)
         if merged != current or not os.path.exists(path):
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
+        if pending_skips:
+            seq_start = reserve_candidate_event_seqs(root, len(pending_skips))
+    if pending_skips:
+        record_candidate_transitions(
+            root,
+            [("save_merge_skip", before, latest, versioned, None,
+              None if seq_start is None else seq_start + index)
+             for index, (before, latest, versioned) in enumerate(pending_skips)],
+        )
     return merged
 
 

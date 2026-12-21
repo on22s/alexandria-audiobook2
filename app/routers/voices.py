@@ -99,7 +99,13 @@ from utils import (
 )
 from persona_validation import DESIGN_COUNT_MAX, get_design_text_range, get_selectable_design_texts, validate_persona_payload
 from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_voice_seeds
-from voice_candidates import CANDIDATE_CONTROL, get_entry_using_candidate, get_entry_with_current_candidate, record_candidate_transition
+from voice_candidates import (
+    CANDIDATE_CONTROL,
+    get_entry_using_candidate,
+    get_entry_with_current_candidate,
+    record_candidate_transitions,
+    reserve_candidate_event_seqs,
+)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -414,7 +420,7 @@ def _require_book_token(root, book_token):
             raise AppError(409, 'Active book changed; reload voices before saving', key='safety.voice.book_changed_before_save')
 
 
-def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_changes=False):
+def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_changes=False, publish=None):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
     with translate_voice_storage_errors(book=True), ensure_book_state(root):
@@ -448,7 +454,7 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
                     "Restore the saved voice configuration before continuing."))
             mutator(config.setdefault(speaker, {}), *args)
             return config
-        config = _apply_book_voice_update(update, timeline_edit=timeline_edit)
+        config = _apply_book_voice_update(update, publish=publish, timeline_edit=timeline_edit)
         revision = get_voice_config_revision(config)
         if include_seed_changes:
             return config[speaker], revision, get_unseeded_voice_seed_changes(config)
@@ -644,12 +650,12 @@ def get_validated_voice_target(entry, speaker, version_id, book_token):
     return version
 
 
-def _mutate_voice_target(speaker, mutator, version_id=None, book_token=None):
+def _mutate_voice_target(speaker, mutator, version_id=None, book_token=None, *, publish=None):
     """Apply a card action to exactly one book-bound voice version."""
     def apply(entry):
         target = get_validated_voice_target(entry, speaker, version_id, book_token) if version_id else entry
         mutator(target)
-    entry, _revision = _mutate_book_voice_entry(speaker, apply, book_token)
+    entry, _revision = _mutate_book_voice_entry(speaker, apply, book_token, publish=publish)
     return entry["versions"][version_id] if version_id else entry
 
 
@@ -987,9 +993,12 @@ def _validate_candidate_use(speaker, entry, selected):
 
 
 def _mutate_candidate(speaker, mutator, version_id, book_token):
-    # Capture shallow snapshots as the callbacks replace lists. Only report a
-    # selection after validation and the book transaction have both succeeded.
+    # Capture shallow snapshots as the callbacks replace lists. Reserve sequence
+    # numbers inside the voice-config lock right after the atomic commit, then
+    # format and flush all events in one batch after every lock is released.
+    root = os.path.dirname(VOICE_CONFIG_PATH)
     transitions = []
+    seq_start = [None]
 
     def apply(entry):
         before = dict(entry)
@@ -997,12 +1006,21 @@ def _mutate_candidate(speaker, mutator, version_id, book_token):
         if archived is not None:
             transitions.append(("select_archive_previous", before, archived))
             before = archived
-        transitions.append((stage, before, entry))
+        transitions.append((stage, before, dict(entry)))
 
-    result = _mutate_voice_target(speaker, apply, version_id, book_token)
-    for stage, before, after in transitions:
-        record_candidate_transition(os.path.dirname(VOICE_CONFIG_PATH), stage, before, after,
-                                    versioned=bool(version_id), logger=logger)
+    def publish(updated, path):
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+        seq_start[0] = reserve_candidate_event_seqs(root, len(transitions))
+
+    result = _mutate_voice_target(speaker, apply, version_id, book_token, publish=publish)
+    record_candidate_transitions(
+        root,
+        [(stage, before, after, bool(version_id), None,
+          None if seq_start[0] is None else seq_start[0] + index)
+         for index, (stage, before, after) in enumerate(transitions)],
+        logger=logger,
+        assign_seq=False,
+    )
     return result
 
 

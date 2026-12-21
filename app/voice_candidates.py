@@ -120,8 +120,13 @@ def get_entry_using_candidate(entry, candidate, kept=()):
 # Only these labels may cross the process boundary. Hash even plausible IDs:
 # the candidate API accepts user-supplied strings, including speaker names.
 _EVENT_FILE = "voice_candidate_events.jsonl"
+_SEQ_FILE = "voice_candidate_seq"
 _EVENT_LIMIT = 50
 _EVENT_BYTES = 128 * 1024
+_SEQ_BYTES = 32
+_SEQ_LIMIT = 10**12
+_SEQ_LOCK_TIMEOUT = 0.05
+_EVENT_LOCK_TIMEOUT = 0.2
 _VOICE_TYPES = {"clone", "design", "custom", "lora", "external", "none", "unknown"}
 _STAGES = {"design_archive_previous", "design_save_new", "select_archive_previous",
            "select_apply", "add", "delete", "save_merge_skip"}
@@ -163,13 +168,14 @@ def _get_duplicate_audio_pairs(candidates):
     """Count unordered pairs of distinct candidate IDs sharing one audio reference."""
     groups = {}
     for item in candidates:
-        audio, identity = item.get("ref_audio"), item.get("candidate_id")
-        if isinstance(audio, str) and audio and isinstance(identity, str) and identity:
-            groups.setdefault((item.get("type"), audio.replace("\\", "/")), set()).add(identity)
+        audio, identity, kind = item.get("ref_audio"), item.get("candidate_id"), item.get("type")
+        if (isinstance(audio, str) and audio and isinstance(identity, str) and identity
+                and (kind is None or isinstance(kind, str))):
+            groups.setdefault((kind, audio.replace("\\", "/")), set()).add(identity)
     return sum(len(ids) * (len(ids) - 1) // 2 for ids in groups.values())
 
 
-def describe_candidate_transition(stage, before, after, *, versioned=False, step=None, now=None):
+def describe_candidate_transition(stage, before, after, *, versioned=False, step=None, now=None, seq=None):
     """Describe an observed card change without running the save or selection again."""
     previous = [c for c in before.get("candidates") or [] if isinstance(c, dict)]
     current = [c for c in after.get("candidates") or [] if isinstance(c, dict)]
@@ -187,7 +193,7 @@ def describe_candidate_transition(stage, before, after, *, versioned=False, step
     if kind == "builtin_lora":
         kind = "lora"
     return {
-        "ts": get_saved_at(now), "stage": stage, "action": action,
+        "seq": seq, "ts": get_saved_at(now), "stage": stage, "action": action,
         "voice_type": kind if isinstance(kind, str) and kind in _VOICE_TYPES else "unknown", "versioned": versioned,
         "step": step, "active_before": _get_id_token(active),
         "active_after": _get_id_token(after.get("active_candidate")),
@@ -204,7 +210,11 @@ def _is_safe_event(event):
     ids = ("active_before", "active_after")
     flags = ("versioned", "active_before_in_list")
     if not isinstance(event, dict) or event.keys() != {
-            *counts, *ids, *flags, "ts", "stage", "action", "voice_type", "step", "active_before_diff_keys"}:
+            *counts, *ids, *flags, "seq", "ts", "stage", "action", "voice_type", "step",
+            "active_before_diff_keys"}:
+        return False
+    seq = event["seq"]
+    if seq is not None and not (type(seq) is int and 1 <= seq <= _SEQ_LIMIT):
         return False
     step = event["step"]
     if step is not None:
@@ -219,7 +229,7 @@ def _is_safe_event(event):
             and event["stage"] in _STAGES and event["action"] in _ACTIONS
             and event["voice_type"] in _VOICE_TYPES
             and all(type(event[k]) is bool for k in flags)
-            and all(type(event[k]) is int and 0 <= event[k] <= 10**12 for k in counts)
+            and all(type(event[k]) is int and 0 <= event[k] <= _SEQ_LIMIT for k in counts)
             and all(event[k] is None or re.fullmatch("[0-9a-f]{16}", event[k]) for k in ids)
             and isinstance(tags, list) and len(tags) <= len(_DIFF_KEYS) + 2
             and tags == sorted(set(tags)) and set(tags) <= _DIFF_TAGS)
@@ -231,60 +241,125 @@ def _open_event_file(path, flags):
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
 
 
+def _atomic_write_bytes(root, path, payload):
+    temp = tempfile.NamedTemporaryFile(dir=root, delete=False)
+    try:
+        with temp:
+            temp.write(payload)
+        os.replace(temp.name, path)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temp.name)
+
+
+def _get_ordered_events(events):
+    return sorted(events, key=lambda event: (event["seq"] is None, event["seq"] or 0))
+
+
+def reserve_candidate_event_seqs(root, count=1):
+    """Reserve `count` contiguous monotonic event sequence numbers, or None."""
+    if type(count) is not int or count < 1:
+        return None
+    with suppress(Exception):
+        seq_path = os.path.join(root, _SEQ_FILE)
+        with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
+                file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
+            current = 0
+            if os.path.lexists(seq_path):
+                with open(seq_path, "rb", opener=_open_event_file) as stream:
+                    raw = stream.read(_SEQ_BYTES + 1)
+                if len(raw) > _SEQ_BYTES:
+                    return None
+                text = raw.decode("ascii").strip()
+                if not re.fullmatch(r"[0-9]+", text):
+                    return None
+                current = int(text)
+            last = current + count
+            if last > _SEQ_LIMIT:
+                return None
+            _atomic_write_bytes(root, seq_path, f"{last}\n".encode("ascii"))
+            return current + 1
+    return None
+
+
 def get_candidate_events(root):
-    """Read a bounded atomic snapshot. A damaged line cannot hide the other events."""
+    """Read a bounded atomic snapshot sorted by commit sequence."""
     try:
         with open(os.path.join(root, _EVENT_FILE), "rb", opener=_open_event_file) as stream:
             data = stream.read(_EVENT_BYTES + 1)
         if len(data) > _EVENT_BYTES:
             return []
         events = []
-        for line in data.splitlines()[-_EVENT_LIMIT:]:
+        for line in data.splitlines():
             try:
                 event = json.loads(line.decode("ascii"))
                 if _is_safe_event(event):
                     events.append(event)
             except (ValueError, TypeError, RecursionError):
                 continue
-        return events
+        return _get_ordered_events(events)[-_EVENT_LIMIT:]
     except (OSError, ValueError, TypeError):
         return []
 
 
-def _append_candidate_event(root, event):
+def _append_candidate_events(root, new_events):
+    if not new_events:
+        return
     path = os.path.join(root, _EVENT_FILE)
     with open(path + ".lock", "a+b", opener=_open_event_file) as lock, \
-            file_lock(path, timeout=0.2, lock_handle=lock):
+            file_lock(path, timeout=_EVENT_LOCK_TIMEOUT, lock_handle=lock):
         if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
             return
-        events = (get_candidate_events(root) + [event])[-_EVENT_LIMIT:]
+        events = _get_ordered_events(get_candidate_events(root) + list(new_events))[-_EVENT_LIMIT:]
         payload = "".join(json.dumps(item) + "\n" for item in events).encode("ascii")
         if len(payload) > _EVENT_BYTES:
             return
-        temp = tempfile.NamedTemporaryFile(dir=root, delete=False)
-        try:
-            with temp:
-                temp.write(payload)
-            os.replace(temp.name, path)
-        finally:
-            with suppress(FileNotFoundError):
-                os.unlink(temp.name)
+        _atomic_write_bytes(root, path, payload)
 
 
-def record_candidate_transition(root, stage, before, after, *, versioned=False, step=None, logger=None):
-    """Neither observation nor either sink can veto a voice operation."""
+def _format_candidate_event_line(event):
+    return ("[voice-candidate] seq={seq} stage={stage} action={action} type={voice_type} "
+            "versioned={versioned} step={step} active={active_before}->{active_after} "
+            "count={count_before}->{count_after} in_list={active_before_in_list} "
+            "diff_keys={diff} dup_audio={duplicate_audio_pairs}").format(
+                **event, diff=",".join(event["active_before_diff_keys"]) or "-")
+
+
+def record_candidate_events(root, events, *, logger=None, assign_seq=False):
+    """Emit live lines and persist a batch in one write without vetoing callers."""
     with suppress(Exception):
-        event = describe_candidate_transition(stage, before, after, versioned=versioned, step=step)
-        if not _is_safe_event(event):
+        validated = [event for event in events if _is_safe_event(event)]
+        if not validated:
             return
-        line = ("[voice-candidate] stage={stage} action={action} type={voice_type} "
-                "versioned={versioned} step={step} active={active_before}->{active_after} "
-                "count={count_before}->{count_after} in_list={active_before_in_list} "
-                "diff_keys={diff} dup_audio={duplicate_audio_pairs}").format(
-                    **event, diff=",".join(event["active_before_diff_keys"]) or "-")
+        if assign_seq:
+            unsequenced = [index for index, event in enumerate(validated) if event["seq"] is None]
+            if unsequenced:
+                first_seq = reserve_candidate_event_seqs(root, len(unsequenced))
+                if first_seq is not None:
+                    for offset, index in enumerate(unsequenced):
+                        validated[index] = {**validated[index], "seq": first_seq + offset}
+        for event in validated:
+            with suppress(Exception):
+                line = _format_candidate_event_line(event)
+                if logger is None:
+                    print(line, flush=True)
+                else:
+                    logger.info(line)
+        _append_candidate_events(root, validated)
+
+
+def record_candidate_transitions(root, transitions, *, logger=None, assign_seq=False):
+    """Describe transitions in memory, then emit and persist them as one batch."""
+    events = []
+    for stage, before, after, versioned, step, seq in transitions:
         with suppress(Exception):
-            if logger is None:
-                print(line, flush=True)
-            else:
-                logger.info(line)
-        _append_candidate_event(root, event)
+            events.append(describe_candidate_transition(
+                stage, before, after, versioned=versioned, step=step, seq=seq))
+    record_candidate_events(root, events, logger=logger, assign_seq=assign_seq)
+
+
+def record_candidate_transition(root, stage, before, after, *, versioned=False, step=None, logger=None, seq=None):
+    """Neither observation nor either sink can veto a voice operation."""
+    record_candidate_transitions(
+        root, [(stage, before, after, versioned, step, seq)],
+        logger=logger, assign_seq=(seq is None))
