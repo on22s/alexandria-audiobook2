@@ -133,10 +133,10 @@ DNSMOS_FEATURES = ["ovrl_mos", "sig_mos", "bak_mos"]
 def dnsmos_stats(path):
     """-> DNSMOS scores for one clip, or None. Requires 16 kHz."""
     import soundfile as sf
+    from speechmos import dnsmos
     handle = _open_regular_file(path)
     if handle is None:
         return None
-    from speechmos import dnsmos
     try:
         with handle:
             y, sr = sf.read(handle, dtype="float32", always_2d=False)

@@ -558,9 +558,10 @@ elif 'app/train_lora.py' in sys.argv:
         with open('calls', 'a') as log:
             print(json.dumps(sys.argv[1:]), file=log)
         sys.exit(0)
+    data_dir = Path(sys.argv[sys.argv.index('--data_dir') + 1])
     if (os.environ.get('RACE_CAMPAIGN') == 'finish'
-            and Path(out).parent.name == 'control'
-            and Path(out).parent.parent.name.endswith('_s20260905')):
+            and data_dir.name == 'control'
+            and data_dir.parent.name.endswith('_s20260905')):
         import time
         Path('finish-training').touch()
         deadline = time.monotonic() + 15
@@ -1609,7 +1610,9 @@ else:
                          for cmd in calls if "app/train_lora.py" in cmd]
         s1_control_trains = [
             p for p in train_outputs
-            if p.parent.as_posix().endswith("_s20260905/control") and p.name.startswith(".adapter_stage_")
+            if p.name == "adapter"
+            and p.parent.name.startswith(".adapter_stage_")
+            and p.parent.parent.as_posix().endswith("_s20260905/control")
         ]
         self.assertEqual(1, len(s1_control_trains), train_outputs)
         self.assertEqual([], list(self.work.rglob(".adapter_stage_*")))
@@ -1723,3 +1726,131 @@ else:
                 if proc is not None and proc.poll() is None:
                     proc.terminate()
                     proc.wait(timeout=5)
+
+    def test_staged_training_isolates_checkpoint_journals_and_recovers_all_crash_phases(self):
+        import io
+        import wave
+
+        app_dir = Path(__file__).resolve().parents[1]
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            wf.writeframes((200).to_bytes(2, "little") * 4096)
+        wav_bytes = buf.getvalue()
+
+        trainer = self.root / "real_ckpt_trainer.py"
+        trainer.write_text(
+            "import argparse, os, sys\n"
+            "from pathlib import Path\n"
+            f"sys.path.insert(0, {str(app_dir)!r})\n"
+            "import adapter_checkpoint_transaction as act\n"
+            "from lora_evidence import get_file_sha256\n"
+            "from voice_manifest import validate_adapter_training_output\n"
+            "parser = argparse.ArgumentParser()\n"
+            "parser.add_argument('--output_dir', required=True)\n"
+            "parser.add_argument('--record_out', required=True)\n"
+            "args = parser.parse_args()\n"
+            "out = Path(args.output_dir)\n"
+            "Path(args.record_out).write_text(str(out), encoding='utf-8')\n"
+            "validate_adapter_training_output(str(out))\n"
+            "def writer(staging):\n"
+            "    p = Path(staging)\n"
+            "    (p / 'adapter_model.safetensors').write_bytes(b'real-ckpt-weights')\n"
+            "    (p / 'adapter_config.json').write_text('{\"r\":64}', encoding='utf-8')\n"
+            f"    (p / 'ref_sample.wav').write_bytes({wav_bytes!r})\n"
+            "    w_sha = get_file_sha256(str(p / 'adapter_model.safetensors'))\n"
+            "    r_sha = get_file_sha256(str(p / 'ref_sample.wav'))\n"
+            "    meta = '{\"ref_sample_text\":\"hello\",\"checkpoint_sha256\":\"' + w_sha + '\",\"reference_audio_sha256\":\"' + r_sha + '\"}'\n"
+            "    (p / 'training_meta.json').write_text(meta, encoding='utf-8')\n"
+            "crash = os.environ.get('CRASH_PHASE', '')\n"
+            "if crash == 'publishing_before_move':\n"
+            "    act._move = lambda src, dst: os._exit(137)\n"
+            "elif crash == 'publishing_after_move':\n"
+            "    orig_save = act._save_journal\n"
+            "    def crash_save(adapter, data):\n"
+            "        if data.get('phase') == 'committed':\n"
+            "            os._exit(137)\n"
+            "        return orig_save(adapter, data)\n"
+            "    act._save_journal = crash_save\n"
+            "elif crash == 'committed_before_finish':\n"
+            "    act._finish = lambda adapter, workspace: os._exit(137)\n"
+            "act.validate_adapter_checkpoint_generation = lambda d: {}\n"
+            "act.save_adapter_checkpoint(str(out), writer)\n",
+            encoding="utf-8",
+        )
+
+        tag = "selection_ckpt_crash_s20260905"
+        arm_dir = self.work / tag / "control"
+        arm_dir.mkdir(parents=True, exist_ok=True)
+        adapter_dir = arm_dir / "adapter"
+        log_path = self.root / "logs/ckpt_crash.log"
+        record_out = self.root / "recorded_stage_out.txt"
+
+        for phase in ("publishing_before_move", "publishing_after_move", "committed_before_finish"):
+            with self.subTest(phase=phase):
+                if adapter_dir.exists():
+                    shutil.rmtree(adapter_dir)
+                cmd = [
+                    sys.executable, str(trainer),
+                    "--output_dir", str(adapter_dir),
+                    "--record_out", str(record_out),
+                ]
+                with patch.dict(os.environ, {"CRASH_PHASE": phase}):
+                    crashed = selection.ensure_arm_adapter(self.root, tag, "control", log_path, cmd)
+                self.assertEqual((True, 137, False), crashed)
+                staged_path = Path(record_out.read_text(encoding="utf-8"))
+                self.assertEqual("adapter", staged_path.name)
+                self.assertTrue(staged_path.parent.name.startswith(".adapter_stage_"))
+                self.assertEqual(arm_dir.resolve(), staged_path.parent.parent.resolve())
+                self.assertEqual([], sorted(p.name for p in arm_dir.iterdir()))
+                self.assertEqual([], list(arm_dir.glob(".checkpoint_generation-*")))
+                self.assertEqual([], list(arm_dir.glob(".checkpoint-generation-*")))
+                self.assertEqual([], list(arm_dir.glob(".adapter_stage_*")))
+
+                with patch.dict(os.environ, {"CRASH_PHASE": ""}):
+                    retried = selection.ensure_arm_adapter(self.root, tag, "control", log_path, cmd)
+                self.assertEqual((True, 0, True), retried)
+                self.assertEqual(["adapter"], sorted(p.name for p in arm_dir.iterdir()))
+                self.assertEqual(b"real-ckpt-weights", (adapter_dir / "adapter_model.safetensors").read_bytes())
+
+        # Stray .adapter_stage_* (with leftover checkpoint journal) and mid-swap .adapter_backup_*
+        # from a SIGKILLed prior wrapper must not block retry or lose the backup.
+        shutil.rmtree(adapter_dir)
+        stale_stage = arm_dir / ".adapter_stage_killed123"
+        (stale_stage / "adapter").mkdir(parents=True)
+        (stale_stage / "adapter" / "adapter_model.safetensors").write_bytes(b"stale")
+        (stale_stage / ".checkpoint_generation-000000000000000000000000.json").write_text('{"corrupt":true}')
+        (stale_stage / ".checkpoint-generation-00000000000000000000000000000000").mkdir()
+        midswap_backup = arm_dir / ".adapter_backup_killed456"
+        midswap_backup.mkdir()
+        (midswap_backup / "adapter_model.safetensors").write_bytes(b"old-partial")
+        try:
+            with patch.dict(os.environ, {"CRASH_PHASE": ""}):
+                recovered = selection.ensure_arm_adapter(
+                    self.root, tag, "control", log_path,
+                    [sys.executable, str(trainer), "--output_dir", str(adapter_dir), "--record_out", str(record_out)],
+                )
+            self.assertEqual((True, 0, True), recovered)
+            self.assertEqual(b"real-ckpt-weights", (adapter_dir / "adapter_model.safetensors").read_bytes())
+            self.assertEqual(b"old-partial", (midswap_backup / "adapter_model.safetensors").read_bytes())
+            self.assertEqual([".adapter_stage_killed123"], sorted(p.name for p in arm_dir.glob(".adapter_stage_*")))
+            self.assertEqual([], list(arm_dir.glob(".checkpoint_generation-*")))
+        finally:
+            shutil.rmtree(stale_stage, ignore_errors=True)
+            shutil.rmtree(midswap_backup, ignore_errors=True)
+
+        # If a failing trainer removes its own stage_root before exiting, finally cleanup still succeeds.
+        shutil.rmtree(adapter_dir)
+        self_delete_script = (
+            "import shutil, sys; from pathlib import Path; "
+            "out = Path(sys.argv[sys.argv.index('--output_dir') + 1]); "
+            "shutil.rmtree(out.parent); sys.exit(4)"
+        )
+        self.assertEqual(
+            (True, 4, False),
+            selection.ensure_arm_adapter(
+                self.root, tag, "control", log_path,
+                [sys.executable, "-c", self_delete_script, "--output_dir", str(adapter_dir)],
+            ),
+        )
+        self.assertEqual([], list(arm_dir.glob(".adapter_stage_*")))

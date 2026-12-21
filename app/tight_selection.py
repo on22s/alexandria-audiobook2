@@ -315,6 +315,7 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
                 return False, 0, True
             run_argv = list(command)
             output_match = _find_output_dir_arg(run_argv)
+            stage_root = None
             stage_dir = None
             preexisting_existed = os.path.lexists(adapter_dir)
             preexisting_entries = None
@@ -330,7 +331,9 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
                         raise SelectionPlanError(f"Refusing symlinked adapter directory {tag}/{arm}")
                     if adapter_dir.exists() and not adapter_dir.is_dir():
                         raise SelectionPlanError(f"Refusing non-directory adapter path {tag}/{arm}")
-                    stage_dir = Path(tempfile.mkdtemp(prefix=".adapter_stage_", dir=arm_dir))
+                    stage_root = Path(tempfile.mkdtemp(prefix=".adapter_stage_", dir=arm_dir))
+                    stage_dir = stage_root / "adapter"
+                    stage_dir.mkdir()
                     run_argv[out_index] = f"--output_dir={stage_dir}" if has_equals else str(stage_dir)
                 else:
                     preexisting_entries = (
@@ -345,7 +348,6 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
                     if not _has_complete_adapter(stage_dir):
                         return True, 0, False
                     _publish_staged_adapter(stage_dir, adapter_dir)
-                    stage_dir = None
                     return True, 0, True
                 if trc != 0:
                     if preexisting_existed:
@@ -356,8 +358,8 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
                     return True, trc, False
                 return True, 0, _has_complete_adapter(adapter_dir)
             finally:
-                if stage_dir is not None and stage_dir.exists():
-                    shutil.rmtree(stage_dir)
+                if stage_root is not None and stage_root.exists():
+                    shutil.rmtree(stage_root)
 
 
 def _main(argv):

@@ -571,6 +571,7 @@
   , "test_arm_audio_statistics": [
     "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_cli_keeps_readable_audio_when_history_is_corrupt"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_clip_selection_and_stats_reject_nonregular_wav_entries"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_dnsmos_stats_missing_speechmos_does_not_open_or_leak_fd"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_one_complete_pair_is_accepted"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_regular_file_sha256_rejects_nonregular_and_toctou_without_blocking"
@@ -22720,6 +22721,7 @@
     , "tests.test_tight_selection.TightSelectionTests.test_resume_remeasures_only_invalid_arms_and_requires_tight_for_extensions"
     , "tests.test_tight_selection.TightSelectionTests.test_shared_build_reuses_dataset_across_gate_lengths_and_counts_once"
     , "tests.test_tight_selection.TightSelectionTests.test_staged_builder_publish_is_atomic_and_recovers_after_interrupt"
+    , "tests.test_tight_selection.TightSelectionTests.test_staged_training_isolates_checkpoint_journals_and_recovers_all_crash_phases"
     , "tests.test_tight_selection.TightSelectionTests.test_stale_or_ambiguous_gate_never_authorizes_history"
     , "tests.test_tight_selection.TightSelectionTests.test_unreadable_measurement_evidence_leaves_its_arm_pending"
   ]

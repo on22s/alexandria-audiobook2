@@ -138,7 +138,7 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
             for idx in range(6):
                 with wave.open(str(train / f"clip_{idx}.wav"), "wb") as clip:
                     clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-                    clip.writeframes(b"\x00\x10" * 4096)
+                    clip.writeframes(b"\x00\x10" * 8192)
             regular = train / "clip_0.wav"
             subdir = train / "subdir.wav"
             subdir.mkdir()
@@ -162,20 +162,24 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
                 except OSError:
                     pass
 
-            for entry in nonregular:
-                self.assertIsNone(stats.clip_stats(entry), entry)
-                self.assertIsNone(stats.dnsmos_stats(entry), entry)
+            fake_speechmos = mock.MagicMock()
+            fake_speechmos.dnsmos.run.return_value = {"ovrl_mos": 3.5, "sig_mos": 3.6, "bak_mos": 3.7}
+            with mock.patch.dict(sys.modules, {"speechmos": fake_speechmos, "speechmos.dnsmos": fake_speechmos.dnsmos}):
+                for entry in nonregular:
+                    self.assertIsNone(stats.clip_stats(entry), entry)
+                    self.assertIsNone(stats.dnsmos_stats(entry), entry)
 
-            self.assertIsNotNone(stats.clip_stats(regular))
+                self.assertIsNotNone(stats.clip_stats(regular))
+                self.assertEqual({"ovrl_mos": 3.5, "sig_mos": 3.6, "bak_mos": 3.7}, stats.dnsmos_stats(regular))
 
-            fake_fifo = mock.Mock(st_mode=stat.S_IFIFO | 0o644)
-            closed_fds = []
-            real_close = os.close
-            with mock.patch.object(os, "fstat", return_value=fake_fifo), \
-                    mock.patch.object(os, "close", side_effect=lambda fd: (closed_fds.append(fd), real_close(fd))):
-                self.assertIsNone(stats.clip_stats(regular))
-                self.assertIsNone(stats.dnsmos_stats(regular))
-            self.assertEqual(2, len(closed_fds))
+                fake_fifo = mock.Mock(st_mode=stat.S_IFIFO | 0o644)
+                closed_fds = []
+                real_close = os.close
+                with mock.patch.object(os, "fstat", return_value=fake_fifo), \
+                        mock.patch.object(os, "close", side_effect=lambda fd: (closed_fds.append(fd), real_close(fd))):
+                    self.assertIsNone(stats.clip_stats(regular))
+                    self.assertIsNone(stats.dnsmos_stats(regular))
+                self.assertEqual(2, len(closed_fds))
 
             # Both --sample 0 and positive --sample skip all non-regular entries.
             mean_all, count_all = stats.arm_mean(str(arm_dir), 0, np.random.default_rng(1))
@@ -184,6 +188,41 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
             mean_sampled, count_sampled = stats.arm_mean(str(arm_dir), 5, np.random.default_rng(2))
             self.assertIsNotNone(mean_sampled)
             self.assertEqual(5, count_sampled)
+
+    def test_dnsmos_stats_missing_speechmos_does_not_open_or_leak_fd(self):
+        import gc
+        import warnings
+        from experiments import arm_audio_statistics as stats
+
+        with tempfile.TemporaryDirectory() as work:
+            clip_path = Path(work) / "clip.wav"
+            with wave.open(str(clip_path), "wb") as clip:
+                clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                clip.writeframes(b"\x00\x10" * 16000)
+
+            opened = []
+            real_open = os.open
+
+            def track_open(*args, **kwargs):
+                opened.append(args[0])
+                return real_open(*args, **kwargs)
+
+            proc_fd = Path("/proc/self/fd")
+            fds_before = len(os.listdir(proc_fd)) if proc_fd.is_dir() else None
+            with mock.patch.dict(sys.modules, {"speechmos": None}), \
+                    mock.patch.object(os, "open", side_effect=track_open), \
+                    warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with self.assertRaises(ImportError):
+                    stats.dnsmos_stats(clip_path)
+                gc.collect()
+                resource_warnings = [
+                    str(item.message) for item in caught if issubclass(item.category, ResourceWarning)
+                ]
+            self.assertEqual([], opened)
+            self.assertEqual([], resource_warnings)
+            if fds_before is not None:
+                self.assertEqual(fds_before, len(os.listdir(proc_fd)))
 
 
 if __name__ == "__main__":
