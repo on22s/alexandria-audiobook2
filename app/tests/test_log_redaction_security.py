@@ -262,6 +262,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
              'authenticated user <redacted> from <redacted>,<redacted>) <redacted>, port = 22; retry <redacted>'),
             ('user zq7 node-2; retry zq7', 'user <redacted> <redacted>; retry <redacted>'),
             ('user bob node-2,more7 port 22', 'user <redacted> <redacted>,<redacted> port 22'),
+            ('invalid user zq7, from atlas', 'invalid user <redacted>, from <redacted>'),
             ('invalid user zq7, retry later', 'invalid user <redacted>, retry later'),
             ('invalid user zq7,abc7,port 22', 'invalid user <redacted>,<redacted>,port 22'),
             ('user)zq7,error: denied', '<redacted>)<redacted>,error: denied'),
@@ -274,6 +275,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
     def test_3595_role_and_count_hosts_hide_repeats(self):
         cases = [
             # Numeric hosts cannot rely on the repeat pass, which preserves bare counts.
+            ('Connection closed by peer ECONNRESET port 22, backup.example, z8',
+             'Connection closed by peer ECONNRESET port 22, <redacted>, z8'),
+            ('Connection closed by peer ECONNRESET port 22', 'Connection closed by peer ECONNRESET port 22'),
+            ('Connection closed by peer :', 'Connection closed by peer :'),
+            ('Connection closed by peer cache.example, (node8) port 22',
+             'Connection closed by peer <redacted>, (<redacted>) port 22'),
+            ('Connection closed by peer cache.example, (node8)', 'Connection closed by peer <redacted>, (node8)'),
             ('Connection closed by peer 123 port 22', 'Connection closed by peer <redacted> port 22'),
             ('Connection closed by peer TLS1.3; Connection reset by server a.lan',
              'Connection closed by peer TLS1.3; Connection reset by server <redacted>'),
@@ -611,6 +619,42 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         cases = (
             (
+                'Connection closed by peer (cache.example) , TLS1.3), (edge.invalid), archive.example.org',
+                'Connection closed by peer (<redacted>) , TLS1.3), (<redacted>), <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example port 2022 , TLS1.3, archive.example.org',
+                'Connection closed by peer <redacted> port 2022 , TLS1.3, <redacted>',
+            ),
+            (
+                'Connection reset by remote (cache.example) port 22), archive.example.org',
+                'Connection reset by <redacted> (<redacted>) port 22), <redacted>',
+            ),
+            (
+                'Connection closed by peer ( cache.example ) ( edge.invalid ) archive.example.org',
+                'Connection closed by peer ( <redacted> ) ( <redacted> ) <redacted>',
+            ),
+            (
+                'Connection closed by cache.example , (edge.invalid) port 22 ,EDGE8; retry edge8',
+                'Connection closed by <redacted> , (<redacted>) port 22 ,<redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (cache.example), relay.invalid, z8: disconnected; retry z8',
+                'Connection closed by peer (<redacted>), <redacted>, <redacted>: disconnected; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example, relay.invalid, edge8: , archive.example.org',
+                'Connection closed by peer <redacted>, <redacted>, <redacted>: , <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example, relay.invalid, mx9::; retry mx9',
+                'Connection closed by peer <redacted>, <redacted>, <redacted>::; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example, ECONNRESET port 2022, (edge.invalid), OpenSSH9',
+                'Connection closed by peer <redacted>, ECONNRESET port 2022, (<redacted>), OpenSSH9',
+            ),
+            (
                 'Connection closed by peer (cache.example) TLS1.3, backup.example.org; retry backup.example.org',
                 'Connection closed by peer (<redacted>) TLS1.3, <redacted>; retry <redacted>',
             ),
@@ -686,6 +730,47 @@ class LogRedactionSecurityTests(unittest.TestCase):
                 self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
                 self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
 
+        message = 'Connection closed by peer (cache.example) port\t2022\t,\tTLS1.3, archive.example.org'
+        expected = 'Connection closed by peer (<redacted>) port\t2022\t,\tTLS1.3, <redacted>'
+        self.assertEqual(expected, get_path_free_text(message))
+        self.assertEqual('RuntimeError (' + expected.replace('\t', ' ') + ')', get_safe_error(RuntimeError(message)))
+        self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
+
+    def test_3595_ssh_list_boundaries_and_labels(self):
+        stem = 'Connection closed by user qa-user cache.example, relay.invalid, '
+        safe = 'Connection closed by user <redacted> <redacted>, <redacted>, '
+        for tail, expected in (
+            ('v1.2: ok, archive.example.org', 'v1.2: ok, <redacted>'),
+            ('peer: , archive.example.org', 'peer: , <redacted>'),
+            ('peer: down, archive.example.org', 'peer: down, <redacted>'),
+            ('relay.invalid: disconnected', '<redacted>: disconnected'),
+            ('backup.example: disconnected', '<redacted>: disconnected'),
+            ('cache8):; retry cache8', '<redacted>):; retry <redacted>'),
+            ('v1.2: ok', 'v1.2: ok'),
+            ('error: denied', 'error: denied'),
+            ('::, :, last.example', '::, :, <redacted>'),
+            ('failed, later.example', 'failed, later.example'),
+            ('(unclosed.example', '(unclosed.example'),
+            ('item2 = 1, next.example', 'item2 = 1, next.example'),
+            ('retry later, next.example', 'retry later, next.example'),
+            ('(next.example) ,z8', '(<redacted>) ,<redacted>'),
+            ('[2001:db8::1]]; retry 2001:db8::1', '<redacted>]; retry <redacted>'),
+        ):
+            with self.subTest(tail=tail):
+                self.assertEqual(safe + expected, get_path_free_text(stem + tail))
+
+    def test_3595_host_suffix_runs_preserve_punctuation_and_login_boundaries(self):
+        for char in ('.', ']'):
+            suffix = char * 320_000
+            started = time.process_time()
+            result = get_path_free_text('Connection closed by peer cache.example' + suffix)
+            elapsed = time.process_time() - started
+            with self.subTest(char=char):
+                self.assertIsNotNone(review_startup._LOG_TOKEN.fullmatch(suffix))
+                self.assertEqual('Connection closed by peer <redacted>' + suffix, result)
+                self.assertLess(elapsed, 0.6)
+        self.assertEqual(']]<redacted>', get_path_free_text(']]..reader@cache.example'))
+
     def test_3595_established_list_short_hosts_punctuation_hyphens_and_diagnostics(self):
         stem = 'Connection closed by user qa-user cache.example, relay.invalid, '
         safe = 'Connection closed by user <redacted> <redacted>, <redacted>, '
@@ -696,6 +781,13 @@ class LogRedactionSecurityTests(unittest.TestCase):
             ('z8]', '<redacted>]', 'z8'),
             ('z8].', '<redacted>].', 'z8'),
             ('z8:', '<redacted>:', 'z8'),
+            ('EDGE8', '<redacted>', 'edge8'),
+            ('EAST16', '<redacted>', 'EAST16'),
+            ('EUWEST2', '<redacted>', 'euwest2'),
+            ('ELB01', '<redacted>', 'ELB01'),
+            ('EXCH1', '<redacted>', 'EXCH1'),
+            ('node-8::', '<redacted>::', 'node-8'),
+            ('node--8', '<redacted>', 'node--8'),
             ('node-8', '<redacted>', 'node-8'),
             ('node-8.', '<redacted>.', 'node-8.'),
             ('srv-2', '<redacted>', 'srv-2'),
@@ -725,6 +817,17 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
         # Standard transport, protocol, and socket diagnostics stay visible even in established lists.
         diagnostics = (
+            'OpenSSH9',
+            'TCP4',
+            'UDP6',
+            'QUIC1',
+            'IPv4',
+            'IPv6',
+            'E2BIG',
+            'errno104',
+            'error104',
+            'ETIMEDOUT port 22',
+            'ECONNRESET port 2022',
             'WSA10054',
             'WSA10054.',
             'wsa-10054',
@@ -757,7 +860,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
                     get_safe_error(RuntimeError(stem + detail)),
                 )
         # Tightly attached diagnostics (including trailing period) also stay readable.
-        for detail in ('TLS1.3.', 'WSA10054', 'SFTP3', 'ECONNRESET'):
+        for detail in ('TLS1.3.', 'WSA10054', 'SFTP3', 'ECONNRESET', 'EPIPE', 'EINVAL'):
             with self.subTest(kind='tight-diagnostic', detail=detail):
                 self.assertEqual(
                     f'Connection closed by user <redacted> <redacted>,{detail}',

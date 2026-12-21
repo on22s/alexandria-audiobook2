@@ -1,6 +1,7 @@
 """Bounded, content-free lifecycle evidence shared by API and CLI workers."""
 from contextvars import ContextVar
 from pathlib import Path
+import errno
 import json
 import logging
 import os
@@ -542,6 +543,8 @@ _LOG_TOKEN = re.compile(
     r"""|(?P<format>(?<=['"\s])(?:%d/%d|\{\w+\}/\{\w+\})(?=['"\s:.,;!?]))"""
     r"|(?P<count>(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$)))"
     r"|(?P<ratio>(?<!\S)[a-z]/[a-z](?=[.,;:)]?(?:\s|$)))"
+    # Consume runs of host suffix punctuation as a single gap.
+    r"|(?P<punctuation>\.{2,}|\]{2,})"
     r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
 _HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
@@ -611,7 +614,7 @@ _SSH_AUTH_TAIL_RE = re.compile(
     re.I,
 )
 _SSH_AUTH_HOST_RE = re.compile(
-    r"(?:[ \t]+|[,)][ \t]*)(?:from[ \t]+)?(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
+    r"(?:[ \t]+(?:from[ \t]+)?|[,)][ \t]*from[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
 _SSH_CONN_TAIL_RE = re.compile(
@@ -623,21 +626,20 @@ _SSH_SINGLE_HOST_RE = re.compile(
     r"(?P<space>[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
-_SSH_ATTACHED_HOST_RE = re.compile(
-    r"[,)][ \t]*(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
-    re.I,
-)
+_SSH_LIST_TOKEN_RE = re.compile(r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)")
+_SSH_CLOSE_RE = re.compile(r"[ \t]*\)")
+_SSH_LABEL_VALUE_RE = re.compile(r"[ \t]+[a-zA-Z]+(?=[ \t]*,)")
+_SSH_ERRNOS = frozenset(errno.errorcode.values()) | {'E2BIG', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE'}
 _SSH_DIAGNOSTIC_RE = re.compile(
-    r"(?:(?:HTTP|TLS|SSL|SSH|SFTP|SOCKS?|WSA|ERR)v?\d+(?:\.\d+)*"
-    r"|v\d+(?:\.\d+)+"
-    r"|(?:err(?:or|no)?|wsa)-\d+"
-    r"|(?-i:E(?:[A-Z]{2,}\d*|\d{2,})))",
+    r"(?:HTTP|TLS|SSL|SSH|OpenSSH|SFTP|SOCKS?)v?\d+(?:\.\d+)*"
+    r"|v\d+(?:\.\d+)+|IPv[46]|(?:TCP|UDP|QUIC)\d+"
+    r"|(?:err(?:or|no)?|wsa)-?\d+|(?-i:EAI\d+|E\d{2,})",
     re.I,
 )
-_SHORT_HOST_RE = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
+_SHORT_HOST_RE = re.compile(r"[^\W_]+(?:-+[^\W_]+)*")
 _SSH_ROLE_HOST_RE = re.compile(
     r"\bConnection (?:closed|reset) by[ \t]+(?:peer|server|remote)[ \t]+"
-    r"(?P<open>\()?(?P<host>[\w@.:%\[\]-]+)(?(open)\)|(?=[\s,;)}!?]|$))(?![ \t]*=)",
+    r"(?P<open>\([ \t]*)?(?P<host>[\w@.:%\[\]-]+)(?(open)[ \t]*\)|(?=[\s,;)}!?]|$))(?![ \t]*=)",
     re.I,
 )
 _COUNT_HOST_RE = re.compile(
@@ -1028,8 +1030,8 @@ def _is_ssh_host(line, match, *, allow_digit=True):
     return (
         _PORT_FOLLOW_RE.match(line, match.end()) is not None
         or _BRACKET_HOST_RE.fullmatch(host) is not None
-        or any(c in ':@%' or (allow_digit and c.isdigit()) for c in host)
         or _DOT_WORD_RE.search(host) is not None
+        or any(c in ':@%' or (allow_digit and c.isdigit()) for c in host)
     )
 
 
@@ -1041,15 +1043,20 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
     extra_hosts = set()
     ssh_restorable_slots = set()
 
-    def strip_host_suffix(raw_host):
-        host = raw_host
-        while host and (
-            host[-1] == '.'
-            or (host[-1] == ':' and not host.endswith('::'))
-            or (host[-1] == ']' and not host.startswith('['))
-        ):
-            host = host[:-1]
-        return host
+    def strip_host_suffix(host):
+        end = len(host)
+        bracket = host.find(']') if '[' in host else -1
+        while end and end - 1 != bracket and host[end - 1] in '.:]':
+            end -= 1
+        # Keep a compressed IPv6 ending, but register "mx9::" as "mx9".
+        if end and host.startswith('::', end):
+            try:
+                ipaddress.IPv6Address(host[:end + 2].rsplit('@', 1)[-1])
+            except ValueError:
+                pass
+            else:
+                end += 2
+        return host[:end]
 
     def redact_host(raw_host):
         host = strip_host_suffix(raw_host)
@@ -1059,63 +1066,92 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
     def is_list_item(candidate, end_limit):
         return candidate is not None and not _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit)
 
-    def is_host_tail(candidate, *, established=False, spaced=False):
-        gap = line[candidate.start():candidate.start('host')]
-        if (not spaced and not re.fullmatch(r"[,)][ \t]*", gap)) or _is_ssh_host(line, candidate, allow_digit=False):
-            return True
-        host = strip_host_suffix(candidate['host'])
-        if not host or _SSH_DIAGNOSTIC_RE.fullmatch(host):
-            return False
-        # A space can introduce prose. Require list evidence for short
-        # hostname labels there, but keep masking tightly attached names.
-        return (not spaced and len(gap) == 1) or (
-            established and _SHORT_HOST_RE.fullmatch(host) is not None
-            and any(c.isalpha() for c in host) and any(c.isdigit() for c in host)
-        )
+    def is_diagnostic(host):
+        return host in _SSH_ERRNOS or _SSH_DIAGNOSTIC_RE.fullmatch(host) is not None
 
-    def next_continuation(pos, end_limit):
-        port_match = _PORT_FOLLOW_RE.match(line, pos, end_limit)
-        if port_match is not None:
-            pos = port_match.end()
-            attached = _SSH_ATTACHED_HOST_RE.match(line, pos, end_limit)
-            if attached is not None:
-                return attached, False
-            return _SSH_SINGLE_HOST_RE.match(line, pos, end_limit), True
-        return _SSH_ATTACHED_HOST_RE.match(line, pos, end_limit), False
+    def scan_continuations(pos, end_limit):
+        # Move over separators and ports without rewriting them. A closing
+        # parenthesis can itself introduce the next item, even without a comma.
+        while pos < end_limit:
+            separated = False
+            while pos < end_limit:
+                port = _PORT_FOLLOW_RE.match(line, pos, end_limit)
+                if port:
+                    pos = port.end()
+                elif line[pos] in ',)':
+                    pos += 1
+                elif spaces := _SPACES_RE.match(line, pos, end_limit):
+                    pos = spaces.end()
+                    continue
+                else:
+                    break
+                separated = True
+            wrapped = line.startswith('(', pos, end_limit)
+            if not (separated or wrapped):
+                break
+            if wrapped:
+                pos += 1
+                if spaces := _SPACES_RE.match(line, pos, end_limit):
+                    pos = spaces.end()
+            item = _SSH_LIST_TOKEN_RE.match(line, pos, end_limit)
+            if item is None:
+                break
+            pos = item.end()
+            close = _SSH_CLOSE_RE.match(line, pos, end_limit) if wrapped else None
+            if wrapped and not close:
+                break
+            raw = item['host']
+            host = strip_host_suffix(raw)
+            if not host:
+                continue
+            diagnostic = is_diagnostic(host)
+            if not is_list_item(item, end_limit):
+                # A status label can have a one-word value before the next
+                # comma. A numbered endpoint like "z8:" is not such a label.
+                if not raw.endswith(':'):
+                    break
+                if diagnostic or not (any(c.isdigit() for c in host) or _DOT_WORD_RE.search(host)):
+                    status = _SSH_LABEL_VALUE_RE.match(line, pos, end_limit)
+                    if status:
+                        pos = status.end()
+                    continue
+            if diagnostic:
+                continue
+            has_port = close is not None and _PORT_FOLLOW_RE.match(line, close.end(), end_limit) is not None
+            yield item, host, has_port or line[item.start() - 1] in ',)'
 
     def append_continuations(start, end_limit, host_count):
-        # A diagnostic can sit between two hosts. Scan the whole delimited
-        # run before deciding whether a short name is part of a host list.
         candidates = []
-        end = start
-        while True:
-            attached, spaced = next_continuation(end, end_limit)
-            if not is_list_item(attached, end_limit):
-                break
-            if is_host_tail(attached, spaced=spaced):
+        for item, host, explicit in scan_continuations(start, end_limit):
+            if explicit or _is_ssh_host(line, item, allow_digit=False):
                 host_count += 1
-            candidates.append((attached, spaced))
-            end = attached.end()
-        for attached, spaced in candidates:
-            if is_host_tail(attached, established=host_count >= 2, spaced=spaced):
-                out.append(line[start:attached.start('host')])
-                out.append(redact_host(attached['host']))
-                start = attached.end()
+                candidates.append((item, True))
+            elif (_SHORT_HOST_RE.fullmatch(host) and any(c.isalpha() for c in host)
+                  and any(c.isdigit() for c in host)):
+                candidates.append((item, False))
+
+        # A later endpoint can establish the list for an earlier short name.
+        for item, definite in candidates:
+            if definite or host_count >= 2:
+                out.append(line[start:item.start()])
+                out.append(redact_host(item['host']))
+                start = item.end()
         return start
 
     def append_hosts(first, end_limit):
         out.append(redact_host(first['host']))
-        tail = first.end('host')
-        if line.startswith((',', ')'), first.end()) or _PORT_FOLLOW_RE.match(line, first.end(), end_limit) is not None:
-            out.append(line[tail:first.end()])
-            tail = first.end()
-        return append_continuations(tail, end_limit, 1)
+        return append_continuations(first.end('host'), end_limit, 1)
 
     # Plain roles like "peer" stay visible in Pass 1, so they have no slot.
     if 'connection ' in line.lower():
         out = []
         pos = 0
         for role in _SSH_ROLE_HOST_RE.finditer(line):
+            host = strip_host_suffix(role['host'])
+            if not host or is_diagnostic(host):
+                out.append(line[pos:role.end('host')])
+                pos = append_continuations(role.end('host'), len(line), 0)
+                continue
             if (_SSH_AUTH_NON_HOST_RE.match(line, role.start('host'))
                     or not _is_ssh_host(line, role, allow_digit=False)):
                 continue
@@ -1152,9 +1188,9 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
             keyword = slot['raw_value'].lower()
             limit = line.find(marker, after)
             end_limit = limit if limit >= 0 else line_len
-            if line.startswith((',', ')'), after) or _PORT_FOLLOW_RE.match(line, after, end_limit) is not None:
-                out.append(line[pos:after])
-                pos = append_continuations(after, end_limit, 1)
+            out.append(line[pos:after])
+            pos = append_continuations(after, end_limit, 1)
+            if pos != after:
                 continue
             # Shape A: Connection closed/reset by <authenticating|authenticated|invalid> user ...
             if keyword in _SSH_AUTH_KEYWORDS:
@@ -1174,7 +1210,6 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                 user_match = _SSH_AUTH_TAIL_RE.match(line, tail_start, end_limit)
                 if user_match is None:
                     continue
-                out.append(line[pos:after])
                 out.append(user_word[0])
                 out.append(user_match['space'])
                 quoted = user_match['sq'] is not None or user_match['dq'] is not None
@@ -1183,7 +1218,7 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                             else user_match['user'])
                 abs_user_end = user_match.end()
                 host_match = _SSH_AUTH_HOST_RE.match(line, abs_user_end, end_limit)
-                if is_list_item(host_match, end_limit) and is_host_tail(host_match):
+                if is_list_item(host_match, end_limit):
                     extra_hosts.update(_get_user_repeats(raw_user))
                     out.append(plain_marker + line[abs_user_end:host_match.start('host')])
                     pos = append_hosts(host_match, end_limit)
@@ -1208,7 +1243,6 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                     if (pattern is _SSH_SINGLE_HOST_RE and candidate['host'].isalnum()
                             and end_limit < line_len and not line[candidate.end():end_limit].strip()):
                         continue
-                    out.append(line[pos:after])
                     if pattern is _SSH_CONN_TAIL_RE:
                         extra_hosts.update(_get_user_repeats(candidate['user']))
                         out.append(candidate['space'] + plain_marker + candidate['gap'])
@@ -1222,7 +1256,7 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                 if (candidate is not None
                         and not _SSH_AUTH_NON_HOST_RE.match(line, candidate.start('host'), end_limit)
                         and _is_ssh_host(line, candidate, allow_digit=False)):
-                    out.append(line[pos:after] + candidate['space'])
+                    out.append(candidate['space'])
                     pos = append_hosts(candidate, end_limit)
         if pos:
             out.append(line[pos:])
@@ -1437,6 +1471,8 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         host_is_count = False
         escaped = False
         for match in _LOG_TOKEN.finditer(line):
+            if match['punctuation']:
+                continue
             gap = line[end:match.start()]
             pieces.append(gap)
             end = match.end()
