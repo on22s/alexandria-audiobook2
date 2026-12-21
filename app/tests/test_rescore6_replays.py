@@ -8,7 +8,7 @@ from tests.test_script_recovery_integration import HARNESS, LISTENER_EXTRAS, COR
 
 SETUP = HARNESS + LISTENER_EXTRAS + r"""
 coreSlice('let _scriptStartOver = false;', 'let bookPreflightJob = null;');
-coreSlice('function getTaskLogUpdate(', '// --- Setup Tab ---');
+coreSlice('function getTaskLogUpdate(', 'const SCRIPT_LLM_ERROR_MESSAGES =');
 coreSlice('function syncSnapshotButton(', '// Manual transport');
 coreSlice('function applyCurrentBookFilename(', 'function enqueueBookSelection(');
 coreSlice('async function pollPersonaStatus()', '// --- Voices Tab ---');

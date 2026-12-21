@@ -1494,8 +1494,8 @@
             return {
                 reset: !samePrefix, changed, startIndex, runId,
                 logs: changed ? logs.slice() : previousLogs,
-                text: !changed ? '' : !samePrefix ? logs.join('\n')
-                    : (previousLogs.length ? '\n' : '') + logs.slice(startIndex).join('\n'),
+                text: !changed ? '' : !samePrefix ? logs.map(formatTaskLogLine).join('\n')
+                    : (previousLogs.length ? '\n' : '') + logs.slice(startIndex).map(formatTaskLogLine).join('\n'),
             };
         }
 
@@ -1521,6 +1521,82 @@
                 element.scrollTop = followTail ? element.scrollHeight : scrollPosition;
                 return update;
             };
+        }
+
+        const SCRIPT_LLM_ERROR_MESSAGES = Object.freeze({
+            'error.llm.auth': 'The provider rejected the credentials. Check the API key and permissions.',
+            'error.llm.not_found': 'The provider could not find the requested model or resource.',
+            'error.llm.unsupported_parameter': 'The provider does not support a request parameter.',
+            'error.llm.effort_unsupported': 'The server rejected the reasoning effort. Choose Server default in Setup or check the supported levels.',
+            'error.llm.thinking_disabled': 'The server has thinking disabled (enable_thinking=false). Choose Server default in Setup or enable thinking on the server.',
+        });
+        const SCRIPT_LLM_EFFORT_LEVELS_KEY = 'error.llm.effort_levels';
+        const SCRIPT_LLM_EFFORT_LEVELS_ENGLISH = 'The server rejected the reasoning effort. The server supports: {levels}.';
+        const SCRIPT_EFFORT_LEVELS = Object.freeze(['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+        function getSafeEffortLevelsValue(values) {
+            if (!values || typeof values !== 'object' || typeof values.levels !== 'string') {
+                return null;
+            }
+            const levels = values.levels.split(',').map(part => part.trim());
+            if (!levels.length || levels.length > SCRIPT_EFFORT_LEVELS.length
+                || levels.some(level => !SCRIPT_EFFORT_LEVELS.includes(level))) {
+                return null;
+            }
+            return {levels: levels.join(', ')};
+        }
+
+        function formatScriptLlmError(key, values = null) {
+            if (typeof key !== 'string') {
+                return null;
+            }
+            const translate = typeof translateUiMessage === 'function'
+                ? translateUiMessage
+                : (typeof t === 'function' ? t : null);
+            if (key === SCRIPT_LLM_EFFORT_LEVELS_KEY) {
+                const safeValues = getSafeEffortLevelsValue(values);
+                if (!safeValues) {
+                    return null;
+                }
+                const renderedEnglish = SCRIPT_LLM_EFFORT_LEVELS_ENGLISH.replace('{levels}', safeValues.levels);
+                if (typeof formatServerValues === 'function') {
+                    // formatServerValues expects an already-rendered English fallback
+                    // because English has no runtime catalog entry.
+                    return formatServerValues(key, renderedEnglish, safeValues);
+                }
+                if (translate) {
+                    return translate(key, SCRIPT_LLM_EFFORT_LEVELS_ENGLISH, safeValues);
+                }
+                return renderedEnglish;
+            }
+            if (!Object.hasOwn(SCRIPT_LLM_ERROR_MESSAGES, key)) {
+                return null;
+            }
+            const english = SCRIPT_LLM_ERROR_MESSAGES[key];
+            if (typeof formatServerValues === 'function') {
+                return formatServerValues(key, english, {});
+            }
+            if (translate) {
+                return translate(key, english);
+            }
+            return english;
+        }
+
+        function formatTaskLogLine(line) {
+            if (typeof line !== 'string' || !line.includes('(error.llm.')) {
+                return line;
+            }
+            return line.replace(/\(error\.llm\.[a-z_]+\)/g, match => {
+                const key = match.slice(1, -1);
+                // The worker log omits the server's supported level list, so reuse
+                // the translated no-placeholder effort refusal instead of a raw key.
+                if (key === SCRIPT_LLM_EFFORT_LEVELS_KEY) {
+                    const fallback = formatScriptLlmError('error.llm.effort_unsupported');
+                    return fallback ? `(${fallback})` : match;
+                }
+                const message = formatScriptLlmError(key);
+                return message ? `(${message})` : match;
+            });
         }
 
         // --- Setup Tab ---
@@ -4628,6 +4704,8 @@
             }
             window._scriptRecoveryDetail = detail;
             const last = detail.last_error || {};
+            const lastCause = formatScriptLlmError(last.message_key, last.message_values);
+            const lastErrorText = lastCause || last.error;
             const formatFailureCodes = (record, category) => {
                 const codes = Array.isArray(record.failure_codes) ? record.failure_codes : [];
                 const labels = codes.map(code => {
@@ -4653,7 +4731,9 @@
                     default: return '';
                 }
             })();
-            const attemptRows = (detail.attempts || []).map(a => `
+            const attemptRows = (detail.attempts || []).map(a => {
+                const attemptError = formatScriptLlmError(a.message_key, a.message_values) || a.error || '';
+                return `
                 <tr>
                     <td>${escapeHtml(String(a.attempt ?? ''))}</td>
                     <td>${escapeHtml(a.outcome || '')}</td>
@@ -4661,8 +4741,9 @@
                     <td>${escapeHtml(a.error_category || formatFailureCodes(a))}</td>
                     <td>${a.finish_reason ? escapeHtml(a.finish_reason) : ''}${a.completion_tokens != null ? ' · ' + escapeHtml(t('script.recovery.tokens-unit', '{count} tok', {count: a.completion_tokens})) : ''}</td>
                     <td>${a.next_retry_seconds != null ? escapeHtml(t('script.recovery.seconds-unit', '{count} s', {count: a.next_retry_seconds})) : '—'}</td>
-                    <td class="text-truncate" style="max-width: 24em;" title="${escapeHtml(a.error || '')}">${escapeHtml(a.error || '')}</td>
-                </tr>`).join('');
+                    <td class="text-truncate" style="max-width: 24em;" title="${escapeHtml(attemptError)}">${escapeHtml(attemptError)}</td>
+                </tr>`;
+            }).join('');
             const profile = detail.retry_profile || {};
             const isAttribute = detail.failed_pass === 'attribute';
             const where = isAttribute
@@ -4677,11 +4758,12 @@
                 <div class="card-header"><strong>${t('script.recovery.title', 'Script generation needs your help')}</strong></div>
                 <div class="card-body">
                     <p>${t('script.recovery.intro', 'Generation stopped because the model did not return a usable result. Review this section, then retry, use Copy prompt with another model, paste a result for validation, or use the fallback action below.')}</p>
+                    ${lastCause ? `<p class="mb-2" data-recovery-cause>${escapeHtml(lastCause)}</p>` : ''}
                     <details class="mb-3">
                         <summary>${t('script.recovery.technical', 'Technical details')}</summary>
                     <strong><i class="fas fa-triangle-exclamation me-1"></i>${escapeHtml(t('script.recovery.stopped-at', 'Generation stopped at {pass} · {where}', {pass: detail.failed_pass || t('script.recovery.pass-segment', 'segment'), where}))}</strong>
                     <span class="small text-muted">${escapeHtml(t('script.recovery.profile-line', '{done} chunks accepted · retries {limit}, backoff {seconds}s ×{multiplier} ±{jitter}%, on exhaustion: {mode}', {done: String(detail.chunks_done), limit: String(profile.api_retry_limit ?? t('script.recovery.default', 'default')), seconds: String(profile.retry_initial_delay_seconds), multiplier: String(profile.retry_multiplier), jitter: Math.round((profile.retry_jitter || 0) * 100), mode: profile.on_api_exhaustion || 'fail'}))}</span>
-                    <div class="small mb-2">${escapeHtml(t('script.recovery.last-error', 'Last error: {category}', {category: formatFailureCodes(detail, last.category) || detail.reason || t('script.recovery.unknown', 'unknown')}))}${last.http_status != null ? ' ' + escapeHtml(t('script.recovery.http', '(HTTP {status})', {status: String(last.http_status)})) : ''}${last.error ? ` — ${escapeHtml(last.error)}` : ''}${isAttribute && detail.roster ? `<br>${escapeHtml(t('script.recovery.roster', 'Roster: {names}', {names: detail.roster.join(', ')}))}` : ''}</div>
+                    <div class="small mb-2">${escapeHtml(t('script.recovery.last-error', 'Last error: {category}', {category: lastCause || formatFailureCodes(detail, last.category) || detail.reason || t('script.recovery.unknown', 'unknown')}))}${last.http_status != null ? ' ' + escapeHtml(t('script.recovery.http', '(HTTP {status})', {status: String(last.http_status)})) : ''}${!lastCause && lastErrorText ? ` — ${escapeHtml(lastErrorText)}` : ''}${isAttribute && detail.roster ? `<br>${escapeHtml(t('script.recovery.roster', 'Roster: {names}', {names: detail.roster.join(', ')}))}` : ''}</div>
                     ${stopMessage ? `<div class="small mb-2">${escapeHtml(stopMessage)}</div>` : ''}
                     <div class="table-responsive mb-2">
                         <table class="table table-sm small mb-0">

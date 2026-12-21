@@ -53,13 +53,14 @@ from speech_policy import SCENE_BREAK_MARKER
 from alias_registry_apply import (alias_registry_admission, get_alias_reasons,
                                   get_nickname_book_key, save_alias_reasons)
 from diagnostics import redact_text
-from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request_owner_alive,
+from llm_provider import (MANUAL_DATA_DIR_ENV, SERVING_EFFORT_LEVELS, _REASONING_EFFORT_MESSAGES,
+                          manual_llm_dir, is_manual_request_owner_alive,
                           get_effective_authorization, read_manual_pending_locked)
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import (get_generation_checkpoint_artifacts,
                                            remove_generation_shard_checkpoint)
 from config_settings import load_app_config, get_llm_retry_delay_settings
-from generate_script import fix_mojibake, validate_generation_output_path
+from generate_script import fix_mojibake, get_display_finish_reason, validate_generation_output_path
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
 from llm_provider import get_run_fingerprint_identity
@@ -4555,6 +4556,31 @@ def get_recovery_quote_rules(record):
     return rules
 
 
+def get_recovery_error_message(record):
+    """Return only allowlisted provider diagnostic keys and safe values."""
+    if not isinstance(record, dict):
+        return {}
+    key = record.get("message_key")
+    if not isinstance(key, str) or key not in _REASONING_EFFORT_MESSAGES:
+        return {}
+    values = {}
+    if key == "error.llm.effort_levels":
+        raw_values = record.get("message_values")
+        raw_levels = raw_values.get("levels") if isinstance(raw_values, dict) else None
+        if not isinstance(raw_levels, str):
+            return {}
+        levels = [part.strip() for part in raw_levels.split(",")]
+        if (not levels or len(levels) > len(SERVING_EFFORT_LEVELS)
+                or any(level not in SERVING_EFFORT_LEVELS for level in levels)):
+            return {}
+        values = {"levels": ", ".join(levels)}
+    return {
+        "message_key": key,
+        "message_values": values,
+        "error": _REASONING_EFFORT_MESSAGES[key].format(**values),
+    }
+
+
 def build_recovery_detail(checkpoint):
     """What the recovery panel shows for the failed chunk (issue #522 s23):
     where it failed, every attempt with its HTTP status and category, the
@@ -4568,14 +4594,15 @@ def build_recovery_detail(checkpoint):
             "attempt", "outcome", "error_category", "http_status", "error",
             "failure_codes", "finish_reason", "completion_tokens",
             "effective_max_tokens", "next_retry_seconds", "elapsed_seconds")}
+        # A provider can put arbitrary reply text in the finish reason on any step (#3386).
+        row["finish_reason"] = get_display_finish_reason(row["finish_reason"])
         if segment:
             # Provider exceptions can contain local paths. Keep the category and HTTP status.
             row["error"] = None
-            # A provider can put arbitrary reply text in the finish reason.
-            if row["finish_reason"] not in ("stop", "length", "tool_calls", "content_filter", "function_call"):
-                del row["finish_reason"]
             if rules := get_recovery_quote_rules(attempt):
                 row["quote_rules"] = rules
+        if error_message := get_recovery_error_message(attempt):
+            row.update(error_message)
         attempts.append(row)
     if segment:
         if rules := get_recovery_quote_rules(failed):
@@ -4634,7 +4661,10 @@ def build_recovery_detail(checkpoint):
         "last_error": {"category": last.get("error_category"),
                        "http_status": last.get("http_status"),
                        "outcome": last.get("outcome"),
-                       "error": last.get("error")},
+                       "error": last.get("error"),
+                       **({"message_key": last["message_key"],
+                           "message_values": last["message_values"]}
+                          if "message_key" in last else {})},
         "attempts": attempts,
         "prompt": {"system": sys_prompt, "user": user_prompt},
         "retry_profile": {
