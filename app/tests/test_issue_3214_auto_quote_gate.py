@@ -2880,6 +2880,99 @@ class AutoQuoteGateTests(unittest.TestCase):
         mix_src = "‘first a. ‘second «b»"
         self.assertEqual(mix_src.rindex("‘"), pq._get_cut_sibling_threshold(mix_src, 0, len(mix_src), "’"))
 
+    def test_phase2_round5_survivor_boundaries(self):
+        from unittest.mock import patch
+
+        # carried_roles requires `auto_quote_roles is True` and `initial_depth == 1`.
+        auto_one = pq.analyze_outer_quote_regions(
+            "more words.", initial_depth=1, allow_open_end=True, initial_outer_opener="“", unmarked_start=True,
+            auto_quote_roles=1, carried_cut_word_roles=True)
+        self.assertNotIn("check_cut_word_roles", auto_one)
+        self.assertNotIn("carry_cut_word_roles", auto_one)
+        self.assertTrue(auto_one.get("unverified_open_end"))
+        depth0 = pq.analyze_outer_quote_regions(
+            "“Wait", initial_depth=0, allow_open_end=True, carried_cut_word_roles=True)
+        self.assertNotIn("check_cut_word_roles", depth0)
+        self.assertNotIn("carry_cut_word_roles", depth0)
+
+        # Sentence-end backward scan boundaries inside _get_cut_sibling_threshold.
+        self.assertEqual(1, pq._get_cut_sibling_threshold("a.‘wait", 0, 7, "’"))
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("x. ‘wait", 2, 8, "’"))
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("‘.a", 0, 3, "’"))
+        self.assertEqual(2, pq._get_cut_sibling_threshold("ab.‘wait", 2, 8, "’"))
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab. ‘wait", 3, 9, "’"))
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab‘.c", 0, 5, "’"))
+
+        # German high opener mark must keep its `op` argument when checking inch marks.
+        german_inch = "‘x 6“ by 8a”"
+        self.assertEqual(0, pq._get_cut_sibling_threshold(german_inch, 0, len(german_inch), "’"))
+
+        # Same-convention opener compares `position + 1 <= last_paired_open` strictly (not `position ^ 1`).
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab«‘c»", 0, 6, "’"))
+
+        # Uncached and cached paired-quote bounds stay strictly inside (opener, later).
+        self.assertTrue(pq._is_cut_single_closer("«‘Tess’ coat»’", 1, 6))
+        before_src = "“‘Tess’ hands coat”’"
+        before_cache = {}
+        self.assertTrue(pq._is_cut_single_closer(before_src, 1, before_src.index("Tess’") + 4, cache=before_cache))
+        self.assertIs(False, before_cache.get(("paired", 2, before_src.rindex("’"))))
+        before_even = "“x‘Tess’ hands coat”’"
+        even_cache = {}
+        self.assertTrue(pq._is_cut_single_closer(before_even, 2, before_even.index("Tess’") + 4, cache=even_cache))
+        self.assertIs(False, even_cache.get(("paired", 3, before_even.rindex("’"))))
+        after_src = "‘Tess’ hands coat’ “x”"
+        after_cache = {}
+        self.assertTrue(pq._is_cut_single_closer(after_src, 0, after_src.index("Tess’") + 4, cache=after_cache))
+        self.assertIs(False, after_cache.get(("paired", 1, after_src.rindex("’"))))
+        adj_src = "‘«»Tess’ coat’"
+        adj_cache = {}
+        self.assertFalse(pq._is_cut_single_closer(adj_src, 0, adj_src.index("Tess’") + 4, cache=adj_cache))
+        self.assertIs(True, adj_cache.get(("paired", 1, adj_src.rindex("’"))))
+
+        # Repeated queries reuse both paired-quote presence and sibling threshold caches.
+        reuse_src = "‘Tess’ «x» hands Chris’ coat’"
+        first_p = reuse_src.index("Tess’") + 4
+        second_p = reuse_src.index("Chris’") + 5
+        reuse_cache = {}
+        with patch.object(pq, "_contains_paired_quote", wraps=pq._contains_paired_quote) as pair_calls:
+            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=reuse_cache))
+            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, second_p, cache=reuse_cache))
+        self.assertEqual(1, pair_calls.call_count)
+        same_cache = {}
+        with patch.object(pq, "_get_cut_sibling_threshold", wraps=pq._get_cut_sibling_threshold) as thr_calls:
+            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=same_cache))
+            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=same_cache))
+        self.assertEqual(1, thr_calls.call_count)
+
+        # Sibling threshold cache forwards `mark` so same-convention openers take the paired-quote branch.
+        mark_src = "‘Tess’ «x» hands ‘wait’"
+        self.assertFalse(pq._is_cut_single_closer(mark_src, 0, mark_src.index("Tess’") + 4, cache={}))
+
+        # iter_chunk_quote_analyses starts with carry_cut_roles=False even when initial_depth=1.
+        init_analyses = list(pq.iter_chunk_quote_analyses(
+            ["Wait.” Ada said."], initial_depth=1, initial_outer_opener="“"))
+        self.assertIs(False, init_analyses[0]["chunk_quote_context"]["carried_cut_word_roles"])
+        self.assertNotIn("check_cut_word_roles", init_analyses[0])
+
+        # Legacy model_system=True ordinary recovery folds text when checking cut-word roles.
+        fold_chunks = ["«...", "—»‘?…’ Then “Wait.\n\n“Come", "inside…!” Ada said."]
+        fold_good = [
+            {"type": "SPOKEN", "text": "«..."},
+            {"type": "SPOKEN", "text": "—»"},
+            {"type": "SPOKEN", "text": "‘?…’"},
+            {"type": "NARRATOR", "text": "Then"},
+            {"type": "SPOKEN", "text": "Wait."},
+            {"type": "SPOKEN", "text": "Come"},
+            {"type": "SPOKEN", "text": "inside...!”"},
+            {"type": "NARRATOR", "text": "Ada said."},
+        ]
+        fold_bad = [dict(row) for row in fold_good]
+        fold_bad[-2]["type"] = "NARRATOR"
+        self.assertIs(True, pq.is_completed_prefix_matching(
+            fold_good, fold_chunks, 3, auto_quote_roles=True, model_system=True))
+        self.assertIs(False, pq.is_completed_prefix_matching(
+            fold_bad, fold_chunks, 3, auto_quote_roles=True, model_system=True))
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 
