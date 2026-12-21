@@ -2102,6 +2102,8 @@ _CP1251_AMBIGUOUS_NBSP_RE = re.compile(
 )
 _CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
 _XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|([\w.:-]+));')
+_XML_NUMERIC_CHAR_REF_RE = re.compile(rb'&#(?:x([0-9A-Fa-f]+)|([0-9]+));')
+_XML_QUOTED_LITERAL_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
 _XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
 _XML_INLINE_PHRASING_TAGS = frozenset({
     'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'data',
@@ -2178,19 +2180,40 @@ def _decode_xml_runs_visible_chars(raw, runs, name, entities):
     return ''.join(chars), spans
 
 
+def _is_latin_letter(ch):
+    """Return True for ASCII or Unicode Latin script letters."""
+    return bool(ch) and ch.isalpha() and (ch.isascii() or unicodedata.name(ch, '').startswith('LATIN '))
+
+
+def _is_cp1251_trailing_possessive(visible, index, quote, has_pending):
+    """Decide whether a trailing apostrophe is safe to treat as a possessive."""
+    before = visible[index - 1] if index else ''
+    if not before.isalpha():
+        return False
+    if not has_pending:
+        # No earlier Р’/С’ candidate exists that this closer could leave open.
+        return not (quote == '’' and index >= 2
+                    and _CP1251_QUOTED_END_RE.fullmatch(visible, index - 2, index + 1))
+    if quote == "'":
+        return _is_latin_letter(before)
+    # Curly ’ can close an earlier apparent Р’/С’. Only keep English
+    # plural/s-ending possessives followed by another Latin word.
+    if before not in ('s', 'S') or not _is_latin_letter(visible[index - 2]):
+        return False
+    after = index + 1
+    while after < len(visible) and visible[after].isspace():
+        after += 1
+    return after < len(visible) and _is_latin_letter(visible[after])
+
+
 def _get_cp1251_quoted_ends(visible):
     """Find literal Р’ or С’ candidates inside balanced single quotes."""
     stack = []
     pending = []
-    possible_mixed_end = False
     mismatched_straight = False
-    for match in re.finditer(r"[‘‚’'.!?…]", visible):
+    for match in re.finditer(r"[‘‚’']", visible):
         i = match.start()
         quote = match[0]
-        if quote in '.!?…':
-            if not stack:
-                possible_mixed_end = False
-            continue
         before = visible[i - 1] if i else ''
         after = visible[i + 1:i + 2]
         if quote in "’'" and before.isalnum() and after.isalnum():
@@ -2201,19 +2224,15 @@ def _get_cp1251_quoted_ends(visible):
               and (not before or before.isspace() or before in '([{«„“‘‚—–-:')
               and (after.isalnum() or after in '([{«„“‘‚')):
             stack.append('straight')
-        elif (before.isalpha() and not mismatched_straight
-              and (not stack or (quote == "'" and stack[-1] == 'curly'))):
-            # A Cyrillic closer in the same sentence can belong to an
-            # earlier apparent Р’ (UTF-8 В), even across an inner quote.
-            if possible_mixed_end and '\u0400' <= before <= '\u04ff':
-                return
-            continue  # Trailing possessive, including a decoded letter entity.
+        elif (not mismatched_straight
+              and (not stack or (quote == "'" and stack[-1] == 'curly'))
+              and _is_cp1251_trailing_possessive(visible, i, quote, bool(pending))):
+            continue  # Trailing possessive, never clearing pending mixed ends.
         elif stack:
             opener = stack.pop()
             if quote == '’' and opener == 'straight':
                 mismatched_straight = True
             if quote == '’' and i >= 2 and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
-                possible_mixed_end = True
                 pending.append((i - 1, i + 1))
         else:
             # An unmatched closer means an apparent Р’ may actually be UTF-8 В.
@@ -2466,9 +2485,26 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     entities = _XML_NAMED_ENTITIES.copy()
 
     def record_letter(key, parameter, value, *_):
-        # Only literal single letters, never nested references or markup.
-        if not parameter and value and len(value) == 1 and value.isalpha():
-            entities[key] = value
+        # Only literal single letters or single numeric character references,
+        # never nested references or markup. Inspect raw declaration bytes so
+        # Expat's iso-8859-1 pass cannot turn a cp1251 byte (0xFF = Я) into ÿ.
+        if parameter or not value:
+            return
+        match = _XML_QUOTED_LITERAL_RE.match(raw, parser.CurrentByteIndex)
+        if not match:
+            return
+        literal = match[1] if match[1] is not None else match[2]
+        numeric = _XML_NUMERIC_CHAR_REF_RE.fullmatch(literal)
+        if numeric:
+            codepoint = int(numeric[1], 16) if numeric[1] else int(numeric[2])
+            if 0 <= codepoint <= 0x10FFFF and not (0xD800 <= codepoint <= 0xDFFF):
+                ch = chr(codepoint)
+                if ch.isalpha():
+                    entities[key] = ch
+        elif len(literal) == 1:
+            ch = literal.decode(name, 'surrogateescape')
+            if ch.isalpha():
+                entities[key] = ch
 
     def get_mixed_refusal(body):
         page = b'<?xml version="1.0" encoding="' + declared + b'"?><p>' + body + b'</p>'
@@ -2719,21 +2755,188 @@ def get_chinese_navigation_encoding(utf8, declared):
 
 
 _NAVIGATION_SKIP_TAGS = ('script', 'style', 'template')
+_CSS_ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+_CSS_WHITESPACE = ' \t\n\r\f'
+_CSS_DISPLAY_SINGLE = frozenset({
+    'none', 'contents', 'block', 'inline', 'inline-block', 'flow', 'flow-root',
+    'table', 'inline-table', 'flex', 'inline-flex', 'grid', 'inline-grid',
+    'ruby', 'ruby-text', 'list-item', 'table-row-group', 'table-header-group',
+    'table-footer-group', 'table-row', 'table-cell', 'table-column-group',
+    'table-column', 'table-caption', 'math', 'initial', 'inherit', 'unset',
+    'revert', 'revert-layer', '-webkit-box', '-webkit-inline-box',
+    '-webkit-flex', '-webkit-inline-flex',
+})
+_CSS_DISPLAY_OUTSIDE = frozenset({'block', 'inline'})
+_CSS_DISPLAY_INSIDE = frozenset({'flow', 'flow-root', 'table', 'flex', 'grid', 'ruby'})
+
+
+def _is_valid_css_display_value(keywords):
+    """Validate CSS Display Level 3 single- and multi-keyword display values."""
+    if len(keywords) == 1:
+        return keywords[0] in _CSS_DISPLAY_SINGLE
+    outside = inside = None
+    list_item = False
+    for kw in keywords:
+        if kw in _CSS_DISPLAY_OUTSIDE and outside is None:
+            outside = kw
+        elif kw in _CSS_DISPLAY_INSIDE and inside is None:
+            inside = kw
+        elif kw == 'list-item' and not list_item:
+            list_item = True
+        else:
+            return False
+    return not (list_item and inside not in (None, 'flow', 'flow-root'))
+
+
+def _read_css_escape(style, i):
+    """Decode a CSS backslash escape starting after ``\\`` at index ``i``."""
+    n = len(style)
+    hex_end = i
+    while hex_end < n and hex_end - i < 6 and style[hex_end] in '0123456789abcdefABCDEF':
+        hex_end += 1
+    if hex_end > i:
+        codepoint = int(style[i:hex_end], 16)
+        if hex_end < n and style[hex_end] in _CSS_WHITESPACE:
+            hex_end += 2 if style[hex_end:hex_end + 2] == '\r\n' else 1
+        if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return '\ufffd', hex_end
+        return chr(codepoint), hex_end
+    return style[i], i + 1
+
+
+def _skip_css_string(style, i):
+    """Advance past a CSS quoted string starting at quote index ``i``."""
+    quote = style[i]
+    i += 1
+    n = len(style)
+    while i < n:
+        ch = style[i]
+        if ch == '\\':
+            i += 3 if style[i + 1:i + 3] == '\r\n' else 2
+            continue
+        if ch == quote:
+            return i + 1
+        if ch in '\n\r\f':
+            return i
+        i += 1
+    return n
+
+
+def _is_css_ident_start(style, i):
+    n = len(style)
+    ch = style[i]
+    if ch == '\\':
+        return i + 1 < n and style[i + 1] not in '\n\r\f'
+    if ch == '-':
+        nxt = style[i + 1:i + 2]
+        if nxt == '\\':
+            return i + 2 < n and style[i + 2] not in '\n\r\f'
+        return bool(nxt) and (nxt in '-_' or (nxt.isascii() and nxt.isalpha()) or ord(nxt) >= 0x80)
+    return ch == '_' or (ch.isascii() and ch.isalpha()) or ord(ch) >= 0x80
+
+
+def _read_css_ident(style, i):
+    n = len(style)
+    out = []
+    while i < n:
+        ch = style[i]
+        if ch == '\\' and i + 1 < n and style[i + 1] not in '\n\r\f':
+            decoded, i = _read_css_escape(style, i + 1)
+            out.append(decoded)
+        elif ch in '_-' or (ch.isascii() and ch.isalnum()) or ord(ch) >= 0x80:
+            out.append(ch)
+            i += 1
+        else:
+            break
+    return ''.join(out).translate(_CSS_ASCII_LOWER), i
+
+
+def _iter_css_inline_declarations(style):
+    """Yield top-level inline CSS declarations as ``(kind, value)`` token lists."""
+    n = len(style)
+    i = 0
+    stack = []
+    tokens = []
+    closers = {'(': ')', '[': ']', '{': '}'}
+    while i < n:
+        ch = style[i]
+        if ch in _CSS_WHITESPACE:
+            i += 1
+        elif ch == '/' and style[i + 1:i + 2] == '*':
+            end = style.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+        elif ch in ('"', "'"):
+            i = _skip_css_string(style, i)
+            if not stack:
+                tokens.append(('other', ch))
+        elif ch in closers:
+            if not stack:
+                tokens.append(('other', ch))
+                if (ch == '(' and len(tokens) >= 2 and tokens[-2] == ('ident', 'url')
+                        and i > 0 and style[i - 1] not in _CSS_WHITESPACE
+                        and style[i - 2:i] != '*/'):
+                    j = i + 1
+                    while j < n and style[j] in _CSS_WHITESPACE:
+                        j += 1
+                    if j < n and style[j] not in ('"', "'"):
+                        while j < n and style[j] != ')':
+                            j += 2 if style[j] == '\\' else 1
+                        i = min(j + 1, n)
+                        continue
+            stack.append(closers[ch])
+            i += 1
+        elif stack and ch == stack[-1]:
+            stack.pop()
+            i += 1
+        elif stack:
+            i += 1
+        elif ch == ';':
+            if tokens:
+                yield tokens
+                tokens = []
+            i += 1
+        elif ch == ':':
+            tokens.append(('colon', ':'))
+            i += 1
+        elif ch == '!':
+            tokens.append(('bang', '!'))
+            i += 1
+        elif _is_css_ident_start(style, i):
+            ident, i = _read_css_ident(style, i)
+            tokens.append(('ident', ident))
+        else:
+            tokens.append(('other', ch))
+            i += 1
+    if tokens:
+        yield tokens
 
 
 def _is_navigation_display_none(node):
-    """Resolve inline display in reverse order within each priority."""
-    style = re.sub(r'/\*.*?\*/', ' ', node.get('style', ''), flags=re.S)
+    """Resolve inline CSS ``display`` using CSS Syntax Level 3 tokenization."""
+    style = node.get('style', '')
+    if not style:
+        return False
     normal = None
-    for declaration in reversed(style.lower().split(';')):
-        match = re.fullmatch(r'display\s*:\s*([a-z-]+(?:\s+[a-z-]+)*)\s*(!\s*important)?', declaration.strip())
-        if not match:
+    important_val = None
+    for tokens in _iter_css_inline_declarations(style):
+        if len(tokens) < 3 or tokens[0] != ('ident', 'display') or tokens[1][0] != 'colon':
             continue
-        if match[2]:
-            return match[1] == 'none'
-        if normal is None:
-            normal = match[1]
-    return normal == 'none'
+        value_tokens = tokens[2:]
+        important = (len(value_tokens) >= 2 and value_tokens[-2][0] == 'bang'
+                     and value_tokens[-1] == ('ident', 'important'))
+        if important:
+            value_tokens = value_tokens[:-2]
+        if not value_tokens:
+            continue
+        keywords = tuple(val for _, val in value_tokens)
+        if not _is_valid_css_display_value(keywords):
+            continue
+        if important:
+            important_val = keywords[0]
+        else:
+            normal = keywords[0]
+    winner = important_val if important_val is not None else normal
+    return winner == 'none'
 
 
 def _iter_visible_navigation_elements(node):

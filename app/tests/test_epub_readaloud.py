@@ -1560,6 +1560,74 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     ('<h2 style="display:none!important;display:block">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:/**/none">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; color:red; display:">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bogus">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none !important; display:block block !important">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none !important; display:bogus !important">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; font-family:&quot;Sample;display:block;Text&quot;">目次上巻あ山春冬</h2>', False),
+                    ("<h2 style=\"display:none; font-family:'Sample;display:block;Text'\">目次上巻あ山春冬</h2>", False),
+                    ('<h2 style="display:none; --fallback:fn(a;display:block;b)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; --fallback:[a;display:block;b]">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; --fallback:{a;display:block;b}">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; --fallback:fn(a;display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; --fallback:fn(a/*);display:block;b*/)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; /* unclosed; display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="font-family:&quot;/*&quot;; display:none; font-family:&quot;*/&quot;">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; font-family:&quot;a\\&quot;;display:block;b&quot;">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; font-family:&quot;a;display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; font-family:&quot;a&#10;;display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; font-family:&quot;a\\&#10;;display:block&quot;">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; background:url(a/*);display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; background:url(a\\);display:block)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; background:url(a\\);display:block;)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; background:url (a/*);display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; background:url/* */(a/*);display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; background:url(&quot;a);display:block;c&quot;)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; \u00e9url(a/*);display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:!important">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display block block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; --x:fn(a); display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:block !important !important">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block !invalid">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block !">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:&quot;block&quot;">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bloc\u212a">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bloc\\0">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bloc\\d800">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bloc\\110000">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bl/**/ock">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="displ/**/ay:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="displ\\61y:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="displ\\61 y:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:block; display:n\\6f ne">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:bl\\6f ck">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:\\62 lock">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:\\000062lock">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:-webkit-box">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:\\-webkit-box">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:block !imp\\6frtant">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:block !/**/important">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="displ\\61y:block!important;display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:run-in">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:list-item flex">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:list-item list-item">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:flow flow">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block bogus">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block flow-root list-item block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:inline flow-root">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:list-item block flow-root">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:flow-root">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:contents">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:initial">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:unset">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:revert">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; display:math">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; color:red; /* ; */ display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; color:\\">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; -\\61:1; display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; --a:1; display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; \u00e9:1; display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; -:1; display:block">目次上巻あ山春冬</h2>', True),
                     ('<h2 style="display:none!important; DISPLAY:Block ! IMPORTANT">目次上巻あ山春冬</h2>', True),
                     ('<h2 style="display:block!important; DISPLAY:None ! Important">目次上巻あ山春冬</h2>', False),
                     ('<h2><span style="display:/* ; */none">目次上巻あ山春冬</span></h2>', False),
@@ -1766,7 +1834,19 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                                                     ("'", "?'"), ('‘Глава ‚', '’ далее’'))),
                            *(('‘ГОТО'.encode('cp1251') + 'В'.encode() + tail.encode('cp1251')) * 2
                              for tail in (' ‚Уйти’ сказал’. ', ' ‚Уйти’ он сказал’. ', ' ‚Уйти’, сказал’. ',
-                                          ' ‚Уйти!’ он сказал’. ', ' ПОЙТИ ЗАВТРА’! ')),
+                                          ' ‚Уйти!’ он сказал’. ', ' ПОЙТИ ЗАВТРА’! ',
+                                          '. Теперь можно идти’. ', '! Остальные ушли’. ',
+                                          '? Остальные ушли’. ', '… Остальные ушли’. ',
+                                          ' слушать jazz’. ', ' играть Andr&#233;’. ',
+                                          ' слушать jazz’ music. ', ' читает writers’ книги. ',
+                                          ' слушать fans’. ', ' слушать fans’ . ',
+                                          ' читает writers’ книги’. ',
+                                          ' и &#937;’. ', " стал СМИ'. ", ' s’ choice. ',
+                                          ' и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал &#937;’. ',
+                                          " и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал СМИ'. ")),
+                           ('‘Начало ‘ГОТО'.encode('cp1251') + 'В'.encode() + '’ end’. '.encode('cp1251')) * 2,
+                           'foo!’ ‘ПРИМЕР’ и ‘ТЕАТР’.'.encode('cp1251'),
+                           ('ГОТО'.encode('cp1251') + 'В'.encode() + '! ‘ПРИМЕР’ и ‘ТЕАТР’.'.encode('cp1251')),
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + ' ‚УЙТИ’ Сейчас’. '.encode('cp1251')) * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + " 'Уйти' сказал’. ".encode('cp1251')) * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + " ПОЙТИ'! ".encode('cp1251')) * 2,
@@ -1837,9 +1917,81 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, member)
                     self.assertEqual([], warnings)
                     self.assertEqual(html.unescape(phrase), ET.fromstring(prepared)[0].text)
-                    exported = alignment.get_epub_navigation_export_bytes(doc, member, on_warning=warnings.append)
+                    try:
+                        exported = alignment.get_epub_navigation_export_bytes(doc, member, on_warning=warnings.append)
+                    except alignment.EpubMarkupRefusal as exc:
+                        self.fail(f'Unexpected refusal: {exc}')
                     self.assertEqual([], warnings)
                     self.assertEqual(doc, exported)
+        for root, tag, member in (('html', 'p', 'nav.xhtml'), ('ncx', 'navInfo', 'toc.ncx')):
+            for label, decl, tail in (
+                ('raw-cyr-curly', b'<!ENTITY cyr "' + 'Я'.encode('cp1251') + b'">', ' слово&cyr;’. '),
+                ('raw-cyr-single-quoted', b"<!ENTITY cyr '" + 'Я'.encode('cp1251') + b"'>", " слово&cyr;'. "),
+                ('raw-cyr-straight', b'<!ENTITY cyr "' + 'Я'.encode('cp1251') + b'">', " слово&cyr;'. "),
+                ('hex-numeric-cyr', b'<!ENTITY cyr "&#x042F;">', " слово&cyr;'. "),
+                ('raw-e9-curly', b'<!ENTITY e "' + bytes([0xE9]) + b'">', ' слово&e;’. '),
+                ('raw-e9-straight', b'<!ENTITY e "' + bytes([0xE9]) + b'">', " слово&e;'. "),
+                ('first-decl-wins', b'<!ENTITY x "' + 'Я'.encode('cp1251') + b'"><!ENTITY x "&#233;">', " слово&x;'. "),
+                ('cyr-before-s-entity', b'<!ENTITY s "s">', ' слово&s;’. '),
+                ('numeric-cyr', b'<!ENTITY cyr "&#1071;">', " слово&cyr;'. "),
+                ('undef-byte', b'<!ENTITY b "' + bytes([0x98]) + b'">', " слово&b;'. "),
+                ('multi-char', b'<!ENTITY m "ab">', " слово&m;'. "),
+                ('nested-ref', b'<!ENTITY r "&apos;">', " слово&r;'. "),
+                ('param-ignored', b'<!ENTITY cyr "' + 'Я'.encode('cp1251') + b'"><!ENTITY % cyr "s">', " слово&cyr;'. "),
+                ('non-alpha-midword-ignored', b'<!ENTITY d "1">', " слово&d;'a "),
+                ('amp-protected', b'<!ENTITY amp "' + 's'.encode('cp1251') + b'">', " Ren&amp;'. "),
+            ):
+                with self.subTest(member=member, label=label):
+                    phrase = ('‘ГОТО'.encode('cp1251') + 'В'.encode() + tail.encode('cp1251')) * 2
+                    inner = (b'<text>' + phrase + b'</text>') if tag == 'navInfo' else phrase
+                    doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
+                           b'<!DOCTYPE ' + root.encode() + b' [' + decl + b']>'
+                           b'<' + root.encode() + b'><' + tag.encode() + b'>' + inner
+                           + b'</' + tag.encode() + b'></' + root.encode() + b'>')
+                    self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, member))
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'contains a UTF-8 run'):
+                        alignment.get_epub_navigation_export_bytes(doc, member)
+            for label, decl, phrase in (
+                ('numeric-latin-255-straight', '<!ENTITY ynum "&#255;">', "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал Ren&ynum;'."),
+                ('hex-numeric-latin-straight', '<!ENTITY eacute "&#xE9;">', "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал Ren&eacute;'."),
+                ('single-quoted-latin-straight', "<!ENTITY eacute '&#233;'>", "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал Ren&eacute;'."),
+                ('first-decl-wins-latin', '<!ENTITY eacute "&#233;"><!ENTITY eacute "Я">', "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал Ren&eacute;'."),
+            ):
+                with self.subTest(member=member, label=label):
+                    doc = (f'<?xml version="1.0" encoding="windows-1251"?>'
+                           f'<!DOCTYPE {root} [{decl}]>'
+                           f'<{root}><{tag}>{phrase}</{tag}></{root}>').encode('cp1251')
+                    prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, member)
+                    self.assertEqual((doc, []), (prepared, warnings))
+                    try:
+                        exported = alignment.get_epub_navigation_export_bytes(doc, member, on_warning=warnings.append)
+                    except alignment.EpubMarkupRefusal as exc:
+                        self.fail(f'Unexpected refusal: {exc}')
+                    self.assertEqual((doc, []), (exported, warnings))
+
+    def test_inline_css_display_none_crlf_and_eof_edges(self):
+        for style, expected in (
+            ('display:none; font-family:"a\\\r\n;display:block', True),
+            ('display:none; font-family:"a\\\r\n;display:block"', True),
+            ('display:none; font-family:"a\r\n;display:block"', True),
+            ('display:none; font-family:"a\r\n;display:block', False),
+            ('display:none; font-family:"a\r\n;display:block;"', False),
+            ('display:none; font-family:"a\\', True),
+            ('display:none; display:\\62\r\nlock', False),
+            ('display:none; display:bl\\6f\r\nck', False),
+            ('display:none; display:\\', True),
+            ('display:none; display:block;', False),
+            ('display:none; display:none !important', True),
+            ('display:none!important; display:block!important', False),
+            ('display:block; display:none; display:bogus', True),
+            ('display:none; display:block\tflow-root', False),
+            ('display:none; display:a b c d', True),
+            ('display:none; --x:fn(a[b{c};display:block])', True),
+            ('display:none; --x:); display:block', False),
+            ('display:none; --x:a; display:inline flow-root', False),
+        ):
+            with self.subTest(style=style):
+                self.assertIs(expected, alignment._is_navigation_display_none(ET.Element('h2', style=style)))
 
     def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
         from routers.script import extract_epub_text
@@ -1866,7 +2018,11 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was JAMES' book. ‘ТЕАТР’ was JONES' play."),
                 ('windows-1251', 'Москва и окрестности. ', "СМИ’ choice. ‘ПРИМЕР’ и ‘ТЕАТР’."),
                 *(('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал ' + suffix)
-                  for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’s.", "&#937;’.", "СМИ'.")),
+                  for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’s.")),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was James’ book. ‘ТЕАТР’ was Jones’ play."),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал the ACTORS’ choice."),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ у п’ятницю, the writers’ choice. ‘ТЕАТР’ у п’ятницю.'),
+                ('windows-1251', 'Москва и окрестности. ', "‘Глава ‚ПРИМЕР’ was Andr&#233;'. ТЕАТР’. “Example”."),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was James' book. ‘ТЕАТР’ was Jones' play."),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was the readers' choice. ‘ТЕАТР’ was the actors' choice."),
                 ('windows-1251', 'Москва и окрестности. ', "‘НАБОР’, James'. ‘ТЕАТР’, writers'."),

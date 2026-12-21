@@ -7399,6 +7399,7 @@
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_converts_legacy_ncx_labels_and_preserves_the_original"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_progress_names_the_mixed_label_without_its_text"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_export_progress_reports_two_encodings_without_the_title"
+    , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_inline_css_display_none_crlf_and_eof_edges"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_label_repairs_cannot_mask_mixed_prose"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_legacy_majority_cannot_hide_utf8_navigation_prose"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_mixed_label_positions_and_legacy_siblings"
