@@ -1262,20 +1262,28 @@ async function runAudit() {
                 let css = s;
                 while (node) {
                   const local = localMatrix(css);
-                  if (!local || Math.abs(local[12]) > 1e-9 || Math.abs(local[13]) > 1e-9) {
+                  if (!local) {
                     projective = true;
                     break;
                   }
-                  if (Math.abs(local[8]) > 1e-9 || Math.abs(local[9]) > 1e-9) {
+                  const nodeZoom = node.currentCSSZoom || 1;
+                  // Conjugate the full local 4x4 matrix by diag(z, z, z, 1) so
+                  // every composed translation and perspective term shares one
+                  // layout-pixel coordinate system (tx/ty/tz * z, px/py/pz / z).
+                  const zoomedLocal = [
+                    local[0], local[1], local[2], local[3] * nodeZoom,
+                    local[4], local[5], local[6], local[7] * nodeZoom,
+                    local[8], local[9], local[10], local[11] * nodeZoom,
+                    local[12] / nodeZoom, local[13] / nodeZoom, local[14] / nodeZoom, local[15],
+                  ];
+                  if (Math.abs(zoomedLocal[12]) > 1e-9 || Math.abs(zoomedLocal[13]) > 1e-9) {
+                    projective = true;
+                    break;
+                  }
+                  if (Math.abs(zoomedLocal[8]) > 1e-9 || Math.abs(zoomedLocal[9]) > 1e-9) {
                     hasTiltZ = true;
                   }
-                  const nodeZoom = node.currentCSSZoom || 1;
-                  matrix = mul4([
-                    local[0], local[1], local[2], local[3],
-                    local[4], local[5], local[6], local[7],
-                    local[8], local[9], local[10], local[11] * nodeZoom,
-                    local[12], local[13], local[14] / nodeZoom, local[15],
-                  ], matrix);
+                  matrix = mul4(zoomedLocal, matrix);
                   const next = nextBoxAncestor(node.parentElement);
                   if (next) {
                     if (next.css.perspective && next.css.perspective !== 'none') {

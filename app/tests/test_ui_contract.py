@@ -2307,6 +2307,81 @@ async function runMockAudit(controls, required) {
   const m3dPerspZoom2Parent = {
     ...m3dPerspParent, currentCSSZoom: 2,
   };
+  const fracZoomPersp2Parent = {
+    ...persp2Parent, currentCSSZoom: 0.5,
+  };
+  const fracZoomPersp4Parent = {
+    ...plate, currentCSSZoom: 0.5, _computedStyle: { backgroundColor: white, display: 'block', perspective: '4px' },
+  };
+  const m3dPerspZoom05Parent = {
+    ...m3dPerspParent, currentCSSZoom: 0.5,
+  };
+  const makeTiltChain = (gpZoom, axis, midAngle, shift, shiftAxis, shiftZoom = gpZoom) => {
+    const gp = {
+      tagName: 'DIV',
+      parentElement: null,
+      currentCSSZoom: gpZoom,
+      _computedStyle: {
+        backgroundColor: white,
+        transformStyle: 'preserve-3d',
+        transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,0,1)',
+      },
+    };
+    const mid = {
+      tagName: 'DIV',
+      parentElement: gp,
+      currentCSSZoom: gpZoom,
+      _computedStyle: {
+        backgroundColor: white,
+        transformStyle: 'preserve-3d',
+        rotate: `${axis} ${midAngle}`,
+      },
+    };
+    const tx = shiftAxis === 'x' ? shift : 0;
+    const ty = shiftAxis === 'y' ? shift : 0;
+    const shiftStyle = shiftAxis === 'css-x'
+      ? { translate: `${shift}px 0px` }
+      : shiftAxis === 'css-y'
+        ? { translate: `0px ${shift}px` }
+        : { transform: `matrix(1,0,0,1,${tx},${ty})` };
+    return {
+      tagName: 'DIV',
+      parentElement: mid,
+      currentCSSZoom: shiftZoom,
+      _computedStyle: {
+        backgroundColor: white,
+        transformStyle: 'preserve-3d',
+        ...shiftStyle,
+      },
+    };
+  };
+  const makeDirectDepthParent = (gpZoom) => ({
+    tagName: 'DIV',
+    parentElement: {
+      tagName: 'DIV',
+      parentElement: null,
+      currentCSSZoom: gpZoom,
+      _computedStyle: {
+        backgroundColor: white,
+        transformStyle: 'preserve-3d',
+        transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,0,1)',
+      },
+    },
+    currentCSSZoom: gpZoom,
+    _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d' },
+  });
+  const m3dZoom2Parent = {
+    tagName: 'DIV',
+    parentElement: null,
+    currentCSSZoom: 2,
+    _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d' },
+  };
+  const m3dZoom05Parent = {
+    tagName: 'DIV',
+    parentElement: null,
+    currentCSSZoom: 0.5,
+    _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d' },
+  };
   const withZoom = (ctrl, z) => Object.assign(ctrl, { currentCSSZoom: z });
   const wide320 = `0 0 320px 190px ${black}`;
   const fracOriginShadow = `0 0 128.5px 74px ${black}`;
@@ -2585,6 +2660,87 @@ async function runMockAudit(controls, required) {
     withZoom(makeControl('persp-zero-zoom2-posz', `0 0 75px 41px ${black}`, zoom2ZeroPerspParent, {
       rectW: 133.33, rectH: 88.89, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
     }), 2),
+    withZoom(makeControl('zoom0.5-persp2-czoom4-posz', `0 0 75px 41px ${black}`, fracZoomPersp2Parent, {
+      rectW: 133.33, rectH: 88.89, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
+    withZoom(makeControl('zoom0.5-persp4-czoom4-posz', `0 0 75px 41px ${black}`, fracZoomPersp4Parent, {
+      rectW: 70.59, rectH: 47.06, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
+    withZoom(makeControl('cancelled-ry-tx-fail', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'y', '45deg', -113.137085, 'x'), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { rotate: 'y -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-d3-fail', `0 0 75px 41px ${black}`,
+      makeDirectDepthParent(2), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16,
+        css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,-80,0,80,1)' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-tx-visible', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'y', '45deg', -84.852814, 'x'), {
+        rectW: 76.8, rectH: 51.2, offsetW: 24, offsetH: 16, css: { rotate: 'y -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-d3-visible', `0 0 75px 41px ${black}`,
+      makeDirectDepthParent(2), {
+        rectW: 76.8, rectH: 51.2, offsetW: 24, offsetH: 16,
+        css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,-60,0,60,1)' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-tx-pos-visible', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'y', '45deg', 113.137085, 'x'), {
+        rectW: 32, rectH: 21.33, offsetW: 24, offsetH: 16, css: { rotate: 'y -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-tx-z05', `0 0 75px 41px ${black}`,
+      makeTiltChain(0.5, 'y', '45deg', -113.137085, 'x'), {
+        rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { outlineWidth: '2px', rotate: 'y -45deg' },
+      }), 0.5),
+    withZoom(makeControl('cancelled-ry-d3-z05', `0 0 75px 41px ${black}`,
+      makeDirectDepthParent(0.5), {
+        rectW: 24, rectH: 16, offsetW: 24, offsetH: 16,
+        css: { outlineWidth: '2px', transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,-80,0,80,1)' },
+      }), 0.5),
+    withZoom(makeControl('cancelled-rx-ty-fail', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'x', '45deg', 113.137085, 'y'), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { rotate: 'x -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-rx-d3-fail', `0 0 75px 41px ${black}`,
+      makeDirectDepthParent(2), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16,
+        css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,80,80,1)' },
+      }), 2),
+    withZoom(makeControl('cancelled-rx-ty-visible', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'x', '45deg', 84.852814, 'y'), {
+        rectW: 76.8, rectH: 51.2, offsetW: 24, offsetH: 16, css: { rotate: 'x -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-rx-ty-neg-visible', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'x', '45deg', -113.137085, 'y'), {
+        rectW: 32, rectH: 21.33, offsetW: 24, offsetH: 16, css: { rotate: 'x -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-rx-ty-z05', `0 0 75px 41px ${black}`,
+      makeTiltChain(0.5, 'x', '45deg', 113.137085, 'y'), {
+        rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { outlineWidth: '2px', rotate: 'x -45deg' },
+      }), 0.5),
+    withZoom(makeControl('cancelled-ry-css-tx-fail', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'y', '45deg', -113.137085, 'css-x'), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { rotate: 'y -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-rx-css-ty-fail', `0 0 75px 41px ${black}`,
+      makeTiltChain(2, 'x', '45deg', 113.137085, 'css-y'), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { rotate: 'x -45deg' },
+      }), 2),
+    withZoom(makeControl('cancelled-ry-crosszoom-tx-fail', `0 0 75px 41px ${black}`,
+      makeTiltChain(1, 'y', '45deg', -84.852814, 'x', 2), {
+        rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { rotate: 'y -45deg' },
+      }), 1),
+    withZoom(makeControl('m3d-z2-m14-fail', `0 0 75px 41px ${black}`, m3dZoom2Parent, {
+      rectW: 48.27, rectH: 34.59, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0.00625,0,1,0,0,0,0,1,0,0,0,0,1)' },
+    }), 2),
+    withZoom(makeControl('m3d-z05-m24-fail', `0 0 75px 41px ${black}`, m3dZoom05Parent, {
+      rectW: 12.63, rectH: 8.02, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0.00625,0,0,1,0,0,0,0,1)' },
+    }), 0.5),
+    withZoom(makeControl('m3d-anc-zoom05-tz40', `0 0 75px 41px ${black}`, m3dPerspZoom05Parent, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { outlineWidth: '2px', translate: '0px 0px 40px' },
+    }), 0.5),
     makeControl('grp-p3d-unmodified', wide320, p3dDefaultMid, {
       rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
     }),
@@ -2730,6 +2886,13 @@ async function runMockAudit(controls, required) {
       'clamp-subpixel-persp-negz', 'clamp-boundary-0.5-negz', 'clamp-subpixel-persp-posz',
       'zoom2-persp-0.5-posz', 'czoom2-persp-1-posz', 'czoom2-m3d-anc-z1',
       'persp-zero-negz', 'persp-zero-zoom2-posz',
+      'zoom0.5-persp2-czoom4-posz',
+      'cancelled-ry-tx-fail', 'cancelled-ry-d3-fail',
+      'cancelled-ry-tx-z05', 'cancelled-ry-d3-z05',
+      'cancelled-rx-ty-fail', 'cancelled-rx-d3-fail', 'cancelled-rx-ty-z05',
+      'cancelled-ry-css-tx-fail', 'cancelled-rx-css-ty-fail',
+      'cancelled-ry-crosszoom-tx-fail',
+      'm3d-z2-m14-fail', 'm3d-z05-m24-fail', 'm3d-anc-zoom05-tz40',
       'grp-opacity', 'grp-isolation', 'grp-mix-blend', 'grp-filter', 'grp-backdrop-filter',
       'grp-clip-path', 'grp-clip-abs', 'grp-clip-fixed',
       'grp-mask', 'grp-webkit-mask', 'grp-webkit-mask-box',
@@ -2754,6 +2917,16 @@ async function runMockAudit(controls, required) {
   assert(m3dRatio > 2.02 && m3dRatio < 2.04, `expected ~2.03 for matrix3d-asym, got ${m3dRatio}`);
   assert.strictEqual(byId.get('svg-frac').ratio, 1);
   assert.strictEqual(byId.get('svg-zero').ratio, 1);
+  for (const id of ['zoom0.5-persp2-czoom4-posz', 'cancelled-ry-tx-fail', 'cancelled-ry-d3-fail',
+      'cancelled-rx-ty-fail', 'cancelled-rx-d3-fail', 'cancelled-ry-css-tx-fail',
+      'cancelled-rx-css-ty-fail', 'cancelled-ry-crosszoom-tx-fail',
+      'm3d-z2-m14-fail', 'm3d-z05-m24-fail']) {
+    assert.strictEqual(byId.get(id).ratio, 1, `expected projective fail 1 for ${id}`);
+  }
+  for (const id of ['cancelled-ry-tx-z05', 'cancelled-ry-d3-z05', 'cancelled-rx-ty-z05', 'm3d-anc-zoom05-tz40']) {
+    const ratio = byId.get(id).ratio;
+    assert(ratio > 2.99 && ratio < 3, `expected ~2.998 for ${id}, got ${ratio}`);
+  }
   for (const id of ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
       'scaled-svg', 'svg-upper', 'mixed-width', 'mixed-height']) {
     const ratio = byId.get(id).ratio;
