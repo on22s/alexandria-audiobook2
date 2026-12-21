@@ -190,14 +190,35 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 stop_heartbeat = threading.Event()
                 heartbeat_started = threading.Event()
                 heartbeat_error: list[BaseException] = []
+                loop_cpu_clock = (
+                    time.pthread_getcpuclockid(loop_id)
+                    if hasattr(time, 'pthread_getcpuclockid') and hasattr(time, 'clock_gettime')
+                    else None
+                )
+
+                def read_loop_cpu():
+                    if loop_cpu_clock is None:
+                        return time.thread_time()
+                    return time.clock_gettime(loop_cpu_clock)
+
+                state_lock = threading.Lock()
                 ticks = 0
+                window_active = 0.0
+                window_cpu = read_loop_cpu()
 
                 def beat():
-                    nonlocal ticks
+                    nonlocal ticks, window_active, window_cpu
                     try:
                         while not stop_heartbeat.wait(tick_interval):
-                            ticks += 1
-                            if ticks == 1:
+                            with state_lock:
+                                if loop_cpu_clock is not None:
+                                    now_cpu = time.clock_gettime(loop_cpu_clock)
+                                    d_cpu = max(0.0, now_cpu - window_cpu)
+                                    window_cpu = now_cpu
+                                    window_active += max(tick_interval, d_cpu)
+                                ticks += 1
+                                started = ticks == 1
+                            if started:
                                 heartbeat_started.set()
                     except BaseException as exc:
                         heartbeat_error.append(exc)
@@ -215,9 +236,14 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     self.assertTrue(heartbeat.is_alive(), 'heartbeat exited unexpectedly')
 
                 async def monitor_loop():
+                    nonlocal window_active, window_cpu
+                    with state_lock:
+                        ticks_before = ticks
+                        window_active = 0.0
+                        wall_before = time.monotonic()
+                        cpu_before = read_loop_cpu()
+                        window_cpu = cpu_before
                     while True:
-                        before = ticks
-                        cpu_before = time.thread_time()
                         try:
                             await asyncio.sleep(tick_interval)
                         except asyncio.CancelledError:
@@ -225,13 +251,28 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                         finally:
                             # Check the last interval even if the upload finishes before
                             # the next sample. A process pause advances neither counter.
-                            cpu_delta = time.thread_time() - cpu_before
-                            peer_delta = (ticks - before) * tick_interval
+                            with state_lock:
+                                wall_now = time.monotonic()
+                                cpu_now = read_loop_cpu()
+                                wall_delta = max(0.0, wall_now - wall_before)
+                                cpu_delta = max(0.0, cpu_now - cpu_before)
+                                peer_delta = (ticks - ticks_before) * tick_interval
+                                if loop_cpu_clock is not None:
+                                    tail_cpu = max(0.0, cpu_now - window_cpu)
+                                    active_delta = min(wall_delta, window_active + tail_cpu)
+                                else:
+                                    active_delta = min(wall_delta, cpu_delta + peer_delta)
+                                ticks_before = ticks
+                                window_active = 0.0
+                                wall_before = wall_now
+                                cpu_before = cpu_now
+                                window_cpu = cpu_now
                             check_heartbeat()
                             self.assertLess(cpu_delta, 0.4, 'event loop stalled on CPU')
                             self.assertLess(peer_delta, 0.4, 'event loop stalled while heartbeat ran')
-                            # One turn can hold the GIL and then block on I/O.
-                            self.assertLess(cpu_delta + peer_delta, 0.4, 'event loop stalled during upload')
+                            # Measure non-overlapping active time without double-counting
+                            # concurrent loop CPU and peer heartbeat ticks.
+                            self.assertLess(active_delta, 0.4, 'event loop stalled during upload')
 
                 async def check_upload(client):
                     task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
