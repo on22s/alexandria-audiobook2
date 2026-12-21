@@ -2501,6 +2501,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                     if not _is_unbroken(narration, start, end):
                         # Every later mark crosses that same break too.
                         index += 1
+                        if (index + 1 < len(positions)
+                                and _is_closer_shaped(text, end) and is_opener_shaped(text, positions[index + 1])
+                                and text[end + 1:positions[index + 1]].strip()):
+                            # This mark closes the speech and the next one opens
+                            # another. The text between them is a reporting tag
+                            # or narration, not a quotation (#3667).
+                            index += 1
                         continue
                     if (not is_opener_shaped(text, start)
                             and not _is_unbroken(stops, start, end)):
@@ -3684,8 +3691,11 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
             continue
         if not _has_word_character(text, _paragraph_start(text, end), end):
             continue
+        # A reporting tag may follow the closing mark (#3667). Any other text
+        # there still refuses the pair.
+        tail = text[end + 1:_paragraph_end(text, end)]
         if (text[_paragraph_start(text, start):start].strip()
-                or text[end + 1:_paragraph_end(text, end)].strip()):
+                or (tail.strip() and not is_quote_reporting_tag(tail))):
             continue
         body = text[start + 1:end]
         if text[end] in '"＂“”' and is_number_char(body.rstrip()[-1]):

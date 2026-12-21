@@ -2322,6 +2322,40 @@ class SpanTest(_ScannerTestCase):
         text = '“This speech runs on.\n\nAnd on, in a second paragraph,\n\nand closes here.” he said.'
         self.assertEqual([], spoken_spans(text, "paired_quotes"))
 
+    def test_a_tag_after_a_broken_straight_quote_is_not_speech(self):
+        # #3667: the mark that closes a speech with no repeated opener was
+        # paired with the next opener, so the tag between them was speech.
+        for rest, spoken in (
+                ('." he said.\n"Fourth."', ["Fourth."]),
+                ('." he said. "Fourth." "Fifth."', ["Fourth.", "Fifth."]),
+                ('," he said, "Fourth.\n\n"Fifth."', ['Fourth.\n\n"Fifth.']),
+                ('?"\nhe asked.\n"Fourth."', ["Fourth."]),
+                ('" he said. "Fourth."', ["Fourth."]),
+                ('."—he said. "Fourth."', ["Fourth."]),
+                ('." (He rose.) "Fourth."', ["Fourth."]),
+                ('." he said. "Two.\n\nThree." she said. "Fourth."', ["Fourth."]),
+                ('." he said. "Fourth.', [])):
+            source = '"Wait here.\n\nI will stay inside.\n\nGo now' + rest
+            for form in (source, '" ' + source[1:], source.replace("\n", "\r\n"), source.replace('"', "＂")):
+                with self.subTest(source=form):
+                    found = [form[a:b] for a, b in spoken_spans(form, "paired_quotes")]
+                    self.assertEqual(spoken, [t.replace("\r\n", "\n").replace("＂", '"') for t in found])
+
+    def test_other_marks_after_a_broken_straight_quote_pair_as_before(self):
+        for rest, spoken in (
+                # The second mark opens the next speech, or the third closes it.
+                ('. "Come with me," he said.', ["Come with me,"]),
+                ('."Come with me, "he said.', ["Come with me,"]),
+                ('." Come with me, " he said.', ["Come with me,"]),
+                # Nothing stands between the two marks, so one of them is stray.
+                ('." "he said. "Come."', ["Come."]),
+                # A tag that no later mark follows was never paired.
+                ('." he said.', []),
+                ('." he said.\n\n"Come," she said.', ["Come,"])):
+            source = '"I will go.\n\nHe turned' + rest
+            with self.subTest(source=source):
+                self.assertEqual(spoken, [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+
 
 class UnclosedOpenerTest(_ScannerTestCase):
     """#2360: an unclosed opener with no paragraph body is not speech."""
@@ -3169,8 +3203,8 @@ class MarkEntriesTest(_ScannerTestCase):
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["ELI", expected, expected], [r["speaker"] for r in after])
 
-    def _assert_continuation_map(self, parts, keep, prefix="", marks="「」", speaker="ELI"):
-        source = (prefix + marks[0] + "\n\n".join(parts) + marks[1]
+    def _assert_continuation_map(self, parts, keep, prefix="", marks="「」", tail="", speaker="ELI"):
+        source = (prefix + marks[0] + "\n\n".join(parts) + marks[1] + tail
                   + '\n\n"One." "Two." "Three." "Four." "Five."')
         rows = [dict(text=t, type="SPOKEN", speaker=speaker) for t in parts]
         marked, after, changes = [], [], []
@@ -3423,6 +3457,23 @@ class MarkEntriesTest(_ScannerTestCase):
         parts = ("You must ask Mira now.", "The rain has not stopped since we left the harbour.", "Wait by the wall.")
         self._assert_continuation_map(parts, True, speaker="MIRA")
 
+    def test_only_a_reporting_tag_may_share_a_paragraph_with_the_outer_marks(self):
+        parts = ("You can wait here.", "I will stay inside.", "We can go now.")
+        for prefix, tail, keep in (
+                ("", "", True), ("", " he said.", True), ("", " antwortete Rosa.", True),
+                ("", ' he said.\n"Fourth."', True), ("", ' he said. "Fourth."', True),
+                ("", " Then the door closed.", False), ("", " She said nothing.", False),
+                ("", ".", False), ("", "…", False), ("She began: ", "", False)):
+            for marks in ("「」", "“”", '""'):
+                with self.subTest(prefix=prefix, tail=tail, marks=marks):
+                    self._assert_continuation_map(parts, keep, prefix, marks, tail)
+        # The tag goes to the narrator even when the model gave it the voice (#3667).
+        source = '"' + "\n\n".join(parts) + '" he said.\n"Fourth."'
+        rows = [dict(text=t, type="SPOKEN", speaker="ELI") for t in (*parts, "he said.", "Fourth.")]
+        after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+        self.assertEqual([("ELI", None)] * 3 + [("NARRATOR", False), ("ELI", True)],
+                         [(row["speaker"], row.get("spoken")) for row in after])
+
     def test_the_generated_script_keeps_a_continued_speech(self):
         import contextlib
         import io
@@ -3433,11 +3484,13 @@ class MarkEntriesTest(_ScannerTestCase):
                   "The second paragraph continues without repeating the opening quote.",
                   "The third paragraph closes the speech.")
         padding = "".join(f'\n\n"Line {n}."' for n in ("one", "two", "three", "four", "five"))
-        for parts, expected in (
-                (speech, [("MR. HALL", None)] * 3),
-                (("Open the gate.", "The guard bawled his reply.", "Bring the key."), [("NARRATOR", False)] * 3)):
+        for parts, tail, expected in (
+                (speech, "", [("MR. HALL", None)] * 3),
+                (("You can wait here.", "I will stay inside.", "We can go now."), ' he said.\n"Fourth."',
+                 [("MR. HALL", None)] * 3 + [("NARRATOR", False), ("MR. HALL", True)]),
+                (("Open the gate.", "The guard bawled his reply.", "Bring the key."), "", [("NARRATOR", False)] * 3)):
             with self.subTest(parts=parts), contextlib.redirect_stdout(io.StringIO()):
-                source = 'Mr. Hall turned to the guard.\n\n"' + "\n\n".join(parts) + '"' + padding
+                source = 'Mr. Hall turned to the guard.\n\n"' + "\n\n".join(parts) + '"' + tail + padding
                 script = run_three_pass(_answering_client(), "fixture", source, LLMGenParams(segmentation="auto"), 4000)
                 self.assertEqual(expected, [(row["speaker"], row.get("spoken")) for row in script[1:-5]])
 
