@@ -869,6 +869,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_uncertain_sources_abstain"
     , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_index_keeps_words_joined_across_all_combining_mark_range_endpoints"
     , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_index_pins_boundaries_folding_case_and_period_spacing"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_index_splits_words_across_all_outer_combining_mark_boundaries"
     , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_keys_preserve_the_whole_token_before_speaker_resolution"
     , "tests.test_attribution_source_tags.SourceTagTests.test_undotted_names_need_a_whole_word_at_the_folded_offset"
     , "tests.test_attribution_source_tags.SourceTagTests.test_unestablished_title_surname_abstains_against_a_first_name"

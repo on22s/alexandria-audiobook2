@@ -251,10 +251,10 @@ class SourceTagTests(unittest.TestCase):
                 self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
 
     def test_only_spaces_and_tabs_can_separate_a_name_from_its_period(self):
-        # Other Unicode whitespace, zero-width space and punctuation end the name.
+        # Other Unicode whitespace, invisible format characters and punctuation end the name.
         for separator in ('\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
-                          '\u2006\u2007\u2008\u2009\u200a\u200b\u2028\u2029\u202f\u205f\u3000'
-                          ';:!?…．。'):
+                          '\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f'
+                          '\u2028\u2029\u202f\u205f\u3000\ufeff;:!?…．。'):
             with self.subTest(separator=separator):
                 source = f'Ben{separator}. “{self.TEXT}” said Ben. Vale left.'
                 self.assertEqual({0: 'BEN'}, get_attribution_tag_evidence(self.FROZEN, source))
@@ -277,6 +277,7 @@ class SourceTagTests(unittest.TestCase):
             ('E\u0301d Xı Aǰ Straße Ｊｏ', {'éd', 'xı', 'aj\u030c', 'strasse', 'ｊｏ'}),
             ('2Jo _Jo xJo २Jo éJo', set()),
             ('.Vi 2-Jo _-Bo -Ed', {'jo', 'bo', 'vi', 'ed'}),
+            ("2'Jo 2’Bo", {'jo', 'bo'}),
             ("'Jo ’Bo", {'jo', 'bo'}),
             ("A_ B2 C’ D' E-", {'a_', 'b2', 'c’', "d'", 'e-'}),
             ('Aʼ A² A中 Aǅ AⅢ', {'aʼ', 'a²', 'a中', 'aǆ', 'aⅲ'}),
@@ -293,17 +294,14 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(expected, pq._get_tag_source_index(source)[-1])
 
-        for separator in '‘‐‑–—·/:\u200b\u200c\u200d':
+        for separator in '‘‐‑–—·/:\u200b\u200c\u200d\t&(“”"\u201a\ufeff\u200e\u200f\u061c`\u2032':
             with self.subTest(separator=separator):
                 self.assertEqual({'jo', 'vi'}, pq._get_tag_source_index(f'Jo{separator}Vi')[-1])
 
-    def test_undotted_index_keeps_words_joined_across_all_combining_mark_range_endpoints(self):
+    @staticmethod
+    def _combining_mark_runs():
         import unicodedata
-        import pass_quality as pq
 
-        # Compute every contiguous combining-mark run independently so deleting
-        # or shrinking any range or singleton in _TAG_WORD fails both direct
-        # index checks and public attribution checks.
         runs = []
         start = end = None
         for lo, hi in ((0x0300, 0x20000), (0xE0100, 0xE01F0)):
@@ -318,6 +316,16 @@ class SourceTagTests(unittest.TestCase):
                         start = end = cp
         if start is not None:
             runs.append((start, end))
+        return runs
+
+    def test_undotted_index_keeps_words_joined_across_all_combining_mark_range_endpoints(self):
+        import unicodedata
+        import pass_quality as pq
+
+        # Compute every contiguous combining-mark run independently so deleting
+        # or shrinking any range or singleton in _TAG_WORD fails both direct
+        # index checks and public attribution checks.
+        runs = self._combining_mark_runs()
 
         endpoints = []
         for lo, hi in runs:
@@ -351,6 +359,40 @@ class SourceTagTests(unittest.TestCase):
                 self.assertNotIn('vi', undotted)
                 source = f'{token} “{self.TEXT}” said Vi. Vale left.'
                 self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_splits_words_across_all_outer_combining_mark_boundaries(self):
+        import re
+        import unicodedata
+        import pass_quality as pq
+        from silent_word_characters import SILENT_WORD_CHARACTERS
+
+        # Derive every code point immediately outside the contiguous
+        # combining-mark runs independently so widening any range or singleton
+        # in _TAG_WORD fails both direct index checks and public attribution
+        # checks.
+        runs = self._combining_mark_runs()
+        outer = []
+        for cp in sorted({bound for lo, hi in runs for bound in (lo - 1, hi + 1)
+                          if 0 <= bound <= 0x10FFFF and not 0xD800 <= bound <= 0xDFFF}):
+            ch = chr(cp)
+            if (unicodedata.category(ch) in ('Mn', 'Mc', 'Me')
+                    or ch in ("'", '’', '-')
+                    or ch in SILENT_WORD_CHARACTERS
+                    or re.fullmatch(r'\w', ch)):
+                continue
+            outer.append(ch)
+
+        for required in ('\u02ff', '\u0482', '\u05be', '\u061b',
+                         '\u0964', '\u1aaf', '\u20f1', '\ufe10'):
+            self.assertIn(required, outer)
+
+        for ch in outer:
+            token = f'Jo{ch}Vi'
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                undotted = pq._get_tag_source_index(token)[-1]
+                self.assertEqual({'jo', 'vi'}, undotted)
+                source = f'{token} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
 
     def test_source_index_maps_folded_text_back_to_raw_positions(self):
         from array import array
