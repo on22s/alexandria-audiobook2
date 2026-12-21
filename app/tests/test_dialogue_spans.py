@@ -7924,10 +7924,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
-        self.assertFalse(dialogue_spans._is_capitalized_name(""))
-        for bad_name in ("Vale-", "O''Brien", "X"):
+        self.assertIs(False, dialogue_spans._is_capitalized_name(""))
+        for bad_name in ("Vale-", "O''Brien", "X", "AB-Smith", "PhDs"):
             with self.subTest(bad_name=bad_name):
-                self.assertFalse(dialogue_spans._is_capitalized_name(bad_name))
+                self.assertIs(False, dialogue_spans._is_capitalized_name(bad_name))
         # Keep genuine titled shapes, mixed-case surnames, and valid stacked titles working.
         for tail in (
                 "Mr. O'Brien said.", "Mrs. Smith-Jones said.", "Msgr. Vale asked.",
