@@ -1218,6 +1218,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
                          get_speaker_label_head("THE TWO WES-OF-YORK", split_hyphenated=True))
         self.assertEqual(("THE TWO WES-OF-YORK", None),
                          get_speaker_label_head("THE TWO WES-OF-YORK"))
+        with self.assertRaises(TypeError):
+            get_speaker_label_head("THE TWO WES-OF-YORK", True)
 
         # Direct helper contract checks.
         self.assertIs(True, has_group_speaker_marker("A/B"))
@@ -1226,13 +1228,19 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIs(True, has_group_speaker_marker("A GUIDE (CHORUS)"))
         self.assertIs(False, has_group_speaker_marker("A GUIDE (CHORUS"))
         self.assertIs(False, has_group_speaker_marker("A GUIDE (A CHORUS)"))
+        self.assertEqual(("ALICE", False, False),
+                         get_speaker_head_after_possessive("ALICE"))
         self.assertEqual(("CAT AND BOB", True, False),
                          get_speaker_head_after_possessive("ALICE'S CAT AND BOB"))
+        self.assertEqual(("MOTHER", True, False),
+                         get_speaker_head_after_possessive("ALICE AND BOB'S CAT'S MOTHER"))
         self.assertEqual(("FATHER", True, True),
                          get_speaker_head_after_possessive("ALICE'S MOTHER AND BOB'S FATHER"))
         self.assertEqual(("MOTHER", True, False),
                          get_speaker_head_after_possessive("THE TWINS' MOTHER"))
         self.assertIs(False, is_plural_speaker_head("BENNETS"))
+        self.assertIs(True, is_plural_speaker_head("OTHER CATS"))
+        self.assertIs(True, is_plural_speaker_head("MOST CATS"))
         self.assertIs(True, is_plural_speaker_head(head_text="THE HIKERS"))
         with self.assertRaises(TypeError):
             is_plural_speaker_head("THE HIKERS", "of")
@@ -1396,6 +1404,18 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIs(False, _is_plural_word("charles"))
         self.assertIs(False, _is_plural_word("princess"))
         self.assertIs(False, _has_head_group_or_plural_indicator("OLD GUIDE", ["old", "guide"]))
+        with self.assertRaises(TypeError):
+            _has_head_group_or_plural_indicator("OLD GUIDE", ["old", "guide"], False)
+        self.assertIs(False, _has_head_group_or_plural_indicator(
+            "THE CHAPTER TWO MAN", ["the", "chapter", "two", "man"]))
+        self.assertIs(False, is_group_speaker_label("THE CHAPTER TWO MAN IN THE CROWD"))
+        self.assertIs(True, _has_head_group_or_plural_indicator(
+            "THE " + "X " * 256 + "TWO", ["the"] + ["x"] * 256 + ["two"]))
+        self.assertIs(True, is_group_speaker_label("ALL\u2014GUIDE IN THE CROWD"))
+        self.assertIs(False, is_group_speaker_label("THE A\u2014BS IN THE CROWD"))
+        self.assertIs(True, is_group_speaker_label("THE A-B-CS IN THE CROWD"))
+        self.assertIs(True, _has_head_group_or_plural_indicator(
+            "THE " + "-".join(["a"] * 258 + ["bs"]), ["the"] + ["a"] * 258 + ["bs"]))
         self.assertIs(True, _has_head_group_or_plural_indicator("SOME LAST TWO", ["some", "last", "two"]))
         self.assertIs(False, _has_head_group_or_plural_indicator("VERY TWO", ["very", "two"]))
         self.assertIs(True, _has_head_group_or_plural_indicator("LAST TWO", ["last", "two"], has_possessive=True))
@@ -1422,7 +1442,10 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIsNone(_eval_cardinal_atoms((100, "score")))
         self.assertIsNone(_eval_cardinal_atoms(("score", "score")))
         self.assertEqual(["many", "many", "man"], list(_iter_group_tokens("MANY-MANY-MAN")))
+        self.assertEqual(["two", "many"], list(_iter_group_tokens("TWO-MANY")))
         self.assertEqual(["many-faced"], list(_iter_group_tokens("MANY-FACED")))
+        self.assertEqual(["two", "many-faced"], list(_iter_group_tokens("TWO-MANY-FACED")))
+        self.assertEqual(["all", "two", "many-faced"], list(_iter_group_tokens("ALL-TWO-MANY-FACED")))
         self.assertEqual(["two-faced"], list(_iter_group_tokens("TWO-FACED")))
         self.assertEqual(["twenty-first-ranked"], list(_iter_group_tokens("TWENTY-FIRST-RANKED")))
         self.assertEqual(["thirty-something-year-old"], list(_iter_group_tokens("THIRTY-SOMETHING-YEAR-OLD")))
