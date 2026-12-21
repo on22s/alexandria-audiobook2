@@ -2201,6 +2201,7 @@
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_decline_and_stale_poll_do_not_start_or_overwrite"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_manual_llm_requests_are_shown_while_the_book_test_runs"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_native_failure_plan_and_owned_cancel"
+    , "tests.test_book_preflight_js.BookPreflightJsTests.test_sample_error_translates_llm_refusal_and_escapes_html"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_unloaded_source_and_confirmation_switch_refuse_both_actions"
   ]
   , "test_book_preflight_manual_llm": [
@@ -2819,6 +2820,7 @@
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_malformed_counts_and_unsafe_next_destination_are_rejected"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_ignores_obsolete_visit_and_invalid_registry_without_claiming_idle"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_keeps_disclosure_nodes_and_withholds_eta_for_paused_manual_and_cancel"
+    , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_translates_llm_error_lines_and_preserves_non_error_filenames"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_read_failure_keeps_display_but_disables_continue_and_never_navigates"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_readiness_evidence_distinguishes_saved_metadata_and_historical_export_checks"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_script_recovery_candidate_is_navigation_only_and_has_no_eligibility_promise"
@@ -4606,6 +4608,8 @@
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_poll_generation_change_preserves_new_live_content_in_only_its_pane"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_response_order_does_not_select_shared_log_and_shared_pane_written_once"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_timestamp_ties_missing_times_empty_logs_and_failed_request_have_fixed_selection"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_index_loads_core_before_workbench_and_workspace"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_reattach_pollers_and_activity_sinks_translate_llm_errors_and_preserve_non_errors"
   ]
   , "test_completed_review_receipt": [
     "tests.test_completed_review_receipt.CompletedReviewReceiptTests.test_key_covers_prompts_parameters_profiles_context_and_sidecars"
@@ -19512,10 +19516,13 @@
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_optional_detail_matches_dedicated_endpoint_for_failed_passes"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_optional_reader_waits_for_complete_native_publication"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_real_ui_handler_uses_one_request_and_preserves_controls"
+    , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_recovery_panel_and_task_log_translate_allowlisted_llm_errors_and_redact_raw_data"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_stale_book_and_completed_manifest_do_not_expose_detail"
   ]
   , "test_script_recovery_transaction": [
-    "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_delta_recovery_rolls_back_owned_parts_then_retires_them_on_success"
+    "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_all_passes_expose_only_allowlisted_llm_error_messages_without_provider_body"
+    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_all_passes_filter_provider_finish_reasons_via_shared_helper"
+    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_delta_recovery_rolls_back_owned_parts_then_retires_them_on_success"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_each_publication_failure_restores_exact_pair"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_each_v3_backup_and_publication_failure_restores_exact_pair"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_http_reader_waits_for_complete_recovery_publication"
@@ -19523,7 +19530,6 @@
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_pending_owner_blocks_recovery_even_if_legacy_flag_was_cleared"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_process_death_recovery_is_idempotent_through_real_reader"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_retry_recovers_interrupted_pair_before_dispatching_owned_worker"
-    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_segment_recovery_omits_unrecognized_provider_finish_reasons"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_stale_inject_and_skip_decisions_cannot_apply_to_changed_checkpoint"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_success_publishes_matching_pair_and_keeps_inputs"
     , "tests.test_script_recovery_transaction.StartOverAdmissionTests.test_admitted_start_over_starts_same_claim_and_removes_owned_progress"
