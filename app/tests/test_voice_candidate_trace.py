@@ -2367,3 +2367,74 @@ class TraceBoundaryTests(unittest.TestCase):
                     str(f_config), {NAME: {**starting, "active_candidate": "second"}}, {NAME: starting}, [NAME], {},
                     pending_events=ver_save)
             self.assertEqual([], vc.get_candidate_events(f_root))
+
+    def test_merge_tracking_stage_guards_and_noop_write_skip(self):
+        base_voice = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        cand_a = {**base_voice, "candidate_id": "first"}
+        cand_b = {**base_voice, "candidate_id": "second", "ref_audio": "two.wav"}
+        starting = {**base_voice, "candidates": [cand_a, cand_b], "active_candidate": "first"}
+        save_batch = [
+            vc.describe_candidate_transition("design_archive_previous", starting, starting, versioned=False, step="1/2"),
+            vc.describe_candidate_transition("design_save_new", starting, starting, versioned=False, step="2/2"),
+        ]
+
+        # Non-candidate field sorting before "active_candidate" must not emit design_save_new.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            init_obj = {NAME: {**starting, "a_note": "old"}}
+            gen_obj = {NAME: {**starting, "a_note": "new"}}
+            f_config.write_text(json.dumps(init_obj))
+            with patch("builtins.print"):
+                saved = personas.save_generated_voice_config(
+                    str(f_config), gen_obj, init_obj, [NAME], {}, pending_events=save_batch)
+            self.assertEqual("new", saved[NAME]["a_note"])
+            self.assertEqual([], vc.get_candidate_events(f_root))
+
+        # No-op save against an existing voice_config.json must not rewrite the file.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text(json.dumps({NAME: starting}))
+            with patch("builtins.print"), patch.object(personas, "_atomic_json_write") as write_mock:
+                personas.save_generated_voice_config(
+                    str(f_config), copy.deepcopy({NAME: starting}), copy.deepcopy({NAME: starting}),
+                    [NAME], {}, pending_events=save_batch)
+            write_mock.assert_not_called()
+            self.assertEqual([], vc.get_candidate_events(f_root))
+
+        # Single versioned commit preserves non-design_save_new final stages on both sides of string order.
+        v_init = {NAME: {**base_voice, "versions": {"v1": {**base_voice, "candidates": [cand_a]}}}}
+        v_gen = {NAME: {**base_voice, "versions": {"v1": {**base_voice, "candidates": [cand_a, cand_b]}}}}
+        for stage, step in (("design_archive_previous", "1/2"), ("select_apply", None)):
+            with tempfile.TemporaryDirectory() as fresh:
+                f_root = Path(fresh)
+                f_config = f_root / "voice_config.json"
+                f_config.write_text(json.dumps(v_init))
+                batch = [vc.describe_candidate_transition(stage, starting, starting, versioned=True, step=step)]
+                with patch("builtins.print"):
+                    personas.save_generated_voice_config(
+                        str(f_config), v_gen, v_init, [NAME], {}, pending_events=batch)
+                self.assertEqual(
+                    [(stage, True, step)],
+                    [(e["stage"], e["versioned"], e["step"]) for e in vc.get_candidate_events(f_root)],
+                )
+
+        # Unversioned active-only commit with a stage sorting after "design_save_new" emits only save_merge_skip.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            cur_obj = {NAME: {**starting, "candidates": [cand_a]}}
+            gen_obj = {
+                NAME: {**starting, "candidates": [cand_a, cand_b, {**base_voice, "candidate_id": "auto"}],
+                       "active_candidate": "second"},
+            }
+            f_config.write_text(json.dumps(cur_obj))
+            select_batch = [vc.describe_candidate_transition("select_apply", starting, starting, versioned=False)]
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), gen_obj, {NAME: starting}, [NAME], {}, pending_events=select_batch)
+            self.assertEqual(
+                [("save_merge_skip", 1)],
+                [(e["stage"], e["seq"]) for e in vc.get_candidate_events(f_root)],
+            )

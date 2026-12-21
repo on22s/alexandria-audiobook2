@@ -24566,6 +24566,7 @@
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_merge_reports_both_snapshots_for_each_conflict"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_merge_skip_busy_seq_lock_emits_unsequenced_without_retrying"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_merge_skip_field_classification_with_json_decoded_keys"
+    , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_merge_tracking_stage_guards_and_noop_write_skip"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_merge_write_failure_does_not_reserve_sequence_or_emit"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_missing_counter_recovers_above_event_watermark_without_event_lock"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_missing_scope_does_not_read_the_working_directory"
