@@ -13,6 +13,8 @@ from unittest.mock import patch
 import generate_personas
 import routers.voices as voices_module
 from tests.test_voice_design_text_range import FakeEngine
+import tts
+import voice_candidates
 from voice_candidates import get_entry_using_candidate, get_entry_with_current_candidate, get_voice_candidate
 
 DESIGNED = {"type": "clone", "ref_audio": "designed_voices/persona/new/preview.wav",
@@ -107,6 +109,152 @@ class CurrentCandidateTests(unittest.TestCase):
     def test_an_entry_without_a_voice_adds_nothing(self):
         entry = {"type": "custom"}
         self.assertEqual(get_entry_with_current_candidate(entry), entry)
+
+
+MISSING = object()
+
+
+def get_with(entry, /, **fields):
+    """`entry` with these fields; MISSING takes one away."""
+    return {key: value for key, value in {**entry, **fields}.items() if value is not MISSING}
+
+
+class SameVoiceTests(unittest.TestCase):
+    """#3658: the page save rewrites a card. Forms the renderer reads alike are one voice, no others are."""
+    CUSTOM = {"type": "custom", "voice": "Serena", "description": "Bright, quick voice."}
+    LORA = {"type": "lora", "adapter_id": "warm", "adapter_path": "lora_models/warm", "seed": 7}
+    CROWD = {"type": "ensemble", "members": ["CARA", "BOB"], "seed": 7}
+
+    def check(self, same, saved, card, same_id=None):
+        """The comparison, the id and the trace give one answer, and the saved copy is not rewritten.
+        `same_id` is for a field the comparison leaves out and the id does not."""
+        with self.subTest(saved=saved, card=card):
+            candidate = {**saved, "candidate_id": "saved"}
+            updated = get_entry_with_current_candidate({**card, "candidates": [candidate]})
+            self.assertEqual(candidate, updated["candidates"][0])
+            self.assertEqual(1 if same else 2, len(updated["candidates"]))
+            self.assertEqual(same, updated["active_candidate"] == "saved")
+            self.assertEqual(same, not voice_candidates._get_diff_keys(candidate, card))
+            self.assertEqual(same if same_id is None else same_id,
+                             get_voice_candidate(saved)["candidate_id"] == get_voice_candidate(card)["candidate_id"])
+
+    def test_seeds_are_compared_as_the_renderer_reads_them(self):
+        def get_rendered(seed):
+            return tts.get_custom_voice_request({"A": get_with(self.CUSTOM, seed=seed)}, "A", "").seed
+        for saved, card in ((7, "7"), ("7", 7), ("007", 7), (" 7 ", "7"), (7.0, "7"), (True, "1"), (0, "0"),
+                            (-1, "-1"), ("-1", MISSING), (-1, MISSING), (4294967295, "4294967295")):
+            self.assertEqual(get_rendered(saved), get_rendered(card))
+            self.check(True, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
+        for saved, card in ((7, "8"), (7, "-1"), (-1, "7"), (0, "-1"), ("-2", -1), (7, MISSING)):
+            self.assertNotEqual(get_rendered(saved), get_rendered(card))
+            self.check(False, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
+
+    def test_a_seed_the_renderer_refuses_is_only_the_same_as_itself(self):
+        # A copy that cannot render must not stand in for the voice that does.
+        refused = [None, "", "abc", "true", "7.0", [7], float("inf"), float("nan")]
+        for seed in refused:
+            card = {**self.CUSTOM, "seed": seed}
+            with self.assertRaises((TypeError, ValueError, OverflowError)):
+                tts.get_custom_voice_request({"A": card}, "A", "")
+            try:
+                get_entry_with_current_candidate({**card, "candidates": [{**self.CUSTOM, "candidate_id": "saved"}]})
+            except (TypeError, ValueError, OverflowError) as error:
+                self.fail(f"the user could not replace the voice on this card: {error!r}")
+            self.check(True, card, card)
+            for other in (-1, 0, 1, 7, "abd", MISSING, *(value for value in refused if value is not seed)):
+                self.check(False, {**self.CUSTOM, "seed": seed}, get_with(self.CUSTOM, seed=other))
+
+    def test_empty_null_and_missing_text_are_one_voice(self):
+        def get_rendered(voice):
+            """What the engine takes from the text fields, for the type of voice that uses each one."""
+            return (tts.voice_is_set(voice), tts.active_character_style(voice), tts.anchored_instruct(voice, ""),
+                    tts.get_lora_served_instruct(voice, "Whisper."), tts.get_lora_voice_request(voice, ""),
+                    (voice.get("description") or "").strip(), bool(voice.get("ref_audio") and voice.get("ref_text")))
+        for field in sorted(voice_candidates.BLANK_WHEN_ABSENT):
+            full = next(voice for voice in (OLD, {**self.LORA, "voice_presentation": "Feminine.", "default_style": "Calm."})
+                        if field in voice)
+            forms = [get_with(full, **{field: value}) for value in (MISSING, None, "")]
+            for saved in forms:
+                for card in forms:
+                    self.assertEqual(get_rendered(saved), get_rendered(card))
+                    self.check(True, saved, card)
+                self.check(False, full, saved)
+                self.check(False, saved, full)
+
+    def test_other_fields_are_compared_as_written(self):
+        names = [tts.get_custom_voice_request({"A": get_with(self.CUSTOM, voice=name)}, "A", "").voice
+                 for name in (MISSING, "", None, "Aiden")]
+        self.assertEqual(["Ryan", "", None, "Aiden"], names)  # an empty preset name is not a missing one
+        for saved, card in (
+                (get_with(self.CUSTOM, voice=MISSING), {**self.CUSTOM, "voice": "Aiden"}),
+                (get_with(self.CUSTOM, voice=MISSING), {**self.CUSTOM, "voice": ""}),
+                (get_with(self.CUSTOM, voice=MISSING), {**self.CUSTOM, "voice": None}),
+                (OLD, {**OLD, "ref_audio": OLD["ref_audio"].replace("/", "\\")}),
+                ({**OLD, "ref_text": "Okay.\nThen."}, {**OLD, "ref_text": "Okay.Then."}),
+                ({**OLD, "ref_text": "Okay.\nThen."}, {**OLD, "ref_text": "Okay. Then."}),
+                (OLD, {**OLD, "gender": "female"}),
+                (OLD, {**OLD, "gender": ""}),
+                (self.LORA, {**self.LORA, "type": "builtin_lora"}),
+                (self.LORA, {**self.LORA, "adapter_generation_sha256": ""}),
+                (self.LORA, {**self.LORA, "adapter_generation_sha256": "a" * 64}),
+                (get_with(self.LORA, type=MISSING, description="Low."), {**self.LORA, "description": "Low."})):
+            self.check(False, saved, card)
+            self.check(False, card, saved)
+
+    def test_a_missing_type_is_a_custom_voice(self):
+        for kind in (MISSING, None, ""):
+            untyped = get_with(self.CUSTOM, type=kind)
+            self.assertEqual("custom", tts.voice_category(untyped))
+            self.check(True, untyped, self.CUSTOM)
+            self.check(True, self.CUSTOM, untyped)
+
+    def test_ensemble_members_are_compared_in_any_order(self):
+        self.check(True, self.CROWD, {**self.CROWD, "members": ["BOB", "CARA"]})
+        for members in (["BOB"], ["BOB", "DAN"], ["BOB", "CARA", "CARA"], [], MISSING):
+            self.check(False, self.CROWD, get_with(self.CROWD, members=members))
+
+    def test_a_field_the_type_does_not_use_may_be_gone_from_the_card(self):
+        """Saving a character state drops what an earlier type of voice left on it."""
+        left_over = {"voice": "Serena", "members": ["BOB"], "ref_audio": "a.wav", "ref_text": "Okay then.",
+                     "adapter_id": "warm", "adapter_path": "lora_models/warm"}
+        voices = {"clone": OLD, "custom": self.CUSTOM, "lora": self.LORA, "builtin_lora": {**self.LORA, "type": "builtin_lora"},
+                  "ensemble": self.CROWD, "design": {"type": "design", "description": "Bright, quick voice."},
+                  "unknown": {**self.CUSTOM, "type": "unknown"}}  # rendered as a custom voice
+        for voice in voices.values():
+            for field, value in left_over.items():
+                if field in voice:  # its own field: another voice without it
+                    self.check(False, voice, get_with(voice, **{field: MISSING}))
+                else:
+                    self.check(True, {**voice, field: value}, voice, same_id=False)
+                    self.check(False, voice, {**voice, field: value})  # the card may hold the only copy
+                    self.check(False, {**voice, field: value}, {**voice, field: ["other"]})
+        pinned = {**OLD, "adapter_generation_sha256": "a" * 64}
+        self.check(False, pinned, OLD)  # the page save keeps a pin
+
+    def test_a_state_keeps_its_own_description_and_gender(self):
+        self.assertEqual(voice_candidates.KEPT_BY_STATE,  # what "Use" leaves alone and a voice can carry
+                         set(voice_candidates.get_voice_fields(dict.fromkeys(voices_module._get_candidate_kept_fields("v1")))))
+        own = {"description": "Teen voice.", "gender": "male"}
+        state = {"persona_state": {"version_id": "state_1"}, "age_group": "teen"}
+        for voice in (self.LORA, OLD, self.CUSTOM, {**self.LORA, "description": "Warm.", "gender": "female"}):
+            self.check(True, voice, {**voice, **own, **state}, same_id=False)
+            self.check(False, voice, {**voice, **own})  # a main card takes both from the candidate
+            for field in ("character_style", "default_style", "voice_presentation", "ref_text", "seed", "adapter_generation_sha256"):
+                self.check(False, {"seed": 7, **voice}, {"seed": 7, **voice, **own, **state, field: "9"})
+        design = {"type": "design", "description": "Bright, quick voice."}  # rendered from its description
+        self.check(True, design, {**design, "gender": "male", **state}, same_id=False)
+        self.check(False, design, {**design, **own, **state})
+
+    def test_the_copy_the_card_names_stays_active(self):
+        """A book saved before #3658 can hold one voice twice."""
+        copies = [{**OLD, "candidate_id": "number"}, {**OLD, "seed": "7", "candidate_id": "text"},
+                  {**DESIGNED, "candidate_id": "other"}]
+        for active, expected in (("text", "text"), ("number", "number"), ("other", "number"), (None, "number")):
+            for seed in (7, "7"):
+                with self.subTest(active=active, seed=seed):
+                    updated = get_entry_with_current_candidate(
+                        {**OLD, "seed": seed, "candidates": copies, "active_candidate": active})
+                    self.assertEqual((copies, expected), (updated["candidates"], updated["active_candidate"]))
 
 
 class UseKeepsTheReplacedVoiceTests(unittest.TestCase):
