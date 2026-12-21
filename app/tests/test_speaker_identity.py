@@ -1779,11 +1779,16 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         ):
             with self.subTest(bug2_singular=label):
                 self.assertIs(False, is_group_speaker_label(label))
+        self.assertIs(False, _is_compound_modifier_preposition(
+            "THE GUIDE-FOR-THE-GROUP SINGING ALONE", 10, 13))
         for label in (
             "THE CHORUS A LEADER",
             "THE CHORUS OF THE YEAR LEADER",
             "THE CHORUS IN HOUSE LEADER",
             "THE CHORUS A-CLASS LEADER",
+            "THE CHORUS IN-HOUSE A LEADER",
+            "THE CHORUS ON-CALL A LEADER",
+            "THE CHORUS OLD IN-HOUSE A LEADER",
             "THE CHORUS IN-HOUSE ASLEEP LEADER",
             "THE CHORUS IN-HOUSE SINGING LEADER",
             "THE CHORUS IN-HOUSE RETIRED LEADER",
@@ -1800,6 +1805,10 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIs(True, _has_non_modifier_group_keyword(
             list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS OF THE YEAR LEADER")),
             "THE CHORUS OF THE YEAR LEADER",
+        ))
+        self.assertIs(True, _has_non_modifier_group_keyword(
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS IN-HOUSE A LEADER")),
+            "THE CHORUS IN-HOUSE A LEADER",
         ))
         self.assertIs(False, _has_non_modifier_group_keyword(
             list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS IN-HOUSE LEADER")),
@@ -1848,6 +1857,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         start_one = _GROUP_WORD_TOKEN_RE.search("-SINGING")
         self.assertIs(True, _is_trailing_participle([start_zero, start_zero], "SINGING-"))
         self.assertIs(False, _is_trailing_participle([start_zero, start_one], "-SINGING"))
+        self.assertIs(False, _is_trailing_participle(
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE SING")), "THE SING"))
 
         # Lines 1363, 1367, 1369, 1373, 1374: _strip_trailing_modifiers boundaries.
         self.assertIs(True, is_plural_speaker_head("TRIO SOFTLY WAITING"))
