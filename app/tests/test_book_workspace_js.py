@@ -350,6 +350,21 @@ finished=true;
   assert(!gotAuth.includes('(error.llm.auth)'),`${locale} logs leaked raw auth key`);
   assert(view.activity.textContent.includes(authMsg),`${locale} activity missing auth translation`);
   assert(!view.activity.textContent.includes('(error.llm.auth)'),`${locale} activity leaked raw auth key`);
+  const batchFilename='[1] Loading book: my_novel_(error.llm.auth).epub';
+  const batchAuth='[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
+  const batchLevels='[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)';
+  responses['/api/status']={batch_script:{running:false,ownership_unconfirmed:true}};
+  responses['/api/status/batch_script']={running:false,status:'failed',ownership_unconfirmed:true,logs:[batchFilename,batchLevels,batchAuth]};
+  await context.refreshWorkspaceMonitor();
+  const batchView=vm.runInContext('workspaceTaskViews.get("batch_script")',context);
+  const [gotBatchFile,gotBatchLevels,gotBatchAuth]=batchView.logs.textContent.split('\n');
+  assert.strictEqual(gotBatchFile,batchFilename,`${locale} batch logs rewrote non-error filename`);
+  assert(gotBatchLevels.includes(effortMsg),`${locale} batch logs missing effort fallback translation`);
+  assert(!gotBatchLevels.includes('(error.llm.effort_levels)'),`${locale} batch logs leaked raw effort_levels key`);
+  assert(gotBatchAuth.includes(authMsg),`${locale} batch logs missing auth translation`);
+  assert(!gotBatchAuth.includes('(error.llm.auth)'),`${locale} batch logs leaked raw auth key`);
+  assert(batchView.activity.textContent.includes(authMsg),`${locale} batch activity missing auth translation`);
+  assert(!batchView.activity.textContent.includes('(error.llm.auth)'),`${locale} batch activity leaked raw auth key`);
  }
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')

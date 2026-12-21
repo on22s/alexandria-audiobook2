@@ -514,6 +514,23 @@ function makeEnv(locale, overrideCatalog = null) {
       assert(!gotError.includes(`(${rawKey})`), `${label} ${rawKey} leaked raw key in #script-logs`);
     }
 
+    // Batch script logs carry a [N] prefix from _stream_subprocess_to_logs.
+    const batchFilename = '[1] Loading book: my_novel_(error.llm.auth).epub';
+    const batchAuthLine = '[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
+    const batchLevelsLine = '[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)';
+    ctx.API.get = async path => {
+      if (path === '/api/status') { return { batch_script: { running: false, status: 'failed', start_time: 200 } }; }
+      if (path === '/api/status/batch_script') { return { running: false, status: 'failed', start_time: 200, logs: [batchFilename, batchAuthLine, batchLevelsLine] }; }
+      return { running: false, logs: [] };
+    };
+    await ctx.reattachRunningPollers();
+    const [gotBatchFile, gotBatchAuth, gotBatchLevels] = el('script-logs').innerText.split('\n');
+    assert.strictEqual(gotBatchFile, batchFilename, `${label} batch rewrote non-error filename`);
+    assert(gotBatchAuth.includes(catalogs[expectLoc].messages['error.llm.auth']), `${label} batch [1] auth missing translation`);
+    assert(!gotBatchAuth.includes('(error.llm.auth)'), `${label} batch [1] auth leaked raw key`);
+    assert(gotBatchLevels.includes(catalogs[expectLoc].messages['error.llm.effort_unsupported']), `${label} batch [12] effort missing translation`);
+    assert(!gotBatchLevels.includes('(error.llm.effort_levels)'), `${label} batch [12] effort leaked raw key`);
+
     // All 3 reattachTaskActivity sinks: observed terminal cleanup, onTick, and onDone.
     const authLine = 'Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
     const authMsg = catalogs[expectLoc].messages['error.llm.auth'];

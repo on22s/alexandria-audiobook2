@@ -207,8 +207,15 @@ for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
  assert.strictEqual(ctx.formatTaskLogLine('pass 1 (segment) failed on chunk 1/5: auth (error.llm.auth) (HTTP 401 Unauthorized)'),`pass 1 (segment) failed on chunk 1/5: auth (${catalogs['es-419'].messages['error.llm.auth']}) (HTTP 401 Unauthorized)`);
  assert.strictEqual(ctx.formatTaskLogLine('(error.llm.effort_unsupported)'),`(${catalogs['es-419'].messages['error.llm.effort_unsupported']})`);
  assert.strictEqual(ctx.formatTaskLogLine('Error: first (error.llm.auth) and second (error.llm.not_found)'),`Error: first (${catalogs['es-419'].messages['error.llm.auth']}) and second (${catalogs['es-419'].messages['error.llm.not_found']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)'),`[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (${catalogs['es-419'].messages['error.llm.auth']}) (HTTP 401 Unauthorized)`);
+ assert.strictEqual(ctx.formatTaskLogLine('[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)'),`[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (${catalogs['es-419'].messages['error.llm.effort_unsupported']}) (HTTP 400 Bad Request)`);
+ assert.strictEqual(ctx.formatTaskLogLine('[1] (error.llm.auth)'),`[1] (${catalogs['es-419'].messages['error.llm.auth']})`);
  // Non-error lines and malformed tokens stay untouched.
  assert.strictEqual(ctx.formatTaskLogLine('Loading book: my_novel_(error.llm.auth).epub'),'Loading book: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Loading book: my_novel_(error.llm.auth).epub'),'[1] Loading book: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Saved file: report_(error.llm.not_found).txt'),'[1] Saved file: report_(error.llm.not_found).txt');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Note: Error: my_novel_(error.llm.auth).epub'),'[1] Note: Error: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] first (error.llm.auth) and second (error.llm.not_found)'),'[1] first (error.llm.auth) and second (error.llm.not_found)');
  assert.strictEqual(ctx.formatTaskLogLine('Saved file: report_(error.llm.not_found).txt'),'Saved file: report_(error.llm.not_found).txt');
  assert.strictEqual(ctx.formatTaskLogLine('Info: ignoring literal (error.llm.auth) token'),'Info: ignoring literal (error.llm.auth) token');
  assert.strictEqual(ctx.formatTaskLogLine('Note: Error: my_novel_(error.llm.auth).epub'),'Note: Error: my_novel_(error.llm.auth).epub');
@@ -219,6 +226,15 @@ for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
  assert.strictEqual(ctx.formatTaskLogLine(null),null);
  ctx.createTaskLogRenderer(logEl)({run_id:'neg',running:false,logs:[`Error: pass 1 (segment) failed on chunk 1/1: auth (error.llm.auth) ${xss}`]});
  assert(logEl.innerText.includes(catalogs['es-419'].messages['error.llm.auth']));
+ ctx.createTaskLogRenderer(logEl)({run_id:'batch',running:true,logs:[
+  '[1] Loading book: my_novel_(error.llm.auth).epub',
+  '[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)',
+  '[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)',
+ ]});
+ const batchLines=logEl.innerText.split('\n');
+ assert.strictEqual(batchLines[0],'[1] Loading book: my_novel_(error.llm.auth).epub');
+ assert(batchLines[1].includes(catalogs['es-419'].messages['error.llm.auth'])&&!batchLines[1].includes('(error.llm.auth)'));
+ assert(batchLines[2].includes(catalogs['es-419'].messages['error.llm.effort_unsupported'])&&!batchLines[2].includes('(error.llm.effort_levels)'));
  assert.strictEqual(ctx.getUiCatalogMisses().length,0);
 }
 // Fallback when formatServerValues is absent (minimal slices).

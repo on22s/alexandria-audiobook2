@@ -1582,7 +1582,7 @@
             return english;
         }
 
-        const SCRIPT_LLM_ERROR_LINE_RE = /^\s*(?:Error:|\[ERROR\]|[A-Za-z_]\w*Error:|pass \d+ \([^)\r\n]+\) failed on chunk \d+\/\d+:|\(error\.llm\.[a-z_]+\)\s*$)/;
+        const SCRIPT_LLM_ERROR_LINE_RE = /^\s*(?:\[\d+\]\s+)?(?:Error:|\[ERROR\]|[A-Za-z_]\w*Error:|pass \d+ \([^)\r\n]+\) failed on chunk \d+\/\d+:|\(error\.llm\.[a-z_]+\)\s*$)/;
 
         function formatTaskLogLine(line) {
             if (typeof line !== 'string' || !line.includes('(error.llm.')
@@ -3726,7 +3726,7 @@
                 details = `<div>${escapeHtml(t('script.preflight.planned-calls', 'Predicted full-book calls: Step 1 {step1}, Step 2 {step2}, Step 3 {step3}. Retries can add calls.', {step1: plan[1] ?? 0, step2: plan[2] ?? 0, step3: plan[3] ?? 0}))}</div>`;
                 details += (summary.samples || []).map(sample => {
                     const codes = Object.entries(sample.failure_codes || {}).map(([code, count]) => `${code}: ${count}`).join(', ');
-                    return `<div>${escapeHtml(t('script.preflight.sample-row', '{label} sample, source chunk {chunk}: {status}', {label: sample.label, chunk: sample.chunk_index + 1, status: sample.status}))}${codes ? ` — ${escapeHtml(codes)}` : ''}${sample.error ? ` — ${escapeHtml(sample.error)}` : ''}</div>`;
+                    return `<div>${escapeHtml(t('script.preflight.sample-row', '{label} sample, source chunk {chunk}: {status}', {label: sample.label, chunk: sample.chunk_index + 1, status: sample.status}))}${codes ? ` — ${escapeHtml(codes)}` : ''}${sample.error ? ` — ${escapeHtml(formatTaskLogLine(sample.error))}` : ''}</div>`;
                 }).join('');
             }
             panel.innerHTML = `<strong>${escapeHtml(t('script.preflight.heading', 'Book test: {status}', {status: result.status}))}</strong> · ${escapeHtml(result.source_filename || '')}${stale}${details}${result.error ? `<div class="text-danger">${escapeHtml(result.error)}</div>` : ''}<div class="text-muted">${escapeHtml(t('script.preflight.guidance', 'Samples use the configured model and prompts. Passing samples does not establish full-book accuracy. Adjust settings or start generation when ready.'))}</div>`;

@@ -2201,6 +2201,7 @@
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_decline_and_stale_poll_do_not_start_or_overwrite"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_manual_llm_requests_are_shown_while_the_book_test_runs"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_native_failure_plan_and_owned_cancel"
+    , "tests.test_book_preflight_js.BookPreflightJsTests.test_sample_error_translates_llm_refusal_and_escapes_html"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_unloaded_source_and_confirmation_switch_refuse_both_actions"
   ]
   , "test_book_preflight_manual_llm": [
