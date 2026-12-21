@@ -7946,12 +7946,29 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+_batch_destination_lock = threading.Lock()
+
+
 @contextlib.contextmanager
 def ensure_batch_script_output(job, state):
     """Recheck collision policy while holding the library writer's claim."""
     candidate = job["output_path"]
     while True:
-        with file_lock(candidate):
+        # Save As takes the library journal before the output lock. Reserve
+        # this destination first so it cannot wait on us while the replacement
+        # child needs that journal to commit. Recheck the collision as usual.
+        with contextlib.ExitStack() as claim:
+            if job.get("collision_policy") == "replace":
+                # The task admission lock is nonblocking. Serialize entry only,
+                # so sibling workers can still generate different books together.
+                with _batch_destination_lock:
+                    claim.enter_context(ensure_saved_book_destination_available(candidate))
+            # Recover any interrupted saved-book journal before resolving
+            # collisions or starting generation, then release the journal so
+            # sibling workers and library operations stay unblocked.
+            with ensure_saved_book_state(DATA_DIR, Path(candidate).parent):
+                pass
+            claim.enter_context(file_lock(candidate))
             if state.get("cancel"):
                 yield None
                 return
@@ -8077,7 +8094,7 @@ def save_batch_bracket_choice(job):
     """Record a published batch book's admitted bracket choice in its .meta.json (#2987).
 
     Save As and the running snapshot write the same keys, and loading the book
-    restores them. Other keys of a replaced book's metadata are kept. A default
+    restores them. Replacements publish their own metadata in the child. A default
     choice on a book without metadata writes nothing. Damaged metadata raises
     ValueError (or RecursionError when nested too deeply) and is left as found.
     """
@@ -8148,8 +8165,8 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)
-    if rc == 0:
-        # The child published the script, so its metadata must name the choice it ran with.
+    if rc == 0 and not job.get("backup_output"):
+        # A replacement already committed its admitted choice with the script.
         try:
             save_batch_bracket_choice(job)
         except (OSError, ValueError, RecursionError) as error:

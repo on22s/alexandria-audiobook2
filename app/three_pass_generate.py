@@ -46,7 +46,7 @@ from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence,
                              ensure_run_request_params, validate_generation_output_path,
                              print_pronunciation_rule_losses)
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
-from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
+from bracket_roles import (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_model_system_row)
@@ -6551,6 +6551,90 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
+def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
+                              params, strip_front_matter, source_normalizations, before_replace):
+    """Publish a saved book and its paired backups under the library journal.
+
+    The batch dispatcher holds the output file lock throughout generation.
+    Restore all siblings with the same timestamp. An absent marker means
+    remove that live companion when restoring the old script. Identity-bound
+    sound-design companions are backed up and removed so the replacement does
+    not inherit stale cues or fail book-identity validation on load.
+    """
+    from book_state_transaction import apply_book_state_locked, ensure_saved_book_state
+    from project_scope_files import MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES, capture_scope_file
+    from readalong_export import get_saved_script_normalization_metadata
+    from sound_design_registry import MAX_REGISTRY_BYTES, get_saved_sound_design_path
+    from sound_design_renditions import MAX_RENDITION_BYTES, get_saved_sound_renditions_path
+    from utils import get_timestamped_backup_path
+
+    script = Path(output_path)
+    root = script.parent
+    meta = script.with_suffix(".meta.json")
+    sound_design = Path(get_saved_sound_design_path(output_path))
+    sound_renditions = Path(get_saved_sound_renditions_path(output_path))
+    metadata = {"strip_front_matter": strip_front_matter}
+    if params.bracket_roles:
+        metadata[BRACKET_ROLES_KEY] = params.bracket_roles
+    if is_model_system_allowed(params):
+        metadata[MODEL_SYSTEM_KEY] = True
+    metadata.update(get_saved_script_normalization_metadata(source_normalizations, script_bytes))
+
+    companions = (
+        (meta, MAX_SCOPE_METADATA_BYTES, False),
+        (sound_design, MAX_REGISTRY_BYTES, True),
+        (sound_renditions, MAX_RENDITION_BYTES, True),
+    )
+
+    with ensure_saved_book_state(data_dir, root), file_lock(meta), \
+            file_lock(sound_design), file_lock(sound_renditions):
+        script_info, old_script = capture_scope_file(
+            root, script.name, limit=MAX_SCRIPT_BYTES, include_bytes=True)
+        if old_script is None:
+            raise ValueError("Saved script disappeared before batch replacement")
+        captured = [
+            (path, limit, remove_live, *capture_scope_file(root, path.name, limit=limit, include_bytes=True))
+            for path, limit, remove_live in companions
+        ]
+        backup = get_timestamped_backup_path(script.name)
+        suffix = backup[len(script.name):]
+        replacements = {
+            backup: old_script,
+            script.name: script_bytes,
+            meta.name: json.dumps(metadata, allow_nan=False).encode("utf-8"),
+            Path(three_pass_manifest_path(output_path)).name: manifest_bytes,
+        }
+        removals = []
+        backup_names = [backup]
+        for path, _limit, remove_live, _info, old_bytes in captured:
+            companion_backup = path.name + suffix
+            absent = companion_backup + ".absent"
+            backup_names.extend((companion_backup, absent))
+            replacements[companion_backup if old_bytes is not None else absent] = (
+                old_bytes if old_bytes is not None else b"")
+            if remove_live:
+                removals.append(path.name)
+
+        checked = False
+
+        def require_current_backup():
+            nonlocal checked
+            before_replace()
+            # On the first call staging has pinned all targets. Close the gap
+            # between reading the backup bytes and the journal's own checks.
+            if not checked:
+                if any(os.path.lexists(root / name) for name in backup_names):
+                    raise ValueError("Batch backup already exists")
+                if (capture_scope_file(root, script.name, limit=MAX_SCRIPT_BYTES)[0] != script_info
+                        or any(capture_scope_file(root, path.name, limit=limit)[0] != info
+                               for path, limit, _remove_live, info, _old_bytes in captured)):
+                    raise ValueError("Saved book changed before batch replacement")
+                checked = True
+
+        apply_book_state_locked(root, replacements, removals, before_replace=require_current_backup)
+    return backup
+
+
 @record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
@@ -7029,6 +7113,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
     defer_publication = active_run_id is not None or chunks_path is not None or args.batch_backup_output
+    if args.batch_backup_output and chunks_path is None:
+        # Recover any interrupted saved-book journal before run_three_pass
+        # reads or rewrites the completion manifest, then release it before
+        # model calls begin.
+        from book_state_transaction import ensure_saved_book_state
+        with ensure_saved_book_state(data_dir, Path(output_path).parent):
+            pass
 
     def record_generation_run_info(resume, plan):
         from review_startup import record_run_info
@@ -7139,14 +7230,14 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                              before_replace=require_source_unchanged)
         print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
     else:
-        if args.batch_backup_output and os.path.exists(output_path):
-            backup = backup_file_with_timestamp(output_path)
-            print(f"Backed up existing script as '{os.path.basename(backup)}'.")
         # script_bytes above is the exact byte sequence the manifest is bound
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.
         if chunks_path is not None:
             from script_selection_binding import get_completed_three_pass_manifest, publish_active_cli_generation
+            if args.batch_backup_output and os.path.exists(output_path):
+                backup = backup_file_with_timestamp(output_path)
+                print(f"Backed up existing script as '{os.path.basename(backup)}'.")
             manifest_rel = os.path.basename(three_pass_manifest_path(output_path))
             manifest_bytes = json.dumps(
                 get_completed_three_pass_manifest(manifest, run_id, script_bytes),
@@ -7156,12 +7247,19 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 expected_token=cli_token, before_replace=require_source_unchanged,
                 extra_replacements={manifest_rel: manifest_bytes})
             print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
+        elif args.batch_backup_output:
+            # Batch recovery requires a complete manifest without an active-book receipt.
+            manifest["status"] = manifest["completion"]["status"] = "complete"
+            manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+            backup = publish_batch_replacement(
+                data_dir, output_path, script_bytes, manifest_bytes, params=params,
+                strip_front_matter=args.strip_front_matter,
+                source_normalizations=preprocessing["source_normalizations"],
+                before_replace=require_source_unchanged)
+            print(f"Backed up existing script as '{backup}'.")
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)
-            if args.batch_backup_output:
-                manifest["status"] = manifest["completion"]["status"] = "complete"
-                atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
     print(f"Wrote {len(entries)} entries to {get_safe_file_name(output_path)}")
 
 
