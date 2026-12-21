@@ -253,37 +253,20 @@ def _atomic_write_bytes(root, path, payload):
 
 
 def _get_ordered_events(events):
-    return sorted(events, key=lambda event: (event["seq"] is None, event["seq"] or 0))
+    ordered = []
+    for event in events:
+        seq = event["seq"]
+        if seq is None:
+            ordered.append(event)
+            continue
+        pos = next((i for i, item in enumerate(ordered)
+                    if item["seq"] is not None and item["seq"] > seq), len(ordered))
+        ordered.insert(pos, event)
+    return ordered
 
 
-def reserve_candidate_event_seqs(root, count=1):
-    """Reserve `count` contiguous monotonic event sequence numbers, or None."""
-    if type(count) is not int or count < 1:
-        return None
-    with suppress(Exception):
-        seq_path = os.path.join(root, _SEQ_FILE)
-        with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
-                file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
-            current = 0
-            if os.path.lexists(seq_path):
-                with open(seq_path, "rb", opener=_open_event_file) as stream:
-                    raw = stream.read(_SEQ_BYTES + 1)
-                if len(raw) > _SEQ_BYTES:
-                    return None
-                text = raw.decode("ascii").strip()
-                if not re.fullmatch(r"[0-9]+", text):
-                    return None
-                current = int(text)
-            last = current + count
-            if last > _SEQ_LIMIT:
-                return None
-            _atomic_write_bytes(root, seq_path, f"{last}\n".encode("ascii"))
-            return current + 1
-    return None
-
-
-def get_candidate_events(root):
-    """Read a bounded atomic snapshot sorted by commit sequence."""
+def _read_candidate_events(root):
+    """Read all valid events from a bounded atomic snapshot in file order."""
     try:
         with open(os.path.join(root, _EVENT_FILE), "rb", opener=_open_event_file) as stream:
             data = stream.read(_EVENT_BYTES + 1)
@@ -297,9 +280,42 @@ def get_candidate_events(root):
                     events.append(event)
             except (ValueError, TypeError, RecursionError):
                 continue
-        return _get_ordered_events(events)[-_EVENT_LIMIT:]
+        return events
     except (OSError, ValueError, TypeError):
         return []
+
+
+def reserve_candidate_event_seqs(root, count=1):
+    """Reserve `count` contiguous monotonic event sequence numbers, or None."""
+    if type(count) is not int or count < 1:
+        return None
+    with suppress(Exception):
+        seq_path = os.path.join(root, _SEQ_FILE)
+        with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
+                file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
+            if os.path.lexists(seq_path):
+                with open(seq_path, "rb", opener=_open_event_file) as stream:
+                    raw = stream.read(_SEQ_BYTES + 1)
+                if len(raw) > _SEQ_BYTES:
+                    return None
+                text = raw.decode("ascii").strip()
+                if not re.fullmatch(r"[0-9]+", text):
+                    return None
+                current = int(text)
+            else:
+                current = max((event["seq"] for event in _read_candidate_events(root)
+                               if event["seq"] is not None), default=0)
+            last = current + count
+            if last > _SEQ_LIMIT:
+                return None
+            _atomic_write_bytes(root, seq_path, f"{last}\n".encode("ascii"))
+            return current + 1
+    return None
+
+
+def get_candidate_events(root):
+    """Read a bounded atomic snapshot sorted by commit sequence."""
+    return _get_ordered_events(_read_candidate_events(root))[-_EVENT_LIMIT:]
 
 
 def _append_candidate_events(root, new_events):
@@ -310,7 +326,7 @@ def _append_candidate_events(root, new_events):
             file_lock(path, timeout=_EVENT_LOCK_TIMEOUT, lock_handle=lock):
         if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
             return
-        events = _get_ordered_events(get_candidate_events(root) + list(new_events))[-_EVENT_LIMIT:]
+        events = _get_ordered_events(_read_candidate_events(root) + list(new_events))[-_EVENT_LIMIT:]
         payload = "".join(json.dumps(item) + "\n" for item in events).encode("ascii")
         if len(payload) > _EVENT_BYTES:
             return

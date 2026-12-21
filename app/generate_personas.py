@@ -954,7 +954,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     return True
 
 
-def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root, book_id=None, version_id=None, step=None):
+def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root,
+                            book_id=None, version_id=None, step=None, *, on_transition=None):
     """Design `speaker`'s voice, or one state version of it, from `ref_text`, one of
     the `lines` spoken there, keeping that voice's persona description (#1232, #1251).
     The voice it replaces and the new voice are both kept as saved candidates on
@@ -973,19 +974,21 @@ def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root
     previous = target
     target = get_entry_with_current_candidate(previous)
     pending = []
-    with suppress(Exception):
-        pending.append(describe_candidate_transition(
-            "design_archive_previous", previous, target, versioned=bool(version_id), step=step))
+    if on_transition is not None:
+        with suppress(Exception):
+            pending.append(describe_candidate_transition(
+                "design_archive_previous", previous, target, versioned=bool(version_id), step=step))
     # The preview saver writes one speaker's entry; hand it the target alone.
     designed = {speaker: target}
-    try:
-        if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
-            raise RuntimeError(f"Voice design failed for {speaker}")
+    if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
+        raise RuntimeError(f"Voice design failed for {speaker}")
+    if on_transition is not None:
         with suppress(Exception):
             pending.append(describe_candidate_transition(
                 "design_save_new", target, designed[speaker], versioned=bool(version_id), step=step))
-    finally:
-        record_candidate_events(root, pending, assign_seq=True)
+        for event in pending:
+            with suppress(Exception):
+                on_transition(event)
     if version_id:
         entry["versions"][version_id] = designed[speaker]
     else:
@@ -1553,10 +1556,12 @@ def get_validated_voice_alias_map(voice_config):
         if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
 
 
-def save_generated_voice_config(path, generated, initial, roster, alias_proposals, book_snapshot=None):
+def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
+                                book_snapshot=None, *, pending_events=()):
     """Publish generated changes while preserving newer human edits."""
     root = os.path.dirname(path)
     pending_skips = []
+    committed_events = []
 
     def queue_skip(before, latest, versioned):
         pending_skips.append((before if isinstance(before, dict) else {},
@@ -1627,16 +1632,27 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             voice["alias_of"] = canonical
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
         get_validated_voice_alias_map(merged)
-        if merged != current or not os.path.exists(path):
+        written = merged != current or not os.path.exists(path)
+        if written:
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
         if pending_skips:
             seq_start = reserve_candidate_event_seqs(root, len(pending_skips))
+        elif written:
+            committed_events = list(pending_events)
+            if committed_events:
+                seq_start = reserve_candidate_event_seqs(root, len(committed_events))
     if pending_skips:
         record_candidate_transitions(
             root,
             [("save_merge_skip", before, latest, versioned, None,
               None if seq_start is None else seq_start + index)
              for index, (before, latest, versioned) in enumerate(pending_skips)],
+        )
+    elif committed_events:
+        record_candidate_events(
+            root,
+            [{**event, "seq": None if seq_start is None else seq_start + index}
+             for index, event in enumerate(committed_events)],
         )
     return merged
 
@@ -1749,12 +1765,15 @@ def main():
         engine = TTSEngine({"tts": tts_cfg})
         # Each design is saved as it lands, so a cancel keeps every finished one (#1313).
         for number in range(1, args.design_count + 1):
+            pending_events = []
             designed = design_from_chosen_line(
                 voice_config, args.speaker, args.ref_text, lines,
                 engine, data_dir, book_id=book_snapshot["book_id"],
-                version_id=args.state_version or None, step=f"{number}/{args.design_count}")
+                version_id=args.state_version or None, step=f"{number}/{args.design_count}",
+                on_transition=pending_events.append)
             save_generated_voice_config(voice_config_path, designed, voice_config,
-                                        samples.keys(), {}, book_snapshot=book_snapshot)
+                                        samples.keys(), {}, book_snapshot=book_snapshot,
+                                        pending_events=pending_events)
             voice_config = designed
             print(f"Designed voice {number}/{args.design_count} for {args.speaker}", flush=True)
         print(f"Voice designed for {args.speaker} from the chosen line; any previous voice is kept as a saved candidate.")

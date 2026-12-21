@@ -231,9 +231,15 @@ class TraceTests(unittest.TestCase):
 
     def design(self, version=None):
         config = {NAME: {"versions": {version: DRIFT}} if version else DRIFT}
+        path = self.root / "voice_config.json"
+        path.write_text(json.dumps(config))
+        pending = []
         with patch("builtins.print") as output:
             result = personas.design_from_chosen_line(config, NAME, LINE, [LINE], FakeEngine(self.root),
-                                                       self.root, version_id=version)
+                                                       self.root, version_id=version,
+                                                       on_transition=pending.append)
+            personas.save_generated_voice_config(str(path), result, config, [NAME], {},
+                                                 pending_events=pending)
         lines = [c.args[0] for c in output.call_args_list if str(c.args[0]).startswith("[voice-candidate]")]
         self.assert_private("".join(lines))
         card = result[NAME]["versions"][version] if version else result[NAME]
@@ -311,13 +317,27 @@ class TraceTests(unittest.TestCase):
             except RuntimeError:
                 self.fail("A failed transition description must never interrupt preview generation")
         self.assertFalse(self.path.exists())
+        callback = Mock(side_effect=OSError(SECRET))
+        with patch("builtins.print"):
+            try:
+                personas.design_from_chosen_line({NAME: DRIFT}, NAME, LINE, [LINE], FakeEngine(self.root),
+                                                 self.root, on_transition=callback)
+            except OSError:
+                self.fail("A failing transition callback must never interrupt preview generation")
+        self.assertEqual(2, callback.call_count)
+        self.assertFalse(self.path.exists())
+        failed_cb = Mock()
+        seq_before = (self.root / vc._SEQ_FILE).read_bytes()
         with patch.object(personas, "_save_generated_preview", return_value=False), \
              patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
              patch("builtins.print"):
             with self.assertRaisesRegex(RuntimeError, f"^Voice design failed for {NAME}$"):
-                personas.design_from_chosen_line({NAME: DRIFT}, NAME, LINE, [LINE], FakeEngine(self.root), self.root)
-        self.assertEqual(1, append.call_count)
-        self.assertEqual(["design_archive_previous"], [e["stage"] for e in self.report()])
+                personas.design_from_chosen_line({NAME: DRIFT}, NAME, LINE, [LINE], FakeEngine(self.root),
+                                                 self.root, on_transition=failed_cb)
+        failed_cb.assert_not_called()
+        append.assert_not_called()
+        self.assertEqual([], self.report())
+        self.assertEqual(seq_before, (self.root / vc._SEQ_FILE).read_bytes())
 
 
 class RouteTraceTests(unittest.TestCase):
@@ -923,3 +943,249 @@ class TraceBoundaryTests(unittest.TestCase):
                 personas.save_generated_voice_config(path, generated, initial, [NAME], {})
         reserve.assert_not_called()
         record.assert_not_called()
+
+    def test_unsequenced_events_preserve_arrival_order_and_evict_under_retention(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        card = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps({NAME: card}))
+        api = FastAPI()
+        api.include_router(voices.router)
+        api.include_router(system.router)
+        with patch.object(voices, "SCRIPT_PATH", str(script)), \
+             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+             patch.object(system, "DATA_DIR", str(root)), \
+             TestClient(api) as client:
+            with file_lock(root / vc._SEQ_FILE):
+                self.assertEqual(200, client.post(
+                    f"/api/voices/{NAME}/candidates",
+                    json={"candidate_id": "one", "config": card}).status_code)
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/one").status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual([("add", 0, 1, None), ("delete", 1, 0, 1)],
+                             [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
+            # Corrupt counter emits 50 unsequenced adds; recovery delete must land at the end and evict oldest.
+            self.path.unlink()
+            counter = root / vc._SEQ_FILE
+            counter.write_bytes(b"interrupted\n")
+            for number in range(50):
+                self.assertEqual(200, client.post(
+                    f"/api/voices/{NAME}/candidates",
+                    json={"candidate_id": f"c-{number}", "config": card}).status_code)
+            self.assertEqual(b"interrupted\n", counter.read_bytes())
+            counter.write_bytes(b"0\n")
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/c-0").status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+        self.assertEqual(50, len(events))
+        self.assertEqual(b"1\n", counter.read_bytes())
+        self.assertEqual(("add", 1, 2, None),
+                         (events[0]["stage"], events[0]["count_before"], events[0]["count_after"], events[0]["seq"]))
+        self.assertEqual(("delete", 50, 49, 1),
+                         (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+
+    def test_ordered_events_handles_mixed_unsequenced_out_of_order_and_ties(self):
+        base = vc.describe_candidate_transition("add", {}, {})
+        mixed = [
+            dict(base, stage="add", count_after=1, seq=None),
+            dict(base, stage="select_apply", count_after=2, seq=2),
+            dict(base, stage="delete", count_after=3, seq=None),
+            dict(base, stage="design_save_new", count_after=4, seq=1),
+            dict(base, stage="save_merge_skip", count_after=5, seq=1),
+        ]
+        self.path.write_text("".join(json.dumps(item) + "\n" for item in mixed))
+        events = vc.get_candidate_events(self.root)
+        self.assertEqual([
+            ("add", None),
+            ("design_save_new", 1),
+            ("save_merge_skip", 1),
+            ("select_apply", 2),
+            ("delete", None),
+        ], [(e["stage"], e["seq"]) for e in events])
+        # Late seq=1 arriving after [seq=2, None] lands before seq=2 without pushing seq=2 past None.
+        self.path.write_text("".join(json.dumps(item) + "\n" for item in (
+            dict(base, stage="select_apply", seq=2),
+            dict(base, stage="delete", seq=None),
+        )))
+        vc._append_candidate_events(self.root, [dict(base, stage="add", seq=1)])
+        self.assertEqual([("add", 1), ("select_apply", 2), ("delete", None)],
+                         [(e["stage"], e["seq"]) for e in vc.get_candidate_events(self.root)])
+
+    def test_missing_counter_recovers_above_event_watermark_without_event_lock(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        card = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps({NAME: card}))
+        api = FastAPI()
+        api.include_router(voices.router)
+        api.include_router(system.router)
+        counter = root / vc._SEQ_FILE
+        with patch.object(voices, "SCRIPT_PATH", str(script)), \
+             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+             patch.object(system, "DATA_DIR", str(root)), \
+             TestClient(api) as client:
+            self.assertEqual(200, client.post(
+                f"/api/voices/{NAME}/candidates",
+                json={"candidate_id": "first", "config": card}).status_code)
+            self.assertEqual(200, client.post(
+                f"/api/voices/{NAME}/candidates",
+                json={"candidate_id": "second", "config": card}).status_code)
+            counter.unlink()
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/first").status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+        self.assertEqual([("add", 0, 1, 1), ("add", 1, 2, 2), ("delete", 2, 1, 3)],
+                         [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
+        self.assertEqual(b"3\n", counter.read_bytes())
+        # Recover above max across >50 lines and mixed None while event lock is held.
+        base = vc.describe_candidate_transition("add", {}, {})
+        lines = [json.dumps(dict(base, seq=7))]
+        lines += [json.dumps(dict(base, seq=None)) for _ in range(50)]
+        lines.append(json.dumps(dict(base, seq=3)))
+        self.path.write_text("\n".join(lines) + "\n")
+        counter.unlink()
+        with file_lock(self.path):
+            self.assertEqual(8, vc.reserve_candidate_event_seqs(root))
+        self.assertEqual(b"8\n", counter.read_bytes())
+        # Watermark at _SEQ_LIMIT refuses overflow without writing counter.
+        self.path.write_text(json.dumps(dict(base, seq=vc._SEQ_LIMIT)) + "\n")
+        counter.unlink()
+        self.assertIsNone(vc.reserve_candidate_event_seqs(root))
+        self.assertFalse(counter.exists())
+        # All-unsequenced event file starts at 1.
+        self.path.write_text(json.dumps(dict(base, seq=None)) + "\n")
+        self.assertEqual(1, vc.reserve_candidate_event_seqs(root))
+        # Symlinked event file is refused during watermark recovery.
+        if os.name != "nt":
+            target = root / "event_target"
+            target.write_text(json.dumps(dict(base, seq=42)) + "\n")
+            self.path.unlink()
+            self.path.symlink_to(target)
+            counter.unlink()
+            self.assertEqual(1, vc.reserve_candidate_event_seqs(root))
+            self.assertTrue(self.path.is_symlink())
+            self.assertEqual(b"1\n", counter.read_bytes())
+
+    def test_design_preview_events_wait_for_accepted_commit(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        card = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        initial = {NAME: card}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps(initial))
+        original_bytes = config.read_bytes()
+        snapshot = get_book_snapshot(root, include_voices=False)
+        # Direct design preview without on_transition neither describes nor writes events.
+        with patch.object(personas, "describe_candidate_transition",
+                          wraps=vc.describe_candidate_transition) as describe, \
+             patch("builtins.print"):
+            designed = personas.design_from_chosen_line(
+                initial, NAME, LINE, [LINE], FakeEngine(root), root, book_id=snapshot["book_id"], step="1/1")
+        describe.assert_not_called()
+        self.assertEqual([], vc.get_candidate_events(root))
+        self.assertFalse((root / vc._SEQ_FILE).exists())
+        # Refused merge (stale book snapshot) emits zero events even when pending_events are collected.
+        pending = []
+        with patch("builtins.print"):
+            designed = personas.design_from_chosen_line(
+                initial, NAME, LINE, [LINE], FakeEngine(root), root, book_id=snapshot["book_id"],
+                step="1/1", on_transition=pending.append)
+        self.assertEqual(2, len(pending))
+        self.assertTrue(all(e["seq"] is None for e in pending))
+        self.assertEqual([], vc.get_candidate_events(root))
+        script.write_text(json.dumps([{"speaker": NAME, "text": "Changed synthetic line."}]))
+        with self.assertRaisesRegex(ValueError, "generated voices were not published"):
+            personas.save_generated_voice_config(
+                str(config), designed, initial, [NAME], {}, book_snapshot=snapshot, pending_events=pending)
+        self.assertEqual(original_bytes, config.read_bytes())
+        self.assertEqual([], vc.get_candidate_events(root))
+        self.assertFalse((root / vc._SEQ_FILE).exists())
+        # Unchanged config write (written=False) does not emit pending_events.
+        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(personas, "record_candidate_events") as record:
+            personas.save_generated_voice_config(str(config), initial, initial, [NAME], {}, pending_events=pending)
+        reserve.assert_not_called()
+        record.assert_not_called()
+        # Write failure does not reserve sequences or emit pending_events.
+        with patch.object(personas, "_atomic_json_write", side_effect=OSError(SECRET)), \
+             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(personas, "record_candidate_events") as record:
+            with self.assertRaises(OSError):
+                personas.save_generated_voice_config(str(config), designed, initial, [NAME], {},
+                                                     pending_events=pending)
+        reserve.assert_not_called()
+        record.assert_not_called()
+        # Concurrent candidate edit skips generated candidates: emits ONLY save_merge_skip, not design events.
+        config.write_text(json.dumps({NAME: {**card, "candidates": [{"candidate_id": "human", **card}]}}))
+        with patch("builtins.print"):
+            personas.save_generated_voice_config(str(config), designed, initial, [NAME], {}, pending_events=pending)
+        events = vc.get_candidate_events(root)
+        self.assertEqual([("save_merge_skip", 1)], [(e["stage"], e["seq"]) for e in events])
+        # Accepted commit at odd seq_start (3) allocates inside lock, flushes outside lock, preserves caller dicts.
+        self.path.unlink()
+        config.write_text(json.dumps(initial))
+        (root / vc._SEQ_FILE).write_bytes(b"2\n")
+        orig_reserve = personas.reserve_candidate_event_seqs
+        orig_record = personas.record_candidate_events
+        reserve_held = []
+        flush_held = []
+
+        def check_lock():
+            try:
+                with file_lock(config, timeout=0.01):
+                    return False
+            except TimeoutError:
+                return True
+
+        def wrapped_reserve(*args, **kwargs):
+            reserve_held.append(check_lock())
+            return orig_reserve(*args, **kwargs)
+
+        def wrapped_record(*args, **kwargs):
+            flush_held.append(check_lock())
+            return orig_record(*args, **kwargs)
+
+        with patch.object(personas, "reserve_candidate_event_seqs", wrapped_reserve), \
+             patch.object(personas, "record_candidate_events", wrapped_record), \
+             patch("builtins.print"):
+            personas.save_generated_voice_config(str(config), designed, initial, [NAME], {}, pending_events=pending)
+        self.assertEqual([True], reserve_held)
+        self.assertEqual([False], flush_held)
+        self.assertTrue(all(e["seq"] is None for e in pending))
+        events = vc.get_candidate_events(root)
+        self.assertEqual([("design_archive_previous", 3), ("design_save_new", 4)],
+                         [(e["stage"], e["seq"]) for e in events])
+        # Busy sequence lock during accepted design commit emits seq=None without retrying on flush.
+        self.path.unlink()
+        config.write_text(json.dumps(initial))
+        with file_lock(root / vc._SEQ_FILE), \
+             patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as flush_reserve, \
+             patch("builtins.print"):
+            personas.save_generated_voice_config(str(config), designed, initial, [NAME], {}, pending_events=pending)
+        flush_reserve.assert_not_called()
+        self.assertEqual([("design_archive_previous", None), ("design_save_new", None)],
+                         [(e["stage"], e["seq"]) for e in vc.get_candidate_events(root)])
+        # New file creation (written=True even when merged == current == {}) still commits pending_events.
+        self.path.unlink()
+        new_path = root / "fresh_voices.json"
+        with patch("builtins.print"):
+            personas.save_generated_voice_config(str(new_path), {}, {}, [], {}, pending_events=pending[:1])
+        self.assertTrue(new_path.is_file())
+        self.assertEqual([("design_archive_previous", 5)],
+                         [(e["stage"], e["seq"]) for e in vc.get_candidate_events(root)])
+        # Accepted write without pending_events (default ()) does not reserve sequences or emit.
+        config.write_text(json.dumps(initial))
+        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+             patch.object(personas, "record_candidate_events") as record:
+            personas.save_generated_voice_config(str(config), designed, initial, [NAME], {})
+        reserve.assert_not_called()
+        record.assert_not_called()
+        # Keyword-only parameter boundaries.
+        with self.assertRaises(TypeError):
+            personas.design_from_chosen_line(initial, NAME, LINE, [LINE], FakeEngine(root), root,
+                                             None, None, None, pending.append)
+        with self.assertRaises(TypeError):
+            personas.save_generated_voice_config(str(config), initial, initial, [NAME], {}, None, pending)
