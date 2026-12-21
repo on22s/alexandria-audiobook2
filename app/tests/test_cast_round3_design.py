@@ -1507,7 +1507,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 self.assertEqual(expected, contribution)
                 self.assertEqual(contested, carried)
             merged, dropped, conflicts, refused = cast_list._resolve_cast_window([mary], expected, contested)
-            self.assertIs(refused, False)
+            self.assertIsNone(refused)
             self.assertEqual((merged, dropped, conflicts), cast_list.merge_cast_window([mary], expected, contested))
 
     def test_contested_alias_becomes_canonical_and_retries_as_a_group(self):
@@ -1548,7 +1548,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         alice = {"name": "ALICE", "aliases": ["BOB"]}
         # A broken merge must still fail the independent, whole-roster check.
         collision = [alice, {"name": "BOB", "aliases": []}]
-        with patch.object(cast_list, "_resolve_cast_window", return_value=(collision, [], frozenset(), False)):
+        with patch.object(cast_list, "_resolve_cast_window", return_value=(collision, [], frozenset(), None)):
             with self.assertRaisesRegex(ValueError, "cast alias collides with canonical name"):
                 cast_list.merge_cast_window([], [alice])
         for name, aliases in (("THE FAMILY", []), ("THE GUARDS", ["CLARA"])):
@@ -1592,7 +1592,11 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                                 ("sextillion", 21), ("septillion", 24), ("octillion", 27),
                                 ("nonillion", 30), ("decillion", 33)):
             self.assertEqual((10**exponent, 2), cast_list._consume_cardinal_span(["one", scale], 0))
-        for label in ("THE AIDE—WES", "THE AIDE–WES", "THE AIDE — WES", "THE AIDE—WES OF YORK",
+        for label in ("THE AIDE—WES", "THE AIDE–WES", "THE AIDE‒WES", "THE AIDE―WES",
+                      "THE AIDE — WES", "THE AIDE—WES OF YORK", "THE FIRST—AIDE—WES",
+                      "THE 1\u2009001,002ND EX-MRS", "THE 1\u202f001\u202f002ND EX-MRS",
+                      "THE 1\u2009001ST EX-MRS", "THE 1,001,002ND EX-MRS",
+                      "THE 1\u2009001,0000 EX-MRS", "THE 2,0000 EX-MRS",
                       "THE NUMBER ONE BILLION EX-MRS", "THE TWENTY-FIRST EX-MRS", "THE EX-MRS III",
                       "THE ONE‑BILLION‑YEAR‑OLD EX-MRS", "THE 1\u202f000-YEAR-OLD EX-MRS"):
             rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
@@ -1600,13 +1604,244 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, f"Then {label} met Nadia and Clara.", set()))
             self.assertEqual((rows, [], set()), cast_list.merge_cast_window([], rows))
         for label in ("THE 1\u202f000 EX-MRS", "THE 1\u2009001 EX-MRS", "THE ١٬٠٠٠ EX-MRS", "THE 1\u00a0000 EX-MRS",
+                      "THE 1\u2009001,002 EX-MRS", "THE 1\u202f001\u202f002 EX-MRS",
                       "THE １，０００ EX‑MRS", "THE １,０００ EX‑MRS", "THE ONE BILLION EX-MRS", "THE ONE TRILLION EX-MRS",
-                      "THE FORTY‑TWO EX–MRS", "ONLY TWO EX–MRS", "THE ONE‑BILLION EX-MRS"):
+                      "THE FORTY‑TWO EX–MRS", "ONLY TWO EX–MRS", "THE ONE‑BILLION EX-MRS",
+                      "THE TWO EX‒MRS", "THE TWO EX―MRS", "THE AIDE‑WES", "THE 1 ELDER TWO EX-MRS"):
             rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
             self.assertTrue(cast_list._is_cast_group_or_plural_label(label), label)
             self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, cast_list._get_group_rows_refusal_reason(
                 rows, f"Then {label} met Nadia and Clara.", set()), label)
             self.assertEqual([{"name": label, "aliases": []}], cast_list.merge_cast_window([], rows)[0])
+
+    def test_grouped_ordinals_and_unicode_dashes_match_in_both_cli_modes(self):
+        for label, is_plural in (
+            ("THE 1\u2009001,002ND EX-MRS", False),
+            ("THE 1\u202f001\u202f002ND EX-MRS", False),
+            ("THE 1\u2009001ST EX-MRS", False),
+            ("THE 1\u2009001,002 EX-MRS", True),
+            ("THE 1\u202f001\u202f002 EX-MRS", True),
+            ("THE AIDE\u2012WES", False),
+            ("THE AIDE\u2015WES", False),
+            ("THE TWO EX\u2012MRS", True),
+            ("THE TWO EX\u2015MRS", True),
+        ):
+            rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
+            text = f"Then {label}, called Nadia and Clara, spoke."
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(label=label, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    client = Client([rows] * 3)
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    if is_plural:
+                        self.assertEqual(1, code)
+                        self.assertEqual(3, len(client.requests))
+                        self.assertFalse(out.exists())
+                    else:
+                        self.assertEqual(0, code)
+                        self.assertEqual(1, len(client.requests))
+                        self.assertEqual(rows, json.loads(out.read_bytes())["cast"])
+
+    def test_whole_book_save_applies_attestation_before_ownership_resolution(self):
+        text = "Then the Guards met Alice and Clara."
+        cases = (
+            (
+                [{"name": "THE GUARDS", "aliases": ["ALICE", "CLARA"]},
+                 {"name": "ALICE", "aliases": []},
+                 {"name": "UNSEEN", "aliases": ["CLARA"]}],
+                [{"name": "THE GUARDS", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []}],
+                [("CLARA", "UNSEEN", "its character's name is not attested"),
+                 ("ALICE", "THE GUARDS", "it is another character's name")],
+            ),
+            (
+                [{"name": "THE GUARDS", "aliases": ["CLARA"]},
+                 {"name": "ALICE", "aliases": []},
+                 {"name": "UNSEEN", "aliases": ["CLARA"]}],
+                [{"name": "THE GUARDS", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []}],
+                [("CLARA", "UNSEEN", "its character's name is not attested")],
+            ),
+        )
+        for rows, expected_cast, expected_dropped in cases:
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(rows=rows, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    client = Client([rows] * 3)
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    self.assertEqual(0, code)
+                    self.assertEqual(1, len(client.requests))
+                    saved = json.loads(out.read_bytes())
+                    self.assertEqual(expected_cast, saved["cast"])
+                    self.assertEqual(
+                        expected_dropped,
+                        [(d["alias"], d["name"], d["reason"]) for d in saved["provenance"]["dropped_aliases"]])
+
+        # Unattested spelling variant on another row must not contest an attested alias key.
+        variant_text = "Then the Guards met Bob, Carol, and the lady."
+        variant_rows = [
+            {"name": "THE GUARDS", "aliases": ["THE LADY"]},
+            {"name": "BOB", "aliases": ["THELADY"]},
+            {"name": "CAROL", "aliases": ["THELADY"]},
+        ]
+        final_cast, dropped, private_unattested, refused_names = cast_list._finalize_whole_book_cast(
+            variant_rows, variant_text)
+        self.assertEqual(
+            [{"name": "THE GUARDS", "aliases": ["THE LADY"]},
+             {"name": "BOB", "aliases": []},
+             {"name": "CAROL", "aliases": []}],
+            final_cast)
+        self.assertEqual(
+            [("THELADY", "BOB", "not attested in source text"),
+             ("THELADY", "CAROL", "not attested in source text")],
+            dropped)
+        self.assertEqual(dropped, private_unattested)
+        self.assertEqual([], refused_names)
+
+        # Duplicate canonical spellings sharing an unattested alias do not fabricate a contest.
+        dup_text = "José spoke to Jose."
+        dup_cast, dup_dropped, dup_private, _ = cast_list._finalize_whole_book_cast(
+            [{"name": "JOSÉ", "aliases": ["GHOST"]}, {"name": "JOSE", "aliases": ["GHOST"]}], dup_text)
+        self.assertEqual([{"name": "JOSÉ", "aliases": []}], dup_cast)
+        self.assertEqual(
+            [("GHOST", "JOSÉ", "not attested in source text"),
+             ("GHOST", "JOSE", "not attested in source text")],
+            dup_dropped)
+        self.assertEqual(dup_dropped, dup_private)
+
+        # Unattested rows and protected aliases must not fabricate a contest on an attested row's unattested alias.
+        iso_text = "Then Alice met the pupils."
+        iso_cast, iso_dropped, iso_private, iso_refused = cast_list._finalize_whole_book_cast(
+            [
+                {"name": "UNSEEN", "aliases": ["GHOST"]},
+                {"name": "ALICE", "aliases": ["GHOST", "THECROWD"]},
+                {"name": "THE PUPILS", "aliases": ["THE CROWD"]},
+            ],
+            iso_text,
+        )
+        self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "THE PUPILS", "aliases": []}], iso_cast)
+        self.assertEqual([("UNSEEN", "not attested in source text")], iso_refused)
+        self.assertEqual(
+            [("GHOST", "UNSEEN", "its character's name is not attested"),
+             ("GHOST", "ALICE", "not attested in source text"),
+             ("THECROWD", "ALICE", "not attested in source text"),
+             ("THE CROWD", "THE PUPILS", "narration, UNKNOWN and groups stay separate speakers")],
+            iso_dropped)
+        self.assertEqual(iso_dropped[:3], iso_private)
+
+        # Whole-book CLI logs only private unattested aliases to responses.log, not public protected drops.
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            log_path = Path(directory) / "responses.log"
+            source.write_text("Then Alice spoke.", encoding="utf-8")
+            client = Client([[{"name": "ALICE", "aliases": ["NARRATOR", "GHOST"]}]])
+            with patch("generate_script.get_response_log_path", return_value=str(log_path)):
+                code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--no-incremental")
+            self.assertEqual(0, code)
+            log_text = log_path.read_text(encoding="utf-8")
+            self.assertIn("GHOST (ALICE): not attested in source text", log_text)
+            self.assertNotIn("NARRATOR", log_text)
+
+    def test_post_dispute_row_ownership_re_evaluates_and_requires_clarification(self):
+        w1 = [{"name": "ALICE", "aliases": ["CLARA"]}]
+        prior = dict.fromkeys(("alice", "clara"), ("alice", frozenset({"clara"}), frozenset({"ALICE", "CLARA"})))
+        w1_text = "Then Alice met Clara."
+        w2_text = "Then the Guards met Clara and Eve. Later Clara and Nadia spoke."
+        w3_text = "Then Clara met Nadia and Alice."
+        guards = {"name": "THE GUARDS", "aliases": ["CLARA", "EVE"]}
+        clara = {"name": "CLARA", "aliases": ["NADIA"]}
+        for w2 in ([guards, clara], [clara, guards]):
+            with self.subTest(order=[r["name"] for r in w2]):
+                self.assertEqual(
+                    cast_list._AMBIGUOUS_ROW_OWNER_REASON,
+                    cast_list._get_group_rows_refusal_reason(w2, w2_text, set(prior), prior))
+                merged, dropped, contested = cast_list.merge_cast_window(w1, w2)
+                self.assertEqual(
+                    [("ALICE", ()), ("CLARA", ("NADIA",)), ("THE GUARDS", ("EVE",))],
+                    _rows_summary(merged))
+                self.assertEqual(
+                    [("CLARA", "ALICE", "more than one character claims it"),
+                     ("CLARA", "THE GUARDS", "more than one character claims it")],
+                    dropped)
+                self.assertEqual(frozenset({"clara"}), contested)
+                # Window 3 returning CLARA -> [NADIA] does not falsely contest NADIA.
+                w3_merged, w3_dropped, w3_contested = cast_list.merge_cast_window(merged, [clara], contested)
+                self.assertEqual(merged, w3_merged)
+                self.assertEqual([], w3_dropped)
+                self.assertEqual(frozenset({"clara"}), w3_contested)
+
+        # CLI refuses ambiguous Window 2 until clarified, and never attaches NADIA to ALICE.
+        width = 180
+        blocks = [(part + " " + "Rain fell. " * width)[:width - 2] + "\n\n" for part in (w1_text, w2_text)]
+        for clarified in (False, True):
+            with self.subTest(clarified=clarified), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(blocks), encoding="utf-8")
+                retry_reply = [{"name": "THE GUARDS", "aliases": ["CLARA", "EVE"]}]
+                replies = [w1, [guards, clara], retry_reply] if clarified else [w1, [guards, clara], [guards, clara], [guards, clara]]
+                client = Client(replies)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", str(width))
+                if clarified:
+                    self.assertEqual(0, code)
+                    self.assertEqual(3, len(client.requests))
+                    self.assertIn(
+                        cast_list._AMBIGUOUS_ROW_OWNER_REASON,
+                        client.requests[2]["messages"][0]["content"])
+                    saved = json.loads(out.read_bytes())
+                    self.assertEqual(
+                        [("ALICE", ()), ("THE GUARDS", ("EVE",))],
+                        _rows_summary(saved["cast"]))
+                else:
+                    self.assertEqual(1, code)
+                    self.assertEqual(4, len(client.requests))
+                    self.assertFalse(out.exists())
+
+        # Fixed-point convergence across a chained dispute (CLARA -> DORA -> NADIA).
+        chain_prev = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}]
+        chain_rows = [
+            {"name": "BOB", "aliases": ["CLARA"]},
+            {"name": "CLARA", "aliases": ["DORA"]},
+            {"name": "DORA", "aliases": ["NADIA"]},
+        ]
+        chain_merged, _, chain_contested, chain_refusal = cast_list._resolve_cast_window(
+            chain_prev, chain_rows, frozenset())
+        self.assertEqual(cast_list._AMBIGUOUS_ROW_OWNER_REASON, chain_refusal)
+        self.assertEqual(frozenset({"clara", "dora"}), chain_contested)
+        self.assertEqual(
+            [("ALICE", ()), ("BOB", ()), ("CLARA", ()), ("DORA", ("NADIA",))],
+            _rows_summary(chain_merged))
+
+        # Punctuation-only alias on a freshly disputed prior-alias row counts as no alias (no new row or refusal).
+        punct_merged, punct_dropped, punct_contested, punct_refusal = cast_list._resolve_cast_window(
+            w1, [{"name": "BOB", "aliases": ["CLARA"]}, {"name": "CLARA", "aliases": ["---"]}], frozenset())
+        self.assertIsNone(punct_refusal)
+        self.assertEqual([("ALICE", ()), ("BOB", ())], _rows_summary(punct_merged))
+        self.assertEqual(frozenset({"clara"}), punct_contested)
+        self.assertEqual(
+            [("CLARA", "ALICE", "more than one character claims it"),
+             ("CLARA", "BOB", "more than one character claims it")],
+            punct_dropped)
+
+        # A disputed group row with two aliases still reports the group refusal and drops both aliases.
+        grp_prev = [{"name": "ALICE", "aliases": ["THEGUARDS"]}]
+        grp_rows = [
+            {"name": "BOB", "aliases": ["THEGUARDS", "CAROL"]},
+            {"name": "THE GUARDS", "aliases": ["NADIA", "EVE"]},
+        ]
+        grp_merged, grp_dropped, grp_contested, grp_refusal = cast_list._resolve_cast_window(
+            grp_prev, grp_rows, frozenset())
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, grp_refusal)
+        self.assertEqual(frozenset({"theguards"}), grp_contested)
+        self.assertEqual([("ALICE", ()), ("BOB", ("CAROL",)), ("THE GUARDS", ())], _rows_summary(grp_merged))
+        self.assertIn(("NADIA", "THE GUARDS", cast_list._GROUP_MERGE_DROPPED_REASON), grp_dropped)
+        self.assertIn(("EVE", "THE GUARDS", cast_list._GROUP_MERGE_DROPPED_REASON), grp_dropped)
 
     def test_typographic_hyphens_normalize_compound_adjectives_and_plural_heads(self):
         hyphens = ("-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212")
