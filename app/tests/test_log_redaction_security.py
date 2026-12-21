@@ -1040,6 +1040,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual('2001:db8::', review_startup._strip_host_suffix('2001:db8:::'))
         self.assertEqual('[notahost', review_startup._strip_host_suffix('[notahost.'))
         self.assertEqual('[2001:db8::1]', review_startup._strip_host_suffix('[2001:db8::1]]'))
+        self.assertEqual('[2001:db8::1]:22', review_startup._strip_host_suffix('[2001:db8::1]:22.'))
         self.assertEqual('z8', review_startup._strip_host_suffix('z8]'))
         self.assertEqual(
             'Connection closed by user <redacted> <redacted>.; retry <redacted>',
@@ -1129,6 +1130,22 @@ class LogRedactionSecurityTests(unittest.TestCase):
             (
                 'Connection closed by remote code42',
                 'Connection closed by <redacted> code42',
+            ),
+            (
+                'Connection closed by peer [2001:db8::1]:22.; retry 2001:db8::1',
+                'Connection closed by peer <redacted>.; retry <redacted>',
+            ),
+            (
+                'Connection closed by invalid user alice ::',
+                'Connection closed by invalid user <redacted> ::',
+            ),
+            (
+                'Connection closed by peer :, archive.example.org',
+                'Connection closed by peer :, <redacted>',
+            ),
+            (
+                'Connection closed by user ( cache.example ) archive.example.org',
+                'Connection closed by <redacted> ( <redacted> ) <redacted>',
             ),
         ):
             with self.subTest(message=message):
