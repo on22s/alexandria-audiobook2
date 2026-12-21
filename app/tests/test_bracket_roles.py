@@ -1173,6 +1173,7 @@ class BatchOutputTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def fixture(self, failing=(), cancelling=()):
+        from tests.test_batch_replace_metadata import config, run_worker
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root = Path(tmp)
             scripts, uploads = root / "scripts", root / "uploads"
@@ -1204,14 +1205,17 @@ class BatchOutputTests(unittest.TestCase):
             def stream(command, *args, **kwargs):
                 if any(name in " ".join(command) for name in failing):
                     return 1, []
-                Path(command[command.index("--output") + 1]).write_text(json.dumps(self.SCRIPT))
+                if "--batch-backup-output" in command:
+                    run_worker(root, command, self.SCRIPT)
+                else:
+                    Path(command[command.index("--output") + 1]).write_text(json.dumps(self.SCRIPT))
                 if any(name in " ".join(command) for name in cancelling):
                     states["batch_script"]["cancel"] = True
                 return 0, []
 
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
             stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
-            stack.enter_context(patch.object(script, "load_app_config", return_value={}))
+            stack.enter_context(patch.object(script, "load_app_config", return_value=config()))
             stack.enter_context(patch.object(script, "get_active_reasoning_effort", return_value=None))
             stack.enter_context(patch.object(script, "_get_batch_script_workers", return_value=(1, 100, 4096)))
             stack.enter_context(patch.object(script, "ensure_ideal_settings",
@@ -1266,9 +1270,9 @@ class BatchOutputTests(unittest.TestCase):
             self.assertEqual(["done", "done", "done", "failed", "done"],
                              [task["status"] for task in states["batch_script"]["tasks"]])
             meta = {path.name: json.loads(path.read_text()) for path in (root / "scripts").glob("*.meta.json")}
-            self.assertEqual({"book_id": "old", br.BRACKET_ROLES_KEY: br.get_bracket_roles({"square": "speech"})},
+            self.assertEqual({"strip_front_matter": True, br.BRACKET_ROLES_KEY: br.get_bracket_roles({"square": "speech"})},
                              meta["replaced.meta.json"])
-            self.assertEqual({"book_id": "kept"}, meta["cleared.meta.json"])
+            self.assertEqual({"strip_front_matter": True}, meta["cleared.meta.json"])
             self.assertNotIn("plain.meta.json", meta)
             self.assertEqual(before, self.family(root, "fails"))
             expected = {"replaced": ({**narration, "square": "speech"}, False),
@@ -1280,6 +1284,8 @@ class BatchOutputTests(unittest.TestCase):
                 with self.subTest(book=name):
                     view = self.view(client, name)
                     self.assertEqual(roles, view["bracket_roles"])
+                    if name in ("replaced", "cleared"):
+                        self.assertEqual(name, json.loads((root / "state.json").read_bytes())["active_book_id"])
                     self.assertEqual(model_system, view.get(br.MODEL_SYSTEM_KEY, False))
 
     def test_a_book_published_as_cancel_arrives_keeps_its_choice(self):
@@ -1297,6 +1303,9 @@ class BatchOutputTests(unittest.TestCase):
             self.saved(root, "folder", None)
             (root / "scripts" / "folder.meta.json").mkdir()
             self.saved(root, "nested", "[" * 100000 + "]" * 100000)
+            # Exercise #2987's non-replacement path with orphan companions.
+            for name in ("damaged", "listed", "folder", "nested"):
+                (root / "scripts" / f"{name}.json").unlink()
             self.run_batch(client, root, [{"filename": f"{name}.txt", "bracket_roles": {"square": "speech"}}
                                           for name in ("damaged", "listed", "folder", "nested")])
             self.assertEqual(["done"] * 4, [task["status"] for task in states["batch_script"]["tasks"]])

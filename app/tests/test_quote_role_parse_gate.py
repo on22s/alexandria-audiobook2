@@ -1658,7 +1658,7 @@ class ParseGatePolicyTests(unittest.TestCase):
             script.start_script_generation(script.BackgroundTasks(), str(source), None)
             cmd1 = scheduled[-1][4]
             receipt1 = json.loads(Path(cmd1[cmd1.index("--run-spec-receipt") + 1]).read_text(encoding="utf-8"))
-            self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, receipt1["spec"]["relocate_source_cuts"])
+            self.assertEqual(worker.CONTEXT_BINARY_AUTO_CUT_PLAN, receipt1["spec"]["relocate_source_cuts"])
             self.assertEqual(old_parser, receipt1["spec"]["auto_quote_parser"])
             code, _ = self._run_admitted_worker(
                 cmd1, claims, make_auto_stub([]), stop_after_chunk=1)
@@ -1969,15 +1969,17 @@ class ParseGatePolicyTests(unittest.TestCase):
             return records, len(calls)
 
         # The second layout moves a cut after "Rev." whose first piece does not
-        # fit a 1600-token context, so each proposed piece is analysed.
+        # fit a 2800-token context, so each proposed piece is analysed.
         relocated = (f"{PARSED}{CARD} {QUOTE} {HEARD} " + "Mira saw the dog sleeping by the old gate. " * 40
                      + "Mira hurried past the Rev.")
+        with self.assertRaisesRegex(worker.TokenBudgetError, "Pass-1"):
+            chunk(relocated + " Alder. Mira went home.", len(relocated), 1600)
         for label, text, size, context in (
                 ("bounded", source, 40000, 4096),
-                ("relocated_cut", relocated + " Alder. Mira went home.", len(relocated), 1600),
+                ("relocated_cut", relocated + " Alder. Mira went home.", len(relocated), 2800),
                 # A chunk before the moved cut is read only for its quote depth.
                 ("later_relocated_cut", f"{PARSED}{CARD} {QUOTE} {HEARD}\n\n{relocated} Alder. Mira went home.",
-                 len(relocated), 1600)):
+                 len(relocated), 2800)):
             auto_records, auto_calls = chunk(text, size, context)
             self.assertGreater(len(auto_records), 1)
             self.assertGreater(auto_calls, 0)
