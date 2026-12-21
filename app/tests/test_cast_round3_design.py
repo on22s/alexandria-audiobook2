@@ -1961,11 +1961,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             [("ALICE", ()), ("BOB", ()), ("CLARA", ()), ("DORA", ("NADIA",))],
             _rows_summary(chain_merged))
 
-        # Punctuation-only alias on a freshly disputed prior-alias row counts as no alias (no new row or refusal).
+        # Punctuation-only alias on a freshly disputed prior-alias row counts as no alias (no new row or refusal),
+        # while still reporting the genuine competing claim on the prior alias.
         punct_merged, punct_dropped, punct_contested, punct_refusal, punct_disputed = cast_list._resolve_cast_window(
             w1, [{"name": "BOB", "aliases": ["CLARA"]}, {"name": "CLARA", "aliases": ["---"]}], frozenset())
         self.assertIsNone(punct_refusal)
-        self.assertEqual(frozenset(), punct_disputed)
+        self.assertEqual(frozenset({"clara"}), punct_disputed)
         self.assertEqual([("ALICE", ()), ("BOB", ())], _rows_summary(punct_merged))
         self.assertEqual(frozenset({"clara"}), punct_contested)
         self.assertEqual(
@@ -2167,7 +2168,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual([("ALICE", ()), ("BOB", ())], _rows_summary(preview))
         self.assertEqual({"marta"}, conflicts)
         self.assertFalse(retry)
-        self.assertEqual(frozenset(), disputed)
+        self.assertEqual(frozenset({"marta"}), disputed)
         after_w2, _, contested_w2 = cast_list.merge_cast_window(w1, w2)
         self.assertEqual(frozenset({"marta"}), contested_w2)
         prior_w2 = {
@@ -3074,9 +3075,9 @@ class CastWindowContractTests(unittest.TestCase):
             ("explicit_split_repeated_on_retry",
              [first, separating, [{"name": "ALICE", "aliases": []}, *retry_short]],
              {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2]),
-            ("unrelated_group_dropped_nonrow_claim",
+            ("unrelated_group_keeps_nonrow_claim",
              [first, [{"name": "BOB", "aliases": ["CLARA"]}, {"name": "THE GUARDS", "aliases": ["EVE", "DORA"]}], retry_short],
-             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2]),
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2]),
             ("step1_group_step2_dispute_step3_clarify",
              [first, separating,
               [{"name": "THE GUARDS", "aliases": ["CLARA", "EVE"]}, {"name": "CLARA", "aliases": ["NADIA"]}],
@@ -3125,6 +3126,234 @@ class CastWindowContractTests(unittest.TestCase):
             self.assertEqual((0, True), (code, out.exists()))
             self.assertEqual({"DORA": "ALICE", "FAY": "ALICE", "NADIA": "CLARA", "EVE": "THE GUARDS"},
                              load_cast(out)["alias_to_name"])
+
+    def test_genuine_competing_claim_persists_into_retry_without_disputed_row(self):
+        from three_pass_generate import load_cast
+        initial = [{"name": "ALICE", "aliases": ["CLARA"]}, {"name": "BOB", "aliases": []}]
+        claim = {"name": "BOB", "aliases": ["CLARA"]}
+        bad_group = {"name": "THE GUARDS", "aliases": ["EVE", "DORA"]}
+        good_group = {"name": "THE GUARDS", "aliases": ["EVE"]}
+        clara_payload = {"name": "CLARA", "aliases": ["NADIA"]}
+
+        # Direct window preview: genuine competing claims report disputed_prior_keys regardless of row shape.
+        for draft in (
+            [claim, bad_group],
+            [claim, {"name": "CLARA", "aliases": []}, bad_group],
+            [claim, {"name": "CLARA", "aliases": ["CL\u00c1RA"]}, bad_group],
+            [claim, {"name": "CLARA", "aliases": ["---"]}, bad_group],
+        ):
+            _, _, _, refusal, disputed = cast_list._resolve_cast_window(initial, draft, frozenset())
+            self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+            self.assertEqual(frozenset({"clara"}), disputed)
+        _, _, _, refusal, disputed = cast_list._resolve_cast_window(
+            initial, [{"name": "ALICE", "aliases": []}, clara_payload, bad_group], frozenset())
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+        self.assertEqual(frozenset(), disputed)
+
+        sources = (
+            "Then Alice, also called Clara, spoke. Bob was there.",
+            "Then Bob claimed the name Clara. Clara called Nadia. The guards were Eve and Dora.",
+            "Then Clara called Nadia again.",
+        )
+        scenarios = (
+            ("no_clara_row_fwd", [initial, [claim, bad_group], [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("no_clara_row_rev", [initial, [bad_group, claim], [good_group, clara_payload], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("empty_clara_row", [initial, [claim, {"name": "CLARA", "aliases": []}, bad_group],
+                                 [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("self_alias_clara_row", [initial, [claim, {"name": "CLARA", "aliases": ["CL\u00c1RA"]}, bad_group],
+                                      [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("punct_alias_clara_row", [initial, [claim, {"name": "CLARA", "aliases": ["---"]}, bad_group],
+                                       [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("empty_alice_with_claim", [initial, [{"name": "ALICE", "aliases": []}, claim, bad_group],
+                                        [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("group_claims_clara_refused", [initial, [{"name": "THE GUARDS", "aliases": ["CLARA", "EVE", "DORA"]}],
+                                            [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("retry_reasserts_alice", [initial, [claim, bad_group],
+                                       [{"name": "ALICE", "aliases": ["CLARA"]}, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("retry_omits_clara", [initial, [claim, bad_group], [good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("unattested_claim_ignored", [initial, [{"name": "GHOST", "aliases": ["CLARA"]}, bad_group],
+                                          [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("tentative_split_only", [initial, [{"name": "ALICE", "aliases": []}, clara_payload, bad_group],
+                                      [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+        )
+        for tag, replies, expected_map, expected_attempts in scenarios:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(178) + "\n\n" for part in sources), encoding="utf-8")
+                client = Client(replies)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "180")
+                self.assertEqual((0, True), (code, out.exists()), tag)
+                self.assertEqual(expected_map, load_cast(out)["alias_to_name"], tag)
+                saved = json.loads(out.read_bytes())
+                self.assertEqual(expected_attempts, [w["attempts"] for w in saved["provenance"]["windows"]], tag)
+
+        # Non-row dispute on CLARA survives a later discarded tentative split on DORA.
+        two_alias_sources = (
+            "Then Alice, also called Clara and Dora, spoke. Bob waited.",
+            "Then Bob claimed Clara while Clara met Nadia, Dora met Fay, and the guards called Eve and Gina.",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text("".join(part.ljust(178) + "\n\n" for part in two_alias_sources), encoding="utf-8")
+            client = Client([
+                [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}, {"name": "BOB", "aliases": []}],
+                [claim, {"name": "THE GUARDS", "aliases": ["EVE", "GINA"]}],
+                [{"name": "ALICE", "aliases": []}, {"name": "DORA", "aliases": ["FAY"]},
+                 {"name": "THE GUARDS", "aliases": ["EVE", "GINA"]}],
+                [clara_payload, {"name": "DORA", "aliases": ["FAY"]}, good_group],
+            ])
+            with patch("generate_script.get_response_log_path",
+                       return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, "--incremental", "--source-chars", "180")
+            self.assertEqual((0, True), (code, out.exists()))
+            self.assertEqual({"DORA": "ALICE", "FAY": "ALICE", "NADIA": "CLARA", "EVE": "THE GUARDS"},
+                             load_cast(out)["alias_to_name"])
+
+    def test_singular_multipart_compound_ages_ordinals_and_large_scale_count(self):
+        from three_pass_generate import load_cast
+        for rest, expected in (
+            (["old"], False),
+            (["year", "new"], False),
+            (["year", "old", "extra"], False),
+            (["year", "old"], True),
+            (["second", "old"], True),
+            (["forty", "old"], False),
+            (["several", "old"], False),
+            (["many", "old"], False),
+            (["something", "year", "old"], True),
+            (["odd", "year", "old"], True),
+            (["plus", "year", "old"], True),
+            (["ish", "year", "old"], True),
+            (["or", "so", "year", "old"], True),
+            (["or", "red", "year", "old"], False),
+            (["and", "so", "year", "old"], False),
+            (["or", "so", "extra", "year", "old"], False),
+            (["so", "year", "old"], False),
+            (["or", "year", "old"], False),
+            (["thirty", "something", "year", "old"], False),
+            (["retired", "year", "old"], False),
+        ):
+            with self.subTest(rest=rest):
+                self.assertIs(expected, cast_list._is_hyphenated_compound_age(rest))
+
+        singular_mods = (
+            "THIRTY-SOMETHING-YEAR-OLD",
+            "TWENTY-ODD-YEAR-OLD",
+            "FORTY-PLUS-YEAR-OLD",
+            "THIRTY-ISH-YEAR-OLD",
+            "TWENTY-OR-SO-YEAR-OLD",
+            "30-SOMETHING-YEAR-OLD",
+            "TWO-HUNDRED-SOMETHING-YEAR-OLD",
+            "1,000-PLUS-YEAR-OLD",
+            "THIRTY-SOMETHING-MONTH-OLD",
+            "TWO-SECOND-OLD",
+            "TWO-SOMETHING-YEAR-OLD",
+            "TWENTY-FIRST-RANKED",
+            "TWENTY-SECOND-PLACED",
+            "ONE-HUNDRED-TWENTIETH-RATED",
+            "TWO-HUNDRED-TWENTIETH-RATED",
+            "TWO-TRILLIONTH-SEEDED",
+            "20-FIRST-RANKED",
+            "THIRTY-YEAR-OLD",
+            "TWENTY-TWO-YEAR-OLD",
+            "TWENTY-FIRST",
+            "TWO-FACED",
+        )
+        for mod in singular_mods:
+            for hyph in ("-", "\u2010", "\u2011", "\u2212"):
+                if hyph != "-" and mod not in (
+                    "THIRTY-SOMETHING-YEAR-OLD", "TWENTY-ODD-YEAR-OLD",
+                    "FORTY-PLUS-YEAR-OLD", "TWENTY-FIRST-RANKED",
+                ):
+                    continue
+                label = "THE " + mod.replace("-", hyph) + " EX-MRS"
+                with self.subTest(label=label):
+                    self.assertIs(False, cast_list._is_cast_group_or_plural_label(label))
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label("THE 1\u2009001,002ND EX-MRS"))
+
+        for bad in (
+            "THE TWO\u2015RETIRED EX-MRS",
+            "THE TWENTY\u2014SECOND EX-MRS",
+            "THE TWENTY\u2015TWO-YEAR-OLD EX-MRS",
+            "THE TWO\u2015FORTY-YEAR-OLD EX-MRS",
+            "THE TWO\u2015RED-HAIRED EX-MRS",
+            "THE TWO\u2014THIRTY-YEAR-OLD EX-MRS",
+            "THE THIRTY\u2014SOMETHING-YEAR-OLD EX-MRS",
+            "THE TWENTY\u2014FIRST-RANKED EX-MRS",
+            "THE TWO-FORTY-YEAR-OLD EX-MRS",
+            "THE TWO-FORTY-OLD EX-MRS",
+            "THE TWO-SEVERAL-OLD EX-MRS",
+            "THE TWO-MANY-OLD EX-MRS",
+            "THE TWO-THIRTY-SOMETHING-YEAR-OLD EX-MRS",
+            "THE TWO-RETIRED-YEAR-OLD EX-MRS",
+            "THE TWO-OR-RED-YEAR-OLD EX-MRS",
+            "THE TWO-AND-SO-YEAR-OLD EX-MRS",
+            "THE TWO-PLUS-RETIRED-YEAR-OLD EX-MRS",
+            "THE THIRTY-SOMETHING-YEAR-NEW EX-MRS",
+            "THE THIRTY-SOMETHING-YEAR-OLD-EXTRA EX-MRS",
+            "THE TWENTY-FIRST-RANKED-EXTRA EX-MRS",
+            "THE TWO-FIRST-RATED EX-MRS",
+            "THE TWO-FIRST-RANKED EX-MRS",
+            "THE TWO-SECOND-RANKED EX-MRS",
+            "THE TWENTY-TWENTIETH-RANKED EX-MRS",
+            "THE TWENTY-FIRST-ACTING EX-MRS",
+            "THE TWO-RED-HAIRED EX-MRS",
+            "THE TWO-OLD EX-MRS",
+        ):
+            with self.subTest(bad=bad):
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(bad))
+
+        for label, expect_refused in (
+            ("THE THIRTY-SOMETHING-YEAR-OLD EX-MRS", False),
+            ("THE TWENTY-ODD-YEAR-OLD EX-MRS", False),
+            ("THE FORTY-PLUS-YEAR-OLD EX-MRS", False),
+            ("THE TWENTY-OR-SO-YEAR-OLD EX-MRS", False),
+            ("THE TWENTY-FIRST-RANKED EX-MRS", False),
+            ("THE TWO-HUNDRED-TWENTIETH-RATED EX-MRS", False),
+            ("THE TWO\u2015RETIRED EX-MRS", True),
+            ("THE TWENTY\u2014SECOND EX-MRS", True),
+            ("THE TWO-FORTY-OLD EX-MRS", True),
+            ("THE TWO-SEVERAL-OLD EX-MRS", True),
+            ("THE TWO-RETIRED-YEAR-OLD EX-MRS", True),
+            ("THE TWENTY-FIRST-RANKED-EXTRA EX-MRS", True),
+        ):
+            rows = [{"name": label, "aliases": ["NELL", "ROSE"]}]
+            text = f"Then {label}, also called Nell and Rose, came in alone."
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(cli_label=label, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    client = Client([rows] * 3)
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    if expect_refused:
+                        self.assertEqual((1, 3, False), (code, len(client.requests), out.exists()))
+                    else:
+                        self.assertEqual((0, 1, True), (code, len(client.requests), out.exists()))
+                        self.assertEqual({"NELL": label, "ROSE": label}, load_cast(out)["alias_to_name"])
+
+        # Cosmic Ray C23 (>256 parts exceeds CPython's small-int cache so `is` diverges from `==`).
+        big_count = "-".join(["THOUSAND"] * 257)
+        big_label = f"THE {big_count} OF US"
+        self.assertEqual(["the", big_count.lower(), "of", "us"],
+                         list(cast_list._iter_group_tokens(big_label)))
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label(big_label))
 
 
 if __name__ == "__main__":

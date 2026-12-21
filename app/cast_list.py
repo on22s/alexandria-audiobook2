@@ -132,6 +132,7 @@ _GROUP_TENS_OR_TEENS_ORDINALS = frozenset({
     "seventieth", "eightieth", "ninetieth",
 })
 _GROUP_SCALE_ORDINALS = frozenset(f"{scale}th" for scale in _GROUP_CARDINAL_SCALES)
+_GROUP_AGE_APPROXIMATORS = frozenset({"something", "odd", "plus", "ish"})
 _GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
 _GROUP_PREPOSITIONS = frozenset({
     "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
@@ -300,6 +301,18 @@ def _is_hyphenated_compound_ordinal(value, part):
     return False
 
 
+def _is_hyphenated_compound_age(rest):
+    """True when ``rest`` finishes a singular compound age ending in ``old``."""
+    if len(rest) < 2 or rest[-1] != "old":
+        return False
+    prefix = rest[:-2]
+    if not prefix:
+        return (_consume_cardinal_span(rest, 0)[0] is None
+                and rest[0] not in _GROUP_PLURAL_DETERMINERS)
+    return (prefix == ["or", "so"]
+            or (len(prefix) == 1 and prefix[0] in _GROUP_AGE_APPROXIMATORS))
+
+
 def _iter_group_tokens(text):
     """Separate leading counts from words, keeping true hyphenated adjectives and ordinals intact."""
     for word in _GROUP_WORD_TOKEN_RE.findall(_normalize_group_dashes(text.lower(), separate_names=True)):
@@ -315,10 +328,12 @@ def _iter_group_tokens(text):
             if value is None or count_end == len(parts):
                 break
             rest = parts[count_end:]
-            # TWO-FACED, TWENTY-YEAR-OLD and TWENTY-FIRST describe one person.
+            # Keep singular modifiers intact: TWO-FACED, TWENTY-FIRST(-RANKED), and (THIRTY-SOMETHING-)YEAR-OLD.
             if ((len(rest) == 1 and (rest[0].endswith("ed")
                                      or _is_hyphenated_compound_ordinal(value, rest[0])))
-                    or (len(rest) == 2 and rest[1] == "old")):
+                    or (len(rest) == 2 and _is_hyphenated_compound_ordinal(value, rest[0])
+                        and rest[1].endswith("ed"))
+                    or _is_hyphenated_compound_age(rest)):
                 break
             yield "-".join(parts[:count_end])
             parts = rest
@@ -1246,10 +1261,10 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     group_names = set()
     accepted_by_name = {}
     existing_keys_by_name = {}
-    ambiguous_owners = set()
+    ambiguous_owner = False
     for name, raw_label, label_key, aliases in resolved_rows:
         if label_key in disputed_prior_keys:
-            ambiguous_owners.add(label_key)
+            ambiguous_owner = True
         if (_is_cast_group_or_plural_label(name)
                 or _is_cast_group_or_plural_label(raw_label)
                 or any(_is_cast_group_or_plural_label(a) for a in by_name[name]["aliases"])):
@@ -1304,10 +1319,10 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                 by_name[name]["aliases"].append(alias)
     refusal_reason = (
         _GROUP_TOO_MANY_ALIASES_REASON if group_refused
-        else _AMBIGUOUS_ROW_OWNER_REASON if ambiguous_owners
+        else _AMBIGUOUS_ROW_OWNER_REASON if ambiguous_owner
         else None
     )
-    return merged, dropped, contested_in | newly_contested, refusal_reason, frozenset(ambiguous_owners)
+    return merged, dropped, contested_in | newly_contested, refusal_reason, frozenset(disputed_prior_keys)
 
 
 def _finalize_whole_book_cast(cast, text):
