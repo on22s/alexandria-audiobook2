@@ -1244,11 +1244,23 @@ async function runAudit() {
                   }
                   return local;
                 };
+                // Boxless display: contents ancestors do not apply local
+                // transforms, perspective, transform-style, or grouping styles.
+                const nextBoxAncestor = (start) => {
+                  for (let candidate = start; candidate; candidate = candidate.parentElement) {
+                    const candidateCss = getComputedStyle(candidate);
+                    if (candidateCss.display !== 'contents') {
+                      return { node: candidate, css: candidateCss };
+                    }
+                  }
+                  return null;
+                };
                 let matrix = identity;
                 let projective = false;
                 let hasTiltZ = false;
-                for (let node = el; node; node = node.parentElement) {
-                  const css = getComputedStyle(node);
+                let node = el;
+                let css = s;
+                while (node) {
                   const local = localMatrix(css);
                   if (!local || Math.abs(local[12]) > 1e-9 || Math.abs(local[13]) > 1e-9) {
                     projective = true;
@@ -1258,24 +1270,25 @@ async function runAudit() {
                     hasTiltZ = true;
                   }
                   matrix = mul4(local, matrix);
-                  const parent = node.parentElement;
-                  if (parent) {
-                    const parentCss = getComputedStyle(parent);
-                    if (parentCss.perspective && parentCss.perspective !== 'none') {
-                      const dist = parseFloat(parentCss.perspective);
+                  const next = nextBoxAncestor(node.parentElement);
+                  if (next) {
+                    if (next.css.perspective && next.css.perspective !== 'none') {
+                      const dist = parseFloat(next.css.perspective);
                       if (!hasTiltZ && Number.isFinite(dist) && dist > 0) {
+                        // CSS Transforms L2 clamps perspective distances below 1px to 1px.
+                        const clampedDist = Math.max(1, dist);
                         matrix = mul4([
                           1, 0, 0, 0,
                           0, 1, 0, 0,
                           0, 0, 1, 0,
-                          0, 0, -1 / dist, 1,
+                          0, 0, -1 / clampedDist, 1,
                         ], matrix);
                       } else {
                         projective = true;
                         break;
                       }
                     }
-                    if (forcesFlattening(parentCss)) {
+                    if (forcesFlattening(next.css)) {
                       if (Math.abs(matrix[12]) > 1e-9 || Math.abs(matrix[13]) > 1e-9 || matrix[15] <= 1e-6) {
                         projective = true;
                         break;
@@ -1290,6 +1303,8 @@ async function runAudit() {
                       hasTiltZ = false;
                     }
                   }
+                  node = next ? next.node : null;
+                  css = next ? next.css : null;
                 }
                 if (!projective && (Math.abs(matrix[12]) > 1e-9 || Math.abs(matrix[13]) > 1e-9 || matrix[15] <= 1e-6)) {
                   projective = true;
