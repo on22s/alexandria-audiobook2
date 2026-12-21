@@ -1097,6 +1097,22 @@ class LogRedactionSecurityTests(unittest.TestCase):
                 'See ((<redacted>))',
             ),
             (
+                '(((((a://b)))))',
+                '(((((<redacted>)))))',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/a%20b?x=1&y=2#frag), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check(a&b)), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'https://relay.example/check(a%20b)',
+                '<redacted>',
+            ),
+            (
                 'Connection closed by vault.example, (https://relay.example/check); retry vault.example',
                 'Connection closed by <redacted>, (<redacted>); retry <redacted>',
             ),
