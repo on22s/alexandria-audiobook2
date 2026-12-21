@@ -356,6 +356,9 @@ class QuoteGate3260Tests(unittest.TestCase):
             "The decree reads thus:",
             "The old decree reads thus:",
             "The royal decree reads thus:",
+            # Issue #3565: internal -ed/-ing substrings pin trailing \b in _AUTO_DOC_MODIFIER.
+            "The federal decree reads thus:",
+            "The single decree reads thus:",
             "The letter reads as follows:",
             "The note read as follows:",
             "The ancient scroll read thus:",
@@ -764,6 +767,11 @@ class QuoteGate3260Tests(unittest.TestCase):
             "Mr. Who'll read as follows:",
             "AndHe read as follows:",
             "ThenMr. Hale read as follows:",
+            # Issue #3565: pin '?' vs '*' in _AUTO_GROUNDED_SUBJECT and '-', "'", '’' in _AUTO_DOC_MODIFIER.
+            "And then he read as follows:",
+            "The half-whispered note read as follows:",
+            "The o'erlooked note read as follows:",
+            "The o’erlooked note read as follows:",
         )
         for lead in speech_leads:
             for opener, closer in (('"', '"'), ("“", "”")):

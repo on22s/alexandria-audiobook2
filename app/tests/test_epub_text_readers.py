@@ -85,7 +85,7 @@ class TextReaderTests(unittest.TestCase):
                                                        for k, v in events if k in ('text', 'space')))
                     for rows, tree in self.check_builds(raw, parts):
                         self.assertEqual(3, len(rows))
-                        self.assertEqual(1, len(tree.findall(f'.//{{*}}{tag}')))
+                        self.assertEqual(1, len(tree.findall(f'.//{{*}}{root}')))
 
     def test_xml_graphic_names_stay_case_sensitive(self):
         self.check_readers(
@@ -100,7 +100,7 @@ class TextReaderTests(unittest.TestCase):
                     ['One. Two.'], 'text/html')
                 rows, tree = _clips(_build(raw, parts, qwen=True)[0])
                 self.assertEqual(parts, [row[1] for row in rows])
-                self.assertEqual(1, len(tree.findall(f'.//{{*}}{tag}')))
+                self.assertEqual(1, len(tree.findall('.//{*}svg')))
 
     def test_prose_beside_svg_keeps_its_sentence_target(self):
         for body in (f'First. <svg xmlns="{SVG}"><text>Last.</text></svg>',

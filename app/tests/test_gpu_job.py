@@ -710,6 +710,80 @@ class DirtyTreeGateTest(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             return handle.read()
 
+    def _assert_large_dirty_repo_refuses_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo_dir = os.path.join(directory, "repo")
+            os.makedirs(repo_dir)
+            script = os.path.join(repo_dir, "gpu_job.sh")
+            shutil.copy(GPU_JOB, script)
+            copy_gpu_owner(repo_dir)
+            os.chmod(script, 0o755)
+            git_env = get_isolated_git_environment()
+
+            def git(*args):
+                subprocess.run(["git", "-C", repo_dir, *args], check=True,
+                               capture_output=True, env=git_env)
+
+            git("init", "-q")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "T")
+            with open(os.path.join(repo_dir, ".gitignore"), "w", encoding="utf-8") as handle:
+                handle.write("/queue.log\n/queue.log.*\n/gpu.lock\n/pending/\n/progress/\n/dirty_patches/\n")
+            rel_dir = os.path.join("src", "a" * 40, "b" * 40, "c" * 40)
+            abs_dir = os.path.join(repo_dir, rel_dir)
+            os.makedirs(abs_dir, exist_ok=True)
+            tracked = []
+            for index in range(2200):
+                path = os.path.join(abs_dir, f"f_{index:04d}.txt")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("base\n")
+                tracked.append(path)
+            git("add", "gpu_job.sh", ".gitignore", "alexandria_file_lock.py",
+                "app/gpu_queue_owner.py", "app/subprocess_ownership.py",
+                "app/gpu_progress.py", "run_chains/lib", "src")
+            git("commit", "-qm", "many tracked files")
+            for path in tracked:
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("dirty\n")
+
+            status = subprocess.run(
+                ["git", "-C", repo_dir, "status", "--porcelain", "--untracked-files=no"],
+                check=True, capture_output=True, env=git_env,
+            )
+            self.assertGreater(len(status.stdout), 300_000)
+
+            full = run_bash_fixture(
+                [script, "--print-source-state", repo_dir],
+                capture_output=True, timeout=60, env=git_env,
+            )
+            self.assertEqual(0, full.returncode, full.stderr)
+            self.assertEqual(b"", full.stderr)
+            fields = full.stdout.split(b"\0")
+            expected_state = fields[0].decode("ascii")
+            self.assertRegex(expected_state, r"^dirty:[0-9a-f]{12}$")
+            self.assertEqual(2200, len(fields[1].splitlines()))
+            self.assertEqual(b"", fields[2])
+
+            for label, cmd in (
+                ("default", [get_bash_executable(), get_bash_path(script), "probe", "true"]),
+                ("sigign", [get_bash_executable(), "-c", 'trap "" PIPE; exec "$@"', "_",
+                            get_bash_path(script), "probe", "true"]),
+            ):
+                with self.subTest(case="large_dirty_repo_no_broken_pipe", mode=label):
+                    qlog = os.path.join(directory, f"queue_{label}.log")
+                    env = isolated_env(directory, GPU_QLOG=qlog)
+                    env.pop("ALLOW_DIRTY_TREE", None)
+                    result = subprocess.run(
+                        cmd, env=env, capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(5, result.returncode, result.stderr)
+                    self.assertNotIn("broken pipe", result.stderr.lower())
+                    with open(qlog, encoding="utf-8") as handle:
+                        log = handle.read()
+                    self.assertIn(f"tree={expected_state}", log)
+                    self.assertIn("REFUSED", log)
+                    self.assertNotIn("START", log)
+
     @requires_linux_queue_tools
     def test_a_dirty_tree_is_refused_and_the_command_never_runs(self):
         self._make_repo(dirty=True)
@@ -718,6 +792,7 @@ class DirtyTreeGateTest(unittest.TestCase):
         self.assertIn("refusing to run", result.stderr)
         self.assertIn("REFUSED", self._log())
         self.assertNotIn("START", self._log())
+        self._assert_large_dirty_repo_refuses_cleanly()
 
     @requires_linux_queue_tools
     def test_the_refusal_names_what_is_uncommitted(self):
@@ -837,6 +912,11 @@ class SourceStatePortabilityTest(unittest.TestCase):
     this control needs no Linux GPU tooling and skips nowhere.
     """
 
+    def _extract_function(self, name):
+        text = Path(GPU_JOB).read_text(encoding="utf-8")
+        start = text.index(f"{name}() {{")
+        return text[start:text.index("\n}\n", start) + 3]
+
     def source_state_body(self):
         """Executable lines of the function; comments explain, they do not run."""
         text = Path(GPU_JOB).read_text(encoding="utf-8")
@@ -844,6 +924,279 @@ class SourceStatePortabilityTest(unittest.TestCase):
         body = text[start:text.index("\n}\n", start)]
         return "\n".join(line for line in body.splitlines()
                          if not line.lstrip().startswith("#"))
+
+    def _source_state_helpers(self):
+        text = Path(GPU_JOB).read_text(encoding="utf-8")
+        array_lines = []
+        in_array = False
+        for line in text.splitlines():
+            if line.startswith(("SOURCE_TRACKED_PATHS=", "SOURCE_UNTRACKED_PATHS=")):
+                in_array = True
+            if in_array:
+                array_lines.append(line)
+                if line.rstrip().endswith(")"):
+                    in_array = False
+        return "\n".join([
+            "\n".join(array_lines),
+            self._extract_function("get_untracked_source_files"),
+            self._extract_function("source_stat_identity"),
+            self._extract_function("source_content_digest"),
+            self._extract_function("get_source_state"),
+            self._extract_function("tree_state"),
+        ])
+
+    def test_tree_state_handles_large_dirty_status_without_broken_pipe(self):
+        bash = get_bash_executable()
+        env = get_isolated_git_environment()
+        helpers = self._source_state_helpers()
+
+        def run_bash(script, text_mode=False):
+            return subprocess.run(
+                [bash, "-c", script], env=env, capture_output=True,
+                text=text_mode, timeout=60,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            root_arg = shlex.quote(get_bash_path(str(root)))
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=env)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True, env=env)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True, env=env)
+
+            # Clean repo
+            clean_full = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg}\n")
+            self.assertEqual(0, clean_full.returncode, clean_full.stderr)
+            self.assertEqual(b"clean\0\0", clean_full.stdout)
+            clean_only = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg} --state-only\n")
+            self.assertEqual(0, clean_only.returncode, clean_only.stderr)
+            self.assertEqual(b"clean\0", clean_only.stdout)
+            clean_ts = run_bash(f"set -uo pipefail\nREPO={root_arg}\n{helpers}\ntree_state\n", text_mode=True)
+            self.assertEqual(0, clean_ts.returncode, clean_ts.stderr)
+            self.assertEqual("clean", clean_ts.stdout.strip())
+            self.assertEqual("", clean_ts.stderr)
+
+            # Commit 2200 tracked files (~140-byte paths -> >300 KB porcelain status).
+            rel_dir = Path("src") / ("a" * 40) / ("b" * 40) / ("c" * 40)
+            abs_dir = root / rel_dir
+            abs_dir.mkdir(parents=True)
+            tracked = []
+            for index in range(2200):
+                file_path = abs_dir / f"f_{index:04d}.txt"
+                file_path.write_bytes(b"base\n")
+                tracked.append(file_path)
+            subprocess.run(["git", "-C", str(root), "add", "src"], check=True, env=env)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "baseline"], check=True, env=env)
+
+            # Small dirty repo: one tracked edit and one untracked file
+            tracked[0].write_bytes(b"small edit\n")
+            untracked = root / "small untracked.py"
+            untracked.write_bytes(b"x = 1\n")
+            small_full = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg}\n")
+            self.assertEqual(0, small_full.returncode, small_full.stderr)
+            small_fields = small_full.stdout.split(b"\0")
+            small_state = small_fields[0].decode("ascii")
+            self.assertRegex(small_state, r"^dirty:[0-9a-f]{12}$")
+            self.assertIn(b"f_0000.txt", small_fields[1])
+            self.assertEqual([b"small untracked.py", b""], small_fields[2:])
+            small_only = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg} --state-only\n")
+            self.assertEqual(0, small_only.returncode, small_only.stderr)
+            self.assertEqual(f"{small_state}\0".encode("ascii"), small_only.stdout)
+            small_ts = run_bash(f"set -uo pipefail\nREPO={root_arg}\n{helpers}\ntree_state\n", text_mode=True)
+            self.assertEqual(0, small_ts.returncode, small_ts.stderr)
+            self.assertEqual(small_state, small_ts.stdout.strip())
+            self.assertEqual("", small_ts.stderr)
+
+            # Large dirty repo (>300 KB tracked modified status)
+            for file_path in tracked[1:]:
+                file_path.write_bytes(b"dirty edit\n")
+            status = subprocess.run(
+                ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+                check=True, capture_output=True, env=env,
+            )
+            self.assertGreater(len(status.stdout), 300_000)
+
+            large_full = subprocess.run(
+                [bash, get_bash_path(GPU_JOB), "--print-source-state", str(root)],
+                env=env, capture_output=True, timeout=60,
+            )
+            self.assertEqual(0, large_full.returncode, large_full.stderr)
+            self.assertEqual(b"", large_full.stderr)
+            large_fields = large_full.stdout.split(b"\0")
+            large_state = large_fields[0].decode("ascii")
+            self.assertRegex(large_state, r"^dirty:[0-9a-f]{12}$")
+            self.assertEqual(2200, len(large_fields[1].splitlines()))
+            self.assertEqual([b"small untracked.py", b""], large_fields[2:])
+
+            large_only = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg} --state-only\n")
+            self.assertEqual(0, large_only.returncode, large_only.stderr)
+            self.assertEqual(b"", large_only.stderr)
+            self.assertEqual(f"{large_state}\0".encode("ascii"), large_only.stdout)
+
+            for label, trap in (("default", ""), ("sigign", "trap '' PIPE\n")):
+                with self.subTest(mode=label):
+                    ts = run_bash(
+                        f"set -uo pipefail\n{trap}REPO={root_arg}\n{helpers}\ntree_state\n",
+                        text_mode=True,
+                    )
+                    self.assertEqual(0, ts.returncode, ts.stderr)
+                    self.assertEqual(large_state, ts.stdout.strip())
+                    self.assertEqual("", ts.stderr)
+
+                    pipe = run_bash(
+                        f"set -uo pipefail\n{trap}REPO={root_arg}\n{helpers}\n"
+                        "get_source_state \"$REPO\" --state-only | "
+                        "{ local_state=''; IFS= read -r -d '' local_state; printf '%s\\n' \"$local_state\"; }\n"
+                        "ps=(\"${PIPESTATUS[@]}\")\n"
+                        "printf 'PIPESTATUS=%s\\n' \"${ps[*]}\"\n",
+                        text_mode=True,
+                    )
+                    self.assertEqual(0, pipe.returncode, pipe.stderr)
+                    self.assertEqual("", pipe.stderr)
+                    self.assertEqual(
+                        [large_state, "PIPESTATUS=0 0"],
+                        pipe.stdout.strip().splitlines(),
+                    )
+
+            # Invalid extra arguments stay rejected
+            bad_fn = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state {root_arg} --bogus\n", text_mode=True)
+            self.assertEqual(2, bad_fn.returncode)
+            self.assertIn("--state-only", bad_fn.stderr)
+            no_arg = run_bash(f"set -uo pipefail\n{helpers}\nget_source_state\n", text_mode=True)
+            self.assertEqual(2, no_arg.returncode)
+            bad_cli = subprocess.run(
+                [bash, get_bash_path(GPU_JOB), "--print-source-state", str(root), "--state-only"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(2, bad_cli.returncode)
+
+            # Empty producer output makes tree_state fail loudly instead of returning 0.
+            empty_ts = run_bash(
+                f"set -uo pipefail\nREPO={root_arg}\n{helpers}\n"
+                "get_source_state() { return 0; }\n"
+                "tree_state\n",
+                text_mode=True,
+            )
+            self.assertEqual(1, empty_ts.returncode)
+            self.assertEqual("", empty_ts.stdout)
+
+    def test_state_only_handles_large_untracked_and_unknown_branches(self):
+        bash = get_bash_executable()
+        env = get_isolated_git_environment()
+        gss = self._extract_function("get_source_state")
+        ts = self._extract_function("tree_state")
+
+        def run_bash(script, text_mode=False):
+            return subprocess.run(
+                [bash, "-c", script], env=env, capture_output=True,
+                text=text_mode, timeout=60,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            dir_arg = shlex.quote(get_bash_path(directory))
+
+            # Non-repo unknown branch
+            nonrepo_stub = "SOURCE_TRACKED_PATHS=()\ngit() { return 1; }\n"
+            nr_full = run_bash(f"set -uo pipefail\n{gss}\n{nonrepo_stub}\nget_source_state {dir_arg}\n")
+            self.assertEqual(0, nr_full.returncode, nr_full.stderr)
+            self.assertEqual(b"unknown\0\0", nr_full.stdout)
+            nr_only = run_bash(f"set -uo pipefail\n{gss}\n{nonrepo_stub}\nget_source_state {dir_arg} --state-only\n")
+            self.assertEqual(0, nr_only.returncode, nr_only.stderr)
+            self.assertEqual(b"unknown\0", nr_only.stdout)
+
+            # git status failure unknown branch
+            status_fail_stub = (
+                "SOURCE_TRACKED_PATHS=()\n"
+                "git() { case \"$3\" in rev-parse) return 0;; status) return 128;; esac; }\n"
+            )
+            sf_full = run_bash(f"set -uo pipefail\n{gss}\n{status_fail_stub}\nget_source_state {dir_arg}\n")
+            self.assertEqual(0, sf_full.returncode, sf_full.stderr)
+            self.assertEqual(b"unknown\0\0", sf_full.stdout)
+            sf_only = run_bash(f"set -uo pipefail\n{gss}\n{status_fail_stub}\nget_source_state {dir_arg} --state-only\n")
+            self.assertEqual(0, sf_only.returncode, sf_only.stderr)
+            self.assertEqual(b"unknown\0", sf_only.stdout)
+
+            # >300 KB untracked paths branch
+            untracked_stub = r"""
+SOURCE_TRACKED_PATHS=()
+git() {
+    case "$3" in
+        rev-parse|status|diff) return 0 ;;
+        *) return 9 ;;
+    esac
+}
+get_untracked_source_files() {
+    local i
+    for ((i = 0; i < 1600; i++)); do
+        printf 'untracked/%0200d_%04d.py\0' 0 "$i"
+    done
+}
+source_stat_identity() { printf '644:file:%s\n' "$1"; }
+source_content_digest() {
+    if [ "$#" -eq 0 ]; then
+        sha256sum
+    else
+        printf '0000000000000000000000000000000000000000000000000000000000000000  %s\n' "$1"
+    fi
+}
+"""
+            ut_full = run_bash(f"set -uo pipefail\n{gss}\n{untracked_stub}\nget_source_state {dir_arg}\n")
+            self.assertEqual(0, ut_full.returncode, ut_full.stderr)
+            self.assertGreater(len(ut_full.stdout), 300_000)
+            ut_fields = ut_full.stdout.split(b"\0")
+            ut_state = ut_fields[0].decode("ascii")
+            self.assertRegex(ut_state, r"^dirty:[0-9a-f]{12}$")
+            self.assertEqual(1600, len(ut_fields[2:-1]))
+
+            ut_only = run_bash(f"set -uo pipefail\n{gss}\n{untracked_stub}\nget_source_state {dir_arg} --state-only\n")
+            self.assertEqual(0, ut_only.returncode, ut_only.stderr)
+            self.assertEqual(f"{ut_state}\0".encode("ascii"), ut_only.stdout)
+
+            for label, trap in (("default", ""), ("sigign", "trap '' PIPE\n")):
+                with self.subTest(branch="untracked", mode=label):
+                    ut_ts = run_bash(
+                        f"set -uo pipefail\n{trap}REPO={dir_arg}\n{gss}\n{ts}\n{untracked_stub}\ntree_state\n",
+                        text_mode=True,
+                    )
+                    self.assertEqual(0, ut_ts.returncode, ut_ts.stderr)
+                    self.assertEqual(ut_state, ut_ts.stdout.strip())
+                    self.assertEqual("", ut_ts.stderr)
+
+            # >300 KB tracked modified with failing untracked listing (dirty:unknown branch)
+            du_stub = r"""
+SOURCE_TRACKED_PATHS=()
+git() {
+    case "$3" in
+        rev-parse) return 0 ;;
+        status)
+            local i
+            for ((i = 0; i < 1600; i++)); do
+                printf ' M tracked/%0200d_%04d.py\n' 0 "$i"
+            done
+            ;;
+        *) return 9 ;;
+    esac
+}
+get_untracked_source_files() { return 7; }
+"""
+            du_full = run_bash(f"set -uo pipefail\n{gss}\n{du_stub}\nget_source_state {dir_arg}\n")
+            self.assertEqual(0, du_full.returncode, du_full.stderr)
+            self.assertGreater(len(du_full.stdout), 300_000)
+            self.assertEqual(b"dirty:unknown", du_full.stdout.split(b"\0")[0])
+
+            du_only = run_bash(f"set -uo pipefail\n{gss}\n{du_stub}\nget_source_state {dir_arg} --state-only\n")
+            self.assertEqual(0, du_only.returncode, du_only.stderr)
+            self.assertEqual(b"dirty:unknown\0", du_only.stdout)
+
+            for label, trap in (("default", ""), ("sigign", "trap '' PIPE\n")):
+                with self.subTest(branch="dirty_unknown", mode=label):
+                    du_ts = run_bash(
+                        f"set -uo pipefail\n{trap}REPO={dir_arg}\n{gss}\n{ts}\n{du_stub}\ntree_state\n",
+                        text_mode=True,
+                    )
+                    self.assertEqual(0, du_ts.returncode, du_ts.stderr)
+                    self.assertEqual("dirty:unknown", du_ts.stdout.strip())
+                    self.assertEqual("", du_ts.stderr)
 
     def test_get_source_state_avoids_bash4_only_features(self):
         body = self.source_state_body()

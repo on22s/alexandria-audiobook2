@@ -2220,12 +2220,14 @@ def _is_capitalized_name(token):
     nfc = unicodedata.normalize("NFC", token)
     if not nfc or not nfc[0].isupper() or not any(ch.islower() for ch in nfc):
         return False
-    if any(a.isupper() and b.isupper() for a, b in zip(nfc, nfc[1:], strict=False)):
-        return False
-    if len(nfc) >= 2 and nfc[-2].isupper() and nfc[-1] == "s":
-        return False
-    for part in re.split(r"['’-]", nfc)[1:]:
-        if not part or not part[0].isupper() or not any(ch.islower() for ch in part):
+    # Marks left after NFC should not hide adjacent capitals or a plural suffix.
+    letters = "".join(ch for ch in nfc if unicodedata.category(ch) not in ("Mn", "Mc"))
+    for index, part in enumerate(re.split(r"['’ʼ-]", letters)):
+        if not part or not part[0].isupper() or (index and not any(ch.islower() for ch in part)):
+            return False
+        if any(a.isupper() and b.isupper() for a, b in zip(part, part[1:], strict=False)):
+            return False
+        if len(part) >= 2 and part[-2].isupper() and part[-1] == "s":
             return False
     return True
 
@@ -2240,7 +2242,7 @@ def _get_corroborated_names(speaker_names):
         if not is_speaker_merge_allowed(name, name):
             continue
         folded = _fold_speaker_label_key(name)
-        bare = re.sub(r"^(?:the|a|an) ", "", folded)
+        bare = re.sub(r"^(?:the|a|an)[ -]", "", folded)
         if bare != folded and not is_speaker_merge_allowed(bare, bare):
             continue
         allowed.add(folded)
