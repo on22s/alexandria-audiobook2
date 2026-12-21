@@ -858,10 +858,40 @@ class ProviderSplitTests(unittest.TestCase):
         replay_eof.close()
         self.assertEqual(['close'], replay_events)
 
+        class PlainStream(httpx2.SyncByteStream):
+            def __iter__(self):
+                return iter(())
+
+        self.assertIsNone(llm_provider._PrefixReplayStream(PlainStream(), [], eof=True).elapsed)
+        with self.assertRaises(TypeError):
+            llm_provider._PrefixReplayStream(PlainStream(), [], True)
+
+        # Direct _iter_wrapped_streams cycle and termination guards.
+        import itertools
+        leaf = SimpleNamespace()
+        self.assertEqual([leaf], list(itertools.islice(llm_provider._iter_wrapped_streams(leaf), 5)))
+        cyc_a = SimpleNamespace()
+        cyc_b = SimpleNamespace(_stream=cyc_a)
+        cyc_a._stream = cyc_b
+        self.assertEqual([cyc_a, cyc_b], list(itertools.islice(llm_provider._iter_wrapped_streams(cyc_a), 5)))
+
+        # Direct _find_http11_stream and _find_in_memory_bytestream negative guards.
+        valid_h11 = make_conn([])[1]._h11_state
+        valid_net = SimpleNamespace(read=lambda _n, timeout=None: b'')
+        for label, bad_conn in (
+                ('no_h11', SimpleNamespace(_network_stream=valid_net, READ_NUM_BYTES=65536)),
+                ('no_read', SimpleNamespace(_h11_state=valid_h11, _network_stream=SimpleNamespace(), READ_NUM_BYTES=65536)),
+                ('no_read_num_bytes', SimpleNamespace(_h11_state=valid_h11, _network_stream=valid_net))):
+            with self.subTest(bad_http11_conn=label):
+                self.assertIsNone(llm_provider._find_http11_stream(SimpleNamespace(_connection=bad_conn)))
+        bad_bs = httpx2.ByteStream((b'x' for _ in ()))
+        self.assertIsNone(llm_provider._find_in_memory_bytestream(bad_bs))
+
         # Direct unit check: _read_bounded_script_response_body wraps completed HTTP/1.1
-        # streams in _PrefixReplayStream(eof=True) so callers never re-read DONE h11.
-        h_done, conn_done, _, _, _ = make_conn(
-            [], initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\n\r\n{}')
+        # streams in _PrefixReplayStream(eof=True) without issuing another network read.
+        h_done, conn_done, _, _, done_reads = make_conn(
+            [AssertionError('must not read after EndOfMessage')],
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\n\r\n{}')
 
         class DoneHttp11Stream(httpx2.SyncByteStream):
             _connection = conn_done
@@ -872,8 +902,66 @@ class ProviderSplitTests(unittest.TestCase):
 
         done_resp = httpx2.Response(502, stream=DoneHttp11Stream())
         self.assertEqual(b'{}', llm_provider._read_bounded_script_response_body(done_resp))
+        self.assertEqual([], done_reads)
         self.assertIsInstance(done_resp.stream, llm_provider._PrefixReplayStream)
         self.assertTrue(done_resp.stream._eof)
+
+        # Non-SyncByteStream carrying HTTP/1.1 attributes is rejected before peeking.
+        h_fake, conn_fake, _, _, _ = make_conn(
+            [], initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\n\r\n{}')
+
+        class FakeNotSyncWithH11:
+            _connection = conn_fake
+            _request = h_fake._request
+
+            def __iter__(self):
+                raise AssertionError('non-SyncByteStream must not be entered')
+
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            SimpleNamespace(is_stream_consumed=False, stream=FakeNotSyncWithH11(), headers={})))
+
+        # content-encoding lexicographically below "identity" (e.g. gzip) is rejected on ByteStream.
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-encoding': 'gzip'}, stream=httpx2.ByteStream(seed_raw))))
+
+        # _read_bounded_script_response_body forwards http11_stream request timeout and
+        # leaves response.stream unwrapped when 0 bytes were read and EOF was not reached.
+        h_zero, conn_zero, _, _, zero_reads = make_conn(
+            [AssertionError('must not read with zero request read timeout')],
+            req_read_timeout=0.0,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+
+        class ZeroTimeoutHttp11Stream(httpx2.SyncByteStream):
+            _connection = conn_zero
+            _request = h_zero._request
+
+            def __iter__(self):
+                raise AssertionError('must not iterate unread stream')
+
+        zero_stream = ZeroTimeoutHttp11Stream()
+        zero_resp = httpx2.Response(502, stream=zero_stream)
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0):
+            self.assertIsNone(llm_provider._read_bounded_script_response_body(zero_resp))
+        self.assertEqual([], zero_reads)
+        self.assertIs(zero_resp.stream, zero_stream)
+
+        # Content-Length: 0 HTTP/1.1 stream (chunks=[], reached_eof=True) is still wrapped with eof=True.
+        h_empty, conn_empty, _, _, empty_reads = make_conn(
+            [AssertionError('must not read after Content-Length: 0')],
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n')
+
+        class EmptyHttp11Stream(httpx2.SyncByteStream):
+            _connection = conn_empty
+            _request = h_empty._request
+
+            def __iter__(self):
+                raise AssertionError('must not re-enter completed empty HTTP/1.1 stream')
+
+        empty_resp = httpx2.Response(502, stream=EmptyHttp11Stream())
+        self.assertEqual(b'', llm_provider._read_bounded_script_response_body(empty_resp))
+        self.assertEqual([], empty_reads)
+        self.assertIsInstance(empty_resp.stream, llm_provider._PrefixReplayStream)
+        self.assertTrue(empty_resp.stream._eof)
 
         # Real TCP rewind()==False: lossless replay, closed response, zero leaked pool slots.
         from openai import InternalServerError
@@ -1082,6 +1170,94 @@ class ProviderSplitTests(unittest.TestCase):
         self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
         self.assertEqual(1, len(read_calls))
         self.assertEqual(h11.SEND_RESPONSE, conn._h11_state.their_state)
+
+        # Negative req_read_timeout is ignored so the default 0.25s budget still runs.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [socket.timeout('slow')], req_read_timeout=-0.5,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0):
+            self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([0.25], read_calls)
+
+        # If sock.gettimeout() fails with OSError, finally must not call sock.settimeout(None).
+        h_stream, conn, _, timeout_calls, read_calls = make_conn(
+            [socket.timeout('slow')], req_read_timeout=0.05,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        def fail_gettimeout():
+            raise OSError('no timeout')
+        bad_sock = SimpleNamespace(
+            gettimeout=fail_gettimeout,
+            settimeout=lambda value: timeout_calls.append(value),
+        )
+        conn._network_stream.get_extra_info = lambda name: bad_sock if name == 'socket' else None
+        self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual(1, len(read_calls))
+        self.assertEqual([], timeout_calls)
+
+        # Exact 8193-byte HTTP/1.1 body exceeds _SCRIPT_REFUSAL_MAX_BYTES even in one Data event.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [AssertionError('must not read after oversize')],
+            initial_bytes=(f'HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(over_8193)}\r\n\r\n'.encode()
+                           + over_8193))
+        self.assertEqual(([over_8193], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([], read_calls)
+
+        # Clock strictly past deadline right after a Data event stops before the next chunk.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [], req_read_timeout=0.25,
+            initial_bytes=(b'HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\n\r\n'
+                           b'5\r\nhello\r\n5\r\nworld\r\n'))
+        with patch.object(llm_provider.time, 'monotonic',
+                          side_effect=itertools.chain([10.0], itertools.repeat(10.30))):
+            self.assertEqual(([b'hello'], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([], read_calls)
+
+        # h11.PAUSED is treated as EOF without issuing a network read.
+        h_paused, conn_paused, _, _, paused_reads = make_conn(
+            [AssertionError('must not read on PAUSED')])
+        conn_paused._h11_state = SimpleNamespace(next_event=lambda: h11.PAUSED)
+        self.assertEqual(([], True), llm_provider._peek_http11_body(h_paused, conn_paused))
+        self.assertEqual([], paused_reads)
+
+        # Any unexpected h11 event stops immediately with eof=False instead of looping.
+        ev_iter = iter([object()])
+        h_other, conn_other, _, _, other_reads = make_conn(
+            [AssertionError('must not read on unexpected event')])
+        def next_unexpected():
+            try:
+                return next(ev_iter)
+            except StopIteration:
+                raise AssertionError('looped past unexpected h11 event') from None
+        conn_other._h11_state = SimpleNamespace(next_event=next_unexpected)
+        self.assertEqual(([], False), llm_provider._peek_http11_body(h_other, conn_other))
+        self.assertEqual([], other_reads)
+
+        # Clock strictly past deadline on NEED_DATA avoids calling network_stream.read().
+        h_past, conn_past, _, _, past_reads = make_conn(
+            [AssertionError('must not read when remaining < 0')],
+            req_read_timeout=0.25,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        with patch.object(llm_provider.time, 'monotonic', side_effect=[10.0, 10.30]):
+            self.assertEqual(([], False), llm_provider._peek_http11_body(h_past, conn_past))
+        self.assertEqual([], past_reads)
+
+        # Empty read while their_state is SEND_BODY feeds EOF to h11 so close-delimited body completes.
+        h_close, conn_close, _, _, close_reads = make_conn(
+            [b''], initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\n\r\n{}')
+        self.assertEqual(([b'{}'], True), llm_provider._peek_http11_body(h_close, conn_close))
+        self.assertEqual(1, len(close_reads))
+
+        # Non-empty read while their_state is SEND_RESPONSE is still passed to receive_data().
+        received_send_resp = []
+        h_sr, conn_sr, _, _, sr_reads = make_conn([b'x'])
+        conn_sr._h11_state = SimpleNamespace(
+            their_state=h11.SEND_RESPONSE,
+            next_event=lambda: h11.PAUSED if received_send_resp else h11.NEED_DATA,
+            receive_data=lambda data: received_send_resp.append(data),
+        )
+        self.assertEqual(([], True), llm_provider._peek_http11_body(h_sr, conn_sr))
+        self.assertEqual(1, len(sr_reads))
+        self.assertEqual([b'x'], received_send_resp)
 
     @staticmethod
     def _read_http_request(conn):
