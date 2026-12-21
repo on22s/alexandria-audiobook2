@@ -239,9 +239,19 @@ class BatchReplacementTests(unittest.TestCase):
             self.assertEqual([], list(self.root.glob("annotated_script.json.bak-*")))
             command.extend(["--batch-source-snapshot", str(self.source),
                             hashlib.sha256(self.source.read_bytes()).hexdigest(), "--batch-backup-output"])
-            run_worker(self.root, command, NEW)
+            log = run_worker(self.root, command, NEW)
             backups = list(self.root.glob("annotated_script.json.bak-*"))
             self.assertEqual([OLD], [path.read_bytes() for path in backups])
+            self.assertIn(f"Backed up existing script as '{backups[0].name}'.", log.splitlines())
+            # When the active script does not exist yet, --batch-backup-output creates no backup.
+            backups[0].unlink()
+            active.unlink()
+            with patch.object(worker, "backup_file_with_timestamp",
+                              return_value=str(self.root / "annotated_script.json.bak-unexpected")) as backup_fn:
+                missing_log = run_worker(self.root, command, NEW)
+            backup_fn.assert_not_called()
+            self.assertEqual([], list(self.root.glob("annotated_script.json.bak-*")))
+            self.assertFalse(any("Backed up existing script" in line for line in missing_log.splitlines()))
 
     def test_backups_restore_exact_bytes_or_remove_previously_absent_metadata(self):
         for prior in (META, b"", b"damaged", None):
@@ -500,6 +510,15 @@ class BatchReplacementTests(unittest.TestCase):
             run_worker(self.root, active_cmd, NEW)
         saved_recovery.assert_not_called()
 
+        # Non-replacement saved-book runs (without --batch-backup-output) must not call saved-book recovery.
+        fresh = self.library / "fresh.json"
+        fresh_cmd = script.build_generate_script_command(str(self.source), output_path=str(fresh))
+        fresh_cmd.extend(["--batch-source-snapshot", str(self.source),
+                          hashlib.sha256(self.source.read_bytes()).hexdigest()])
+        with patch.object(books, "ensure_saved_book_state") as saved_recovery:
+            run_worker(self.root, fresh_cmd, NEW)
+        saved_recovery.assert_not_called()
+
     def test_crashed_replacement_subprocess_retries_cleanly_under_both_journal_protocols(self):
         from tests.test_recovery_validation_matrix import _Harness, _factory, _payloads
 
@@ -666,6 +685,9 @@ class BatchReplacementTests(unittest.TestCase):
                 self.assertTrue((lib / books.JOURNAL).exists())
                 if portable_v3:
                     self.assertFalse(out.exists())
+                pre_retry_baks = sorted(lib.glob("book.json.bak-*"))
+                if point == "committed":
+                    self.assertEqual(1, len(pre_retry_baks))
 
                 # Retry directly BEFORE any library load or list call.
                 state2 = {"logs": [], "tasks": [{}], "workers": 1}
@@ -681,11 +703,21 @@ class BatchReplacementTests(unittest.TestCase):
 
                 script_baks = sorted(lib.glob("book.json.bak-*"))
                 self.assertEqual(2 if point == "committed" else 1, len(script_baks))
-                self.assertEqual(old_script, script_baks[0].read_bytes())
-                first_suffix = script_baks[0].name[len(out.name):]
+                # Identify the first backup explicitly rather than relying on
+                # lexicographic sort across utils.get_timestamped_backup_path's
+                # strftime/time_ns second-boundary split.
+                prior_bak = pre_retry_baks[0] if point == "committed" else script_baks[0]
+                self.assertEqual(old_script, prior_bak.read_bytes())
+                first_suffix = prior_bak.name[len(out.name):]
                 self.assertEqual(old_meta, (lib / (meta.name + first_suffix)).read_bytes())
                 self.assertEqual(old_cues, (lib / (cues.name + first_suffix)).read_bytes())
                 self.assertEqual(old_ledger, (lib / (ledger.name + first_suffix)).read_bytes())
+                if point == "committed":
+                    retry_bak = next(p for p in script_baks if p != prior_bak)
+                    self.assertEqual(out.read_bytes(), retry_bak.read_bytes())
+                    retry_suffix = retry_bak.name[len(out.name):]
+                    self.assertTrue((lib / (cues.name + retry_suffix + ".absent")).is_file())
+                    self.assertTrue((lib / (ledger.name + retry_suffix + ".absent")).is_file())
 
                 api = FastAPI()
                 api.include_router(scripts_library.router)
