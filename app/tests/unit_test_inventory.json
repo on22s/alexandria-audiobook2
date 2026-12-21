@@ -24581,6 +24581,7 @@
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_untrusted_schema_substitution_does_not_hide_valid_history"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_validation_limits_and_canonical_tags"
     , "tests.test_voice_candidate_trace.TraceTests.test_atomic_failure_symlinks_and_independent_sinks"
+    , "tests.test_voice_candidate_trace.TraceTests.test_cli_design_refuses_stale_book_without_emitting_events"
     , "tests.test_voice_candidate_trace.TraceTests.test_cli_steps_match_each_saved_design"
     , "tests.test_voice_candidate_trace.TraceTests.test_concurrent_creation_and_unchanged_fields"
     , "tests.test_voice_candidate_trace.TraceTests.test_concurrent_edits_and_removed_speakers_win"

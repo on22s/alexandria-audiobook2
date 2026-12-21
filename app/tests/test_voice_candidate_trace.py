@@ -139,6 +139,9 @@ class TraceTests(unittest.TestCase):
         self.assertEqual([event], self.report())
         self.path.write_bytes(self.path.read_bytes() + b" ")
         self.assertEqual([], self.report())
+        self.assertEqual([], vc._read_candidate_events(self.root))
+        (self.root / vc._SEQ_FILE).unlink(missing_ok=True)
+        self.assertEqual(1, vc.reserve_candidate_event_seqs(self.root))
         with patch.object(vc, "get_candidate_events", side_effect=OSError(SECRET)):
             self.assertEqual([], self.report())
 
@@ -268,6 +271,25 @@ class TraceTests(unittest.TestCase):
                          [e["action"] for e in events])
         self.assertEqual([1, 2, 2, 3, 3, 4], [e["count_after"] for e in events])
         self.assertEqual([1, 2, 3, 4, 5, 6], [e["seq"] for e in events])
+
+    def test_cli_design_refuses_stale_book_without_emitting_events(self):
+        book(self.root)
+        original = (self.root / "voice_config.json").read_bytes()
+        orig_design = personas.design_from_chosen_line
+
+        def stale_design(*args, **kwargs):
+            result = orig_design(*args, **kwargs)
+            (self.root / "annotated_script.json").write_text(
+                json.dumps([{"speaker": "ALICE", "text": "Changed synthetic line."}]))
+            return result
+
+        with patch.object(personas, "design_from_chosen_line", side_effect=stale_design):
+            with self.assertRaisesRegex(ValueError, "generated voices were not published"):
+                run_main(str(self.root), ["--speaker", "ALICE", "--ref-text=Okay", "--design-count", "1"],
+                         engine=FakeEngine(self.root))
+        self.assertEqual(original, (self.root / "voice_config.json").read_bytes())
+        self.assertEqual([], self.report())
+        self.assertFalse((self.root / vc._SEQ_FILE).exists())
 
     def test_concurrent_edits_and_removed_speakers_win(self):
         path = self.root / "voices.json"
@@ -880,6 +902,13 @@ class TraceBoundaryTests(unittest.TestCase):
             vc.record_candidate_transitions(self.root, [("delete", {}, {}, False, None, None)])
         reserve.assert_not_called()
         self.assertEqual([None, None], [e["seq"] for e in vc.get_candidate_events(self.root)])
+        # Multi-event assign_seq starting at odd seq 3 distinguishes + from -, |, ^, <<, >>, **.
+        self.path.unlink()
+        (self.root / vc._SEQ_FILE).write_bytes(b"2\n")
+        with patch("builtins.print"):
+            vc.record_candidate_events(self.root, [unsequenced, unsequenced, unsequenced], assign_seq=True)
+        self.assertIsNone(unsequenced["seq"])
+        self.assertEqual([3, 4, 5], [e["seq"] for e in vc.get_candidate_events(self.root)])
         with self.assertRaises(TypeError):
             vc.record_candidate_events(self.root, [], None)
         with self.assertRaises(TypeError):
