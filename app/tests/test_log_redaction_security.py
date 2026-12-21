@@ -76,6 +76,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
                     self.assertNotIn('Sample Collection', safe)
                     self.assertNotIn('Private Fixture', safe)
 
+        self.assertEqual(
+            f'{prefix}.lock within 2 seconds.',
+            get_path_free_text(f'{prefix}demo/.lock within 2 seconds.'),
+        )
         two_messages = (
             f'{prefix}/tmp/Sample Collection/a/one.lock within 4 seconds. '
             f'{prefix}/tmp/Other Private/b/two.lock within 5 seconds.'
@@ -740,6 +744,10 @@ class LogRedactionSecurityTests(unittest.TestCase):
         stem = 'Connection closed by user qa-user cache.example, relay.invalid, '
         safe = 'Connection closed by user <redacted> <redacted>, <redacted>, '
         for tail, expected in (
+            ('SSH2.example; retry SSH2.example', '<redacted>; retry <redacted>'),
+            ('node8 port 22; backup.example', '<redacted> port 22; backup.example'),
+            ('; , later.example', '; , later.example'),
+            ('z8: disconnected; retry z8', '<redacted>: disconnected; retry <redacted>'),
             ('v1.2: ok, archive.example.org', 'v1.2: ok, <redacted>'),
             ('peer: , archive.example.org', 'peer: , <redacted>'),
             ('peer: down, archive.example.org', 'peer: down, <redacted>'),
@@ -881,6 +889,8 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
             def formatted(prefix=prefix, frame=frame):
                 yield f'{prefix}File "{frame.filename}", line 7, in child\n{prefix}  return total / count\n'
+                # A raw header can name a file already seen in a tokenized frame.
+                yield f'{prefix}File "/private-fixture/child.py", line 8, in child\n'
                 yield 'ValueError: bad input\n  |   File "/private-message/fake.py", line 90\n'
 
             group = SimpleNamespace(stack=[frame], __cause__=None, __context__=None, format=formatted)
@@ -888,6 +898,7 @@ class LogRedactionSecurityTests(unittest.TestCase):
                     review_startup.traceback.TracebackException, 'from_exception', return_value=group):
                 rendered = get_path_free_traceback(RuntimeError('group'))
                 self.assertIn(f'{prefix}File "child.py", line 7, in child\n{prefix}  return total / count\n', rendered)
+                self.assertIn(f'{prefix}File "child.py", line 8, in child\n', rendered)
                 self.assertNotIn('private-', rendered)
                 self.assertNotIn('\x00', rendered)
 
