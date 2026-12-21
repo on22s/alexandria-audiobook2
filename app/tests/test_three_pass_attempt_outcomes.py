@@ -2156,13 +2156,20 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual('segment_compact' if mode == 'compact' else 'segment', attempt['pass'])
                 self.assertEqual(status, attempt['http_status'])
                 self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
-                if cause == 'error.llm.auth':
+                if cause.startswith('error.llm.'):
+                    import llm_provider
                     from routers.script import build_recovery_detail
                     detail = build_recovery_detail(checkpoint)
-                    self.assertEqual('error.llm.auth', attempt['message_key'])
-                    self.assertEqual({'category': 'auth', 'http_status': 401, 'outcome': 'api_error',
-                                      'error': None}, detail['last_error'])
-                    self.assertNotIn('error.llm.auth', json.dumps(detail))
+                    expected_error = llm_provider._REASONING_EFFORT_MESSAGES[cause]
+                    self.assertEqual(cause, attempt['message_key'])
+                    self.assertEqual({'category': attempt['error_category'], 'http_status': status,
+                                      'outcome': 'api_error', 'error': expected_error,
+                                      'message_key': cause, 'message_values': {}},
+                                     detail['last_error'])
+                    self.assertEqual(cause, detail['attempts'][0]['message_key'])
+                    self.assertEqual({}, detail['attempts'][0]['message_values'])
+                    self.assertEqual(expected_error, detail['attempts'][0]['error'])
+                    self.assertNotIn('Bad credential.', json.dumps(detail))
 
     def test_smaller_segments_still_recover_size_transient_and_mixed_failures(self):
         for failure in ('context', 'prompt_too_long', 'unfamiliar', 400, 413, 'budget', 429, 500, 'timeout', 'mixed'):

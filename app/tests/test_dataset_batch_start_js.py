@@ -5,7 +5,7 @@ from tests import test_dataset_ui_ownership_js as fixture
 SETUP=r"""
 // Use the actual HTTP client and shared polling engine; fake only transport/time.
 context.Response=Response;
-run(core.slice(core.indexOf('        const API = {'),core.indexOf('        // --- Setup Tab ---')));
+run(core.slice(core.indexOf('        const API = {'),core.indexOf('        function getTaskLogUpdate(')));
 run(core.slice(core.indexOf('        const _pollGen = {}'),core.indexOf('        // A run can pause ITSELF')));
 context.showToast=()=>{};let notifications=0;context.notifyJobDone=()=>notifications++;
 context.showConfirm=async()=>true;

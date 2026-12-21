@@ -496,7 +496,12 @@ function renderWorkspaceTask(name, state, stale = false) {
     }
     const identity = state.claim_id || state.run_id || state.start_time;
     if (identity != null && identity !== view.identity) { view.identity = identity; view.track = {}; }
-    const logs = Array.isArray(state.logs) ? state.logs.filter(line => typeof line === 'string').slice(-40).map(line => line.slice(0, 2000)) : [];
+    const logs = Array.isArray(state.logs)
+        ? state.logs.filter(line => typeof line === 'string').slice(-40).map(line => {
+            const trimmed = line.slice(0, 2000);
+            return typeof formatTaskLogLine === 'function' ? formatTaskLogLine(trimmed) : trimmed;
+        })
+        : [];
     renderActivity(view.activity, {...state, logs}, view.track);
     if (state.ownership_unconfirmed) { view.card.querySelector('details').open = true; }
     else if (!state.running) { view.activity.hidden = false; view.activity.textContent = t('home.workspace.task.finished', 'No longer running; refreshing the task list.'); }
