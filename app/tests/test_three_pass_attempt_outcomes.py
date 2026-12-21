@@ -343,7 +343,13 @@ class ProviderSplitTests(unittest.TestCase):
                 (400, {'code': 'model_not_found',
                        'message': "The model 'max-window-token-limit-v2' does not exist."}),
                 (404, {'code': 'model_not_found', 'message': 'Model context-length-128k does not exist.'}),
-                (422, {'code': 'model_not_found', 'message': 'Model token_limit_max_length does not exist'})):
+                (422, {'code': 'model_not_found', 'message': 'Model token_limit_max_length does not exist'}),
+                (500, {'code': 'invalid_api_key', 'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'invalid_request_error',
+                       'message': 'Your access token expired.'}),
+                (403, {'code': 'permission_denied', 'type': 'invalid_request_error',
+                       'message': 'Your API key has been revoked.'}),
+                (400, {'code': 'unsupported_parameter', 'param': 'reasoning_effort', 'message': ''})):
             self._check_wire_refusal(status, json.dumps({'error': body}), permanent=True)
 
         # Real size, transient, mixed, wrong-code, and empty non-401/403 controls still split.
@@ -356,6 +362,8 @@ class ProviderSplitTests(unittest.TestCase):
                        'message': 'Your access token expired.'}),
                 (400, {'code': 'invalid_api_key', 'param': 'max_tokens',
                        'message': 'Your access token expired.'}),
+                (404, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
+                (404, {'code': 'unsupported_parameter', 'param': 'seed'}),
                 (502, {'code': 'invalid_api_key', 'message': ''}),
                 (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist. Warming up.'}),
                 (400, {'code': 'model_not_found', 'message': 'Model endpoint does not exist.'}),
@@ -584,7 +592,8 @@ class ProviderSplitTests(unittest.TestCase):
             consumed.read()
             self.assertFalse(client._should_retry(consumed))
             unread_refusal = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
-            self.assertFalse(client._should_retry(unread_refusal))
+            self.assertIs(False, client._should_retry(unread_refusal))
+            self.assertTrue(unread_refusal.is_stream_consumed)
             self.assertTrue(unread_refusal.is_closed)
             self.assertEqual(seed_raw, unread_refusal.content)
             unread_relay = httpx2.Response(502, stream=httpx2.ByteStream(relay_raw))
@@ -592,6 +601,215 @@ class ProviderSplitTests(unittest.TestCase):
             self.assertFalse(unread_relay.is_closed)
             self.assertEqual(relay_raw, getattr(unread_relay, '_content', None))
             unread_relay.close()
+
+    def test_streamed_refusal_boundary_and_header_guards(self):
+        """Phase 2: pin header, size, stream-shape, thread, and clock boundaries."""
+        import threading
+        import time
+        import llm_provider
+
+        seed_raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        exact_8192 = seed_raw + b' ' * (8192 - len(seed_raw))
+        over_8193 = seed_raw + b' ' * (8193 - len(seed_raw))
+
+        class TwoChunkBody(httpx2.SyncByteStream):
+            def __init__(self, first, second):
+                self._chunks = (first, second)
+
+            def __iter__(self):
+                yield from self._chunks
+
+        class DelayedSeedBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                time.sleep(0.05)
+                yield seed_raw
+
+        class NotSyncStream:
+            def __iter__(self):
+                yield seed_raw
+
+        with llm_provider.apply_script_split_policy(), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1') as client:
+            # Non-refusal status (503) and retry headers on closed/unread responses.
+            self.assertIsNone(llm_provider.read_script_refusal(
+                SimpleNamespace(status_code=503, body=json.loads(seed_raw))))
+            closed_retry_after = httpx2.Response(502, headers={'retry-after': '1'}, content=seed_raw)
+            self.assertIsNone(llm_provider.read_script_refusal(closed_retry_after))
+
+            retry_true_headers = httpx2.Headers([(b'x-should-retry', b'true')])
+            unread_retry_true = httpx2.Response(502, headers=retry_true_headers, stream=httpx2.ByteStream(seed_raw))
+            self.assertIs(True, client._should_retry(unread_retry_true))
+            self.assertFalse(unread_retry_true.is_closed)
+            unread_retry_true.close()
+
+            unread_503 = httpx2.Response(503, stream=httpx2.ByteStream(seed_raw))
+            self.assertIs(True, client._should_retry(unread_503))
+            self.assertFalse(unread_503.is_closed)
+            unread_503.close()
+
+            for header, value in (('retry-after', '0'), ('retry-after-ms', '0')):
+                with self.subTest(zero_header=header):
+                    resp = httpx2.Response(502, headers={header: value}, stream=httpx2.ByteStream(seed_raw))
+                    self.assertIs(False, client._should_retry(resp))
+                    self.assertTrue(resp.is_stream_consumed)
+                    self.assertTrue(resp.is_closed)
+
+        # Stream-shape, content-encoding, content-length, and byte-cap boundaries.
+        consumed = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+        consumed.read()
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(consumed))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            SimpleNamespace(is_stream_consumed=False, stream=NotSyncStream(), headers={})))
+
+        identity_headers = httpx2.Headers([(b'content-encoding', b' IDENTITY ')])
+        self.assertEqual(seed_raw, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers=identity_headers, stream=httpx2.ByteStream(seed_raw))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-encoding': 'zstd'}, stream=httpx2.ByteStream(seed_raw))))
+        self.assertEqual(seed_raw, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': str(len(seed_raw))}, stream=httpx2.ByteStream(seed_raw))))
+        self.assertEqual(b'', llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '0'}, stream=httpx2.ByteStream(b''))))
+        self.assertEqual(exact_8192, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '8192'}, stream=httpx2.ByteStream(exact_8192))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '8193'}, stream=httpx2.ByteStream(over_8193))))
+        self.assertEqual(exact_8192, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, stream=TwoChunkBody(exact_8192[:4096], exact_8192[4096:]))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, stream=TwoChunkBody(over_8193[:4096], over_8193[4096:]))))
+
+        # Delayed fast stream waits for completion; peek thread is a named daemon.
+        created_threads = []
+        real_thread = threading.Thread
+
+        def track_thread(*args, **kwargs):
+            thread = real_thread(*args, **kwargs)
+            created_threads.append(thread)
+            return thread
+
+        with patch.object(threading, 'Thread', side_effect=track_thread):
+            self.assertEqual(seed_raw, llm_provider._read_bounded_script_response_body(
+                httpx2.Response(502, stream=DelayedSeedBody())))
+        self.assertEqual(1, len(created_threads))
+        self.assertEqual('aa2-script-refusal-peek', created_threads[0].name)
+        self.assertTrue(created_threads[0].daemon)
+
+        # Fake-clock checks for remaining <= 0, subtraction vs modulo, and in-loop deadline.
+        for label, main_seq, expect_wait in (
+                ('remaining_zero', [10.0, 10.25], None),
+                ('remaining_neg', [10.0, 10.30], None),
+                ('remaining_sub_not_mod', [0.1, 0.11], 0.24)):
+            main_ticks = iter(main_seq)
+            wait_args = []
+            done_events = []
+            real_event = threading.Event
+            real_wait = real_event.wait
+
+            def fake_monotonic(main_ticks=main_ticks, main_seq=main_seq):
+                if threading.current_thread().name == 'aa2-script-refusal-peek':
+                    return main_seq[0]
+                return next(main_ticks, main_seq[-1])
+
+            def track_event(done_events=done_events, real_event=real_event):
+                ev = real_event()
+                if not done_events:
+                    done_events.append(ev)
+                return ev
+
+            def fake_wait(self_ev, timeout=None, done_events=done_events,
+                          wait_args=wait_args, real_wait=real_wait):
+                if done_events and self_ev is done_events[0]:
+                    wait_args.append(timeout)
+                    return False
+                return real_wait(self_ev, timeout)
+
+            with self.subTest(clock_case=label), \
+                    patch.object(llm_provider.time, 'monotonic', side_effect=fake_monotonic), \
+                    patch.object(llm_provider.threading, 'Event', side_effect=track_event), \
+                    patch.object(real_event, 'wait', fake_wait):
+                self.assertIsNone(llm_provider._read_bounded_script_response_body(
+                    httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))))
+            for t in threading.enumerate():
+                if t.name == 'aa2-script-refusal-peek':
+                    t.join(2.0)
+            if expect_wait is None:
+                self.assertEqual([], wait_args)
+            else:
+                self.assertEqual(1, len(wait_args))
+                self.assertAlmostEqual(expect_wait, wait_args[0], places=6)
+
+        for label, thread_seq in (('deadline_eq', [10.1, 10.25]),
+                                  ('deadline_gt', [10.1, 10.30])):
+            main_ticks = iter([10.0, 10.1])
+            thread_ticks = iter(thread_seq)
+            pulled = []
+
+            def fake_loop_monotonic(main_ticks=main_ticks, thread_ticks=thread_ticks,
+                                    thread_seq=thread_seq):
+                if threading.current_thread().name == 'aa2-script-refusal-peek':
+                    return next(thread_ticks, thread_seq[-1])
+                return next(main_ticks, 10.1)
+
+            class TwoTickBody(httpx2.SyncByteStream):
+                def __init__(self, pulled_log=pulled):
+                    self._pulled = pulled_log
+
+                def __iter__(self):
+                    self._pulled.append(1)
+                    yield seed_raw[:10]
+                    self._pulled.append(2)
+                    yield seed_raw[10:20]
+                    self._pulled.append(3)
+                    yield seed_raw[20:]
+
+            with self.subTest(loop_deadline=label), \
+                    patch.object(llm_provider.time, 'monotonic', side_effect=fake_loop_monotonic):
+                self.assertIsNone(llm_provider._read_bounded_script_response_body(
+                    httpx2.Response(502, stream=TwoTickBody())))
+            self.assertEqual([1, 2], pulled)
+
+        # Cancellation stops iteration before reading later chunks even before the deadline.
+        in_stream = threading.Event()
+        release = threading.Event()
+        pulled = []
+        done_events = []
+        real_event = threading.Event
+        real_wait = real_event.wait
+
+        def track_cancel_event():
+            ev = real_event()
+            if not done_events:
+                done_events.append(ev)
+            return ev
+
+        def cancel_wait(self_ev, timeout=None):
+            if done_events and self_ev is done_events[0]:
+                in_stream.wait(2.0)
+                return False
+            return real_wait(self_ev, timeout)
+
+        class CancelBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                pulled.append(1)
+                yield b'a'
+                in_stream.set()
+                release.wait(2.0)
+                pulled.append(2)
+                yield b'b'
+                pulled.append(3)
+                yield b'c'
+
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0), \
+                patch.object(llm_provider.threading, 'Event', side_effect=track_cancel_event), \
+                patch.object(real_event, 'wait', cancel_wait):
+            self.assertIsNone(llm_provider._read_bounded_script_response_body(
+                httpx2.Response(502, stream=CancelBody())))
+            release.set()
+            for t in threading.enumerate():
+                if t.name == 'aa2-script-refusal-peek':
+                    t.join(2.0)
+        self.assertEqual([1, 2], pulled)
 
     def _run_streamed_502(self, phase, header, failure, raw=None, body=None, once=False,
                           app_retries=1, status=502, headers=None):
@@ -1078,6 +1296,42 @@ class ProviderSplitTests(unittest.TestCase):
             self.assertEqual(expect_calls, len(calls))
             self.assertEqual(expect_observed, caught.exception.votes_observed)
             self.assertEqual(expect_sink, sink)
+
+        # Direct _is_full_batch_outage boundary checks (size 0, 1, >256, tuple arity).
+        self.assertFalse(tp._is_full_batch_outage([], 0))
+        self.assertTrue(tp._is_full_batch_outage([(0, outage)], 1))
+        self.assertTrue(tp._is_full_batch_outage([(i, outage) for i in range(300)], 300))
+        self.assertFalse(tp._is_full_batch_outage([(0, outage, 'extra'), (1, outage)], 2))
+        self.assertFalse(tp._is_full_batch_outage([(0,), (1, outage)], 2))
+
+        # First vote outage followed by a non-raising vote records the observed vote count.
+        calls = []
+        sink = []
+
+        def outage_then_reply(*args, **kwargs):
+            calls.append(args[3].seed)
+            if len(calls) == 1:
+                kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
+                raise tp.PassExhausted('offline')
+            return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'NELL'},
+                    {'type': 'dialogue', 'text': 'South.', 'speaker': 'OMAR'}]
+
+        with patch.object(tp, 'attribute_batch', outage_then_reply), \
+                self.assertRaises(tp.PassExhausted) as caught:
+            tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
+        self.assertEqual(2, len(calls))
+        self.assertEqual(2, caught.exception.votes_observed)
+        self.assertEqual([], sink)
+
+        # Full outage across all votes with no caller exhaustion_sink still raises cleanly.
+        def always_outage(*args, **kwargs):
+            kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
+            raise tp.PassExhausted('offline')
+
+        with patch.object(tp, 'attribute_batch', always_outage), \
+                self.assertRaises(tp.PassExhausted) as caught:
+            tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3)
+        self.assertEqual(3, caught.exception.votes_observed)
 
     def test_raised_vote_reports_how_many_votes_ran(self):
         """Only a failure on the last configured vote can cover every vote."""

@@ -22567,6 +22567,7 @@
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_shared_caller_keeps_failover_after_script_refusal"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_slow_unread_502_reaches_the_sdk_retry_within_bound"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_smaller_segments_still_recover_size_transient_and_mixed_failures"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_streamed_refusal_boundary_and_header_guards"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_streamed_refusal_bounded_peek_protections"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_unloaded_worker_retries_at_original_size"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_unread_502_close_failure_stays_an_app_failure"
