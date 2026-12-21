@@ -1129,6 +1129,7 @@
   "editor.review.queue.binding-none": "本／リビジョンの証拠はまだ読み込まれていません。",
   "editor.review.queue.binding-saved": "保存済みスナップショット",
   "editor.review.queue.binding-stale": "古い、または編集中のスナップショット",
+  "editor.review.queue.busy": "実行中のタスクが完了するのを待ってから、もう一度お試しください。",
   "editor.review.queue.changed": "レビューのスナップショットが変更されたか、保留中の編集があります。編集を保存または破棄してから、レビューを更新してください。",
   "editor.review.queue.drafts": "テイクを比較する前に、保留中の編集を保存または破棄してください。",
   "editor.review.queue.empty": "この表示には保存済みの指摘がありません。これはすべての行が正しい、または確認済みである証明にはなりません。",

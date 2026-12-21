@@ -1865,7 +1865,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.EVENT_PHRASE_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.CONTEXT_BINARY_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertNotIn('auto_quote_parser', receipt['spec'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
@@ -1915,7 +1915,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.EVENT_PHRASE_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.CONTEXT_BINARY_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertNotIn('auto_quote_parser', new_receipt['spec'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
@@ -1954,7 +1954,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 with patch.object(script.three_pass_run_spec, 'canonical_spec',
                                   side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
                     cmd, _, _, receipt = h.admit()
-                self.assertEqual(worker.get_saved_cut_plan(plan, params=receipt['spec']['params']),
+                self.assertEqual(worker.CONTEXT_BINARY_RANK_CUT_PLAN if plan is True else plan,
                                  receipt['spec']['relocate_source_cuts'])
                 self.assertNotIn('auto_quote_parser', receipt['spec'])
                 self.assertEqual([hashlib.sha256(t.encode()).hexdigest() for t in chunks],
@@ -3051,17 +3051,24 @@ class ReviewRegressionTests(unittest.TestCase):
               patch.object(tempfile, 'tempdir', str(temp_root))):
             try:
                 if case.get('backup_failure'):
-                    def fail_copy(source, staged):
-                        staged.write(source.read(8))
-                        raise OSError('fixture interrupted the copy')
-                    with (patch('utils.shutil.copyfileobj', side_effect=fail_copy),
-                          self.assertRaises(OSError)):
+                    from tests.test_support import intercept_book_publications
+
+                    interrupted = False
+                    def fail_backup(target):
+                        nonlocal interrupted
+                        if not interrupted and target.name.startswith('replacement.json.bak-'):
+                            interrupted = True
+                            raise OSError('fixture interrupted the backup')
+
+                    with (intercept_book_publications(books, after=fail_backup),
+                          self.assertRaisesRegex(OSError, 'fixture interrupted the backup')):
                         script._run_batch_script_job(job, state, None, 1)
                     manifest = worker.load_three_pass_completion_manifest(three_pass_manifest_path(str(output)))
                     self.assertEqual(('publishing', 'publishing', 'failed'), (
                         manifest['status'], manifest['completion']['status'], state['tasks'][0]['status']))
                     self.assertEqual(prior, output.read_bytes())
-                    self.assertEqual([], list(harness.root.glob('replacement.json.bak-*')))
+                    self.assertEqual([], list(harness.root.glob('replacement*.bak-*')))
+                    self.assertFalse(output.with_suffix('.meta.json').exists())
                     self.assertEqual(['attribute', 'instruct'], seen['generation'])
                     seen['generation'].clear()
                 script._run_batch_script_job(job, state, None, 1)
