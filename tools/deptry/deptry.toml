@@ -110,6 +110,10 @@ DEP002 = [
     # qwen_runtime.py, which deptry does not parse.
     "nvidia-ml-py",
     "cuda-bindings",
+    # Security floors for transitive dependencies in requirements-experiments.txt.
+    "aiohttp",
+    "hydra-core",
+    "soupsieve",
 ]
 DEP003 = [
     # Installed per platform by torch.js and install.js, never from
