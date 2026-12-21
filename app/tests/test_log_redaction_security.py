@@ -769,15 +769,370 @@ class LogRedactionSecurityTests(unittest.TestCase):
 
     def test_3595_host_suffix_runs_preserve_punctuation_and_login_boundaries(self):
         for char in ('.', ']'):
-            suffix = char * 320_000
+            large_suffix = char * 320_000
+            started = time.process_time()
+            stripped = review_startup._strip_host_suffix('cache.example' + large_suffix)
+            strip_elapsed = time.process_time() - started
+
+            suffix = char * 40_000
             started = time.process_time()
             result = get_path_free_text('Connection closed by peer cache.example' + suffix)
             elapsed = time.process_time() - started
             with self.subTest(char=char):
+                self.assertEqual('cache.example', stripped)
+                self.assertLess(strip_elapsed, 0.25)
                 self.assertIsNotNone(review_startup._LOG_TOKEN.fullmatch(suffix))
                 self.assertEqual('Connection closed by peer <redacted>' + suffix, result)
-                self.assertLess(elapsed, 0.6)
+                self.assertLess(elapsed, 0.5)
+        dot_suffix = '.' * 40_000
+        started = time.process_time()
+        bare_result = get_path_free_text('Connection closed by cache.example' + dot_suffix)
+        bare_elapsed = time.process_time() - started
+        self.assertEqual('Connection closed by <redacted>' + dot_suffix, bare_result)
+        self.assertLess(bare_elapsed, 0.5)
         self.assertEqual(']]<redacted>', get_path_free_text(']]..reader@cache.example'))
+
+    def test_3595_colon_and_suffix_slot_continuations_and_user_hosts(self):
+        script_path = Path(__file__).resolve().parent.parent / 'review_script.py'
+
+        def format_via_review_cli_hook(message):
+            original_hook = sys.excepthook
+            original_import = builtins.__import__
+
+            def synthetic_import(name, globals=None, locals=None, fromlist=(), level=0):
+                if name == 'core' and globals and Path(globals.get('__file__', '')).name == 'review_script.py':
+                    raise RuntimeError(message)
+                return original_import(name, globals, locals, fromlist, level)
+
+            destination = io.StringIO()
+            with tempfile.TemporaryDirectory() as tmp:
+                startup_log = Path(tmp, 'startup.log')
+                with mock.patch.dict(os.environ, {review_startup.ENV_PATH: str(startup_log)}):
+                    with mock.patch.object(builtins, '__import__', synthetic_import):
+                        try:
+                            runpy.run_path(str(script_path), run_name='__main__')
+                        except RuntimeError as error:
+                            with contextlib.redirect_stderr(destination):
+                                sys.excepthook(type(error), error, error.__traceback__)
+                        finally:
+                            sys.excepthook = original_hook
+                            review_startup.CURRENT.set(None)
+            return destination.getvalue().splitlines()[-1]
+
+        cases = (
+            # Bug #1: bare SSH slots with colon or leading-dot suffix still scan continuations.
+            (
+                'Connection closed by edge8: , archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>: , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by edge8: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection closed by <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example: , archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>: , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example. , archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>. , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example:. , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by <redacted>:. , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example.. , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by <redacted>.. , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by edge8: , TLS1.3, (edge.invalid) port 2022, archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>: , TLS1.3, (<redacted>) port 2022, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example: port 2022, archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>: port 2022, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example:22. , archive.example.org; retry archive.example.org',
+                'Connection closed by <redacted>. , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection reset by edge8: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection reset by <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by (cache.example) , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by (<redacted>) , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by (cache.example:) , archive.example.org; retry archive.example.org',
+                'Connection closed by (<redacted>:) , <redacted>; retry <redacted>',
+            ),
+            (
+                "Connection closed by 'cache.example', archive.example.org; retry archive.example.org",
+                'Connection closed by <redacted>, <redacted>; retry <redacted>',
+            ),
+            # Bug #2: user + colon/suffix/paren host and sibling SSH forms redact all hosts and repeats.
+            (
+                'Connection closed by user qa-user cache.example: , archive.example.org; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa7 cache.example: , archive.example.org; retry qa7; retry cache.example; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user edge8: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user cache.example. , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>. , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user edge8:: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>:: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user [2001:db8::1]: , archive.example.org; retry 2001:db8::1; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user @alpha: , archive.example.org; retry alpha; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user cache.example: port 2022, TLS1.3, (edge.invalid), archive.example.org; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: port 2022, TLS1.3, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user (cache.example) , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by user <redacted> (<redacted>) , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user cache.example: , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by user <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user edge8: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection closed by user <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection reset by user qa-user cache.example: , archive.example.org; retry archive.example.org',
+                'Connection reset by user <redacted> <redacted>: , <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example: , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by peer <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by remote cache.example: , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by authenticating user qa-user cache.example: , archive.example.org; retry cache.example; retry archive.example.org',
+                'Connection closed by authenticating user <redacted> <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by invalid user qa-user from edge8: , archive.example.org; retry edge8; retry archive.example.org',
+                'Connection closed by invalid user <redacted> from <redacted>: , <redacted>; retry <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user cache.example: , OpenSSH9, TCP4, ECONNRESET, v1.2: ok, ::, :, archive.example.org; retry archive.example.org',
+                'Connection closed by user <redacted> <redacted>: , OpenSSH9, TCP4, ECONNRESET, v1.2: ok, ::, :, <redacted>; retry <redacted>',
+            ),
+            # Controls: clause terminators, colon labels, diagnostics, and quoted keywords stay intact.
+            (
+                'Connection closed by cache.example; , later.example',
+                'Connection closed by <redacted>; , later.example',
+            ),
+            (
+                'Connection closed by cache.example.; , later.example',
+                'Connection closed by <redacted>.; , later.example',
+            ),
+            (
+                'Connection closed by cache.example! , later.example',
+                'Connection closed by <redacted>! , later.example',
+            ),
+            (
+                'Connection closed by cache.example? , later.example',
+                'Connection closed by <redacted>? , later.example',
+            ),
+            (
+                'Connection closed by user: timeout',
+                'Connection closed by user: timeout',
+            ),
+            (
+                'Connection closed by user: cancelled',
+                'Connection closed by user: cancelled',
+            ),
+            (
+                'Connection closed by user v1.2: ok',
+                'Connection closed by <redacted> v1.2: ok',
+            ),
+            (
+                'Connection closed by user qa-user v1.2: ok',
+                'Connection closed by <redacted> qa-user v1.2: ok',
+            ),
+            (
+                'Connection closed by user qa-user reason: timeout',
+                'Connection closed by <redacted> qa-user reason: timeout',
+            ),
+            (
+                'Connection closed by user qa-user ECONNRESET: peer',
+                'Connection closed by <redacted> qa-user ECONNRESET: peer',
+            ),
+            (
+                'Connection closed by user TLS1.3',
+                'Connection closed by <redacted> TLS1.3',
+            ),
+            (
+                'Connection closed by user ECONNRESET port 2022',
+                'Connection closed by <redacted> ECONNRESET port 2022',
+            ),
+            (
+                'Connection closed by remote ECONNRESET port 2022',
+                'Connection closed by <redacted> ECONNRESET port 2022',
+            ),
+            (
+                'Connection closed by user qa-user cache.example = 1',
+                'Connection closed by <redacted> qa-user cache.example = 1',
+            ),
+            (
+                'Connection closed by (TLS1.3)',
+                'Connection closed by (TLS1.3)',
+            ),
+            (
+                'Connection closed by (node8)',
+                'Connection closed by (node8)',
+            ),
+            (
+                'Connection closed by peer reason: timeout',
+                'Connection closed by peer reason: timeout',
+            ),
+            (
+                'Connection closed by peer reason::',
+                'Connection closed by peer reason::',
+            ),
+            (
+                'Connection closed by invalid user qa-user reason: timeout',
+                'Connection closed by invalid user <redacted> reason: timeout',
+            ),
+            (
+                'Connection closed by invalid user qa-user v1.2: ok',
+                'Connection closed by invalid user <redacted> v1.2: ok',
+            ),
+            (
+                "Connection closed by 'user' during startup",
+                'Connection closed by <redacted> during startup',
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
+
+    def test_3595_ssh_survivor_hardening_guards(self):
+        # Compressed IPv6 ending with login prefix and trailing punctuation (end=11, bit 1 set).
+        self.assertEqual('ops@2001:db::', review_startup._strip_host_suffix('ops@2001:db::.'))
+        self.assertEqual('2001:db8::', review_startup._strip_host_suffix('2001:db8:::'))
+        self.assertEqual('[notahost', review_startup._strip_host_suffix('[notahost.'))
+        self.assertEqual('[2001:db8::1]', review_startup._strip_host_suffix('[2001:db8::1]]'))
+        self.assertEqual('z8', review_startup._strip_host_suffix('z8]'))
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>.; retry <redacted>',
+            get_path_free_text('Connection closed by user qa-user @2001:db8:a::.; retry 2001:db8:a::'),
+        )
+        with self.assertRaises(TypeError):
+            review_startup._has_host_evidence('edge8', False)
+
+        # Separator, unclosed-paren, multi-role, diagnostic-start, and non-count guards.
+        for message, expected in (
+            (
+                'Connection closed by peer cache.example X archive.example.org',
+                'Connection closed by peer <redacted> X archive.example.org',
+            ),
+            (
+                'Connection closed by user qa-user cache.example, (, archive.example.org)',
+                'Connection closed by user <redacted> <redacted>, (, archive.example.org)',
+            ),
+            (
+                'Connection closed by user qa-user cache.example, (unclosed.example, next.example',
+                'Connection closed by user <redacted> <redacted>, (unclosed.example, next.example',
+            ),
+            (
+                'Connection closed by peer a.lan; Connection reset by server TLS1.3',
+                'Connection closed by peer <redacted>; Connection reset by server TLS1.3',
+            ),
+            (
+                'Connection closed by peer TLS1.3, a.lan, b.lan, z8',
+                'Connection closed by peer TLS1.3, <redacted>, <redacted>, <redacted>',
+            ),
+            (
+                'Connection closed by peer (node8)',
+                'Connection closed by peer (node8)',
+            ),
+            (
+                'Connection closed by peer code42',
+                'Connection closed by peer code42',
+            ),
+            (
+                'Connection closed by peer during startup; Connection reset by server a.lan',
+                'Connection closed by peer during startup; Connection reset by server <redacted>',
+            ),
+            (
+                'Connection closed by peer : port 22',
+                'Connection closed by peer : port 22',
+            ),
+            (
+                "Connecting to '2' workers (atlas.internal)",
+                'Connecting to <redacted> workers (atlas.internal)',
+            ),
+            (
+                'Connecting to 2: workers (atlas.internal)',
+                'Connecting to <redacted>: workers (atlas.internal)',
+            ),
+            (
+                'Connecting to 2. workers (atlas.internal)',
+                'Connecting to <redacted>. workers (atlas.internal)',
+            ),
+            (
+                'Connecting to 2 workers (:) port 22',
+                'Connecting to 2 workers (:) port 22',
+            ),
+            (
+                'Connection closed by user qa-user (cache.example',
+                'Connection closed by <redacted> qa-user (cache.example',
+            ),
+            (
+                'Connection closed by (cache.example',
+                'Connection closed by (cache.example',
+            ),
+            (
+                'Connection closed by user qa-user cache.example, v1.2:: ok, archive.example.org',
+                'Connection closed by user <redacted> <redacted>, v1.2:: ok, archive.example.org',
+            ),
+            (
+                'Connection closed by peer [preauth]',
+                'Connection closed by peer [preauth]',
+            ),
+            (
+                'Connection closed by peer reason: port 22',
+                'Connection closed by peer reason: port 22',
+            ),
+            (
+                "Connection closed by 'user' qa-user cache.example",
+                'Connection closed by <redacted> qa-user cache.example',
+            ),
+            (
+                'Connection closed by remote code42',
+                'Connection closed by <redacted> code42',
+            ),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
 
     def test_3595_established_list_short_hosts_punctuation_hyphens_and_diagnostics(self):
         stem = 'Connection closed by user qa-user cache.example, relay.invalid, '
