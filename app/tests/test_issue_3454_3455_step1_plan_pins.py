@@ -36,7 +36,7 @@ from utils import atomic_json_write
 
 
 class _CancelStep1(BaseException):
-    """Sentinel exception to stop a scripted worker cleanly after chunk 1."""
+    """Sentinel exception to stop a scripted worker cleanly after a checkpoint."""
 
 
 def _rank_book():
@@ -169,10 +169,10 @@ def _write_config(root, *, context_length=8192, max_tokens=8192, chunk_size=1200
         "model_name": "fixture-model",
         "base_url": "http://localhost:1234/v1",
         "context_length": context_length,
-        "retry_initial_delay_seconds": 0,
-        "retry_multiplier": 1,
+        "retry_initial_delay_seconds": 0.0,
+        "retry_multiplier": 1.0,
         "retry_max_delay_seconds": 0.01,
-        "retry_jitter": 0,
+        "retry_jitter": 0.0,
     }
     if profile_output_ceiling is not None:
         llm_local["max_output_tokens"] = profile_output_ceiling
@@ -704,14 +704,46 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
             self.assertEqual([r["text"] for r in saved_recs[1:]], sent)
 
 
+def _assert_worker_entrypoint(test, command):
+    test.assertEqual(sys.executable, command[0])
+    test.assertTrue(Path(command[0]).is_file() and os.access(command[0], os.X_OK))
+    test.assertEqual("-u", command[1])
+    test.assertEqual(Path(tp.__file__).resolve(), Path(command[2]).resolve())
+    test.assertTrue(Path(command[2]).is_file())
+
+
 class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
     """#3454: cut-plan plumbing inside app/routers/script.py."""
 
     def test_build_generate_script_command_includes_relocate_flag_only_with_output(self):
         with_out = script.build_generate_script_command("/tmp/book.txt", output_path="/tmp/out.json")
         without_out = script.build_generate_script_command("/tmp/book.txt", output_path=None)
-        self.assertIn("--relocate-source-cuts", with_out)
-        self.assertNotIn("--relocate-source-cuts", without_out)
+        for command in (with_out, without_out):
+            _assert_worker_entrypoint(self, command)
+        common = ["/tmp/book.txt", "--pass2-on-exhaustion", "keep"]
+        self.assertEqual(common + ["--output", "/tmp/out.json", "--relocate-source-cuts"], with_out[3:])
+        self.assertEqual(common, without_out[3:])
+
+    def test_builder_forwards_optional_flags_and_active_selection(self):
+        roles = {"square": "speech", "angle": "narration",
+                 "double_angle": "narration", "lenticular": "system"}
+        binding = {"book_token": "a" * 64, "source_path": "book.txt",
+                   "source_sha256": "b" * 64, "run_id": "c" * 32}
+        for aliases, flag in ((True, "--cast-aliases"), (False, "--no-cast-aliases")):
+            command = script.build_generate_script_command(
+                "book.txt", reasoning_effort="high", strip_front_matter=False,
+                first_person_narrator="Mira", cast_file="cast.json", cast_aliases=aliases,
+                literal_source_preserving=True, model_system=True, bracket_roles=roles,
+                selection_binding=binding)
+            _assert_worker_entrypoint(self, command)
+            self.assertEqual([
+                "book.txt", "--pass2-on-exhaustion", "keep", "--reasoning-effort", "high",
+                "--no-strip-front-matter", "--first-person-narrator", "MIRA",
+                "--cast-file", "cast.json", flag, "--literal-source-preserving", "--model-system",
+                "--bracket-roles", json.dumps(roles, sort_keys=True),
+                "--active-book-token", "a" * 64, "--active-source-sha256", "b" * 64,
+                "--active-run-id", "c" * 32,
+            ], command[3:])
 
     def test_admitted_chunk_records_forwards_spec_plan(self):
         book = _gate_book()
@@ -1129,6 +1161,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             return claim_id
 
         def register(*args, **_kwargs):
+            self.assertEqual({}, _kwargs)
             scheduled.append(args)
             claim = core._task_claims.get("script")
             if isinstance(claim, dict):
@@ -1165,7 +1198,9 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             yield TestClient(api), scheduled
 
     def _dispatch_captured_worker(self, root, command, client, *, context_length=32768):
-        argv = [command[0]] + list(command[3:])
+        _assert_worker_entrypoint(self, command)
+        # Python consumes the interpreter and -u before the worker sees sys.argv.
+        argv = list(command[2:])
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
         with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}), \
@@ -1179,12 +1214,92 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             tp.main(client_factory=lambda *_args, **_kwargs: client)
         return stdout_buf.getvalue(), stderr_buf.getvalue()
 
+    def _expected_receipt(self, cfg, params, text, chunks, selection, claim, *, resumed):
+        # Build the wire document independently of the router and receipt writer.
+        options = {"strip_front_matter": True, "first_person_narrator": None, "cast_sha256": None}
+        settings = tp.resolve_three_pass_generation_settings(cfg)
+        profile = cfg["llm_local"]
+        attribution = {key: settings[key] for key in (
+            "attribute_batch_size", "attribute_context_chars", "attribute_target_chars",
+            "instruct_target_chars", "instruct_context_chars", "attribute_prompt_variant",
+            "delivery_direction")}
+        fingerprint = tp.three_pass_fingerprint(
+            text, "fixture-model", 40000, params, on_exhaustion="keep", endpoint=profile["base_url"],
+            attribute_prompt_variant=settings["attribute_prompt_variant"])
+        spec = {
+            **selection, "run_id": claim, "model_name": "fixture-model", "chunk_size": 40000,
+            "params": {k: v for k, v in vars(params).items()
+                       if not isinstance(v, set) and k not in (
+                           "auto_quote_roles", "bracket_roles", "model_system", "provider_extra_body")},
+            "options": options, "settings": settings, "llm_profile": profile,
+            "prompts": dict.fromkeys(("segment_system", "segment_user", "instruct_system", "instruct_user")),
+            "model_binding": {}, "cast_sha256": None, "keep_scope": "line",
+            "secondary_model": None, "secondary_endpoint": None,
+            "attribution": dict(attribution, attribute_prompt_texts=None),
+            "provider_request_sha256": run_spec.get_provider_request_digest(profile, {}),
+            "overrides": {"reasoning_effort": None, "strip_front_matter": True,
+                          "literal_source_preserving": None},
+            "chunk_count": len(chunks),
+            **tp.get_saved_plan_fields(tp.get_context_cut_plan(True, 40000, params), params=params),
+            "segment_output_estimate": "unspaced_v1",
+            "chunk_digests": [hashlib.sha256(chunk.encode()).hexdigest() for chunk in chunks],
+        }
+        body = {
+            "schema": 1, "book_token": selection["book_token"], "run_id": claim,
+            "source_path_sha256": hashlib.sha256(selection["source_path"].encode()).hexdigest(),
+            "source_sha256": selection["source_sha256"],
+            "prepared_text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "options": options, "spec": spec, "fingerprint": fingerprint, "chunk_count": len(chunks),
+            "settings": {"digest": run_spec.spec_digest(spec), "chunk_size": 40000, "context_length": 32768},
+            "manifest_at_start": None,
+        }
+        if resumed:
+            body["pending_manifest_recovery"] = True
+        return dict(body, sha256=run_spec.spec_digest(body))
+
+    def _interrupt_after_chunk(self, root, command, cp_path, target):
+        client, sent = _scripted_client()
+        create = client.chat.completions.create
+
+        def interrupt(**kwargs):
+            if Path(cp_path).exists():
+                saved = tp.load_generation_delta_checkpoint(cp_path)
+                if saved and saved.get("chunks_done", 0) >= target:
+                    raise _CancelStep1()
+            return create(**kwargs)
+
+        client.chat.completions.create = interrupt
+        with self.assertRaises(_CancelStep1):
+            self._dispatch_captured_worker(root, command, client)
+        return sent
+
+    def _cancel_via_http(self, http, root, state):
+        # The scripted worker has no child PID. Exercise the queued cancellation path.
+        task = core.process_state["script"]
+        task.update(running=True, pid=None, process=None, paused=False, cancel=False)
+        endpoint = "/api/generate_script/cancel"
+        stale = http.post(endpoint, json={"expected_claim_id": "f" * 32})
+        self.assertEqual(409, stale.status_code, stale.text)
+        self.assertFalse(task["cancel"])
+        self.assertEqual(state, json.loads((root / "state.json").read_bytes()))
+        response = http.post(endpoint)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual({"status": "cancel queued"}, response.json())
+        self.assertIs(True, task["cancel"])
+        task["running"] = False
+        idle = http.post(endpoint)
+        self.assertEqual(400, idle.status_code, idle.text)
+        cancelled = dict(state)
+        cancelled["script_generation_cancel_requested_run_id"] = cancelled.pop("script_generation_run_id")
+        self.assertEqual(cancelled, json.loads((root / "state.json").read_bytes()))
+
     def test_route_admission_writes_receipt_dispatches_worker_and_resumes_end_to_end(self):
         cjk = _cjk_quoted_book()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "book.txt"
-            source.write_text(cjk, encoding="utf-8")
+            # CRLF makes the raw source digest distinct from the prepared text digest.
+            source.write_bytes(cjk.replace("\n", "\r\n").encode())
             script_path = root / "annotated_script.json"
             cfg = _write_config(
                 root, context_length=32768, max_tokens=4096, chunk_size=40000,
@@ -1209,98 +1324,165 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             preflight_seen = []
             with self._route_env(root, source, script_path, context_length=32768,
                                  preflight_sink=preflight_seen) as (http_client, scheduled):
-                # 1. Fresh POST /api/generate_script -> HTTP 200, writes real receipt on disk.
-                resp1 = http_client.post("/api/generate_script")
-                self.assertEqual(200, resp1.status_code, resp1.text)
-                self.assertEqual("started", resp1.json()["status"])
-                self.assertEqual(1, len(scheduled))
-                cmd1 = scheduled[0][4]
-                expected_receipt_path = run_spec_receipt.receipt_path(str(root))
-                self.assertIn("--run-spec-receipt", cmd1)
-                self.assertIn("--run-spec-digest", cmd1)
-                self.assertEqual(expected_receipt_path, cmd1[cmd1.index("--run-spec-receipt") + 1])
-
-                receipt1 = run_spec_receipt.load_receipt(str(root))
-                self.assertIsNotNone(receipt1)
-                self.assertEqual(receipt1["sha256"], cmd1[cmd1.index("--run-spec-digest") + 1])
-                self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE,
-                                 receipt1["spec"].get(tp.OUTPUT_ESTIMATE_KEY))
-                self.assertEqual(len(expected_chunks), receipt1["chunk_count"])
-                state1 = json.loads((root / "state.json").read_text(encoding="utf-8"))
-                self.assertEqual(receipt1["sha256"], state1.get(run_spec_receipt.STATE_DIGEST))
-
-                # 2. Dispatch captured worker command against the real saved receipt; stop after chunk 1.
+                selection = capture_generation_selection(str(root), str(source))
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), selection["source_sha256"])
+                self.assertEqual(str(source), selection["source_path"])
+                self.assertNotEqual(hashlib.sha256(cjk.encode()).hexdigest(), selection["source_sha256"])
                 cp_path = tp.three_pass_checkpoint_path(str(script_path))
-                base_client1, sent1 = _scripted_client()
+                manifest_path = Path(tp.three_pass_manifest_path(str(script_path)))
+                receipt_path = root / "script_run_spec.json"
+                previous_digest = None
+                for done in range(3):
+                    claim = str(done + 1) * 32
+                    self.assertFalse(manifest_path.exists())
+                    expected = self._expected_receipt(
+                        cfg, params, cjk, expected_chunks, selection, claim, resumed=bool(done))
+                    preflight_seen.clear()
+                    response = http_client.post("/api/generate_script")
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual({"status": "started", "task_claim_id": claim}, response.json())
+                    self.assertEqual(done + 1, len(scheduled))
+                    self.assertEqual(1, len(preflight_seen))
+                    settings, report = preflight_seen[0]
+                    if done:
+                        self.assertIs(True, settings.get("saved_layout"))
+                        self.assertIs(True, settings.get("count_unspaced_scripts"))
+                    self.assertEqual(len(expected_chunks), report["segmentation"]["chunks"])
 
-                def cancel_after_first(**kwargs):
-                    if Path(cp_path).exists():
-                        saved = tp.load_generation_delta_checkpoint(cp_path)
-                        if saved and saved.get("chunks_done", 0) >= 1:
-                            raise _CancelStep1("cancel after chunk 1")
-                    return base_client1.chat.completions.create(**kwargs)
+                    self.assertTrue(receipt_path.is_file())
+                    receipt = run_spec_receipt.load_receipt(str(root))
+                    self.assertEqual(expected, receipt)
+                    self.assertEqual(expected, json.loads(receipt_path.read_bytes()))
+                    self.assertNotEqual(previous_digest, receipt["sha256"])
+                    state = json.loads((root / "state.json").read_bytes())
+                    self.assertEqual(receipt["sha256"], state.get(run_spec_receipt.STATE_DIGEST))
+                    self.assertEqual({
+                        "input_file_path": str(source), "script_generation_input_file": str(source),
+                        "script_generation_selection": selection, "script_generation_options": expected["options"],
+                        "script_generation_run_id": claim, "script_generation_last_admitted_run_id": claim,
+                        "script_generation_base_sha256": None, "script_generation_receipt_sha256": expected["sha256"],
+                    }, state)
+                    previous_digest = receipt["sha256"]
+                    command = scheduled[done][4]
+                    self.assertEqual(("script", claim, core.run_process, command, "script"), scheduled[done][1:])
+                    self.assertEqual([
+                        str(source), "--pass2-on-exhaustion", "keep",
+                        "--active-book-token", selection["book_token"],
+                        "--active-source-sha256", selection["source_sha256"], "--active-run-id", claim,
+                        *(["--require-matching-checkpoint"] if done else []),
+                        "--run-spec-receipt", str(receipt_path), "--run-spec-digest", expected["sha256"],
+                    ], command[3:])
 
-                cancel_client = SimpleNamespace(
-                    chat=SimpleNamespace(completions=SimpleNamespace(create=cancel_after_first))
-                )
-                with self.assertRaises(_CancelStep1):
-                    self._dispatch_captured_worker(root, cmd1, cancel_client, context_length=32768)
-                self.assertEqual([expected_chunks[0]], sent1)
+                    if done < 2:
+                        target = done + 1
+                        sent = self._interrupt_after_chunk(root, command, cp_path, target)
+                        self.assertFalse(script_path.exists())
+                        self._cancel_via_http(http_client, root, state)
+                    else:
+                        target = len(expected_chunks)
+                        client, sent = _scripted_client()
+                        stdout, _ = self._dispatch_captured_worker(root, command, client)
+                        self.assertIn(f"Plan: Step 1 ~ {target} chunks", stdout)
+                    self.assertEqual(expected_chunks[done:target], sent)
+                    checkpoint, _ = get_generation_checkpoint_snapshot(cp_path)
+                    self.assertEqual(target, checkpoint["chunks_done"])
+                    self.assertEqual(expected["fingerprint"], checkpoint["fingerprint"])
+                    self.assertEqual(run_spec_receipt.get_checkpoint_spec_digest(expected),
+                                     checkpoint.get(run_spec_receipt.CHECKPOINT_DIGEST))
+                    self.assertEqual(expected, json.loads(receipt_path.read_bytes()))
 
-                cp1, _ = get_generation_checkpoint_snapshot(cp_path)
-                self.assertEqual(1, cp1["chunks_done"])
-                self.assertEqual(receipt1["fingerprint"], cp1["fingerprint"])
-                self.assertEqual(run_spec_receipt.get_checkpoint_spec_digest(receipt1),
-                                 cp1.get(run_spec_receipt.CHECKPOINT_DIGEST))
-
-                # 3. Revoke active run ownership (matching cancel_script_generation) and resume via route.
-                state_after_cancel = json.loads((root / "state.json").read_text(encoding="utf-8"))
-                revoked_run_id = state_after_cancel.pop("script_generation_run_id")
-                state_after_cancel["script_generation_cancel_requested_run_id"] = revoked_run_id
-                atomic_json_write(state_after_cancel, root / "state.json", allow_nonatomic_fallback=False)
-
-                preflight_seen.clear()
-                resp2 = http_client.post("/api/generate_script")
-                self.assertEqual(200, resp2.status_code, resp2.text)
-                self.assertEqual("started", resp2.json()["status"])
-                self.assertEqual(2, len(scheduled))
-                self.assertEqual(1, len(preflight_seen))
-                resume_settings, resume_report = preflight_seen[0]
-                self.assertIs(True, resume_settings.get("saved_layout"))
-                self.assertIs(True, resume_settings.get("count_unspaced_scripts"))
-                self.assertEqual(len(expected_chunks), resume_report["segmentation"]["chunks"])
-
-                cmd2 = scheduled[1][4]
-                self.assertIn("--require-matching-checkpoint", cmd2)
-                self.assertIn("--run-spec-receipt", cmd2)
-                self.assertIn("--run-spec-digest", cmd2)
-                self.assertEqual(expected_receipt_path, cmd2[cmd2.index("--run-spec-receipt") + 1])
-
-                receipt2 = run_spec_receipt.load_receipt(str(root))
-                self.assertIsNotNone(receipt2)
-                self.assertNotEqual(receipt1["run_id"], receipt2["run_id"])
-                self.assertNotEqual(receipt1["sha256"], receipt2["sha256"])
-                self.assertEqual(receipt2["sha256"], cmd2[cmd2.index("--run-spec-digest") + 1])
-                self.assertEqual(tp.UNSPACED_OUTPUT_ESTIMATE,
-                                 receipt2["spec"].get(tp.OUTPUT_ESTIMATE_KEY))
-                self.assertEqual(len(expected_chunks), receipt2["chunk_count"])
-
-                # 4. Dispatch captured resume worker command to completion against the real rebound receipt.
-                client2, sent2 = _scripted_client()
-                resume_stdout, _ = self._dispatch_captured_worker(
-                    root, cmd2, client2, context_length=32768,
-                )
-                self.assertIn(f"Plan: Step 1 ~ {len(expected_chunks)} chunks", resume_stdout)
-                self.assertEqual(expected_chunks[1:], sent2)
-
+                state["script_generation_published_run_id"] = state.pop("script_generation_run_id")
+                del state["script_generation_base_sha256"]
+                state["script_binding_required"] = True
+                self.assertEqual(state, json.loads((root / "state.json").read_bytes()))
                 published = json.loads(script_path.read_text(encoding="utf-8"))
                 self.assertEqual(_norm_cjk_chars(cjk),
                                  _norm_cjk_chars("".join(r["text"] for r in published)))
-                cp2, _ = get_generation_checkpoint_snapshot(cp_path)
-                self.assertEqual(len(expected_chunks), cp2["chunks_done"])
-                self.assertEqual(receipt2["fingerprint"], cp2["fingerprint"])
-                self.assertEqual(run_spec_receipt.get_checkpoint_spec_digest(receipt2),
-                                 cp2.get(run_spec_receipt.CHECKPOINT_DIGEST))
+
+    def test_route_retries_failed_manifest_with_saved_worker_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_text("Mira saw Mira greet Mira. " + _cjk_quoted_book()[:500], encoding="utf-8")
+            output = root / "annotated_script.json"
+            output.write_bytes(b"[]")
+            base_digest = hashlib.sha256(output.read_bytes()).hexdigest()
+            _write_config(root, context_length=32768, max_tokens=4096, chunk_size=40000,
+                          segmentation="auto", profile_output_ceiling=4096)
+            roles = {"square": "speech", "angle": "narration",
+                     "double_angle": "narration", "lenticular": "system"}
+            initial = {"input_file_path": str(source), "three_pass_bracket_roles": roles, "model_system": True}
+            atomic_json_write(initial, root / "state.json", allow_nonatomic_fallback=False)
+            cast = Path(script.get_cast_list_path(str(source), str(root)))
+            cast.parent.mkdir(exist_ok=True)
+            cast.write_bytes(b'[{"name":"MIRA"}]')
+            request = {"first_person_narrator": "Mira", "strip_front_matter": False,
+                       "literal_source_preserving": True}
+            options = dict(request, first_person_narrator="MIRA", model_system=True,
+                           bracket_roles=roles, cast_sha256=hashlib.sha256(cast.read_bytes()).hexdigest())
+            selection = capture_generation_selection(str(root), str(source))
+            with self._route_env(root, source, output) as (http, scheduled), \
+                    patch.object(script, "get_active_reasoning_effort", return_value="high"):
+                for index, endpoint in enumerate(("/api/generate_script", "/api/generate_script/retry")):
+                    claim = str(index + 1) * 32
+                    response = http.post(endpoint, json=request if not index else None)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual({"status": "resuming" if index else "started", "task_claim_id": claim},
+                                     response.json())
+                    self.assertEqual(index + 1, len(scheduled))
+                    command = scheduled[index][4]
+                    _assert_worker_entrypoint(self, command)
+                    receipt = run_spec_receipt.load_receipt(str(root))
+                    self.assertEqual(options, receipt["options"])
+                    self.assertEqual(options, receipt["spec"]["options"])
+                    self.assertEqual(cast.read_bytes(), (root / "script_run_cast.json").read_bytes())
+                    self.assertEqual({
+                        **initial, "script_generation_input_file": str(source),
+                        "script_generation_options": options, "script_generation_selection": selection,
+                        "script_generation_base_sha256": base_digest, "script_generation_run_id": claim,
+                        "script_generation_last_admitted_run_id": claim,
+                        "script_generation_receipt_sha256": receipt["sha256"],
+                    }, json.loads((root / "state.json").read_bytes()))
+                    self.assertEqual([
+                        str(source), "--pass2-on-exhaustion", "keep", "--reasoning-effort", "high",
+                        "--no-strip-front-matter", "--first-person-narrator", "MIRA",
+                        "--cast-file", str(root / "script_run_cast.json"),
+                        "--literal-source-preserving", "--model-system",
+                        "--bracket-roles", json.dumps(roles, sort_keys=True),
+                        "--active-book-token", selection["book_token"],
+                        "--active-source-sha256", selection["source_sha256"], "--active-run-id", claim,
+                        *(["--require-matching-checkpoint", "--run-intent", "retry"] if index else []),
+                        "--run-spec-receipt", str(root / "script_run_spec.json"), "--run-spec-digest", receipt["sha256"],
+                    ], command[3:])
+                    if not index:
+                        first = receipt
+                        client, sent = _scripted_client()
+                        create = client.chat.completions.create
+
+                        def invalid_answer(create=create, **kwargs):
+                            answer = create(**kwargs)
+                            answer.choices[0].message.content = "[]"
+                            return answer
+
+                        client.chat.completions.create = invalid_answer
+                        with self.assertRaises(SystemExit) as failure:
+                            self._dispatch_captured_worker(root, command, client)
+                        self.assertEqual(1, failure.exception.code)
+                        self.assertTrue(sent)
+                        manifest = Path(tp.three_pass_manifest_path(str(output))).read_bytes()
+                        self.assertEqual("failed", json.loads(manifest)["status"])
+                    else:
+                        spec = dict(first["spec"], run_id=claim)
+                        body = dict(first, run_id=claim, spec=spec,
+                                    settings=dict(first["settings"], digest=run_spec.spec_digest(spec)),
+                                    manifest_at_start=hashlib.sha256(manifest).hexdigest(),
+                                    prior_manifest_sha256=run_spec.spec_digest(json.loads(manifest)))
+                        del body["sha256"]
+                        self.assertEqual(dict(body, sha256=run_spec.spec_digest(body)), receipt)
+                        client, sent = _scripted_client()
+                        self._dispatch_captured_worker(root, command, client)
+                        self.assertEqual([source.read_text(encoding="utf-8").strip()], sent)
+                        self.assertTrue(output.is_file())
 
     def test_receipt_seam_refuses_digest_mismatch_tampering_and_plan_drift(self):
         cjk = _cjk_quoted_book()
@@ -1326,6 +1508,17 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 self.assertTrue(receipt_path.is_file())
                 original_bytes = receipt_path.read_bytes()
                 original_receipt = run_spec_receipt.load_receipt_file(str(receipt_path))
+
+                state_path = root / "state.json"
+                state = json.loads(state_path.read_bytes())
+                stale = dict(state, script_generation_receipt_sha256="0" * 64)
+                atomic_json_write(stale, state_path, allow_nonatomic_fallback=False)
+                refused = http_client.post("/api/generate_script")
+                self.assertEqual(409, refused.status_code, refused.text)
+                self.assertEqual(1, len(scheduled))
+                self.assertEqual(original_bytes, receipt_path.read_bytes())
+                self.assertEqual(stale, json.loads(state_path.read_bytes()))
+                atomic_json_write(state, state_path, allow_nonatomic_fallback=False)
 
                 # (a) CLI refuses mismatched --run-spec-digest before any LLM call.
                 bad_digest_cmd = list(cmd)
