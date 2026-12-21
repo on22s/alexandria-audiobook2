@@ -2225,6 +2225,9 @@ async function runMockAudit(controls, required) {
   const shearParent = {
     ...plate, _computedStyle: { backgroundColor: white, transform: 'matrix(1,-1,1,1,0,0)' },
   };
+  const skewXNegParent = {
+    ...plate, _computedStyle: { backgroundColor: white, transform: 'matrix(1,0,-1,1,0,0)' },
+  };
   const perspParent = {
     ...plate, _computedStyle: { backgroundColor: white, perspective: '160px' },
   };
@@ -2248,6 +2251,24 @@ async function runMockAudit(controls, required) {
   const p3dMid = {
     tagName: 'DIV', parentElement: perspParent, _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d' },
   };
+  const makeP3dMid = (extraStyle, parentNode = perspParent) => ({
+    tagName: 'DIV',
+    parentElement: parentNode,
+    _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d', ...extraStyle },
+  });
+  const p3dDefaultMid = makeP3dMid({
+    opacity: '1', isolation: 'auto', mixBlendMode: 'normal', filter: 'none', backdropFilter: 'none',
+    clipPath: 'none', clip: 'auto', position: 'static', maskImage: 'none', webkitMaskImage: 'none',
+    webkitMaskBoxImageSource: 'none', overflowX: 'visible', overflowY: 'visible', overflow: 'visible',
+    viewTransitionName: 'none', willChange: 'auto', contain: 'paint',
+  });
+  const p3dScaleZParent = makeP3dMid({ scale: '1 1 0.5', transformOrigin: '12px 8px 160px' });
+  const p3dTiltXParent = makeP3dMid({ rotate: 'y -45deg' });
+  const p3dTiltYParent = makeP3dMid({ rotate: 'x -45deg' });
+  const p3dTiltFlatParent = makeP3dMid({ rotate: 'y -45deg' }, flatMid);
+  const p3dCancelXParent = makeP3dMid({ transform: 'matrix3d(1,0,0,0.00625,0,1,0,0,0,0,1,0,0,0,0,1)' }, plate);
+  const p3dCancelYParent = makeP3dMid({ transform: 'matrix3d(1,0,0,0,0,1,0,0.00625,0,0,1,0,0,0,0,1)' }, plate);
+  const wide320 = `0 0 320px 190px ${black}`;
   const svg = makeControl('scaled-svg', wideBlur, plate, {
     rectW: 50, rectH: 36, css: { width: '100px', height: '72px' },
   });
@@ -2357,6 +2378,151 @@ async function runMockAudit(controls, required) {
     makeControl('p3d-gp-persp', `0 0 160px 90px ${black}`, p3dMid, {
       ...small, css: { translate: '0px 0px 80px' },
     }),
+    makeControl('scalez-origin-160', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,0.5,0,0,0,0,1)', transformOrigin: '12px 8px 160px' },
+    }),
+    makeControl('scalez-origin-zero', `0 0 160px 90px ${black}`, perspParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,0.5,0,0,0,0,1)', transformOrigin: '12px 8px 0px' },
+    }),
+    makeControl('scalez-origin-zero-bare', `0 0 160px 90px ${black}`, perspParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,0.5,0,0,0,0,1)', transformOrigin: '12px 8px 0' },
+    }),
+    makeControl('scalez-origin-2tok', `0 0 160px 90px ${black}`, perspParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,0.5,0,0,0,0,1)', transformOrigin: '12px 8px' },
+    }),
+    makeControl('scalez-origin-neg160', wide320, perspParent, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,0.5,0,0,0,0,1)', transformOrigin: '12px 8px -160px' },
+    }),
+    makeControl('ind-scalez-origin-160', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { scale: '1 1 0.5', transformOrigin: '12px 8px 160px' },
+    }),
+    makeControl('roty180-origin-40', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { rotate: 'y 180deg', transformOrigin: '12px 8px 40px' },
+    }),
+    makeControl('self-persp-origin-80', wide320, plate, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,0,1)', transformOrigin: '12px 8px 80px' },
+    }),
+    makeControl('self-persp-origin-neg80', `0 0 160px 90px ${black}`, plate, {
+      ...small,
+      css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,0,1)', transformOrigin: '12px 8px -80px' },
+    }),
+    makeControl('origin-bad-unit', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { scale: '1 1 0.5', transformOrigin: '12px 8px 10%' },
+    }),
+    makeControl('origin-bad-count-1', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { scale: '1 1 0.5', transformOrigin: '12px' },
+    }),
+    makeControl('origin-bad-count-4', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { scale: '1 1 0.5', transformOrigin: '12px 8px 0px 0px' },
+    }),
+    makeControl('origin-bad-nan', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { scale: '1 1 0.5', transformOrigin: '12px 8px badpx' },
+    }),
+    makeControl('origin-bad-notransform', `0 0 160px 90px ${black}`, perspParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { transformOrigin: 'bad' },
+    }),
+    makeControl('parent-scalez-origin', `0 0 160px 90px ${black}`, p3dScaleZParent, small),
+    makeControl('ancestor-tilt-cancel-x', `0 0 160px 90px ${black}`, p3dTiltXParent, {
+      ...small, css: { rotate: 'y 45deg' },
+    }),
+    makeControl('ancestor-tilt-cancel-y', `0 0 160px 90px ${black}`, p3dTiltYParent, {
+      ...small, css: { rotate: 'x 45deg' },
+    }),
+    makeControl('ancestor-tilt-flattened', `0 0 160px 90px ${black}`, p3dTiltFlatParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { rotate: 'y 45deg' },
+    }),
+    makeControl('local-proj-cancel-x', `0 0 160px 90px ${black}`, p3dCancelXParent, {
+      ...small, css: { transform: 'matrix3d(1,0,0,-0.00625,0,1,0,0,0,0,1,0,0,0,0,1)' },
+    }),
+    makeControl('local-proj-cancel-y', `0 0 160px 90px ${black}`, p3dCancelYParent, {
+      ...small, css: { transform: 'matrix3d(1,0,0,0,0,1,0,-0.00625,0,0,1,0,0,0,0,1)' },
+    }),
+    makeControl('grp-p3d-unmodified', wide320, p3dDefaultMid, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-clip-static', wide320, makeP3dMid({ clip: 'rect(0px, 100px, 100px, 0px)', position: 'static' }), {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-wc-transform', wide320, makeP3dMid({ willChange: 'transform' }), {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-opacity', wide320, makeP3dMid({ opacity: '0.99' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-isolation', wide320, makeP3dMid({ isolation: 'isolate' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-mix-blend', wide320, makeP3dMid({ mixBlendMode: 'multiply' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-filter', wide320, makeP3dMid({ filter: 'brightness(1)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-backdrop-filter', wide320, makeP3dMid({ backdropFilter: 'blur(1px)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-clip-path', wide320, makeP3dMid({ clipPath: 'inset(0px)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-clip-abs', wide320, makeP3dMid({ clip: 'rect(0px, 100px, 100px, 0px)', position: 'absolute' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-clip-fixed', wide320, makeP3dMid({ clip: 'rect(0px, 100px, 100px, 0px)', position: 'fixed' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-mask', wide320, makeP3dMid({ maskImage: 'linear-gradient(black, black)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-webkit-mask', wide320, makeP3dMid({ webkitMaskImage: 'linear-gradient(black, black)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-webkit-mask-box', wide320, makeP3dMid({ webkitMaskBoxImageSource: 'linear-gradient(black, black)' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-overflow-x', wide320, makeP3dMid({ overflowX: 'hidden' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-overflow-y', wide320, makeP3dMid({ overflowY: 'clip' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-overflow-shorthand', wide320, makeP3dMid({ overflow: 'auto' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-vtn', wide320, makeP3dMid({ viewTransitionName: 'card' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-wc-opacity', wide320, makeP3dMid({ willChange: 'transform, opacity' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-wc-filter', wide320, makeP3dMid({ willChange: 'filter' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('grp-wc-backdrop', wide320, makeP3dMid({ willChange: 'backdrop-filter' }), {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('rot-z-sign-shear', narrowVisible, skewXNegParent, {
+      ...small, css: { rotate: '45deg' },
+    }),
+    makeControl('m3d-yx-transpose', narrowVisible, plate, {
+      ...small, css: { transform: 'matrix3d(1,2,0,0,0,1,0,0,0,0,1,0,0,0,0,1)' },
+    }),
+    makeControl('m3d-xy-transpose', narrowVisible, plate, {
+      ...small, css: { transform: 'matrix3d(1,0,0,0,2,1,0,0,0,0,1,0,0,0,0,1)' },
+    }),
+    makeControl('translate-z-neg', wide320, perspParent, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
+    }),
+    makeControl('diag-hypot-x', narrowVisible, plate, {
+      ...small, css: { transform: 'matrix(1.1,1.1,0,1,0,0)' },
+    }),
+    makeControl('diag-hypot-y', narrowVisible, plate, {
+      ...small, css: { transform: 'matrix(1,0,1.1,1.1,0,0)' },
+    }),
     makeControl('bad-persp', `0 0 160px 90px ${black}`, badPerspParent, small),
     makeControl('bad-rotate', `0 0 160px 90px ${black}`, plate, {
       ...small, css: { rotate: 'bad 1 2' },
@@ -2404,6 +2570,17 @@ async function runMockAudit(controls, required) {
       'translate-z-persp', 'translate-z-terminal', 'translate-z-behind', 'translate-z-singular',
       'matrix3d-persp-z', 'matrix3d-m34', 'matrix3d-asym',
       'rotate-y-persp', 'rotate-x-persp', 'rotate-axis-persp', 'p3d-gp-persp',
+      'scalez-origin-160', 'ind-scalez-origin-160', 'roty180-origin-40',
+      'self-persp-origin-neg80',
+      'origin-bad-unit', 'origin-bad-count-1', 'origin-bad-count-4', 'origin-bad-nan',
+      'parent-scalez-origin', 'ancestor-tilt-cancel-x', 'ancestor-tilt-cancel-y',
+      'local-proj-cancel-x', 'local-proj-cancel-y',
+      'grp-opacity', 'grp-isolation', 'grp-mix-blend', 'grp-filter', 'grp-backdrop-filter',
+      'grp-clip-path', 'grp-clip-abs', 'grp-clip-fixed',
+      'grp-mask', 'grp-webkit-mask', 'grp-webkit-mask-box',
+      'grp-overflow-x', 'grp-overflow-y', 'grp-overflow-shorthand', 'grp-vtn',
+      'grp-wc-opacity', 'grp-wc-filter', 'grp-wc-backdrop',
+      'rot-z-sign-shear', 'm3d-yx-transpose', 'm3d-xy-transpose', 'diag-hypot-x', 'diag-hypot-y',
       'bad-persp', 'bad-rotate', 'bad-scale', 'bad-translate',
       'scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
       'scaled-svg', 'svg-upper', 'svg-zero', 'svg-frac',

@@ -1116,8 +1116,71 @@ async function runAudit() {
                     0, 0, 0, 1,
                   ];
                 };
+                const parseOriginZ = (value) => {
+                  const parts = value.trim().split(/\s+/);
+                  if (parts.length < 2 || parts.length > 3) {
+                    return NaN;
+                  }
+                  if (parts.length === 2) {
+                    return 0;
+                  }
+                  const zTok = parts[2];
+                  if (zTok !== '0' && !zTok.endsWith('px')) {
+                    return NaN;
+                  }
+                  return parseFloat(zTok);
+                };
+                const forcesFlattening = (css) => {
+                  if (css.transformStyle !== 'preserve-3d') {
+                    return true;
+                  }
+                  if (css.opacity && parseFloat(css.opacity) < 1) {
+                    return true;
+                  }
+                  if (css.isolation === 'isolate') {
+                    return true;
+                  }
+                  if (css.mixBlendMode && css.mixBlendMode !== 'normal') {
+                    return true;
+                  }
+                  if (css.filter && css.filter !== 'none') {
+                    return true;
+                  }
+                  if (css.backdropFilter && css.backdropFilter !== 'none') {
+                    return true;
+                  }
+                  if (css.clipPath && css.clipPath !== 'none') {
+                    return true;
+                  }
+                  if (css.clip && css.clip !== 'auto'
+                      && (css.position === 'absolute' || css.position === 'fixed')) {
+                    return true;
+                  }
+                  if ((css.maskImage && css.maskImage !== 'none')
+                      || (css.webkitMaskImage && css.webkitMaskImage !== 'none')
+                      || (css.webkitMaskBoxImageSource && css.webkitMaskBoxImageSource !== 'none')) {
+                    return true;
+                  }
+                  if ((css.overflowX && css.overflowX !== 'visible')
+                      || (css.overflowY && css.overflowY !== 'visible')
+                      || (css.overflow && css.overflow !== 'visible')) {
+                    return true;
+                  }
+                  if (css.viewTransitionName && css.viewTransitionName !== 'none') {
+                    return true;
+                  }
+                  if (css.willChange && css.willChange !== 'auto') {
+                    for (const token of css.willChange.split(/[\s,]+/)) {
+                      if (token === 'opacity' || token === 'filter' || token === 'backdrop-filter') {
+                        return true;
+                      }
+                    }
+                  }
+                  return false;
+                };
                 const localMatrix = (css) => {
                   let local = identity;
+                  let hasTransform = false;
                   if (css.translate && css.translate !== 'none') {
                     const parts = css.translate.trim().split(/\s+/);
                     const tx = parts[0] && parts[0].endsWith('px') ? parseFloat(parts[0]) : 0;
@@ -1132,6 +1195,7 @@ async function runAudit() {
                       0, 0, 1, tz,
                       0, 0, 0, 1,
                     ]);
+                    hasTransform = true;
                   }
                   if (css.rotate && css.rotate !== 'none') {
                     const r = rotate4(css.rotate);
@@ -1139,6 +1203,7 @@ async function runAudit() {
                       return null;
                     }
                     local = mul4(local, r);
+                    hasTransform = true;
                   }
                   if (css.scale && css.scale !== 'none') {
                     const parts = css.scale.trim().split(/\s+/).map(parseScaleFactor);
@@ -1154,20 +1219,43 @@ async function runAudit() {
                       0, 0, sz, 0,
                       0, 0, 0, 1,
                     ]);
+                    hasTransform = true;
                   }
                   if (css.transform && css.transform !== 'none') {
                     local = mul4(local, domMatrix4(css.transform));
+                    hasTransform = true;
+                  }
+                  if (hasTransform && css.transformOrigin) {
+                    const oz = parseOriginZ(css.transformOrigin);
+                    if (!Number.isFinite(oz)) {
+                      return null;
+                    }
+                    local = mul4([
+                      1, 0, 0, 0,
+                      0, 1, 0, 0,
+                      0, 0, 1, oz,
+                      0, 0, 0, 1,
+                    ], mul4(local, [
+                      1, 0, 0, 0,
+                      0, 1, 0, 0,
+                      0, 0, 1, -oz,
+                      0, 0, 0, 1,
+                    ]));
                   }
                   return local;
                 };
                 let matrix = identity;
                 let projective = false;
+                let hasTiltZ = false;
                 for (let node = el; node; node = node.parentElement) {
                   const css = getComputedStyle(node);
                   const local = localMatrix(css);
-                  if (!local) {
+                  if (!local || Math.abs(local[12]) > 1e-9 || Math.abs(local[13]) > 1e-9) {
                     projective = true;
                     break;
+                  }
+                  if (Math.abs(local[8]) > 1e-9 || Math.abs(local[9]) > 1e-9) {
+                    hasTiltZ = true;
                   }
                   matrix = mul4(local, matrix);
                   const parent = node.parentElement;
@@ -1175,7 +1263,7 @@ async function runAudit() {
                     const parentCss = getComputedStyle(parent);
                     if (parentCss.perspective && parentCss.perspective !== 'none') {
                       const dist = parseFloat(parentCss.perspective);
-                      if (Number.isFinite(dist) && dist > 0) {
+                      if (!hasTiltZ && Number.isFinite(dist) && dist > 0) {
                         matrix = mul4([
                           1, 0, 0, 0,
                           0, 1, 0, 0,
@@ -1187,7 +1275,7 @@ async function runAudit() {
                         break;
                       }
                     }
-                    if (parentCss.transformStyle !== 'preserve-3d') {
+                    if (forcesFlattening(parentCss)) {
                       if (Math.abs(matrix[12]) > 1e-9 || Math.abs(matrix[13]) > 1e-9 || matrix[15] <= 1e-6) {
                         projective = true;
                         break;
@@ -1199,6 +1287,7 @@ async function runAudit() {
                         0, 0, 1, 0,
                         0, 0, 0, 1,
                       ];
+                      hasTiltZ = false;
                     }
                   }
                 }
