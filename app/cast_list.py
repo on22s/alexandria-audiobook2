@@ -27,9 +27,27 @@ import sys
 import time
 import unicodedata
 
-from speaker_identity import (get_normalized_speaker_label,
-                              get_speaker_identity_key,
-                              remove_silent_word_characters)
+import speaker_identity as _speaker_identity
+from speaker_identity import (
+    get_normalized_speaker_label,
+    get_speaker_head_after_possessive,
+    get_speaker_identity_key,
+    get_speaker_label_head,
+    has_group_speaker_marker,
+    is_group_speaker_label,
+    is_plural_speaker_head,
+    remove_silent_word_characters,
+)
+_GROUP_WORD_TOKEN_RE = _speaker_identity._GROUP_COMPOUND_TOKEN_RE
+_split_cardinal_token = _speaker_identity._split_cardinal_token
+_eval_cardinal_atoms = _speaker_identity._eval_cardinal_atoms
+_consume_cardinal_span = _speaker_identity._consume_cardinal_span
+_iter_unprefixed_cardinal_spans = _speaker_identity._iter_unprefixed_cardinal_spans
+_has_plural_modifier = _speaker_identity._has_plural_modifier
+_normalize_group_dashes = _speaker_identity._normalize_group_dashes
+_is_hyphenated_compound_ordinal = _speaker_identity._is_hyphenated_compound_ordinal
+_is_hyphenated_compound_age = _speaker_identity._is_hyphenated_compound_age
+_iter_group_tokens = _speaker_identity._iter_group_tokens
 from utils import atomic_json_write, file_lock
 
 PROMPT = ("Below is a complete novel. List every character who SPEAKS a quoted line at least "
@@ -81,83 +99,6 @@ _AMBIGUOUS_ROW_OWNER_REASON = (
     "row names an alias disputed in this window; clarify which character owns its aliases"
 )
 _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
-_GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
-    "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
-    "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
-    "boys", "girls", "parents", "siblings", "brothers", "sisters", "sons", "daughters",
-    "cousins", "relatives", "friends", "neighbors", "neighbours", "strangers", "visitors",
-    "guests", "servants", "maids", "workers", "soldiers", "guards", "officers", "sailors",
-    "students", "pupils", "villagers", "citizens", "others", "elders", "members",
-    "passengers", "prisoners", "witnesses", "speakers", "onlookers", "bystanders",
-    "triplets", "quadruplets", "team", "crew", "gang", "band", "party", "committee",
-    "council", "court", "jury", "audience", "mob", "staff", "class", "clan", "tribe",
-    "household", "troop", "troops", "squad", "company", "assembly", "congregation",
-    "clergy", "police", "priests", "bandits",
-})
-_GROUP_PLURAL_DETERMINERS = frozenset({
-    "all", "both", "some", "several", "many", "few", "these", "those",
-})
-_GROUP_LEADING_DETERMINERS_WITH_COUNT = frozenset({
-    "a", "my", "your", "his", "her", "its", "our", "their",
-})
-_GROUP_HYPHENS = "-\u2010\u2011\u2212"
-_GROUP_DIGIT_SEPARATOR_RE = re.compile(r"[,\u00a0\u202f\u2009\u066c\uff0c]")
-_GROUPED_DIGITS = rf"\d{{1,3}}(?:{_GROUP_DIGIT_SEPARATOR_RE.pattern}\d{{3}})+"
-_GROUP_WORD_PART = rf"(?:{_GROUPED_DIGITS}[^\W_]*|[^\W_]+)"
-_GROUP_WORD_TOKEN_RE = re.compile(rf"{_GROUP_WORD_PART}(?:-{_GROUP_WORD_PART})*")
-_GROUP_DIGIT_COUNT_RE = re.compile(rf"{_GROUPED_DIGITS}|\d+")
-_GROUP_CARDINAL_UNITS = {
-    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
-    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
-    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
-    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
-}
-_GROUP_CARDINAL_TENS = {
-    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
-    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
-}
-_GROUP_CARDINAL_SCALES = {
-    "dozen": 12, "hundred": 100, "thousand": 1000, "million": 1_000_000,
-    "billion": 10**9, "trillion": 10**12, "quadrillion": 10**15, "quintillion": 10**18,
-    "sextillion": 10**21, "septillion": 10**24, "octillion": 10**27,
-    "nonillion": 10**30, "decillion": 10**33,
-}
-_GROUP_UNIT_ORDINALS = frozenset({
-    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
-})
-_GROUP_TENS_OR_TEENS_ORDINALS = frozenset({
-    "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth",
-    "sixteenth", "seventeenth", "eighteenth", "nineteenth",
-    "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth",
-    "seventieth", "eightieth", "ninetieth",
-})
-_GROUP_SCALE_ORDINALS = frozenset(f"{scale}th" for scale in _GROUP_CARDINAL_SCALES)
-_GROUP_AGE_APPROXIMATORS = frozenset({"something", "odd", "plus", "ish"})
-_GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
-_GROUP_PREPOSITIONS = frozenset({
-    "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
-    "into", "onto", "upon", "over", "under", "near", "behind", "beside",
-    "about", "around", "between", "through",
-})
-_GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
-    "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "major",
-    "colonel", "general", "professor", "father", "mother", "uncle", "aunt",
-})
-_GROUP_POSSESSIVE_RE = re.compile(r"(?:'S|\u2019S|S'|S\u2019)\s+")
-_GROUP_PAREN_TAG_RE = re.compile(
-    r"\(\s*(?:DUAL|CHORUS|UNISON|TOGETHER|VOICES|BOTH|EVERYONE)\s*\)"
-)
-_GROUP_CROSS_POSSESSIVE_AND_RE = re.compile(r"\b\w+\s+AND\b")
-_GROUP_SINGULAR_MEN_WORDS = frozenset({
-    "specimen", "abdomen", "regimen", "stamen", "acumen", "bitumen",
-    "cyclamen", "dolmen", "foramen", "albumen", "brahmen", "carmen",
-})
-_GROUP_SINGULAR_S_ENDINGS = ("ss", "us", "is", "os", "as")
-_GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens"})
-_GROUP_SINGULAR_S_NAMES = frozenset({
-    "charles", "james", "agnes", "giles", "miles", "jules", "frances",
-    "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
-})
 
 
 def _is_utf8_encodable(text):
@@ -169,236 +110,19 @@ def _is_utf8_encodable(text):
     return True
 
 
-def _split_cardinal_token(word):
-    """Return cardinal atoms for one hyphen-normalized token, or None if not a pure cardinal."""
-    atoms = []
-    for part in word.split("-"):
-        if _GROUP_DIGIT_COUNT_RE.fullmatch(part):
-            atoms.append(int(_GROUP_DIGIT_SEPARATOR_RE.sub("", part)))
-        elif (part in _GROUP_CARDINAL_UNITS
-              or part in _GROUP_CARDINAL_TENS
-              or part in _GROUP_CARDINAL_SCALES):
-            atoms.append(part)
-        else:
-            return None
-    return tuple(atoms)
-
-
-def _eval_cardinal_atoms(atoms):
-    """Evaluate a cardinal atom sequence to a non-negative integer, or None when invalid."""
-    total = 0
-    current = 0
-    has_current = False
-    after_scale = False
-    for atom in atoms:
-        if isinstance(atom, int):
-            if has_current:
-                return None
-            current = atom
-            has_current = True
-            after_scale = False
-        elif atom in _GROUP_CARDINAL_TENS:
-            if has_current and current % 100 != 0:
-                return None
-            current += _GROUP_CARDINAL_TENS[atom]
-            has_current = True
-            after_scale = False
-        elif atom in _GROUP_CARDINAL_UNITS:
-            value = _GROUP_CARDINAL_UNITS[atom]
-            if has_current and not (
-                (current % 100 == 0 and value > 0)
-                or (current % 100 >= 20 and current % 10 == 0 and 1 <= value <= 9)
-            ):
-                return None
-            current += value
-            has_current = True
-            after_scale = False
-        else:
-            scale = _GROUP_CARDINAL_SCALES[atom]
-            multiplier = current if has_current else 1
-            if scale in (12, 100):
-                if has_current and (current >= 100 or after_scale):
-                    return None
-                current = multiplier * scale
-                has_current = True
-            else:
-                total += multiplier * scale
-                current = 0
-                has_current = False
-            after_scale = True
-    return total + current
-
-
-def _consume_cardinal_span(tokens, start):
-    """Consume the longest valid cardinal span at ``start``; return ``(value, end)`` or ``(None, start)``."""
-    first = _split_cardinal_token(tokens[start])
-    if first is None:
-        return None, start
-    best_val = _eval_cardinal_atoms(first)
-    if best_val is None:
-        return None, start
-    atoms = list(first)
-    end = start + 1
-    while end < len(tokens):
-        nxt = _split_cardinal_token(tokens[end])
-        if nxt is None:
-            break
-        candidate = atoms + list(nxt)
-        val = _eval_cardinal_atoms(candidate)
-        if val is None:
-            break
-        atoms = candidate
-        best_val = val
-        end += 1
-    return best_val, end
-
-
-def _iter_unprefixed_cardinal_spans(tokens):
-    """Yield ``(start, end, value)`` for maximal cardinal spans not preceded by ``number``/``unit``."""
-    i = 0
-    while i < len(tokens):
-        value, end = _consume_cardinal_span(tokens, i)
-        if value is not None:
-            if not (i and tokens[i - 1] in _GROUP_COUNT_LABEL_PREFIXES):
-                yield i, end, value
-            i = end
-        else:
-            i += 1
-
-
-def _has_plural_modifier(modifiers):
-    """Return ``(has_plural, starts_with_plural)`` for hyphen-normalized modifier tokens."""
-    has_plural = False
-    starts_with_plural = False
-    for start, _, value in _iter_unprefixed_cardinal_spans(modifiers):
-        if value >= 2:
-            has_plural = True
-            if start == 0:
-                starts_with_plural = True
-    for i, word in enumerate(modifiers):
-        if word in _GROUP_PLURAL_DETERMINERS:
-            has_plural = True
-            if i == 0:
-                starts_with_plural = True
-    return has_plural, starts_with_plural
-
-
-def _normalize_group_dashes(text, *, separate_names=False):
-    """Normalize spelling hyphens to ``-``; map other Unicode dashes to space when separating."""
-    separator = " " if separate_names else "-"
-    return "".join("-" if char in _GROUP_HYPHENS else separator if unicodedata.category(char) == "Pd" else char
-                   for char in text)
-
-
-def _is_hyphenated_compound_ordinal(value, part):
-    """True when ``part`` completes a valid hyphenated English ordinal after ``value``."""
-    if part in _GROUP_SCALE_ORDINALS:
-        return True
-    if part in _GROUP_UNIT_ORDINALS:
-        return value >= 20 and value % 10 == 0
-    if part in _GROUP_TENS_OR_TEENS_ORDINALS:
-        return value % 100 == 0
-    return False
-
-
-def _is_hyphenated_compound_age(rest):
-    """True when ``rest`` finishes a singular compound age ending in ``old``."""
-    if len(rest) < 2 or rest[-1] != "old":
-        return False
-    prefix = rest[:-2]
-    if not prefix:
-        return (_consume_cardinal_span(rest, 0)[0] is None
-                and rest[0] not in _GROUP_PLURAL_DETERMINERS)
-    return (prefix == ["or", "so"]
-            or (len(prefix) == 1 and prefix[0] in _GROUP_AGE_APPROXIMATORS))
-
-
-def _iter_group_tokens(text):
-    """Separate leading counts from words, keeping true hyphenated adjectives and ordinals intact."""
-    for word in _GROUP_WORD_TOKEN_RE.findall(_normalize_group_dashes(text.lower(), separate_names=True)):
-        parts = word.split("-")
-        while len(parts) > 1:
-            if parts[0] in _GROUP_PLURAL_DETERMINERS:
-                if parts[0] == "many" and len(parts) == 2 and parts[1].endswith("ed"):
-                    break
-                yield parts[0]
-                parts = parts[1:]
-                continue
-            value, count_end = _consume_cardinal_span(parts, 0)
-            if value is None or count_end == len(parts):
-                break
-            rest = parts[count_end:]
-            # Keep singular modifiers intact: TWO-FACED, TWENTY-FIRST(-RANKED), and (THIRTY-SOMETHING-)YEAR-OLD.
-            if ((len(rest) == 1 and (rest[0].endswith("ed")
-                                     or _is_hyphenated_compound_ordinal(value, rest[0])))
-                    or (len(rest) == 2 and _is_hyphenated_compound_ordinal(value, rest[0])
-                        and rest[1].endswith("ed"))
-                    or _is_hyphenated_compound_age(rest)):
-                break
-            yield "-".join(parts[:count_end])
-            parts = rest
-        yield "-".join(parts)
-
-
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
-    from speaker_identity import is_group_speaker_label
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
-    if "/" in cleaned or "&" in cleaned or "+" in cleaned or _GROUP_PAREN_TAG_RE.search(cleaned):
+    if has_group_speaker_marker(cleaned):
         return True
-    matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
-    if not matches:
-        return False
-    tokens = [match.group(0).lower() for match in matches]
-    prep_index = next((i for i, tok in enumerate(tokens) if tok in _GROUP_PREPOSITIONS), len(tokens))
-    head_text = cleaned[:matches[prep_index].start()] if prep_index < len(tokens) else cleaned
-    possessives = list(_GROUP_POSSESSIVE_RE.finditer(head_text))
-    if possessives:
-        if _GROUP_CROSS_POSSESSIVE_AND_RE.search(
-                head_text[possessives[0].end():possessives[-1].start()]):
-            return True
-        head_text = head_text[possessives[-1].end():]
-    if is_group_speaker_label(head_text):
+    head_text, preposition = get_speaker_label_head(cleaned)
+    head_text, has_possessive, has_cross_and = get_speaker_head_after_possessive(head_text)
+    if has_cross_and or is_group_speaker_label(head_text):
         return True
-    phrase = [tok.lower() for tok in _ATTESTATION_TOKEN_RE.findall(head_text)]
-    if not phrase:
-        return False
-    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
-        return False
-    last_word = next(word for word in reversed(head_text.split()) if _ATTESTATION_TOKEN_RE.search(word))
-    head_tokens = list(_iter_group_tokens(head_text))
-    modifiers = head_tokens[:-1]
-    has_plural_determiner, starts_with_plural_count = _has_plural_modifier(modifiers)
-    head = phrase[-1]
-    if head in _GROUP_EXCLUDED_PERSONAL_TITLES and not has_plural_determiner:
-        return False
-    if prep_index < len(tokens) and tokens[prep_index] == "of":
-        if (head in (_GROUP_PLURAL_DETERMINERS | {"most"})
-                or any(end == len(head_tokens) and value >= 2
-                       for _, end, value in _iter_unprefixed_cardinal_spans(head_tokens))):
-            return True
-    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
-        return True
-    # Preserve name boundaries (AIDE—WES) separately from the normalized
-    # count tokens. An explicit count can qualify a compound like TWO EX–MRS.
-    last_word = _normalize_group_dashes(last_word, separate_names=not has_plural_determiner)
-    if not has_plural_determiner:
-        last_word = last_word.rsplit(" ", 1)[-1].rstrip("-")
-    if not (possessives or phrase[0] in ("the", "other", "most")
-            or starts_with_plural_count
-            or (has_plural_determiner and (
-                "-" in last_word
-                or phrase[0] in _GROUP_LEADING_DETERMINERS_WITH_COUNT))):
-        return False
-    if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
-        return True
-    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
-    return (head_len >= 4 and head.endswith("s")
-            and head not in _GROUP_SINGULAR_S_WORDS
-            and head not in _GROUP_SINGULAR_S_NAMES
-            and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
+    return is_plural_speaker_head(
+        head_text, preposition=preposition, has_possessive=has_possessive)
 
 
 def _print_safe(text, *, flush=False):

@@ -1002,8 +1002,44 @@ _GROUP_PAREN_TAG_RE = re.compile(
 _GROUP_KEYWORD_RE = re.compile(
     r"\b(?:DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b"
 )
+_GROUP_COLLECTIVE_ADJUNCT_KEYWORDS = frozenset({"chorus", "crowd", "group"})
+_GROUP_RELATIVE_PRONOUNS = frozenset({"who", "whom", "whose", "which", "that", "where", "when"})
 _GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
 _GROUP_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
+_GROUP_SPELLING_HYPHENS = "-\u2010\u2011\u2212"
+_GROUP_DIGIT_SEPARATOR_RE = re.compile(r"[,\u00a0\u202f\u2009\u066c\uff0c]")
+_GROUPED_DIGITS = rf"\d{{1,3}}(?:{_GROUP_DIGIT_SEPARATOR_RE.pattern}\d{{3}})+"
+_GROUP_WORD_PART = rf"(?:{_GROUPED_DIGITS}[^\W_]*|[^\W_]+)"
+_GROUP_COMPOUND_TOKEN_RE = re.compile(rf"{_GROUP_WORD_PART}(?:-{_GROUP_WORD_PART})*")
+_GROUP_DIGIT_COUNT_RE = re.compile(rf"{_GROUPED_DIGITS}|\d+")
+_GROUP_CARDINAL_UNITS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+}
+_GROUP_CARDINAL_TENS = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_GROUP_CARDINAL_SCALES = {
+    "dozen": 12, "score": 20, "hundred": 100, "thousand": 1000, "million": 1_000_000,
+    "billion": 10**9, "trillion": 10**12, "quadrillion": 10**15, "quintillion": 10**18,
+    "sextillion": 10**21, "septillion": 10**24, "octillion": 10**27,
+    "nonillion": 10**30, "decillion": 10**33,
+}
+_GROUP_UNIT_ORDINALS = frozenset({
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+})
+_GROUP_TENS_OR_TEENS_ORDINALS = frozenset({
+    "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth",
+    "sixteenth", "seventeenth", "eighteenth", "nineteenth",
+    "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth",
+    "seventieth", "eightieth", "ninetieth",
+})
+_GROUP_SCALE_ORDINALS = frozenset(f"{scale}th" for scale in _GROUP_CARDINAL_SCALES)
+_GROUP_AGE_APPROXIMATORS = frozenset({"something", "odd", "plus", "ish"})
+_GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
 _COMPOUND_TAIL_WORD_RE = re.compile(r"\s+([^\W_]+)")
 _GROUP_ARTICLES = frozenset({"a", "an", "the"})
 _GROUP_POSTNOMINAL_MODIFIERS = frozenset({
@@ -1011,6 +1047,73 @@ _GROUP_POSTNOMINAL_MODIFIERS = frozenset({
     "present", "available", "tonight", "today", "asleep", "awake",
     "waiting", "seated", "still",
 })
+_GROUP_PRE_MODIFIER_ADVERBS = frozenset({
+    "almost", "half", "still", "already", "very", "quite",
+})
+_GROUP_LOCATION_INTENSIFIERS = frozenset({"just", "right", "far"})
+_GROUP_NON_PARTICIPLE_ING_WORDS = frozenset({
+    "thing", "bring", "fling", "sling", "sting", "cling", "swing", "bling",
+    "string", "spring", "darling", "sibling", "fledgling", "foundling",
+    "hireling", "weakling", "underling", "changeling", "earthling", "sapling",
+    "yearling", "sterling", "shilling", "ceiling", "morning", "evening",
+    "something", "anything", "everything", "nothing", "plaything",
+    "herring", "starling", "whiting", "pudding", "wedding", "building",
+    "dwelling", "being", "feeling", "viking", "eking", "meaning", "warning",
+    "opening", "ending", "timing", "setting", "browning", "harding", "manning",
+    "fielding", "golding", "kipling", "rowling", "turing", "irving", "fleming",
+    "keating", "dowling", "spalding", "lansing", "cushing", "channing",
+    "cumming", "burling", "stirling",
+})
+_GROUP_NON_ADVERB_LY_WORDS = frozenset({
+    "sally", "kelly", "billy", "molly", "polly", "dolly", "holly", "lilly",
+    "nelly", "sully", "willy", "emily", "cicely", "kimberly", "beverly",
+    "ashley", "bailey", "bradley", "riley", "wesley", "stanley", "shirley",
+    "harley", "charley", "marley", "presley", "bentley", "shelly", "folly",
+    "rally", "belly", "jelly", "bully", "gully", "early", "daily", "elderly",
+    "friendly", "orderly", "lovely", "lonely", "likely", "deadly", "lively",
+    "costly", "sickly",
+})
+_GROUP_SINGULAR_ROLE_HEADS = frozenset({
+    "leader", "director", "member", "conductor", "monitor", "soloist", "guide",
+    "therapist", "medic", "doctor", "nurse", "guard", "soldier", "officer",
+    "warden", "steward", "usher", "porter", "clerk", "aide", "assistant",
+    "attendant", "agent", "inspector", "detective", "liaison", "secretary",
+    "treasurer", "president", "librarian", "archivist", "historian", "scholar",
+    "teacher", "instructor", "mentor", "tutor", "trainer", "coach", "student",
+    "pupil", "apprentice", "intern", "recruit", "volunteer", "veteran",
+    "organist", "pianist", "violinist", "cellist", "flutist", "vocalist",
+    "chorister", "accompanist", "choreographer", "musician", "performer",
+    "composer", "producer", "actor", "actress", "mistress", "soprano", "alto",
+    "tenor", "baritone", "bass", "chief", "boss", "head", "lead", "star",
+    "host", "child", "lady", "gentleman", "parent", "mother", "father",
+    "brother", "sister", "son", "daughter", "cousin", "uncle", "aunt",
+    "friend", "neighbor", "neighbour", "stranger", "visitor", "guest",
+    "partner", "rival", "elder", "chaplain", "priest", "surgeon", "physician",
+    "dentist", "pharmacist", "scientist", "engineer", "architect", "mechanic",
+    "technician", "counselor", "counsellor", "advisor", "analyst", "critic",
+    "lawyer", "attorney", "judge", "constable", "sheriff", "bailiff",
+    "prosecutor", "diplomat", "envoy", "ambassador", "chancellor", "dean",
+    "principal", "mayor", "governor", "senator", "minister", "pilot", "driver",
+    "chef", "cook", "butler", "maid", "servant", "tailor", "barber",
+    "carpenter", "smith", "sentry", "spy", "scout", "founder", "owner",
+    "sponsor", "patron", "client", "patient", "witness", "observer",
+    "spectator", "bystander", "onlooker", "delegate", "representative",
+    "supervisor", "coordinator", "controller", "organizer", "planner",
+    "operator", "handler", "announcer", "presenter", "reporter", "editor",
+    "author", "poet", "bard", "artist", "painter", "sculptor", "drummer",
+    "trumpeter", "sergeant", "lieutenant", "commander", "marshal", "corporal",
+    "admiral", "general", "colonel", "major", "knight", "squire", "duke",
+    "lord", "prince", "king", "queen", "princess", "baron", "earl",
+    "person", "citizen", "villager", "resident", "passenger", "prisoner",
+    "inmate", "suspect", "victim", "survivor", "hero", "heroine", "matron",
+})
+_GROUP_SINGULAR_ROLE_SUFFIXES = (
+    "person", "man", "woman", "boy", "girl", "master", "mistress",
+    "keeper", "maker", "watcher", "worker", "holder", "bearer", "seeker",
+    "finder", "caller", "teller", "writer", "singer", "dancer", "player",
+    "speaker", "leader", "director", "conductor", "manager", "officer",
+    "captain", "member", "liaison", "hand",
+)
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -1026,9 +1129,13 @@ _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "knights", "fans", "supporters", "followers", "admirers", "doctors",
 })
 _GROUP_TITLE_PLURAL_EXCEPTIONS = frozenset({"friends", "boys"})
+_GROUP_TITLE_ASSOCIATE_PLURALS = frozenset({"fans", "admirers", "supporters", "followers"})
+_GROUP_TITLE_MODIFIER_TITLES = frozenset({"lady", "lord"})
 _GROUP_PLURAL_DETERMINERS = frozenset({
-    "all", "two", "three", "four", "five", "some", "several", "many",
-    "most", "few", "these", "those", "other",
+    "all", "both", "some", "several", "many", "few", "these", "those",
+})
+_GROUP_LEADING_DETERMINERS_WITH_COUNT = frozenset({
+    "a", "my", "your", "his", "her", "its", "our", "their",
 })
 _GROUP_EXCLUDED_PERSONAL_TITLES = frozenset({
     "mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "captain", "capt",
@@ -1046,8 +1153,275 @@ _GROUP_SINGULAR_S_WORDS = frozenset({"corps", "series", "species", "news", "lens
 _GROUP_SINGULAR_S_NAMES = frozenset({
     "charles", "james", "agnes", "giles", "miles", "jules", "frances",
     "moses", "jacques", "georges", "hans", "lars", "niels", "jens", "anders",
-    "holmes", "jones", "adams",
 })
+_GROUP_SINGULAR_SURNAMES = frozenset({"holmes", "jones", "adams"})
+
+
+def _split_cardinal_token(word):
+    """Return cardinal atoms for one hyphen-normalized token, or None if not a pure cardinal."""
+    atoms = []
+    for part in word.split("-"):
+        if _GROUP_DIGIT_COUNT_RE.fullmatch(part):
+            atoms.append(int(_GROUP_DIGIT_SEPARATOR_RE.sub("", part)))
+        elif (part in _GROUP_CARDINAL_UNITS
+              or part in _GROUP_CARDINAL_TENS
+              or part in _GROUP_CARDINAL_SCALES):
+            atoms.append(part)
+        else:
+            return None
+    return tuple(atoms)
+
+
+def _eval_cardinal_atoms(atoms):
+    """Evaluate a cardinal atom sequence to a non-negative integer, or None when invalid."""
+    total = 0
+    current = 0
+    has_current = False
+    after_scale = False
+    for atom in atoms:
+        if isinstance(atom, int):
+            if has_current:
+                return None
+            current = atom
+            has_current = True
+            after_scale = False
+        elif atom in _GROUP_CARDINAL_TENS:
+            if has_current and current % 100 != 0:
+                return None
+            current += _GROUP_CARDINAL_TENS[atom]
+            has_current = True
+            after_scale = False
+        elif atom in _GROUP_CARDINAL_UNITS:
+            value = _GROUP_CARDINAL_UNITS[atom]
+            if has_current and not (
+                (current % 100 == 0 and value > 0)
+                or (current % 100 >= 20 and current % 10 == 0 and 1 <= value <= 9)
+            ):
+                return None
+            current += value
+            has_current = True
+            after_scale = False
+        else:
+            scale = _GROUP_CARDINAL_SCALES[atom]
+            multiplier = current if has_current else 1
+            if scale in (12, 20, 100):
+                if has_current and (current >= 100 or after_scale):
+                    return None
+                current = multiplier * scale
+                has_current = True
+            else:
+                total += multiplier * scale
+                current = 0
+                has_current = False
+            after_scale = True
+    return total + current
+
+
+def _consume_cardinal_span(tokens, start):
+    """Consume the longest valid cardinal span at ``start``; return ``(value, end)`` or ``(None, start)``."""
+    first = _split_cardinal_token(tokens[start])
+    if first is None:
+        return None, start
+    best_val = _eval_cardinal_atoms(first)
+    if best_val is None:
+        return None, start
+    atoms = list(first)
+    end = start + 1
+    while end < len(tokens):
+        nxt = _split_cardinal_token(tokens[end])
+        if nxt is None:
+            break
+        candidate = atoms + list(nxt)
+        val = _eval_cardinal_atoms(candidate)
+        if val is None:
+            break
+        atoms = candidate
+        best_val = val
+        end += 1
+    return best_val, end
+
+
+def _iter_unprefixed_cardinal_spans(tokens):
+    """Yield ``(start, end, value)`` for maximal cardinal spans not preceded by ``number``/``unit``."""
+    i = 0
+    while i < len(tokens):
+        value, end = _consume_cardinal_span(tokens, i)
+        if value is not None:
+            if not (i and tokens[i - 1] in _GROUP_COUNT_LABEL_PREFIXES):
+                yield i, end, value
+            i = end
+        else:
+            i += 1
+
+
+def _has_plural_modifier(modifiers):
+    """Return ``(has_plural, starts_with_plural)`` for hyphen-normalized modifier tokens."""
+    has_plural = False
+    starts_with_plural = False
+    for start, _, value in _iter_unprefixed_cardinal_spans(modifiers):
+        if value >= 2:
+            has_plural = True
+            if start == 0:
+                starts_with_plural = True
+    for i, word in enumerate(modifiers):
+        if word in _GROUP_PLURAL_DETERMINERS:
+            has_plural = True
+            if i == 0:
+                starts_with_plural = True
+    return has_plural, starts_with_plural
+
+
+def _normalize_group_dashes(text, *, separate_names=False):
+    """Normalize spelling hyphens to ``-``; map other Unicode dashes to space when separating."""
+    separator = " " if separate_names else "-"
+    return "".join(
+        "-" if char in _GROUP_SPELLING_HYPHENS else separator if unicodedata.category(char) == "Pd" else char
+        for char in text
+    )
+
+
+def _is_hyphenated_compound_ordinal(value, part):
+    """True when ``part`` completes a valid hyphenated English ordinal after ``value``."""
+    if part in _GROUP_SCALE_ORDINALS:
+        return True
+    if part in _GROUP_UNIT_ORDINALS:
+        return value >= 20 and value % 10 == 0
+    if part in _GROUP_TENS_OR_TEENS_ORDINALS:
+        return value % 100 == 0
+    return False
+
+
+def _is_hyphenated_compound_age(rest):
+    """True when ``rest`` finishes a singular compound age ending in ``old``."""
+    if len(rest) < 2 or rest[-1] != "old":
+        return False
+    prefix = rest[:-2]
+    if not prefix:
+        return (_consume_cardinal_span(rest, 0)[0] is None
+                and rest[0] not in _GROUP_PLURAL_DETERMINERS)
+    return (prefix == ["or", "so"]
+            or (len(prefix) == 1 and prefix[0] in _GROUP_AGE_APPROXIMATORS))
+
+
+def _iter_group_tokens(text):
+    """Separate leading counts from words, keeping true hyphenated adjectives and ordinals intact."""
+    for word in _GROUP_COMPOUND_TOKEN_RE.findall(_normalize_group_dashes(text.lower(), separate_names=True)):
+        parts = word.split("-")
+        while len(parts) > 1:
+            if parts[0] in _GROUP_PLURAL_DETERMINERS:
+                if parts[0] == "many" and len(parts) == 2 and parts[1].endswith("ed"):
+                    break
+                yield parts[0]
+                parts = parts[1:]
+                continue
+            value, count_end = _consume_cardinal_span(parts, 0)
+            if value is None or count_end == len(parts):
+                break
+            rest = parts[count_end:]
+            # Keep singular modifiers intact: TWO-FACED, TWENTY-FIRST(-RANKED), and (THIRTY-SOMETHING-)YEAR-OLD.
+            if ((len(rest) == 1 and (rest[0].endswith("ed")
+                                     or _is_hyphenated_compound_ordinal(value, rest[0])))
+                    or (len(rest) == 2 and _is_hyphenated_compound_ordinal(value, rest[0])
+                        and rest[1].endswith("ed"))
+                    or _is_hyphenated_compound_age(rest)):
+                break
+            yield "-".join(parts[:count_end])
+            parts = rest
+        yield "-".join(parts)
+
+
+def _is_present_participle(word):
+    """True when ``word`` looks like an English present participle rather than a noun."""
+    return len(word) >= 5 and word.endswith("ing") and word not in _GROUP_NON_PARTICIPLE_ING_WORDS
+
+
+def _is_adverb_modifier(word):
+    """True when ``word`` looks like an ``-ly`` adverb rather than a noun or name."""
+    return (len(word) >= 5 and word.endswith("ly")
+            and word not in _GROUP_OR_PLURAL_HEAD_WORDS
+            and word not in _GROUP_NON_ADVERB_LY_WORDS)
+
+
+def _is_trailing_participle(word_matches, head_text):
+    """True when the final token in ``word_matches`` is a trailing participial modifier."""
+    last = word_matches[-1]
+    if not _is_present_participle(last.group().lower()):
+        return False
+    if word_matches[-2].group().lower() in _GROUP_ARTICLES:
+        return False
+    return not (last.start() > 0 and head_text[last.start() - 1] in _GROUP_HYPHENS)
+
+
+def _strip_trailing_modifiers(head_text, word_matches):
+    """Pop trailing postnominal modifiers, participles, and modifying adverbs."""
+    trimmed = False
+    while len(word_matches) > 1:
+        last = word_matches[-1].group().lower()
+        if last in _GROUP_POSTNOMINAL_MODIFIERS or _is_trailing_participle(word_matches, head_text):
+            word_matches.pop()
+            trimmed = True
+            while (len(word_matches) > 1
+                   and _is_adverb_modifier(word_matches[-1].group().lower())):
+                word_matches.pop()
+            continue
+        if (len(word_matches) > 2
+                and _is_adverb_modifier(last)
+                and (word_matches[-2].group().lower() in _GROUP_POSTNOMINAL_MODIFIERS
+                     or _is_trailing_participle(word_matches[:-1], head_text))):
+            word_matches.pop()
+            word_matches.pop()
+            trimmed = True
+            continue
+        break
+    return word_matches, trimmed
+
+
+def _is_singular_role_head(word):
+    """True when ``word`` denotes a singular person role modified by a collective noun."""
+    if word in _GROUP_OR_PLURAL_HEAD_WORDS or _GROUP_KEYWORD_RE.fullmatch(word.upper()):
+        return False
+    return word in _GROUP_SINGULAR_ROLE_HEADS or word.endswith(_GROUP_SINGULAR_ROLE_SUFFIXES)
+
+
+def _has_non_modifier_group_keyword(word_matches):
+    """True when any base group keyword in ``word_matches`` is not modifying a singular role."""
+    phrase = [match.group().lower() for match in word_matches]
+    head = phrase[-1]
+    for idx, word in enumerate(phrase):
+        if not _GROUP_KEYWORD_RE.fullmatch(word.upper()):
+            continue
+        if word not in _GROUP_COLLECTIVE_ADJUNCT_KEYWORDS or idx >= len(phrase) - 1:
+            return True
+        if not _is_singular_role_head(head):
+            return True
+        between = phrase[idx + 1:-1]
+        if any(
+            tok in _GROUP_ARTICLES
+            or tok in _GROUP_POSTNOMINAL_MODIFIERS
+            or tok in _GROUP_PREPOSITIONS
+            or tok in _GROUP_RELATIVE_PRONOUNS
+            or _is_present_participle(tok)
+            or (len(tok) >= 4 and tok.endswith("ed"))
+            for tok in between
+        ):
+            return True
+    return False
+
+
+def _is_titled_group_head(phrase, head):
+    """True when a phrase containing a personal title prefix still denotes a group."""
+    title_idx = max(i for i, tok in enumerate(phrase[:-1]) if tok in _GROUP_EXCLUDED_PERSONAL_TITLES)
+    if head in _GROUP_TITLE_ASSOCIATE_PLURALS:
+        return True
+    after_title = phrase[title_idx + 1:]
+    is_titled_occupation = (
+        (phrase[title_idx] in _GROUP_TITLE_MODIFIER_TITLES and len(after_title) == 1)
+        or (len(after_title) >= 3 and sum(len(tok) > 1 for tok in after_title) >= 2)
+    )
+    return (is_titled_occupation
+            and head in _GROUP_OR_PLURAL_HEAD_WORDS
+            and head.endswith("s")
+            and head not in _GROUP_TITLE_PLURAL_EXCEPTIONS)
 
 
 def _is_compound_modifier_preposition(label, start, end):
@@ -1060,7 +1434,9 @@ def _is_compound_modifier_preposition(label, start, end):
         # IN-CROWD can itself be the noun. After an established plural head,
         # ON-CALL or OUTSIDE-THE-GATE instead starts a description.
         prefix = _GROUP_WORD_TOKEN_RE.findall(label[:start].lower())
-        if all(word in _GROUP_ARTICLES or word in _GROUP_PLURAL_DETERMINERS
+        if all(word in _GROUP_ARTICLES
+               or word in _GROUP_PLURAL_DETERMINERS
+               or _consume_cardinal_span([word], 0)[0] is not None
                for word in prefix):
             return True
         head_prefix, has_possessive, _ = get_speaker_head_after_possessive(label[:start])
@@ -1068,17 +1444,34 @@ def _is_compound_modifier_preposition(label, start, end):
                                   has_possessive=has_possessive):
             return False
     # Look beyond the whole hyphenated token. A following noun makes it
-    # pre-nominal, but a location (even JUST OUTSIDE ...) does not.
+    # pre-nominal; adverbs before a preposition, postnominal modifier,
+    # trailing participle, or clause end do not.
     following = _COMPOUND_TAIL_WORD_RE.search(label, end)
-    if not following:
-        return False
-    word = following.group(1).lower()
-    if word not in _GROUP_OR_PLURAL_HEAD_WORDS and (
-            word.endswith("ly") or word in {"just", "right", "far"}):
-        location = _COMPOUND_TAIL_WORD_RE.match(label, following.end())
-        if location and location.group(1).lower() in _GROUP_PREPOSITIONS:
+    skipped_adverb = False
+    while following:
+        word = following.group(1).lower()
+        if word in _GROUP_PREPOSITIONS or word in _GROUP_POSTNOMINAL_MODIFIERS:
             return False
-    return word not in _GROUP_PREPOSITIONS and word not in _GROUP_POSTNOMINAL_MODIFIERS
+        nxt = _COMPOUND_TAIL_WORD_RE.match(label, following.end())
+        if _is_present_participle(word) and (
+                not nxt or nxt.group(1).lower() in (_GROUP_PREPOSITIONS | _GROUP_ARTICLES)):
+            return False
+        if word not in _GROUP_OR_PLURAL_HEAD_WORDS and (
+                _is_adverb_modifier(word) or word in _GROUP_PRE_MODIFIER_ADVERBS):
+            skipped_adverb = True
+            following = nxt
+            continue
+        if (word not in _GROUP_OR_PLURAL_HEAD_WORDS
+                and word in _GROUP_LOCATION_INTENSIFIERS
+                and nxt and nxt.group(1).lower() in _GROUP_PREPOSITIONS):
+            return False
+        if (skipped_adverb
+                and word not in _GROUP_OR_PLURAL_HEAD_WORDS
+                and not _GROUP_KEYWORD_RE.fullmatch(word.upper())
+                and (not nxt or nxt.group(1).lower() in _GROUP_PREPOSITIONS)):
+            return False
+        return True
+    return False
 
 
 def get_speaker_label_head(label):
@@ -1090,7 +1483,7 @@ def get_speaker_label_head(label):
         if _is_compound_modifier_preposition(label, match.start(), match.end()):
             continue
         prefix = _GROUP_WORD_TOKEN_RE.findall(label[:match.start()].lower())
-        if (prefix and all(tok in _GROUP_ARTICLES for tok in prefix)
+        if (word != "of" and prefix and all(tok in _GROUP_ARTICLES for tok in prefix)
                 and _COMPOUND_TAIL_WORD_RE.search(label, match.end())):
             continue
         return label[:match.start()], word
@@ -1118,32 +1511,58 @@ def is_plural_speaker_head(head_text, *, preposition=None, has_possessive=False,
     word_matches = list(_GROUP_WORD_TOKEN_RE.finditer(head_text))
     if not word_matches:
         return False
-    while len(word_matches) > 1 and word_matches[-1].group().lower() in _GROUP_POSTNOMINAL_MODIFIERS:
-        word_matches.pop()
-    head_text = head_text[:word_matches[-1].end()]
+    word_matches, trimmed = _strip_trailing_modifiers(head_text, word_matches)
+    if trimmed:
+        head_text = head_text[:word_matches[-1].end()]
     phrase = [match.group().lower() for match in word_matches]
     head = phrase[-1]
-    has_title = any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase)
-    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
-        if not has_title:
-            return True
-        return head.endswith("s") and head not in _GROUP_TITLE_PLURAL_EXCEPTIONS
-    if has_title:
+    if any(tok in _GROUP_EXCLUDED_PERSONAL_TITLES for tok in phrase[:-1]):
+        return _is_titled_group_head(phrase, head)
+    head_tokens = list(_iter_group_tokens(head_text))
+    modifiers = head_tokens[:-1]
+    has_plural_determiner, starts_with_plural_count = _has_plural_modifier(modifiers)
+    if head in _GROUP_EXCLUDED_PERSONAL_TITLES and not has_plural_determiner:
         return False
-    determined = has_possessive or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
-    if (determined and (preposition == "of" or any_preposition_quantifier)
-            and head != "other" and head in _GROUP_PLURAL_DETERMINERS):
+    if preposition == "of" or any_preposition_quantifier:
+        if (head in (_GROUP_PLURAL_DETERMINERS | {"most"})
+                and (preposition == "of" or has_possessive
+                     or phrase[0] == "the" or len(head_tokens) == 1
+                     or phrase[0] in _GROUP_PLURAL_DETERMINERS)):
+            return True
+        if any(
+            end == len(head_tokens) and value >= 2
+            and (preposition == "of" or start == 0 or has_possessive
+                 or phrase[0] == "the" or phrase[0] in _GROUP_PLURAL_DETERMINERS
+                 or (head_tokens[0] in _GROUP_LEADING_DETERMINERS_WITH_COUNT
+                     and head in _GROUP_CARDINAL_SCALES))
+            for start, end, value in _iter_unprefixed_cardinal_spans(head_tokens)
+        ):
+            return True
+    if head in _GROUP_OR_PLURAL_HEAD_WORDS:
         return True
-    if not (determined or (preposition and len(head_text.split()) == 1)):
+    # Preserve name boundaries (AIDE—WES) separately from the normalized
+    # count tokens. An explicit count can qualify a compound like TWO EX–MRS.
+    last_word = next(
+        (word for word in reversed(head_text.split()) if _GROUP_WORD_TOKEN_RE.search(word)),
+        "")
+    last_word = _normalize_group_dashes(last_word, separate_names=not has_plural_determiner)
+    if not has_plural_determiner:
+        last_word = last_word.rsplit(" ", 1)[-1].rstrip("-")
+    single_word_before_prep = bool(preposition and len(head_text.split()) == 1)
+    if not (has_possessive or phrase[0] in ("the", "other", "most")
+            or starts_with_plural_count
+            or single_word_before_prep
+            or (has_plural_determiner and (
+                "-" in last_word
+                or phrase[0] in _GROUP_LEADING_DETERMINERS_WITH_COUNT))):
         return False
     if len(head) >= 6 and head.endswith("men") and head not in _GROUP_SINGULAR_MEN_WORDS:
         return True
-    last_word = head_text.split()[-1]
-    compound = len(head) >= 2 and any(mark in last_word for mark in _GROUP_HYPHENS)
-    head_len = len(last_word) if compound else len(head)
+    head_len = len(last_word) if "-" in last_word and len(head) >= 2 else len(head)
     return (head_len >= 4 and head.endswith("s")
             and head not in _GROUP_SINGULAR_S_WORDS
             and head not in _GROUP_SINGULAR_S_NAMES
+            and (has_plural_determiner or head not in _GROUP_SINGULAR_SURNAMES)
             and not head.endswith(_GROUP_SINGULAR_S_ENDINGS))
 
 
@@ -1159,12 +1578,16 @@ def is_group_speaker_label(name):
     if not _GROUP_KEYWORD_RE.search(n):
         return False
     head, preposition = get_speaker_label_head(n)
-    if not _GROUP_WORD_TOKEN_RE.search(head):
+    word_matches = list(_GROUP_WORD_TOKEN_RE.finditer(head))
+    if not word_matches:
         # Direction phrases such as IN UNISON have no speaker before the preposition.
         return True
     head, has_possessive, _ = get_speaker_head_after_possessive(head)
-    if _GROUP_KEYWORD_RE.search(head):
-        return True
+    word_matches = list(_GROUP_WORD_TOKEN_RE.finditer(head))
+    if word_matches:
+        trimmed_matches, _ = _strip_trailing_modifiers(head, word_matches)
+        if _has_non_modifier_group_keyword(trimmed_matches):
+            return True
     return is_plural_speaker_head(
         head, preposition=preposition, has_possessive=has_possessive,
         any_preposition_quantifier=True)

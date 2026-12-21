@@ -20941,6 +20941,7 @@
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_modified_title_ends_before_a_plural_role"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_plural_and_quantified_heads_before_group_prepositional_phrase"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_postnominal_modifiers_and_titled_full_names_before_complements"
+    , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_round7_boundary_repairs_for_adjuncts_participles_titles_quantifiers_and_adverbs"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_ukrainian_yi_loses_the_accent_but_i_and_y_stay_distinct"
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_uncertain_candidates_threshold_rounding_and_tie_break_order"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_core_line_counts_and_known_labels_ignore_silent_only_speakers"

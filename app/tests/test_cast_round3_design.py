@@ -1152,8 +1152,9 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 [{"name": name, "aliases": aliases}], text, set()))
         rows = [{"name": "ALICE", "aliases": ["THEMEN"]},
                 {"name": "THEMEN", "aliases": ["THE MEN", "CAROL"]}]
-        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
-                         cast_list._get_group_rows_refusal_reason(rows, text, set()))
+        # Per #3577, canonical ownership takes precedence in a fresh window:
+        # THE MEN is dropped as a self-key when unestablished, leaving CAROL on THEMEN.
+        self.assertIsNone(cast_list._get_group_rows_refusal_reason(rows, text, set()))
         self.assertIsNone(cast_list._get_group_rows_refusal_reason(
             rows, "Then Alice met Themen and Carol.", set()))
 
@@ -2912,15 +2913,40 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE CREW MEMBER ASLEEP IN THE CROWD", "THE SQUAD CAPTAIN",
             "THE LATE DR. ELIAS WATERS FROM TOWN", "THE LATE DR. ELIAS WATERS IN THE CROWD",
             "MRS. WATERS", "MISS BANKS",
+            "THE CHORUS LEADER", "THE CHORUS DIRECTOR IN TOWN",
+            "THE CHORUS MEMBER WAITING", "THE CHORUS'S SOLOIST",
+            "THE NURSE STANDING IN THE CROWD",
+            "DR. ELEANOR KNIGHTS FROM TOWN", "DR. ELEANOR KNIGHTS IN THE CROWD",
+            "DR. SEBASTIAN GUARDS IN THE CROWD", "LADY ADA GUARDS IN THE CROWD",
+            "THE GUIDE-FOR-THE-GROUP ASLEEP",
+            "THE GUIDE-FOR-THE-GROUP APPARENTLY ASLEEP",
+            "THE GUIDE FOR THE GROUP APPARENTLY ASLEEP",
+            "THE GUIDE-FOR-THE-GROUP QUIETLY SLEEPING",
+            "THE ONE-OF-A-KIND RIGHT GUARD",
+            "THE NUMBER TWO IN THE CROWD",
         )
-        for label in keyword_groups + non_keyword_plurals + people:
+        shared_only_groups = (
+            "FIVE IN THE CROWD", "SIX IN THE CROWD", "6 IN THE CROWD",
+            "TWELVE IN THE CROWD", "A DOZEN IN THE CROWD", "A SCORE IN THE CROWD",
+        )
+        keyword_groups = keyword_groups + (
+            "THE TRIO SINGING IN UNISON", "THE TRIO SINGING SOFTLY IN UNISON",
+            "THE CREW REHEARSING IN THE GROUP", "THE NURSES STANDING IN THE CROWD",
+            "THE TWO KNIGHTS IN THE CROWD", "SIX OF THE CHORUS",
+            "A SCORE OF THE CHORUS", "SIX MEN IN THE CROWD",
+        )
+        non_keyword_plurals = non_keyword_plurals + (
+            "DR. WATERS ADMIRERS", "DR. WATERS FANS",
+            "THE GUARDS MARCHING IN THE TOWN", "TWO MARY-JONES",
+        )
+        for label in keyword_groups + shared_only_groups + non_keyword_plurals + people:
             for aliases in (["NORA"], ["NORA", "IVO"]):
                 rows = [{"name": label, "aliases": aliases}]
                 with self.subTest(label=label, aliases=aliases), tempfile.TemporaryDirectory() as directory:
                     folder = Path(directory)
                     raw = folder / "raw.json"
                     raw.write_text(json.dumps({"cast": rows}), encoding="utf-8")
-                    if label in keyword_groups:
+                    if label in keyword_groups or label in shared_only_groups:
                         with self.assertRaisesRegex(ValueError, "protected cast alias"):
                             load_cast(raw)
                     else:
@@ -2939,7 +2965,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         else:
                             self.assertEqual((0, 1), (code, len(client.requests)))
                             saved = json.loads(out.read_text(encoding="utf-8"))
-                            expected = [] if label in keyword_groups else aliases
+                            expected = [] if label in (keyword_groups + shared_only_groups) else aliases
                             self.assertEqual([{"name": label, "aliases": expected}], saved["cast"])
                             self.assertEqual(dict.fromkeys(expected, label), load_cast(out)["alias_to_name"])
 
