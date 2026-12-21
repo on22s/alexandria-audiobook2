@@ -638,10 +638,10 @@ _SSH_DIAGNOSTIC_RE = re.compile(
     re.I,
 )
 _SHORT_HOST_RE = re.compile(r"[^\W_]+(?:-+[^\W_]+)*")
+_ENDPOINT_SLOT_KINDS = frozenset(('login', 'endpoint', 'url', 'address'))
 _SSH_ROLE_HOST_RE = re.compile(
     r"\bConnection (?:closed|reset) by[ \t]+"
-    r"(?:(?:peer|server|remote)[ \t]+(?P<open>\([ \t]*)?|(?P<bare_open>\([ \t]*))"
-    r"(?P<host>[\w@.:%\[\]-]+)(?(open)[ \t]*\)|(?(bare_open)[ \t]*\)|(?=[\s,;)}!?]|$)))(?![ \t]*=)",
+    r"(?:(?:peer|server|remote)[ \t]+(?P<open>\([ \t]*)?|(?P<bare_open>\([ \t]*))",
     re.I,
 )
 _COUNT_HOST_RE = re.compile(
@@ -1093,6 +1093,19 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
         limit = line.find(marker, pos)
         return len(line) if limit < 0 else limit
 
+    def match_endpoint_slot(pos, wrapped):
+        marked = slot_re.match(line, pos)
+        if marked is None or marked[0] == plain_marker:
+            return None
+        if slots[_decode_slot_id(marked[1])]['kind'] not in _ENDPOINT_SLOT_KINDS:
+            return None
+        after = marked.end()
+        if suffix := _SSH_LIST_SUFFIX_RE.match(line, after):
+            after = suffix.end()
+        if wrapped and _SSH_CLOSE_RE.match(line, after) is None:
+            return None
+        return after, next_marker(after)
+
     def scan_continuations(pos, end_limit):
         # A quoted host or user can leave punctuation outside its slot.
         if suffix := _SSH_LIST_SUFFIX_RE.match(line, pos):
@@ -1121,11 +1134,8 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
                 if spaces := _SPACES_RE.match(line, pos, end_limit):
                     pos = spaces.end()
             # Cross only endpoint slots. A field or a new SSH message ends the list.
-            if marked := slot_re.match(line, pos):
-                if marked[1] == '\x03' or slots[_decode_slot_id(marked[1])]['kind'] not in ('login', 'endpoint', 'url'):
-                    break
-                pos = marked.end()
-                end_limit = next_marker(pos)
+            if slot_hit := match_endpoint_slot(pos, wrapped):
+                pos, end_limit = slot_hit
                 yield None, None, True
                 continue
             if status := _SSH_LIST_STATUS_RE.match(line, pos):
@@ -1182,17 +1192,32 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
     if 'connection ' in line.lower():
         out = []
         pos = 0
+        line_len = len(line)
         for role in _SSH_ROLE_HOST_RE.finditer(line):
-            host = _strip_host_suffix(role['host'])
+            start = role.end()
+            wrapped = bool(role['open'] or role['bare_open'])
+            if slot_hit := match_endpoint_slot(start, wrapped):
+                after, end_limit = slot_hit
+                out.append(line[pos:after])
+                pos = append_continuations(after, end_limit, 1)
+                continue
+            item = _SSH_LIST_TOKEN_RE.match(line, start)
+            if item is None:
+                continue
+            close = _SSH_CLOSE_RE.match(line, item.end()) if wrapped else None
+            if wrapped and close is None:
+                continue
+            host = _strip_host_suffix(item['host'])
             if not host or is_diagnostic(host):
-                out.append(line[pos:role.end('host')])
-                pos = append_continuations(role.end('host'), len(line), 0)
+                out.append(line[pos:item.end('host')])
+                pos = append_continuations(item.end('host'), line_len, 0)
                 continue
-            if (not is_list_item(role, len(line))
-                    or not _is_ssh_host(line, role, allow_digit=False)):
+            has_port = close is not None and _PORT_FOLLOW_RE.match(line, close.end()) is not None
+            if (not is_list_item(item, line_len)
+                    or (not has_port and not _is_ssh_host(line, item, allow_digit=False))):
                 continue
-            out.append(line[pos:role.start('host')])
-            pos = append_hosts(role, len(line))
+            out.append(line[pos:item.start('host')])
+            pos = append_hosts(item, line_len)
         if pos:
             out.append(line[pos:])
             line = ''.join(out)
@@ -1542,7 +1567,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                         pass
                     else:
                         hosts.add(address)
-                        token = plain_marker + match['address'][len(address):]
+                        token = new_slot('address') + match['address'][len(address):]
             elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'csingle', 'cdouble', 'bare'):
                 # Only reuse host-shaped values. A separator or a number in
                 # a malformed field must never remove one elsewhere.

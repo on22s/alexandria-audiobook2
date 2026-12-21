@@ -843,6 +843,189 @@ class LogRedactionSecurityTests(unittest.TestCase):
                     self.fail(f'List scanner read past the last separator: {error}')
                 self.assertEqual(prefix + '<redacted>' + tail, result)
 
+    def test_3595_address_and_role_endpoint_slots_continue_ssh_lists_and_repeats(self):
+        three_path_cases = (
+            (
+                'Connection closed by alpha.example (10.0.0.1), gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example (2001:db8::1), gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1) port 22, gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>) port 22, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1), edge9; retry edge9',
+                'Connection closed by <redacted> (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection reset by alpha.example (10.0.0.1), gamma.example; retry gamma.example',
+                'Connection reset by <redacted> (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1), closed, gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>), closed, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 10.0.0.1, gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 2001:db8::1, gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 10.0.0.1:22, gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer ops@relay.example, gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer https://relay.example/x, gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by server 10.0.0.1:22, gamma.example; retry gamma.example',
+                'Connection closed by server <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (10.0.0.1:22), gamma.example; retry gamma.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by (10.0.0.1:22), gamma.example; retry gamma.example',
+                'Connection closed by (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 10.0.0.1., gamma.example; retry gamma.example',
+                'Connection closed by peer <redacted>., <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1.), gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>.), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by alpha.example, ops@relay.lan., gamma.example; retry gamma.example',
+                'Connection closed by <redacted>, <redacted>., <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 10.0.0.1, beta.example, edge9; retry edge9',
+                'Connection closed by peer <redacted>, <redacted>, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer 10.0.0.1, edge9',
+                'Connection closed by peer <redacted>, edge9',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1), [2001:db8::1]http://relay.lan',
+                'Connection closed by <redacted> (<redacted>), <redacted><redacted>',
+            ),
+            (
+                'Connection closed by peer (alpha) port 22, gamma.example; retry gamma.example',
+                'Connection closed by peer (<redacted>) port 22, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (alpha), gamma.example',
+                'Connection closed by peer (alpha), gamma.example',
+            ),
+        )
+        for message, expected in three_path_cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+    def test_3595_unclosed_wrapped_slots_and_non_endpoint_markers_stop_ssh_lists(self):
+        controls = (
+            (
+                'Connection closed by alpha.example (10.0.0.1:22, gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>, gamma.example; retry gamma.example',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1, gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (<redacted>, gamma.example; retry gamma.example',
+            ),
+            (
+                'Connection closed by alpha.example (beta.example, gamma.example; retry gamma.example',
+                'Connection closed by <redacted> (beta.example, gamma.example; retry gamma.example',
+            ),
+            (
+                'Connection closed by peer (10.0.0.1:22, gamma.example; retry gamma.example',
+                'Connection closed by peer (<redacted>, gamma.example; retry gamma.example',
+            ),
+            (
+                'Connection closed by (10.0.0.1:22, gamma.example; retry gamma.example',
+                'Connection closed by (<redacted>, gamma.example; retry gamma.example',
+            ),
+            (
+                'Connection closed by peer host=alpha.example, gamma.example',
+                'Connection closed by peer <redacted>, gamma.example',
+            ),
+            (
+                'Connection closed by peer user=bob, gamma.example',
+                'Connection closed by peer <redacted>, gamma.example',
+            ),
+            (
+                'Connection closed by peer a.lan; Connection closed by peer 10.0.0.1, b.lan; Connection closed by peer c.lan',
+                'Connection closed by peer <redacted>; Connection closed by peer <redacted>, <redacted>; Connection closed by peer <redacted>',
+            ),
+            (
+                'Connection closed by peer host=a.lan; Connection closed by peer b.lan',
+                'Connection closed by peer <redacted>; Connection closed by peer <redacted>',
+            ),
+            (
+                'Connection closed by peer (node17.internal; Connection closed by peer b.lan',
+                'Connection closed by peer (node17.internal; Connection closed by peer <redacted>',
+            ),
+        )
+        for message, expected in controls:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+        plain_marker_boundary = (
+            'Connection closed by foo.lan, bar: Connection closed by peer ECONNRESET, alpha.example, edge9'
+        )
+        try:
+            result = get_path_free_text(plain_marker_boundary)
+        except ValueError as error:
+            self.fail(f'List scanner decoded a plain marker as a slot id: {error}')
+        self.assertEqual(
+            'Connection closed by <redacted>, bar: Connection closed by peer ECONNRESET, <redacted>, edge9',
+            result,
+        )
+
+    def test_3595_scoped_ipv6_double_colon_host_count_and_long_user_boundaries(self):
+        cases = (
+            (
+                'Connection closed by authenticating user bob fe80::1%eth0. and fe80::1%eth0',
+                'Connection closed by authenticating user <redacted> <redacted>. and <redacted>',
+            ),
+            (
+                'Connection closed by authenticating user bob box:: failed',
+                'Connection closed by authenticating user <redacted> <redacted>:: failed',
+            ),
+            (
+                'Connection closed by peer ECONNRESET, ops@relay.example, edge9',
+                'Connection closed by peer ECONNRESET, <redacted>, edge9',
+            ),
+            (
+                'x ' * 140 + 'Connection closed by user node7',
+                'x ' * 140 + 'Connection closed by user <redacted>',
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
     def test_3595_host_suffix_runs_preserve_punctuation_and_login_boundaries(self):
         for char in ('.', ']'):
             large_suffix = char * 320_000
