@@ -10789,6 +10789,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_possessive_before_cut_preserves_the_open_single_turn"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_printed_label_does_not_displace_the_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_punctuation_does_not_bind_a_guess_or_free_a_rule"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_reopened_single_turn_possessives_and_exact_system_recovery"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_reopened_turn_after_cut_checks_pause_and_neighbor_roles"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_reopened_turn_carries_role_check_through_closing_chunk"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_resume_pause_shapes_and_near_misses"

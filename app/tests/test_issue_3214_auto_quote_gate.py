@@ -2973,6 +2973,197 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertIs(False, pq.is_completed_prefix_matching(
             fold_bad, fold_chunks, 3, auto_quote_roles=True, model_system=True))
 
+    def test_reopened_single_turn_possessives_and_exact_system_recovery(self):
+        import bracket_roles
+        import copy
+        import three_pass_generate as worker
+
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        # High finding: plural possessives in a reopened single-quoted closing chunk must not
+        # end the carried speech early on live gating, worker retries, final repair, or recovery.
+        for label, op, cl, chunk3, good_spoken, good_narr, bad_spoken, bad_narr in (
+            ("curly-guards-excl", "‘", "’",
+             "when the guards’ watch ends!’ Idris whispered.",
+             "when the guards’ watch ends!’", "Idris whispered.",
+             "when the guards’", "watch ends!’ Idris whispered."),
+            ("curly-multi-poss", "‘", "’",
+             "when the guards’ watch and the boys’ lanterns and writers’ notes and James’ map fail?’ Idris whispered.",
+             "when the guards’ watch and the boys’ lanterns and writers’ notes and James’ map fail?’", "Idris whispered.",
+             "when the guards’", "watch and the boys’ lanterns and writers’ notes and James’ map fail?’ Idris whispered."),
+            ("straight-multi-poss", "'", "'",
+             "when the guards' watch and the boys' lanterns don't hold 'em!' Idris whispered.",
+             "when the guards' watch and the boys' lanterns don't hold 'em!'", "Idris whispered.",
+             "when the guards'", "watch and the boys' lanterns don't hold 'em!' Idris whispered."),
+            ("curly-comma-closer", "‘", "’",
+             "when the guards’ captain said,’ Idris whispered.",
+             "when the guards’ captain said,’", "Idris whispered.",
+             "when the guards’", "captain said,’ Idris whispered."),
+        ):
+            chunks = ["«…", f"—»‘?…’ Then {op}Stay quiet.\n\n{op}Meet me", chunk3]
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertEqual(0, analyses[2]["final_depth"], label)
+            self.assertEqual([speak(good_spoken), narr(good_narr)], analyses[2]["regions"], label)
+            base_rows = [
+                [speak("«…")],
+                [speak("—»"), speak("‘?…’"), narr("Then"), speak(op + "Stay quiet."), speak(op + "Meet me")],
+            ]
+            good = [*base_rows, [speak(good_spoken), narr(good_narr)]]
+            bad = [*base_rows, [speak(bad_spoken), narr(bad_narr)]]
+            bad_stripped = [*base_rows, [speak(bad_spoken), narr(bad_narr.replace(cl, "", 1))]]
+            for system in (False, True):
+                with self.subTest(label=label, system=system):
+                    self.params.model_system = system
+                    decisions = worker.get_step1_quote_decisions(chunks, self.params, analyses)
+                    resolutions = [item[1] or "clean" for item in decisions]
+                    self.assertTrue(worker.validate_segment_for_params(chunks[2], good[2], self.params, analyses[2])["passed"])
+                    self.assertFalse(worker.validate_segment_for_params(chunks[2], bad[2], self.params, analyses[2])["passed"])
+                    self.assert_worker_recovery(chunks, good, resolutions, exact=True, counted=True)
+                    self.assert_worker_recovery(chunks, bad, resolutions, exact=False, counted=False)
+                    self.assert_worker_recovery(chunks, bad_stripped, resolutions, exact=False, counted=False)
+                    # Exact-only recovery (both segment_chunk_counts and resolutions absent).
+                    quote_res = [item[1] for item in decisions]
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        sum(good, []), chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+                        model_system=system, segment_controls=self.params, quote_resolutions=quote_res))
+                    self.assertFalse(pq.is_completed_prefix_matching(
+                        sum(bad, []), chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+                        model_system=system, segment_controls=self.params, quote_resolutions=quote_res))
+                    self.assertFalse(pq.is_completed_prefix_matching(
+                        sum(bad_stripped, []), chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+                        model_system=system, segment_controls=self.params, quote_resolutions=quote_res))
+                    if label == "curly-guards-excl":
+                        saved, _ = self.get_worker_batches(chunks, good, system=system, retry=bad[2], retry_index=2)
+                        self.assertEqual(good, saved)
+                        self.assert_final_cut_roles(chunks, saved)
+        self.params.model_system = False
+
+        # Legitimate s’ / s' closers, sibling openers, contractions, and span/window bounds.
+        for op, text, want in (
+            ("‘", "by the stairs’ Idris whispered.", 13),
+            ("'", "by the stairs' Idris whispered.", 13),
+            ("‘", "by the stairs’ Idris whispered, turning toward the boys’ room.", 13),
+            ("‘", "by the stairs’ Idris whispered, while the boys’ Mira replied.", 13),
+            ("‘", "by the stairs’ Idris whispered. ‘Run!’ Mira shouted.", 13),
+            ("‘", "by the stairs’ He stepped back. ‘Run!’ Mira shouted.", 13),
+            ("‘", "by the stairs’ Idris whispered, turning toward the boys’ room. ‘Run!’", 13),
+            ("'", "by the stairs' didn't stop. 'Run!'", 13),
+            ("‘", "when the guards’ watch ends!’ Idris whispered. ‘Run!’", 28),
+            ("‘", "when the guards’ watch ends!’ He eyed the boys’ room.", 28),
+            ("‘", "‘inner by the guards’ watch ends!’ Idris whispered.", 33),
+            ("‘", "when the guards’ watch ends’ Idris whispered.", 27),
+            ("‘", "They were the guards’", 20),
+            ("‘", "They were the guards’\n\nwatch ends!’", 20),
+            ("‘", "’ Idris whispered.", 0),
+            ("‘", "don’t rock ’n’ roll when the guards’ watch ends!’", 48),
+            ("‘", "no closing quote here", None),
+        ):
+            limit = pq._single_quote_span_limit(text, 0)
+            self.assertEqual(want, pq._find_carried_single_quote_closer(text, op, limit), (op, text))
+        # Attribution window cap in _find_carried_single_quote_closer.
+        far_tag = "by the stairs’ " + (" " * 165) + "Idris whispered. the boys’ room."
+        self.assertEqual(far_tag.rindex("’"), pq._find_carried_single_quote_closer(far_tag, "‘", len(far_tag)))
+        # Closer at offset 0 still satisfies _get_reopened_cut_singles (`is None`, not falsy).
+        zero_close = list(pq.iter_chunk_quote_analyses(["«…", "—»‘?…’ Then ‘Wait.\n\n‘Come", "’ Idris whispered."]))
+        self.assertTrue(zero_close[1].get("check_cut_word_roles"))
+        self.assertEqual([speak("’"), narr("Idris whispered.")], zero_close[2]["regions"])
+        # No-closer carried chunk with blank line keeps open_single_close as None so blank lines flush.
+        unclosed = pq.analyze_outer_quote_regions(
+            "still talking\n\nNext paragraph", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
+        self.assertEqual(2, len(unclosed["regions"]))
+
+        # Medium finding: exact-only checkpoint recovery accepts a valid saved SYSTEM row after
+        # the closer while still rejecting saved NARRATOR or SYSTEM rows on closing spoken words.
+        self.params.model_system = True
+        for pair_name, op, cl in (
+            ("curly-double", "“", "”"),
+            ("curly-single", "‘", "’"),
+            ("straight-double", '"', '"'),
+            ("fwd-guil", "«", "»"),
+            ("rev-guil", "»", "«"),
+            ("cjk", "「", "」"),
+        ):
+            chunks = ["«…", f"—»‘?…’ Then {op}Stay quiet.\n\n{op}Meet me", f"through the east gate!{cl} Idris whispered. Silence fell."]
+            keep_l, keep_r = (op, cl) if op == "‘" else ("", "")
+            base_rows = [
+                [speak("«…")],
+                [speak("—»"), speak("‘?…’"), narr("Then"), speak(keep_l + "Stay quiet."), speak(keep_l + "Meet me")],
+            ]
+            sys_after = [*base_rows, [speak("through the east gate!" + keep_r), {"type": "SYSTEM", "text": "Idris whispered."}, narr("Silence fell.")]]
+            narr_inside = [*base_rows, [narr("through the east gate!" + keep_r), {"type": "SYSTEM", "text": "Idris whispered."}, narr("Silence fell.")]]
+            sys_inside = [*base_rows, [{"type": "SYSTEM", "text": "through the east gate!" + keep_r}, narr("Idris whispered. Silence fell.")]]
+            sys_cross = [*base_rows, [{"type": "SYSTEM", "text": f"through the east gate!{cl} Idris whispered."}, narr("Silence fell.")]]
+            decisions = worker.get_step1_quote_decisions(chunks, self.params)
+            quote_res = [item[1] for item in decisions]
+            resolutions = [item[1] or "clean" for item in decisions]
+            saved_after = bracket_roles.get_model_system_rows(sum(sys_after, []))
+            saved_narr_in = bracket_roles.get_model_system_rows(sum(narr_inside, []))
+            saved_sys_in = bracket_roles.get_model_system_rows(sum(sys_inside, []))
+            saved_sys_cross = bracket_roles.get_model_system_rows(sum(sys_cross, []))
+            with self.subTest(pair_name=pair_name):
+                # Counted, uncounted+resolutions, and exact-only ALL accept valid SYSTEM row after closer.
+                for res, counts in ((resolutions, list(map(len, sys_after))), (resolutions, None), (None, None)):
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        saved_after, chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+                        model_system=True, segment_controls=self.params, quote_resolutions=quote_res,
+                        resolutions=res, segment_chunk_counts=counts), (pair_name, res is not None, counts is not None))
+                # Exact-only rejects NARRATOR or SYSTEM on closing spoken words and mixed boundary rows.
+                for bad_label, bad_saved in (("narr-in", saved_narr_in), ("sys-in", saved_sys_in), ("sys-cross", saved_sys_cross)):
+                    self.assertFalse(pq.is_completed_prefix_matching(
+                        bad_saved, chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+                        model_system=True, segment_controls=self.params, quote_resolutions=quote_res,
+                        resolutions=None, segment_chunk_counts=None), (pair_name, bad_label))
+                # Direct control-less exact prefix match agrees.
+                self.assertTrue(pq.is_completed_prefix_matching(saved_after, chunks, 3, auto_quote_roles=True, model_system=True))
+                self.assertFalse(pq.is_completed_prefix_matching(saved_sys_in, chunks, 3, auto_quote_roles=True, model_system=True))
+
+        # SYSTEM row after closer containing balanced literal quotes and folded punctuation also passes exact-only.
+        lit_chunks = ["«…", "—»‘?…’ Then “Stay quiet.\n\n“Meet me", "through the east gate!” [Alert: guards’ “OK”…] Idris whispered."]
+        lit_rows = bracket_roles.get_model_system_rows([
+            speak("«…"), speak("—»"), speak("‘?…’"), narr("Then"), speak("Stay quiet."), speak("Meet me"),
+            speak("through the east gate!"), {"type": "SYSTEM", "text": "[Alert: guards' “OK”...]"}, narr("Idris whispered."),
+        ])
+        lit_decisions = worker.get_step1_quote_decisions(lit_chunks, self.params)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            lit_rows, lit_chunks, 3, auto_quote_roles=self.params.auto_quote_roles, model_system=True,
+            segment_controls=self.params, quote_resolutions=[d[1] for d in lit_decisions]))
+        self.params.model_system = False
+
+        # Direct boundary guards on _row_matches_slice_role and _are_legacy_region_roles_matching.
+        self.assertTrue(pq._row_matches_slice_role(narr("x"), [None, None], reject_mixed=True))
+        self.assertTrue(pq._row_matches_slice_role(narr("x"), ["SPOKEN", "NARRATOR"], reject_mixed=False))
+        self.assertFalse(pq._row_matches_slice_role(narr("x"), ["SPOKEN", "NARRATOR"], reject_mixed=True))
+        narr_first = [narr("Then"), speak("Hi")]
+        self.assertTrue(pq._are_legacy_region_roles_matching(
+            [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
+            allow_system_after=True, reject_mixed=True))
+        self.assertFalse(pq._are_legacy_region_roles_matching(
+            [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
+            allow_system_after=False, reject_mixed=True))
+        self.assertFalse(pq._are_legacy_region_roles_matching(
+            [speak("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
+            allow_system_after=True, reject_mixed=True))
+        # Legacy range fallback (retained closing double quote) still rejects mixed boundary rows.
+        dbl_chunks = ["«…", "—»‘?…’ Then “Stay quiet.\n\n“Meet me", "through the east gate!” Idris whispered."]
+        dbl_bad_cross = [
+            speak("«…"), speak("—»"), speak("‘?…’"), narr("Then"), speak("Stay quiet."), speak("Meet me"),
+            speak("through the east"), narr("gate!” Idris whispered."),
+        ]
+        self.assertFalse(pq.is_completed_prefix_matching(dbl_bad_cross, dbl_chunks, 3, auto_quote_roles=True))
+
+        # #3342 question-mark rewording control stays enforced.
+        c3342 = ["Ada watched. “Who called…?” “…!” she said."]
+        g3342 = [[narr("Ada watched."), speak("Who called…?"), speak("…!"), narr("she said.")]]
+        b3342 = [[narr("Ada watched."), speak("Who called…!"), narr("she said.")]]
+        d3342 = worker.get_step1_quote_decisions(c3342, self.params)
+        r3342 = [item[1] or "clean" for item in d3342]
+        self.assert_worker_recovery(c3342, g3342, r3342, exact=True, counted=True)
+        self.assert_worker_recovery(c3342, b3342, r3342, exact=False, counted=False)
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 

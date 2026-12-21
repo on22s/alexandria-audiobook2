@@ -2232,8 +2232,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nested_single = False
     open_single_close = None
     if auto_quote_roles is True and initial_depth == 1 and initial_outer_opener in _SINGLE_QUOTE_OPEN_CLOSE:
-        open_single_close = _find_single_quote_closer(
-            text, 0, _single_quote_span_limit(text, 0), _SINGLE_QUOTE_OPEN_CLOSE[initial_outer_opener])
+        open_single_close = _find_carried_single_quote_closer(
+            text, initial_outer_opener, _single_quote_span_limit(text, 0))
     opened_single_spans = []  # only spans the analysis actually adopted
 
     label_hints = set()
@@ -4172,6 +4172,30 @@ def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, pre
     return _get_next_open_single_quote(prev_open_single, head, source, offset, cache=cache) is not None
 
 
+def _find_carried_single_quote_closer(text, opener, limit):
+    """Return the closing quote offset for a carried single-quoted turn in `text[:limit]`, or None."""
+    closer = _SINGLE_QUOTE_OPEN_CLOSE[opener]
+    possessive = None
+    tagged = None
+    pos = text.find(closer, 0, limit)
+    while pos != -1:
+        if _record_single_quote_closer(text, pos):
+            if possessive is not None:
+                op = text.find(opener, possessive + 1, pos)
+                while op != -1:
+                    if _is_single_quote_opener(text, op):
+                        return possessive if tagged is None else tagged
+                    op = text.find(opener, op + 1, pos)
+            if not _is_possessive_shaped_mark(text, pos):
+                return pos
+            if tagged is None and _is_mixed_sibling_reporting_tag(
+                    text[pos + 1:pos + 1 + _ATTRIBUTION_WINDOW]):
+                tagged = pos
+            possessive = pos
+        pos = text.find(closer, pos + 1, limit)
+    return possessive if tagged is None else tagged
+
+
 def _get_reopened_cut_singles(text, after, failed):
     """Recognize a repeated single opener only with a closer in the next chunk."""
     if not after or len(failed) < 2 or failed[-1][1] != len(text):
@@ -4182,7 +4206,7 @@ def _get_reopened_cut_singles(text, after, failed):
                 or not _is_paragraph_continuation_opener(text, following)
                 or _is_reopen_after_attribution(text, following)):
             return ()
-    if _find_single_quote_closer(after, 0, _single_quote_span_limit(after, 0), _SINGLE_QUOTE_OPEN_CLOSE[opener]) < 0:
+    if _find_carried_single_quote_closer(after, opener, _single_quote_span_limit(after, 0)) is None:
         return ()
     return {start for start, _ in failed}
 
@@ -7184,10 +7208,12 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
     return regions
 
 
-def _row_matches_slice_role(row, slice_roles):
+def _row_matches_slice_role(row, slice_roles, *, reject_mixed=False):
     required = set(slice_roles) - {None}
-    if len(required) != 1:
+    if not required:
         return True
+    if len(required) > 1:
+        return not reject_mixed
     return row.get("type") == next(iter(required))
 
 
@@ -7205,7 +7231,8 @@ def _get_range_checkpoint_regions(chunks, analyses):
     return regions
 
 
-def _are_legacy_region_roles_matching(rows, source, regions, model_system):
+def _are_legacy_region_roles_matching(rows, source, regions, model_system, *,
+                                      allow_system_after=False, reject_mixed=False):
     """Check each saved row's role after legacy word matching accepted the text."""
     def compact(text):
         if model_system:
@@ -7216,7 +7243,8 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system):
     roles = [None] * len(target)
     cut_openers = {}
     pos = 0
-    for region in regions:
+    carried_end = 0
+    for region_index, region in enumerate(regions):
         label = region.get("source_label")
         if label:
             label_part = compact(label)
@@ -7230,6 +7258,8 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system):
         if region.get("cut_opener"):
             cut_openers[found, found + len(part)] = region["cut_opener"]
         pos = found + len(part)
+        if region_index == 0 and region["type"] == "SPOKEN":
+            carried_end = pos
 
     offset = 0
     for row in rows:
@@ -7239,6 +7269,9 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system):
         end = offset + len(saved)
         if target[offset:end] != saved:
             return False
+        if allow_system_after and is_model_system_row(row, True) and offset >= carried_end:
+            offset = end
+            continue
         # #3320 allowed narration for a cut that kept its opener or a
         # single punctuation mark that kept its quotation marks.
         opener = cut_openers.get((offset, end))
@@ -7247,13 +7280,13 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system):
                 return False
         elif not (len(saved) == 1 and unicodedata.category(saved).startswith("P")
                   and row.get("type") == "NARRATOR" and _CHECKPOINT_QUOTE_MARK.search(row["text"])):
-            if not _row_matches_slice_role(row, roles[offset:end]):
+            if not _row_matches_slice_role(row, roles[offset:end], reject_mixed=reject_mixed):
                 return False
         offset = end
     return offset == len(target)
 
 
-def _get_region_checkpoint_match(rows, cursor, regions):
+def _get_region_checkpoint_match(rows, cursor, regions, *, reject_mixed=False):
     """Compare the split before the legacy word check loses quote boundaries.
 
     A row may span successive chunks or split at a bracket paragraph. Compare
@@ -7277,7 +7310,7 @@ def _get_region_checkpoint_match(rows, cursor, regions):
         end = offset + len(saved)
         if not saved or saved != words[offset:end]:
             break
-        if not _row_matches_slice_role(row, roles[offset:end]):
+        if not _row_matches_slice_role(row, roles[offset:end], reject_mixed=reject_mixed):
             matches = False
         if end == len(words):
             return pos + 1, matches
@@ -7377,7 +7410,8 @@ def _check_legacy_range(rows, cursor, end, chunks, analyses):
         return None
     regions = _get_range_checkpoint_regions(chunks, analyses)
     if regions is not None and not _are_legacy_region_roles_matching(
-            rows[cursor:end], " ".join(chunks), regions, False):
+            rows[cursor:end], " ".join(chunks), regions, False,
+            reject_mixed=any(a.get("check_cut_word_roles") for a in analyses)):
         return None
     return end
 
@@ -7388,7 +7422,8 @@ def _get_ordinary_range_end(rows, cursor, chunks, analyses, *, final=False):
     regions = _get_range_checkpoint_regions(chunks, analyses)
     region_matched = False
     if regions is not None:
-        split_end, matches = _get_region_checkpoint_match(rows, cursor, regions)
+        split_end, matches = _get_region_checkpoint_match(
+            rows, cursor, regions, reject_mixed=any(a.get("check_cut_word_roles") for a in analyses))
         if split_end is not None:
             if not matches or (final and split_end != len(rows)):
                 return None
@@ -7559,7 +7594,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 if (analysis.get("check_cut_word_roles") and analysis.get("regions")
                         and not analysis.get("unverified_carried_ranges")
                         and not _are_legacy_region_roles_matching(
-                            segmented[start:end], chunk, analysis["regions"], True)):
+                            segmented[start:end], chunk, analysis["regions"], True,
+                            allow_system_after=True, reject_mixed=True)):
                     return False
             cursor = end
             ordinary_start = index + 1
