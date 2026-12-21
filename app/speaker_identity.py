@@ -1006,6 +1006,9 @@ _GROUP_COLLECTIVE_ADJUNCT_KEYWORDS = frozenset({"chorus", "crowd", "group"})
 _GROUP_RELATIVE_PRONOUNS = frozenset({"who", "whom", "whose", "which", "that", "where", "when"})
 _GROUP_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
 _GROUP_HYPHENS = "-\u2010\u2011\u2012\u2013\u2212"
+_GROUP_HYPHENATED_SPAN_RE = re.compile(
+    rf"[^\W_]+(?:[{re.escape(_GROUP_HYPHENS)}][^\W_]+)+"
+)
 _GROUP_SPELLING_HYPHENS = "-\u2010\u2011\u2212"
 _GROUP_DIGIT_SEPARATOR_RE = re.compile(r"[,\u00a0\u202f\u2009\u066c\uff0c]")
 _GROUPED_DIGITS = rf"\d{{1,3}}(?:{_GROUP_DIGIT_SEPARATOR_RE.pattern}\d{{3}})+"
@@ -1064,6 +1067,7 @@ _GROUP_NON_PARTICIPLE_ING_WORDS = frozenset({
     "keating", "dowling", "spalding", "lansing", "cushing", "channing",
     "cumming", "burling", "stirling",
 })
+_GROUP_SHORT_ADVERBS = frozenset({"ably", "duly", "idly"})
 _GROUP_NON_ADVERB_LY_WORDS = frozenset({
     "sally", "kelly", "billy", "molly", "polly", "dolly", "holly", "lilly",
     "nelly", "sully", "willy", "emily", "cicely", "kimberly", "beverly",
@@ -1337,6 +1341,8 @@ def _is_present_participle(word):
 
 def _is_adverb_modifier(word):
     """True when ``word`` looks like an ``-ly`` adverb rather than a noun or name."""
+    if word in _GROUP_SHORT_ADVERBS:
+        return True
     return (len(word) >= 5 and word.endswith("ly")
             and word not in _GROUP_OR_PLURAL_HEAD_WORDS
             and word not in _GROUP_NON_ADVERB_LY_WORDS)
@@ -1383,28 +1389,44 @@ def _is_singular_role_head(word):
     return word in _GROUP_SINGULAR_ROLE_HEADS or word.endswith(_GROUP_SINGULAR_ROLE_SUFFIXES)
 
 
-def _has_non_modifier_group_keyword(word_matches):
+def _get_compound_modifier_spans(head_text):
+    """Return ``(start, end)`` spans of hyphenated tokens with a compound-modifier preposition."""
+    spans = []
+    for span in _GROUP_HYPHENATED_SPAN_RE.finditer(head_text):
+        if any(
+            part.group().lower() in _GROUP_PREPOSITIONS
+            and _is_compound_modifier_preposition(head_text, part.start(), part.end())
+            for part in _GROUP_WORD_TOKEN_RE.finditer(head_text, span.start(), span.end())
+        ):
+            spans.append((span.start(), span.end()))
+    return tuple(spans)
+
+
+def _has_non_modifier_group_keyword(word_matches, head_text):
     """True when any base group keyword in ``word_matches`` is not modifying a singular role."""
     phrase = [match.group().lower() for match in word_matches]
     head = phrase[-1]
+    compound_spans = None
     for idx, word in enumerate(phrase):
         if not _GROUP_KEYWORD_RE.fullmatch(word.upper()):
             continue
-        if word not in _GROUP_COLLECTIVE_ADJUNCT_KEYWORDS or idx >= len(phrase) - 1:
+        if word not in _GROUP_COLLECTIVE_ADJUNCT_KEYWORDS:
             return True
         if not _is_singular_role_head(head):
             return True
-        between = phrase[idx + 1:-1]
-        if any(
-            tok in _GROUP_ARTICLES
-            or tok in _GROUP_POSTNOMINAL_MODIFIERS
-            or tok in _GROUP_PREPOSITIONS
-            or tok in _GROUP_RELATIVE_PRONOUNS
-            or _is_present_participle(tok)
-            or (len(tok) >= 4 and tok.endswith("ed"))
-            for tok in between
-        ):
-            return True
+        for match in word_matches[idx + 1:-1]:
+            tok = match.group().lower()
+            if tok in _GROUP_PREPOSITIONS or tok in _GROUP_ARTICLES:
+                if compound_spans is None:
+                    compound_spans = _get_compound_modifier_spans(head_text)
+                if any(start <= match.start() < end for start, end in compound_spans):
+                    continue
+                return True
+            if (tok in _GROUP_POSTNOMINAL_MODIFIERS
+                    or tok in _GROUP_RELATIVE_PRONOUNS
+                    or _is_present_participle(tok)
+                    or (len(tok) >= 4 and tok.endswith("ed"))):
+                return True
     return False
 
 
@@ -1444,31 +1466,40 @@ def _is_compound_modifier_preposition(label, start, end):
                                   has_possessive=has_possessive):
             return False
     # Look beyond the whole hyphenated token. A following noun makes it
-    # pre-nominal; adverbs before a preposition, postnominal modifier,
-    # trailing participle, or clause end do not.
+    # pre-nominal; modifiers before a preposition, article, postnominal
+    # modifier, trailing participle, or clause end do not.
     following = _COMPOUND_TAIL_WORD_RE.search(label, end)
-    skipped_adverb = False
+    skipped_modifier = False
     while following:
         word = following.group(1).lower()
         if word in _GROUP_PREPOSITIONS or word in _GROUP_POSTNOMINAL_MODIFIERS:
             return False
         nxt = _COMPOUND_TAIL_WORD_RE.match(label, following.end())
-        if _is_present_participle(word) and (
-                not nxt or nxt.group(1).lower() in (_GROUP_PREPOSITIONS | _GROUP_ARTICLES)):
-            return False
+        nxt_word = nxt.group(1).lower() if nxt else None
+        if _is_present_participle(word):
+            skipped_modifier = True
+            following = nxt
+            continue
         if word not in _GROUP_OR_PLURAL_HEAD_WORDS and (
                 _is_adverb_modifier(word) or word in _GROUP_PRE_MODIFIER_ADVERBS):
-            skipped_adverb = True
+            skipped_modifier = True
             following = nxt
             continue
         if (word not in _GROUP_OR_PLURAL_HEAD_WORDS
                 and word in _GROUP_LOCATION_INTENSIFIERS
-                and nxt and nxt.group(1).lower() in _GROUP_PREPOSITIONS):
-            return False
-        if (skipped_adverb
-                and word not in _GROUP_OR_PLURAL_HEAD_WORDS
-                and not _GROUP_KEYWORD_RE.fullmatch(word.upper())
-                and (not nxt or nxt.group(1).lower() in _GROUP_PREPOSITIONS)):
+                and nxt_word
+                and (nxt_word in (_GROUP_PREPOSITIONS | _GROUP_POSTNOMINAL_MODIFIERS)
+                     or nxt_word in _GROUP_PRE_MODIFIER_ADVERBS
+                     or _is_present_participle(nxt_word)
+                     or _is_adverb_modifier(nxt_word))):
+            following = nxt
+            continue
+        if (skipped_modifier
+                and (word in _GROUP_ARTICLES
+                     or (word not in _GROUP_OR_PLURAL_HEAD_WORDS
+                         and not _GROUP_KEYWORD_RE.fullmatch(word.upper())
+                         and (not nxt_word
+                              or nxt_word in (_GROUP_PREPOSITIONS | _GROUP_ARTICLES))))):
             return False
         return True
     return False
@@ -1586,7 +1617,7 @@ def is_group_speaker_label(name):
     word_matches = list(_GROUP_WORD_TOKEN_RE.finditer(head))
     if word_matches:
         trimmed_matches, _ = _strip_trailing_modifiers(head, word_matches)
-        if _has_non_modifier_group_keyword(trimmed_matches):
+        if _has_non_modifier_group_keyword(trimmed_matches, head):
             return True
     return is_plural_speaker_head(
         head, preposition=preposition, has_possessive=has_possessive,

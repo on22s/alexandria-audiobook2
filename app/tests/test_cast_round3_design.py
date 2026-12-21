@@ -2924,6 +2924,12 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE GUIDE-FOR-THE-GROUP QUIETLY SLEEPING",
             "THE ONE-OF-A-KIND RIGHT GUARD",
             "THE NUMBER TWO IN THE CROWD",
+            "THE GUIDE-FOR-THE-GROUP SINGING LOUDLY",
+            "THE GUIDE-FOR-THE-GROUP STANDING NEARBY",
+            "THE GUIDE-FOR-THE-GROUP JUST ASLEEP",
+            "THE GUIDE-FOR-THE-GROUP JUST SINGING",
+            "THE CHORUS IN-HOUSE LEADER",
+            "THE CHORUS OF-THE-YEAR LEADER",
         )
         shared_only_groups = (
             "FIVE IN THE CROWD", "SIX IN THE CROWD", "6 IN THE CROWD",
@@ -2938,6 +2944,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         non_keyword_plurals = non_keyword_plurals + (
             "DR. WATERS ADMIRERS", "DR. WATERS FANS",
             "THE GUARDS MARCHING IN THE TOWN", "TWO MARY-JONES",
+            "THE TRIO SINGING IDLY",
         )
         for label in keyword_groups + shared_only_groups + non_keyword_plurals + people:
             for aliases in (["NORA"], ["NORA", "IVO"]):
@@ -2950,6 +2957,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "protected cast alias"):
                             load_cast(raw)
                     else:
+                        if label in people:
+                            self.assertIs(False, cast_list._is_cast_group_or_plural_label(label))
                         self.assertEqual(dict.fromkeys(aliases, label), load_cast(raw)["alias_to_name"])
                     source = folder / "book.txt"
                     source.write_text(f"{label} spoke. Nora and Ivo replied.", encoding="utf-8")

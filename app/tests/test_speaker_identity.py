@@ -21,7 +21,11 @@ from speaker_identity import (build_speaker_consistency_report,
                               stabilize_speaker_identities,
                               _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
                               _GROUP_WORD_TOKEN_RE, _is_trailing_participle,
+                              _consume_cardinal_span, _eval_cardinal_atoms,
                               _get_alias_roots, _identity_key,
+                              _is_adverb_modifier, _is_present_participle,
+                              _has_non_modifier_group_keyword,
+                              _is_singular_role_head, _strip_trailing_modifiers,
                               get_case_folded,
                               _main_identity_key,
                               _is_compound_modifier_preposition,
@@ -1703,6 +1707,223 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
         self.assertIs(False, is_plural_speaker_head("THE DR. WELLS"))
         self.assertIs(True, is_plural_speaker_head("THE TWO EX-MRS"))
         self.assertIs(False, is_plural_speaker_head("THE EX-MRS"))
+
+    def test_round8_compound_participle_adjunct_short_adverb_and_coverage_pins(self):
+        # Bug 1: compound-modifier prepositions stop before trailing participle/adverb,
+        # participle/postnominal, location-intensifier, and skipped-modifier tails.
+        for label, expected_head in (
+            ("THE GUIDE-FOR-THE-GROUP SINGING LOUDLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING VERY LOUDLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING LOUDLY IN TOWN", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP QUICKLY SINGING LOUDLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP STANDING NEARBY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP STANDING STILL", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP JUST ASLEEP", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP JUST SINGING", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP JUST SINGING LOUDLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP JUST APPARENTLY ASLEEP", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP JUST ALMOST ASLEEP", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP RIGHT BEHIND", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP RIGHT ASLEEP", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP RIGHT SINGING", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING QUIETLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING SOFTLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING IDLY", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING QUIETLY IN TOWN", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING ALONE", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING QUICKLY A SONG", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP SINGING READY A SONG", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP AUDITIONING A NEW MEMBER", ("THE GUIDE-", "for")),
+            ("THE GUIDE-FOR-THE-GROUP APPARENTLY A GUARD", ("THE GUIDE-", "for")),
+            ("THE NURSE-OF-THE-CROWD SINGING LOUDLY", ("THE NURSE-", "of")),
+            ("THE AIDE-TO-THE-CROWD WALKING SLOWLY", ("THE AIDE-", "to")),
+        ):
+            with self.subTest(bug1_singular=label):
+                self.assertEqual(expected_head, get_speaker_label_head(label))
+                self.assertIs(False, is_group_speaker_label(label))
+        for label in (
+            "THE OLD IN-HOUSE SINGING CHORUS",
+            "THE OLD IN-HOUSE JUST STANDING CHORUS",
+            "THE GUIDE-FOR-THE-GROUP SINGING VERY GOOD CHORUS",
+            "THE GUIDE-FOR-THE-GROUP SINGING CHORUS",
+            "THE GUIDE-FOR-THE-GROUP APPARENTLY CHORUS",
+            "THE GUIDE-FOR-THE-GROUP REALLY TALL CHORUS",
+        ):
+            with self.subTest(bug1_group=label):
+                self.assertEqual((label, None), get_speaker_label_head(label))
+                self.assertIs(True, is_group_speaker_label(label))
+        for label in (
+            "THE GUIDE-FOR-THE-GROUP RIGHT HAND",
+            "THE ONE-OF-A-KIND RIGHT GUARD",
+            "THE GUIDE-FOR-THE-GROUP JUST RIGHT HAND",
+        ):
+            with self.subTest(bug1_kept_singular=label):
+                self.assertEqual((label, None), get_speaker_label_head(label))
+                self.assertIs(False, is_group_speaker_label(label))
+
+        # Bug 2: compound-modifier prepositions (and articles inside those compounds)
+        # do not turn a collective adjunct + singular role head into a group.
+        for label in (
+            "THE CHORUS IN-HOUSE LEADER",
+            "THE CHORUS ON-CALL LEADER",
+            "THE CHORUS OF-THE-YEAR LEADER",
+            "THE CHORUS OLD IN-HOUSE LEADER",
+            "THE CHORUS ONE-OF-A-KIND LEADER",
+            "THE CHORUS OUT-OF-TOWN LEADER",
+            "THE CHORUS UP-TO-DATE LEADER",
+            "THE CHORUS RUN-OF-THE-MILL LEADER",
+            "THE CHORUS IN-HOUSE LEADER OF THE GROUP",
+            "THE CHORUS IN-HOUSE-OF-THE-YEAR LEADER",
+            "THE CHORUS-IN-RESIDENCE LEADER",
+            "THE CHORUS OF\u2011THE\u2011YEAR LEADER",
+        ):
+            with self.subTest(bug2_singular=label):
+                self.assertIs(False, is_group_speaker_label(label))
+        for label in (
+            "THE CHORUS A LEADER",
+            "THE CHORUS OF THE YEAR LEADER",
+            "THE CHORUS IN HOUSE LEADER",
+            "THE CHORUS A-CLASS LEADER",
+            "THE CHORUS IN-HOUSE ASLEEP LEADER",
+            "THE CHORUS IN-HOUSE SINGING LEADER",
+            "THE CHORUS IN-HOUSE RETIRED LEADER",
+            "THE CHORUS IN-HOUSE",
+            "THE CHORUS ON-CALL",
+            "THE CHORUS OF-THE-YEAR",
+        ):
+            with self.subTest(bug2_group=label):
+                self.assertIs(True, is_group_speaker_label(label))
+        self.assertIs(True, _has_non_modifier_group_keyword(
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS IN HOUSE LEADER")),
+            "THE CHORUS IN HOUSE LEADER",
+        ))
+        self.assertIs(True, _has_non_modifier_group_keyword(
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS OF THE YEAR LEADER")),
+            "THE CHORUS OF THE YEAR LEADER",
+        ))
+        self.assertIs(False, _has_non_modifier_group_keyword(
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE CHORUS IN-HOUSE LEADER")),
+            "THE CHORUS IN-HOUSE LEADER",
+        ))
+
+        # Bug 3: allow valid 4-letter -ly adverbs while rejecting short non-adverbs.
+        for word in ("ably", "duly", "idly", "sadly", "softly"):
+            with self.subTest(adverb=word):
+                self.assertIs(True, _is_adverb_modifier(word))
+                self.assertIs(True, is_plural_speaker_head(f"THE TRIO SINGING {word.upper()}"))
+                self.assertIs(True, is_group_speaker_label(f"THE TRIO SINGING {word.upper()} IN UNISON"))
+        for word in ("ally", "lily", "only", "holy", "ugly", "oily", "wily", "july", "rely", "daly",
+                     "fly", "ply", "sly"):
+            with self.subTest(non_adverb=word):
+                self.assertIs(False, _is_adverb_modifier(word))
+                self.assertIs(False, is_plural_speaker_head(f"THE TRIO SINGING {word.upper()}"))
+
+        # Coverage pins for all Round 7 GAP/MIX lines in survivor_triage.md.
+        # Lines 1026 and 1207: score arithmetic and scale combination rules.
+        self.assertEqual((20, 1), _consume_cardinal_span(["score"], 0))
+        self.assertEqual((40000, 3), _consume_cardinal_span(["two", "score", "thousand"], 0))
+        self.assertEqual(20, _eval_cardinal_atoms(("score",)))
+        self.assertEqual(40, _eval_cardinal_atoms(("two", "score")))
+        self.assertEqual(40000, _eval_cardinal_atoms(("two", "score", "thousand")))
+        self.assertIsNone(_eval_cardinal_atoms((100, "score")))
+        self.assertIsNone(_eval_cardinal_atoms(("score", "score")))
+        self.assertIs(True, is_group_speaker_label("TWO SCORE THOUSAND IN THE CROWD"))
+
+        # Line 1335: 4-letter -ing words versus 5-letter+ participles.
+        self.assertIs(False, _is_present_participle("sing"))
+        self.assertIs(False, _is_present_participle("king"))
+        self.assertIs(True, _is_present_participle("going"))
+        self.assertIs(True, _is_present_participle("singing"))
+        self.assertIs(False, is_plural_speaker_head("THE TRIO SING"))
+        self.assertIs(False, is_group_speaker_label("THE CHORUS KING LEADER"))
+        self.assertIs(True, is_plural_speaker_head("THE TRIO GOING"))
+        self.assertIs(True, is_group_speaker_label("THE TRIO GOING IN UNISON"))
+
+        # Line 1352: hyphen-attached trailing participle and start boundaries 0 and 1.
+        self.assertIs(False, is_plural_speaker_head("THE TRIO LONG-RUNNING"))
+        self.assertIs(False, is_plural_speaker_head("SOME TRIO-RUNNING"))
+        self.assertIs(True, is_plural_speaker_head("THE TRIO RUNNING"))
+        self.assertIs(True, is_group_speaker_label("THE CHORUS HARD-WORKING"))
+        start_zero = _GROUP_WORD_TOKEN_RE.search("SINGING-")
+        start_one = _GROUP_WORD_TOKEN_RE.search("-SINGING")
+        self.assertIs(True, _is_trailing_participle([start_zero, start_zero], "SINGING-"))
+        self.assertIs(False, _is_trailing_participle([start_zero, start_one], "-SINGING"))
+
+        # Lines 1363, 1367, 1369, 1373, 1374: _strip_trailing_modifiers boundaries.
+        self.assertIs(True, is_plural_speaker_head("TRIO SOFTLY WAITING"))
+        self.assertIs(False, is_plural_speaker_head("SOFTLY WAITING"))
+        sw_matches, sw_trimmed = _strip_trailing_modifiers(
+            "SOFTLY WAITING", list(_GROUP_WORD_TOKEN_RE.finditer("SOFTLY WAITING")))
+        self.assertEqual((1, True), (len(sw_matches), sw_trimmed))
+        self.assertIs(False, is_plural_speaker_head("WAITING SOFTLY"))
+        ws_matches, ws_trimmed = _strip_trailing_modifiers(
+            "WAITING SOFTLY", list(_GROUP_WORD_TOKEN_RE.finditer("WAITING SOFTLY")))
+        self.assertEqual((2, False), (len(ws_matches), ws_trimmed))
+        self.assertIs(True, is_plural_speaker_head("TRIO WAITING SOFTLY"))
+        self.assertIs(False, is_group_speaker_label("THE CHORUS LEADER ASLEEP QUIETLY"))
+        self.assertIs(True, is_plural_speaker_head("THE TRIO ASLEEP QUIETLY"))
+        self.assertIs(True, is_group_speaker_label("THE CHORUS LEADER QUIETLY"))
+        self.assertIs(False, is_plural_speaker_head("THE TRIO LEADER QUIETLY"))
+        self.assertIs(True, is_plural_speaker_head("THE CO-EDS ASLEEP QUIETLY"))
+        self.assertIs(False, is_group_speaker_label("THE CHORUS LEADER STANDING STILL QUIETLY"))
+        self.assertIs(True, is_plural_speaker_head("THE CO-EDS STANDING STILL QUIETLY"))
+        aq_matches, aq_trimmed = _strip_trailing_modifiers(
+            "THE TRIO ASLEEP QUIETLY",
+            list(_GROUP_WORD_TOKEN_RE.finditer("THE TRIO ASLEEP QUIETLY")),
+        )
+        self.assertEqual((2, True), (len(aq_matches), aq_trimmed))
+
+        # Lines 1382, 1397, 1400, 1404: role heads, between slice, postnominal, and -ed length.
+        self.assertIs(False, _is_singular_role_head("members"))
+        self.assertIs(False, _is_singular_role_head("chorus"))
+        self.assertIs(True, _is_singular_role_head("leader"))
+        self.assertIs(True, is_group_speaker_label("THE CHORUS"))
+        self.assertIs(False, is_group_speaker_label("THE OLD RETIRED CHORUS LEADER"))
+        self.assertIs(True, is_group_speaker_label("THE OLD CHORUS ASLEEP LEADER"))
+        self.assertIs(True, is_group_speaker_label("THE CHORUS ASLEEP LEADER"))
+        self.assertIs(False, is_group_speaker_label("THE CHORUS RED LEADER"))
+        self.assertIs(True, is_group_speaker_label("THE CHORUS AGED LEADER"))
+
+        # Lines 1416, 1419, 1423: titled head boundaries.
+        self.assertIs(False, is_group_speaker_label("THE LADY ADA GUARDS IN THE CROWD"))
+        self.assertIs(False, is_plural_speaker_head("THE LADY ADA GUARDS"))
+        self.assertIs(True, is_plural_speaker_head("DR. JO A. GUARDS"))
+        self.assertIs(True, is_group_speaker_label("DR. JO A. GUARDS IN THE CROWD"))
+        self.assertIs(True, is_plural_speaker_head("DR. ELIAS A. GUARDS"))
+        self.assertIs(False, is_plural_speaker_head("DR. ELIAS WATERS CREW"))
+        self.assertIs(False, is_group_speaker_label("DR. ELIAS WATERS CREW IN THE CROWD"))
+
+        # Lines 1443-1444: possessive flag forwarded before compound preposition.
+        self.assertEqual(("ALICE'S OLD AIDES ", "on"),
+                         get_speaker_label_head("ALICE'S OLD AIDES ON-CALL IN THE CROWD"))
+        self.assertEqual(("ALICE'S OLD AIDES ", "on"),
+                         get_speaker_label_head("ALICE'S OLD AIDES ON-CALL NURSE"))
+
+        # Lines 1527-1530, 1534-1535, 1537, 1550, 1552, 1555: quantifier and plural-head guards.
+        self.assertIs(False, is_group_speaker_label("OLD MOST IN THE CROWD"))
+        self.assertIs(False, is_plural_speaker_head("OLD MOST", preposition="in",
+                                                    any_preposition_quantifier=True))
+        self.assertIs(False, is_plural_speaker_head("VERY MOST", preposition="with",
+                                                    any_preposition_quantifier=True))
+        self.assertIs(True, is_group_speaker_label("OLD MOST OF THE CROWD"))
+        self.assertIs(True, is_plural_speaker_head("OLD MOST", preposition="".join(["o", "f"]),
+                                                   any_preposition_quantifier=True))
+        self.assertIs(True, is_group_speaker_label("SOME OLD MOST IN THE CROWD"))
+        self.assertIs(True, is_group_speaker_label("THE MOST IN THE CROWD"))
+        self.assertIs(False, is_plural_speaker_head("VERY TWO", preposition="with",
+                                                    any_preposition_quantifier=True))
+        self.assertIs(True, is_group_speaker_label("SOME OLD TWO IN THE CROWD"))
+        self.assertIs(False, is_group_speaker_label("OLD DOZEN IN THE CROWD"))
+        self.assertIs(False, is_group_speaker_label("A TWO IN THE CROWD"))
+        self.assertIs(False, is_group_speaker_label("THE WES- IN THE CROWD"))
+        self.assertIs(False, is_plural_speaker_head("THE WES-", preposition="in"))
+        self.assertIs(True, is_group_speaker_label("TWO AIDES- IN THE CROWD"))
+        self.assertIs(True, is_group_speaker_label("MOST RUNNERS IN THE CROWD"))
+        self.assertIs(True, is_plural_speaker_head("MOST RUNNERS"))
+        self.assertIs(False, is_plural_speaker_head("OLD-AIDES"))
+        self.assertIs(False, is_group_speaker_label("OLD OLD-AIDES IN THE CROWD"))
+        self.assertIs(True, is_plural_speaker_head("TWO OLD-AIDES"))
+        self.assertIs(True, is_plural_speaker_head("SOME OLD-AIDES"))
 
     def test_group_labels_and_protected_narration_merge_rules(self):
         for label in ("ALICE/BOB", "ALICE & BOB", "ALICE + BOB",
