@@ -1,10 +1,10 @@
 import asyncio
-import ctypes
+import heapq
 import io
 import json
 from pathlib import Path
+import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -197,72 +197,80 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     if hasattr(time, 'pthread_getcpuclockid') and hasattr(time, 'clock_gettime')
                     else None
                 )
-                # Use a 1 ms beat when per-thread CPU clocks are available.
-                # Within normal timer slack + scheduling jitter, count elapsed
-                # wall time so sub-millisecond alternating CPU+sleep stalls and
-                # slack-delayed sleeps are fully captured; on beats interrupted
-                # by a process pause (d_wall - d_cpu > max_tick_credit), clamp
-                # to max(base_tick_credit, d_cpu) so SIGSTOP time is excluded
-                # without double-counting overlapping CPU. Keep 20 ms on
-                # fallback platforms (for example Windows ~15.6 ms timer tick).
-                tick_interval = 0.001 if loop_cpu_clock is not None else sample_interval
+                sigcont_count = 0
+                sigcont_installed = False
+                prior_sigcont = None
+                if hasattr(signal, 'SIGCONT') and threading.current_thread() is threading.main_thread():
+                    prior_sigcont = signal.getsignal(signal.SIGCONT)
+                    if prior_sigcont is not None:
+                        def on_sigcont(signum, frame):
+                            nonlocal sigcont_count
+                            sigcont_count += 1
+                            if callable(prior_sigcont):
+                                prior_sigcont(signum, frame)
 
-                def read_timer_slack():
-                    if sys.platform != 'linux':
-                        return 0.0
-                    try:
-                        libc = ctypes.CDLL(None, use_errno=True)
-                        prctl = libc.prctl
-                        prctl.argtypes = [
-                            ctypes.c_int,
-                            ctypes.c_ulong,
-                            ctypes.c_ulong,
-                            ctypes.c_ulong,
-                            ctypes.c_ulong,
-                        ]
-                        prctl.restype = ctypes.c_long
-                        slack_ns = int(prctl(30, 0, 0, 0, 0))
-                        if slack_ns > 0:
-                            return slack_ns / 1_000_000_000.0
-                    except (AttributeError, OSError):
-                        pass
-                    return 0.00005
+                        try:
+                            signal.signal(signal.SIGCONT, on_sigcont)
+                            sigcont_installed = True
+                        except (OSError, ValueError):
+                            sigcont_installed = False
+
+                # Use a 1 ms beat when both POSIX SIGCONT observation and per-thread
+                # CPU clocks are available. Without SIGCONT in a monitor window, keep
+                # all unpaused wall time regardless of timer slack or wakeup latency.
+                # When N SIGCONT signals fire, discount only the top N per-beat
+                # non-CPU excesses so whole-process SIGSTOP intervals are excluded
+                # without inflating active time or hiding unpaused stalls. Fall back
+                # to 20 ms tick counting when SIGCONT is unavailable (for example
+                # Windows or non-main-thread execution).
+                tick_interval = (
+                    0.001
+                    if sigcont_installed and loop_cpu_clock is not None
+                    else sample_interval
+                )
 
                 def read_loop_cpu():
                     if loop_cpu_clock is None:
                         return time.thread_time()
                     return time.clock_gettime(loop_cpu_clock)
 
+                def read_sample_clocks():
+                    while True:
+                        sigcont_a = sigcont_count
+                        wall_now = time.monotonic()
+                        cpu_now = read_loop_cpu()
+                        sigcont_b = sigcont_count
+                        if sigcont_a == sigcont_b:
+                            return wall_now, cpu_now, sigcont_b
+
                 state_lock = threading.Lock()
                 ticks = 0
-                window_active = 0.0
-                window_peer = 0.0
+                window_excesses: list[float] = []
                 window_wall = time.monotonic()
                 window_cpu = read_loop_cpu()
 
                 def beat():
-                    nonlocal ticks, window_active, window_peer, window_wall, window_cpu
+                    nonlocal ticks, window_wall, window_cpu
                     try:
-                        slack_s = min(read_timer_slack(), 0.004)
-                        base_tick_credit = tick_interval + slack_s
-                        max_tick_credit = base_tick_credit + 0.0005
+                        if sigcont_installed and hasattr(signal, 'pthread_sigmask'):
+                            try:
+                                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCONT})
+                            except OSError:
+                                pass
                         while not stop_heartbeat.wait(tick_interval):
                             with state_lock:
+                                now_wall = time.monotonic()
+                                d_wall = max(0.0, now_wall - window_wall)
+                                window_wall = now_wall
                                 if loop_cpu_clock is not None:
-                                    now_wall = time.monotonic()
                                     now_cpu = time.clock_gettime(loop_cpu_clock)
-                                    d_wall = max(0.0, now_wall - window_wall)
                                     d_cpu = max(0.0, now_cpu - window_cpu)
-                                    window_wall = now_wall
                                     window_cpu = now_cpu
-                                    if d_wall <= d_cpu + max_tick_credit:
-                                        window_active += d_wall
-                                    else:
-                                        window_active += max(base_tick_credit, d_cpu)
-                                    if d_wall <= max_tick_credit:
-                                        window_peer += d_wall
-                                    else:
-                                        window_peer += base_tick_credit
+                                    excess = max(0.0, d_wall - d_cpu)
+                                else:
+                                    excess = d_wall
+                                if sigcont_installed and excess > 0.0:
+                                    window_excesses.append(excess)
                                 ticks += 1
                                 started = ticks == 1
                             if started:
@@ -283,13 +291,11 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     self.assertTrue(heartbeat.is_alive(), 'heartbeat exited unexpectedly')
 
                 async def monitor_loop():
-                    nonlocal window_active, window_peer, window_wall, window_cpu
+                    nonlocal window_wall, window_cpu
                     with state_lock:
                         ticks_before = ticks
-                        window_active = 0.0
-                        window_peer = 0.0
-                        wall_before = time.monotonic()
-                        cpu_before = read_loop_cpu()
+                        window_excesses.clear()
+                        wall_before, cpu_before, sigcont_before = read_sample_clocks()
                         window_wall = wall_before
                         window_cpu = cpu_before
                     while True:
@@ -299,24 +305,43 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                             return
                         finally:
                             # Check the last interval even if the upload finishes before
-                            # the next sample. A process pause advances neither counter.
+                            # the next sample. Confirmed SIGSTOP/SIGCONT pauses are
+                            # discounted by the top per-beat non-CPU excesses.
                             with state_lock:
-                                wall_now = time.monotonic()
-                                cpu_now = read_loop_cpu()
+                                wall_now, cpu_now, sigcont_now = read_sample_clocks()
                                 wall_delta = max(0.0, wall_now - wall_before)
                                 cpu_delta = max(0.0, cpu_now - cpu_before)
-                                if loop_cpu_clock is not None:
-                                    peer_delta = min(wall_delta, window_peer)
-                                    tail_cpu = max(0.0, cpu_now - window_cpu)
-                                    active_delta = min(wall_delta, window_active + tail_cpu)
+                                ticks_delta = ticks - ticks_before
+                                sigcont_delta = sigcont_now - sigcont_before
+                                tail_wall = max(0.0, wall_now - window_wall)
+                                tail_cpu = max(0.0, cpu_now - window_cpu)
+                                if sigcont_installed:
+                                    if sigcont_delta <= 0:
+                                        paused_est = 0.0
+                                    else:
+                                        excesses = list(window_excesses)
+                                        tail_excess = (
+                                            max(0.0, tail_wall - tail_cpu)
+                                            if loop_cpu_clock is not None
+                                            else tail_wall
+                                        )
+                                        if tail_excess > 0.0:
+                                            excesses.append(tail_excess)
+                                        if sigcont_delta >= len(excesses):
+                                            paused_est = sum(excesses)
+                                        else:
+                                            paused_est = sum(heapq.nlargest(sigcont_delta, excesses))
+                                        paused_est = min(paused_est, max(0.0, wall_delta - cpu_delta))
+                                    active_delta = max(cpu_delta, wall_delta - paused_est)
+                                    peer_delta = max(0.0, active_delta - cpu_delta)
                                 else:
-                                    peer_delta = (ticks - ticks_before) * tick_interval
+                                    peer_delta = ticks_delta * tick_interval
                                     active_delta = min(wall_delta, cpu_delta + peer_delta)
                                 ticks_before = ticks
-                                window_active = 0.0
-                                window_peer = 0.0
+                                window_excesses.clear()
                                 wall_before = wall_now
                                 cpu_before = cpu_now
+                                sigcont_before = sigcont_now
                                 window_wall = wall_now
                                 window_cpu = cpu_now
                             check_heartbeat()
@@ -347,30 +372,34 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                             response = await task
                     return response
 
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
-                    heartbeat = threading.Thread(target=beat, name='cover-heartbeat')
-                    heartbeat.start()
-                    try:
-                        await asyncio.to_thread(wait_for_heartbeat)
-                        check_heartbeat()
-                        self.assertTrue(heartbeat_started.is_set(), 'heartbeat did not start')
-                        monitor = asyncio.create_task(monitor_loop())
+                try:
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+                        heartbeat = threading.Thread(target=beat, name='cover-heartbeat')
+                        heartbeat.start()
                         try:
-                            await asyncio.sleep(0)  # Take the first sample before scheduling the upload.
-                            response = await check_upload(client)
+                            await asyncio.to_thread(wait_for_heartbeat)
+                            check_heartbeat()
+                            self.assertTrue(heartbeat_started.is_set(), 'heartbeat did not start')
+                            monitor = asyncio.create_task(monitor_loop())
+                            try:
+                                await asyncio.sleep(0)  # Take the first sample before scheduling the upload.
+                                response = await check_upload(client)
+                            finally:
+                                monitor.cancel()
+                                await monitor
                         finally:
-                            monitor.cancel()
-                            await monitor
-                    finally:
-                        stop_heartbeat.set()
-                        heartbeat.join(20.0)
-                        if watchdog is not None:
-                            watchdog.join(20.0)
-                            self.assertFalse(watchdog.is_alive())
-                        self.assertFalse(heartbeat.is_alive())
-                        if heartbeat_error:
-                            raise heartbeat_error[0]
-                    self.assertNotIn(loop_id, threads)
-                    self.assertEqual(200, response.status_code, response.text)
+                            stop_heartbeat.set()
+                            heartbeat.join(20.0)
+                            if watchdog is not None:
+                                watchdog.join(20.0)
+                                self.assertFalse(watchdog.is_alive())
+                            self.assertFalse(heartbeat.is_alive())
+                            if heartbeat_error:
+                                raise heartbeat_error[0]
+                        self.assertNotIn(loop_id, threads)
+                        self.assertEqual(200, response.status_code, response.text)
+                finally:
+                    if sigcont_installed:
+                        signal.signal(signal.SIGCONT, prior_sigcont)
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
