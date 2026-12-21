@@ -5,12 +5,19 @@ candidates, and `active_candidate` names it. Designing, generating a persona
 and pressing "Use" all go through get_entry_with_current_candidate, so the voice
 being replaced is always recoverable from the list.
 """
+from contextlib import suppress
 import copy
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+import re
+import stat
+import tempfile
 
+from persona_validation import DESIGN_COUNT_MAX
 from tts import voice_is_set
+from utils import file_lock
 
 # Fields that belong to the character, not to one voice: a saved candidate
 # never carries them, so using it later cannot rewind them.
@@ -108,3 +115,176 @@ def get_entry_using_candidate(entry, candidate, kept=()):
                     and key not in kept})
     updated["active_candidate"] = candidate["candidate_id"]
     return updated
+
+
+# Only these labels may cross the process boundary. Hash even plausible IDs:
+# the candidate API accepts user-supplied strings, including speaker names.
+_EVENT_FILE = "voice_candidate_events.jsonl"
+_EVENT_LIMIT = 50
+_EVENT_BYTES = 128 * 1024
+_VOICE_TYPES = {"clone", "design", "custom", "lora", "external", "none", "unknown"}
+_STAGES = {"design_archive_previous", "design_save_new", "select_archive_previous",
+           "select_apply", "add", "delete", "save_merge_skip"}
+_ACTIONS = {"noop", "reused", "appended", "selected", "deleted", "skipped"}
+_PATH_KEYS = {"ref_audio", "adapter_path"}
+_DIFF_KEYS = _PATH_KEYS | {"type", "seed", "adapter_id", "adapter_generation_sha256",
+                           "ref_text", "description", "character_style", "gender",
+                           "language", "speaker", "other_key"}
+_DIFF_TAGS = {f"{key}:{change}" for key in _DIFF_KEYS for change in ("added", "removed", "changed")}
+_DIFF_TAGS.update(f"{key}:sep_only" for key in _PATH_KEYS)
+
+
+def _get_id_token(value):
+    if isinstance(value, str) and value:
+        return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return None
+
+
+def _get_diff_keys(saved, current):
+    old, new = get_voice_fields(saved), get_voice_fields(current)
+    tags = set()
+    for key in old.keys() | new.keys():
+        if key not in old:
+            change = "added"
+        elif key not in new:
+            change = "removed"
+        elif old[key] == new[key]:
+            continue
+        elif (key in _PATH_KEYS and isinstance(old[key], str) and isinstance(new[key], str)
+              and old[key].replace("\\", "/") == new[key].replace("\\", "/")):
+            change = "sep_only"
+        else:
+            change = "changed"
+        tags.add(f"{key if key in _DIFF_KEYS else 'other_key'}:{change}")
+    return sorted(tags)
+
+
+def _get_duplicate_audio_pairs(candidates):
+    """Count unordered pairs of distinct candidate IDs sharing one audio reference."""
+    groups = {}
+    for item in candidates:
+        audio, identity = item.get("ref_audio"), item.get("candidate_id")
+        if isinstance(audio, str) and audio and isinstance(identity, str) and identity:
+            groups.setdefault((item.get("type"), audio.replace("\\", "/")), set()).add(identity)
+    return sum(len(ids) * (len(ids) - 1) // 2 for ids in groups.values())
+
+
+def describe_candidate_transition(stage, before, after, *, versioned=False, step=None, now=None):
+    """Describe an observed card change without running the save or selection again."""
+    previous = [c for c in before.get("candidates") or [] if isinstance(c, dict)]
+    current = [c for c in after.get("candidates") or [] if isinstance(c, dict)]
+    active = before.get("active_candidate")
+    saved = next((c for c in previous if active and c.get("candidate_id") == active), None)
+    action = {"select_apply": "selected", "delete": "deleted", "save_merge_skip": "skipped"}.get(stage)
+    if action is None:
+        if len(current) > len(previous):
+            action = "appended"
+        elif stage == "add" or voice_is_set(after):
+            action = "reused"
+        else:
+            action = "noop"
+    kind = after.get("type") or "none"
+    if kind == "builtin_lora":
+        kind = "lora"
+    return {
+        "ts": get_saved_at(now), "stage": stage, "action": action,
+        "voice_type": kind if isinstance(kind, str) and kind in _VOICE_TYPES else "unknown", "versioned": versioned,
+        "step": step, "active_before": _get_id_token(active),
+        "active_after": _get_id_token(after.get("active_candidate")),
+        "count_before": len(previous), "count_after": len(current),
+        "active_before_in_list": saved is not None,
+        "active_before_diff_keys": _get_diff_keys(saved, after) if saved and action == "appended" else [],
+        "duplicate_audio_pairs": _get_duplicate_audio_pairs(current),
+    }
+
+
+def _is_safe_event(event):
+    """Accept only the closed wire schema, including when rereading a local file."""
+    counts = ("count_before", "count_after", "duplicate_audio_pairs")
+    ids = ("active_before", "active_after")
+    flags = ("versioned", "active_before_in_list")
+    if not isinstance(event, dict) or event.keys() != {
+            *counts, *ids, *flags, "ts", "stage", "action", "voice_type", "step", "active_before_diff_keys"}:
+        return False
+    step = event["step"]
+    if step is not None:
+        if not isinstance(step, str) or not re.fullmatch(r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2}", step):
+            return False
+        index, total = map(int, step.split("/"))
+        if not index <= total <= DESIGN_COUNT_MAX:
+            return False
+    tags = event["active_before_diff_keys"]
+    return (isinstance(event["ts"], str)
+            and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z", event["ts"])
+            and event["stage"] in _STAGES and event["action"] in _ACTIONS
+            and event["voice_type"] in _VOICE_TYPES
+            and all(type(event[k]) is bool for k in flags)
+            and all(type(event[k]) is int and 0 <= event[k] <= 10**12 for k in counts)
+            and all(event[k] is None or re.fullmatch("[0-9a-f]{16}", event[k]) for k in ids)
+            and isinstance(tags, list) and len(tags) <= len(_DIFF_KEYS) + 2
+            and tags == sorted(set(tags)) and set(tags) <= _DIFF_TAGS)
+
+
+def _open_event_file(path, flags):
+    if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("Expected a regular file")
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+
+
+def get_candidate_events(root):
+    """Read a bounded atomic snapshot. A damaged line cannot hide the other events."""
+    try:
+        with open(os.path.join(root, _EVENT_FILE), "rb", opener=_open_event_file) as stream:
+            data = stream.read(_EVENT_BYTES + 1)
+        if len(data) > _EVENT_BYTES:
+            return []
+        events = []
+        for line in data.splitlines()[-_EVENT_LIMIT:]:
+            try:
+                event = json.loads(line.decode("ascii"))
+                if _is_safe_event(event):
+                    events.append(event)
+            except (ValueError, TypeError, RecursionError):
+                continue
+        return events
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _append_candidate_event(root, event):
+    path = os.path.join(root, _EVENT_FILE)
+    with open(path + ".lock", "a+b", opener=_open_event_file) as lock, \
+            file_lock(path, timeout=0.2, lock_handle=lock):
+        if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+            return
+        events = (get_candidate_events(root) + [event])[-_EVENT_LIMIT:]
+        payload = "".join(json.dumps(item) + "\n" for item in events).encode("ascii")
+        if len(payload) > _EVENT_BYTES:
+            return
+        temp = tempfile.NamedTemporaryFile(dir=root, delete=False)
+        try:
+            with temp:
+                temp.write(payload)
+            os.replace(temp.name, path)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(temp.name)
+
+
+def record_candidate_transition(root, stage, before, after, *, versioned=False, step=None, logger=None):
+    """Neither observation nor either sink can veto a voice operation."""
+    with suppress(Exception):
+        event = describe_candidate_transition(stage, before, after, versioned=versioned, step=step)
+        if not _is_safe_event(event):
+            return
+        line = ("[voice-candidate] stage={stage} action={action} type={voice_type} "
+                "versioned={versioned} step={step} active={active_before}->{active_after} "
+                "count={count_before}->{count_after} in_list={active_before_in_list} "
+                "diff_keys={diff} dup_audio={duplicate_audio_pairs}").format(
+                    **event, diff=",".join(event["active_before_diff_keys"]) or "-")
+        with suppress(Exception):
+            if logger is None:
+                print(line, flush=True)
+            else:
+                logger.info(line)
+        _append_candidate_event(root, event)

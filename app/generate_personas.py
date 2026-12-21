@@ -23,7 +23,7 @@ from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chu
                              ensure_run_request_params)
 
 from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
-from voice_candidates import get_entry_with_current_candidate
+from voice_candidates import get_entry_with_current_candidate, record_candidate_transition
 from casting_catalog import get_persona_clone_entry
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
@@ -948,7 +948,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     return True
 
 
-def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root, book_id=None, version_id=None):
+def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root, book_id=None, version_id=None, step=None):
     """Design `speaker`'s voice, or one state version of it, from `ref_text`, one of
     the `lines` spoken there, keeping that voice's persona description (#1232, #1251).
     The voice it replaces and the new voice are both kept as saved candidates on
@@ -964,11 +964,16 @@ def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root
     description = str(target.get("description") or "").strip()
     if not description:
         raise ValueError("Generate a persona for this character first; a chosen line reuses its description")
-    target = get_entry_with_current_candidate(target)  # the voice being replaced
+    previous = target
+    target = get_entry_with_current_candidate(previous)
+    record_candidate_transition(root, "design_archive_previous", previous, target,
+                                versioned=bool(version_id), step=step)
     # The preview saver writes one speaker's entry; hand it the target alone.
     designed = {speaker: target}
     if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
         raise RuntimeError(f"Voice design failed for {speaker}")
+    record_candidate_transition(root, "design_save_new", target, designed[speaker],
+                                versioned=bool(version_id), step=step)
     if version_id:
         entry["versions"][version_id] = designed[speaker]
     else:
@@ -1538,6 +1543,11 @@ def get_validated_voice_alias_map(voice_config):
 
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals, book_snapshot=None):
     """Publish generated changes while preserving newer human edits."""
+    def trace_skip(before, latest, versioned=False):
+        record_candidate_transition(os.path.dirname(path), "save_merge_skip",
+                                    before if isinstance(before, dict) else {},
+                                    latest if isinstance(latest, dict) else {}, versioned=versioned)
+
     book_guard = ensure_book_state(os.path.dirname(path)) if book_snapshot is not None else nullcontext()
     with book_guard, file_lock(path):
         if book_snapshot is not None:
@@ -1549,6 +1559,13 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         for speaker, value in generated.items():
             before = initial.get(speaker, missing)
             latest = current.get(speaker, missing)
+            if isinstance(value, dict) and not (isinstance(before, dict) and isinstance(latest, dict)):
+                # A removal, replacement or concurrent creation skips the entire generated card.
+                if before != latest:
+                    original = before if isinstance(before, dict) else {}
+                    for field in ("candidates", "active_candidate", "versions"):
+                        if value.get(field, missing) != original.get(field, missing):
+                            trace_skip(original, latest, field == "versions")
             if before is not missing and latest is missing:
                 continue  # A human removed this entry during generation.
             if isinstance(value, dict):
@@ -1569,7 +1586,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 if version != old_version and current_versions.get(version_id, missing) == old_version:
                                     merged[speaker].setdefault(field, {})[version_id] = copy.deepcopy(version)
                                 elif version != old_version:
-                                    print(f"[skip] {speaker}/{version_id}: version changed during generation")
+                                    trace_skip(old_version, current_versions.get(version_id), True)
                             continue
                         old = before.get(field, missing)
                         new = value.get(field, missing)
@@ -1578,6 +1595,8 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 merged[speaker].pop(field, None)
                             else:
                                 merged[speaker][field] = copy.deepcopy(new)
+                        elif new != old and field in ("candidates", "active_candidate", "versions"):
+                            trace_skip(before, latest, field == "versions")
             elif latest == before and value != before:
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
@@ -1708,7 +1727,7 @@ def main():
             designed = design_from_chosen_line(
                 voice_config, args.speaker, args.ref_text, lines,
                 engine, data_dir, book_id=book_snapshot["book_id"],
-                version_id=args.state_version or None)
+                version_id=args.state_version or None, step=f"{number}/{args.design_count}")
             save_generated_voice_config(voice_config_path, designed, voice_config,
                                         samples.keys(), {}, book_snapshot=book_snapshot)
             voice_config = designed

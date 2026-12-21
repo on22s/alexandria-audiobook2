@@ -99,7 +99,7 @@ from utils import (
 )
 from persona_validation import DESIGN_COUNT_MAX, get_design_text_range, get_selectable_design_texts, validate_persona_payload
 from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_voice_seeds
-from voice_candidates import CANDIDATE_CONTROL, get_entry_using_candidate, get_entry_with_current_candidate
+from voice_candidates import CANDIDATE_CONTROL, get_entry_using_candidate, get_entry_with_current_candidate, record_candidate_transition
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -986,6 +986,26 @@ def _validate_candidate_use(speaker, entry, selected):
     _validate_consumed_overlay(speaker, selected)
 
 
+def _mutate_candidate(speaker, mutator, version_id, book_token):
+    # Capture shallow snapshots as the callbacks replace lists. Only report a
+    # selection after validation and the book transaction have both succeeded.
+    transitions = []
+
+    def apply(entry):
+        before = dict(entry)
+        stage, archived = mutator(entry)
+        if archived is not None:
+            transitions.append(("select_archive_previous", before, archived))
+            before = archived
+        transitions.append((stage, before, entry))
+
+    result = _mutate_voice_target(speaker, apply, version_id, book_token)
+    for stage, before, after in transitions:
+        record_candidate_transition(os.path.dirname(VOICE_CONFIG_PATH), stage, before, after,
+                                    versioned=bool(version_id), logger=logger)
+    return result
+
+
 @router.post("/api/voices/{speaker}/candidates", responses=_VOICE_RESPONSES)
 async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
     await asyncio.to_thread(_require_script_speaker, speaker)
@@ -1001,7 +1021,8 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
                       if isinstance(c, dict) and c.get("candidate_id") != request.candidate_id]
         candidates.append(candidate)
         entry["candidates"] = candidates
-    entry = await asyncio.to_thread(_mutate_voice_target, speaker, add, request.version_id, request.book_token)
+        return "add", None
+    entry = await asyncio.to_thread(_mutate_candidate, speaker, add, request.version_id, request.book_token)
     return {"status": "saved", "speaker": speaker, "candidates": entry.get("candidates", [])}
 
 
@@ -1019,12 +1040,14 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
             "candidates", entry.get("candidates", []))
         # The card takes exactly the candidate's voice (no fields left over from
         # the previous one); a state version keeps its own identity fields.
+        archived = dict(entry)
         selected = get_entry_using_candidate(entry, candidate, _get_candidate_kept_fields(request.version_id))
         _validate_candidate_use(speaker, entry, selected)
         entry.clear()
         entry.update(selected)
         entry["voice_status"] = "assigned"
-    entry = await asyncio.to_thread(_mutate_voice_target, speaker, select, request.version_id, request.book_token)
+        return "select_apply", archived
+    entry = await asyncio.to_thread(_mutate_candidate, speaker, select, request.version_id, request.book_token)
     return {"status": "selected", "speaker": speaker, "candidate_id": candidate_id,
             "config": entry}
 
@@ -1039,7 +1062,8 @@ async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Op
         entry["candidates"] = [c for c in candidates if c.get("candidate_id") != candidate_id]
         if entry.get("active_candidate") == candidate_id:
             entry.pop("active_candidate", None)
-    await asyncio.to_thread(_mutate_voice_target, speaker, remove, version_id, book_token)
+        return "delete", None
+    await asyncio.to_thread(_mutate_candidate, speaker, remove, version_id, book_token)
     return {"status": "deleted", "speaker": speaker, "candidate_id": candidate_id}
 
 

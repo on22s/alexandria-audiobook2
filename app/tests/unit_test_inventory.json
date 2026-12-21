@@ -24545,6 +24545,22 @@
     , "tests.test_voice_book_snapshot.VoiceBookSnapshotTests.test_reloading_same_named_book_rejects_old_suggestion_generation"
     , "tests.test_voice_book_snapshot.VoiceBookSnapshotTests.test_silent_only_requested_characters_are_dropped"
   ]
+  , "test_voice_candidate_trace": [
+    "tests.test_voice_candidate_trace.RouteTraceTests.test_only_committed_actions_log_the_actual_card"
+    , "tests.test_voice_candidate_trace.RouteTraceTests.test_state_routes_keep_the_base_and_report_version_scope"
+    , "tests.test_voice_candidate_trace.RouteTraceTests.test_voice_operations_survive_io_failure"
+    , "tests.test_voice_candidate_trace.TraceTests.test_atomic_failure_symlinks_and_independent_sinks"
+    , "tests.test_voice_candidate_trace.TraceTests.test_cli_steps_match_each_saved_design"
+    , "tests.test_voice_candidate_trace.TraceTests.test_concurrent_creation_and_unchanged_fields"
+    , "tests.test_voice_candidate_trace.TraceTests.test_concurrent_edits_and_removed_speakers_win"
+    , "tests.test_voice_candidate_trace.TraceTests.test_design_survives_formatting_and_storage_failures"
+    , "tests.test_voice_candidate_trace.TraceTests.test_duplicate_groups_count_distinct_ids_and_types"
+    , "tests.test_voice_candidate_trace.TraceTests.test_exact_archive_events_do_not_normalize_the_saved_voice"
+    , "tests.test_voice_candidate_trace.TraceTests.test_latest_fifty_survive_rollover_and_full_tts_history"
+    , "tests.test_voice_candidate_trace.TraceTests.test_line_disk_and_endpoint_share_only_safe_metadata"
+    , "tests.test_voice_candidate_trace.TraceTests.test_single_and_state_design_reach_support_report"
+    , "tests.test_voice_candidate_trace.TraceTests.test_untrusted_lines_cannot_add_fields_or_inject_known_fields"
+  ]
   , "test_voice_candidates": [
     "tests.test_voice_candidates.CandidateBoundaryTests.test_add_refuses_control_fields_and_malformed_values"
     , "tests.test_voice_candidates.CandidateBoundaryTests.test_select_never_installs_stored_control_fields"
