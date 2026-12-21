@@ -147,6 +147,8 @@ class ProviderSplitTests(unittest.TestCase):
                 (500, {'type': 'unsupported_parameter', 'param': 'seed', 'message': 'Rate limited'}),
                 (502, {'code': 'unsupported_parameter', 'param': 'seed',
                        'metadata': {'raw': '{"error":{"type":"rate_limit_error"}}'}}),
+                # The harness appends " private-marker" (or an outer message key
+                # on nested dicts), so these remain ambiguous and verify redaction.
                 (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
                 (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
                 (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
@@ -290,8 +292,10 @@ class ProviderSplitTests(unittest.TestCase):
                 (403, {'code': 'permission_denied'}, {'code': 'insufficient_permissions'}),
                 (401, {'code': 'invalid_api_key'}, {'type': 'session_expired'}),
                 (401, {'code': 'invalid_api_key'}, {'error': {'message': 'Another tenant holds the lease.'}}),
-                (401, {'code': 'invalid_api_key'}, {'message': 'Your access token expired'}),
-                (401, {'type': 'authentication_error'}, {'message': 'The bearer token is invalid'}),
+                (401, {'code': 'invalid_api_key', 'message': 'Your access token expired'},
+                 {'message': 'Your access token expired. Send one document per call.'}),
+                (401, {'type': 'authentication_error', 'message': 'The bearer token is invalid'},
+                 {'message': 'The bearer token is invalid. Try a smaller request.'}),
                 (404, {'code': 'model_not_found', 'message': 'Model amber-v2 does not exist.'},
                  {'message': 'Model amber-v2 does not exist. Warming up.'}),
                 (404, {'code': 'model_not_found', 'message': 'Model does not exist.'},
@@ -308,13 +312,8 @@ class ProviderSplitTests(unittest.TestCase):
             for permanent, error in ((False, {**control, **mixed}), (True, control)):
                 self._check_wire_refusal(status, json.dumps({'error': error}), permanent=permanent)
 
-        # #3365 pins and ambiguous responses must follow the normal split path.
+        # Ambiguous responses must follow the normal split path.
         for status, body in (
-                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
-                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
-                (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
-                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
-                (400, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
                 (401, {'message': 'Invalid API key'}),
                 (404, {'code': 'model_not_found'}),
                 (404, {'code': 'model_not_found', 'message': 'Model warming does not exist.'}),
@@ -323,6 +322,45 @@ class ProviderSplitTests(unittest.TestCase):
                 (500, {'code': 'model_not_found', 'message': 'Model does not exist.'}),
                 (500, {'message': 'reasoning_effort high is not supported.'}),
                 (500, {'message': 'reasoning_effort high is not supported. Engine is compiling.'})):
+            self._check_wire_refusal(status, json.dumps({'error': body}), permanent=False)
+
+    def test_explicit_credential_and_model_refusals_stop_without_split(self):
+        """#3365: credential tokens and model IDs with size-like words still stop."""
+        for status, body in (
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'authentication_error',
+                       'message': 'Your oauth token has expired. Ref 42.'}),
+                (401, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
+                (401, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
+                (403, {'code': 'permission_denied', 'type': 'permission_error',
+                       'message': 'Your API key has been revoked.'}),
+                (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
+                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist.'}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
+                (400, {'code': 'model_not_found',
+                       'message': "The model 'max-window-token-limit-v2' does not exist."}),
+                (404, {'code': 'model_not_found', 'message': 'Model context-length-128k does not exist.'}),
+                (422, {'code': 'model_not_found', 'message': 'Model token_limit_max_length does not exist'})):
+            self._check_wire_refusal(status, json.dumps({'error': body}), permanent=True)
+
+        # Real size, transient, mixed, wrong-code, and empty non-401/403 controls still split.
+        for status, body in (
+                (400, {'code': 'context_length_exceeded', 'message': 'Maximum context length exceeded'}),
+                (502, {'code': 'context_length_exceeded', 'message': 'Maximum context length exceeded'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Maximum context length exceeded'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired. Send one document per call.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'permission_error',
+                       'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'param': 'max_tokens',
+                       'message': 'Your access token expired.'}),
+                (502, {'code': 'invalid_api_key', 'message': ''}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist. Warming up.'}),
+                (400, {'code': 'model_not_found', 'message': 'Model endpoint does not exist.'}),
+                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}, 'message': 'outer'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired..'})):
             self._check_wire_refusal(status, json.dumps({'error': body}), permanent=False)
 
     def test_only_numeric_references_are_inert(self):
@@ -368,32 +406,48 @@ class ProviderSplitTests(unittest.TestCase):
     def test_unreadable_refusal_is_not_evidence_for_stopping(self):
         raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
         self._check_wire_refusal(502, raw, permanent=True, sdk_retries=1, app_retries=0)
-        for stage in ('read', 'json'):
+        for stage in ('stream_error', 'json'):
             with self.subTest(stage=stage):
-                self._check_wire_refusal(502, raw, permanent=False, retry=True, sdk_retries=1,
+                self._check_wire_refusal(502, raw if stage == 'stream_error' else b'{"error":',
+                                         permanent=False, retry=True, sdk_retries=1,
                                          app_retries=0, broken_stage=stage)
 
-    def test_unread_502_reaches_the_sdk_retry_without_a_body_read(self):
-        # Main closes an unread retryable 502 and retries. A slow error body
-        # must not delay that retry or use up its read timeout.
-        iterated = []
+    def test_slow_unread_502_reaches_the_sdk_retry_within_bound(self):
+        # A bounded peek reads fast non-refusals and times out on a blocking
+        # body, so the SDK still retries promptly without delaying on the stream.
+        import threading
+        import time
 
-        class StalledBody(httpx2.SyncByteStream):
+        class QuickRelayBody(httpx2.SyncByteStream):
             def __iter__(self):
-                iterated.append(True)
                 yield b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
 
+        def make_blocking_body():
+            unblock = threading.Event()
+
+            class BlockingBody(httpx2.SyncByteStream):
+                def __iter__(self):
+                    unblock.wait(2.0)
+                    yield b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+
+                def close(self):
+                    unblock.set()
+
+            return BlockingBody()
+
         for phase in ('segment', 'attribute'):
-            with self.subTest(phase=phase):
-                iterated.clear()
-                calls, attempts = self._run_streamed_502(phase, None, None, body=StalledBody, once=True)
-                self.assertEqual([2, 2], calls)
-                self.assertEqual([], iterated)
-                self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+            for label, factory in (('quick', QuickRelayBody), ('blocking', make_blocking_body)):
+                with self.subTest(phase=phase, body=label):
+                    started = time.monotonic()
+                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory, once=True)
+                    elapsed = time.monotonic() - started
+                    self.assertEqual([2, 2], calls)
+                    self.assertLess(elapsed, 1.0)
+                    self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
 
     def test_unread_502_close_failure_stays_an_app_failure(self):
-        # A close failure while the SDK discards the unread body is recorded,
-        # as on main, and the app (not a second SDK request) recovers.
+        # The bounded peek never closes a non-refusal stream, so a close failure
+        # still surfaces during SDK cleanup and the app recovers.
         events = []
 
         class ClosingBody(httpx2.SyncByteStream):
@@ -411,7 +465,7 @@ class ProviderSplitTests(unittest.TestCase):
                 calls, attempts = self._run_streamed_502(phase, None, None, body=ClosingBody,
                                                          once=True, app_retries=0)
                 self.assertEqual([2, 1, 1], calls)
-                self.assertEqual(['close failed'], events)
+                self.assertEqual(['read body', 'close failed'], events)
                 self.assertEqual(['api_error'], [a['outcome'] for a in attempts
                                                  if a['outcome'] != 'accepted'])
 
@@ -432,18 +486,115 @@ class ProviderSplitTests(unittest.TestCase):
                     self.assertEqual(sizes, calls)
                     self.assertEqual(categories, [a['error_category'] for a in attempts
                                                   if a['outcome'] != 'accepted'])
-        # An unread exact seed refusal is not read before the SDK retry, as on
-        # main. The retried reply is the attempt's second wire request, so it
-        # cannot prove the first was a refusal and the app subdivides as main
-        # does. Buffered exact refusals still stop after one request.
+        # #3373: an unread exact seed or effort refusal behind one SDK retry
+        # stops after the first request once the bounded peek confirms it.
         raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
         for phase in ('segment', 'attribute'):
             with self.subTest(phase=phase, control='seed'):
-                calls, _ = self._run_streamed_502(phase, None, None, raw=raw)
-                self.assertEqual([2, 2, 2, 2, 1, 1], calls)
+                calls, attempts = self._run_streamed_502(phase, None, None, raw=raw)
+                self.assertEqual([2], calls)
+                self.assertTrue(attempts[0].get('permanent'))
+                self.assertEqual('error.llm.unsupported_parameter', attempts[0].get('message_key'))
+
+    def test_streamed_refusal_bounded_peek_protections(self):
+        import gzip
+        import llm_provider
+
+        seed_raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        effort_raw = (b'{"error":{"code":"unsupported_parameter","param":"reasoning_effort",'
+                      b'"message":"reasoning_effort high is not supported."}}')
+        nested_auth_raw = b'{"error":{"error":{"code":"invalid_api_key","message":"This token expired."}}}'
+        relay_raw = b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+
+        class MultiChunkBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                yield seed_raw[:25]
+                yield seed_raw[25:]
+
+        for label, status, factory, expected_key in (
+                ('effort_502', 502, lambda: httpx2.ByteStream(effort_raw), 'error.llm.unsupported_parameter'),
+                ('effort_500', 500, lambda: httpx2.ByteStream(effort_raw), 'error.llm.effort_unsupported'),
+                ('nested_auth_502', 502, lambda: httpx2.ByteStream(nested_auth_raw), 'error.llm.auth'),
+                ('multichunk_seed_502', 502, MultiChunkBody, 'error.llm.unsupported_parameter')):
+            for phase in ('segment', 'attribute'):
+                with self.subTest(case=label, phase=phase):
+                    calls, attempts = self._run_streamed_502(phase, None, None, status=status, body=factory)
+                    self.assertEqual([2], calls)
+                    self.assertTrue(attempts[0].get('permanent'))
+                    self.assertEqual(expected_key, attempts[0].get('message_key'))
+
+        class FailingBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                yield b'{"error":'
+                raise RuntimeError('stream boom')
+
+        oversized = b' ' * 9000 + seed_raw
+        class TwoChunkOversized(httpx2.SyncByteStream):
+            def __iter__(self):
+                yield seed_raw
+                yield b' ' * 9000
+        gzip_iterated = []
+
+        class GzipSeedBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                gzip_iterated.append(True)
+                yield gzip.compress(seed_raw)
+
+        bad_bodies = (
+            ('runtime_err', FailingBody, {}),
+            ('oversized_body', lambda: httpx2.ByteStream(oversized), {}),
+            ('oversized_multichunk', TwoChunkOversized, {}),
+            ('oversized_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': '9000'}),
+            ('negative_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': '-1'}),
+            ('bad_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': 'abc'}),
+            ('gzip', GzipSeedBody, {'content-encoding': 'gzip'}),
+            ('retry_after', lambda: httpx2.ByteStream(seed_raw), {'retry-after': '1'}),
+            ('retry_after_ms', lambda: httpx2.ByteStream(seed_raw), {'retry-after-ms': '500'}),
+            ('invalid_json', lambda: httpx2.ByteStream(b'{bad'), {}),
+            ('duplicate_key', lambda: httpx2.ByteStream(
+                b'{"error":{"code":"unsupported_parameter","param":"max_tokens","param":"seed"}}'), {}),
+            ('deep_json', lambda: httpx2.ByteStream(
+                b'{"error":{"detail":' + b'[' * 1100 + b'{}' + b']' * 1100 + b'}}'), {}),
+            ('invalid_utf8', lambda: httpx2.ByteStream(
+                b'{"error":{"code":"unsupported_parameter","param":"seed","message":"\xff"}}'), {}),
+        )
+        for label, factory, headers in bad_bodies:
+            with self.subTest(case=label):
+                gzip_iterated.clear()
+                calls, attempts = self._run_streamed_502('segment', None, None, body=factory,
+                                                         headers=headers, once=True)
+                self.assertEqual([2, 2], calls)
+                self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+                if label == 'gzip':
+                    self.assertEqual([], gzip_iterated)
+
+        # Mixed retry sequence (transient first, exact refusal second) still
+        # follows the retry-history rule rather than treating request 2 as request 1.
+        # Attempt 2's first request is an exact refusal, so it stops without a second SDK retry.
+        seq = iter([relay_raw, seed_raw, seed_raw])
+        calls, _ = self._run_streamed_502('segment', None, None, body=lambda: httpx2.ByteStream(next(seq)))
+        self.assertEqual([2, 2, 2, 1, 1], calls)
+
+        # Already-consumed 502 uses the buffered check; unread refusal closes the
+        # stream and keeps its exact body; unread non-refusal preserves content
+        # while staying open so SDK cleanup still runs.
+        with llm_provider.apply_script_split_policy(), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1') as client:
+            consumed = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+            consumed.read()
+            self.assertFalse(client._should_retry(consumed))
+            unread_refusal = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+            self.assertFalse(client._should_retry(unread_refusal))
+            self.assertTrue(unread_refusal.is_closed)
+            self.assertEqual(seed_raw, unread_refusal.content)
+            unread_relay = httpx2.Response(502, stream=httpx2.ByteStream(relay_raw))
+            self.assertTrue(client._should_retry(unread_relay))
+            self.assertFalse(unread_relay.is_closed)
+            self.assertEqual(relay_raw, getattr(unread_relay, '_content', None))
+            unread_relay.close()
 
     def _run_streamed_502(self, phase, header, failure, raw=None, body=None, once=False,
-                          app_retries=1):
+                          app_retries=1, status=502, headers=None):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         class ErrorBody(httpx2.SyncByteStream):
@@ -474,8 +625,10 @@ class ProviderSplitTests(unittest.TestCase):
                     reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
                              for row in batch]
             if calls[-1] == 2 and not (once and len(calls) > 1):
-                headers = {} if header is None else {'x-should-retry': header}
-                return httpx2.Response(502, headers=headers, stream=(body or ErrorBody)())
+                req_headers = dict(headers or {})
+                if header is not None:
+                    req_headers['x-should-retry'] = header
+                return httpx2.Response(status, headers=req_headers, stream=(body or ErrorBody)())
             return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                 'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
 
@@ -528,9 +681,13 @@ class ProviderSplitTests(unittest.TestCase):
                                  for row in batch]
                 if calls[-1] == 2 and (not retry or len(calls) == 1):
                     if broken_stage:
-                        response = httpx2.Response(status, stream=httpx2.ByteStream(raw))
-                        setattr(response, broken_stage, broken)
-                        return response
+                        if broken_stage == 'stream_error':
+                            class FailingStream(httpx2.SyncByteStream):
+                                def __iter__(self):
+                                    broken()
+                                    yield raw
+                            return httpx2.Response(status, stream=FailingStream())
+                        return httpx2.Response(status, stream=httpx2.ByteStream(raw))
                     return httpx2.Response(status, content=raw, headers={'content-type': 'application/json'})
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
@@ -555,12 +712,14 @@ class ProviderSplitTests(unittest.TestCase):
                         with self.assertRaises(tp.PassExhausted):
                             tp.run_three_pass(*args, **options)
                     else:
-                        rows = tp.run_three_pass(*args, **options)
+                        try:
+                            rows = tp.run_three_pass(*args, **options)
+                        except tp.PassExhausted as exc:
+                            self.fail(f'unexpected permanent stop: {exc}')
                         self.assertEqual(list(names.values()), [row['speaker'] for row in rows])
                 self.assertEqual([2] if permanent else ([2, 2] if retry else [2, 1, 1]), calls)
-                if broken_stage:
-                    # The retry decision leaves an unread stream to the SDK, as main does.
-                    broken.assert_not_called()
+                if broken_stage == 'stream_error':
+                    broken.assert_called()
 
     def test_diagnostic_resume_keeps_narration_instruction_after_context_outage(self):
         for south_failed in (False, True):
@@ -726,12 +885,12 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(len(failures) + 1, len(calls))
 
     def test_raised_vote_keeps_main_subdivision(self):
-        """A vote that raises leaves later votes unrun, so it cannot prove an outage."""
+        """A vote that receives a reply or non-outage failure still subdivides."""
         for policy in ('keep', 'fail'):
             for votes in (3, 5):
                 for position in range(votes):
                     for diagnostics in (False, True):
-                        for sibling in ('accepted', 'busy', 'malformed', 'offline'):
+                        for sibling in ('accepted', 'busy', 'malformed'):
                             with self.subTest(policy=policy, votes=votes, position=position,
                                               diagnostics=diagnostics, sibling=sibling):
                                 self._check_raised_vote(policy, votes, position, diagnostics, sibling)
@@ -775,8 +934,10 @@ class ProviderSplitTests(unittest.TestCase):
             checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
             manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
         # Main's path: the window subdivides and each row gets every vote.
+        # When vote 0 disconnects, #3371 checks vote 1 before ruling out an outage.
         pairs = [call for call in calls if call[1] == 2 and call[0] != 'instruct']
-        self.assertEqual(seeds[:position + 1] if sibling == 'accepted' else seeds[:1],
+        expected_pairs = seeds[:2] if position == 0 else (seeds[:position + 1] if sibling == 'accepted' else seeds[:1])
+        self.assertEqual(expected_pairs,
                          list(dict.fromkeys(seed for seed, _ in pairs)))
         self.assertEqual(seeds * 2,
                          [seed for seed, size in calls if size == 1])
@@ -787,34 +948,136 @@ class ProviderSplitTests(unittest.TestCase):
                          (manifest['status'], checkpoint['stage'], checkpoint.get('failed'),
                           checkpoint['diagnostic_failures']))
 
-    def test_voted_full_outage_still_subdivides_like_main(self):
-        """Pins main: a voted keep/fail window spends one split on a dead provider."""
+    def test_voted_full_outage_stops_without_subdividing(self):
+        """#3371: a voted keep/fail window stops after every vote disconnects."""
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        for votes in (2, 3, 5):
+            seeds = tp.vote_seeds(votes)
+            for policy in ('keep', 'fail'):
+                for diagnostics in (False, True):
+                    for api_retry_limit in ((0, 1) if votes == 3 and policy == 'keep' and not diagnostics else (0,)):
+                        calls = []
+
+                        def respond(request, calls=calls):
+                            payload = json.loads(request.content)
+                            calls.append((payload.get('seed'), len(_prompt_batch(payload['messages'][-1]['content']))))
+                            raise httpx2.ConnectError('offline', request=request)
+
+                        with self.subTest(votes=votes, policy=policy, diagnostics=diagnostics,
+                                          api_retry_limit=api_retry_limit), \
+                                tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
+                                contextlib.redirect_stdout(io.StringIO()), \
+                                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                            output = str(Path(tmp) / 'book.json')
+                            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
+                                                  api_retry_limit=api_retry_limit,
+                                                  retry_initial_delay_seconds=0, retry_max_delay_seconds=0)
+                            if diagnostics:
+                                rows = tp.run_three_pass(
+                                    client, 'fixture', '"North." "South."', params, 6000,
+                                    on_exhaustion=policy, attribute_batch_size=2, attribution_votes=votes,
+                                    collect_all_failures=True, output_path=output,
+                                    cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+                                self.assertEqual([], rows)
+                                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                                manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
+                                self.assertEqual('incomplete', manifest['status'])
+                                self.assertEqual([(0, 'api_error'), (1, 'api_error')],
+                                                 [(f['entry'], f['reason']) for f in checkpoint['diagnostic_failures']])
+                            else:
+                                expected_exc = RuntimeError if policy == 'keep' else tp.PassExhausted
+                                with self.assertRaisesRegex(expected_exc, 'attribute LLM unavailable'):
+                                    tp.run_three_pass(
+                                        client, 'fixture', '"North." "South."', params, 6000,
+                                        on_exhaustion=policy, attribute_batch_size=2, attribution_votes=votes,
+                                        output_path=output, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+                                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                                self.assertEqual(('attribute_failed', [0, 1]),
+                                                 (checkpoint['stage'], checkpoint['failed']['indices']))
+                            expected = [(seed, 2) for seed in seeds for _ in range(api_retry_limit + 1)]
+                            self.assertEqual(expected, calls)
+
+    def test_voted_partial_outage_after_first_disconnect_still_subdivides(self):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         seeds = tp.vote_seeds(3)
-        for policy, expected in (('keep', [(seeds[0], 2)] + [(seed, 1) for seed in seeds]),
-                                 ('fail', [(seeds[0], 2), (seeds[0], 1)])):
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        for pattern in (['offline', 'accepted', 'accepted'],
+                        ['offline', 'busy', 'offline'],
+                        ['offline', 'malformed', 'offline'],
+                        ['offline', 'offline', 'accepted']):
+            for policy in ('keep', 'fail'):
+                calls = []
+
+                def respond(request, calls=calls, pattern=pattern):
+                    payload = json.loads(request.content)
+                    batch = _prompt_batch(payload['messages'][-1]['content'])
+                    texts = [row.get('head', row.get('text')) for row in batch]
+                    if 'instruct' in payload['messages'][0]['content'].lower():
+                        calls.append(('instruct', len(texts)))
+                        content = json.dumps([{'n': row['n'], 'instruct': 'Even.'} for row in batch])
+                    else:
+                        seed = payload['seed']
+                        calls.append((seed, len(texts)))
+                        if len(texts) > 1:
+                            action = pattern[seeds.index(seed)]
+                            if action == 'offline':
+                                raise httpx2.ConnectError('offline', request=request)
+                            if action == 'busy':
+                                return httpx2.Response(400, json={'error': {'code': 'resource_busy'}})
+                            if action == 'malformed':
+                                content = 'No array.'
+                            else:
+                                content = json.dumps([{'n': row['n'], 'speaker': names[t]}
+                                                      for row, t in zip(batch, texts, strict=True)])
+                        else:
+                            content = json.dumps([{'n': row['n'], 'speaker': names[t]}
+                                                  for row, t in zip(batch, texts, strict=True)])
+                    return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                        'message': {'role': 'assistant', 'content': content}}]})
+
+                with self.subTest(pattern=pattern, policy=policy), patch('time.sleep'), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                               http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                    params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
+                                          api_retry_limit=0)
+                    rows = tp.run_three_pass(
+                        client, 'fixture', '"North." "South."', params, 6000,
+                        on_exhaustion=policy, attribute_batch_size=2, attribution_votes=3,
+                        cast=_load_orchestration_fixture_cast(tuple(names.values())))
+                    self.assertEqual(['NELL', 'OMAR'], [row['speaker'] for row in rows])
+                    self.assertEqual(seeds * 2, [seed for seed, size in calls if size == 1])
+                    stop_at = next(i for i, action in enumerate(pattern) if action != 'offline') + 1
+                    self.assertEqual(seeds[:stop_at],
+                                     list(dict.fromkeys(seed for seed, size in calls if size == 2 and seed != 'instruct')))
+
+        # Direct exhaustion_sink shape guards: partial or missing outage evidence stops immediately.
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        batch = [{'type': 'dialogue', 'text': 'North.'}, {'type': 'dialogue', 'text': 'South.'}]
+        outage = {'outcome': 'api_error', 'transport_failure': True}
+        for label, sinks, expect_calls, expect_observed, expect_sink in (
+                ('all_outage', [[(0, outage), (1, outage)]] * 3, 3, 3, [(0, outage), (1, outage)]),
+                ('missing_pos', [[(0, outage)]], 1, 1, []),
+                ('partial_none', [[(0, outage), (1, outage)], [(0, outage), (1, None)]], 2, 2, []),
+                ('extra_dup', [[(0, outage), (1, outage), (0, outage)]], 1, 1, [])):
             calls = []
+            sink = []
 
-            def respond(request, calls=calls):
-                payload = json.loads(request.content)
-                calls.append((payload.get('seed'), len(_prompt_batch(payload['messages'][-1]['content']))))
-                raise httpx2.ConnectError('offline', request=request)
+            def fake(*args, calls=calls, sinks=sinks, **kwargs):
+                idx = len(calls)
+                calls.append(args[3].seed)
+                kwargs['exhaustion_sink'].extend(sinks[min(idx, len(sinks) - 1)])
+                raise tp.PassExhausted('offline')
 
-            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
-                    contextlib.redirect_stdout(io.StringIO()), \
-                    OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
-                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
-                output = str(Path(tmp) / 'book.json')
-                params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
-                                      api_retry_limit=0)
-                with self.assertRaises((RuntimeError, tp.PassExhausted)):
-                    tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
-                                      on_exhaustion=policy, attribute_batch_size=2, attribution_votes=3,
-                                      output_path=output, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
-                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
-                self.assertEqual(expected, calls)
-                self.assertEqual(('attribute_failed', [0]), (checkpoint['stage'], checkpoint['failed']['indices']))
+            with self.subTest(direct=label), patch.object(tp, 'attribute_batch', fake), \
+                    self.assertRaises(tp.PassExhausted) as caught:
+                tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
+            self.assertEqual(expect_calls, len(calls))
+            self.assertEqual(expect_observed, caught.exception.votes_observed)
+            self.assertEqual(expect_sink, sink)
 
     def test_raised_vote_reports_how_many_votes_ran(self):
         """Only a failure on the last configured vote can cover every vote."""
