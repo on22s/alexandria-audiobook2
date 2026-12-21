@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 import generate_personas
 import routers.voices as voices_module
 from tests.test_voice_design_text_range import FakeEngine
@@ -120,7 +122,8 @@ def get_with(entry, /, **fields):
 
 
 class SameVoiceTests(unittest.TestCase):
-    """#3658: the page save rewrites a card. Forms the renderer reads alike are one voice, no others are."""
+    """#3658: the page save rewrites a card. Forms the renderer reads alike are one voice, unless
+    "Use" refuses one of them. No others are."""
     CUSTOM = {"type": "custom", "voice": "Serena", "description": "Bright, quick voice."}
     LORA = {"type": "lora", "adapter_id": "warm", "adapter_path": "lora_models/warm", "seed": 7}
     CROWD = {"type": "ensemble", "members": ["CARA", "BOB"], "seed": 7}
@@ -141,28 +144,55 @@ class SameVoiceTests(unittest.TestCase):
     def test_seeds_are_compared_as_the_renderer_reads_them(self):
         def get_rendered(seed):
             return tts.get_custom_voice_request({"A": get_with(self.CUSTOM, seed=seed)}, "A", "").seed
-        for saved, card in ((7, "7"), ("7", 7), ("007", 7), (" 7 ", "7"), (7.0, "7"), (True, "1"), (0, "0"),
-                            (-1, "-1"), ("-1", MISSING), (-1, MISSING), (4294967295, "4294967295")):
+        for saved, card in ((7, "7"), ("7", 7), ("007", 7), (0, "0"), (0, "-0"), (-1, "-1"), ("-1", MISSING), (-1, MISSING),
+                            (4294967295, "4294967295")):
             self.assertEqual(get_rendered(saved), get_rendered(card))
             self.check(True, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
         for saved, card in ((7, "8"), (7, "-1"), (-1, "7"), (0, "-1"), ("-2", -1), (7, MISSING)):
             self.assertNotEqual(get_rendered(saved), get_rendered(card))
             self.check(False, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
 
-    def test_a_seed_the_renderer_refuses_is_only_the_same_as_itself(self):
-        # A copy that cannot render must not stand in for the voice that does.
-        refused = [None, "", "abc", "true", "7.0", [7], float("inf"), float("nan")]
-        for seed in refused:
-            card = {**self.CUSTOM, "seed": seed}
-            with self.assertRaises((TypeError, ValueError, OverflowError)):
-                tts.get_custom_voice_request({"A": card}, "A", "")
+    def test_a_copy_that_use_refuses_never_stands_in_for_a_usable_one(self):
+        """It would leave the user no way back to the voice on the card."""
+        def is_refused(voice):
+            """What the route says to "Use" on a saved copy of `voice` while another voice is on the card."""
+            card = {**OLD, "seed": 5}
             try:
-                get_entry_with_current_candidate({**card, "candidates": [{**self.CUSTOM, "candidate_id": "saved"}]})
+                voices_module._validate_candidate_use("ALICE", card, get_entry_using_candidate(card, {**voice, "candidate_id": "saved"}))
+            except HTTPException:
+                return True
+            return False
+        def get_rendered(voice):
+            """The seed and the members that tts.py reads, or no seed when it refuses this one."""
+            try:
+                seed = tts.get_custom_voice_request({"A": {**self.CUSTOM, "seed": voice["seed"]}}, "A", "").seed
+            except (TypeError, ValueError, OverflowError):
+                seed = None
+            return seed, sorted(tts.get_ensemble_member_names(voice))
+        voices = []
+        for number, (field, usable, refused) in enumerate((
+                # Each row is one voice: the forms of a value that "Use" takes, and those it refuses.
+                ("seed", (7, "7", "007"), (" 7 ", "+7", 7.0, 7.9)), ("seed", (1,), (True,)), ("seed", (10,), ("1_0",)),
+                ("seed", (0,), (False,)), ("seed", (-1,), ()), ("seed", ("9" * 5000,), ()),  # too long a number for int()
+                *(("seed", (), (seed,)) for seed in (None, "", "abc", "true", "7.0", [7], float("inf"), float("nan"))),
+                ("members", (["BOB"], {"BOB": 1}), (["BOB", None], ["BOB", 5])), ("members", ([],), ([None],)),
+                ("members", (["BOB", ""],), ()))):
+            voices += [(number, set(), {**self.CROWD, field: value}) for value in usable]
+            voices += [(number, {field}, {**self.CROWD, field: value}) for value in refused]
+        for _, refused, voice in voices:
+            self.assertEqual((bool(refused), refused), (is_refused(voice), voice_candidates.get_refused_fields(voice)), voice)
+            try:
+                get_entry_with_current_candidate({**voice, "candidates": [{**self.CROWD, "candidate_id": "saved"}]})
             except (TypeError, ValueError, OverflowError) as error:
                 self.fail(f"the user could not replace the voice on this card: {error!r}")
-            self.check(True, card, card)
-            for other in (-1, 0, 1, 7, "abd", MISSING, *(value for value in refused if value is not seed)):
-                self.check(False, {**self.CUSTOM, "seed": seed}, get_with(self.CUSTOM, seed=other))
+        for number, refused, saved in voices:
+            for card_number, card_refused, card in voices:
+                alike = number == card_number
+                if alike:
+                    self.assertEqual(get_rendered(saved), get_rendered(card))
+                self.check(alike and not (refused and not card_refused), saved, card, same_id=alike and refused == card_refused)
+        self.check(False, {**self.CROWD, "seed": None}, get_with(self.CROWD, seed=MISSING))
+        self.check(False, {**OLD, "members": ["BOB", None]}, OLD)  # left on the card by an earlier voice
 
     def test_empty_null_and_missing_text_are_one_voice(self):
         def get_rendered(voice):

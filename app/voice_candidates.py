@@ -17,7 +17,7 @@ import tempfile
 import threading
 
 from persona_validation import DESIGN_COUNT_MAX
-from tts import get_ensemble_member_names, voice_category, voice_is_set
+from tts import get_ensemble_member_names, validate_ensemble_members, voice_category, voice_is_set
 from utils import file_lock
 
 # Fields that belong to the character, not to one voice: a saved candidate
@@ -64,8 +64,7 @@ def get_voice_identity(entry):
 
     Saving the Voices page rewrites every card: a number seed becomes text, an
     empty box "", and ensemble members take the script's order. Forms the
-    renderer reads alike are one here. A seed it refuses stays as written, so a
-    copy that cannot render never stands in for the voice that does."""
+    renderer reads alike are one here. A seed int() refuses stays as written."""
     fields = get_voice_fields(entry)
     identity = {key: value for key, value in fields.items()
                 if key not in BLANK_WHEN_ABSENT or value not in (None, "")}
@@ -76,6 +75,22 @@ def get_voice_identity(entry):
     if "members" in fields:
         identity["members"] = sorted(get_ensemble_member_names(fields))
     return identity
+
+
+def get_refused_fields(voice):
+    """The fields in a form that "Use" refuses: a seed that is not a whole number,
+    and a member name that is not text.
+
+    get_validated_voice_changes in routers/voices.py has the same two rules, and a
+    test compares them. Its other rules are about values compared as written."""
+    refused = set()
+    if not re.fullmatch(r"-?\d+", str(voice.get("seed", -1))):
+        refused.add("seed")
+    try:
+        validate_ensemble_members(voice.get("members"))
+    except ValueError:
+        refused.add("members")
+    return refused
 
 
 def get_changed_voice_fields(saved, card):
@@ -92,8 +107,12 @@ def get_changed_voice_fields(saved, card):
     if card.get("persona_state"):
         # A voice of category "design" is rendered from its description.
         ignored |= KEPT_BY_STATE - ({"description"} if category == "design" else set())
-    return {key for key in (old.keys() | new.keys()) - ignored
-            if (key in old, old.get(key)) != (key in new, new.get(key))}
+    changed = {key for key in (old.keys() | new.keys()) - ignored
+               if (key in old, old.get(key)) != (key in new, new.get(key))}
+    if not get_refused_fields(card):
+        # "Use" refuses such a copy, so it would leave no way back to this voice.
+        changed |= get_refused_fields(saved)
+    return changed
 
 
 def is_same_voice(saved, card):
@@ -109,7 +128,8 @@ def get_voice_candidate(entry):
     if not isinstance(entry, dict) or not voice_is_set(entry):
         return None
     snapshot = copy.deepcopy(get_voice_fields(entry))
-    identity = json.dumps(get_voice_identity(entry), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    identity = json.dumps([get_voice_identity(entry), bool(get_refused_fields(entry))],
+                          sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {**snapshot, "candidate_id": "design-" + hashlib.sha256(identity).hexdigest()[:12]}
 
 

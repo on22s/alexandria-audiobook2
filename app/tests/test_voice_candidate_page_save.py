@@ -270,6 +270,21 @@ class EveryKindOfVoiceTests(VoicesPageCase):
                 self.assertEqual(saved[name], candidates[:2])
                 self.assertEqual(3, len(candidates))
 
+    def test_the_user_can_go_back_to_a_voice_whose_first_copy_is_refused(self):
+        """"Use" refuses these copies, and the page save writes a form of the same voice that it takes."""
+        saved, after = self.use_other_voice_after_page_save({
+            "SPACED": {**DESIGNED, "seed": " 7 "},
+            "UNSEEDED": {**DESIGNED, "seed": None},
+            "CROWD": {"type": "ensemble", "members": ["SPACED", None], "seed": 7},
+        })
+        for name, candidates in after.items():
+            with self.subTest(name):
+                self.assertEqual(saved[name], candidates[:2])
+                self.assertEqual(3, len(candidates))
+                self.assertEqual(candidates[2]["candidate_id"], self.use(candidates[2]["candidate_id"], name)["active_candidate"])
+                self.save_page()
+                self.assertEqual(candidates, self.use("other", name)["candidates"])
+
 
 if __name__ == "__main__":
     unittest.main()
