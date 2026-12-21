@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -29,7 +30,12 @@ from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
 from pass_quality import split_outer_quote_regions
 from routers import script
 import run_spec_receipt
-from script_selection_binding import _digest, capture_generation_selection
+from script_selection_binding import (
+    BINDING_NAME,
+    _digest,
+    capture_generation_selection,
+    make_script_selection_binding,
+)
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
 from utils import atomic_json_write
@@ -1395,9 +1401,114 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 del state["script_generation_base_sha256"]
                 state["script_binding_required"] = True
                 self.assertEqual(state, json.loads((root / "state.json").read_bytes()))
-                published = json.loads(script_path.read_text(encoding="utf-8"))
+                published_bytes = script_path.read_bytes()
+                published = json.loads(published_bytes)
                 self.assertEqual(_norm_cjk_chars(cjk),
                                  _norm_cjk_chars("".join(r["text"] for r in published)))
+                self.assertTrue(manifest_path.is_file())
+                completed_manifest = json.loads(manifest_path.read_bytes())
+                self.assertEqual("complete", completed_manifest["status"])
+                self.assertEqual("complete", completed_manifest["completion"]["status"])
+                self.assertEqual(
+                    {"run_id": claim, "script_sha256": hashlib.sha256(published_bytes).hexdigest()},
+                    completed_manifest["publication"],
+                )
+                expected_binding = make_script_selection_binding(
+                    selection["book_token"], selection["source_sha256"],
+                    published_bytes, source_path=str(source),
+                )
+                self.assertEqual(expected_binding, json.loads((root / BINDING_NAME).read_bytes()))
+
+    def test_resume_worker_refuses_missing_checkpoint_without_llm_requests_or_publication(self):
+        cjk = _cjk_quoted_book()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_bytes(cjk.replace("\n", "\r\n").encode())
+            script_path = root / "annotated_script.json"
+            _write_config(
+                root, context_length=32768, max_tokens=4096, chunk_size=40000,
+                segmentation="auto", profile_output_ceiling=4096,
+            )
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+            cp_path = Path(tp.three_pass_checkpoint_path(str(script_path)))
+            manifest_path = Path(tp.three_pass_manifest_path(str(script_path)))
+
+            with self._route_env(root, source, script_path, context_length=32768) as (http_client, scheduled):
+                first_resp = http_client.post("/api/generate_script")
+                self.assertEqual(200, first_resp.status_code, first_resp.text)
+                first_cmd = list(scheduled[0][4])
+                self.assertNotIn("--require-matching-checkpoint", first_cmd)
+                first_state = json.loads((root / "state.json").read_bytes())
+
+                first_sent = self._interrupt_after_chunk(root, first_cmd, str(cp_path), 1)
+                self.assertEqual(1, len(first_sent))
+                self.assertTrue(cp_path.is_file())
+                self.assertFalse(script_path.exists())
+                self._cancel_via_http(http_client, root, first_state)
+
+                resume_resp = http_client.post("/api/generate_script")
+                self.assertEqual(200, resume_resp.status_code, resume_resp.text)
+                self.assertEqual(2, len(scheduled))
+                resume_cmd = list(scheduled[1][4])
+                self.assertIn("--require-matching-checkpoint", resume_cmd)
+                self.assertIn("--run-spec-receipt", resume_cmd)
+                admitted_state = json.loads((root / "state.json").read_bytes())
+
+                cp_path.unlink()
+                self.assertFalse(cp_path.exists())
+
+                client, sent = _scripted_client()
+                with self.assertRaises(SystemExit) as refusal:
+                    self._dispatch_captured_worker(root, resume_cmd, client, context_length=32768)
+                self.assertEqual(1, refusal.exception.code)
+                self.assertEqual([], sent)
+                self.assertFalse(script_path.exists())
+                self.assertFalse(manifest_path.exists())
+                self.assertFalse((root / BINDING_NAME).exists())
+                self.assertEqual(admitted_state, json.loads((root / "state.json").read_bytes()))
+
+    def test_scheduled_worker_command_runs_cli_entrypoint_in_subprocess(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_text("Mira greeted Jun by the stone bridge.", encoding="utf-8")
+            script_path = root / "annotated_script.json"
+            _write_config(
+                root, context_length=32768, max_tokens=4096, chunk_size=40000,
+                segmentation="auto", profile_output_ceiling=4096,
+            )
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+
+            with self._route_env(root, source, script_path, context_length=32768) as (http_client, scheduled):
+                resp = http_client.post("/api/generate_script")
+                self.assertEqual(200, resp.status_code, resp.text)
+                command = list(scheduled[0][4])
+                _assert_worker_entrypoint(self, command)
+
+            sub_env = {k: v for k, v in os.environ.items() if k != "ARGV0"}
+            sub_env["ALEXANDRIA_DATA_DIR"] = str(root)
+
+            help_proc = subprocess.run(
+                [*command[:3], "--help"], capture_output=True, text=True, env=sub_env, timeout=30,
+            )
+            self.assertEqual(0, help_proc.returncode, help_proc.stderr)
+            self.assertIn("usage: three_pass_generate.py", help_proc.stdout)
+            self.assertIn("Three-pass annotated script generation.", help_proc.stdout)
+            self.assertIn("--pass2-on-exhaustion", help_proc.stdout)
+            self.assertIn("--segmentation", help_proc.stdout)
+            self.assertIn("--literal-source-preserving", help_proc.stdout)
+
+            bad_digest_cmd = list(command)
+            bad_digest_cmd[bad_digest_cmd.index("--run-spec-digest") + 1] = "0" * 64
+            refusal_proc = subprocess.run(
+                bad_digest_cmd, capture_output=True, text=True, env=sub_env, timeout=30,
+            )
+            self.assertEqual(2, refusal_proc.returncode, refusal_proc.stdout + refusal_proc.stderr)
+            self.assertIn("Run-spec receipt does not match the admitted digest", refusal_proc.stderr)
+            self.assertFalse(script_path.exists())
 
     def test_route_retries_failed_manifest_with_saved_worker_options(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1483,6 +1594,37 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                         self._dispatch_captured_worker(root, command, client)
                         self.assertEqual([source.read_text(encoding="utf-8").strip()], sent)
                         self.assertTrue(output.is_file())
+                        published_bytes = output.read_bytes()
+                        self.assertNotEqual(b"[]", published_bytes)
+                        published = json.loads(published_bytes)
+                        self.assertIsInstance(published, list)
+                        self.assertTrue(published)
+                        self.assertEqual(
+                            _norm_cjk_chars(source.read_text(encoding="utf-8")),
+                            _norm_cjk_chars("".join(row["text"] for row in published)),
+                        )
+                        manifest_path = Path(tp.three_pass_manifest_path(str(output)))
+                        self.assertTrue(manifest_path.is_file())
+                        completed_manifest = json.loads(manifest_path.read_bytes())
+                        self.assertEqual("complete", completed_manifest["status"])
+                        self.assertEqual("complete", completed_manifest["completion"]["status"])
+                        self.assertEqual(
+                            {"run_id": claim, "script_sha256": hashlib.sha256(published_bytes).hexdigest()},
+                            completed_manifest["publication"],
+                        )
+                        self.assertEqual({
+                            **initial, "script_generation_input_file": str(source),
+                            "script_generation_options": options, "script_generation_selection": selection,
+                            "script_generation_published_run_id": claim,
+                            "script_generation_last_admitted_run_id": claim,
+                            "script_generation_receipt_sha256": receipt["sha256"],
+                            "script_binding_required": True,
+                        }, json.loads((root / "state.json").read_bytes()))
+                        expected_binding = make_script_selection_binding(
+                            selection["book_token"], selection["source_sha256"],
+                            published_bytes, source_path=str(source),
+                        )
+                        self.assertEqual(expected_binding, json.loads((root / BINDING_NAME).read_bytes()))
 
     def test_receipt_seam_refuses_digest_mismatch_tampering_and_plan_drift(self):
         cjk = _cjk_quoted_book()
