@@ -3375,6 +3375,12 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_save_applies_attestation_before_ownership_resolution"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_unattested_multi_owner_claims_reclassify_only_attested_rows"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_dash_separators_distinguish_plural_modifiers_and_ordinals"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_default_request_forwards_options_and_labels_a_single_window_retry"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_repeated_prior_name_is_not_an_alias_in_the_preview"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_separated_alias_preserves_an_existing_contest"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_unattested_reason_uses_value_equality_for_private_and_shared_drops"
+    , "tests.test_cast_round3_design.CastWindowContractTests.test_window_options_require_keywords"
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"

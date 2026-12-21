@@ -2785,5 +2785,82 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                     _rows_summary(saved["cast"]))
 
 
+class CastWindowContractTests(unittest.TestCase):
+    def test_dash_separators_distinguish_plural_modifiers_and_ordinals(self):
+        self.assertEqual("AIDE-WES IN", cast_list._normalize_group_dashes("AIDE-WES―IN", separate_names=True))
+        self.assertEqual(["the", "several", "ex-mrs"], list(cast_list._iter_group_tokens("THE SEVERAL―EX-MRS")))
+        for label, plural in (("THE SEVERAL―EX-MRS", True), ("THE TWENTY-SECOND EX-MRS", False),
+                              ("THE TWENTY-THIRD EX-MRS", False), ("THE AIDE-WES―IN BLUE", False)):
+            with self.subTest(label=label):
+                rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
+                expected = cast_list._GROUP_TOO_MANY_ALIASES_REASON if plural else None
+                self.assertEqual(expected, cast_list._get_group_rows_refusal_reason(
+                    rows, f"Then {label} spoke to Nadia and Clara.", set()))
+                self.assertEqual([] if plural else ["NADIA", "CLARA"],
+                                 cast_list.merge_cast_window([], rows)[0][0]["aliases"])
+
+    def test_default_request_forwards_options_and_labels_a_single_window_retry(self):
+        text = "Then Clara spoke."
+        rows = [{"name": "CLARA", "aliases": []}]
+        client = Client([("broken", "stop"), (json.dumps(rows), None)])
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "responses.log"
+            with patch("generate_script.get_response_log_path", return_value=str(log)):
+                try:
+                    result, _, attempts = cast_list.request_cast_list(client, "fixture-model", text, 731)
+                except cast_list._CastReplyInterrupted:
+                    self.fail("Only require_stop=True requires a stop finish reason")
+            self.assertEqual((rows, 2), (result, attempts))
+            self.assertIn("Cast window 1/1 | attempt 1/3 | invalid JSON", log.read_text(encoding="utf-8"))
+        self.assertEqual(2, len(client.requests))
+        for request in client.requests:
+            self.assertEqual(("fixture-model", 731), (request["model"], request["max_tokens"]))
+        prompt = cast_list.PROMPT + text
+        self.assertEqual(prompt, client.requests[0]["messages"][0]["content"])
+        self.assertTrue(client.requests[1]["messages"][0]["content"].startswith(prompt + "\n\nYour previous reply"))
+
+    def test_window_options_require_keywords(self):
+        for function, args in (
+            (cast_list._normalize_group_dashes, ("WES", True)),
+            (cast_list._preview_cast_window, ([], "", set(), {}, (), ())),
+            (cast_list._request_cast_window, (Client([[]]), "model", "text", 512, 1, "prompt")),
+            (cast_list.merge_cast_window, ([], [], (), ())),
+            (cast_list._resolve_cast_window, ([], [], (), ())),
+        ):
+            with self.subTest(function=function.__name__), self.assertRaises(TypeError):
+                function(*args)
+
+    def test_separated_alias_preserves_an_existing_contest(self):
+        prior = [{"name": "ALICE", "aliases": ["CLARA"]}]
+        reply = [{"name": "ALICE", "aliases": []}, {"name": "CLARA", "aliases": ["NADIA"]}]
+        merged, dropped, conflicts = cast_list.merge_cast_window(prior, reply, {"clara", "eve"})
+        self.assertEqual(reply, merged)
+        self.assertEqual([("CLARA", "ALICE", "more than one character claims it")], dropped)
+        self.assertEqual({"clara", "eve"}, conflicts)
+
+    def test_repeated_prior_name_is_not_an_alias_in_the_preview(self):
+        name = "ALICE"
+        duplicate = name.encode().decode()
+        self.assertIsNot(name, duplicate)
+        prior = {"alice": ("alice", frozenset(), [name, duplicate])}
+        preview = cast_list._preview_cast_window([], "", set(prior), prior, ())
+        self.assertEqual(([{"name": name, "aliases": []}], [], set(), None), preview)
+
+    def test_unattested_reason_uses_value_equality_for_private_and_shared_drops(self):
+        text = "Then Alice and Bob spoke."
+        rows = [{"name": "ALICE", "aliases": ["GHOST", "NARRATOR"]},
+                {"name": "BOB", "aliases": ["GHOST"]}]
+        kept, drops, refused = cast_list.get_cast_attested_in_source(rows, text)
+        # Recreate the strings so constant pooling cannot mask an identity comparison.
+        copied = [(alias, owner, reason.encode().decode()) for alias, owner, reason in drops]
+        with patch.object(cast_list, "get_cast_attested_in_source", return_value=(kept, copied, refused)):
+            final, dropped, private, _ = cast_list._finalize_whole_book_cast(rows, text)
+        self.assertEqual(kept, final)
+        self.assertEqual([("GHOST", "ALICE", "more than one character claims it"),
+                          ("NARRATOR", "ALICE", "narration, UNKNOWN and groups stay separate speakers"),
+                          ("GHOST", "BOB", "more than one character claims it")], dropped)
+        self.assertEqual([], private)
+
+
 if __name__ == "__main__":
     unittest.main()
