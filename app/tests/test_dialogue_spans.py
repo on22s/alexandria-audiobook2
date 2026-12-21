@@ -2332,6 +2332,7 @@ class SpanTest(_ScannerTestCase):
                 ('?"\nhe asked.\n"Fourth."', ["Fourth."]),
                 ('" he said. "Fourth."', ["Fourth."]),
                 ('."—he said. "Fourth."', ["Fourth."]),
+                ('."— "Fourth."', ["Fourth."]),
                 ('." (He rose.) "Fourth."', ["Fourth."]),
                 ('." he said. "Two.\n\nThree." she said. "Fourth."', ["Fourth."]),
                 ('." he said. "Fourth.', [])):
@@ -2352,9 +2353,12 @@ class SpanTest(_ScannerTestCase):
                 # A tag that no later mark follows was never paired.
                 ('." he said.', []),
                 ('." he said.\n\n"Come," she said.', ["Come,"])):
-            source = '"I will go.\n\nHe turned' + rest
-            with self.subTest(source=source):
-                self.assertEqual(spoken, [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+            # The same holds at the end of a chapter with hundreds of marks.
+            for count in (0, 130):
+                source = '"One." ' * count + '\n\n"I will go.\n\nHe turned' + rest
+                with self.subTest(rest=rest, count=count):
+                    self.assertEqual(["One."] * count + spoken,
+                                     [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
 
 
 class UnclosedOpenerTest(_ScannerTestCase):
@@ -3408,8 +3412,10 @@ class MarkEntriesTest(_ScannerTestCase):
                       # Verse and lists are runs of short lines.
                       ("Bring the boats in,", "Tie them up well,", "Leave the lamp lit,", "Then come along home.")):
             for marks in ("「」", "“”", '""'):
-                with self.subTest(parts=parts, marks=marks):
-                    self._assert_continuation_map(parts, True, marks=marks)
+                # The tag may name the speaker. The paragraphs may not.
+                for tail in ("", " said Eli."):
+                    with self.subTest(parts=parts, marks=marks, tail=tail):
+                        self._assert_continuation_map(parts, True, marks=marks, tail=tail)
 
     def test_one_short_line_between_two_paragraphs_needs_the_words_of_speech(self):
         # Two damaged quotes around a report look the same, so the marks and
@@ -3421,6 +3427,7 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("The lamp beside the harbour gate is low", False),
                 ("The lamp beside the harbour     gate is low", False),
                 ("The lamp beside the harbour gate is lit.", True),
+                ("The lamp beside the harbour gate is burning low", True),
                 ("Look. The lamp beside the harbour gate is low", True),
                 ("The harbour lamp is lit. The gate stands open to the marsh.", False),
                 ("Lanterns burn on the pier. Boats rest by the wall till noon.", True),
