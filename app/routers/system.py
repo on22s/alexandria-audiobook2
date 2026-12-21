@@ -124,7 +124,7 @@ def get_tts_diagnostics():
             collection[name] = 'unavailable'
             logger.warning('Support report collector %s unavailable (%s)', name,
                            'missing_dependency' if isinstance(error, ImportError) else 'collection_failed')
-    return get_tts_diagnostics_bundle(**values, collection=collection)
+    return get_tts_diagnostics_bundle(**values, collection=collection, data_dir=DATA_DIR)
 
 
 class ExternalCapabilitiesRequest(BaseModel):
