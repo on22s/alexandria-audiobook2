@@ -10800,6 +10800,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retained_pause_allows_either_saved_photocopy_role_but_neither_live"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retained_single_pause_keeps_the_dash_beside_a_second_pause"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_retry_names_the_narrated_mark_or_the_missing_row"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_round7_carried_apostrophes_and_system_recovery_parity"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_route_guard_folds_only_the_verified_cut_spelling"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_route_guard_keeps_the_neighbour_stop_with_its_word"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_saved_joined_pause_keeps_the_dots_on_its_cut_half"

@@ -3111,15 +3111,23 @@ class AutoQuoteGateTests(unittest.TestCase):
                         saved_after, chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
                         model_system=True, segment_controls=self.params, quote_resolutions=quote_res,
                         resolutions=res, segment_chunk_counts=counts), (pair_name, res is not None, counts is not None))
-                # Exact-only rejects NARRATOR or SYSTEM on closing spoken words and mixed boundary rows.
-                for bad_label, bad_saved in (("narr-in", saved_narr_in), ("sys-in", saved_sys_in), ("sys-cross", saved_sys_cross)):
-                    self.assertFalse(pq.is_completed_prefix_matching(
+                # Exact-only gives the live verdict for NARRATOR or SYSTEM on closing spoken words and
+                # for mixed boundary rows (Round 7, Rule 15). Only a SYSTEM row that keeps a closing
+                # single quote passes live; every other one is refused.
+                analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                for bad_label, bad_rows, bad_saved in (("narr-in", narr_inside, saved_narr_in),
+                                                       ("sys-in", sys_inside, saved_sys_in),
+                                                       ("sys-cross", sys_cross, saved_sys_cross)):
+                    live = worker.validate_segment_for_params(chunks[2], bad_rows[2], self.params, analyses[2])["passed"]
+                    self.assertEqual(live, op == "‘" and bad_label != "narr-in", (pair_name, bad_label))
+                    self.assertEqual(live, pq.is_completed_prefix_matching(
                         bad_saved, chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
                         model_system=True, segment_controls=self.params, quote_resolutions=quote_res,
                         resolutions=None, segment_chunk_counts=None), (pair_name, bad_label))
                 # Direct control-less exact prefix match agrees.
                 self.assertTrue(pq.is_completed_prefix_matching(saved_after, chunks, 3, auto_quote_roles=True, model_system=True))
-                self.assertFalse(pq.is_completed_prefix_matching(saved_sys_in, chunks, 3, auto_quote_roles=True, model_system=True))
+                self.assertEqual(op == "‘", pq.is_completed_prefix_matching(
+                    saved_sys_in, chunks, 3, auto_quote_roles=True, model_system=True))
 
         # SYSTEM row after closer containing balanced literal quotes and folded punctuation also passes exact-only.
         lit_chunks = ["«…", "—»‘?…’ Then “Stay quiet.\n\n“Meet me", "through the east gate!” [Alert: guards’ “OK”…] Idris whispered."]
@@ -3140,13 +3148,13 @@ class AutoQuoteGateTests(unittest.TestCase):
         narr_first = [narr("Then"), speak("Hi")]
         self.assertTrue(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
-            allow_system_after=True, reject_mixed=True))
+            skip_system_rows=True, reject_mixed=True))
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
-            allow_system_after=False, reject_mixed=True))
+            skip_system_rows=False, reject_mixed=True))
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [speak("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
-            allow_system_after=True, reject_mixed=True))
+            skip_system_rows=True, reject_mixed=True))
         # Legacy range fallback (retained closing double quote) still rejects mixed boundary rows.
         dbl_chunks = ["«…", "—»‘?…’ Then “Stay quiet.\n\n“Meet me", "through the east gate!” Idris whispered."]
         dbl_bad_cross = [
@@ -3210,14 +3218,13 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", [narr("Then"), speak("Hi")], True))
 
-        # L7261: region["type"] == "SPOKEN" uses value equality (not `is`).
-        non_interned = "".join(["SPO", "KEN"])
-        self.assertFalse(pq._are_legacy_region_roles_matching(
+        # Round 7: a skipped SYSTEM row takes no region role, even at the start of a carried turn;
+        # `_get_model_system_mismatch` checks its text instead (`_are_exact_system_rows_matching`).
+        self.assertTrue(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Hi"}, narr("Then")], "Hi” Then",
-            [{"type": non_interned, "text": "Hi"}, narr("Then")], True,
-            allow_system_after=True, reject_mixed=True))
+            [speak("Hi"), narr("Then")], True, skip_system_rows=True, reject_mixed=True))
 
-        # L7272: SYSTEM row after a narrator row (`offset > carried_end`) is accepted on exact-only recovery.
+        # A SYSTEM row after a narrator row is accepted on exact-only recovery.
         self.params.model_system = True
         later_sys_chunks = [
             "«…",
@@ -3239,6 +3246,202 @@ class AutoQuoteGateTests(unittest.TestCase):
             [speak("Wait...!”")], 0, 1, ["“Wait…!”"], [{"checkpoint_regions": [speak("Wait…!")]}]))
         self.assertEqual(1, pq._check_legacy_range(
             [speak("Hi”"), narr("extra")], 0, 1, ["“Hi”"], [{"checkpoint_regions": [speak("Hi")]}]))
+
+    def test_round7_carried_apostrophes_and_system_recovery_parity(self):
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def system(text):
+            return {"type": "SYSTEM", "text": text}
+
+        def opening(op):
+            return ["«…", f"—»‘?…’ Then {op}Stay quiet.\n\n{op}Meet me"]
+
+        def opening_rows(op, keep):
+            return [[speak("«…")],
+                    [speak("—»"), speak("‘?…’"), narr("Then"), speak(keep + "Stay quiet."), speak(keep + "Meet me")]]
+
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+
+        # High: a listed dialect elision or a plural possessive before punctuation does not end
+        # a reopened single-quoted turn; the turn runs on to the real closer.
+        for label, op, closing, early in (
+            ("goin-curly", "‘", "when we’re goin’ past the east gate!’", "when we’re goin’"),
+            ("goin-straight", "'", "when we're goin' past the east gate!'", "when we're goin'"),
+            ("ol-curly", "‘", "past the ol’ east gate!’", "past the ol’"),
+            ("comma-curly", "‘", "not the guards’, the captain’s watch ends!’", "not the guards’"),
+            ("emdash-curly", "‘", "the guards’—no, the captain’s watch ends!’", "the guards’"),
+            ("doin-straight", "'", "we were doin' fine by the east gate!'", "we were doin'"),
+            ("nothin-capital", "‘", "Nothin’ waits past the east gate!’", "Nothin’"),
+            ("an-curly", "‘", "bread an’ salt by the east gate!’", "bread an’"),
+            ("o-curly", "‘", "a cup o’ tea by the east gate!’", "a cup o’"),
+            ("wi-curly", "‘", "come wi’ me to the east gate!’", "come wi’"),
+            ("th-straight", "'", "past th' east gate!'", "past th'"),
+            ("semicolon-curly", "‘", "not the guards’; the captain’s watch ends!’", "not the guards’"),
+            ("colon-curly", "‘", "ask the guards’: the captain’s watch ends!’", "ask the guards’"),
+            ("paren-curly", "‘", "ask (the guards’) captain at the gate!’", "ask (the guards’"),
+            ("ellipsis-curly", "‘", "the guards’… no, the captain’s watch ends!’", "the guards’"),
+        ):
+            chunks = [*opening(op), closing + " Idris whispered."]
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            with self.subTest(label=label):
+                self.assertEqual([speak(closing), narr("Idris whispered.")], analyses[2]["regions"])
+                good = [*opening_rows(op, op), [speak(closing), narr("Idris whispered.")]]
+                bad = [*opening_rows(op, op),
+                       [speak(early), narr(closing[len(early):].lstrip() + " Idris whispered.")]]
+                self.params.model_system = False
+                self.assertTrue(worker.validate_segment_for_params(chunks[2], good[2], self.params, analyses[2])["passed"])
+                self.assertFalse(worker.validate_segment_for_params(chunks[2], bad[2], self.params, analyses[2])["passed"])
+                decisions = worker.get_step1_quote_decisions(chunks, self.params, analyses)
+                resolutions = [item[1] or "clean" for item in decisions]
+                self.assert_worker_recovery(chunks, good, resolutions, exact=True, counted=True)
+                self.assert_worker_recovery(chunks, bad, resolutions, exact=False, counted=False)
+                if label in ("goin-curly", "comma-curly"):
+                    saved, _ = self.get_worker_batches(chunks, good, system=False, retry=bad[2], retry_index=2)
+                    self.assertEqual(good, saved)
+
+        # The closer walk: an apostrophe is the closer only before a sibling opener, or when no
+        # later closer exists; ordinary words in -in still close (closed `_ELIDED_WORDS` list).
+        for op, text, marker in (
+            ("‘", "past th’ gate!’ Idris whispered.", "gate!’"),
+            ("‘", "the guards’; run!’ Idris whispered.", "run!’"),
+            ("‘", "the guards’) run!’ Idris whispered.", "run!’"),
+            ("‘", "we were goin’ Idris whispered. ‘Run!’", "goin’"),
+            ("‘", "the guards’, Idris whispered. ‘Run!’", "guards’"),
+            ("‘", "keep goin’ He stepped back. ‘Run!’", "goin’"),
+            ("‘", "keep goin’", "goin’"),
+            ("‘", "ask the guards’.", "guards’"),
+            ("‘", "into the cabin’ Idris whispered. ‘Run!’ ok’", "cabin’"),
+            ("‘", "ask Robin’ Idris whispered. later’", "Robin’"),
+            ("‘", "I was goin’ and the guards’, he said, ‘Run!’", "guards’"),
+        ):
+            want = text.index(marker) + len(marker) - 1
+            self.assertEqual(want, pq._find_carried_single_quote_closer(
+                text, op, pq._single_quote_span_limit(text, 0)), text)
+        # Dense apostrophes stay one linear walk: each stretch is searched for an opener once.
+        from unittest.mock import patch
+        for count in (50, 400):
+            dense = "we were goin’ to x‘y the guards’, " * count + "end!’ Idris whispered."
+            with patch.object(pq, "_is_single_quote_opener", wraps=pq._is_single_quote_opener) as opener_calls:
+                self.assertEqual(dense.rindex("’"), pq._find_carried_single_quote_closer(dense, "‘", len(dense)))
+            self.assertEqual(count, opener_calls.call_count)
+
+        # Medium: counted, uncounted and exact-only recovery give the live model_system verdict
+        # in both directions, including SYSTEM rows inside the carried turn.
+        self.params.model_system = True
+
+        def verdicts(chunks, rows):
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            for chunk, prior, analysis in zip(chunks[:-1], rows[:-1], analyses[:-1], strict=True):
+                self.assertTrue(worker.validate_segment_for_params(chunk, prior, self.params, analysis)["passed"])
+            live = worker.validate_segment_for_params(chunks[-1], rows[-1], self.params, analyses[-1])["passed"]
+            decisions = worker.get_step1_quote_decisions(chunks, self.params, analyses)
+            quote_res = [item[1] for item in decisions]
+            resolutions = [item[1] or "clean" for item in decisions]
+            saved = bracket_roles.get_model_system_rows(sum(rows, []))
+            return live, [pq.is_completed_prefix_matching(
+                saved, chunks, len(chunks), auto_quote_roles=True, model_system=True,
+                segment_controls=self.params, quote_resolutions=quote_res, resolutions=res,
+                segment_chunk_counts=counts)
+                for res, counts in ((resolutions, list(map(len, rows))), (resolutions, None), (None, None))]
+
+        for quote, op, cl in (("double", "“", "”"), ("single", "‘", "’")):
+            keep = cl if quote == "single" else ""
+            lead = op if quote == "single" else ""
+            base = opening_rows(op, lead)
+            cases = (
+                ("lv-start", f"[Level Up!] through the east gate!{cl} Idris whispered.",
+                 [system("[Level Up!]"), speak("through the east gate!" + keep), narr("Idris whispered.")], True),
+                ("lv-middle", f"through [Level Up!] the east gate!{cl} Idris whispered.",
+                 [speak("through"), system("[Level Up!]"), speak("the east gate!" + keep), narr("Idris whispered.")],
+                 True),
+                ("lv-after", f"through the east gate!{cl} [Level Up!] Idris whispered.",
+                 [speak("through the east gate!" + keep), system("[Level Up!]"), narr("Idris whispered.")], True),
+                ("sys-tag", f"through the east gate!{cl} Idris whispered.",
+                 [speak("through the east gate!" + keep), system("Idris whispered.")], True),
+                ("sys-close-keep", f"through the east gate!{cl} Idris whispered.",
+                 [system("through the east gate!" + cl), narr("Idris whispered.")], quote == "single"),
+                ("sys-close-strip", f"through the east gate!{cl} Idris whispered.",
+                 [system("through the east gate!"), narr("Idris whispered.")], False),
+                ("narr-close", f"through the east gate!{cl} Idris whispered.",
+                 [narr("through the east gate!" + keep), narr("Idris whispered.")], False),
+                ("lv-narr", f"[Level Up!] through the east gate!{cl} Idris whispered.",
+                 [narr("[Level Up!] through the east gate!" + keep), narr("Idris whispered.")], False),
+            )
+            for label, chunk3, row3, expected in cases:
+                with self.subTest(quote=quote, label=label):
+                    live, got = verdicts([*opening(op), chunk3], [*base, row3])
+                    self.assertEqual(expected, live)
+                    self.assertEqual([live] * 3, got)
+            # SYSTEM on paragraph 1 or 2 of a carried middle chunk (a reopened double quote) and
+            # of the reopening chunk.
+            middle = [*opening(op), f"at midnight.\n\n{op}Wait by the gate"]
+            mid_cases = () if quote == "single" else (
+                ("mid-p2-strip", [*base, [speak("at midnight."), system("Wait by the gate")]], False),
+                ("mid-p2-keep", [*base, [speak("at midnight."), system(op + "Wait by the gate")]], True),
+                ("mid-p1", [*base, [system("at midnight."), speak("Wait by the gate")]], True),
+            )
+            for label, rows, expected in (
+                *mid_cases,
+                ("open-p1-strip", [base[0], [speak("—»"), speak("‘?…’"), narr("Then"), system("Stay quiet."),
+                                             speak(lead + "Meet me")]], False),
+                ("open-p2-strip", [base[0], [speak("—»"), speak("‘?…’"), narr("Then"), speak(lead + "Stay quiet."),
+                                             system("Meet me")]], False),
+                ("open-p2-keep", [base[0], [speak("—»"), speak("‘?…’"), narr("Then"), speak(lead + "Stay quiet."),
+                                            system(op + "Meet me")]], True),
+            ):
+                with self.subTest(quote=quote, label=label):
+                    live, got = verdicts(middle[:len(rows)], rows)
+                    self.assertEqual(expected, live)
+                    self.assertEqual([live] * 3, got)
+
+        # The real worker saves the LitRPG reply on its first call and every recovery format offers it.
+        lv_chunks = [*opening("“"), "[Level Up!] through the east gate!” Idris whispered."]
+        lv_rows = [*opening_rows("“", ""),
+                   [system("[Level Up!]"), speak("through the east gate!"), narr("Idris whispered.")]]
+        saved, resolutions = self.get_worker_batches(lv_chunks, lv_rows, system=True)
+        self.assertEqual(lv_rows[2], saved[2])
+        self.assert_worker_recovery(lv_chunks, [bracket_roles.get_model_system_rows(rows) for rows in saved],
+                                    resolutions, exact=True, counted=True)
+        self.params.model_system = False
+
+        # Without SYSTEM rows the exact check keeps the region roles alone; with
+        # `check_roles` off only the SYSTEM text is checked.
+        plain = pq.analyze_outer_quote_regions("Hi” Then", initial_depth=1, initial_outer_opener="“")
+        self.assertTrue(pq._are_exact_system_rows_matching(
+            [speak("Hi"), narr("Then")], "Hi” Then", plain, True, check_roles=True))
+        self.assertFalse(pq._are_exact_system_rows_matching(
+            [narr("Hi"), narr("Then")], "Hi” Then", plain, True, check_roles=True))
+        self.assertTrue(pq._are_exact_system_rows_matching(
+            [narr("Hi"), narr("Then")], "Hi” Then", plain, True, check_roles=False))
+        self.assertFalse(pq._are_exact_system_rows_matching(
+            [system("Hi"), narr("Then")], "Hi” Then", plain, True, check_roles=False))
+        self.assertTrue(pq._are_exact_system_rows_matching(
+            [system("Hi”"), narr("Then")], "Hi” Then", plain, True, check_roles=False))
+        # Without a SYSTEM row the helper leaves the text to the caller's exact word walk.
+        self.assertTrue(pq._are_exact_system_rows_matching(
+            [narr("Something else")], "Hi” Then", plain, True, check_roles=False))
+        # The roles are read with the SYSTEM row's stray mark hidden: unmasked, `“` would
+        # open speech over the narration after it.
+        stray = "[Alert “]\n\nBob nodded."
+        stray_plain = pq.analyze_outer_quote_regions(stray)
+        stray_rows = [system("[Alert “]"), narr("Bob nodded.")]
+        self.assertFalse(pq._are_legacy_region_roles_matching(
+            stray_rows, stray, stray_plain["regions"], True, skip_system_rows=True, reject_mixed=True))
+        self.assertTrue(pq._are_exact_system_rows_matching(stray_rows, stray, stray_plain, True, check_roles=True))
+        # Every smallest mask must pass (#3130 ties fail closed): here only the second
+        # reading puts `Bob nodded.` inside a quote.
+        tie = "Skill „Mill\"Mill\"„“» done\n\nBob nodded."
+        tie_rows = [system("Skill „Mill\"Mill\"„“» done"), narr("Bob nodded.")]
+        tie_plain = pq.analyze_outer_quote_regions(tie)
+        views = pq.get_system_mask_views(pq.get_system_quote_analysis(tie, tie_rows, tie_plain, auto_quote_roles=True))
+        self.assertEqual([True, False], [pq._are_legacy_region_roles_matching(
+            tie_rows, tie, view["regions"], True, skip_system_rows=True, reject_mixed=True) for view in views])
+        self.assertFalse(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=True))
+        self.assertTrue(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=False))
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
