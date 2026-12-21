@@ -3355,6 +3355,192 @@ class CastWindowContractTests(unittest.TestCase):
                          list(cast_list._iter_group_tokens(big_label)))
         self.assertIs(True, cast_list._is_cast_group_or_plural_label(big_label))
 
+    def test_forbidden_alias_claims_do_not_carry_retry_disputes(self):
+        from three_pass_generate import load_cast
+        initial = [{"name": "ALICE", "aliases": ["CLARA"]}, {"name": "BOB", "aliases": []}]
+        bad_group = {"name": "THE GUARDS", "aliases": ["EVE", "DORA"]}
+        good_group = {"name": "THE GUARDS", "aliases": ["EVE"]}
+        clara_payload = {"name": "CLARA", "aliases": ["NADIA"]}
+
+        # Direct claim helpers: allowed_only filters forbidden owners and aliases without short-circuiting later items.
+        self.assertEqual(
+            {"clara": {"ALICE", "NARRATOR"}},
+            cast_list._get_alias_claimants({"clara": "ALICE"}, [("NARRATOR", "narrator", ["CLARA"])]),
+        )
+        self.assertEqual(
+            {"clara": {"ALICE"}},
+            cast_list._get_alias_claimants(
+                {"clara": "ALICE"}, [("NARRATOR", "narrator", ["CLARA"])], allowed_only=True),
+        )
+        self.assertEqual(
+            {"thecrowd": {"ALICE"}, "clara": {"ALICE", "BOB"}},
+            cast_list._get_alias_claimants(
+                {"thecrowd": "ALICE", "clara": "ALICE"},
+                [("BOB", "bob", ["...", "BOB", "OLDKEY", "THE CROWD", "CLARA"])],
+                contested={"oldkey"},
+                allowed_only=True,
+            ),
+        )
+        newly_all, _ = cast_list._get_effective_alias_claims(
+            {"clara": "ALICE"}, [("THE TWINS", "thetwins", ["CLARA"])])
+        newly_allowed, _ = cast_list._get_effective_alias_claims(
+            {"clara": "ALICE"}, [("THE TWINS", "thetwins", ["CLARA"])], allowed_only=True)
+        self.assertEqual(frozenset({"clara"}), newly_all)
+        self.assertEqual(frozenset(), newly_allowed)
+
+        # Direct _resolve_cast_window: forbidden owners and forbidden alias spellings never carry retry disputes.
+        for owner in ("NARRATOR", "NARRATION", "UNKNOWN", "UN-KNOWN", "THE TWINS",
+                      "EVERYONE", "THE CROWD", "RAM AND REM", "ALICE/BOB"):
+            with self.subTest(direct_forbidden_owner=owner):
+                _, _, contested, refusal, retry_disputed = cast_list._resolve_cast_window(
+                    initial, [{"name": owner, "aliases": ["CLARA"]}, bad_group], frozenset())
+                self.assertEqual(frozenset({"clara"}), contested)
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+                self.assertEqual(frozenset(), retry_disputed)
+
+        crowd_initial = [{"name": "ALICE", "aliases": ["THECROWD", "CLARA"]}, {"name": "BOB", "aliases": []}]
+        for spelling, expected_retry in (("THE CROWD", frozenset()), ("THE-CROWD", frozenset()),
+                                         ("THECROWD", frozenset({"thecrowd"}))):
+            with self.subTest(direct_alias_spelling=spelling):
+                _, _, contested, refusal, retry_disputed = cast_list._resolve_cast_window(
+                    crowd_initial, [{"name": "BOB", "aliases": [spelling]}, bad_group], frozenset())
+                self.assertEqual(frozenset({"thecrowd"}), contested)
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+                self.assertEqual(expected_retry, retry_disputed)
+        _, _, _, _, mixed_retry = cast_list._resolve_cast_window(
+            crowd_initial, [{"name": "BOB", "aliases": ["THE CROWD", "CLARA"]}, bad_group], frozenset())
+        self.assertEqual(frozenset({"clara"}), mixed_retry)
+
+        # Direct chained dispute: a forbidden root cannot cascade into a carried retry dispute on DORA.
+        chain_initial = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}, {"name": "BOB", "aliases": []}]
+        chain_group = {"name": "THE GUARDS", "aliases": ["EVE", "FAY"]}
+        _, _, _, _, forbidden_chain_retry = cast_list._resolve_cast_window(
+            chain_initial,
+            [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "CLARA", "aliases": ["DORA"]}, chain_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset(), forbidden_chain_retry)
+        _, _, _, _, eligible_chain_retry = cast_list._resolve_cast_window(
+            chain_initial,
+            [{"name": "BOB", "aliases": ["CLARA"]}, {"name": "CLARA", "aliases": ["DORA"]}, chain_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"clara", "dora"}), eligible_chain_retry)
+        # Combined forbidden + eligible claim in the same discarded reply still carries the eligible dispute.
+        for draft in (
+            [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "BOB", "aliases": ["CLARA"]}, bad_group],
+            [{"name": "BOB", "aliases": ["CLARA"]}, {"name": "NARRATOR", "aliases": ["CLARA"]}, bad_group],
+        ):
+            _, _, _, _, combo_retry = cast_list._resolve_cast_window(initial, draft, frozenset())
+            self.assertEqual(frozenset({"clara"}), combo_retry)
+
+        # End-to-end CLI + loader checks across list/mapping retries, ambiguous-row refusal, chains, and controls.
+        parts = (
+            "Then Alice, also called Clara, spoke. Bob came in.",
+            "The Narrator spoke. The Twins waited. Everyone and Unknown listened. Ram and Rem met Alice/Bob. "
+            "The Guards called Eve and Dora. Clara greeted Nadia.",
+            "Then Clara called Nadia again.",
+        )
+        scenarios = (
+            ("narrator_refused_list",
+             [initial, [{"name": "NARRATOR", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("narrator_refused_mapping",
+             [initial, [{"name": "NARRATOR", "aliases": ["CLARA"]}, bad_group],
+              {"CLARA": ["NADIA"], "THE GUARDS": ["EVE"]}, [clara_payload], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE"}, [1, 3, 1]),
+            ("the_twins_refused_list",
+             [initial, [{"name": "THE TWINS", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("the_twins_refused_mapping",
+             [initial, [{"name": "THE TWINS", "aliases": ["CLARA"]}, bad_group],
+              {"CLARA": ["NADIA"], "THE GUARDS": ["EVE"]}, [clara_payload], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE"}, [1, 3, 1]),
+            ("unknown_refused_list",
+             [initial, [{"name": "UNKNOWN", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("everyone_refused_list",
+             [initial, [{"name": "EVERYONE", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("ram_and_rem_refused_list",
+             [initial, [{"name": "RAM AND REM", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("slash_group_refused_list",
+             [initial, [{"name": "ALICE/BOB", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("narrator_ambiguous_row_retry",
+             [initial, [{"name": "NARRATOR", "aliases": ["CLARA"]}, clara_payload],
+              [clara_payload], [clara_payload]],
+             {"CLARA": "ALICE", "NADIA": "ALICE"}, [1, 2, 1]),
+            ("bob_ambiguous_row_retry",
+             [initial, [{"name": "BOB", "aliases": ["CLARA"]}, clara_payload],
+              [clara_payload], [clara_payload]],
+             {"NADIA": "CLARA"}, [1, 2, 1]),
+            ("combined_narrator_and_bob",
+             [initial, [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "BOB", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("bob_refused_list",
+             [initial, [{"name": "BOB", "aliases": ["CLARA"]}, bad_group],
+              [clara_payload, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("bob_refused_mapping",
+             [initial, [{"name": "BOB", "aliases": ["CLARA"]}, bad_group],
+              {"CLARA": ["NADIA"], "THE GUARDS": ["EVE"]}, [clara_payload], [clara_payload]],
+             {"NADIA": "CLARA"}, [1, 3, 1]),
+            ("narrator_accepted_control",
+             [initial, [{"name": "NARRATOR", "aliases": ["CLARA"]}, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 1, 1]),
+            ("the_twins_accepted_control",
+             [initial, [{"name": "THE TWINS", "aliases": ["CLARA"]}, good_group], [clara_payload]],
+             {"NADIA": "CLARA", "EVE": "THE GUARDS"}, [1, 1, 1]),
+        )
+        for tag, replies, expected_map, expected_attempts in scenarios:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(218) + "\n\n" for part in parts), encoding="utf-8")
+                client = Client(replies)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "220")
+                self.assertEqual((0, True), (code, out.exists()), tag)
+                self.assertEqual(expected_map, load_cast(out)["alias_to_name"], tag)
+                saved = json.loads(out.read_bytes())
+                self.assertEqual(expected_attempts, [w["attempts"] for w in saved["provenance"]["windows"]], tag)
+
+        # End-to-end forbidden alias spelling (THE CROWD) vs eligible spelling (THECROWD).
+        crowd_parts = (
+            "Then Alice, called Thecrowd, spoke. Bob came in.",
+            "Then Bob met The Crowd and Thecrowd. The Guards called Eve and Dora. Thecrowd greeted Nadia.",
+            "Then Thecrowd called Nadia again.",
+        )
+        crowd_first = [{"name": "ALICE", "aliases": ["THECROWD"]}, {"name": "BOB", "aliases": []}]
+        crowd_clarify = {"name": "THECROWD", "aliases": ["NADIA"]}
+        for tag, spelling, expected_map in (
+            ("forbidden_alias_target", "THE CROWD",
+             {"THECROWD": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}),
+            ("eligible_alias_target", "THECROWD",
+             {"NADIA": "THECROWD", "EVE": "THE GUARDS"}),
+        ):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(178) + "\n\n" for part in crowd_parts), encoding="utf-8")
+                client = Client([crowd_first, [{"name": "BOB", "aliases": [spelling]}, bad_group],
+                                 [crowd_clarify, good_group], [crowd_clarify]])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "180")
+                self.assertEqual((0, True), (code, out.exists()), tag)
+                self.assertEqual(expected_map, load_cast(out)["alias_to_name"], tag)
+
 
 if __name__ == "__main__":
     unittest.main()

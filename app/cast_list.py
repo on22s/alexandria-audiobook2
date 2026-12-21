@@ -716,21 +716,27 @@ def _get_mapping_rows_refusal_reason(rows, source_text, prior_set, prior_persons
     return None
 
 
-def _get_alias_claimants(prior_owners, owner_aliases, contested=()):
-    """Count claims by resolved person before protected spellings are discarded."""
+def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_only=False):
+    """Count claims by resolved person, optionally filtering forbidden alias pairs."""
+    from three_pass_generate import is_cast_alias_allowed
     claimants = {key: {owner} for key, owner in prior_owners.items()}
     for owner, owner_key, aliases in owner_aliases:
-        for alias in aliases:
-            key = get_speaker_identity_key(remove_silent_word_characters(alias.strip().upper()))
-            if key and key != owner_key and key not in contested:
-                claimants.setdefault(key, set()).add(owner)
+        for raw_alias in aliases:
+            alias = remove_silent_word_characters(raw_alias.strip().upper())
+            key = get_speaker_identity_key(alias)
+            if not key or key == owner_key or key in contested:
+                continue
+            if allowed_only and not is_cast_alias_allowed(alias, owner):
+                continue
+            claimants.setdefault(key, set()).add(owner)
     return claimants
 
 
-def _get_effective_alias_claims(prior_owners, owner_aliases, contested=()):
+def _get_effective_alias_claims(prior_owners, owner_aliases, contested=(), *, allowed_only=False):
     """Compute newly contested and effective contested keys shared by merge and admission."""
     contested_in = frozenset(contested)
-    claimants = _get_alias_claimants(prior_owners, owner_aliases, contested_in)
+    claimants = _get_alias_claimants(
+        prior_owners, owner_aliases, contested_in, allowed_only=allowed_only)
     newly_contested = frozenset(key for key, owners in claimants.items() if len(owners) > 1)
     return newly_contested, contested_in | newly_contested
 
@@ -1175,6 +1181,41 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
     return merged, dropped, conflicts
 
 
+def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, active_init,
+                                  normalized_rows, has_non_self_alias, contested_in, *,
+                                  allowed_only):
+    """Resolve row owners to a fixed point as prior aliases become contested."""
+    active_alias_owner = dict(active_init)
+    disputed_prior_keys = set()
+    while True:
+        canonical_by_key = dict(prior_canonical_by_key)
+        resolved_rows = []
+        for label, label_key, aliases in normalized_rows:
+            if label_key in canonical_by_key:
+                name = canonical_by_key[label_key]
+            elif label_key in active_alias_owner:
+                name = active_alias_owner[label_key]
+            elif label_key in disputed_prior_keys and label_key not in has_non_self_alias:
+                continue
+            else:
+                name = label
+                canonical_by_key[label_key] = name
+            resolved_rows.append((name, label, label_key, aliases))
+        contested_claims, _ = _get_effective_alias_claims(
+            prior_owner_by_key,
+            ((name, get_speaker_identity_key(name), aliases) for name, _, _, aliases in resolved_rows),
+            contested_in,
+            allowed_only=allowed_only,
+        )
+        newly_lost = active_alias_owner.keys() & contested_claims
+        if not newly_lost:
+            break
+        for alias_key in newly_lost:
+            active_alias_owner.pop(alias_key)
+        disputed_prior_keys |= newly_lost
+    return canonical_by_key, resolved_rows, contested_claims, frozenset(disputed_prior_keys)
+
+
 def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()):
     """Reserve canonical names before alias claims and preview the exact merge for admission."""
     from three_pass_generate import is_cast_alias_allowed
@@ -1214,33 +1255,11 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
         if key in row_keys and key not in claimed
         and (key in retry_disputes or get_speaker_identity_key(owner) in row_keys)
     }
-    active_alias_owner = {key: owner for key, owner in prior_owner_by_key.items() if key not in separated}
-    disputed_prior_keys = set()
-    while True:
-        canonical_by_key = dict(prior_canonical_by_key)
-        resolved_rows = []
-        for label, label_key, aliases in normalized_rows:
-            if label_key in canonical_by_key:
-                name = canonical_by_key[label_key]
-            elif label_key in active_alias_owner:
-                name = active_alias_owner[label_key]
-            elif label_key in disputed_prior_keys and label_key not in has_non_self_alias:
-                continue
-            else:
-                name = label
-                canonical_by_key[label_key] = name
-            resolved_rows.append((name, label, label_key, aliases))
-        contested_claims, _ = _get_effective_alias_claims(
-            prior_owner_by_key,
-            ((name, get_speaker_identity_key(name), aliases) for name, _, _, aliases in resolved_rows),
-            contested_in,
-        )
-        newly_lost = active_alias_owner.keys() & contested_claims
-        if not newly_lost:
-            break
-        for alias_key in newly_lost:
-            active_alias_owner.pop(alias_key)
-        disputed_prior_keys |= newly_lost
+    active_init = {key: owner for key, owner in prior_owner_by_key.items() if key not in separated}
+    canonical_by_key, resolved_rows, contested_claims, disputed_prior_keys = _resolve_prior_alias_disputes(
+        prior_canonical_by_key, prior_owner_by_key, active_init,
+        normalized_rows, has_non_self_alias, contested_in, allowed_only=False,
+    )
     for name, _, _, _ in resolved_rows:
         if name not in by_name:
             by_name[name] = {"name": name, "aliases": []}
@@ -1322,7 +1341,11 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
         else _AMBIGUOUS_ROW_OWNER_REASON if ambiguous_owner
         else None
     )
-    return merged, dropped, contested_in | newly_contested, refusal_reason, frozenset(disputed_prior_keys)
+    _, _, _, retry_disputed_keys = _resolve_prior_alias_disputes(
+        prior_canonical_by_key, prior_owner_by_key, active_init,
+        normalized_rows, has_non_self_alias, contested_in, allowed_only=True,
+    )
+    return merged, dropped, contested_in | newly_contested, refusal_reason, retry_disputed_keys
 
 
 def _finalize_whole_book_cast(cast, text):
