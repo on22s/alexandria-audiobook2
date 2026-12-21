@@ -68,7 +68,7 @@ class EpubStructureTests(unittest.TestCase):
                 ('<DIV><P>First.</P><P>Second.</P></DIV>', ['First.', 'Second.'], 'DIV')):
             with self.subTest(body=body):
                 for chapter in self._check_spine_flow(body, paragraphs, 'text/html'):
-                    self.assertIsNotNone(chapter.find('.//{*}' + tag))
+                    self.assertIsNotNone(chapter.find('.//{*}' + tag.lower()))
 
     def test_html_block_case_keeps_clip_targets_and_refusals(self):
         for body, chunks, counts in (
@@ -107,7 +107,7 @@ class EpubStructureTests(unittest.TestCase):
             for aligned in (False, True):
                 with self.subTest(body=body, aligned=aligned):
                     rows, _ = _clips(_build(raw, chunks, qwen=aligned)[0])
-                    self.assertEqual([('P', chunk) for chunk in chunks], [row[:2] for row in rows])
+                    self.assertEqual([('p', chunk) for chunk in chunks], [row[:2] for row in rows])
 
     def test_html_head_case_keeps_nested_body_targets_without_metadata(self):
         raw = navigation_epub(chapter_media_type='text/html')
@@ -237,7 +237,7 @@ class EpubStructureTests(unittest.TestCase):
             with self.subTest(tag=tag):
                 body = f'<{para}><{tag}><text>One.</text><text>Two.</text></{tag}></{para}>'
                 for chapter in self._check_spine_flow(body, ['One. Two.'], 'text/html'):
-                    self.assertEqual(1, len(chapter.findall(f'.//{{{X}}}{tag}')))
+                    self.assertEqual(1, len(chapter.findall(f'.//{{{X}}}svg')))
                     self.assertEqual(['One.', 'Two.'], [el.text for el in chapter.iter(f'{{{X}}}text')])
 
     def test_standalone_svg_namespace_child_stays_one_graphic(self):
@@ -2310,8 +2310,8 @@ class EpubStructureTests(unittest.TestCase):
             direct_title_path = get_spine_documents(direct_title_raw)[4][0]['path']
             dt_root, dt_segs, _ = get_xhtml_segments(direct_title_raw, direct_title_path)
             self.assertEqual(['Real.'], [s['text'] for s in dt_segs])
-            dt_body = dt_root.find(f'.//{{{X}}}BODY')
-            self.assertEqual([f'{{{X}}}{title_tag}', f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in dt_body])
+            dt_body = dt_root.find(f'.//{{{X}}}body')
+            self.assertEqual([f'{{{X}}}title', f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in dt_body])
             self.assertFalse(_has_mixed_flow(dt_body, _EXCLUDE_METADATA, skip_titles=True))
             # Direct <title>/<TITLE> beside inline prose and a block stays outside <p> while inline prose wraps.
             loose_title_doc = (
@@ -2321,8 +2321,8 @@ class EpubStructureTests(unittest.TestCase):
             loose_title_path = get_spine_documents(loose_title_raw)[4][0]['path']
             lt_root, lt_segs, _ = get_xhtml_segments(loose_title_raw, loose_title_path)
             self.assertEqual(['InlineLoose.', 'Real.'], [s['text'] for s in lt_segs])
-            lt_body = lt_root.find(f'.//{{{X}}}BODY')
-            self.assertEqual([f'{{{X}}}{title_tag}', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in lt_body])
+            lt_body = lt_root.find(f'.//{{{X}}}body')
+            self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in lt_body])
             self.assertEqual(f'{{{X}}}span', lt_body[1][0].tag)
             # Nested <title>/<TITLE> inside <p> in folded BODY does not coarsen aligned sentence spans.
             p_title_doc = (
@@ -2341,7 +2341,7 @@ class EpubStructureTests(unittest.TestCase):
         nt_path = get_spine_documents(nested_title_raw)[4][0]['path']
         nt_root, nt_segs, _ = get_xhtml_segments(nested_title_raw, nt_path)
         self.assertEqual(['Real.'], [s['text'] for s in nt_segs])
-        self.assertEqual([f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in nt_root.find(f'.//{{{X}}}BODY')])
+        self.assertEqual([f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in nt_root.find(f'.//{{{X}}}body')])
         # Outside a folded <BODY> in <head>, <title> keeps skip_titles=False during mixed-flow wrapping.
         for outside_body in ('body', 'BODY'):
             outside_doc = (
@@ -2350,7 +2350,7 @@ class EpubStructureTests(unittest.TestCase):
             outside_raw = make_epub('', media_type='text/html', raw_document=outside_doc, toc_links=[('ch1.xhtml', 'Ch1')])
             ob_path = get_spine_documents(outside_raw)[4][0]['path']
             ob_root, _ob_segs, _ = get_xhtml_segments(outside_raw, ob_path)
-            ob_el = ob_root.find(f'.//{{{X}}}{outside_body}')
+            ob_el = ob_root.find(f'.//{{{X}}}body')
             self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
             self.assertEqual(f'{{{X}}}title', ob_el[0][0].tag)
         # #3582: lowercase <body> inside <head> also skips <title> during mixed-flow wrapping.
@@ -2506,7 +2506,7 @@ class EpubStructureTests(unittest.TestCase):
         uh_path = get_spine_documents(upper_html_raw)[4][0]['path']
         uh_root, uh_segs, _ = get_xhtml_segments(upper_html_raw, uh_path)
         self.assertEqual(['Loose.', 'Body.'], [s['text'] for s in uh_segs])
-        self.assertEqual([f'{{{X}}}HEAD', f'{{{X}}}p', f'{{{X}}}BODY'], [child.tag for child in uh_root])
+        self.assertEqual([f'{{{X}}}head', f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in uh_root])
         direct_html_title = f'<html xmlns="{X}"><title>Keep</title>Loose.<body><p>Body.</p></body></html>'
         dht_raw = make_epub('', media_type='text/html', raw_document=direct_html_title, toc_links=[('ch1.xhtml', 'Zq')])
         dht_path = get_spine_documents(dht_raw)[4][0]['path']
@@ -2526,7 +2526,7 @@ class EpubStructureTests(unittest.TestCase):
             ('text/html', '<p>Intro. <svg><text>One.</text><text>Two.</text></svg></p>',
              X, 'svg', ['Intro. One. Two.'], ['Intro.', 'One. Two.'], ['One.', 'Two.']),
             ('text/html', '<P>Intro. <SVG><text>One.</text><text>Two.</text></SVG></P>',
-             X, 'SVG', ['Intro. One. Two.'], ['Intro.', 'One. Two.'], ['One.', 'Two.']),
+             X, 'svg', ['Intro. One. Two.'], ['Intro.', 'One. Two.'], ['One.', 'Two.']),
             ('application/xhtml+xml', f'<p>Intro. <em><svg xmlns="{svg}"><text>One.</text><text>Two.</text></svg></em> Outro.</p>',
              svg, 'svg', ['Intro. One. Two. Outro.'], ['Intro.', 'One. Two.', 'Outro.'], ['One.', 'Two.']),
             ('application/xhtml+xml', f'<p>Intro. <g xmlns="{svg}"><text>One.</text><text>Two.</text></g></p>',

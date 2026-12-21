@@ -351,7 +351,9 @@ class AppVersionTests(unittest.TestCase):
             subprocess.run(git + ['commit', '-qm', 'fixture'], check=True, env=env)
             head = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, env=env,
                                   capture_output=True, text=True).stdout.strip()
-            self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
+            # A caller's repository must not override the checkout passed to git -C.
+            with patch.dict(os.environ, GIT_DIR=str(Path(tmp, 'missing.git'))):
+                self.assertEqual({'app_commit': head, 'app_dirty': False}, review_startup.get_app_version(tmp))
             Path(tmp, 'a.txt').write_text('two')
             self.assertEqual({'app_commit': head, 'app_dirty': True}, review_startup.get_app_version(tmp))
             # An untracked file is not an edit to the app.
@@ -370,6 +372,33 @@ class AppVersionTests(unittest.TestCase):
             # An app folder without its own .git must not report the enclosing repository.
             Path(tmp, 'app').mkdir()
             self.assertEqual('unknown', review_startup.get_app_version(Path(tmp, 'app'))['app_commit'])
+
+    def test_git_status_preserves_commit_and_dirty_flag_with_non_utf8_names(self):
+        # Use a real pipe so Popen decodes the bytes, including CRLF on Windows.
+        real_popen = subprocess.Popen
+        head = 'a' * 40
+        oid = b'# branch.oid ' + head.encode('ascii')
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, '.git').mkdir()
+            for output, expected in (
+                (oid + b'\r\n# branch.head topic-\xff\r\n', {'app_commit': head, 'app_dirty': False}),
+                (oid + b'\n# branch.head main\n1 .M tracked-\xfe\n', {'app_commit': head, 'app_dirty': True}),
+                (b'# branch.head topic-\xff\n' + oid + b'\n1 M. staged\n', {'app_commit': head, 'app_dirty': True}),
+                # A Unicode line separator in a name is not a Git record boundary.
+                (oid + b'\n# branch.head topic-\xe2\x80\xa8part\n', {'app_commit': head, 'app_dirty': False}),
+                # Ignoring a bad byte here would turn a malformed ID into a valid one.
+                (oid + b'\xff\n', {'app_commit': 'unknown', 'app_dirty': None}),
+            ):
+                def fake_git(argv, output=output, **kwargs):
+                    code = f"import os; os.write(2, b'warning-\\xff\\n'); os.write(1, {output!r})"
+                    return real_popen([sys.executable, '-c', code], **kwargs)
+
+                with self.subTest(output=output), patch('subprocess.Popen', side_effect=fake_git) as popen:
+                    self.assertEqual(expected, review_startup.get_app_version(tmp))
+                    popen.assert_called_once()
+                    self.assertEqual(subprocess.DEVNULL, popen.call_args.kwargs['stderr'])
+                    # A UTF-8 host would otherwise hide a fallback to the locale.
+                    self.assertEqual('utf-8', popen.call_args.kwargs.get('encoding'))
 
     def test_one_fresh_git_status_per_call_even_across_roots(self):
         first = '0123456789abcdef' * 2 + '01234567'

@@ -267,7 +267,8 @@ def get_app_version(root=None):
 
     def run(*command):
         process = subprocess.Popen(('git', '--no-optional-locks', '-C', str(root)) + command,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                                   encoding='utf-8', errors='surrogateescape')
         # A timer, not communicate(timeout=): on POSIX that polls with
         # time.sleep, which the review worker's watchdog accounting counts.
         timer = threading.Timer(GIT_TIMEOUT_SECONDS, process.kill)
