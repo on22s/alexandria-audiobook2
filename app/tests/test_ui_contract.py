@@ -1822,6 +1822,80 @@ const far = ['45.5px 0', '-45.5px 0', '0 37.5px', '0 -37.5px']
 assert.equal(score(far, { width: 32, height: 24, outlineOffset: '0px', outlineWidth: '5px' }), 1);
 // An unknown blur off the tangent cannot obscure the midpoint pixel.
 assert.equal(score('0 65px 2px 10px oklch(0 0 0), 0 -65px 2px 10px oklch(0 0 0)', box), 21);
+// Unparseable blur between 1.5x and 3x blur away must not trigger the tail guard.
+const farUnparseableBlur = ['100px 0', '-100px 0', '0 100px', '0 -100px']
+  .map((offset) => `${offset} 20px 0 oklch(0 0 0)`).join(', ');
+assert.equal(score(farUnparseableBlur, { width: 60, height: 60 }), 21);
+// Unparseable sharp pairs fail when the gap is narrower than one pixel, pass when clear.
+assert.equal(score('0 40.65px 0 10px oklch(0 0 0), 0 -40.15px 0 10px oklch(0 0 0)', box), 1);
+assert.equal(score('0 41.5px 0 10px oklch(0 0 0), 0 -41.5px 0 10px oklch(0 0 0)', box), 21);
+// Off-center visible 0.80px sharp gaps pass at their actual gap, shifted subpixel seams still fail.
+for (const [top, bottom, expected] of [
+  [40.65, 40.15, 3.66],
+  [40.75, 40.05, 3.66],
+  [40.85, 39.95, 3.66],
+  [40.6, 40.3, 4.43],
+  [40.8, 40.4, 7.37],
+  [40.5, 39.75, 1.29],
+  [40.35, 40.15, 2.03],
+]) {
+  const actual = score(seam(top, bottom), box);
+  assert(Math.abs(actual - expected) < 0.02, `seam(${top}, ${bottom}) gave ${actual}, expected ${expected}`);
+}
+// Shifted sharp gap with a translucent full-width third sharp layer.
+const midCov = `${seam(40.65, 40.15)}, 0 0 0 10px rgba(0,0,0,0.4)`;
+const midCovRatio = score(midCov, box);
+assert(midCovRatio > 1.9 && midCovRatio < 2.0, `expected ~1.93, got ${midCovRatio}`);
+const midVis = `${seam(40.65, 40.15)}, 0 0 0 10px rgba(0,0,0,0.1)`;
+assert(score(midVis, box) > 3.1, `expected >3.1 for faint third layer`);
+// Shifted sharp gap evaluates off-center blur at the actual gap coordinate, not the layout midpoint.
+const gapPair = `0 35px 0 10px ${black}, 0 -55px 0 10px ${black}`;
+assert.equal(score(gapPair, box), 21);
+const blurAtGap = `${gapPair}, 30px -10px 4px -24px ${black}, -30px -10px 4px -24px ${black}`;
+const blurAtZero = `${gapPair}, 30px 0px 4px -24px ${black}, -30px 0px 4px -24px ${black}`;
+const gapBlurRatio = score(blurAtGap, box);
+assert(gapBlurRatio > 2.55 && gapBlurRatio < 2.58, `expected ~2.56 at gap blur, got ${gapBlurRatio}`);
+assert(score(blurAtZero, box) > 20, 'blur centered away from gap must not hide gap');
+const gapBlurScaled = score(blurAtGap, { ...box, scaleX: 1, scaleY: 0.5 });
+assert(gapBlurScaled > 2.55 && gapBlurScaled < 2.58, `expected ~2.56 when scaled, got ${gapBlurScaled}`);
+// Sharp gap with side length 0 (inline element) falls back cleanly to midpoint 0.
+assert.equal(score(`0 0 0 10px ${black}`, { width: 100, height: 0 }), 1);
+// Direct unit checks for non-affine projective fallback (unshadowed/faint pass; blur/sharp fail).
+assert.equal(score('none', { width: 24, height: 16, projective: true }), 21);
+assert.equal(score('0 0 0 0 ' + black, { width: 24, height: 16, projective: true }), 21);
+assert.equal(score(`0 0 160px 90px ${black}`, { width: 24, height: 16, projective: true }), 1);
+assert.equal(score(`0 0 160px 90px ${black}`, { width: 24, height: 16, projective: true, outlineColor: 'rgb(136,136,136)' }), 1);
+assert.equal(score(`0 100px 10px 0 ${black}`, { width: 24, height: 16, projective: true }), 1);
+assert(score(`0 0 0 10px ${black}`, { width: 24, height: 16, projective: true, outlineColor: 'rgb(136,136,136)' }) > 5.9);
+assert(score('0 0 160px 90px rgba(0,0,0,0.3)', { width: 24, height: 16, projective: true }) > 9);
+assert.equal(score(seam(40.4, 40.4), { ...box, projective: true }), 1);
+// Half-scale side extent must not peek past the scaled border-box corners.
+assert.equal(score(`0 0 0 6px ${black}`, { width: 100, height: 60, scaleX: 0.5, scaleY: 0.5 }), 1);
+// Blur-only shadow centered at midpoint must not split sharp-gap candidates to uncovered ends.
+assert(score(`30px 0px 4px -20px ${black}, -30px 0px 4px -20px ${black}, 0 60px 0 10px ${black}, 0 -60px 0 10px ${black}`, box) < 1.1);
+// Check both straddling pixels when opposite sides of a sharp gap have different colors.
+assert(Math.abs(score(`0 40.4px 0 10px rgb(68,68,68), 0 -40.4px 0 10px ${black}`, box) - 3.66) < 0.02);
+assert(Math.abs(score(`0 40.4px 0 10px ${black}, 0 -40.4px 0 10px rgb(68,68,68)`, box) - 3.66) < 0.02);
+// Zero-height inline side falls back to [0] even when top/bottom sides are covered (no inner edge).
+assert.equal(
+  score(`0 10px 0 5px ${black}, 0 -10px 0 5px ${black}`, { width: 100, height: 0, outlineOffset: '0px', outlineWidth: '5px' }),
+  21
+);
+// Staggered distance coverage: every tangent position is covered at near or mid/far.
+assert.equal(
+  score(
+    `5.2px -29px 0 0 ${black}, 105.5px 29px 0 0 ${black}, 0 6px 0 0 ${black}, -6px 0 0 0 ${black}, 0 -6px 0 0 ${black}`,
+    { width: 100, height: 60, outlineOffset: '0px', outlineWidth: '5px' }
+  ),
+  1
+);
+assert.equal(
+  score(
+    `5.2px -29px 0 0 ${black}, 0 6px 0 0 ${black}, -6px 0 0 0 ${black}, 0 -6px 0 0 ${black}`,
+    { width: 100, height: 60, outlineOffset: '0px', outlineWidth: '5px' }
+  ),
+  21
+);
 // Neither endpoint matches the gray ink, but an intermediate opacity does.
 assert.equal(score(`0 0 160px 90px ${black}`, {
   width: 24, height: 16, scaleX: 2, outlineColor: 'rgb(136,136,136)',
@@ -1832,6 +1906,10 @@ const mix = [blur('rgb(250,25,40)'), blur('rgb(30,190,50)')].join(', ');
 const bound = score(mix, { surfaceBg: 'rgb(176,81,73)', outlineColor: 'rgb(36,36,36)' });
 // A fully opaque back layer with front opacity 0.65149 is attainable.
 assert(bound > 2.96 && bound <= 2.987873334, `uncertified contrast ${bound}`);
+// Non-monotonic Frank-Wolfe dual bound peaks before the last iteration; keep the best plane.
+const nonMono = [blur('rgb(132,253,79)'), blur('rgb(222,70,197)'), blur('rgb(204,182,195)')].join(', ');
+const nonMonoBound = score(nonMono, { surfaceBg: 'rgb(244,8,224)', outlineColor: black });
+assert(nonMonoBound > 5.45 && nonMonoBound < 5.46, `expected best dual plane ~5.455, got ${nonMonoBound}`);
 // Nearly opaque paint still transmits the layer beneath it.
 const faint = score(blur(lime), { surfaceBg: red, outlineColor: 'rgba(0,0,0,0.999)' });
 assert(faint > 3.934 && faint < 3.935);
@@ -1843,6 +1921,18 @@ for (const stack of [four, `${four}, 0 0 0 10px ${red}`]) {
   assert(actual > 3.9388 && actual <= 3.938903, `four bounded layers gave ${actual}`);
 }
 assert.equal(score(`${four}, ${blur(lime)}`, { surfaceBg: red }), 1);
+// Five-layer independent channel fallback must track the blue channel.
+const blue5 = score(
+  `0 0 160px 90px rgba(0,0,0,0.5), ${Array(4).fill('0 0 160px 90px rgba(0,0,255,0.5)').join(', ')}`,
+  {
+    width: 24,
+    height: 16,
+    scaleX: 2,
+    surfaceBg: black,
+    outlineColor: white,
+  }
+);
+assert(blue5 > 9.3 && blue5 < 9.4, `expected blue-bounded ~9.35, got ${blue5}`);
 // A fixed backing behind a variable blur must be painted first.
 const whiteBacking = `0 0 0 10px ${white}`;
 assert.equal(score(`${blur(black)}, ${whiteBacking}`), 1);
@@ -1910,7 +2000,12 @@ assert.strictEqual(
   evalStyle(`0 40px 0 10px ${black}, 0 -40px 0 10px ${black}`, { width: 100, height: 60 }).ratio,
   1
 );
-const asymSharp = evalStyle(`34px 11px 0 7px ${black}, -26px -3px 0 7px rgb(68, 68, 68)`, { width: 64, height: 28 });
+// Chrome renders the top-right outline corner of this asymmetric pair uncovered (122/636 px at 21:1).
+const asymSharpOpen = evalStyle(`34px 11px 0 7px ${black}, -26px -3px 0 7px rgb(68, 68, 68)`, { width: 64, height: 28 });
+assert.strictEqual(asymSharpOpen.ok, true);
+assert.strictEqual(asymSharpOpen.ratio, 21);
+// Full-coverage asymmetric sharp pair still fails at the lower-contrast covering layer (~2.16:1).
+const asymSharp = evalStyle(`34px 0 0 7px ${black}, -26px 0 0 7px rgb(68, 68, 68)`, { width: 64, height: 28 });
 assert.strictEqual(asymSharp.ok, false);
 assert(asymSharp.ratio > 2.1 && asymSharp.ratio < 2.2, `expected ~2.16, got ${asymSharp.ratio}`);
 // A sharp collar ending halfway through the outer adjacent pixel must not get full 1px credit.
@@ -2103,21 +2198,77 @@ async function runMockAudit(controls, required) {
   const narrowVisible = `${black} 0px 0px 180px 82px`;
   global.DOMMatrixReadOnly = class {
     constructor(text) {
-      const [a, b, c, d] = text.slice(7, -1).split(',').map(Number);
-      Object.assign(this, { a, b, c, d });
+      if (text.startsWith('matrix3d(')) {
+        const vals = text.slice(9, -1).split(',').map(Number);
+        Object.assign(this, {
+          a: vals[0], b: vals[1], c: vals[4], d: vals[5], e: vals[12], f: vals[13],
+          m11: vals[0], m12: vals[1], m13: vals[2], m14: vals[3],
+          m21: vals[4], m22: vals[5], m23: vals[6], m24: vals[7],
+          m31: vals[8], m32: vals[9], m33: vals[10], m34: vals[11],
+          m41: vals[12], m42: vals[13], m43: vals[14], m44: vals[15],
+        });
+      } else {
+        const [a, b, c, d, e = 0, f = 0] = text.slice(7, -1).split(',').map(Number);
+        Object.assign(this, { a, b, c, d, e, f });
+      }
     }
   };
   const small = { rectW: 48, rectH: 32, offsetW: 24, offsetH: 16 };
   const scaled = { ...small, css: { scale: '2' } };
   const parent = { ...plate, _computedStyle: { backgroundColor: white, scale: '2' } };
+  const halfScaleParent = {
+    ...plate, _computedStyle: { backgroundColor: white, transform: 'matrix(0.5,0,0,1,0,0)' },
+  };
+  const anisoParent = {
+    ...plate, _computedStyle: { backgroundColor: white, transform: 'matrix(0.4,0,0,2,0,0)' },
+  };
+  const shearParent = {
+    ...plate, _computedStyle: { backgroundColor: white, transform: 'matrix(1,-1,1,1,0,0)' },
+  };
+  const perspParent = {
+    ...plate, _computedStyle: { backgroundColor: white, perspective: '160px' },
+  };
+  const badPerspParent = {
+    ...plate, _computedStyle: { backgroundColor: white, perspective: '-100px' },
+  };
+  const m3dPerspParent = {
+    ...plate, _computedStyle: {
+      backgroundColor: white,
+      transformStyle: 'preserve-3d',
+      transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,0,1)',
+    },
+  };
+  const perspTerminalParent = {
+    tagName: 'DIV', parentElement: null,
+    _computedStyle: { backgroundColor: white, perspective: '160px', transformStyle: 'preserve-3d' },
+  };
+  const flatMid = {
+    tagName: 'DIV', parentElement: perspParent, _computedStyle: { backgroundColor: white, transformStyle: 'flat' },
+  };
+  const p3dMid = {
+    tagName: 'DIV', parentElement: perspParent, _computedStyle: { backgroundColor: white, transformStyle: 'preserve-3d' },
+  };
   const svg = makeControl('scaled-svg', wideBlur, plate, {
     rectW: 50, rectH: 36, css: { width: '100px', height: '72px' },
   });
   svg.tagName = 'svg';
+  const svgUpper = makeControl('svg-upper', wideBlur, plate, {
+    rectW: 50, rectH: 36, css: { width: '100px', height: '72px' },
+  });
+  svgUpper.tagName = 'SVG';
+  const svgZero = makeControl('svg-zero', `55px 0 0 5px ${black}, -55px 0 0 5px ${black}, 0 41px 0 5px ${black}, 0 -41px 0 5px ${black}`, plate, {
+    rectW: 100, rectH: 72, css: { width: '0px', height: '72px' },
+  });
+  svgZero.tagName = 'svg';
+  const svgFrac = makeControl('svg-frac', `40.4px 0 0 10px ${black}, -40.4px 0 0 10px ${black}`, plate, {
+    rectW: 60.8, rectH: 100, css: { width: '60.8px', height: '100px' },
+  });
+  svgFrac.tagName = 'svg';
   const zoom = makeControl('zoom', narrowVisible, plate, small);
   zoom.currentCSSZoom = 2;
   const projection = (id, transform) => makeControl(id, narrowVisible, plate,
     { ...small, css: { transform } });
+  const rotSeam = `0 40.4px 0 10px ${black}, 0 -40.4px 0 10px ${black}`;
   const run = await runMockAudit([
     zoom,
     projection('matrix-x', 'matrix(2,0,0,1,0,0)'),
@@ -2125,12 +2276,106 @@ async function runMockAudit(controls, required) {
     projection('matrix-rotate', 'matrix(0,1,-1,0,0,0)'),
     projection('rotate-x', 'matrix(0,2,-1,0,0,0)'),
     projection('rotate-y', 'matrix(0,1,-2,0,0,0)'),
+    makeControl('shear-compose', narrowVisible, shearParent, {
+      ...small, css: { transform: 'matrix(1,1,-1,1,0,0)' },
+    }),
+    makeControl('separate-rotate-40.4', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: '90deg' },
+    }),
+    makeControl('matrix-rotate-40.4', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { transform: 'matrix(0,1,-1,0,0,0)' },
+    }),
+    makeControl('unrotated-40.4', rotSeam, halfScaleParent, {
+      rectW: 50, rectH: 60, offsetW: 100, offsetH: 60,
+    }),
+    makeControl('rotate-turn', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: '0.25turn' },
+    }),
+    makeControl('rotate-grad', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: '100grad' },
+    }),
+    makeControl('rotate-rad', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: `${Math.PI / 2}rad` },
+    }),
+    makeControl('rotate-z-axis', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: 'z 90deg' },
+    }),
+    makeControl('rotate-4part', rotSeam, halfScaleParent, {
+      rectW: 30, rectH: 100, offsetW: 100, offsetH: 60, css: { rotate: '0 0 1 90deg' },
+    }),
+    makeControl('rotate-bad-len', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { rotate: '90deg extra 1' },
+    }),
+    makeControl('independent-rotate-aniso', `0 0 160px 90px ${black}`, anisoParent, {
+      rectW: 3.2, rectH: 96, offsetW: 24, offsetH: 16,
+      css: { rotate: '90deg', transform: 'matrix(2,0,0,0.5,0,0)' },
+    }),
+    makeControl('transform-rotate-aniso', `0 0 160px 90px ${black}`, anisoParent, {
+      rectW: 3.2, rectH: 96, offsetW: 24, offsetH: 16,
+      css: { transform: 'matrix(0,2,-0.5,0,0,0)' },
+    }),
+    makeControl('scale-percent', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { scale: '200%' },
+    }),
+    makeControl('scale-half-percent', `0 0 160px 90px ${black}`, plate, {
+      rectW: 12, rectH: 8, offsetW: 24, offsetH: 16, css: { scale: '50%' },
+    }),
+    makeControl('translate-z-persp', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { translate: '0px 0px 80px' },
+    }),
+    makeControl('translate-z-terminal', `0 0 160px 90px ${black}`, perspTerminalParent, {
+      ...small, css: { translate: '0px 0px 80px' },
+    }),
+    makeControl('translate-z-behind', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { translate: '0px 0px 320px' },
+    }),
+    makeControl('translate-z-singular', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { translate: '0px 0px 160px' },
+    }),
+    makeControl('matrix3d-persp-z', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { transform: 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,-0.00625,0,0,80,0.5)' },
+    }),
+    makeControl('matrix3d-m34', `0 0 160px 90px ${black}`, m3dPerspParent, {
+      ...small, css: { translate: '0px 0px 80px' },
+    }),
+    makeControl('matrix3d-asym', `0 40.25px 0 10px ${black}, 0 -40.25px 0 10px ${black}`, plate, {
+      rectW: 100, rectH: 60, offsetW: 100, offsetH: 60,
+      css: { transform: 'matrix3d(1,1,0,0,0,1,0,0,0,0,1,0,0,0,0,1)' },
+    }),
+    makeControl('rotate-y-persp', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { rotate: 'y 45deg' },
+    }),
+    makeControl('rotate-x-persp', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { rotate: 'x 45deg' },
+    }),
+    makeControl('rotate-axis-persp', `0 0 160px 90px ${black}`, perspParent, {
+      ...small, css: { rotate: '1 1 0 45deg' },
+    }),
+    makeControl('flat-gp-persp', `0 0 160px 90px ${black}`, flatMid, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 80px' },
+    }),
+    makeControl('p3d-gp-persp', `0 0 160px 90px ${black}`, p3dMid, {
+      ...small, css: { translate: '0px 0px 80px' },
+    }),
+    makeControl('bad-persp', `0 0 160px 90px ${black}`, badPerspParent, small),
+    makeControl('bad-rotate', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { rotate: 'bad 1 2' },
+    }),
+    makeControl('bad-scale', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { scale: 'bad' },
+    }),
+    makeControl('bad-translate', `0 0 160px 90px ${black}`, plate, {
+      ...small, css: { translate: '0px 0px bad' },
+    }),
     makeControl('scaled-down-hidden', wideBlur, plate, { rectW: 50, rectH: 36, offsetW: 100, offsetH: 72 }),
     makeControl('unscaled-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 100, offsetH: 72 }),
     makeControl('rotated-visible', narrowVisible, plate, { rectW: 24.04, rectH: 24.04, offsetW: 20, offsetH: 14 }),
     makeControl('svg-fallback-visible', wideBlur, plate, { rectW: 20, rectH: 14 }),
     makeControl('zero-offset-fallback-hidden', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 0, offsetH: 0 }),
     svg,
+    svgUpper,
+    svgZero,
+    svgFrac,
     makeControl('mixed-width', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 20, offsetH: 0 }),
     makeControl('mixed-height', wideBlur, plate, { rectW: 100, rectH: 72, offsetW: 0, offsetH: 14 }),
     makeControl('inline', wideBlur, plate, {
@@ -2152,17 +2397,33 @@ async function runMockAudit(controls, required) {
   const byId = new Map(run.report.findings.map((f) => [f.control.id, f]));
   assert.deepStrictEqual(
     [...byId.keys()],
-    ['zoom', 'matrix-x', 'matrix-y', 'rotate-x', 'rotate-y',
+    ['zoom', 'matrix-x', 'matrix-y', 'rotate-x', 'rotate-y', 'shear-compose',
+      'separate-rotate-40.4', 'matrix-rotate-40.4', 'rotate-turn', 'rotate-grad', 'rotate-rad', 'rotate-z-axis',
+      'rotate-4part', 'rotate-bad-len',
+      'independent-rotate-aniso', 'transform-rotate-aniso', 'scale-percent',
+      'translate-z-persp', 'translate-z-terminal', 'translate-z-behind', 'translate-z-singular',
+      'matrix3d-persp-z', 'matrix3d-m34', 'matrix3d-asym',
+      'rotate-y-persp', 'rotate-x-persp', 'rotate-axis-persp', 'p3d-gp-persp',
+      'bad-persp', 'bad-rotate', 'bad-scale', 'bad-translate',
       'scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
-      'scaled-svg', 'mixed-width', 'mixed-height', 'upscaled', 'scale-x', 'scale-y', 'ancestor']
+      'scaled-svg', 'svg-upper', 'svg-zero', 'svg-frac',
+      'mixed-width', 'mixed-height', 'upscaled', 'scale-x', 'scale-y', 'ancestor']
   );
   for (const finding of byId.values()) {
-    for (const key of ['width', 'height', 'scaleX', 'scaleY']) {
+    for (const key of ['width', 'height', 'scaleX', 'scaleY', 'projective']) {
       assert(!(key in finding.style), `internal geometry leaked: ${key}`);
     }
   }
+  for (const id of ['separate-rotate-40.4', 'matrix-rotate-40.4', 'rotate-turn', 'rotate-grad', 'rotate-rad', 'rotate-z-axis', 'rotate-4part']) {
+    const ratio = byId.get(id).ratio;
+    assert(ratio > 1.65 && ratio < 1.67, `expected ~1.66 for ${id}, got ${ratio}`);
+  }
+  const m3dRatio = byId.get('matrix3d-asym').ratio;
+  assert(m3dRatio > 2.02 && m3dRatio < 2.04, `expected ~2.03 for matrix3d-asym, got ${m3dRatio}`);
+  assert.strictEqual(byId.get('svg-frac').ratio, 1);
+  assert.strictEqual(byId.get('svg-zero').ratio, 1);
   for (const id of ['scaled-down-hidden', 'unscaled-hidden', 'zero-offset-fallback-hidden',
-      'scaled-svg', 'mixed-width', 'mixed-height']) {
+      'scaled-svg', 'svg-upper', 'mixed-width', 'mixed-height']) {
     const ratio = byId.get(id).ratio;
     assert(ratio > 2.50 && ratio < 2.55, `expected ~2.52 for ${id}, got ${ratio}`);
   }
