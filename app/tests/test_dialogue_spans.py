@@ -2620,12 +2620,15 @@ class DialogueEvidenceTests(_ScannerTestCase):
             self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
         for clause, delimiter in (("Prof:", ":"), (".", "."), ("(Prof).", "."), ("Prof", ".")):
             self.assertIs(dialogue_spans._is_reporting_title_clause(clause, delimiter), False, clause)
-        for rest in (".", " leise.", " von (Stein).", " von einem Berg.", " von."):
+        for rest in (".", " leise.", " von (Stein).", " von einem Berg.", " von.",
+                     "", " ", " von", " von der"):
             self.assertIs(dialogue_spans._has_german_surname_continuation(rest), False, rest)
         with self.assertRaises(TypeError):
             dialogue_spans._is_reporting_title_clause("Prof.", ".", False)
         with self.assertRaises(TypeError):
             dialogue_spans._get_german_indefinite_tag("Jemand rief.", False)
+        with self.assertRaises(TypeError):
+            dialogue_spans._has_german_surname_continuation(" Stein", True)
         parts = ("Je dois chercher le sac.", "Tu peux attendre ici.", "Nous allons repartir.")
         speech = "« " + "\n\n".join(parts) + " »"
         for lead in ("Prof. Jemand rief", "Hr. Niemand antwortete", "Prof. Dr. Jemand rief",
@@ -2664,6 +2667,10 @@ class DialogueEvidenceTests(_ScannerTestCase):
         self.assertTrue(dialogue_spans._has_reporting_clause("Jemand von der Linde flüsterte."))
         self.assertTrue(dialogue_spans._has_reporting_clause("rief Jemand ter Horst leise."))
         self.assertTrue(dialogue_spans._has_reporting_clause("Jemand de la Vallée Poussin rief."))
+        self.assertTrue(dialogue_spans._has_german_surname_continuation(
+            " " + "von " * 260 + "Stein", complete=True))
+        self.assertTrue(dialogue_spans._has_reporting_clause(
+            "Jemand " + "von " * 260 + "Stein rief."))
         self.assertFalse(dialogue_spans._has_reporting_clause("Jemand von Stein und dann rief."))
         for suffix in ("von uns", "von dort", "aus dem Haus", "zu mir", "ter horst",
                        "de l’orme", "de la", "im Dunkeln", "in Berlin", "der Alte"):
