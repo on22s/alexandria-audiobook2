@@ -3164,6 +3164,82 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_worker_recovery(c3342, g3342, r3342, exact=True, counted=True)
         self.assert_worker_recovery(c3342, b3342, r3342, exact=False, counted=False)
 
+    def test_phase2_round6_survivor_boundaries(self):
+        import bracket_roles
+        import three_pass_generate as worker
+
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        # L2234: carried single-quote closer requires `auto_quote_roles is True` (not truthy `1`).
+        auto_one = pq.analyze_outer_quote_regions(
+            "when the guards’ watch ends!’", initial_depth=1, initial_outer_opener="‘",
+            allow_open_end=True, auto_quote_roles=1)
+        self.assertEqual(1, auto_one["final_depth"])
+
+        # L4184: opener before possessive at offset >= possessive >> 1 must not end the carried turn.
+        rshift_text = "aaaaaaaaaaaaaaa ‘the guards’ watch ends!’"
+        self.assertEqual(rshift_text.rindex("’"), pq._find_carried_single_quote_closer(
+            rshift_text, "‘", len(rshift_text)))
+
+        # L4188: second opener search after a non-opener apostrophe must stop at `pos`, not scan past it.
+        past_pos = "when the guards' watch didn't end!' 'Run!'"
+        self.assertEqual(past_pos.index("!'") + 1, pq._find_carried_single_quote_closer(
+            past_pos, "'", len(past_pos)))
+
+        # L4192: exact 160-char attribution window at odd `pos = 33` (kills shorter and longer window bounds).
+        prefix_33 = "when we waited near the old steps’"
+        self.assertEqual(33, prefix_33.index("’"))
+        in_win = prefix_33 + (" " * 150) + "Idris said" + " the boys’ room."
+        out_win = prefix_33 + (" " * 151) + "Idris said" + " the boys’ room."
+        self.assertEqual(33, pq._find_carried_single_quote_closer(in_win, "‘", len(in_win)))
+        self.assertEqual(out_win.rindex("’"), pq._find_carried_single_quote_closer(out_win, "‘", len(out_win)))
+
+        # L4195: next closer search advances by `pos + 1` so a real closer adjacent to ’n’ is found.
+        adj_closer = "rock ’n’’ Idris whispered."
+        self.assertEqual(8, pq._find_carried_single_quote_closer(adj_closer, "‘", len(adj_closer)))
+
+        # L7211, L7235, L7289: default arguments keep legacy mixed-role and SYSTEM-off behavior.
+        mixed_regions = [speak("Hi"), narr("Then")]
+        self.assertTrue(pq._row_matches_slice_role(narr("Hi Then"), ["SPOKEN", "NARRATOR"]))
+        self.assertEqual((1, True), pq._get_region_checkpoint_match([narr("Hi Then")], 0, mixed_regions))
+        self.assertTrue(pq._are_legacy_region_roles_matching([narr("Hi Then")], "Hi” Then", mixed_regions, False))
+        self.assertFalse(pq._are_legacy_region_roles_matching(
+            [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", [narr("Then"), speak("Hi")], True))
+
+        # L7261: region["type"] == "SPOKEN" uses value equality (not `is`).
+        non_interned = "".join(["SPO", "KEN"])
+        self.assertFalse(pq._are_legacy_region_roles_matching(
+            [{"type": "SYSTEM", "text": "Hi"}, narr("Then")], "Hi” Then",
+            [{"type": non_interned, "text": "Hi"}, narr("Then")], True,
+            allow_system_after=True, reject_mixed=True))
+
+        # L7272: SYSTEM row after a narrator row (`offset > carried_end`) is accepted on exact-only recovery.
+        self.params.model_system = True
+        later_sys_chunks = [
+            "«…",
+            "—»‘?…’ Then “Stay quiet.\n\n“Meet me",
+            "through the east gate!” Idris whispered. [ALERT]",
+        ]
+        later_sys_rows = bracket_roles.get_model_system_rows([
+            speak("«…"), speak("—»"), speak("‘?…’"), narr("Then"), speak("Stay quiet."), speak("Meet me"),
+            speak("through the east gate!"), narr("Idris whispered."), {"type": "SYSTEM", "text": "[ALERT]"},
+        ])
+        later_decisions = worker.get_step1_quote_decisions(later_sys_chunks, self.params)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            later_sys_rows, later_sys_chunks, 3, auto_quote_roles=self.params.auto_quote_roles,
+            model_system=True, segment_controls=self.params, quote_resolutions=[d[1] for d in later_decisions]))
+        self.params.model_system = False
+
+        # L7413: _check_legacy_range keeps model_system=False (no ellipsis folding) and respects `end` slice bound.
+        self.assertIsNone(pq._check_legacy_range(
+            [speak("Wait...!”")], 0, 1, ["“Wait…!”"], [{"checkpoint_regions": [speak("Wait…!")]}]))
+        self.assertEqual(1, pq._check_legacy_range(
+            [speak("Hi”"), narr("extra")], 0, 1, ["“Hi”"], [{"checkpoint_regions": [speak("Hi")]}]))
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 
