@@ -2218,6 +2218,160 @@ class AutoQuoteGateTests(unittest.TestCase):
             "?!» My lamp went out.", extra_rows, [(-1, 2, "SPOKEN")], False,
             [{"type": "SPOKEN", "text": "?!» My lamp went out."}], check_words=True))
 
+    def test_phase2_survivor_boundaries(self):
+        from unittest.mock import patch
+
+        # Exact cache boundary hits (start == cached[0] and start == cached[1]) avoid rescanning.
+        cache = {}
+        src = "‘Listen. Tess’ hands holding Chris’ coat. Done.’"
+        start = src.index("Tess’") + 5
+        done = src.rindex("’")
+        self.assertEqual(done, pq._find_cut_single_closer(src, "’", start, cache=cache))
+        with patch.object(pq, "_record_single_quote_closer", wraps=pq._record_single_quote_closer) as spy:
+            self.assertEqual(done, pq._find_cut_single_closer(src, "’", start, cache=cache))
+            self.assertEqual(done, pq._find_cut_single_closer(src, "’", done, cache=cache))
+        self.assertEqual(0, spy.call_count)
+
+        # Later reporting tag past _ATTRIBUTION_WINDOW must not stop the possessive scan.
+        far_later = "‘Listen. Tess’ hands holding Chris’ " + (" " * pq._ATTRIBUTION_WINDOW) + "Ada said. «…» Done.’"
+        self.assertEqual(far_later.rindex("’"), pq._find_cut_single_closer(far_later, "’", far_later.index("’") + 1))
+        self.assertFalse(pq._is_cut_single_closer(far_later, 0, far_later.index("’")))
+
+        # Closer immediately following a non-closer apostrophe (`’n’’`) uses `later + 1`.
+        adj_n = "‘Listen. Tess’ rock ’n’’ «…» Done.’"
+        self.assertEqual(adj_n.index("’n’’") + 3, pq._find_cut_single_closer(adj_n, "’", adj_n.index("’") + 1))
+
+        # _has_cut_sibling_opener: non-opener followed by real sibling (`continue`, not `break`),
+        # cursor reset across two safe openers (`cursor = position`, not `None`),
+        # same-convention pair right at `position + 1` and pair after `end`,
+        # other-convention closer at `position + 1`, after `end`, with non-alnum opener, and after `'n''`.
+        non_then_sib = "‘Listen. Tess’ and don't and ‘he heard «…» I left.’"
+        self.assertTrue(pq._is_cut_single_closer(non_then_sib, 0, non_then_sib.index("’")))
+        two_safe_openers = "‘Listen. Tess’ and 'Go' and 'Hi' «…» I left.’"
+        self.assertFalse(pq._is_cut_single_closer(two_safe_openers, 0, two_safe_openers.index("’")))
+        same_at_p1 = "‘Listen. Tess’ and ‘«…» I left.’"
+        self.assertTrue(pq._is_cut_single_closer(same_at_p1, 0, same_at_p1.index("’")))
+        same_after_end = "‘Listen. “Hi!” Tess’ and ‘fort’s done.’ “Later!”"
+        self.assertFalse(pq._is_cut_single_closer(same_after_end, 0, same_after_end.index("’")))
+        same_before_shift = "‘Listen. Tess’ “Hi” ‘fort’s done.’"
+        self.assertFalse(pq._is_cut_single_closer(same_before_shift, 0, same_before_shift.index("’")))
+        straight_outer_curly_inner = "'Listen. Tess' and ‘Go’ «…» I left.'"
+        self.assertFalse(pq._is_cut_single_closer(
+            straight_outer_curly_inner, 0, straight_outer_curly_inner.index("Tess'") + 4))
+        other_after_end = "‘Listen. Tess’ and 'Go «…» I left.’ ' "
+        self.assertTrue(pq._is_cut_single_closer(other_after_end, 0, other_after_end.index("’")))
+        other_apos_after_end = "‘Listen. Tess’ and 'It's fine «…» I left.’ 'after'"
+        self.assertTrue(pq._is_cut_single_closer(other_apos_after_end, 0, other_apos_after_end.index("’")))
+        other_non_alnum = "‘Listen. Tess’ and '«…» I left.’"
+        self.assertTrue(pq._is_cut_single_closer(other_non_alnum, 0, other_non_alnum.index("’")))
+        other_empty_pair = "‘Listen. Tess’ and '' «…» I left.’"
+        self.assertFalse(pq._is_cut_single_closer(other_empty_pair, 0, other_empty_pair.index("’")))
+        other_alnum_start = "Ada said ‘Listen. Tess’ and 'Go «…» I left.’"
+        self.assertTrue(pq._is_cut_single_closer(other_alnum_start, other_alnum_start.index("‘"), other_alnum_start.index("’")))
+        other_adj_n = "‘Listen. Tess’ and 'rock 'n'' «…» I left.’"
+        self.assertFalse(pq._is_cut_single_closer(other_adj_n, 0, other_adj_n.index("’")))
+
+        # Opener + 1 boundary for _contains_paired_quote (paired quote immediately after opener, and odd opener after pair).
+        imm_pair = "‘«…» Tess’ hands. I left.’"
+        self.assertFalse(pq._is_cut_single_closer(imm_pair, 0, imm_pair.index("’")))
+        odd_after_pair = "Mara “Go!” ‘I saw Tess’ hands. Done.’"
+        self.assertTrue(pq._is_cut_single_closer(odd_after_pair, odd_after_pair.index("‘"), odd_after_pair.index("’")))
+
+        # Cache propagation across local-span branch, post-close recursion, and _is_enclosing_cut_speech head scan.
+        tail = ["«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
+        for chunks in (
+            ["‘Listen. " + "Tess’ hands " * 50 + "held the coat.", *tail],
+            ["‘First.", "Done.’ ‘Second. " + "Tess’ hands " * 50 + "held the coat.", *tail],
+            ["Intro.", "‘Listen. " + "Tess’ hands " * 50 + "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."],
+        ):
+            with patch.object(pq, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
+                analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertTrue(analyses[-2]["chunk_quote_context"]["enclosing_speech"], chunks[0][:25])
+            self.assertLessEqual(tag_spy.call_count, 160)
+
+        # Non-zero offset AND non-zero start with overlapping bits (24 and 8) for both local spans and failed openers.
+        bit_chunk0 = "a" * 23  # next chunk offset == 24 (0b11000)
+        bit_failed = [bit_chunk0, "x “Go!” ‘Listen.", "I saw Tess’ as she left. The boys’ coats.",
+                      "«…", "?!»‘…!’ The latch fell."]
+        self.assertEqual((32, "’"), pq._get_next_open_single_quote(
+            None, bit_failed[1], pq._get_cut_single_source(bit_failed), len(bit_chunk0) + 1))
+        self.assertFalse(list(pq.iter_chunk_quote_analyses(bit_failed))[-1]["chunk_quote_context"]["enclosing_speech"])
+        bit_span = [bit_chunk0, "x “Go!” ‘I saw Tess’ as she left.", "The boys’ coats. «…", "?!»‘…!’ The latch fell."]
+        self.assertIsNone(pq._get_next_open_single_quote(
+            None, bit_span[1], pq._get_cut_single_source(bit_span), len(bit_chunk0) + 1))
+        bit_span_open = [bit_chunk0, "x aaaaa ‘I saw Tess’ hands.", "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
+        self.assertEqual((32, "’"), pq._get_next_open_single_quote(
+            None, bit_span_open[1], pq._get_cut_single_source(bit_span_open), len(bit_chunk0) + 1))
+        self.assertTrue(list(pq.iter_chunk_quote_analyses(bit_span_open))[3]["chunk_quote_context"]["enclosing_speech"])
+        nz_open = ["Intro.", "Ada began. ‘Listen.", "I saw Tess’ hands.", *tail]
+        self.assertTrue(list(pq.iter_chunk_quote_analyses(nz_open))[-2]["chunk_quote_context"]["enclosing_speech"])
+        nz_closed = ["Mara heard “Go!” here.", "Ada began. ‘Listen.", "I saw Tess’ as she left. The boys’ coats.",
+                     "«…", "?!»‘…!’ The latch fell."]
+        self.assertFalse(list(pq.iter_chunk_quote_analyses(nz_closed))[-1]["chunk_quote_context"]["enclosing_speech"])
+
+        # Reopened single turn: 3 paragraphs (>256 chars), straight-then-curly mismatch, and exact 500-char span limit.
+        three_para = ["«...", "—»‘?…’ Then ‘One " + ("a " * 130) + "\n\n‘Two\n\n‘Three", "done.’ Ada whispered."]
+        tp_analyses = list(pq.iter_chunk_quote_analyses(three_para))
+        self.assertTrue(tp_analyses[1].get("check_cut_word_roles"))
+        self.assertEqual(1, tp_analyses[1]["final_depth"])
+        self.assertEqual(0, tp_analyses[2]["final_depth"])
+        mix_dir = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then 'Come\n\n‘Right", "inside.' Ada whispered."]))[1]
+        self.assertNotIn("check_cut_word_roles", mix_dir)
+        at_500 = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then ‘Come\n\n‘Right", "a" * 500 + "’"]))
+        self.assertTrue(at_500[1].get("check_cut_word_roles"))
+        self.assertEqual(0, at_500[2]["final_depth"])
+        at_501 = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then ‘Come\n\n‘Right", "a" * 501 + "’"]))
+        self.assertNotIn("check_cut_word_roles", at_501[1])
+        direct_500 = pq.analyze_outer_quote_regions("a" * 500 + "’", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
+        self.assertEqual(0, direct_500["final_depth"])
+        direct_501 = pq.analyze_outer_quote_regions("a" * 501 + "’", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
+        self.assertEqual(1, direct_501["final_depth"])
+        # initial_depth == 1 guard (0 and 2 must not trigger carried single-quote closer).
+        d0_single = pq.analyze_outer_quote_regions("“Hi’", initial_depth=0, initial_outer_opener="‘", allow_open_end=True)
+        self.assertEqual(1, d0_single["final_depth"])
+        d2_single = pq.analyze_outer_quote_regions("” done.’", initial_depth=2, initial_outer_opener="‘", allow_open_end=True)
+        self.assertEqual(1, d2_single["final_depth"])
+
+        # check_cut_word_roles requires non-empty regions and depth == 1 (not depth == 2).
+        empty_reg = list(pq.iter_chunk_quote_analyses(["‘Listen.", "«…", "?!» My lamp went out.", "I left.’ Ada said."]))[2]
+        self.assertEqual([], empty_reg["regions"])
+        self.assertNotIn("check_cut_word_roles", empty_reg)
+        depth2 = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ “Hi.” Then “Come «inner", "done.»”"]))[1]
+        self.assertEqual(2, depth2["final_depth"])
+        self.assertNotIn("check_cut_word_roles", depth2)
+
+        # _get_pause_mismatch: separate_labels `and` vs `or`, 2-word label offset (2 + 2 vs 2 << 2),
+        # narrator offset (narration 1..2 where 2-1 != 2^1), and >256-word narrator row (value equality vs `is not`).
+        two_lbl_regions = [
+            {"type": "NARRATOR", "text": "—» Then she"},
+            {"type": "SPOKEN", "text": "Come", "source_label": "Miss Ada"},
+            {"type": "SPOKEN", "text": "Stay", "source_label": "Ben"},
+            {"type": "NARRATOR", "text": "and waited by the tall iron gate"},
+        ]
+        two_lbl_rows = [
+            spoken("—»"),
+            *narrated("Then she"),
+            {"type": "SPOKEN", "text": "Come", "source_label": "Miss Ada"},
+            spoken("Ben Stay"),
+            *narrated("and waited by the tall iron gate"),
+        ]
+        self.assertIsNone(pq._get_pause_mismatch(
+            "—» Then she Miss Ada: “Come” Ben: “Stay” and waited by the tall iron gate",
+            two_lbl_rows, [(-1, 1, "SPOKEN")], False, two_lbl_regions, check_words=True))
+        mid_narr_regions = [
+            {"type": "NARRATOR", "text": "—» Wait"},
+            {"type": "SPOKEN", "text": "Come"},
+            {"type": "NARRATOR", "text": "she"},
+            {"type": "SPOKEN", "text": "now"},
+        ]
+        mid_narr_rows = [spoken("—»"), *narrated("Wait"), spoken("Come"), *narrated("she"), spoken("now")]
+        self.assertIsNone(pq._get_pause_mismatch(
+            "—» Wait Come she now", mid_narr_rows, [(-1, 1, "SPOKEN")], False, mid_narr_regions, check_words=True))
+        long_narr = " ".join(["word"] * 260)
+        self.assertIsNone(pq._get_pause_mismatch(
+            "—» " + long_narr, [spoken("—»"), *narrated(long_narr)], [(-1, 1, "SPOKEN")], False,
+            [{"type": "NARRATOR", "text": "—» " + long_narr}], check_words=True))
+
     def test_reopened_turn_after_cut_checks_pause_and_neighbor_roles(self):
         for opener, closer in ("“”", "‘’", "''", "«»", "»«", '""', "「」"):
             chunks = ["«...", f"—»‘?…’ Then {opener}Come\n\n{opener}Right", f"inside.{closer} Ada whispered."]
