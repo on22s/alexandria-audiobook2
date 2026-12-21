@@ -3848,6 +3848,39 @@ def _is_plain_speech_row(text):
             and bool(_SUBJECT_MODAL_RE.match(text[tokens[1].start():])))
 
 
+# A reporting line is short. Of the 391 collected in the reviews of #3532, the
+# longest clause has 38 columns and the longest line 51. A wide character is two.
+_REPORTING_CLAUSE_COLUMNS = 40
+_REPORTING_LINE_COLUMNS = 60
+
+
+def _is_short_line(paragraph):
+    """Is this paragraph short enough to be nothing but a reporting line?"""
+    def get_columns(text):
+        return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+
+    line = unicodedata.normalize("NFC", _normalize(paragraph))
+    if get_columns(line) >= _REPORTING_LINE_COLUMNS:
+        return False
+    start = 0
+    while start < len(line):
+        end, _ = _dash_tag_clause_end(line, start, len(line), quote=True)
+        if get_columns(line[start:end]) >= _REPORTING_CLAUSE_COLUMNS:
+            return False
+        start = end
+    return True
+
+
+def _names_speaker(text, speaker):
+    """Does the text name the character who would say it?"""
+    # pass_quality imports this module for the shared quote and tag rules.
+    from pass_quality import NAME_ATTESTATION_UNATTESTED, get_name_attestation_verdict
+
+    text, speaker = (unicodedata.normalize("NFC", value) for value in (text, speaker))
+    # One mention in a script without capitals is "unverifiable", not absent.
+    return get_name_attestation_verdict(speaker, text, 1) != NAME_ATTESTATION_UNATTESTED
+
+
 def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
     """Locate consecutive spoken regions without guessing across missing text."""
     # pass_quality imports this module for the shared quote and tag rules.
@@ -3896,7 +3929,12 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
 
 
 def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offsets):
-    """Require one assigned voice and complete row evidence across the pair."""
+    """Require one assigned voice and complete row evidence across the pair.
+
+    The marks balance and the model gave every row to one character, so the
+    rows keep that voice (#3532). A row that reports speech or names its own
+    speaker is evidence of narration, and the whole pair is then refused.
+    """
     candidates = list(candidates)
     if not candidates:
         return
@@ -3911,8 +3949,13 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
             continue
         # A sentence split can add a row without adding a paragraph.
         body = text[start:end]
-        if sum(bool(_normalize(body[a:b])) for a, b in iter_source_paragraph_ranges(body)) < 3:
+        paragraphs = [body[a:b] for a, b in iter_source_paragraph_ranges(body) if _normalize(body[a:b])]
+        if len(paragraphs) < 3:
             continue
+        # Two quotes that lost the marks around a short report look the same
+        # as one speech of three paragraphs. The marks and the voice cannot
+        # settle that shape, so every row must then read as plain speech.
+        doubtful = len(paragraphs) == 3 and _is_short_line(paragraphs[1])
         while spoken_end <= start:
             span = next(speech, None)
             if span is None:
@@ -3933,7 +3976,8 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
                     or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
                     or BLANK_LINE.search(text, left, right)
                     or _has_reporting_clause(text[left:right])
-                    or not _is_plain_speech_row(text[left:right])):
+                    or (not _is_plain_speech_row(text[left:right])
+                        and (doubtful or _names_speaker(text[left:right], speaker)))):
                 break
             cursor = right
         else:

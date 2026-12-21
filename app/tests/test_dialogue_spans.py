@@ -13,6 +13,7 @@ import re
 import signal
 import threading
 import time
+import unicodedata
 import unittest
 import warnings
 from pathlib import Path
@@ -2314,9 +2315,10 @@ class SpanTest(_ScannerTestCase):
         # that opens a speech once and closes it paragraphs later is refused.
         # End to end the first paragraph is flagged `other_convention` with no
         # spoken verdict (it keeps its character voice, pending review), while
-        # later paragraphs go to NARRATOR; a book whose refusals drop it below
-        # the detection threshold gets no speech map at all. Kept below the old
-        # 2,000-character cap; nothing here claims that was wrong.
+        # later paragraphs go to NARRATOR unless every row has that same voice
+        # (#3532); a book whose refusals drop it below the detection threshold
+        # gets no speech map at all. Kept below the old 2,000-character cap;
+        # nothing here claims that was wrong.
         text = '“This speech runs on.\n\nAnd on, in a second paragraph,\n\nand closes here.” he said.'
         self.assertEqual([], spoken_spans(text, "paired_quotes"))
 
@@ -2983,7 +2985,7 @@ class MarkEntriesTest(_ScannerTestCase):
         speech = ("I can help.", "We could stay low.", "You must wait.")
         for parts in (("Lift the pin.", "We could stay low.", "A guard bolted the door."), speech):
             first, middle, last = parts
-            for gap in ("\n\n", "\r\n \r\n\r\n", "\n\n \t\n\n", "\u2029"):
+            for gap in ("\n\n", "\r\n \r\n\r\n", "\n\n \t\n\n", "\u2029", "\n\n\u2060\n\n"):
                 source = f"「{first}{gap}{middle} {last}」"
                 for split in ((first, middle + " " + last), parts):
                     with self.subTest(source=source, split=split):
@@ -3167,20 +3169,22 @@ class MarkEntriesTest(_ScannerTestCase):
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["ELI", expected, expected], [r["speaker"] for r in after])
 
-    def _assert_continuation_map(self, parts, keep, prefix=""):
-        source = prefix + "「" + "\n\n".join(parts) + "」" + '\n\n"One." "Two." "Three." "Four." "Five."'
-        rows = [dict(text=t, type="SPOKEN", speaker="ELI") for t in parts]
+    def _assert_continuation_map(self, parts, keep, prefix="", marks="「」", speaker="ELI"):
+        source = (prefix + marks[0] + "\n\n".join(parts) + marks[1]
+                  + '\n\n"One." "Two." "Three." "Four." "Five."')
+        rows = [dict(text=t, type="SPOKEN", speaker=speaker) for t in parts]
         marked, after, changes = [], [], []
         for index, row in enumerate(rows):
             start = source.index(row["text"])
             located = dict(row, source_span=[start, start + len(row["text"])])
-            if not index or keep:
+            # An unclosed “ or 「 still opens speech. A straight mark may be a closer.
+            if keep or (not index and marks != '""'):
                 marked.append(dict(located, dialogue_ambiguity="other_convention"))
                 after.append(marked[-1])
             else:
                 marked.append(dict(located, spoken=False))
                 after.append(dict(marked[-1], speaker="NARRATOR"))
-                changes.append(dict(type="source_narration", before="ELI", after="NARRATOR"))
+                changes.append(dict(type="source_narration", before=speaker, after="NARRATOR"))
         forced = mark_entries(rows, source, "paired_quotes")
         self.assertEqual(marked, forced)
         self.assertEqual((after, changes), apply_source_narration(forced))
@@ -3359,6 +3363,83 @@ class MarkEntriesTest(_ScannerTestCase):
                 rows = [dict(text=t, speaker="INE\u0301S") for t in (first, middle, reply)]
                 after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
                 self.assertEqual(["NARRATOR", "NARRATOR"], [r["speaker"] for r in after[1:]])
+
+    def test_a_long_speech_keeps_the_voice_that_every_row_agrees_on(self):
+        # #3532: the marks balance and one character says every row.
+        for parts in (("The first paragraph begins a long speech.",
+                       "The second paragraph continues without repeating the opening quote.",
+                       "The third paragraph closes the speech."),
+                      ("最初の段落で長い話が始まる。", "二番目の段落は引用符を繰り返さずに続く。",
+                       "三番目の段落で話が終わる。"),
+                      # Verse and lists are runs of short lines.
+                      ("Bring the boats in,", "Tie them up well,", "Leave the lamp lit,", "Then come along home.")):
+            for marks in ("「」", "“”", '""'):
+                with self.subTest(parts=parts, marks=marks):
+                    self._assert_continuation_map(parts, True, marks=marks)
+
+    def test_one_short_line_between_two_paragraphs_needs_the_words_of_speech(self):
+        # Two damaged quotes around a report look the same, so the marks and
+        # the voice cannot settle this shape.
+        for line, keep in (
+                ("The guard bawled his reply.", False),
+                ("The guard roared his reply.", False),
+                # A clause of 40 columns, or a line of 60, is longer than a report.
+                ("The lamp beside the harbour gate is low", False),
+                ("The lamp beside the harbour     gate is low", False),
+                ("The lamp beside the harbour gate is lit.", True),
+                ("Look. The lamp beside the harbour gate is low", True),
+                ("The harbour lamp is lit. The gate stands open to the marsh.", False),
+                ("Lanterns burn on the pier. Boats rest by the wall till noon.", True),
+                # A wide character fills two columns, however its accent is written.
+                ("二番目の段落は引用符を繰り返さず続く。", False),
+                (unicodedata.normalize("NFD", "二番目の段落は引用符を繰り返さず続く。"), False),
+                ("灯は消えた。門は朝まで開いたままだった。", False),
+                ("二番目の段落は引用符を繰り返さずに続く。", True),
+                ("ＡＴＭの横の扉は朝まで開いているはず。", False),
+                ("ＡＴＭの横の扉は朝まで開いているはずだ。", True)):
+            for marks in ("「」", "“”", '""'):
+                with self.subTest(line=line, marks=marks):
+                    self._assert_continuation_map(("Keep the ferry within sight.", line, "Meet me at the south landing."),
+                                                  keep, marks=marks)
+
+    def test_a_report_or_the_speakers_own_name_ends_a_long_speech(self):
+        mira = "Mira lowered the lantern over the wet stones and watched the tide."
+        long_mira = mira + " The tide ran out past the wall." * 160
+        aida = "艾达把灯笼放低，照着湿漉漉的石头，看着潮水慢慢退去，许久没有动。"
+        ines = "Inés cerró la puerta del patio y guardó la llave bajo la piedra."
+        for speaker, line, keep in (
+                ("ELI", "The road to the marsh was closed before noon, he said.", False),
+                ("MIRA", mira, False), ("ELI", mira, True),
+                ("MIRA", long_mira, False), ("ELI", long_mira, True),
+                ("艾达", aida, False), ("美玲", aida, True),
+                ("INÉS", ines, False), ("ELI", ines, True)):
+            for label in {speaker, unicodedata.normalize("NFD", speaker)}:
+                for text in {line, unicodedata.normalize("NFD", line)}:
+                    for parts in ((text, "The rain has not stopped since we left the harbour.", "Wait by the wall."),
+                                  ("Keep the ferry within sight.", text, "Wait by the wall.")):
+                        with self.subTest(label=label, parts=parts):
+                            self._assert_continuation_map(parts, keep, speaker=label)
+        # A row that reads as plain speech may name anyone.
+        parts = ("You must ask Mira now.", "The rain has not stopped since we left the harbour.", "Wait by the wall.")
+        self._assert_continuation_map(parts, True, speaker="MIRA")
+
+    def test_the_generated_script_keeps_a_continued_speech(self):
+        import contextlib
+        import io
+        from generate_script import LLMGenParams
+        from tests.test_three_pass_generate import _answering_client
+        from three_pass_generate import run_three_pass
+        speech = ("The first paragraph begins a long speech.",
+                  "The second paragraph continues without repeating the opening quote.",
+                  "The third paragraph closes the speech.")
+        padding = "".join(f'\n\n"Line {n}."' for n in ("one", "two", "three", "four", "five"))
+        for parts, expected in (
+                (speech, [("MR. HALL", None)] * 3),
+                (("Open the gate.", "The guard bawled his reply.", "Bring the key."), [("NARRATOR", False)] * 3)):
+            with self.subTest(parts=parts), contextlib.redirect_stdout(io.StringIO()):
+                source = 'Mr. Hall turned to the guard.\n\n"' + "\n\n".join(parts) + '"' + padding
+                script = run_three_pass(_answering_client(), "fixture", source, LLMGenParams(segmentation="auto"), 4000)
+                self.assertEqual(expected, [(row["speaker"], row.get("spoken")) for row in script[1:-5]])
 
     def test_a_stripped_line_is_still_located_and_marked_spoken(self):
         """The entry text has lost its quotes - that is the whole problem."""
