@@ -2801,6 +2801,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
 
 class CastWindowContractTests(unittest.TestCase):
     def test_dash_separators_distinguish_plural_modifiers_and_ordinals(self):
+        self.assertEqual("AIDE-WES", cast_list._normalize_group_dashes("AIDE\u2014WES"))
         self.assertEqual("AIDE-WES IN", cast_list._normalize_group_dashes("AIDE-WES―IN", separate_names=True))
         self.assertEqual(["the", "several", "ex-mrs"], list(cast_list._iter_group_tokens("THE SEVERAL―EX-MRS")))
         for label, plural in (("THE SEVERAL―EX-MRS", True), ("THE TWENTY-SECOND EX-MRS", False),
@@ -2901,9 +2902,11 @@ class CastWindowContractTests(unittest.TestCase):
             ("THE TWO-FIVE-FOOT EX-MRS", True),
             ("THE TWO-OLD EX-MRS", True),
             ("THE TWO-YEAR-NEW EX-MRS", True),
+            ("THE TWO-YEAR-YOUNG EX-MRS", True),
             ("THE TWO-YEAR-OLD-EXTRA EX-MRS", True),
             ("THE BOTH-RETIRED EX-MRS", True),
             ("THE SEVERAL-RETIRED EX-MRS", True),
+            ("THE FEW-RETIRED EX-MRS", True),
             ("THE MANY-RED-HAIRED EX-MRS", True),
             ("THE MANY-NORTH EX-MRS", True),
             ("THE MANY-EX-MRS", True),
@@ -2919,6 +2922,7 @@ class CastWindowContractTests(unittest.TestCase):
             ("THE ONE-TRILLIONTH EX-MRS", False),
             ("THE ONE-HUNDRED-FIRST EX-MRS", False),
             ("THE ONE-HUNDRED-TWENTIETH EX-MRS", False),
+            ("THE TWO-HUNDRED-TWENTIETH EX-MRS", False),
             ("THE ONE-TWO-FACED EX-MRS", False),
             ("THE AIDE\u2015WES", False),
             ("THE AIDE\u2012WES", False),
@@ -2932,11 +2936,16 @@ class CastWindowContractTests(unittest.TestCase):
                          list(cast_list._iter_group_tokens("THE ONE-TWO-EX-MRS")))
         self.assertEqual(["the", "two", "forty-year-old", "ex-mrs"],
                          list(cast_list._iter_group_tokens("THE TWO-FORTY-YEAR-OLD EX-MRS")))
+        self.assertEqual(["the", "several", "ex-mrs"],
+                         list(cast_list._iter_group_tokens("THE SEVERAL-EX-MRS")))
+        self.assertEqual(["the", "several", "two", "ex-mrs"],
+                         list(cast_list._iter_group_tokens("THE SEVERAL-TWO-EX-MRS")))
         self.assertIs(True, cast_list._is_hyphenated_compound_ordinal(1, "trillionth"))
         self.assertIs(True, cast_list._is_hyphenated_compound_ordinal(20, "first"))
         self.assertIs(False, cast_list._is_hyphenated_compound_ordinal(10, "first"))
         self.assertIs(False, cast_list._is_hyphenated_compound_ordinal(21, "first"))
         self.assertIs(True, cast_list._is_hyphenated_compound_ordinal(100, "twentieth"))
+        self.assertIs(True, cast_list._is_hyphenated_compound_ordinal(200, "twentieth"))
         self.assertIs(False, cast_list._is_hyphenated_compound_ordinal(20, "twentieth"))
         self.assertIs(False, cast_list._is_hyphenated_compound_ordinal(20, "north"))
 
