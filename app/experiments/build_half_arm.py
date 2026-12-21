@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 from experiments.build_tight_dataset import pool_from_book, texts_for, write_arm  # noqa: E402
 from experiments.provenance import provenance  # noqa: E402
+from utils import atomic_json_write  # noqa: E402
 
 
 def main():
@@ -100,8 +101,7 @@ def main():
         "note": "top %d by tightness; half the clips of the other arms" % args.n,
     }
     prior["half_provenance"] = provenance(__file__, vars(args))
-    with open(existing, "w", encoding="utf-8") as fh:
-        json.dump(prior, fh, ensure_ascii=False, indent=1)
+    atomic_json_write(prior, existing, allow_nonatomic_fallback=False)
     a = prior["arms"]
     print(f"control {a['control']['tightness']} (200)   "
           f"tight {a['tight']['tightness']} (200)   "

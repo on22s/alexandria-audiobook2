@@ -34,7 +34,9 @@ WHAT IS MEASURED, and why each could masquerade as tightness:
 Paired by book, so a book with quiet source material cannot dominate: every
 comparison is that book's tight arm against that book's own control arm.
 """
-import argparse, glob, json, os, statistics, sys
+import argparse, glob, hashlib, json, os, stat, statistics, sys
+
+from pathlib import Path
 
 import numpy as np
 
@@ -42,13 +44,49 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 from experiments.provenance import provenance  # noqa: E402
+from tight_selection import get_build_key, read_selection_build  # noqa: E402
+
+
+def _is_regular_path(path):
+    """Return True only when path itself is a regular file (never follows symlinks)."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _open_regular_file(path):
+    """Open a regular file without following symlinks or blocking on FIFOs."""
+    if not _is_regular_path(path):
+        return None
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        return handle
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def clip_stats(path):
     """-> dict of signal statistics for one wav, or None if unreadable."""
     import soundfile as sf
+    handle = _open_regular_file(path)
+    if handle is None:
+        return None
     try:
-        y, sr = sf.read(path, dtype="float64", always_2d=False)
+        with handle:
+            y, sr = sf.read(handle, dtype="float64", always_2d=False)
     except Exception:
         return None
     if y.ndim > 1:
@@ -96,8 +134,12 @@ def dnsmos_stats(path):
     """-> DNSMOS scores for one clip, or None. Requires 16 kHz."""
     import soundfile as sf
     from speechmos import dnsmos
+    handle = _open_regular_file(path)
+    if handle is None:
+        return None
     try:
-        y, sr = sf.read(path, dtype="float32", always_2d=False)
+        with handle:
+            y, sr = sf.read(handle, dtype="float32", always_2d=False)
     except Exception:
         return None
     if y.ndim > 1:
@@ -116,7 +158,10 @@ def dnsmos_stats(path):
 
 
 def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
-    wavs = sorted(glob.glob(os.path.join(arm_dir, "train", "*.wav")))
+    wavs = [
+        path for path in sorted(glob.glob(os.path.join(arm_dir, "train", "*.wav")))
+        if _is_regular_path(path)
+    ]
     if not wavs:
         return None, 0
     if sample and len(wavs) > sample:
@@ -138,10 +183,61 @@ def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
     return {k: statistics.mean(r[k] for r in rows) for k in keys}, len(rows)
 
 
+def _regular_file_sha256(path):
+    """Hash a regular file without following symlinks or blocking on FIFOs."""
+    handle = _open_regular_file(path)
+    if handle is None:
+        return None
+    digest = hashlib.sha256()
+    with handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _same_training_files(first, second, arms):
+    for arm in arms:
+        left, right = first / arm / "train", second / arm / "train"
+        names = os.listdir(left)
+        if not names or set(names) != set(os.listdir(right)):
+            return False
+        for name in names:
+            left_digest = _regular_file_sha256(left / name)
+            right_digest = _regular_file_sha256(right / name)
+            if left_digest is None or left_digest != right_digest:
+                return False
+    return True
+
+
+def _get_duplicate_history(work, tags, arms):
+    """Exclude an unstamped predecessor only when its measured files match."""
+    duplicates = set()
+    for tag in tags:
+        if not tag.startswith("selection_"):
+            continue
+        current = work / tag
+        try:
+            build = read_selection_build(current / "arms.json")
+            seed = build["seed"]
+            legacy = build["legacy_tag"]
+            if tag != get_build_key(build["selection_input"], seed) or legacy not in tags:
+                continue
+            prior = work / legacy
+            history = read_selection_build(prior / "arms.json", seed)
+            if "selection_input" not in history and _same_training_files(
+                    current, prior, {"control", "tight", *arms}):
+                duplicates.add(legacy)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # Missing or ambiguous evidence cannot justify dropping a book.
+            continue
+    return duplicates
+
+
 def collect_books(work, arms, sample, rng, with_dnsmos=False):
     """Return paired arm statistics, refusing a scope that measured nothing."""
     books = []
-    for tag in sorted(os.listdir(work)):
+    tags = set(os.listdir(work))
+    for tag in sorted(tags - _get_duplicate_history(Path(work), tags, arms)):
         dirs = {arm: os.path.join(work, tag, arm) for arm in arms}
         if not all(os.path.isdir(directory) for directory in dirs.values()):
             continue

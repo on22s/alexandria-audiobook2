@@ -149,6 +149,23 @@ class AuditReviewTests(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn("ValueError", result.stderr)
 
+    def test_accepts_canonical_package_names_and_rejects_noncanonical_names(self):
+        for name in ("pkg-name", "a1-b2", "0-1", "a", "a-b-c"):
+            with self.subTest(valid_name=name):
+                review = f"{name}==1.2\tPYSEC-2025-123\t2025-01-01\tNo call.\n"
+                package = {"name": name, "version": "1.2", "vulns": [{"id": "PYSEC-2025-123"}]}
+                passed = self.run_gate(review, [package])
+                self.assertEqual(0, passed.returncode, passed.stderr or passed.stdout)
+        for name in ("pkg_name", "pkg-a_b", "_pkg", "pkg_", "pkg.name",
+                     "Pkg", "Pkg-Name", "pkg-Name", "pkg--name", "-pkg", "pkg-",
+                     "pkg name", " pkg", "pkg ", ""):
+            with self.subTest(invalid_name=name):
+                review = f"{name}==1.2\tPYSEC-2025-123\t2025-01-01\tNo call.\n"
+                package = {"name": name, "version": "1.2", "vulns": [{"id": "PYSEC-2025-123"}]}
+                result = self.run_gate(review, [package])
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("ValueError", result.stderr)
+
     def test_audit_errors_cannot_look_clean(self):
         clean = {"name": "demo", "version": "1.2.3", "vulns": []}
         result = self.run_gate("", [clean], 0)
