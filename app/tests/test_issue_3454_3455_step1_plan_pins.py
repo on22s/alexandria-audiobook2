@@ -542,7 +542,12 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                 ), \
                 contextlib.redirect_stdout(stdout_buf), \
                 contextlib.redirect_stderr(stderr_buf):
-            tp.main(client_factory=lambda *_args, **_kwargs: client)
+            try:
+                tp.main(client_factory=lambda *_args, **_kwargs: client)
+            except SystemExit as error:
+                self.fail(f"Expected CLI completion, got SystemExit({error.code!r})")
+            except tp.RunRefusal as error:
+                self.fail(f"Expected CLI completion, got RunRefusal({error.reason!r})")
         return stdout_buf.getvalue()
 
     def _save_real_event_phrase_checkpoint(self, root, source, output):
@@ -576,6 +581,12 @@ class ThreePassGenerateCutPlanPlumbingTests(unittest.TestCase):
                 tp.main(client_factory=lambda *_args, **_kwargs: client0)
             except KeyboardInterrupt:
                 pass
+            except SystemExit as error:
+                self.fail(f"Expected checkpoint interrupt, got SystemExit({error.code!r})")
+            except tp.RunRefusal as error:
+                self.fail(f"Expected checkpoint interrupt, got RunRefusal({error.reason!r})")
+            else:
+                self.fail("Expected checkpoint interrupt, but CLI completed")
         cp, _ = get_generation_checkpoint_snapshot(tp.three_pass_checkpoint_path(str(output)))
         self.assertEqual(1, cp["chunks_done"])
         self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN, cp["fingerprint"].get("relocate_source_cuts"))
@@ -1227,6 +1238,18 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             return self._dispatch_captured_worker(root, command, client, context_length=context_length)
         except SystemExit as error:
             self.fail(f"Expected worker completion, got SystemExit({error.code!r})")
+        except tp.RunRefusal as error:
+            self.fail(f"Expected worker completion, got RunRefusal({error.reason!r})")
+
+    def _assert_run_refusal(self, root, command, client, expected_reason, *, context_length=32768):
+        try:
+            self._dispatch_captured_worker(root, command, client, context_length=context_length)
+        except tp.RunRefusal as refusal:
+            self.assertEqual(expected_reason, refusal.reason)
+            return refusal
+        except SystemExit as error:
+            self.fail(f"Expected RunRefusal({expected_reason!r}), got SystemExit({error.code!r})")
+        self.fail(f"Expected RunRefusal({expected_reason!r}), but worker completed")
 
     def _assert_published_binding(self, root, selection, published_bytes):
         path = root / BINDING_NAME
@@ -1299,9 +1322,15 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             return create(**kwargs)
 
         client.chat.completions.create = interrupt
-        with self.assertRaises(_CancelStep1):
+        try:
             self._dispatch_captured_worker(root, command, client)
-        return sent
+        except _CancelStep1:
+            return sent
+        except SystemExit as error:
+            self.fail(f"Expected worker interrupt after chunk {target}, got SystemExit({error.code!r})")
+        except tp.RunRefusal as error:
+            self.fail(f"Expected worker interrupt after chunk {target}, got RunRefusal({error.reason!r})")
+        self.fail(f"Expected worker interrupt after chunk {target}, but worker completed")
 
     def _cancel_via_http(self, http, root, state):
         # The scripted worker has no child PID. Exercise the queued cancellation path.
@@ -1342,11 +1371,16 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 self.assertEqual(32768, receipt["spec"]["params"]["context_length"])
                 yield root, output, http, scheduled, receipt
 
-    def _assert_refused_before_send(self, root, output, command):
+    def _assert_refused_before_send(self, root, output, command, *, expected_code=1, context_length=32768):
         client, sent = _scripted_client()
-        with self.assertRaises(SystemExit) as refusal:
-            self._dispatch_captured_worker(root, command, client)
-        self.assertEqual(1, refusal.exception.code)
+        try:
+            self._dispatch_captured_worker(root, command, client, context_length=context_length)
+        except SystemExit as refusal:
+            self.assertEqual(expected_code, refusal.code)
+        except (tp.RunRefusal, ValueError) as error:
+            self.fail(f"Expected SystemExit({expected_code}), got {type(error).__name__}({error!r})")
+        else:
+            self.fail(f"Expected SystemExit({expected_code}), but worker completed")
         self.assertEqual([], sent)
         self.assertFalse(output.exists())
         self.assertFalse((root / BINDING_NAME).exists())
@@ -1456,11 +1490,124 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             self.assertTrue(manifest.is_file())
             self.assertEqual(content, manifest.read_bytes())
 
+    def test_resume_worker_refuses_plan_drift_receipt_tampering_and_startup_manifest(self):
+        with self._admitted_cjk() as (root, output, http, scheduled, original):
+            book = _cjk_quoted_book()
+            source = root / "book.txt"
+            source_bytes = source.read_bytes()
+            state_path = root / "state.json"
+            initial_state = json.loads(state_path.read_bytes())
+            checkpoint = Path(tp.three_pass_checkpoint_path(str(output)))
+            manifest = Path(tp.three_pass_manifest_path(str(output)))
+            first = self._interrupt_after_chunk(root, scheduled[0][4], str(checkpoint), 1)
+            self.assertEqual(1, len(first))
+            self._cancel_via_http(http, root, initial_state)
+
+            response = http.post("/api/generate_script")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(2, len(scheduled))
+            command = list(scheduled[1][4])
+            self.assertIn("--require-matching-checkpoint", command)
+            self.assertIn("--run-spec-receipt", command)
+            self.assertIn("--run-spec-digest", command)
+
+            receipt_path = Path(run_spec_receipt.receipt_path(str(root)))
+            receipt = run_spec_receipt.load_receipt_file(str(receipt_path))
+            self.assertIsNone(receipt["manifest_at_start"])
+            self.assertIs(True, receipt.get("pending_manifest_recovery"))
+            digests = receipt["spec"]["chunk_digests"]
+            self.assertEqual(original["spec"]["chunk_digests"], digests)
+            records = script._get_admitted_chunk_records(book, receipt["spec"])
+            self.assertEqual(5, len(records))
+            self.assertEqual(5, receipt["chunk_count"])
+
+            *prefix, left, right = records
+            self.assertFalse(left["continues_paragraph_to_next"])
+            self.assertFalse(right["continues_paragraph_from_previous"])
+            before, separator, moved = left["text"].rpartition("\n\n")
+            self.assertTrue(before and separator and moved)
+            shift_4_to_5 = [*prefix, dict(left, text=before), dict(right, text=moved + separator + right["text"])]
+            self.assertEqual(book, "\n\n".join(row["text"] for row in shift_4_to_5))
+            swapped_1_and_5 = [records[-1], *records[1:-1], records[0]]
+            altered_last = [*records[:-1], dict(records[-1], text=records[-1]["text"] + "!")]
+
+            pinned = (state_path, receipt_path, checkpoint)
+            saved_before = [path.read_bytes() for path in pinned]
+            self.assertFalse(manifest.exists())
+
+            for label, candidate_records in (
+                ("shift_4_to_5", shift_4_to_5),
+                ("swap_1_and_5", swapped_1_and_5),
+                ("single_chunk_4", altered_last),
+            ):
+                with self.subTest(resume_drift=label):
+                    candidate_digests = tp.get_segment_chunk_digests(candidate_records)
+                    self.assertNotEqual(digests, candidate_digests)
+                    if label == "shift_4_to_5":
+                        self.assertEqual(digests[:3], candidate_digests[:3])
+                        self.assertNotEqual(digests[3], candidate_digests[3])
+                        self.assertNotEqual(digests[4], candidate_digests[4])
+                    elif label == "swap_1_and_5":
+                        self.assertEqual(set(digests), set(candidate_digests))
+                        self.assertEqual(sorted(digests), sorted(candidate_digests))
+
+                    real_worker = tp.run_three_pass
+                    planner = Mock(return_value=candidate_records)
+
+                    def run_changed_resume(*args, _planner=planner, _run=real_worker, **kwargs):
+                        self.assertIs(True, kwargs.get("require_matching_checkpoint"))
+                        with patch.object(tp, "get_segment_chunk_records", _planner):
+                            return _run(*args, **kwargs)
+
+                    with patch.object(tp, "run_three_pass", side_effect=run_changed_resume):
+                        self._assert_refused_before_send(root, output, command)
+                    planner.assert_called_once()
+                    self.assertFalse(manifest.exists())
+                    self.assertEqual(saved_before, [path.read_bytes() for path in pinned])
+
+            # Startup manifest created after Resume admission must refuse before any LLM call.
+            rogue_manifest = b'{"status":"failed","synthetic_fixture":true}'
+            manifest.write_bytes(rogue_manifest)
+            try:
+                self._assert_refused_before_send(root, output, command)
+                self.assertEqual(rogue_manifest, manifest.read_bytes())
+                self.assertEqual(saved_before, [path.read_bytes() for path in pinned])
+            finally:
+                manifest.unlink()
+
+            # Resume CLI must refuse mismatched --run-spec-digest and tampered receipt on disk.
+            bad_digest_cmd = list(command)
+            bad_digest_cmd[bad_digest_cmd.index("--run-spec-digest") + 1] = "0" * 64
+            self._assert_refused_before_send(root, output, bad_digest_cmd, expected_code=2)
+            self.assertFalse(manifest.exists())
+            self.assertEqual(saved_before, [path.read_bytes() for path in pinned])
+
+            tampered = dict(receipt, chunk_count=receipt["chunk_count"] + 1)
+            receipt_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+            try:
+                self._assert_refused_before_send(root, output, command, expected_code=2)
+                self.assertFalse(manifest.exists())
+                self.assertEqual(saved_before[0], state_path.read_bytes())
+                self.assertEqual(saved_before[2], checkpoint.read_bytes())
+            finally:
+                receipt_path.write_bytes(saved_before[1])
+
+            # Resume CLI must refuse a source file altered after admission before any LLM call.
+            source.write_bytes(source_bytes + b"\n")
+            try:
+                self._assert_refused_before_send(root, output, command)
+                self.assertFalse(manifest.exists())
+                self.assertEqual(saved_before, [path.read_bytes() for path in pinned])
+            finally:
+                source.write_bytes(source_bytes)
+
     def test_resume_keeps_admitted_context_and_chunk_digests_when_server_grows(self):
         with self._admitted_cjk() as (root, output, http, scheduled, receipt):
-            state = json.loads((root / "state.json").read_bytes())
-            cp = tp.three_pass_checkpoint_path(str(output))
-            first = self._interrupt_after_chunk(root, scheduled[0][4], cp, 1)
+            state_path = root / "state.json"
+            state = json.loads(state_path.read_bytes())
+            cp = Path(tp.three_pass_checkpoint_path(str(output)))
+            manifest = Path(tp.three_pass_manifest_path(str(output)))
+            first = self._interrupt_after_chunk(root, scheduled[0][4], str(cp), 1)
             self.assertEqual(1, len(first))
             self._cancel_via_http(http, root, state)
             with patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 8192}):
@@ -1475,9 +1622,23 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             self.assertEqual(2, len(scheduled))
             command = scheduled[1][4]
             self.assertIn("--require-matching-checkpoint", command)
+            receipt_path = Path(run_spec_receipt.receipt_path(str(root)))
             resumed = run_spec_receipt.load_receipt(str(root))
             self.assertEqual(32768, resumed["spec"]["params"]["context_length"])
             self.assertEqual(receipt["spec"]["chunk_digests"], resumed["spec"]["chunk_digests"])
+
+            pinned = (state_path, receipt_path, cp)
+            before_shrink = [path.read_bytes() for path in pinned]
+            shrink_client, shrink_sent = _scripted_client()
+            self._assert_run_refusal(
+                root, command, shrink_client, "context_below_admission", context_length=8192,
+            )
+            self.assertEqual([], shrink_sent)
+            self.assertFalse(output.exists())
+            self.assertFalse((root / BINDING_NAME).exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(before_shrink, [path.read_bytes() for path in pinned])
+
             client, sent = _scripted_client()
             with patch.object(tp, "run_three_pass", wraps=tp.run_three_pass) as worker:
                 self._run_successful_worker(root, command, client, context_length=65536)
@@ -1486,6 +1647,12 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             self.assertEqual(receipt["spec"]["chunk_digests"],
                              [hashlib.sha256(chunk.encode()).hexdigest() for chunk in first + sent])
             self.assertTrue(output.is_file())
+            published_bytes = output.read_bytes()
+            self._assert_published_binding(root, resumed["spec"], published_bytes)
+            self.assertEqual(
+                resumed["run_id"],
+                json.loads(state_path.read_bytes()).get("script_generation_published_run_id"),
+            )
 
     def test_worker_keeps_five_admitted_chunks_when_server_grows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1494,21 +1661,26 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             source.write_bytes(_gate_book().encode())
             output = root / "annotated_script.json"
             _write_config(root, context_length=32768, profile_output_ceiling=8192)
-            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+            state_path = root / "state.json"
+            atomic_json_write({"input_file_path": str(source)}, state_path,
                               allow_nonatomic_fallback=False)
             with self._route_env(root, source, output, context_length=8192) as (http, scheduled):
                 response = http.post("/api/generate_script")
                 self.assertEqual(200, response.status_code, response.text)
+                receipt_path = Path(run_spec_receipt.receipt_path(str(root)))
                 receipt = run_spec_receipt.load_receipt(str(root))
                 self.assertEqual(8192, receipt["spec"]["params"]["context_length"])
                 self.assertEqual(5, receipt["chunk_count"])
                 command = scheduled[0][4]
+                before_shrink = (state_path.read_bytes(), receipt_path.read_bytes())
                 client, sent = _scripted_client()
-                with self.assertRaises(tp.RunRefusal) as refusal:
-                    self._dispatch_captured_worker(root, command, client, context_length=4096)
-                self.assertEqual("context_below_admission", refusal.exception.reason)
+                self._assert_run_refusal(
+                    root, command, client, "context_below_admission", context_length=4096,
+                )
                 self.assertEqual([], sent)
                 self.assertFalse(output.exists())
+                self.assertFalse((root / BINDING_NAME).exists())
+                self.assertEqual(before_shrink, (state_path.read_bytes(), receipt_path.read_bytes()))
 
                 self._run_successful_worker(root, command, client, context_length=32768)
                 self.assertEqual(receipt["spec"]["chunk_digests"],
@@ -1516,6 +1688,10 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 self.assertTrue(output.is_file())
                 published_bytes = output.read_bytes()
                 self._assert_published_binding(root, receipt["spec"], published_bytes)
+                self.assertEqual(
+                    receipt["run_id"],
+                    json.loads(state_path.read_bytes()).get("script_generation_published_run_id"),
+                )
                 published = json.loads(published_bytes)
                 self.assertEqual(_norm_ws(_gate_book()), _norm_ws(" ".join(row["text"] for row in published)))
 
@@ -1889,20 +2065,12 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 # (a) CLI refuses mismatched --run-spec-digest before any LLM call.
                 bad_digest_cmd = list(cmd)
                 bad_digest_cmd[bad_digest_cmd.index("--run-spec-digest") + 1] = "0" * 64
-                client, sent = _scripted_client()
-                with self.assertRaises(SystemExit) as raised:
-                    self._dispatch_captured_worker(root, bad_digest_cmd, client, context_length=32768)
-                self.assertEqual(2, raised.exception.code)
-                self.assertEqual([], sent)
+                self._assert_refused_before_send(root, script_path, bad_digest_cmd, expected_code=2)
 
                 # (b) Worker and router both refuse a tampered receipt on disk.
                 tampered = dict(original_receipt, chunk_count=original_receipt["chunk_count"] + 1)
                 receipt_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
-                client, sent = _scripted_client()
-                with self.assertRaises(SystemExit) as raised_tamper:
-                    self._dispatch_captured_worker(root, cmd, client, context_length=32768)
-                self.assertEqual(2, raised_tamper.exception.code)
-                self.assertEqual([], sent)
+                self._assert_refused_before_send(root, script_path, cmd, expected_code=2)
 
                 resp_tamper = http_client.post("/api/generate_script")
                 self.assertEqual(409, resp_tamper.status_code)
@@ -1926,12 +2094,16 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 receipt_path.write_bytes(run_spec_receipt.receipt_bytes(drifted_receipt))
                 drifted_cmd = list(cmd)
                 drifted_cmd[drifted_cmd.index("--run-spec-digest") + 1] = drifted_receipt["sha256"]
+                self._assert_refused_before_send(root, script_path, drifted_cmd)
 
-                client, sent = _scripted_client()
-                with self.assertRaises(SystemExit) as raised_drift:
-                    self._dispatch_captured_worker(root, drifted_cmd, client, context_length=32768)
-                self.assertEqual(1, raised_drift.exception.code)
-                self.assertEqual([], sent)
+                # (e) Fresh worker refuses a source file altered after admission before any LLM call.
+                receipt_path.write_bytes(original_bytes)
+                source_bytes = source.read_bytes()
+                source.write_bytes(source_bytes + b"\n")
+                try:
+                    self._assert_refused_before_send(root, script_path, cmd)
+                finally:
+                    source.write_bytes(source_bytes)
 
 
 class DirectAutoResumePost3433Tests(unittest.TestCase):
