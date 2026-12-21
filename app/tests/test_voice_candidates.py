@@ -148,7 +148,8 @@ class SameVoiceTests(unittest.TestCase):
                             (4294967295, "4294967295")):
             self.assertEqual(get_rendered(saved), get_rendered(card))
             self.check(True, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
-        for saved, card in ((7, "8"), (7, "-1"), (-1, "7"), (0, "-1"), ("-2", -1), (7, MISSING)):
+        for saved, card in ((7, "8"), (7, "-1"), (-1, "7"), (0, "-1"), ("-2", -1), (7, MISSING),
+                            (5, 5 + 2 ** 32), (-1, 4294967295)):
             self.assertNotEqual(get_rendered(saved), get_rendered(card))
             self.check(False, get_with(self.CUSTOM, seed=saved), get_with(self.CUSTOM, seed=card))
 
@@ -200,7 +201,9 @@ class SameVoiceTests(unittest.TestCase):
             return (tts.voice_is_set(voice), tts.active_character_style(voice), tts.anchored_instruct(voice, ""),
                     tts.get_lora_served_instruct(voice, "Whisper."), tts.get_lora_voice_request(voice, ""),
                     (voice.get("description") or "").strip(), bool(voice.get("ref_audio") and voice.get("ref_text")))
-        for field in sorted(voice_candidates.BLANK_WHEN_ABSENT):
+        # Written out, so a name that leaves BLANK_WHEN_ABSENT fails here.
+        for field in ("voice_presentation", "character_style", "default_style", "description",
+                      "ref_text", "ref_audio", "adapter_id", "adapter_path"):
             full = next(voice for voice in (OLD, {**self.LORA, "voice_presentation": "Feminine.", "default_style": "Calm."})
                         if field in voice)
             forms = [get_with(full, **{field: value}) for value in (MISSING, None, "")]

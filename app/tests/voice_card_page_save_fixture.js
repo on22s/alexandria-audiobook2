@@ -40,6 +40,9 @@ function getFields(html) {
     return [...html.matchAll(inputs)].map(([, input, tag, other, body]) => {
         const attributes = input ?? other;
         let value = getAttribute(attributes, 'value').replace(/[\r\n]/g, '');  // one line only
+        if (getAttribute(attributes, 'type') === 'number' && !/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(value)) {
+            value = '';  // a browser empties a number box that doesn't hold a plain number
+        }
         if (tag === 'select') {
             const options = [...body.matchAll(new RegExp(`<option\\b${TAG}`, 'g'))].map(match => match[1]);
             const chosen = options.findLast(option => hasAttribute(option, 'selected'))
