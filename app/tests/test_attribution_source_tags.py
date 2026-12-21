@@ -237,6 +237,13 @@ class SourceTagTests(unittest.TestCase):
             ('Ben, waiting.', 'Ben', {0: 'BEN'}),
             ('Ben’s hat fell.', 'Ben', {}),
             ('Ben-hur arrived.', 'Ben', {}),
+            ('Jo.Vi', 'Vi', {0: 'VI'}),
+            ('Jo.2', 'Jo', {}),
+            ('“Jo.”', 'Jo', {}),
+            ('‘Jo.’', 'Jo', {}),
+            ('"Jo."', 'Jo', {}),
+            ("'Jo.'", 'Jo', {}),
+            ('«Jo.»', 'Jo', {}),
         )
         for prior, name, expected in cases:
             with self.subTest(prior=prior, name=name):
@@ -277,6 +284,11 @@ class SourceTagTests(unittest.TestCase):
             ("Jo’ Jo' Jo- Jo’s Jo's Jo-Kit", {'jo’', "jo'", 'jo-', 'jo’s', "jo's", 'jo-kit'}),
             ('Jo\u0903 Jo\u20dd Jo\U000e0100', {'jo\u0903', 'jo\u20dd', 'jo\U000e0100'}),
             ('Alexandria-Silverstone', {'alexandria-silverstone'}),
+            ('Jo.Vi', {'vi'}),
+            ('Jo.2', set()),
+            ('“Jo.”', set()),
+            ('‘Jo.’', set()),
+            ('"Jo."', set()),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, pq._get_tag_source_index(source)[-1])
@@ -296,6 +308,9 @@ class SourceTagTests(unittest.TestCase):
             ('Jo\ufeffVi', 'Jo\ufeffVi', [0, 1, 2, 3, 4]),
             ('J\u00ado\u200bV\u2060i', 'Jo\u200bVi', [0, 2, 3, 4, 6]),
             ('\u2060J\u00ad\u2060o\u00ad', 'Jo', [1, 4]),
+            ('🙂Jo', '🙂Jo', [0, 1, 2]),
+            ('Jo\U000e0100', 'Jo\U000e0100', [0, 1, 2]),
+            ('🙂J\u00ado', '🙂Jo', [0, 1, 3]),
         ):
             with self.subTest(source=source):
                 _, _, text, offsets, _ = pq._get_tag_source_index(source)
@@ -347,6 +362,11 @@ class SourceTagTests(unittest.TestCase):
             ("“ \t ” 'Go.'", [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
             ("'Go.' “ \t ”", [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
             ('“ \t ” “ \t ”', [(1, 4), (7, 10)], {1: (4, 0), 7: (10, 1)}),
+            ('“\u00ad”', [(1, 2)], {2: (1, 0)}),
+            ('“\u2060”', [(1, 2)], {2: (1, 0)}),
+            ('“\u00ad\u2060”', [(1, 3)], {3: (1, 0)}),
+            ('“I”', [(1, 2)], {2: (1, 0)}),
+            ('“A”', [(1, 2)], {2: (1, 0)}),
         ):
             with self.subTest(source=source):
                 spans, index, *_ = pq._get_tag_source_index(source)
@@ -364,16 +384,30 @@ class SourceTagTests(unittest.TestCase):
                 with self.subTest(pad=pad, source=source):
                     self.assertEqual({}, get_attribution_tag_evidence(
                         self.FROZEN, source, {'MARA'}))
-        self.assertEqual({}, get_attribution_tag_evidence(
-            self.FROZEN, f'‘\ufeff{self.TEXT}’ Mara said.', {'MARA'}))
+        for pad in ('\ufeff', '\u200b', '\u200c', '\u200d', '\u2060', '\u00ad'):
+            for source in (
+                f'‘{pad}{self.TEXT}’ Mara said.',
+                f"'{pad}{self.TEXT}' Mara said.",
+            ):
+                with self.subTest(pad=pad, source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
         for ws in (' ', '\t', '\xa0', '\u202f'):
             for source in (
                 f'“{self.TEXT}{ws}” Mara said.',
                 f'“{ws}{self.TEXT}” Mara said.',
+                f'‘{self.TEXT}{ws}’ Mara said.',
+                f"'{self.TEXT}{ws}' Mara said.",
             ):
                 with self.subTest(ws=ws, source=source):
                     self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
                         self.FROZEN, source, {'MARA'}))
+        # One-character spoken spans remain indexed and matchable publicly.
+        for text in ('I', 'A'):
+            with self.subTest(text=text):
+                self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                    [{'type': 'SPOKEN', 'text': text}],
+                    f'“{text}” Mara said.', {'MARA'}))
         # A paragraph break inside a continuing quote needs a second opener.
         spans, index, *_ = pq._get_tag_source_index('“\u2029“Stop.”')
         self.assertEqual([(1, 8)], spans)
@@ -397,6 +431,7 @@ class SourceTagTests(unittest.TestCase):
             ('“Go.” ‘Wait.’ “Stay.” ‘Stop.’', ['Go.', 'Wait.', 'Stay.', 'Stop.']),
             ('“Go.”‘Wait.’', ['Go.', 'Wait.']),
             ('‘Wait.’“Go.”', ['Wait.', 'Go.']),
+            ('«First. ‘Second.» Third.’', []),
         ):
             with self.subTest(source=source):
                 try:
@@ -405,12 +440,17 @@ class SourceTagTests(unittest.TestCase):
                     self.fail(f'Crossing quotes must leave a usable index even if no spans remain: {error}')
                 self.assertEqual(expected, [source[a:b] for a, b in spans])
                 self.assertEqual({b: (a, pos) for pos, (a, b) in enumerate(spans)}, index)
+        # Guillemet crossings abstain publicly instead of falling back to paired spans.
+        self.assertEqual({}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': 'First. ‘Second.'}],
+            '«First. ‘Second.» Third.’ Mara said.', {'MARA'}))
 
     def test_tag_source_index_handles_single_quotes_and_crossings(self):
         for source in (
             f'‘{self.TEXT}’ Mara said.',
             f"'{self.TEXT}' Mara said.",
             f"Jo's hat fell. ‘{self.TEXT}’ Mara said.",
+            f"Jo's hat fell. '{self.TEXT}' Mara said.",
             f"Jo’s hat fell. ‘{self.TEXT}’ Mara said.",
             f"Jo’s hat fell. '{self.TEXT}' Mara said.",
             f"‘Wait.’ '{self.TEXT}' Mara said.",
