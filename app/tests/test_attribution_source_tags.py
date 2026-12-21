@@ -114,6 +114,10 @@ class SourceTagTests(unittest.TestCase):
             self.assertEqual(1, scan.call_count)
             self.assertEqual({}, get_attribution_tag_evidence(second, source + ' Good.', self.NAMES))
             self.assertEqual(2, scan.call_count)
+            # Evicting the previous book confirms maxsize=1.
+            self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                second, source, {'MARA'}, {'ELENA': 'MARA'}))
+            self.assertEqual(3, scan.call_count)
             plain = '“Good.” Elena said.'
             proof, _ = get_attribution_tag_proofs(second, plain, self.NAMES)
             self.assertIn(0, proof)
@@ -167,6 +171,557 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(prior=prior):
                 source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
                 self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_pins_boundaries_folding_case_and_period_spacing(self):
+        cases = (
+            # One-letter names and lone letters with combining marks stay blocked.
+            ('J came.', 'J', {}),
+            ('A\u0301 came.', 'A\u0301', {}),
+            ('A\u0903 came.', 'A\u0903', {}),
+            ('A\u20dd came.', 'A\u20dd', {}),
+            # Dotted and undotted names after or containing silent word characters.
+            ('The chil\u00add left. Jo.', 'Jo', {}),
+            ('The chil\u00add left. Jo arrived.', 'Jo', {0: 'JO'}),
+            ('Ki\u00adt came.', 'Kit', {0: 'KIT'}),
+            ('Ki\u2060t came.', 'Kit', {0: 'KIT'}),
+            ('The chil\u2060d left.', 'Jo', {}),
+            # Prefix and suffix word characters prevent matching a bare name.
+            ('_Kit came.', 'Kit', {}),
+            ('aKit came.', 'Kit', {}),
+            ("Jo's hat fell.", 'Jo', {}),
+            ('Jo’s hat fell.', 'Jo', {}),
+            ('Jo-Ann came.', 'Jo', {}),
+            ('Jo-Ann came.', 'Jo-Ann', {0: 'JO-ANN'}),
+            ("O'Neil came.", "O'Neil", {0: "O'NEIL"}),
+            ('O’Neil came.', 'O’Neil', {0: 'O’NEIL'}),
+            ("X'Jo came. Jo. Jo.", 'Jo', {}),
+            ('X’Jo came. Jo. Jo.', 'Jo', {}),
+            ('X-Jo came. Jo. Jo.', 'Jo', {}),
+            ('Jo_ came.', 'Jo', {}),
+            ('Jo2 came.', 'Jo', {}),
+            # Initial capitalization, NFC normalization, and Unicode casefolding.
+            # Two dotted forms satisfy attestation, so only isupper() blocks "bill"
+            # and the titlecase (Lt) initial "ǅ" while Lu initials pass.
+            ('The bill paid. Bill. Bill.', 'Bill', {}),
+            ('ǅo came. Ǆo. Ǆo.', 'Ǆo', {}),
+            ('Éd came.', 'Éd', {0: 'ÉD'}),
+            ('JO came.', 'Jo', {0: 'JO'}),
+            ('ÉD came.', 'Éd', {0: 'ÉD'}),
+            ('É came.', 'É', {}),
+            ('Éva came.', 'Éva', {0: 'ÉVA'}),
+            ('Ǆo came.', 'Ǆo', {0: 'ǄO'}),
+            ('jO came. Jo. Jo.', 'Jo', {}),
+            ('Ｊｏ came. Jo. Jo.', 'Jo', {}),
+            ('Aǰ came.', 'Aǰ', {0: 'AJ\u030c'}),
+            ('KIT came.', 'Kit', {0: 'KIT'}),
+            ('McLeod came.', 'McLeod', {0: 'MCLEOD'}),
+            ('Jose\u0301 came.', 'José', {0: 'JOSÉ'}),
+            ('José came.', 'Jose\u0301', {0: 'JOSE\u0301'}),
+            ('Straße came.', 'Straße', {0: 'STRASSE'}),
+            # Same-line period spacing, occurrence order, and adjacent punctuation.
+            ('Ben .', 'Ben', {}),
+            ('Ben\t.', 'Ben', {}),
+            ('Ben \t .', 'Ben', {}),
+            ('Ben  .', 'Ben', {}),
+            ('Ben\t\t.', 'Ben', {}),
+            ('Ben\t  \t  .', 'Ben', {}),
+            ('Ben...', 'Ben', {}),
+            ('Ben \n\t.', 'Ben', {0: 'BEN'}),
+            ('Ben\n.', 'Ben', {0: 'BEN'}),
+            ('Ben\r.', 'Ben', {0: 'BEN'}),
+            ('Ben\v.', 'Ben', {0: 'BEN'}),
+            ('Ben\f.', 'Ben', {0: 'BEN'}),
+            ('Ben\xa0.', 'Ben', {0: 'BEN'}),
+            ('Ben. Ben arrived.', 'Ben', {0: 'BEN'}),
+            ('Ben arrived. Ben.', 'Ben', {0: 'BEN'}),
+            ('Ben, waiting.', 'Ben', {0: 'BEN'}),
+            ('Ben’s hat fell.', 'Ben', {}),
+            ('Ben-hur arrived.', 'Ben', {}),
+            ('Jo.Vi', 'Vi', {0: 'VI'}),
+            ('Jo.2', 'Jo', {}),
+            ('“Jo.”', 'Jo', {}),
+            ('‘Jo.’', 'Jo', {}),
+            ('"Jo."', 'Jo', {}),
+            ("'Jo.'", 'Jo', {}),
+            ('«Jo.»', 'Jo', {}),
+        )
+        for prior, name, expected in cases:
+            with self.subTest(prior=prior, name=name):
+                source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
+                self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_only_spaces_and_tabs_can_separate_a_name_from_its_period(self):
+        # Other Unicode whitespace, invisible format characters and punctuation end the name.
+        for separator in ('\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
+                          '\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f'
+                          '\u2028\u2029\u202f\u205f\u3000\ufeff;:!?…．。'):
+            with self.subTest(separator=separator):
+                source = f'Ben{separator}. “{self.TEXT}” said Ben. Vale left.'
+                self.assertEqual({0: 'BEN'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_keys_preserve_the_whole_token_before_speaker_resolution(self):
+        import pass_quality as pq
+
+        # Roster and attestation checks can hide changes to the indexed spelling.
+        for source, expected in (
+            ('Jo. Wait. Jo', {'jo'}),
+            ('Jo. JO. ÉD. Éva. Ǆo. Jo\t .', set()),
+            ('jo ben éva ǅ ǅoo JoE', {'joe'}),
+            ('Jo\u00ad. Kit. Ben.', set()),
+            ('Jo\u00ad. J\u2060o. K\u00ad\u2060it', {'kit'}),
+            ('J É ẞ A\u0301\u20dd ǅo jO 中a', set()),
+            ('JO ÉD Éva Ǆo Ⅲo İo Βο Дя', {'jo', 'éd', 'éva', 'ǆo', 'ⅲo', 'i\u0307o', 'βο', 'дя'}),
+            # NFC composes the capital I before casefold expands it again.
+            ('I\u0307\u0316o', {'i\u0307\u0316o'}),
+            ('A-ı JoʼVi', {'a-ı', 'joʼvi'}),
+            ('E\u0301d Xı Aǰ Straße Ｊｏ', {'éd', 'xı', 'aj\u030c', 'strasse', 'ｊｏ'}),
+            ('2Jo _Jo xJo २Jo éJo', set()),
+            ('.Vi 2-Jo _-Bo -Ed', {'jo', 'bo', 'vi', 'ed'}),
+            ("2'Jo 2’Bo", {'jo', 'bo'}),
+            ("'Jo ’Bo", {'jo', 'bo'}),
+            ("A_ B2 C’ D' E-", {'a_', 'b2', 'c’', "d'", 'e-'}),
+            ('Aʼ A² A中 Aǅ AⅢ', {'aʼ', 'a²', 'a中', 'aǆ', 'aⅲ'}),
+            ('Jo_ Jo2 Jo२ Jo²', {'jo_', 'jo2', 'jo२', 'jo²'}),
+            ("Jo’ Jo' Jo- Jo’s Jo's Jo-Kit", {'jo’', "jo'", 'jo-', 'jo’s', "jo's", 'jo-kit'}),
+            ('Jo\u0903 Jo\u20dd Jo\U000e0100', {'jo\u0903', 'jo\u20dd', 'jo\U000e0100'}),
+            ('Alexandria-Silverstone', {'alexandria-silverstone'}),
+            ('Jo.Vi', {'vi'}),
+            ('Jo.2', set()),
+            ('“Jo.”', set()),
+            ('‘Jo.’', set()),
+            ('"Jo."', set()),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, pq._get_tag_source_index(source)[-1])
+
+        for separator in '‘‐‑–—·/:\u200b\u200c\u200d\t&(“”"\u201a\ufeff\u200e\u200f\u061c`\u2032':
+            with self.subTest(separator=separator):
+                self.assertEqual({'jo', 'vi'}, pq._get_tag_source_index(f'Jo{separator}Vi')[-1])
+
+    @staticmethod
+    def _combining_mark_runs():
+        import unicodedata
+
+        runs = []
+        start = end = None
+        for lo, hi in ((0x0300, 0x20000), (0xE0100, 0xE01F0)):
+            for cp in range(lo, hi):
+                if unicodedata.category(chr(cp)) in ('Mn', 'Mc', 'Me'):
+                    if start is None:
+                        start = end = cp
+                    elif cp == end + 1:
+                        end = cp
+                    else:
+                        runs.append((start, end))
+                        start = end = cp
+        if start is not None:
+            runs.append((start, end))
+        return runs
+
+    def test_undotted_index_keeps_words_joined_across_all_combining_mark_range_endpoints(self):
+        import unicodedata
+        import pass_quality as pq
+
+        # Compute every contiguous combining-mark run independently so deleting
+        # or shrinking any range or singleton in _TAG_WORD fails both direct
+        # index checks and public attribution checks.
+        runs = self._combining_mark_runs()
+
+        endpoints = []
+        for lo, hi in runs:
+            endpoints.append(chr(lo))
+            if hi != lo:
+                endpoints.append(chr(hi))
+
+        for required in ('\u0300', '\u0591', '\u0610', '\u1ab0',
+                         '\u1dc0', '\u20d0', '\ufe00', '\U000e0100'):
+            self.assertIn(required, endpoints)
+
+        parsed = []
+        chars = pq._COMBINING_MARK_CHARS
+        i = 0
+        while i < len(chars):
+            if i + 2 < len(chars) and chars[i + 1] == '-':
+                parsed.extend((chars[i], chars[i + 2]))
+                i += 3
+            else:
+                parsed.append(chars[i])
+                i += 1
+        self.assertEqual(endpoints, parsed)
+
+        for ch in endpoints:
+            token = f'Jo{ch}Vi'
+            expected_key = unicodedata.normalize('NFC', token).casefold()
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                undotted = pq._get_tag_source_index(token)[-1]
+                self.assertEqual({expected_key}, undotted)
+                self.assertNotIn('jo', undotted)
+                self.assertNotIn('vi', undotted)
+                source = f'{token} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_splits_words_across_all_outer_combining_mark_boundaries(self):
+        import re
+        import unicodedata
+        import pass_quality as pq
+        from silent_word_characters import SILENT_WORD_CHARACTERS
+
+        # Derive every code point immediately outside the contiguous
+        # combining-mark runs independently so widening any range or singleton
+        # in _TAG_WORD fails both direct index checks and public attribution
+        # checks.
+        runs = self._combining_mark_runs()
+        outer = []
+        for cp in sorted({bound for lo, hi in runs for bound in (lo - 1, hi + 1)
+                          if 0 <= bound <= 0x10FFFF and not 0xD800 <= bound <= 0xDFFF}):
+            ch = chr(cp)
+            if (unicodedata.category(ch) in ('Mn', 'Mc', 'Me')
+                    or ch in ("'", '’', '-')
+                    or ch in SILENT_WORD_CHARACTERS
+                    or re.fullmatch(r'\w', ch)):
+                continue
+            outer.append(ch)
+
+        for required in ('\u02ff', '\u0482', '\u05be', '\u061b',
+                         '\u0964', '\u1aaf', '\u20f1', '\ufe10'):
+            self.assertIn(required, outer)
+
+        for ch in outer:
+            token = f'Jo{ch}Vi'
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                undotted = pq._get_tag_source_index(token)[-1]
+                self.assertEqual({'jo', 'vi'}, undotted)
+                source = f'{token} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_skips_unicode_digits_before_word_connectors(self):
+        import unicodedata
+        import pass_quality as pq
+
+        # Non-ASCII decimal digits (Nd) must stay excluded from _TAG_WORD's leading
+        # class [^\W\d_]; otherwise a digit plus connector ('-', "'", '’') swallows
+        # the following name and the uppercase gate drops the whole token.
+        non_ascii_digits = [
+            chr(cp) for cp in range(0x80, 0x110000)
+            if unicodedata.category(chr(cp)) == 'Nd'
+        ]
+        sample_digits = (
+            '\u0968', '\u0662', '\u06f2', '\uff12', '\u09e8',
+            '\u0a68', '\u0be8', '\u0e52', '\U0001d7ce',
+        )
+        for required in sample_digits:
+            self.assertIn(required, non_ascii_digits)
+
+        for digit in non_ascii_digits:
+            self.assertEqual(
+                {'vi'}, pq._get_tag_source_index(f'{digit}-Vi')[-1],
+                f'U+{ord(digit):04X}',
+            )
+
+        for lead in (*sample_digits, '_'):
+            for connector in ('-', "'", '’'):
+                prefix = f'{lead}{connector}Vi arrived.'
+                with self.subTest(lead=f'U+{ord(lead):04X}', connector=connector):
+                    self.assertEqual({'vi'}, pq._get_tag_source_index(prefix)[-1])
+                    source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                    self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+        for digit in sample_digits:
+            prefix = f'{digit}Vi arrived.'
+            with self.subTest(attached=f'U+{ord(digit):04X}'):
+                self.assertEqual(set(), pq._get_tag_source_index(prefix)[-1])
+                source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_splits_words_across_bmp_non_word_punctuation_and_symbols(self):
+        import re
+        import unicodedata
+        import pass_quality as pq
+        from silent_word_characters import SILENT_WORD_CHARACTERS
+
+        # Derive every BMP non-word punctuation, dash, quote, connector, space/separator,
+        # symbol, format, and control character independently so adding any lookalike to
+        # _TAG_WORD's tail class or _TAG_PERIOD fails both direct and public checks.
+        categories = (
+            'Pd', 'Ps', 'Pe', 'Pi', 'Pf', 'Po', 'Pc',
+            'Sm', 'Sc', 'Sk', 'So', 'Zs', 'Zl', 'Zp', 'Cf', 'Cc',
+        )
+        non_word_chars = [
+            chr(cp) for cp in range(0x10000)
+            if unicodedata.category(chr(cp)) in categories
+            and unicodedata.category(chr(cp)) not in ('Mn', 'Mc', 'Me')
+            and chr(cp) not in ("'", '’', '-', '.')
+            and chr(cp) not in SILENT_WORD_CHARACTERS
+            and not re.fullmatch(r'\w', chr(cp))
+        ]
+        round7_chars = ('\u2212', '\uff0d', '\u30fb', '\u00ab', '\u2012')
+        for required in round7_chars:
+            self.assertIn(required, non_word_chars)
+
+        for ch in (*non_word_chars, '\U00010100', '\U00010101', '\U0001f642'):
+            self.assertEqual(
+                {'jo', 'vi'}, pq._get_tag_source_index(f'Jo{ch}Vi')[-1],
+                f'U+{ord(ch):04X}',
+            )
+
+        public_chars = []
+        seen = set()
+        for ch in non_word_chars:
+            cat = unicodedata.category(ch)
+            if (cat == 'Pd'
+                    or (cat in ('Pi', 'Pf') and ch != '\u201c')
+                    or (cat == 'Sm' and (ord(ch) < 0x100
+                                         or 0x2200 <= ord(ch) <= 0x22FF
+                                         or ord(ch) >= 0xFE00))):
+                if ch not in seen:
+                    seen.add(ch)
+                    public_chars.append(ch)
+        for ch in (
+            '\u00b7', '\u2027', '\u30fb', '\u22c5', '\uff65',
+            '(', '[', '{', '\uff08', ')', ']', '}', '\uff09',
+            ',', ';', ':', '!', '?', '/', '\u2024', '\u2026', '\u3002', '\uff0e',
+            '\u203f', '\u2040', '\uff3f',
+            ' ', '\xa0', '\u2000', '\u3000', '\u2028', '\u2029',
+            '$', '\u20ac', '^', '`', '\u00a9', '\u2605',
+            '\u200b', '\u200c', '\u200d', '\ufeff', '\t', '\n', '\r',
+            '\U00010100', '\U00010101', '\U0001f642',
+        ):
+            if ch not in seen:
+                seen.add(ch)
+                public_chars.append(ch)
+        for required in round7_chars:
+            self.assertIn(required, public_chars)
+
+        for ch in public_chars:
+            source = f'Jo{ch}Vi “{self.TEXT}” said Vi. Vale left.'
+            self.assertEqual(
+                {0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source),
+                f'U+{ord(ch):04X}',
+            )
+        # U+201C needs a matching closer so the following speech quote stays paired.
+        self.assertEqual(
+            {0: 'VI'},
+            get_attribution_tag_evidence(
+                self.FROZEN, f'Jo\u201cVi\u201d “{self.TEXT}” said Vi. Vale left.',
+            ),
+        )
+
+    def test_undotted_index_keeps_names_before_unicode_period_lookalikes(self):
+        import pass_quality as pq
+
+        # Only an ASCII period after horizontal spaces/tabs marks a dotted title.
+        self.assertEqual({'vale'}, pq._get_tag_source_index('Vi. Vale arrived.')[-1])
+        self.assertEqual(
+            {},
+            get_attribution_tag_evidence(
+                self.FROZEN, f'Vi. Vale arrived. “{self.TEXT}” said Vi. Vale left.',
+            ),
+        )
+
+        lookalikes = (
+            '\u2024', '\u2025', '\u2026', '\uff0e', '\u3002', '\ufe52', '\u06d4',
+            '\u0964', '\u0589', '\u1362', '\u16eb', '\u1803', '\u00b7', '\u2027',
+            '\u30fb', '\u22c5', '\uff61', '\ufe12', '\ufe50', '\ufe54', '\ufe55',
+            '\ufe56', '\ufe57',
+        )
+        for ch in lookalikes:
+            prefix = f'Vi{ch} Vale arrived.'
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                self.assertEqual({'vale', 'vi'}, pq._get_tag_source_index(prefix)[-1])
+                source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_source_index_maps_folded_text_back_to_raw_positions(self):
+        from array import array
+        import pass_quality as pq
+
+        for source, folded, positions in (
+            ('', '', []),
+            ('\u00ad\u2060', '', []),
+            ('Jo\u200bVi', 'Jo\u200bVi', [0, 1, 2, 3, 4]),
+            ('Jo\ufeffVi', 'Jo\ufeffVi', [0, 1, 2, 3, 4]),
+            ('J\u00ado\u200bV\u2060i', 'Jo\u200bVi', [0, 2, 3, 4, 6]),
+            ('\u2060J\u00ad\u2060o\u00ad', 'Jo', [1, 4]),
+            ('🙂Jo', '🙂Jo', [0, 1, 2]),
+            ('Jo\U000e0100', 'Jo\U000e0100', [0, 1, 2]),
+            ('🙂J\u00ado', '🙂Jo', [0, 1, 3]),
+        ):
+            with self.subTest(source=source):
+                _, _, text, offsets, _ = pq._get_tag_source_index(source)
+                self.assertEqual(folded, text)
+                self.assertEqual(positions, list(offsets))
+                # Keep identity offsets lazy and folded offsets compact and indexable.
+                if source == folded:
+                    self.assertIsInstance(offsets, range)
+                else:
+                    self.assertIsInstance(offsets, array)
+                    self.assertGreaterEqual(offsets.itemsize, 8)
+                    if offsets:
+                        self.assertIsInstance(offsets[0], int)
+
+    def test_quote_index_trims_only_horizontal_padding_inside_raw_spans(self):
+        import pass_quality as pq
+
+        # Only the first quote has removable padding; non-horizontal spaces and
+        # format/invisible characters stay untouched on both boundaries.
+        for pad in ('\n\r\v\f\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004'
+                    '\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f'
+                    '\u00ad\u034f\u061c\u180e\u2028\u205f\u2060\u3000\ufeff'):
+            with self.subTest(pad=pad):
+                source = f'“\t\xa0Go, \u202f” “{pad}Stop.{pad}”'
+                spans, index, *_ = pq._get_tag_source_index(source)
+                self.assertEqual([(1, 8), (11, 18)], spans)
+                self.assertEqual({6: (3, 0), 18: (11, 1)}, index)
+                padded_source = f'“ {pad}Stop.{pad} ”'
+                spans, index, *_ = pq._get_tag_source_index(padded_source)
+                self.assertEqual([(1, 10)], spans)
+                self.assertEqual({9: (2, 0)}, index)
+        # Asymmetric and multi-character horizontal padding trims each side independently.
+        for source, expected_spans, expected_index in (
+            ('“ \t\xa0\u202fStop.”', [(1, 10)], {10: (5, 0)}),
+            ('“Stop.\u202f\xa0\t ”', [(1, 10)], {6: (1, 0)}),
+            ('“\t Go, \xa0\u202f”', [(1, 9)], {6: (3, 0)}),
+            # Whitespace-only spans stay indexed with content_start > content_end;
+            # empty double quotes and whitespace-only single quotes produce no span.
+            ('\u201c \t \u201d', [(1, 4)], {1: (4, 0)}),
+            ('“ ”', [(1, 2)], {1: (2, 0)}),
+            ('“\t\xa0\u202f ”', [(1, 5)], {1: (5, 0)}),
+            ('“”', [], {}),
+            ('‘ \t ’', [], {}),
+            ("' \t '", [], {}),
+            ('“ \t ” “Go.”', [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ('“Go.” “ \t ”', [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ('“ \t ” ‘Go.’', [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ('‘Go.’ “ \t ”', [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ("“ \t ” 'Go.'", [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ("'Go.' “ \t ”", [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ('“ \t ” “ \t ”', [(1, 4), (7, 10)], {1: (4, 0), 7: (10, 1)}),
+            ('“\u00ad”', [(1, 2)], {2: (1, 0)}),
+            ('“\u2060”', [(1, 2)], {2: (1, 0)}),
+            ('“\u00ad\u2060”', [(1, 3)], {3: (1, 0)}),
+            ('“I”', [(1, 2)], {2: (1, 0)}),
+            ('“A”', [(1, 2)], {2: (1, 0)}),
+        ):
+            with self.subTest(source=source):
+                spans, index, *_ = pq._get_tag_source_index(source)
+                self.assertEqual(expected_spans, spans)
+                self.assertEqual(expected_index, index)
+        # Format/invisible characters are not quote padding in the public helper,
+        # while horizontal spaces on either side are trimmed.
+        for pad in ('\ufeff', '\u200b', '\u2060', '\u00ad'):
+            for source in (
+                f'“{self.TEXT}{pad}” Mara said.',
+                f'“{pad}{self.TEXT}” Mara said.',
+                f'“{self.TEXT}{pad} ” Mara said.',
+                f'“ {pad}{self.TEXT}” Mara said.',
+            ):
+                with self.subTest(pad=pad, source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
+        for pad in ('\ufeff', '\u200b', '\u200c', '\u200d', '\u2060', '\u00ad'):
+            for source in (
+                f'‘{pad}{self.TEXT}’ Mara said.',
+                f"'{pad}{self.TEXT}' Mara said.",
+            ):
+                with self.subTest(pad=pad, source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
+        for ws in (' ', '\t', '\xa0', '\u202f'):
+            for source in (
+                f'“{self.TEXT}{ws}” Mara said.',
+                f'“{ws}{self.TEXT}” Mara said.',
+                f'‘{self.TEXT}{ws}’ Mara said.',
+                f"'{self.TEXT}{ws}' Mara said.",
+            ):
+                with self.subTest(ws=ws, source=source):
+                    self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
+        # One-character spoken spans remain indexed and matchable publicly.
+        for text in ('I', 'A'):
+            with self.subTest(text=text):
+                self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                    [{'type': 'SPOKEN', 'text': text}],
+                    f'“{text}” Mara said.', {'MARA'}))
+        # A paragraph break inside a continuing quote needs a second opener.
+        spans, index, *_ = pq._get_tag_source_index('“\u2029“Stop.”')
+        self.assertEqual([(1, 8)], spans)
+        self.assertEqual({8: (1, 0)}, index)
+        spans, index, *_ = pq._get_tag_source_index('“Stop.\u2029”')
+        self.assertEqual([(1, 7)], spans)
+        self.assertEqual({7: (1, 0)}, index)
+
+    def test_quote_index_keeps_outer_siblings_and_discards_both_crossing_spans(self):
+        import pass_quality as pq
+
+        for source, expected in (
+            ('“First. ‘Second.” Third.’', []),
+            ('‘First. “Second.’ Third.”', []),
+            ('"First. ‘Second." Third.’', []),
+            ("'First. “Second.' Third.”", []),
+            ('“Wait.” ‘First. “Second.’ Third.” ‘Fourth.’', ['Wait.', 'Fourth.']),
+            ('“First. ‘Second.’ End.”', ['First. ‘Second.’ End.']),
+            ('‘First. “Second.” End.’', ['First. “Second.” End.']),
+            ('“First. ‘Second.” Third.’ “Fourth. ‘Fifth.” Sixth.’', []),
+            ('“Go.” ‘Wait.’ “Stay.” ‘Stop.’', ['Go.', 'Wait.', 'Stay.', 'Stop.']),
+            ('“Go.”‘Wait.’', ['Go.', 'Wait.']),
+            ('‘Wait.’“Go.”', ['Wait.', 'Go.']),
+            ('«First. ‘Second.» Third.’', []),
+        ):
+            with self.subTest(source=source):
+                try:
+                    spans, index, *_ = pq._get_tag_source_index(source)
+                except TypeError as error:
+                    self.fail(f'Crossing quotes must leave a usable index even if no spans remain: {error}')
+                self.assertEqual(expected, [source[a:b] for a, b in spans])
+                self.assertEqual({b: (a, pos) for pos, (a, b) in enumerate(spans)}, index)
+        # Guillemet crossings abstain publicly instead of falling back to paired spans.
+        self.assertEqual({}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': 'First. ‘Second.'}],
+            '«First. ‘Second.» Third.’ Mara said.', {'MARA'}))
+
+    def test_tag_source_index_handles_single_quotes_and_crossings(self):
+        for source in (
+            f'‘{self.TEXT}’ Mara said.',
+            f"'{self.TEXT}' Mara said.",
+            f"Jo's hat fell. ‘{self.TEXT}’ Mara said.",
+            f"Jo's hat fell. '{self.TEXT}' Mara said.",
+            f"Jo’s hat fell. ‘{self.TEXT}’ Mara said.",
+            f"Jo’s hat fell. '{self.TEXT}' Mara said.",
+            f"‘Wait.’ '{self.TEXT}' Mara said.",
+            f"'Wait.' ‘{self.TEXT}’ Mara said.",
+            f"‘Wait.’ ‘{self.TEXT}’ Mara said.",
+            f"'Wait.' '{self.TEXT}' Mara said.",
+            f'“Wait.” ‘{self.TEXT}’ Mara said.',
+            f"“Wait.” '{self.TEXT}' Mara said.",
+            f'"Wait." ‘{self.TEXT}’ Mara said.',
+            f'"Wait." \'{self.TEXT}\' Mara said.',
+            f'«Wait.» ‘{self.TEXT}’ Mara said.',
+            f"“Wait.” Jo's hat fell. ‘{self.TEXT}’ Mara said.",
+            f'“First. ‘Second.” Third.’ “{self.TEXT}” Mara said.',
+            f'“First. ‘Second.” Third.’ ‘{self.TEXT}’ Mara said.',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                    self.FROZEN, source, {'MARA'}))
+        # Straight apostrophe inside curly single-quoted speech keeps both marks present.
+        self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': "Bring Jo's silver lantern."}],
+            "‘Bring Jo's silver lantern.’ Mara said.", {'MARA'}))
+        # A plural possessive inside a single-quoted line needs paired_openers
+        # to locate the following double-quoted speech span.
+        possessive_source = '‘Bring the boys’ silver lantern,’ Mara said. “Now.”'
+        possessive_frozen = [{'type': 'SPOKEN', 'text': 'Bring the boys’ silver lantern,'}]
+        self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+            possessive_frozen, possessive_source, self.NAMES))
+
+        # At the 160-character limit the next opener still counts.
+        # Using its content start or closer puts it outside the reporting window.
+        for distance, expected in ((160, {0: 'MARA'}), (161, {})):
+            with self.subTest(distance=distance):
+                gap = ' Mara said.'.ljust(distance - 1)
+                source = f'“Wait.” ‘Bring the boys’ silver lantern,’{gap}“Now.” “Done.”'
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    possessive_frozen, source, self.NAMES))
 
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
@@ -366,7 +921,10 @@ class SourceTagTests(unittest.TestCase):
             {'type': 'SPOKEN', 'text': 'Stop.'},
         ]
         names = {'MARY', 'PORTER'}
-        for before, after in ((' ', ''), ('', ' '), ('', '\t')):
+        for before, after in (
+            (' ', ''), ('', ' '), ('\t', ''), ('', '\t'),
+            ('\xa0', ''), ('', '\xa0'), ('\u202f', ''), ('', '\u202f'),
+        ):
             source = f'Porter waited. “{before}Go,{after}” Mary said. “Stop.” End.'
             with self.subTest(before=before, after=after):
                 report = validate_attribution(
@@ -381,6 +939,8 @@ class SourceTagTests(unittest.TestCase):
                     frozen, [{'n': 0, 'speaker': 'MARY'}, {'n': 1, 'speaker': 'MARY'}],
                     source_text=source, known_names=names, established_names=names)
                 self.assertTrue(correct['passed'])
+                self.assertEqual({0: 'MARY', 1: 'MARY'},
+                                 get_attribution_tag_evidence(frozen, source, names))
 
     def test_continuation_own_tag_rule_and_broader_clause_verbs(self):
         names = {'NITA', 'KIT'}
