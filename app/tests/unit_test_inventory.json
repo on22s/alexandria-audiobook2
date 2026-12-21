@@ -2819,6 +2819,7 @@
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_malformed_counts_and_unsafe_next_destination_are_rejected"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_ignores_obsolete_visit_and_invalid_registry_without_claiming_idle"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_keeps_disclosure_nodes_and_withholds_eta_for_paused_manual_and_cancel"
+    , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_translates_llm_error_lines_and_preserves_non_error_filenames"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_read_failure_keeps_display_but_disables_continue_and_never_navigates"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_readiness_evidence_distinguishes_saved_metadata_and_historical_export_checks"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_script_recovery_candidate_is_navigation_only_and_has_no_eligibility_promise"
@@ -4606,6 +4607,8 @@
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_poll_generation_change_preserves_new_live_content_in_only_its_pane"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_response_order_does_not_select_shared_log_and_shared_pane_written_once"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_timestamp_ties_missing_times_empty_logs_and_failed_request_have_fixed_selection"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_index_loads_core_before_workbench_and_workspace"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_reattach_pollers_and_activity_sinks_translate_llm_errors_and_preserve_non_errors"
   ]
   , "test_completed_review_receipt": [
     "tests.test_completed_review_receipt.CompletedReviewReceiptTests.test_key_covers_prompts_parameters_profiles_context_and_sidecars"

@@ -110,8 +110,16 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             def __eq__(self, other):
                 return other == 'error.llm.auth'
 
+        class _EvilStrSubclass(str):
+            def __hash__(self):
+                return hash('error.llm.auth')
+
+            def __eq__(self, other):
+                return other == 'error.llm.auth'
+
         self.assertEqual({}, script.get_recovery_error_message('not-a-dict'))
         self.assertEqual({}, script.get_recovery_error_message({'message_key': _StringLikeKey()}))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
         self.assertEqual({}, script.get_recovery_error_message({'message_key': 'unknown'}))
         secret_body = 'SYNTHETIC_SECRET_PROVIDER_BODY'
         secret_value = 'SYNTHETIC_SECRET_VALUE'
@@ -128,6 +136,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
         rejected = [
             ('error.llm.effort_levels', {'levels': xss}),
             ('error.llm.effort_levels', {'levels': f'low, {secret_value}'}),
+            ('error.llm.effort_levels', {'levels': ''}),
             ('error.llm.effort_levels', {'levels': 'low, , high'}),
             ('error.llm.effort_levels', {'levels': 'low, high, '}),
             ('error.llm.effort_levels', {'levels': ['low']}),

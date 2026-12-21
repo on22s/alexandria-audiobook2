@@ -1539,7 +1539,7 @@
                 return null;
             }
             const levels = values.levels.split(',').map(part => part.trim());
-            if (!levels.length || levels.length > SCRIPT_EFFORT_LEVELS.length
+            if (levels.length > SCRIPT_EFFORT_LEVELS.length
                 || levels.some(level => !SCRIPT_EFFORT_LEVELS.includes(level))) {
                 return null;
             }
@@ -1582,8 +1582,11 @@
             return english;
         }
 
+        const SCRIPT_LLM_ERROR_LINE_RE = /^\s*(?:Error:|\[ERROR\]|[A-Za-z_]\w*Error:|pass \d+ \([^)\r\n]+\) failed on chunk \d+\/\d+:|\(error\.llm\.[a-z_]+\)\s*$)/;
+
         function formatTaskLogLine(line) {
-            if (typeof line !== 'string' || !line.includes('(error.llm.')) {
+            if (typeof line !== 'string' || !line.includes('(error.llm.')
+                || !SCRIPT_LLM_ERROR_LINE_RE.test(line)) {
                 return line;
             }
             return line.replace(/\(error\.llm\.[a-z_]+\)/g, match => {

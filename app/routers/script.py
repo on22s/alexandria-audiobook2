@@ -4561,7 +4561,7 @@ def get_recovery_error_message(record):
     if not isinstance(record, dict):
         return {}
     key = record.get("message_key")
-    if not isinstance(key, str) or key not in _REASONING_EFFORT_MESSAGES:
+    if type(key) is not str or key not in _REASONING_EFFORT_MESSAGES:
         return {}
     values = {}
     if key == "error.llm.effort_levels":
@@ -4570,7 +4570,7 @@ def get_recovery_error_message(record):
         if not isinstance(raw_levels, str):
             return {}
         levels = [part.strip() for part in raw_levels.split(",")]
-        if (not levels or len(levels) > len(SERVING_EFFORT_LEVELS)
+        if (len(levels) > len(SERVING_EFFORT_LEVELS)
                 or any(level not in SERVING_EFFORT_LEVELS for level in levels)):
             return {}
         values = {"levels": ", ".join(levels)}

@@ -185,6 +185,7 @@ for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
  assert(!panel.innerHTML.includes(xss));
  assert(!panel.innerHTML.includes('error.llm.local_optimize_failed'));
  assert(!panel.innerHTML.includes('error.llm.effort_levels'));
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:''}),null);
  assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, , high'}),null);
  assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high, '}),null);
  assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:Array(9).fill('low').join(', ')}),null);
@@ -198,6 +199,23 @@ for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
  assert.strictEqual(ctx.formatScriptLlmError(null,{}),null);
  assert.strictEqual(ctx.formatTaskLogLine('Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.evil_provider)'),'Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.evil_provider)');
  assert.strictEqual(ctx.formatTaskLogLine('Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.local_optimize_failed)'),'Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.local_optimize_failed)');
+ // Positive error-line patterns rewrite allowlisted parenthesized tokens.
+ assert.strictEqual(ctx.formatTaskLogLine('  Error: (error.llm.not_found)'),`  Error: (${catalogs['es-419'].messages['error.llm.not_found']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('[ERROR] (error.llm.unsupported_parameter)'),`[ERROR] (${catalogs['es-419'].messages['error.llm.unsupported_parameter']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('RuntimeError: (error.llm.effort_levels)'),`RuntimeError: (${catalogs['es-419'].messages['error.llm.effort_unsupported']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('APIError: (error.llm.thinking_disabled)'),`APIError: (${catalogs['es-419'].messages['error.llm.thinking_disabled']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('pass 1 (segment) failed on chunk 1/5: auth (error.llm.auth) (HTTP 401 Unauthorized)'),`pass 1 (segment) failed on chunk 1/5: auth (${catalogs['es-419'].messages['error.llm.auth']}) (HTTP 401 Unauthorized)`);
+ assert.strictEqual(ctx.formatTaskLogLine('(error.llm.effort_unsupported)'),`(${catalogs['es-419'].messages['error.llm.effort_unsupported']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('Error: first (error.llm.auth) and second (error.llm.not_found)'),`Error: first (${catalogs['es-419'].messages['error.llm.auth']}) and second (${catalogs['es-419'].messages['error.llm.not_found']})`);
+ // Non-error lines and malformed tokens stay untouched.
+ assert.strictEqual(ctx.formatTaskLogLine('Loading book: my_novel_(error.llm.auth).epub'),'Loading book: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('Saved file: report_(error.llm.not_found).txt'),'Saved file: report_(error.llm.not_found).txt');
+ assert.strictEqual(ctx.formatTaskLogLine('Info: ignoring literal (error.llm.auth) token'),'Info: ignoring literal (error.llm.auth) token');
+ assert.strictEqual(ctx.formatTaskLogLine('Note: Error: my_novel_(error.llm.auth).epub'),'Note: Error: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('first (error.llm.auth) and second (error.llm.not_found)'),'first (error.llm.auth) and second (error.llm.not_found)');
+ assert.strictEqual(ctx.formatTaskLogLine('Error: (error.llm.AUTH)'),'Error: (error.llm.AUTH)');
+ assert.strictEqual(ctx.formatTaskLogLine('Error: ( error.llm.auth )'),'Error: ( error.llm.auth )');
+ assert.strictEqual(ctx.formatTaskLogLine(''),'');
  assert.strictEqual(ctx.formatTaskLogLine(null),null);
  ctx.createTaskLogRenderer(logEl)({run_id:'neg',running:false,logs:[`Error: pass 1 (segment) failed on chunk 1/1: auth (error.llm.auth) ${xss}`]});
  assert(logEl.innerText.includes(catalogs['es-419'].messages['error.llm.auth']));

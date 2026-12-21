@@ -311,3 +311,45 @@ finished=true;
  const count=requests.length;context.currentTabName='setup';await context.refreshWorkspaceMonitor();assert.equal(requests.length,count);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
+
+    def test_monitor_translates_llm_error_lines_and_preserves_non_error_filenames(self):
+        self.run_js(r'''
+(async()=>{
+ const i18nDir=require('path').join(require('path').dirname(process.argv[1]),'..','i18n');
+ const catalogs={};
+ for(const loc of ['en','es-419']){
+  const raw=JSON.parse(fs.readFileSync(require('path').join(i18nDir,`ui.${loc}.json`),'utf8'));
+  const messages={};for(const [k,v] of Object.entries(raw)){if(k!=='_meta'){messages[k]=v;}}
+  catalogs[loc]={meta:raw._meta||{},messages};
+ }
+ const coreSrc=fs.readFileSync(process.argv[2],'utf8');
+ const slice=(a,b)=>{const i=coreSrc.indexOf(a),j=coreSrc.indexOf(b,i);assert(i>=0&&j>i,'missing '+a);return coreSrc.slice(i,j);};
+ vm.runInContext(slice('function formatServerValues(','function getBracketRoleLabels('),context);
+ vm.runInContext(slice('const SCRIPT_LLM_ERROR_MESSAGES =','// --- Setup Tab ---'),context);
+ const filenameLine='Loading book: my_novel_(error.llm.auth).epub';
+ const authLine='Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
+ const levelsLine='Error: pass 1 (segment) failed on chunk 1/5: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)';
+ for(const [locale,override,expectLoc] of [
+  ['es-419',catalogs['es-419'],'es-419'],
+  ['es-419',{meta:{},messages:{}},'en'],
+  ['en',null,'en'],
+ ]){
+  if(override){vm.runInContext(`uiCatalogs.set('es-419', ${JSON.stringify(override)});`,context);}
+  vm.runInContext(`uiLocale = ${JSON.stringify(locale)};`,context);
+  responses['/api/status']={script:{running:false,ownership_unconfirmed:true}};
+  responses['/api/status/script']={running:false,status:'failed',ownership_unconfirmed:true,logs:[filenameLine,levelsLine,authLine]};
+  await context.refreshWorkspaceMonitor();
+  const view=vm.runInContext('workspaceTaskViews.get("script")',context);
+  const authMsg=catalogs[expectLoc].messages['error.llm.auth'];
+  const effortMsg=catalogs[expectLoc].messages['error.llm.effort_unsupported'];
+  const [gotFilename,gotLevels,gotAuth]=view.logs.textContent.split('\n');
+  assert.strictEqual(gotFilename,filenameLine,`${locale} logs rewrote non-error filename`);
+  assert(gotLevels.includes(effortMsg),`${locale} logs missing effort fallback translation`);
+  assert(!gotLevels.includes('(error.llm.effort_levels)'),`${locale} logs leaked raw effort_levels key`);
+  assert(gotAuth.includes(authMsg),`${locale} logs missing auth translation`);
+  assert(!gotAuth.includes('(error.llm.auth)'),`${locale} logs leaked raw auth key`);
+  assert(view.activity.textContent.includes(authMsg),`${locale} activity missing auth translation`);
+  assert(!view.activity.textContent.includes('(error.llm.auth)'),`${locale} activity leaked raw auth key`);
+ }
+})().catch(e=>{console.error(e);process.exitCode=1;});
+''')
