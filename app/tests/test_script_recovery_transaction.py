@@ -102,7 +102,17 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
 
     def test_all_passes_expose_only_allowlisted_llm_error_messages_without_provider_body(self):
         import llm_provider
+
+        class _StringLikeKey:
+            def __hash__(self):
+                return hash('error.llm.auth')
+
+            def __eq__(self, other):
+                return other == 'error.llm.auth'
+
         self.assertEqual({}, script.get_recovery_error_message('not-a-dict'))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': _StringLikeKey()}))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': 'unknown'}))
         secret_body = 'SYNTHETIC_SECRET_PROVIDER_BODY'
         secret_value = 'SYNTHETIC_SECRET_VALUE'
         xss = '<img src=x onerror=alert(1)>'
@@ -113,6 +123,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             ('error.llm.effort_unsupported', {}),
             ('error.llm.thinking_disabled', {}),
             ('error.llm.effort_levels', {'levels': 'low, high'}),
+            ('error.llm.effort_levels', {'levels': ', '.join(llm_provider.SERVING_EFFORT_LEVELS)}),
         ]
         rejected = [
             ('error.llm.effort_levels', {'levels': xss}),
@@ -129,6 +140,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             ('constructor', {}),
             (None, {}),
             (123, {}),
+            (['error.llm.auth'], {}),
         ]
         app = FastAPI()
         app.include_router(script.router)
