@@ -569,8 +569,12 @@
     , "tests.test_argparse_help_strings.ArgparseHelpStringTest.test_the_check_recognises_the_shapes_it_must_allow"
   ]
   , "test_arm_audio_statistics": [
-    "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
+    "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_cli_keeps_readable_audio_when_history_is_corrupt"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_clip_selection_and_stats_reject_nonregular_wav_entries"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_dnsmos_stats_missing_speechmos_does_not_open_or_leak_fd"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_one_complete_pair_is_accepted"
+    , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_regular_file_sha256_rejects_nonregular_and_toctou_without_blocking"
   ]
   , "test_artifact_provenance_integrity": [
     "tests.test_artifact_provenance_integrity.ArtifactIntegrityTests.test_tracked_artifacts_are_parseable_reproducible_and_consistent"
@@ -22822,6 +22826,37 @@
     , "tests.test_thunder_fold_swap.FoldSwapTests.test_issue_example_precedes_the_question_in_reading_order"
     , "tests.test_thunder_fold_swap.FoldSwapTests.test_keep_last_2000_characters_even_when_boundary_splits_an_entry"
     , "tests.test_thunder_fold_swap.FoldSwapTests.test_mixed_context_matches_app_on_both_sides"
+  ]
+  , "test_tight_selection": [
+    "tests.test_tight_selection.TightSelectionTests.test_all_five_chains_dispatch_exact_campaign_arms_and_share_builds"
+    , "tests.test_tight_selection.TightSelectionTests.test_all_five_chains_pass_configured_training_hyperparams"
+    , "tests.test_tight_selection.TightSelectionTests.test_bad_build_receipts_preserve_the_reason_for_refusal"
+    , "tests.test_tight_selection.TightSelectionTests.test_chains_recover_interrupts_extend_history_repair_partials_and_continue_past_missing"
+    , "tests.test_tight_selection.TightSelectionTests.test_cli_refuses_unknown_destinations_and_incomplete_stages"
+    , "tests.test_tight_selection.TightSelectionTests.test_cli_subcommands_exit_codes_and_output_contract"
+    , "tests.test_tight_selection.TightSelectionTests.test_cli_train_and_runners_handle_failures_and_concurrent_campaigns"
+    , "tests.test_tight_selection.TightSelectionTests.test_concurrent_wide_and_finish_share_one_training_and_six_valid_gates"
+    , "tests.test_tight_selection.TightSelectionTests.test_each_pair_campaign_publishes_from_a_clean_root"
+    , "tests.test_tight_selection.TightSelectionTests.test_empty_lists_malformed_rows_and_failed_builders"
+    , "tests.test_tight_selection.TightSelectionTests.test_ensure_arm_adapter_locks_reuses_and_cleans_failed_training"
+    , "tests.test_tight_selection.TightSelectionTests.test_extension_build_action_and_prepare_recovery"
+    , "tests.test_tight_selection.TightSelectionTests.test_gate_replacement_between_reads_cannot_supply_a_score"
+    , "tests.test_tight_selection.TightSelectionTests.test_interrupted_extension_preserves_pair_and_retries"
+    , "tests.test_tight_selection.TightSelectionTests.test_keys_separate_gate_lengths_while_sharing_builds"
+    , "tests.test_tight_selection.TightSelectionTests.test_matching_history_reuses_and_extends_without_clobbering_legacy_gates"
+    , "tests.test_tight_selection.TightSelectionTests.test_missing_corrupt_and_ambiguous_receipts_cannot_select_a_score"
+    , "tests.test_tight_selection.TightSelectionTests.test_orphaned_trainer_retains_arm_lock_after_wrapper_sigkill"
+    , "tests.test_tight_selection.TightSelectionTests.test_publication_and_preparation_failures_stop_before_training"
+    , "tests.test_tight_selection.TightSelectionTests.test_publish_refuses_staged_receipt_with_mismatched_seed"
+    , "tests.test_tight_selection.TightSelectionTests.test_reader_counts_only_identical_unstamped_history_once"
+    , "tests.test_tight_selection.TightSelectionTests.test_reader_keeps_both_rows_when_training_folder_contains_nonregular_entries"
+    , "tests.test_tight_selection.TightSelectionTests.test_rejects_unsupported_selection_arm"
+    , "tests.test_tight_selection.TightSelectionTests.test_resume_remeasures_only_invalid_arms_and_requires_tight_for_extensions"
+    , "tests.test_tight_selection.TightSelectionTests.test_shared_build_reuses_dataset_across_gate_lengths_and_counts_once"
+    , "tests.test_tight_selection.TightSelectionTests.test_staged_builder_publish_is_atomic_and_recovers_after_interrupt"
+    , "tests.test_tight_selection.TightSelectionTests.test_staged_training_isolates_checkpoint_journals_and_recovers_all_crash_phases"
+    , "tests.test_tight_selection.TightSelectionTests.test_stale_or_ambiguous_gate_never_authorizes_history"
+    , "tests.test_tight_selection.TightSelectionTests.test_unreadable_measurement_evidence_leaves_its_arm_pending"
   ]
   , "test_time_skip_traits": [
     "tests.test_time_skip_traits.TimeSkipScorerTest.test_a_correct_timeline_passes_and_an_adult_mind_fails"
