@@ -102,6 +102,89 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
             self.assertEqual(expected_flags, opened_flags[0])
             self.assertEqual(1, len(closed_fds))
 
+            # Full multi-block digest must read past the first 1 MiB chunk.
+            import hashlib
+            prefix = b"a" * (1024 * 1024)
+            large_a = root / "large_a.bin"
+            large_b = root / "large_b.bin"
+            payload_a = prefix + b"tail-one"
+            payload_b = prefix + b"tail-two"
+            large_a.write_bytes(payload_a)
+            large_b.write_bytes(payload_b)
+            self.assertEqual(hashlib.sha256(payload_a).hexdigest(), stats._regular_file_sha256(large_a))
+            self.assertNotEqual(stats._regular_file_sha256(large_a), stats._regular_file_sha256(large_b))
+
+            # OSError from lstat/open/fstat returns None without leaking an fd.
+            with mock.patch.object(os, "lstat", side_effect=OSError("gone")):
+                self.assertIsNone(stats._open_regular_file(regular))
+            with mock.patch.object(os, "open", side_effect=PermissionError("denied")):
+                self.assertIsNone(stats._open_regular_file(regular))
+            closed_fds.clear()
+            with mock.patch.object(os, "open", side_effect=track_open), \
+                    mock.patch.object(os, "fstat", side_effect=OSError("fstat failed")), \
+                    mock.patch.object(os, "close", side_effect=track_close):
+                self.assertIsNone(stats._open_regular_file(regular))
+            self.assertEqual(1, len(closed_fds))
+
+    def test_clip_selection_and_stats_reject_nonregular_wav_entries(self):
+        import numpy as np
+        from experiments import arm_audio_statistics as stats
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            arm_dir = root / "control"
+            train = arm_dir / "train"
+            train.mkdir(parents=True)
+            for idx in range(6):
+                with wave.open(str(train / f"clip_{idx}.wav"), "wb") as clip:
+                    clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                    clip.writeframes(b"\x00\x10" * 4096)
+            regular = train / "clip_0.wav"
+            subdir = train / "subdir.wav"
+            subdir.mkdir()
+            nonregular = [subdir]
+            try:
+                dangling = train / "dangling.wav"
+                dangling.symlink_to(root / "missing.wav")
+                sym_file = train / "sym_file.wav"
+                sym_file.symlink_to(regular)
+                nonregular.extend([dangling, sym_file])
+            except OSError:
+                pass
+            if hasattr(os, "mkfifo"):
+                pipe = train / "abandoned.wav"
+                os.mkfifo(pipe)
+                nonregular.append(pipe)
+                try:
+                    sym_pipe = train / "sym_fifo.wav"
+                    sym_pipe.symlink_to(pipe)
+                    nonregular.append(sym_pipe)
+                except OSError:
+                    pass
+
+            for entry in nonregular:
+                self.assertIsNone(stats.clip_stats(entry), entry)
+                self.assertIsNone(stats.dnsmos_stats(entry), entry)
+
+            self.assertIsNotNone(stats.clip_stats(regular))
+
+            fake_fifo = mock.Mock(st_mode=stat.S_IFIFO | 0o644)
+            closed_fds = []
+            real_close = os.close
+            with mock.patch.object(os, "fstat", return_value=fake_fifo), \
+                    mock.patch.object(os, "close", side_effect=lambda fd: (closed_fds.append(fd), real_close(fd))):
+                self.assertIsNone(stats.clip_stats(regular))
+                self.assertIsNone(stats.dnsmos_stats(regular))
+            self.assertEqual(2, len(closed_fds))
+
+            # Both --sample 0 and positive --sample skip all non-regular entries.
+            mean_all, count_all = stats.arm_mean(str(arm_dir), 0, np.random.default_rng(1))
+            self.assertIsNotNone(mean_all)
+            self.assertEqual(6, count_all)
+            mean_sampled, count_sampled = stats.arm_mean(str(arm_dir), 5, np.random.default_rng(2))
+            self.assertIsNotNone(mean_sampled)
+            self.assertEqual(5, count_sampled)
+
 
 if __name__ == "__main__":
     unittest.main()

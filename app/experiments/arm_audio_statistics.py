@@ -47,11 +47,46 @@ from experiments.provenance import provenance  # noqa: E402
 from tight_selection import get_build_key, read_selection_build  # noqa: E402
 
 
+def _is_regular_path(path):
+    """Return True only when path itself is a regular file (never follows symlinks)."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _open_regular_file(path):
+    """Open a regular file without following symlinks or blocking on FIFOs."""
+    if not _is_regular_path(path):
+        return None
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        return handle
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def clip_stats(path):
     """-> dict of signal statistics for one wav, or None if unreadable."""
     import soundfile as sf
+    handle = _open_regular_file(path)
+    if handle is None:
+        return None
     try:
-        y, sr = sf.read(path, dtype="float64", always_2d=False)
+        with handle:
+            y, sr = sf.read(handle, dtype="float64", always_2d=False)
     except Exception:
         return None
     if y.ndim > 1:
@@ -98,9 +133,13 @@ DNSMOS_FEATURES = ["ovrl_mos", "sig_mos", "bak_mos"]
 def dnsmos_stats(path):
     """-> DNSMOS scores for one clip, or None. Requires 16 kHz."""
     import soundfile as sf
+    handle = _open_regular_file(path)
+    if handle is None:
+        return None
     from speechmos import dnsmos
     try:
-        y, sr = sf.read(path, dtype="float32", always_2d=False)
+        with handle:
+            y, sr = sf.read(handle, dtype="float32", always_2d=False)
     except Exception:
         return None
     if y.ndim > 1:
@@ -119,7 +158,10 @@ def dnsmos_stats(path):
 
 
 def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
-    wavs = sorted(glob.glob(os.path.join(arm_dir, "train", "*.wav")))
+    wavs = [
+        path for path in sorted(glob.glob(os.path.join(arm_dir, "train", "*.wav")))
+        if _is_regular_path(path)
+    ]
     if not wavs:
         return None, 0
     if sample and len(wavs) > sample:
@@ -143,23 +185,14 @@ def arm_mean(arm_dir, sample, rng, with_dnsmos=False):
 
 def _regular_file_sha256(path):
     """Hash a regular file without following symlinks or blocking on FIFOs."""
-    if not stat.S_ISREG(os.lstat(path).st_mode):
+    handle = _open_regular_file(path)
+    if handle is None:
         return None
-    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
-             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    fd = os.open(path, flags)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        digest = hashlib.sha256()
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        return digest.hexdigest()
-    finally:
-        if fd >= 0:
-            os.close(fd)
+    digest = hashlib.sha256()
+    with handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _same_training_files(first, second, arms):

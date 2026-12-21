@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 
 from experiments.provenance import file_sha256
 from experiments.verify_adapter_identity import get_completed_identity_gate
@@ -197,12 +199,21 @@ def _has_complete_adapter(adapter_dir):
     return adapter_dir.is_dir() and all((adapter_dir / name).is_file() for name in _ADAPTER_FILES)
 
 
-def _run_training_command(command, log_handle):
+def _run_training_command(command, log_handle, lock_fd=None):
     argv = list(command)
     if os.name == "nt" and os.path.isfile(argv[0]):
         with open(argv[0], "rb") as handle:
             if handle.read(2) == b"#!":
                 argv = [shutil.which("sh") or "sh", *argv]
+    if lock_fd is not None and os.name != "nt":
+        return subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            check=False,
+            pass_fds=(lock_fd,),
+        ).returncode
     return subprocess.run(
         argv,
         stdin=subprocess.DEVNULL,
@@ -210,6 +221,74 @@ def _run_training_command(command, log_handle):
         stderr=subprocess.STDOUT,
         check=False,
     ).returncode
+
+
+def _find_output_dir_arg(argv):
+    matches = []
+    for index, token in enumerate(argv):
+        if token == "--output_dir":
+            if index + 1 >= len(argv):
+                raise SelectionPlanError("Missing value for --output_dir")
+            matches.append((index + 1, False, argv[index + 1]))
+        elif token.startswith("--output_dir="):
+            matches.append((index, True, token.split("=", 1)[1]))
+    if len(matches) > 1:
+        raise SelectionPlanError("Ambiguous --output_dir in training command")
+    return matches[0] if matches else None
+
+
+def _snapshot_adapter_entries(adapter_dir):
+    if not adapter_dir.is_dir() or adapter_dir.is_symlink():
+        return None
+    entries = set()
+    for root, dirs, files in os.walk(adapter_dir, followlinks=False):
+        rel_root = Path(root).relative_to(adapter_dir)
+        for name in dirs:
+            entries.add(rel_root / name)
+        for name in files:
+            entries.add(rel_root / name)
+    return entries
+
+
+def _cleanup_new_adapter_entries(adapter_dir, preexisting):
+    if adapter_dir.is_symlink() or not adapter_dir.is_dir():
+        return
+    if preexisting is None:
+        shutil.rmtree(adapter_dir)
+        return
+    for root, dirs, files in os.walk(adapter_dir, topdown=False, followlinks=False):
+        rel_root = Path(root).relative_to(adapter_dir)
+        for name in files:
+            rel = rel_root / name
+            if rel not in preexisting:
+                (Path(root) / name).unlink()
+        for name in dirs:
+            rel = rel_root / name
+            path = Path(root) / name
+            if rel not in preexisting:
+                if path.is_symlink():
+                    path.unlink()
+                else:
+                    path.rmdir()
+
+
+def _publish_staged_adapter(stage_dir, adapter_dir):
+    if adapter_dir.is_symlink():
+        raise SelectionPlanError(f"Refusing symlinked adapter directory {adapter_dir}")
+    if adapter_dir.exists() and not adapter_dir.is_dir():
+        raise SelectionPlanError(f"Refusing non-directory adapter path {adapter_dir}")
+    backup_dir = None
+    if adapter_dir.exists():
+        backup_dir = adapter_dir.parent / f".adapter_backup_{uuid.uuid4().hex}"
+        os.rename(adapter_dir, backup_dir)
+    try:
+        os.rename(stage_dir, adapter_dir)
+    except BaseException:
+        if backup_dir is not None and backup_dir.exists() and not os.path.lexists(adapter_dir):
+            os.rename(backup_dir, adapter_dir)
+        raise
+    if backup_dir is not None and backup_dir.exists():
+        shutil.rmtree(backup_dir)
 
 
 def ensure_arm_adapter(runtime, tag, arm, log_path, command):
@@ -228,17 +307,57 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
         raise SelectionPlanError(f"Missing selection arm directory {tag}/{arm}")
     adapter_dir = arm_dir / "adapter"
     log_target = Path(log_path)
-    with file_lock(build_dir / f".train_{arm}", timeout=float("inf")):
-        if _has_complete_adapter(adapter_dir):
-            return False, 0, True
-        log_target.parent.mkdir(parents=True, exist_ok=True)
-        with open(log_target, "wb") as log_handle:
-            trc = _run_training_command(command, log_handle)
-        if trc != 0:
-            if adapter_dir.is_dir() and not adapter_dir.is_symlink():
-                shutil.rmtree(adapter_dir)
-            return True, trc, False
-        return True, 0, _has_complete_adapter(adapter_dir)
+    lock_path = build_dir / f".train_{arm}.lock"
+    with open(lock_path, "a+b") as lock_handle:
+        with file_lock(build_dir / f".train_{arm}", timeout=float("inf"),
+                       lock_handle=lock_handle):
+            if _has_complete_adapter(adapter_dir):
+                return False, 0, True
+            run_argv = list(command)
+            output_match = _find_output_dir_arg(run_argv)
+            stage_dir = None
+            preexisting_existed = os.path.lexists(adapter_dir)
+            preexisting_entries = None
+            lock_fd = lock_handle.fileno() if os.name != "nt" else None
+            try:
+                if output_match is not None:
+                    out_index, has_equals, out_value = output_match
+                    if Path(os.path.abspath(out_value)) != Path(os.path.abspath(adapter_dir)):
+                        raise SelectionPlanError(
+                            "Training command --output_dir does not match arm adapter directory"
+                        )
+                    if adapter_dir.is_symlink():
+                        raise SelectionPlanError(f"Refusing symlinked adapter directory {tag}/{arm}")
+                    if adapter_dir.exists() and not adapter_dir.is_dir():
+                        raise SelectionPlanError(f"Refusing non-directory adapter path {tag}/{arm}")
+                    stage_dir = Path(tempfile.mkdtemp(prefix=".adapter_stage_", dir=arm_dir))
+                    run_argv[out_index] = f"--output_dir={stage_dir}" if has_equals else str(stage_dir)
+                else:
+                    preexisting_entries = (
+                        _snapshot_adapter_entries(adapter_dir) if preexisting_existed else None
+                    )
+                log_target.parent.mkdir(parents=True, exist_ok=True)
+                with open(log_target, "wb") as log_handle:
+                    trc = _run_training_command(run_argv, log_handle, lock_fd=lock_fd)
+                if stage_dir is not None:
+                    if trc != 0:
+                        return True, trc, False
+                    if not _has_complete_adapter(stage_dir):
+                        return True, 0, False
+                    _publish_staged_adapter(stage_dir, adapter_dir)
+                    stage_dir = None
+                    return True, 0, True
+                if trc != 0:
+                    if preexisting_existed:
+                        if preexisting_entries is not None:
+                            _cleanup_new_adapter_entries(adapter_dir, preexisting_entries)
+                    else:
+                        _cleanup_new_adapter_entries(adapter_dir, None)
+                    return True, trc, False
+                return True, 0, _has_complete_adapter(adapter_dir)
+            finally:
+                if stage_dir is not None and stage_dir.exists():
+                    shutil.rmtree(stage_dir)
 
 
 def _main(argv):

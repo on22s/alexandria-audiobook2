@@ -559,7 +559,8 @@ elif 'app/train_lora.py' in sys.argv:
             print(json.dumps(sys.argv[1:]), file=log)
         sys.exit(0)
     if (os.environ.get('RACE_CAMPAIGN') == 'finish'
-            and str(out).replace('\\\\', '/').endswith('/control/adapter')):
+            and Path(out).parent.name == 'control'
+            and Path(out).parent.parent.name.endswith('_s20260905')):
         import time
         Path('finish-training').touch()
         deadline = time.monotonic() + 15
@@ -630,6 +631,16 @@ else:
             self.assertEqual(self.gates / f"tight_gate__{gate_key}__{arm}.json",
                              Path(cmd[cmd.index("--out") + 1]))
 
+    def _assert_train_hyperparams(self, commands):
+        train_calls = [cmd for cmd in commands if "app/train_lora.py" in cmd]
+        self.assertTrue(train_calls)
+        for cmd in train_calls:
+            self.assertEqual("6", cmd[cmd.index("--epochs") + 1])
+            self.assertEqual("1e-06", cmd[cmd.index("--lr") + 1])
+            self.assertEqual("64", cmd[cmd.index("--lora_r") + 1])
+            self.assertEqual("128", cmd[cmd.index("--lora_alpha") + 1])
+            self.assertEqual("8", cmd[cmd.index("--gradient_accumulation_steps") + 1])
+
     def test_all_five_chains_dispatch_exact_campaign_arms_and_share_builds(self):
         repo, runtime, interpreter = self._setup_chain_fixture()
         (runtime / "tight_selection_books.json").write_text(json.dumps({
@@ -681,6 +692,28 @@ else:
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual([], commands)
                 self.write_gate(build_5, gate_5_6, "control", 6)
+
+    def test_all_five_chains_pass_configured_training_hyperparams(self):
+        repo, runtime, interpreter = self._setup_chain_fixture()
+        (runtime / "tight_selection_books.json").write_text(json.dumps({
+            "books": [{"dataset": self.first.name, "book": self.book.name, "tag": self.first.name}]}))
+        for name, ext in (
+            ("tight_selection_finish_seed1_20260905", None),
+            ("tight_selection_wide_20260905", None),
+            ("tight_selection_wide_20260905b", None),
+            ("half_arm_20260905", "half"),
+            ("middle_arm_20260905", "middle"),
+        ):
+            with self.subTest(chain=name):
+                if self.work.exists():
+                    shutil.rmtree(self.work)
+                for path in self.gates.glob("*.json"):
+                    path.unlink()
+                if ext is not None:
+                    self.record(self.legacy)
+                result, commands = self._run_chain(repo, runtime, interpreter, name)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self._assert_train_hyperparams(commands)
 
     def test_chains_recover_interrupts_extend_history_repair_partials_and_continue_past_missing(self):
         repo, runtime, interpreter = self._setup_chain_fixture()
@@ -954,7 +987,18 @@ else:
                     self.assertEqual([], commands)
             result, commands = self._run_chain(*fixture, name, {"REAL_BUILD": "1"})
             self.assertEqual(0, result.returncode, result.stderr)
-            self.assertIn(arm, json.loads(receipt.read_bytes())["arms"])
+            updated = json.loads(receipt.read_bytes())
+            self.assertEqual(20260905, updated.get("seed"))
+            self.assertEqual(selection.get_selection_input(self.first, self.book, 20260905),
+                             updated.get("selection_input"))
+            self.assertEqual("Old_tag_s20260905", updated.get("legacy_tag"))
+            self.assertIn("control", updated.get("arms", {}))
+            self.assertIn("tight", updated.get("arms", {}))
+            self.assertIn(arm, updated.get("arms", {}))
+            self.assertIn(f"{arm}_provenance", updated)
+            if arm == "middle":
+                self.assertIn("overlap_middle_tight", updated)
+                self.assertIn("overlap_middle_control", updated)
             self._assert_gate_paths(result, commands, [(key, gate_key, arm, 6)])
 
     def test_each_pair_campaign_publishes_from_a_clean_root(self):
@@ -1094,6 +1138,9 @@ else:
             saved = (adapter_dir / required).read_bytes()
             (adapter_dir / required).unlink()
             self.assertFalse(selection._has_complete_adapter(adapter_dir), required)
+            (adapter_dir / required).mkdir()
+            self.assertFalse(selection._has_complete_adapter(adapter_dir), f"dir:{required}")
+            (adapter_dir / required).rmdir()
             (adapter_dir / required).write_bytes(saved)
         self.assertTrue(selection._has_complete_adapter(adapter_dir))
 
@@ -1113,8 +1160,10 @@ else:
         with self.assertRaisesRegex(selection.SelectionPlanError, "Missing selection arm directory"):
             selection.ensure_arm_adapter(self.root, key, "half", log_path, [sys.executable])
 
-        # Failed training cleans up partial/written adapter dir and returns ready=False.
+        # Failed training cleans up partial/written adapter dir, overwrites old log, and returns ready=False.
         shutil.rmtree(adapter_dir)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("stale-previous-log\n", encoding="utf-8")
         fail_script = (
             "from pathlib import Path; import sys; "
             "out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); "
@@ -1128,7 +1177,176 @@ else:
                                          [sys.executable, "-c", fail_script, str(adapter_dir)]),
         )
         self.assertFalse(adapter_dir.exists())
-        self.assertIn("trainer failed", log_path.read_text())
+        log_text = log_path.read_text(encoding="utf-8")
+        self.assertIn("trainer failed", log_text)
+        self.assertNotIn("stale-previous-log", log_text)
+
+        # Direct non---output_dir caller failing on a pre-existing partial adapter preserves old files.
+        adapter_dir.mkdir(parents=True)
+        (adapter_dir / "adapter_model.safetensors").write_bytes(b"old-weights")
+        (adapter_dir / "candidates" / "epoch-1").mkdir(parents=True)
+        (adapter_dir / "candidates" / "epoch-1" / "adapter_model.safetensors").write_bytes(b"old-cand")
+        partial_new_script = (
+            "from pathlib import Path; import sys; "
+            "out = Path(sys.argv[1]); "
+            "(out / 'new_file.tmp').write_bytes(b'new'); "
+            "(out / 'new_dir').mkdir(exist_ok=True); "
+            "(out / 'new_dir' / 'nested.tmp').write_bytes(b'nested'); "
+            "sys.exit(4)"
+        )
+        self.assertEqual(
+            (True, 4, False),
+            selection.ensure_arm_adapter(self.root, key, "control", log_path,
+                                         [sys.executable, "-c", partial_new_script, str(adapter_dir)]),
+        )
+        self.assertTrue((adapter_dir / "adapter_model.safetensors").is_file())
+        self.assertEqual(b"old-weights", (adapter_dir / "adapter_model.safetensors").read_bytes())
+        self.assertEqual(b"old-cand", (adapter_dir / "candidates/epoch-1/adapter_model.safetensors").read_bytes())
+        self.assertFalse((adapter_dir / "new_file.tmp").exists())
+        self.assertFalse((adapter_dir / "new_dir").exists())
+        shutil.rmtree(adapter_dir)
+
+        # Staged --output_dir preserves all pre-existing partial files byte for byte on failure/incomplete.
+        adapter_dir.mkdir(parents=True)
+        (adapter_dir / "adapter_model.safetensors").write_bytes(b"old-weights")
+        (adapter_dir / "adapter_config.json").write_text('{"r":64}', encoding="utf-8")
+        (adapter_dir / "training_meta.json").write_text('{"k":"v"}', encoding="utf-8")
+        (adapter_dir / "ref_sample.txt").write_text("ref", encoding="utf-8")
+        (adapter_dir / "candidates" / "epoch-1").mkdir(parents=True)
+        (adapter_dir / "candidates" / "epoch-1" / "adapter_model.safetensors").write_bytes(b"old-cand")
+
+        def snapshot(folder):
+            return {
+                str(p.relative_to(folder)): p.read_bytes()
+                for p in sorted(folder.rglob("*")) if p.is_file()
+            }
+
+        before_partial = snapshot(adapter_dir)
+        staged_fail_script = (
+            "from pathlib import Path; import sys; "
+            "out = Path(sys.argv[sys.argv.index('--output_dir') + 1]); "
+            "out.mkdir(parents=True, exist_ok=True); "
+            "[(out / n).write_bytes(b'corrupt') for n in ("
+            "'adapter_model.safetensors','adapter_config.json','training_meta.json','ref_sample.wav')]; "
+            "sys.exit(4)"
+        )
+        self.assertEqual(
+            (True, 4, False),
+            selection.ensure_arm_adapter(
+                self.root, key, "control", log_path,
+                [sys.executable, "-c", staged_fail_script, "--output_dir", str(adapter_dir)],
+            ),
+        )
+        self.assertEqual(before_partial, snapshot(adapter_dir))
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_stage_*")))
+
+        # Trainer exiting 4 before writing any output preserves pre-existing files byte for byte.
+        self.assertEqual(
+            (True, 4, False),
+            selection.ensure_arm_adapter(
+                self.root, key, "control", log_path,
+                [sys.executable, "-c", "import sys; sys.exit(4)", "--output_dir", str(adapter_dir)],
+            ),
+        )
+        self.assertEqual(before_partial, snapshot(adapter_dir))
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_stage_*")))
+
+        # Trainer exiting 0 with incomplete staged output preserves pre-existing files and returns ready=False.
+        staged_incomplete_script = (
+            "from pathlib import Path; import sys; "
+            "out = Path(sys.argv[sys.argv.index('--output_dir') + 1]); "
+            "(out / 'adapter_model.safetensors').write_bytes(b'only-one')"
+        )
+        self.assertEqual(
+            (True, 0, False),
+            selection.ensure_arm_adapter(
+                self.root, key, "control", log_path,
+                [sys.executable, "-c", staged_incomplete_script, "--output_dir", str(adapter_dir)],
+            ),
+        )
+        self.assertEqual(before_partial, snapshot(adapter_dir))
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_stage_*")))
+
+        # Complete staged run with --output_dir=<path> replaces partial adapter atomically.
+        staged_ok_eq_script = (
+            "from pathlib import Path; import sys; "
+            "val = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--output_dir=')][0]; "
+            "out = Path(val); "
+            "[(out / n).write_bytes(b'fresh') for n in ("
+            "'adapter_model.safetensors','adapter_config.json','training_meta.json','ref_sample.wav')]"
+        )
+        self.assertEqual(
+            (True, 0, True),
+            selection.ensure_arm_adapter(
+                self.root, key, "control", log_path,
+                [sys.executable, "-c", staged_ok_eq_script, f"--output_dir={adapter_dir}"],
+            ),
+        )
+        self.assertEqual(b"fresh", (adapter_dir / "adapter_model.safetensors").read_bytes())
+        self.assertFalse((adapter_dir / "candidates").exists())
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_stage_*")))
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_backup_*")))
+        shutil.rmtree(adapter_dir)
+
+        # Invalid/mismatched --output_dir flags fail loudly without launching the trainer.
+        for bad_args in (
+            [sys.executable, "--output_dir"],
+            [sys.executable, "--output_dir", str(adapter_dir), "--output_dir", str(adapter_dir)],
+            [sys.executable, "--output_dir", str(self.root / "elsewhere")],
+        ):
+            with self.assertRaises(selection.SelectionPlanError):
+                selection.ensure_arm_adapter(self.root, key, "control", log_path, bad_args)
+
+        # _publish_staged_adapter restores backup if second rename fails.
+        adapter_dir.mkdir(parents=True)
+        (adapter_dir / "adapter_model.safetensors").write_bytes(b"keep-old")
+        stage_tmp = self.work / key / "control" / ".adapter_stage_rollback"
+        stage_tmp.mkdir()
+        (stage_tmp / "adapter_model.safetensors").write_bytes(b"new-val")
+        real_rename = os.rename
+        rename_calls = []
+
+        def fail_second_rename(src, dst):
+            rename_calls.append((src, dst))
+            if len(rename_calls) == 2:
+                raise OSError("rename boom")
+            return real_rename(src, dst)
+
+        with patch.object(os, "rename", side_effect=fail_second_rename):
+            with self.assertRaisesRegex(OSError, "rename boom"):
+                selection._publish_staged_adapter(stage_tmp, adapter_dir)
+        self.assertTrue((adapter_dir / "adapter_model.safetensors").is_file())
+        self.assertEqual(b"keep-old", (adapter_dir / "adapter_model.safetensors").read_bytes())
+        self.assertEqual([], list((self.work / key / "control").glob(".adapter_backup_*")))
+
+        # Rollback when target did not exist beforehand (backup_dir is None) raises cleanly.
+        shutil.rmtree(adapter_dir)
+        with patch.object(os, "rename", side_effect=OSError("rename boom")):
+            with self.assertRaisesRegex(OSError, "rename boom"):
+                selection._publish_staged_adapter(stage_tmp, adapter_dir)
+        self.assertFalse(adapter_dir.exists())
+
+        # Rollback refuses to clobber a directory that appeared at adapter_dir during the failed rename.
+        adapter_dir.mkdir()
+        (adapter_dir / "adapter_model.safetensors").write_bytes(b"keep-old")
+        rename_calls.clear()
+
+        def appear_and_fail(src, dst):
+            rename_calls.append((src, dst))
+            if len(rename_calls) == 2:
+                adapter_dir.mkdir()
+                (adapter_dir / "winner.txt").write_bytes(b"winner")
+                raise OSError("rename race")
+            return real_rename(src, dst)
+
+        with patch.object(os, "rename", side_effect=appear_and_fail):
+            with self.assertRaisesRegex(OSError, "rename race"):
+                selection._publish_staged_adapter(stage_tmp, adapter_dir)
+        self.assertEqual(b"winner", (adapter_dir / "winner.txt").read_bytes())
+        for leftover in (self.work / key / "control").glob(".adapter_backup_*"):
+            shutil.rmtree(leftover)
+        shutil.rmtree(stage_tmp)
+        shutil.rmtree(adapter_dir)
 
         # Failed training must not call rmtree on a symlinked adapter path.
         external_dir = self.root / "external_adapter"
@@ -1144,6 +1362,14 @@ else:
                     self.root, key, "control", log_path,
                     [sys.executable, "-c", "import sys; sys.exit(4)"],
                 )
+                self.assertIsNone(selection._snapshot_adapter_entries(adapter_dir))
+                selection._cleanup_new_adapter_entries(adapter_dir, None)
+                self.assertTrue((external_dir / "keep.txt").is_file())
+                with self.assertRaisesRegex(selection.SelectionPlanError, "symlinked"):
+                    selection.ensure_arm_adapter(
+                        self.root, key, "control", log_path,
+                        [sys.executable, "-c", "import sys; sys.exit(4)", "--output_dir", str(adapter_dir)],
+                    )
             except OSError as exc:
                 self.fail(f"Failed training followed adapter symlink: {exc}")
             finally:
@@ -1151,6 +1377,17 @@ else:
                     adapter_dir.unlink()
             self.assertEqual((True, 4, False), res)
             self.assertTrue((external_dir / "keep.txt").is_file())
+
+        # Non-directory adapter target with --output_dir is refused cleanly.
+        adapter_dir.write_text("not-a-dir", encoding="utf-8")
+        try:
+            with self.assertRaisesRegex(selection.SelectionPlanError, "non-directory"):
+                selection.ensure_arm_adapter(
+                    self.root, key, "control", log_path,
+                    [sys.executable, "-c", "pass", "--output_dir", str(adapter_dir)],
+                )
+        finally:
+            adapter_dir.unlink()
 
         # Zero exit without all four files returns ready=False.
         partial_script = (
@@ -1170,7 +1407,11 @@ else:
         release = threading.Event()
         invocations = []
 
-        def fake_train(command, log_handle):
+        def fake_train(command, log_handle, lock_fd=None):
+            if os.name == "nt":
+                self.assertIsNone(lock_fd)
+            else:
+                self.assertIsInstance(lock_fd, int)
             invocations.append(command[0])
             started.set()
             release.wait(timeout=5)
@@ -1211,13 +1452,15 @@ else:
         with open(log_path, "wb") as handle:
             with patch.object(os, "name", "posix"), \
                     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
-                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle))
+                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle, lock_fd=7))
                 self.assertEqual([str(shebang), "arg"], mrun.call_args.args[0])
+                self.assertEqual((7,), mrun.call_args.kwargs.get("pass_fds"))
             with patch.object(os, "name", "nt"), \
                     patch.object(shutil, "which", return_value="/bin/sh"), \
                     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
-                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle))
+                self.assertEqual(0, selection._run_training_command([str(shebang), "arg"], handle, lock_fd=7))
                 self.assertEqual(["/bin/sh", str(shebang), "arg"], mrun.call_args.args[0])
+                self.assertNotIn("pass_fds", mrun.call_args.kwargs)
             with patch.object(os, "name", "nt"), \
                     patch.object(shutil, "which", return_value=None), \
                     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mrun:
@@ -1362,10 +1605,15 @@ else:
         self.assertEqual(0, wide.returncode, w_err + w_out)
         self.assertEqual(0, finish.returncode, f_err + f_out)
         calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines() if line]
-        train_outputs = [Path(cmd[cmd.index("--output_dir") + 1]).as_posix()
+        train_outputs = [Path(cmd[cmd.index("--output_dir") + 1])
                          for cmd in calls if "app/train_lora.py" in cmd]
-        s1_control_trains = [p for p in train_outputs if "_s20260905/control/adapter" in p]
+        s1_control_trains = [
+            p for p in train_outputs
+            if p.parent.as_posix().endswith("_s20260905/control") and p.name.startswith(".adapter_stage_")
+        ]
         self.assertEqual(1, len(s1_control_trains), train_outputs)
+        self.assertEqual([], list(self.work.rglob(".adapter_stage_*")))
+        self.assertEqual([], list(self.work.rglob(".adapter_backup_*")))
         gate_files = sorted(self.gates.glob("tight_gate__*.json"))
         self.assertEqual(6, len(gate_files))
         for gate_file in gate_files:
@@ -1374,3 +1622,104 @@ else:
             self.assertTrue(adapter.is_dir(), adapter)
             checked = gate.get_completed_identity_gate(gate_file, adapter, adapter.parent, doc["lines"])
             self.assertEqual(doc["median_ecapa"], checked["median_ecapa"])
+
+    def test_orphaned_trainer_retains_arm_lock_after_wrapper_sigkill(self):
+        import signal
+
+        if not (hasattr(signal, "SIGSTOP") and hasattr(signal, "SIGKILL") and os.name != "nt"):
+            return
+        runtime = self.root / "ab_test_runtime"
+        runtime.mkdir(exist_ok=True)
+        self.work = runtime / "tight_selection"
+        self.gates = runtime / "experiments"
+        self.gates.mkdir(exist_ok=True)
+        key, gate_6, _, _ = self.plan()
+        self.record(key, gate_tag=gate_6)
+        adapter_dir = self.work / key / "control/adapter"
+        shutil.rmtree(adapter_dir)
+        marker = self.root / "trainer_pid.json"
+        release = self.root / "trainer_release"
+        log_1 = self.root / "wrap1.log"
+        log_2 = self.root / "wrap2.log"
+        trainer_code = (
+            "import json, os, sys, time\n"
+            "from pathlib import Path\n"
+            "out = Path(sys.argv[sys.argv.index('--output_dir') + 1])\n"
+            "marker = Path(sys.argv[1])\n"
+            "release = Path(sys.argv[2])\n"
+            "marker.write_text(json.dumps({'pid': os.getpid(), 'ppid': os.getppid()}))\n"
+            "deadline = time.monotonic() + 20\n"
+            "while not release.exists():\n"
+            "    if time.monotonic() > deadline:\n"
+            "        sys.exit(74)\n"
+            "    time.sleep(0.02)\n"
+            "out.mkdir(parents=True, exist_ok=True)\n"
+            "for n in ('adapter_model.safetensors', 'adapter_config.json', 'training_meta.json', 'ref_sample.wav'):\n"
+            "    (out / n).write_bytes(b'ok')\n"
+        )
+        wrap1 = subprocess.Popen(
+            [sys.executable, selection.__file__, "train", key, "control", str(log_1), "--",
+             sys.executable, "-c", trainer_code, str(marker), str(release), "--output_dir", str(adapter_dir)],
+            cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        wrap2 = None
+        trainer_pid = None
+        try:
+            deadline = time.monotonic() + 10
+            while (not marker.exists() or not marker.stat().st_size) and time.monotonic() < deadline:
+                if wrap1.poll() is not None:
+                    self.fail(f"first wrapper exited early: rc={wrap1.returncode}")
+                time.sleep(0.02)
+            info = json.loads(marker.read_text(encoding="utf-8"))
+            trainer_pid = info["pid"]
+            self.assertEqual(wrap1.pid, info["ppid"])
+
+            # Pause trainer, then SIGKILL only the Python lock wrapper.
+            os.kill(trainer_pid, signal.SIGSTOP)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                state = Path(f"/proc/{trainer_pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                if state == "T":
+                    break
+                time.sleep(0.02)
+            os.kill(wrap1.pid, signal.SIGKILL)
+            wrap1.wait(timeout=5)
+
+            # Second wrapper must stay blocked while the paused orphan still holds the inherited flock fd.
+            wrap2 = subprocess.Popen(
+                [sys.executable, selection.__file__, "train", key, "control", str(log_2), "--",
+                 sys.executable, "-c", trainer_code, str(self.root / "marker2.json"), str(release),
+                 "--output_dir", str(adapter_dir)],
+                cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            time.sleep(0.35)
+            self.assertIsNone(wrap2.poll())
+            self.assertFalse((self.root / "marker2.json").exists())
+
+            release.touch()
+            os.kill(trainer_pid, signal.SIGCONT)
+            out2, err2 = wrap2.communicate(timeout=15)
+            self.assertEqual(0, wrap2.returncode, err2 + out2)
+            self.assertTrue(selection._has_complete_adapter(adapter_dir))
+            self.assertTrue((self.root / "marker2.json").exists())
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    state = Path(f"/proc/{trainer_pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                except FileNotFoundError:
+                    break
+                if state == "Z":
+                    break
+                time.sleep(0.02)
+            trainer_pid = None
+        finally:
+            release.touch()
+            if trainer_pid is not None:
+                try:
+                    os.kill(trainer_pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            for proc in (wrap1, wrap2):
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
