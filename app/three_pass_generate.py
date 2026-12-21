@@ -5960,6 +5960,14 @@ def majority_vote(votes):
     return real[0], best / len(real)
 
 
+def _is_full_batch_outage(exhausted, batch_size):
+    return (batch_size > 0 and len(exhausted) == batch_size
+            and {
+                item[0] for item in exhausted
+                if isinstance(item, tuple) and len(item) == 2 and item[1] is not None
+            } == set(range(batch_size)))
+
+
 def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
                           votes=1, vote_temperature=0.3, **kwargs):
     """Attribute one batch, optionally by majority vote across seeded samples.
@@ -5987,6 +5995,8 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
     fallback = None
     fallback_exhausted = []
     outage_positions = set(range(len(frozen_batch)))
+    first_failure = None
+    first_exhausted = None
     for vote_number, seed in enumerate(vote_seeds(votes), 1):
         sampled = replace(params, seed=seed, temperature=vote_temperature,
                           attribute_temperature=vote_temperature)
@@ -5996,6 +6006,14 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
             result = attribute_batch(client, model_name, frozen_batch, sampled,
                                      roster, **sample_kwargs)
         except PassExhausted as exc:
+            if (_is_full_batch_outage(sample_exhausted, len(frozen_batch))
+                    and not ballots and fallback is None):
+                # Keep running until every vote confirms the outage or one
+                # vote rules it out with a reply or non-outage failure.
+                if first_failure is None:
+                    first_failure = exc
+                    first_exhausted = sample_exhausted
+                continue
             # Later votes never ran, so the caller cannot treat this
             # history as proof that every vote was offline.
             exc.votes_observed = vote_number
@@ -6004,6 +6022,10 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         # even when the first fallback supplies the rows we keep.
         outage_positions.intersection_update(
             item[0] for item in sample_exhausted if isinstance(item, tuple) and item[1] is not None)
+        if first_failure is not None:
+            # A later vote returned without raising, so not every vote disconnected.
+            first_failure.votes_observed = vote_number
+            raise first_failure
         if sample_exhausted:
             if fallback is None:
                 fallback_exhausted = sample_exhausted
@@ -6012,6 +6034,11 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
             continue
         if result and len(result) == len(frozen_batch):
             ballots.append(result)
+    if first_failure is not None:
+        if kwargs.get("exhaustion_sink") is not None:
+            kwargs["exhaustion_sink"].extend(first_exhausted)
+        first_failure.votes_observed = votes
+        raise first_failure
     if not ballots:
         if kwargs.get("exhaustion_sink") is not None:
             for item in fallback_exhausted:
