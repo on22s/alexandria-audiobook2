@@ -1614,6 +1614,110 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 rows, f"Then {label} met Nadia and Clara.", set()), label)
             self.assertEqual([{"name": label, "aliases": []}], cast_list.merge_cast_window([], rows)[0])
 
+    def test_unspaced_dash_counts_preserve_compound_modifiers(self):
+        for dash in ("-", "‐", "‑", "‒", "–", "—", "―", "⸺", "﹣", "－"):
+            for count in ("TWO", "2", "BOTH", "TWENTY-TWO", "1,001"):
+                for head in ("EX-MRS", "ACTING EX-MRS"):
+                    label = f"THE {count}{dash}{head}"
+                    self.assertTrue(cast_list._is_cast_group_or_plural_label(label), label)
+            for adjective in ("TWO-FACED", "TWENTY-FIRST", "TWENTY-FOURTH", "TWENTY-YEAR-OLD"):
+                label = "THE " + adjective.replace("-", dash) + " EX-MRS"
+                self.assertFalse(cast_list._is_cast_group_or_plural_label(label), label)
+        self.assertEqual(["the", "twenty-two", "ex-mrs"], list(cast_list._iter_group_tokens("THE TWENTY–TWO―EX-MRS")))
+        self.assertEqual(["aide-wes"], list(cast_list._iter_group_tokens("AIDE‒WES")))
+        self.assertFalse(cast_list._is_cast_group_or_plural_label("THE AIDE⸺WES"))
+        self.assertFalse(cast_list._is_cast_group_or_plural_label("THE NUMBER TWO―EX-MRS"))
+
+    def test_promotion_counts_distinct_refused_owners_and_reserves_attested_aliases(self):
+        from three_pass_generate import load_cast
+        clara = {"name": "CLARA", "aliases": []}
+        unseen = {"name": "UNSEEN", "aliases": ["CLARA"]}
+        guards = {"name": "THE GUARDS", "aliases": ["CLARA"]}
+        text = "Then Clara and Nadia met the guards."
+        for other, expected in (
+            ("UNSEEN", [clara]), ("UNSÉEN", [clara]), ("ABSENT", []),
+            ("THE GUARDS", [guards]),
+        ):
+            rows = [unseen, {"name": other, "aliases": ["CLARA"]}]
+            for mode in ("--no-incremental", "--incremental"):
+                with self.subTest(other=other, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                    source.write_text(text, encoding="utf-8")
+                    client = Client([rows])
+                    with patch("generate_script.get_response_log_path",
+                               return_value=str(Path(directory) / "responses.log")):
+                        code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
+                    self.assertEqual((int(not expected), bool(expected)), (code, out.exists()))
+                    if expected:
+                        self.assertEqual(expected, json.loads(out.read_bytes())["cast"])
+                        self.assertEqual({"CLARA": "THE GUARDS"} if expected == [guards] else {},
+                                         load_cast(out)["alias_to_name"])
+        for alias in ("CLARA", "NADIA"):
+            rows = [guards, {"name": "THEGUARDS", "aliases": [alias]}]
+            for order in (rows, rows[::-1]):
+                expected = [guards] if alias == "CLARA" else [guards, {"name": "NADIA", "aliases": []}]
+                self.assertEqual(_rows_summary(expected), _rows_summary(
+                    cast_list.get_cast_attested_in_source(order, text)[0]))
+
+    def test_retry_preview_rechecks_group_limit_after_alias_separation(self):
+        first = [{"name": "THE GUARDS", "aliases": ["CLARA"]}]
+        person = ("theguards", frozenset({"clara"}), frozenset({"THE GUARDS", "CLARA"}))
+        prior = dict.fromkeys(("theguards", "clara"), person)
+        reply = [{"name": "CLARA", "aliases": ["NADIA"]}]
+        expected = [{"name": "THE GUARDS", "aliases": []}, *reply]
+        preview = cast_list._preview_cast_window(
+            reply, "Then Nadia spoke.", set(prior), prior, (), retry_disputes={"clara"})
+        self.assertEqual((expected, [("CLARA", "THE GUARDS", "more than one character claims it")],
+                          {"clara"}, None), preview)
+        self.assertEqual(preview[:3], cast_list.merge_cast_window(first, reply, retry_disputes={"clara"}))
+        self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON,
+                         cast_list._get_group_rows_refusal_reason(reply, "Then Nadia spoke.", set(prior), prior))
+        text = "Then the guards met Clara.\n\nThen Bob met Clara and Nadia."
+        disputed = [{"name": "BOB", "aliases": ["CLARA"]}, *reply]
+        client = Client([first, disputed, reply, reply])
+        with tempfile.TemporaryDirectory() as directory, patch(
+                "generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+            cast, windows, _ = cast_list.request_incremental_cast(
+                client, "fixture", text, 29, 8000, report=lambda message: None)
+        self.assertEqual(expected, cast)
+        self.assertEqual([1, 2], [window["attempts"] for window in windows])
+
+    def test_clarified_alias_becomes_canonical_in_preview_merge_and_generation(self):
+        from three_pass_generate import load_cast
+        first = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}]
+        alice = {"name": "ALICE", "aliases": ["DORA"]}
+        clara = {"name": "CLARA", "aliases": ["NADIA"]}
+        guards = {"name": "THE GUARDS", "aliases": ["EVE"]}
+        dispute = [dict(guards, aliases=["CLARA", "EVE"]), clara]
+        expected = _rows_summary([alice, clara, guards])
+        for reply in ([alice, clara, guards], [guards, clara, alice]):
+            merged, dropped, conflicts = cast_list.merge_cast_window(first, reply)
+            self.assertEqual(expected, _rows_summary(merged))
+            self.assertEqual([("CLARA", "ALICE", "more than one character claims it")], dropped)
+            self.assertEqual({"clara"}, conflicts)
+        retained = cast_list.merge_cast_window(first, [*first, clara])[0]
+        self.assertEqual([("ALICE", ("CLARA", "DORA", "NADIA"))], _rows_summary(retained))
+        self.assertEqual([("ALICE", ("CLARA", "DORA", "NADIA"))],
+                         _rows_summary(cast_list.merge_cast_window(first, [clara])[0]))
+        parts = ("Then Alice met Clara and Dora.", "Then the guards called Eve while Clara met Nadia.")
+        for reply, owner in (([alice, clara, guards], "CLARA"), ([guards, clara], "CLARA"),
+                             ([dict(clara, name="CLÁRA"), guards], "CLÁRA")):
+            with self.subTest(reply=reply), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(78) + "\n\n" for part in parts), encoding="utf-8")
+                client = Client([first, dispute, reply, reply])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "80")
+                self.assertEqual((0, 3, True), (code, len(client.requests), out.exists()))
+                self.assertIn("disputed", client.requests[2]["messages"][0]["content"])
+                self.assertEqual({"DORA": "ALICE", "NADIA": owner,
+                                  "EVE": "THE GUARDS"}, load_cast(out)["alias_to_name"])
+                saved = json.loads(out.read_bytes())
+                self.assertEqual([1, 2], [w["attempts"] for w in saved["provenance"]["windows"]])
+                self.assertEqual([{"key": "clara", "label": "CLARA"}], saved["provenance"].get("contested_aliases"))
+
     def test_grouped_ordinals_and_unicode_dashes_match_in_both_cli_modes(self):
         for label, is_plural in (
             ("THE 1\u2009001,002ND EX-MRS", False),
@@ -1622,6 +1726,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             ("THE 1\u2009001,002 EX-MRS", True),
             ("THE 1\u202f001\u202f002 EX-MRS", True),
             ("THE AIDE\u2012WES", False),
+            ("THE TWO―EX-MRS", True), ("THE 2―EX-MRS", True), ("THE TWO―ACTING EX-MRS", True),
             ("THE AIDE\u2015WES", False),
             ("THE TWO EX\u2012MRS", True),
             ("THE TWO EX\u2015MRS", True),
