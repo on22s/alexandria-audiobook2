@@ -204,18 +204,22 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 state_lock = threading.Lock()
                 ticks = 0
                 window_active = 0.0
+                window_wall = time.monotonic()
                 window_cpu = read_loop_cpu()
 
                 def beat():
-                    nonlocal ticks, window_active, window_cpu
+                    nonlocal ticks, window_active, window_wall, window_cpu
                     try:
                         while not stop_heartbeat.wait(tick_interval):
                             with state_lock:
                                 if loop_cpu_clock is not None:
+                                    now_wall = time.monotonic()
                                     now_cpu = time.clock_gettime(loop_cpu_clock)
+                                    d_wall = max(0.0, now_wall - window_wall)
                                     d_cpu = max(0.0, now_cpu - window_cpu)
+                                    window_wall = now_wall
                                     window_cpu = now_cpu
-                                    window_active += max(tick_interval, d_cpu)
+                                    window_active += min(d_wall, tick_interval + d_cpu)
                                 ticks += 1
                                 started = ticks == 1
                             if started:
@@ -236,12 +240,13 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     self.assertTrue(heartbeat.is_alive(), 'heartbeat exited unexpectedly')
 
                 async def monitor_loop():
-                    nonlocal window_active, window_cpu
+                    nonlocal window_active, window_wall, window_cpu
                     with state_lock:
                         ticks_before = ticks
                         window_active = 0.0
                         wall_before = time.monotonic()
                         cpu_before = read_loop_cpu()
+                        window_wall = wall_before
                         window_cpu = cpu_before
                     while True:
                         try:
@@ -266,6 +271,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                                 window_active = 0.0
                                 wall_before = wall_now
                                 cpu_before = cpu_now
+                                window_wall = wall_now
                                 window_cpu = cpu_now
                             check_heartbeat()
                             self.assertLess(cpu_delta, 0.4, 'event loop stalled on CPU')
