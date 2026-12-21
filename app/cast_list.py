@@ -33,7 +33,6 @@ from speaker_identity import (
     get_speaker_head_after_possessive,
     get_speaker_identity_key,
     get_speaker_label_head,
-    has_group_speaker_marker,
     is_group_speaker_label,
     is_plural_speaker_head,
     remove_silent_word_characters,
@@ -113,14 +112,10 @@ def _is_utf8_encodable(text):
 def _is_cast_group_or_plural_label(name):
     """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
     cleaned = remove_silent_word_characters((name or "").strip().upper())
-    if not cleaned:
-        return False
-    if has_group_speaker_marker(cleaned):
+    if is_group_speaker_label(cleaned):
         return True
-    head_text, preposition = get_speaker_label_head(cleaned)
-    head_text, has_possessive, has_cross_and = get_speaker_head_after_possessive(head_text)
-    if has_cross_and or is_group_speaker_label(head_text):
-        return True
+    head_text, preposition = get_speaker_label_head(cleaned, split_hyphenated=True)
+    head_text, has_possessive, _ = get_speaker_head_after_possessive(head_text)
     return is_plural_speaker_head(
         head_text, preposition=preposition, has_possessive=has_possessive)
 

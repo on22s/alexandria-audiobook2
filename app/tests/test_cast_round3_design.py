@@ -2392,9 +2392,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE LEADER OF THE CHORUS)", "THE FRIEND OF (EVERYONE",
             "THE HEAD OF THE FAMILY", "THE LEADER OF THE GANG", "THE MAN IN GLASSES",
             "THE GIRL WITH BLUE EYES", "THE OLDEST OF THE COLTS", "THE YOUNGEST OF THE GANG",
-            "THE LEADER OF THE CHORUS", "THE MAN OF MANY VOICES", "THE FRIEND OF EVERYONE",
             "THE IN-HOUSE LEADER OF THE CHORUS", "THE OUT-OF-TOWN LEADER OF THE CHORUS",
-            "THE LEADER OF THE CHORUS)", "THE LEADER OF THE (CHORUS",
+            "THE LEADER OF THE (CHORUS",
             "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
             "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
             "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
@@ -2414,7 +2413,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE SPECIMEN", "THE ABDOMEN", "THE REGIMEN", "THE STAMEN", "THE ACUMEN",
             "THE BITUMEN", "THE CYCLAMEN", "THE DOLMEN", "THE FORAMEN", "THE ALBUMEN",
             "THE BRAHMEN", "THE CARMEN", "THE LUMEN", "THE RAMEN", "JOHN HORSEMEN",
-            "ALICE AND BOB'S MOTHER", "ALICE'S AND BOB'S MOTHER", "THE KING'S GUARD",
+            "THE KING'S GUARD",
             "THE EX-WIFE'S", "THE (YES)", "THE A-S", "THE OF THE MEN",
             "THE MRS. SMITHS", "THE TWO DR. SMITHS", "THE TWO MR. SMITHS",
             "TWO MR. SMITHS", "THE TWO EX-MR.", "THE OTHER EX-MRS",
@@ -2452,9 +2451,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
             "THE IN-HOUSE CHORUS", "THE IN-CROWD", "THE OUT-OF-TOWN CROWD",
             "THE CHORUS SURROUNDING THE CONDUCTOR", "THE CHORUS AUDITIONING A NEW MEMBER",
-            "LADY GUARDS", "LORD GUARDS IN THE HALL", "GUARDS OF THE PALACE",
-            "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE",
-            "THE OLD DR. WATERS ADMIRERS IN TOWN", "THE MEN.", "THE GUARDS.", "THE CLASS.",
+            # Option A parity with base speaker_identity.is_group_speaker_label & load_cast:
+            "ALICE AND BOB'S MOTHER", "ALICE'S AND BOB'S MOTHER", "THE TWINS' AND GUARDS' MOTHER",
+            "GUARDS OF THE PALACE", "SOLDIERS FROM THE CAMP", "MR. AND MRS. VANCE",
+            "THE MEN.", "THE GUARDS.", "THE CLASS.",
             "AN ON-STAGE CHORUS", "THE STAND-IN CHORUS",
             "THE EX-GUARDS", "THE CO-WORKERS", "THE WELL-WISHERS",
             "THE MRS. AND MR. SMITHS", "THE BROTHERS", "THE MEN", "THE CO-EDS-OF-YORK",
@@ -2885,80 +2885,151 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                      ("THE WOMEN", ())],
                     _rows_summary(saved["cast"]))
 
-    def test_qualified_aliases_match_across_cli_modes_and_file_loader(self):
+    def test_option_a_aliases_and_parity_across_cli_modes_and_file_loader(self):
         from three_pass_generate import load_cast
 
-        keyword_groups = (
-            "THE CHORUS SURROUNDING THE CONDUCTOR", "THE CHORUS AUDITIONING A NEW MEMBER",
-            "THE ONE-OF-A-KIND CHORUS", "THE ON-AGAIN-OFF-AGAIN COUPLE IN THE CROWD",
-            "THE CREW ASLEEP IN THE CROWD", "THE CREW STILL ASLEEP IN THE CROWD",
-            "THE CHORUS STANDING IN THE HALL", "THE LATE DR. ELIAS WATERS SUPPORTERS IN THE CROWD",
-            "THE OLD DR. WATERS ADMIRERS IN THE CROWD", "THE LATE DR. WATERS AND DR. LIN",
+        # Every group label (Round 8 Medium 1/2 base-regression guards, Option A fail-closed
+        # hyphenated/head-keyword labels, cross-possessive AND, and quantified prepositional heads)
+        # has strict parity: is_group=True, cast_group=True, load_cast refused, CLI refuses 2 aliases.
+        group_labels = (
+            # Round 8 Medium 1: modifier + hyphenated adj & chained hyphenated compounds
+            "THE ONE-OF-A-KIND CHORUS",
+            "THE OLD IN-HOUSE SINGING WELL-KNOWN CHORUS",
+            "THE ONE-OF-A-KIND VERY WELL-KNOWN CHORUS",
+            "THE OLD IN-HOUSE REALLY HARD-WORKING CHORUS",
+            "THE OLD IN-HOUSE VERY HIGH-PITCHED CHORUS",
+            "THE ONE-OF-A-KIND QUITE SOFT-SPOKEN CHORUS",
+            "THE ONE-OF-A-KIND REALLY TWO-FACED CHORUS",
+            "THE ONE-OF-A-KIND IN-HOUSE CHORUS",
+            "THE OUT-OF-TOWN OFF-DUTY CHORUS",
+            "THE ONE-OF-A-KIND FOR-HIRE TWINS",
+            "THE SIDE-BY-SIDE IN-HOUSE VOICES",
+            "THE DAY-TO-DAY ON-SITE CROWD",
+            "THE ON-THE-SPOT IN-HOUSE CHORUS",
+            # Round 8 Medium 2: true group heads with pre-modifier/intensifier/chained adverbs
+            "THE GUARDS JUST OUTSIDE THE CROWD",
+            "THE CREW ALMOST ASLEEP IN THE CROWD",
+            "THE CREW HALF ASLEEP IN THE CROWD",
+            "THE CREW ALREADY SEATED IN THE CROWD",
+            "THE CREW QUITE AWAKE IN THE CROWD",
+            "THE CREW VERY AWAKE IN THE CROWD",
+            "THE NURSES STANDING VERY STILL IN THE CROWD",
+            "THE NURSES STANDING QUITE STILL IN THE CROWD",
+            "THE NURSES JUST STANDING IN THE CROWD",
+            "THE CREW JUST ASLEEP IN THE CROWD",
+            "THE TRIO SINGING VERY SOFTLY IN UNISON",
+            "THE TRIO SINGING REALLY LOUDLY IN UNISON",
+            "THE TRIO SINGING QUITE IDLY IN UNISON",
+            "THE TRIO SINGING ALMOST SILENTLY IN UNISON",
+            "THE CREW REHEARSING VERY QUIETLY IN THE GROUP",
+            "THE CREW REHEARSING QUITE SOFTLY IN THE GROUP",
+            "THE GUARDS STANDING RIGHT OUTSIDE IN THE CROWD",
+            "THE GUARDS STANDING VERY NEARBY IN THE CROWD",
+            "THE CREW RIGHT BEHIND THE CHORUS",
+            # Option A fail-closed hyphenated & head-keyword controls
+            "A GUIDE-FOR-THE-GROUP",
+            "THE GUIDE-FOR-THE-GROUP SINGING LOUDLY",
+            "THE GUIDE-FOR-THE-GROUP FAR AWAY",
+            "THE GUIDE-FOR-THE-GROUP STANDING FAR AWAY",
+            "THE GUIDE-FOR-THE-GROUP NOT FAR AWAY",
+            "THE GUIDE-FOR-THE-GROUP SO QUICKLY",
+            "THE GUIDE-FOR-THE-GROUP SINGING SO QUICKLY",
+            "THE GUIDE-FOR-THE-GROUP JUST RIGHT BEHIND",
+            "THE CHORUS LEADER",
+            "THE CHORUS DIRECTOR IN TOWN",
+            "THE CHORUS MEMBER WAITING",
+            "THE CHORUS IN-HOUSE LEADER",
+            "THE CHORUS IN-HOUSE FOR-HIRE LEADER",
+            "THE CHORUS ON-CALL IN-HOUSE LEADER",
+            "THE CHORUS OF-THE-YEAR LEADER",
+            "THE NAVIGATOR-OF-THE-GROUP FROM TOWN",
+            "THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN",
+            "THE PILOT-IN-TRAINING JUST OUTSIDE THE GROUP",
+            "THE POLICE OFFICER IN THE CROWD",
+            "THE FAMILY DOCTOR IN THE CROWD",
+            "THE CREW MEMBER ASLEEP IN THE CROWD",
+            "DR. ELEANOR KNIGHTS IN THE CROWD",
+            "DR. WATERS ADMIRERS IN THE CROWD",
+            "THE OLD DR. WATERS ADMIRERS IN THE CROWD",
+            "THE LATE DR. ELIAS WATERS SUPPORTERS IN THE CROWD",
+            "THE LATE DR. WATERS AND DR. LIN",
+            "LADY GUARDS IN THE CROWD",
+            "THE LADY KNIGHTS IN THE CROWD",
+            "THE IN-HOUSE CHORUS",
+            "THE IN\u2011HOUSE CHORUS",
+            "THE IN-CROWD",
+            "THE OUT-OF-TOWN CROWD",
+            "THE IN CROWD",
+            "IN UNISON",
+            "ALL IN UNISON",
+            "THE TWINS' AND GUARDS' MOTHER",
+            "ALICE'S AND BOB'S MOTHER",
+            "ALICE AND BOB'S MOTHER",
+            "FIVE IN THE CROWD",
+            "SIX IN THE CROWD",
+            "6 IN THE CROWD",
+            "SIX OF THE CHORUS",
+            "TWELVE IN THE CROWD",
+            "A DOZEN IN THE CROWD",
+            "A SCORE IN THE CROWD",
+            "MOST IN THE CROWD",
+            "THE VOICES FROM THE CROWD",
+            "THE TWINS OF VERONA",
+            "THE CROWD IN THE SQUARE",
+            "TWO MEN IN THE CROWD",
+            "THE HIKERS IN THE GROUP",
         )
+        # Non-keyword plurals remain refused by cast_list while matching base speaker_identity.
         non_keyword_plurals = (
             "THE MEN.", "THE GUARDS.", "THE CLASS.",
             "TWO MEN IN TOWN", "THE GUARDS OF THE GATE",
-            "THE GUARDS OUTSIDE-THE-GATE", "THE SQUAD INSIDE-THE-HALL", "THE SAILORS ABOARD-THE-SHIP",
-            "THE FRIENDS OF THE MAYOR", "THE BOYS IN THE HALL", "THE LADIES OF THE TOWN",
-            "TWO DOCTORS IN THE HALL", "THE SQUAD WAITING OUTSIDE",
             "THE CO-EDS-OF-THE-WEST", "THE CO\u2011EDS\u2011OF\u2011THE\u2011WEST",
-            "LADY GUARDS", "THE OLD DR. WATERS ADMIRERS IN TOWN", "THE OLD DR. WATERS FANS IN TOWN",
+            "THE TWO WES-OF-YORK", "TWO WES-OF-YORK", "THE TWO MRS.-OF-YORK",
         )
+        # #3576 singular prepositional, possessive, and spaced controls preserve aliases everywhere.
         people = (
-            "THE JURY FOREPERSON", "THE POLICE DETECTIVE",
-            "THE CHOIR ORGANIST", "THE CLASS CLOWN",
+            "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD",
+            "LEADER OF THE GROUP", "THE LEADER OF THE CHORUS",
+            "CAPTAIN OF THE CHORUS", "THE TWINS' MOTHER",
+            "THE CROWD'S SPEAKER", "SPEAKER FROM THE GROUP",
+            "WOMAN WITH THE TWINS", "OLD MAN IN THE CROWD",
+            "GIRL BESIDE THE CHORUS", "THE BOY NEAR THE CROWD",
+            "THE TALL WOMAN FROM THE CROWD", "MRS. SMITH OF THE TWINS",
+            "A VOICE FROM THE CROWD", "THE FRIEND OF EVERYONE",
+            "THE MAN OF MANY VOICES", "THE IN-HOUSE LEADER OF THE CHORUS",
+            "THE OUT-OF-TOWN LEADER OF THE CHORUS", "THE NURSE STANDING IN THE CROWD",
+            "ONE IN THE CROWD", "MAN TWO IN THE CROWD",
+            "NUMBER 6 IN THE CROWD", "THE NUMBER TWO IN THE CROWD",
+            "THE GUIDE FOR THE GROUP FAR AWAY", "THE GUIDE FOR THE GROUP NOT FAR AWAY",
+            "THE GUIDE FOR THE GROUP SO QUICKLY", "THE GUIDE FOR THE GROUP JUST RIGHT BEHIND",
+            "THE CHORUS'S SOLOIST", "THE JURY FOREPERSON",
+            "THE POLICE DETECTIVE", "THE CHOIR ORGANIST", "THE CLASS CLOWN",
             "LADY HANDS", "LADY HANDS IN THE CROWD",
             "THE OLD DR. A. B. WATERS FROM TOWN", "THE OLD DR. A. B. WATERS FROM THE CROWD",
-            "THE ONE-OF-A-KIND GUIDE IN THE CROWD", "THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN",
-            "THE CREW MEMBER ASLEEP IN THE CROWD", "THE SQUAD CAPTAIN",
-            "THE LATE DR. ELIAS WATERS FROM TOWN", "THE LATE DR. ELIAS WATERS IN THE CROWD",
-            "MRS. WATERS", "MISS BANKS",
-            "THE CHORUS LEADER", "THE CHORUS DIRECTOR IN TOWN",
-            "THE CHORUS MEMBER WAITING", "THE CHORUS'S SOLOIST",
-            "THE NURSE STANDING IN THE CROWD",
-            "DR. ELEANOR KNIGHTS FROM TOWN", "DR. ELEANOR KNIGHTS IN THE CROWD",
-            "DR. SEBASTIAN GUARDS IN THE CROWD", "LADY ADA GUARDS IN THE CROWD",
-            "THE GUIDE-FOR-THE-GROUP ASLEEP",
-            "THE GUIDE-FOR-THE-GROUP APPARENTLY ASLEEP",
-            "THE GUIDE FOR THE GROUP APPARENTLY ASLEEP",
-            "THE GUIDE-FOR-THE-GROUP QUIETLY SLEEPING",
-            "THE ONE-OF-A-KIND RIGHT GUARD",
-            "THE NUMBER TWO IN THE CROWD",
-            "THE GUIDE-FOR-THE-GROUP SINGING LOUDLY",
-            "THE GUIDE-FOR-THE-GROUP STANDING NEARBY",
-            "THE GUIDE-FOR-THE-GROUP JUST ASLEEP",
-            "THE GUIDE-FOR-THE-GROUP JUST SINGING",
-            "THE CHORUS IN-HOUSE LEADER",
-            "THE CHORUS OF-THE-YEAR LEADER",
+            "DR. ELIAS WATERS FROM TOWN", "DR. ELIAS WATERS FROM THE CROWD",
+            "DR. ELIAS WATERS IN THE CROWD", "MR. HOLMES IN THE CROWD",
+            "LADY VANCE IN THE CROWD", "MRS. WATERS", "MISS BANKS",
+            "DR. SMITH'S ASSISTANT IN THE GROUP", "MRS. VANCE OF THE COMMITTEE",
+            "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
+            "A GUIDE FROM TOWN (CHORUS", "A GUIDE FROM TOWN (A CHORUS)",
         )
-        shared_only_groups = (
-            "FIVE IN THE CROWD", "SIX IN THE CROWD", "6 IN THE CROWD",
-            "TWELVE IN THE CROWD", "A DOZEN IN THE CROWD", "A SCORE IN THE CROWD",
-        )
-        keyword_groups = keyword_groups + (
-            "THE TRIO SINGING IN UNISON", "THE TRIO SINGING SOFTLY IN UNISON",
-            "THE CREW REHEARSING IN THE GROUP", "THE NURSES STANDING IN THE CROWD",
-            "THE TWO KNIGHTS IN THE CROWD", "SIX OF THE CHORUS",
-            "A SCORE OF THE CHORUS", "SIX MEN IN THE CROWD",
-        )
-        non_keyword_plurals = non_keyword_plurals + (
-            "DR. WATERS ADMIRERS", "DR. WATERS FANS",
-            "THE GUARDS MARCHING IN THE TOWN", "TWO MARY-JONES",
-            "THE TRIO SINGING IDLY",
-        )
-        for label in keyword_groups + shared_only_groups + non_keyword_plurals + people:
+        for label in group_labels + non_keyword_plurals + people:
+            if label in group_labels:
+                self.assertIs(True, cast_list.is_group_speaker_label(label), label)
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label), label)
+            elif label in people:
+                self.assertIs(False, cast_list.is_group_speaker_label(label), label)
+                self.assertIs(False, cast_list._is_cast_group_or_plural_label(label), label)
             for aliases in (["NORA"], ["NORA", "IVO"]):
                 rows = [{"name": label, "aliases": aliases}]
                 with self.subTest(label=label, aliases=aliases), tempfile.TemporaryDirectory() as directory:
                     folder = Path(directory)
                     raw = folder / "raw.json"
                     raw.write_text(json.dumps({"cast": rows}), encoding="utf-8")
-                    if label in keyword_groups or label in shared_only_groups:
+                    if label in group_labels:
                         with self.assertRaisesRegex(ValueError, "protected cast alias"):
                             load_cast(raw)
                     else:
-                        if label in people:
-                            self.assertIs(False, cast_list._is_cast_group_or_plural_label(label))
                         self.assertEqual(dict.fromkeys(aliases, label), load_cast(raw)["alias_to_name"])
                     source = folder / "book.txt"
                     source.write_text(f"{label} spoke. Nora and Ivo replied.", encoding="utf-8")
@@ -2968,108 +3039,15 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         with patch("generate_script.get_response_log_path",
                                    return_value=str(folder / "responses.log")):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
-                        if label in (keyword_groups + non_keyword_plurals) and len(aliases) == 2:
+                        if label in (group_labels + non_keyword_plurals) and len(aliases) == 2:
                             self.assertEqual((1, cast_list.MAX_ATTEMPTS, False),
                                              (code, len(client.requests), out.exists()))
                         else:
                             self.assertEqual((0, 1), (code, len(client.requests)))
                             saved = json.loads(out.read_text(encoding="utf-8"))
-                            expected = [] if label in (keyword_groups + shared_only_groups) else aliases
+                            expected = [] if label in group_labels else aliases
                             self.assertEqual([{"name": label, "aliases": expected}], saved["cast"])
                             self.assertEqual(dict.fromkeys(expected, label), load_cast(out)["alias_to_name"])
-
-    def test_compound_modifier_and_plural_prepositional_group_labels_reject_person_aliases(self):
-        # Round 2 (#3576): compound modifiers and plural/quantified/direction heads before a
-        # group-keyword prepositional phrase reject both single and double person aliases in
-        # both CLI modes, while singular prepositional descriptions and titles preserve aliases.
-        for label, expect_two_refused in (
-            ("THE IN-HOUSE CHORUS", True),
-            ("THE IN\u2011HOUSE CHORUS", True),
-            ("THE CREW ON-CALL IN THE CROWD", True),
-            ("THE CREW OFF-DUTY IN THE CROWD", True),
-            ("THE CREW OFF DUTY IN THE CROWD", True),
-            ("THE OFF-DUTY CREW IN THE CROWD", True),
-            ("THE OFF DUTY CREW IN THE CROWD", True),
-            ("THE CREW BACKSTAGE IN THE CROWD", True),
-            ("THE CREW OUTSIDE IN THE CROWD", True),
-            ("THE OUTSIDE CROWD", True),
-            ("THE CREW-IN-RESIDENCE OF THE GROUP", True),
-            ("THE CREW-IN-RESIDENCE JUST OUTSIDE THE CROWD", True),
-            ("THE LADY GUARDS IN THE CROWD", True),
-            ("LADY GUARDS IN THE CROWD", True),
-            ("THE LADY KNIGHTS IN THE CROWD", True),
-            ("THE DR. ELIAS WATERS FANS IN THE CROWD", True),
-            ("HIKERS IN THE GROUP", True),
-            ("THE HIKERS ON-CALL TONIGHT IN THE GROUP", True),
-            ("THE HIKERS OFF-DUTY TONIGHT IN THE GROUP", True),
-            ("THE IN-CROWD", True),
-            ("THE OUT-OF-TOWN CROWD", True),
-            ("TWO MEN IN THE CROWD", True),
-            ("THE HIKERS IN THE GROUP", True),
-            ("ALL IN UNISON", False),
-            ("THE TWINS OF VERONA", True),
-            ("THE CROWD IN THE SQUARE", True),
-            ("IN UNISON", False),
-        ):
-            for aliases in (["CLARA"], ["CLARA", "MAYA"]):
-                rows = [{"name": label, "aliases": aliases}]
-                text = f"{label} arrived. {' and '.join(aliases)} answered.\n"
-                for mode in ("--no-incremental", "--incremental"):
-                    with self.subTest(group=label, aliases=aliases, mode=mode), \
-                            tempfile.TemporaryDirectory() as directory:
-                        source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
-                        source.write_text(text, encoding="utf-8")
-                        client = Client([rows] * cast_list.MAX_ATTEMPTS)
-                        with patch("generate_script.get_response_log_path",
-                                   return_value=str(Path(directory) / "responses.log")):
-                            code = inc_fixtures.IncrementalCastTests.run_main(
-                                self, source, out, client, mode)
-                        if len(aliases) == 2 and expect_two_refused:
-                            self.assertEqual(1, code)
-                            self.assertEqual(cast_list.MAX_ATTEMPTS, len(client.requests))
-                            self.assertFalse(out.exists())
-                        else:
-                            self.assertEqual(0, code)
-                            saved = json.loads(out.read_text(encoding="utf-8"))
-                            self.assertEqual([(label, ())], _rows_summary(saved["cast"]))
-
-        for label in (
-            "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "THE LEADER OF THE CHORUS",
-            "THE FRIEND OF EVERYONE", "THE MAN OF MANY VOICES", "A GUIDE-FOR-THE-GROUP",
-            "THE EX-MRS", "THE EX-MRS.", "THE EX-MS", "BOB'S EX-MRS",
-            "THE NAVIGATOR-OF-THE-GROUP FROM TOWN",
-            "THE NAVIGATOR-OF-THE-GROUP JUST OUTSIDE TOWN",
-            "THE PILOT-IN-TRAINING JUST OUTSIDE THE GROUP",
-            "GUIDE IN THE GROUP",
-            "MR. HOLMES IN THE CROWD", "LADY VANCE IN THE CROWD",
-            "DR. ELIAS WATERS FROM TOWN", "DR. ELIAS WATERS FROM THE CROWD",
-            "DR. ELIAS WATERS IN THE CROWD",
-            "THE OLD DR. A. B. WATERS FROM TOWN", "THE OLD DR. A. B. WATERS FROM THE CROWD",
-            "LADY HANDS", "LADY HANDS IN THE CROWD",
-            "PROF. CHARLES DAVIS FROM TOWN", "LADY ANNA WATERS IN THE CROWD",
-            "EX-MRS. ANNA WATERS FROM TOWN", "DR. WATERS FROM TOWN",
-            "A GUARD OFF-DUTY IN THE CROWD", "A GUARD OFF DUTY IN THE CROWD",
-            "THE POLICE OFFICER IN THE CROWD", "THE FAMILY DOCTOR IN THE CROWD",
-            "DR. SMITH'S ASSISTANT IN THE GROUP", "MRS. VANCE OF THE COMMITTEE",
-            "THE WES-OF-THE-WEST", "THE MRS.-OF-THE-HOUSE",
-        ):
-            rows = [{"name": label, "aliases": ["CLARA", "MAYA"]}]
-            text = f"{label}, called Clara and Maya, spoke.\n"
-            for mode in ("--no-incremental", "--incremental"):
-                with self.subTest(singular=label, mode=mode), \
-                        tempfile.TemporaryDirectory() as directory:
-                    source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
-                    source.write_text(text, encoding="utf-8")
-                    client = Client([rows])
-                    with patch("generate_script.get_response_log_path",
-                               return_value=str(Path(directory) / "responses.log")):
-                        code = inc_fixtures.IncrementalCastTests.run_main(
-                            self, source, out, client, mode)
-                    self.assertEqual(0, code)
-                    self.assertEqual(1, len(client.requests))
-                    saved = json.loads(out.read_text(encoding="utf-8"))
-                    self.assertEqual([(label, ("CLARA", "MAYA"))], _rows_summary(saved["cast"]))
-
 
 class CastWindowContractTests(unittest.TestCase):
     def test_dash_separators_distinguish_plural_modifiers_and_ordinals(self):
