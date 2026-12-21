@@ -24574,6 +24574,7 @@
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_ordered_events_handles_mixed_unsequenced_out_of_order_and_ties"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_partial_design_merge_emits_committed_and_skipped_events"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_partial_design_redescription_and_combined_sequence_offsets"
+    , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_partial_merge_candidates_skipped_and_multispeaker_active_skip"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_report_keeps_newest_records_right_up_to_both_byte_limits"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_save_without_conflicts_does_not_reserve_sequence"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_scope_must_be_explicitly_named_before_either_sink_runs"

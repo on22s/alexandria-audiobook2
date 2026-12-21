@@ -1562,9 +1562,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
     root = os.path.dirname(path)
     pending_skips = []
     committed_events = []
-    skipped_candidates = set()
-    skipped_versions = set()
-    changed_cards = []
+    changed_cards = {}
     changed_versions = []
 
     def queue_skip(before, latest, versioned):
@@ -1591,10 +1589,6 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     for field in ("candidates", "active_candidate", "versions"):
                         if value.get(field, missing) != original.get(field, missing):
                             queue_skip(original, latest, field == "versions")
-                            if field == "candidates":
-                                skipped_candidates.add(speaker)
-                            elif field == "versions":
-                                skipped_versions.add((speaker, None))
             if before is not missing and latest is missing:
                 continue  # A human removed this entry during generation.
             if isinstance(value, dict):
@@ -1603,10 +1597,13 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                         continue
                     merged[speaker] = {key: copy.deepcopy(item) for key, item in value.items()
                                        if key != "alias_of"}
-                    if value != before:
-                        changed_cards.append(speaker)
+                    cand_committed = "candidates" in merged[speaker]
+                    active_committed = "active_candidate" in merged[speaker]
+                    if cand_committed or active_committed:
+                        changed_cards[speaker] = (cand_committed, active_committed)
                 elif isinstance(before, dict) and isinstance(latest, dict):
                     candidates_committed = False
+                    active_committed = False
                     for field in set(before) | set(value):
                         if field == "alias_of" or (speaker in alias_proposals and field == "seed"):
                             continue
@@ -1620,7 +1617,6 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                     changed_versions.append((speaker, version_id))
                                 elif version != old_version:
                                     queue_skip(old_version, current_versions.get(version_id), True)
-                                    skipped_versions.add((speaker, version_id))
                             continue
                         old = before.get(field, missing)
                         new = value.get(field, missing)
@@ -1631,14 +1627,12 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 merged[speaker][field] = copy.deepcopy(new)
                             if field == "candidates":
                                 candidates_committed = True
+                            elif field == "active_candidate":
+                                active_committed = True
                         elif new != old and field in ("candidates", "active_candidate", "versions"):
                             queue_skip(before, latest, field == "versions")
-                            if field == "candidates":
-                                skipped_candidates.add(speaker)
-                            elif field == "versions":
-                                skipped_versions.add((speaker, None))
-                    if candidates_committed:
-                        changed_cards.append(speaker)
+                    if candidates_committed or active_committed:
+                        changed_cards[speaker] = (candidates_committed, active_committed)
             elif latest == before and value != before:
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
@@ -1658,33 +1652,43 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
         if written and pending_events:
             versioned_batch = any(event.get("versioned") for event in pending_events)
+            last = pending_events[-1]
             if versioned_batch:
-                has_commit = bool(changed_versions)
-                has_skip = bool(skipped_versions or skipped_candidates)
-            else:
-                has_commit = bool(changed_cards)
-                has_skip = bool(skipped_candidates)
-            if has_commit or not has_skip:
-                committed_events = list(pending_events)
-                if committed_events[-1].get("stage") == "design_save_new":
-                    with suppress(Exception):
-                        if versioned_batch and len(changed_versions) == 1:
+                if changed_versions:
+                    committed_events = list(pending_events)
+                    if len(changed_versions) == 1 and last.get("stage") == "design_save_new":
+                        with suppress(Exception):
                             speaker, version_id = changed_versions[0]
                             raw_before = ((initial.get(speaker) or {}).get("versions") or {}).get(version_id)
                             saved_card = merged[speaker]["versions"][version_id]
-                        elif not versioned_batch and len(changed_cards) == 1:
-                            speaker = changed_cards[0]
-                            raw_before = initial.get(speaker)
-                            saved_card = merged[speaker]
-                        else:
-                            saved_card = None
-                        if isinstance(saved_card, dict):
-                            last = committed_events[-1]
-                            archived_before = (get_entry_with_current_candidate(raw_before)
-                                               if isinstance(raw_before, dict) else {})
-                            committed_events[-1] = describe_candidate_transition(
-                                "design_save_new", archived_before, saved_card,
-                                versioned=bool(last.get("versioned")), step=last.get("step"))
+                            if isinstance(saved_card, dict):
+                                archived_before = (get_entry_with_current_candidate(raw_before)
+                                                   if isinstance(raw_before, dict) else {})
+                                committed_events[-1] = describe_candidate_transition(
+                                    "design_save_new", archived_before, saved_card,
+                                    versioned=bool(last.get("versioned")), step=last.get("step"))
+            elif changed_cards:
+                if len(changed_cards) == 1:
+                    speaker, (candidates_committed, _active_committed) = next(iter(changed_cards.items()))
+                    if candidates_committed:
+                        committed_events = list(pending_events)
+                        if last.get("stage") == "design_save_new":
+                            with suppress(Exception):
+                                raw_before = initial.get(speaker)
+                                archived_before = (get_entry_with_current_candidate(raw_before)
+                                                   if isinstance(raw_before, dict) else {})
+                                committed_events[-1] = describe_candidate_transition(
+                                    "design_save_new", archived_before, merged[speaker],
+                                    versioned=bool(last.get("versioned")), step=last.get("step"))
+                    elif last.get("stage") == "design_save_new":
+                        with suppress(Exception):
+                            pre_write = current.get(speaker)
+                            before_card = pre_write if isinstance(pre_write, dict) else {}
+                            committed_events = [describe_candidate_transition(
+                                "design_save_new", before_card, merged[speaker],
+                                versioned=bool(last.get("versioned")), step=last.get("step"))]
+                else:
+                    committed_events = list(pending_events)
         total_events = len(pending_skips) + len(committed_events)
         if total_events:
             seq_start = reserve_candidate_event_seqs(root, total_events)
