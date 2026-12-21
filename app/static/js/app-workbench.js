@@ -1760,6 +1760,7 @@
                 if (!claim || taskStartClaims.get(taskName) === claim) { releaseTaskStart(taskName); }
             };
             const ownsScriptControls = () => !scriptRunToken || bridge._scriptRecoveryRunToken === scriptRunToken;
+            const formatLine = line => (typeof formatTaskLogLine === 'function' ? formatTaskLogLine(line) : line);
             if (observed && bridge?.registerScriptTerminalCleanup) {
                 const detachObserver = () => {
                     releaseClaim();
@@ -1771,7 +1772,7 @@
                     detachObserver();
                     if (!ownsScriptControls()) { return; }
                     buttons.forEach(button => { button.disabled = false; });
-                    const message = (state?.logs || []).slice(-1)[0] || t('core.task.finished-result-unavailable', '{task} finished; the original request result is unavailable after reload.', {task: label});
+                    const message = formatLine((state?.logs || []).slice(-1)[0]) || t('core.task.finished-result-unavailable', '{task} finished; the original request result is unavailable after reload.', {task: label});
                     if (statusEl) { statusEl.textContent = message; }
                     else { showToast(message, 'info'); }
                     if (afterDone) { afterDone(); }
@@ -1785,7 +1786,7 @@
                 onTick: state => {
                     if (!ownsScriptControls() || (scriptRunToken && bridge._scriptRecoveryTerminalToken === scriptRunToken)) { return; }
                     if (scriptRunToken) { bridge.syncSnapshotButton?.(state); }
-                    const last = (state.logs || []).slice(-1)[0];
+                    const last = formatLine((state.logs || []).slice(-1)[0]);
                     if (statusEl && state.ownership_unconfirmed) { statusEl.textContent = getTaskOwnershipMessage(state); }
                     else if (statusEl && last) { statusEl.textContent = last; }
                 },
@@ -1800,7 +1801,7 @@
                         const gen = document.getElementById('btn-gen-script');
                         if (gen && !scriptBatchPoller) { gen.disabled = false; }
                     }
-                    const message = (state.logs || []).slice(-1)[0] || t('core.task.finished-result-unavailable', '{task} finished; the original request result is unavailable after reload.', {task: label});
+                    const message = formatLine((state.logs || []).slice(-1)[0]) || t('core.task.finished-result-unavailable', '{task} finished; the original request result is unavailable after reload.', {task: label});
                     if (statusEl) { statusEl.textContent = message; }
                     else { showToast(message, 'info'); }
                     notifyJobDone(taskName, '', 'finished', state);
@@ -1922,7 +1923,7 @@
                     return;
                 }
                 if (view.latest) {
-                    el.innerText = view.latest.logs.join('\n');
+                    el.innerText = view.latest.logs.map(line => (typeof formatTaskLogLine === 'function' ? formatTaskLogLine(line) : line)).join('\n');
                     el.title = t('core.task.logs-restored', 'Restored {task} logs', {task: view.latest.name.replaceAll('_', ' ')});
                     el.scrollTop = el.scrollHeight;
                     _historyPaneNode.delete(el);

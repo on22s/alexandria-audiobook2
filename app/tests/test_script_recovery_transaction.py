@@ -49,32 +49,160 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
         return {name:Path(name).read_bytes() for name in
                 (script.three_pass_checkpoint_path(path),script.three_pass_manifest_path(path))}
 
-    def test_segment_recovery_omits_unrecognized_provider_finish_reasons(self):
+    def _set_recovery_pass(self, root, path, pass_name, attempts):
+        from tests.test_script_recovery import _write_failed_attribute_run
+        if pass_name != 'segment':
+            _write_failed_attribute_run(str(root))
+        checkpoint_path = Path(script.three_pass_checkpoint_path(path))
+        state = json.loads(checkpoint_path.read_bytes())
+        if pass_name == 'instruct':
+            state['stage'] = 'instruct_failed'
+            state['failed']['pass'] = 'instruct'
+            for entry in state['failed']['entries']:
+                entry['speaker'] = 'HOLMES'
+            manifest_path = Path(script.three_pass_manifest_path(path))
+            manifest = json.loads(manifest_path.read_bytes())
+            manifest['failed_pass'] = 'instruct'
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        state['failed']['attempts'] = attempts
+        checkpoint_path.write_text(json.dumps(state), encoding='utf-8')
+        return checkpoint_path
+
+    def test_all_passes_filter_provider_finish_reasons_via_shared_helper(self):
+        import generate_script
+        import inspect
+        self.assertIs(script.get_display_finish_reason, generate_script.get_display_finish_reason)
+        self.assertNotIn('tool_calls', inspect.getsource(script.build_recovery_detail))
         marker = 'SYNTHETIC_REJECTED_REPLY'
         supported = ['stop', 'length', 'tool_calls', 'content_filter', 'function_call']
+        unrecognized = [marker, 'STOP', '', [marker], {'reason': 'stop'}, 7, True]
+        reasons = [*supported, None, *unrecognized]
         app = FastAPI()
         app.include_router(script.router)
-        with self.fixture() as (_, path), TestClient(app) as client:
-            checkpoint = Path(script.three_pass_checkpoint_path(path))
-            state = json.loads(checkpoint.read_bytes())
-            state['failed']['attempts'] = [
-                {'attempt': i, 'outcome': 'response_rejected', 'rejected_reply': marker,
-                 'finish_reason': reason, 'completion_tokens': 40}
-                for i, reason in enumerate([*supported, marker, [marker]], 1)]
-            checkpoint.write_text(json.dumps(state), encoding='utf-8')
-            before = checkpoint.read_bytes()
-            for suffix in ('/detail', '?include_detail=true'):
-                with self.subTest(suffix=suffix):
-                    response = client.get('/api/generate_script/recovery' + suffix)
+        for pass_name in ('segment', 'attribute', 'instruct'):
+            with self.subTest(pass_name=pass_name), self.fixture() as (root, path), TestClient(app) as client:
+                attempts = [
+                    {'attempt': i, 'outcome': 'response_rejected', 'rejected_reply': marker,
+                     'finish_reason': reason, 'completion_tokens': 40}
+                    for i, reason in enumerate(reasons, 1)]
+                checkpoint = self._set_recovery_pass(root, path, pass_name, attempts)
+                before = checkpoint.read_bytes()
+                for suffix in ('/detail', '?include_detail=true'):
+                    with self.subTest(suffix=suffix):
+                        response = client.get('/api/generate_script/recovery' + suffix)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertNotIn(marker, response.text)
+                        body = response.json()
+                        rows = body.get('detail', body)['attempts']
+                        self.assertEqual([*supported, None], [row.get('finish_reason') for row in rows[:len(supported) + 1]])
+                        self.assertEqual(['unrecognized'] * len(unrecognized),
+                                         [row.get('finish_reason') for row in rows[len(supported) + 1:]])
+                        self.assertEqual([40] * len(reasons), [row['completion_tokens'] for row in rows])
+                self.assertEqual(before, checkpoint.read_bytes())
+
+    def test_all_passes_expose_only_allowlisted_llm_error_messages_without_provider_body(self):
+        import llm_provider
+
+        class _StringLikeKey:
+            def __hash__(self):
+                return hash('error.llm.auth')
+
+            def __eq__(self, other):
+                return other == 'error.llm.auth'
+
+        class _EvilStrSubclass(str):
+            def __hash__(self):
+                return hash('error.llm.auth')
+
+            def __eq__(self, other):
+                return other == 'error.llm.auth'
+
+        self.assertEqual({}, script.get_recovery_error_message('not-a-dict'))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': _StringLikeKey()}))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': _EvilStrSubclass('EVIL_CANARY')}))
+        self.assertEqual({}, script.get_recovery_error_message({'message_key': 'unknown'}))
+        secret_body = 'SYNTHETIC_SECRET_PROVIDER_BODY'
+        secret_value = 'SYNTHETIC_SECRET_VALUE'
+        xss = '<img src=x onerror=alert(1)>'
+        allowlisted = [
+            ('error.llm.auth', {}),
+            ('error.llm.not_found', {}),
+            ('error.llm.unsupported_parameter', {}),
+            ('error.llm.effort_unsupported', {}),
+            ('error.llm.thinking_disabled', {}),
+            ('error.llm.effort_levels', {'levels': 'low, high'}),
+            ('error.llm.effort_levels', {'levels': ', '.join(llm_provider.SERVING_EFFORT_LEVELS)}),
+        ]
+        rejected = [
+            ('error.llm.effort_levels', {'levels': xss}),
+            ('error.llm.effort_levels', {'levels': f'low, {secret_value}'}),
+            ('error.llm.effort_levels', {'levels': ''}),
+            ('error.llm.effort_levels', {'levels': 'low, , high'}),
+            ('error.llm.effort_levels', {'levels': 'low, high, '}),
+            ('error.llm.effort_levels', {'levels': ['low']}),
+            ('error.llm.effort_levels', {}),
+            ('error.llm.effort_levels', None),
+            ('error.llm.effort_levels', {'levels': ', '.join(['low'] * (len(llm_provider.SERVING_EFFORT_LEVELS) + 1))}),
+            ('error.llm.local_optimize_failed', {'category': 'auth'}),
+            ('error.llm.evil_provider_key', {'x': secret_value}),
+            ('custom.key', {'x': secret_value}),
+            ('constructor', {}),
+            (None, {}),
+            (123, {}),
+            (['error.llm.auth'], {}),
+        ]
+        app = FastAPI()
+        app.include_router(script.router)
+        for pass_name in ('segment', 'attribute', 'instruct'):
+            with self.subTest(pass_name=pass_name), self.fixture() as (root, path), TestClient(app) as client:
+                for msg_key, msg_values in allowlisted:
+                    attempts = [{
+                        'attempt': 1, 'outcome': 'api_error', 'error_category': 'auth',
+                        'http_status': 400, 'error': f'BadRequestError: {secret_body}',
+                        'message_key': msg_key,
+                        'message_values': {**msg_values, 'extra': secret_value},
+                        'failure_codes': ['api_error'],
+                    }]
+                    self._set_recovery_pass(root, path, pass_name, attempts)
+                    expected_error = llm_provider._REASONING_EFFORT_MESSAGES[msg_key].format(**msg_values)
+                    for suffix in ('/detail', '?include_detail=true'):
+                        response = client.get('/api/generate_script/recovery' + suffix)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertNotIn(secret_body, response.text)
+                        self.assertNotIn(secret_value, response.text)
+                        body = response.json()
+                        detail = body.get('detail', body)
+                        self.assertEqual({
+                            'category': 'auth', 'http_status': 400, 'outcome': 'api_error',
+                            'error': expected_error, 'message_key': msg_key, 'message_values': msg_values,
+                        }, detail['last_error'])
+                        self.assertEqual(msg_key, detail['attempts'][0]['message_key'])
+                        self.assertEqual(msg_values, detail['attempts'][0]['message_values'])
+                        self.assertEqual(expected_error, detail['attempts'][0]['error'])
+                for msg_key, msg_values in rejected:
+                    attempts = [{
+                        'attempt': 1, 'outcome': 'api_error', 'error_category': 'api_error',
+                        'http_status': 400, 'error': f'BadRequestError: {secret_body}',
+                        'message_key': msg_key, 'message_values': msg_values,
+                        'failure_codes': ['api_error'],
+                    }]
+                    self._set_recovery_pass(root, path, pass_name, attempts)
+                    response = client.get('/api/generate_script/recovery/detail')
                     self.assertEqual(200, response.status_code, response.text)
-                    self.assertNotIn(marker, response.text)
-                    body = response.json()
-                    rows = body.get('detail', body)['attempts']
-                    self.assertEqual(supported, [row['finish_reason'] for row in rows[:len(supported)]])
-                    self.assertEqual([40] * (len(supported) + 2), [row['completion_tokens'] for row in rows])
-                    for row in rows[len(supported):]:
-                        self.assertNotIn('finish_reason', row)
-            self.assertEqual(before, checkpoint.read_bytes())
+                    self.assertNotIn(secret_value, response.text)
+                    self.assertNotIn(xss, response.text)
+                    if pass_name == 'segment':
+                        self.assertNotIn(secret_body, response.text)
+                    detail = response.json()
+                    self.assertNotIn('message_key', detail['last_error'])
+                    self.assertNotIn('message_values', detail['last_error'])
+                    self.assertNotIn('message_key', detail['attempts'][0])
+                    if pass_name == 'segment':
+                        self.assertIsNone(detail['last_error']['error'])
+                self._set_recovery_pass(root, path, pass_name, [])
+                empty_detail = client.get('/api/generate_script/recovery/detail').json()
+                self.assertEqual({'category': None, 'http_status': None, 'outcome': None, 'error': None},
+                                 empty_detail['last_error'])
 
     def test_success_publishes_matching_pair_and_keeps_inputs(self):
         with self.fixture() as (root,path):

@@ -635,7 +635,7 @@ assert.deepStrictEqual(warnings,[]);
         self.run_scenario(r"""
 const path=require('path');
 const core=fs.readFileSync(path.join(path.dirname(process.argv[1]),'app-core.js'),'utf8');
-const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('// --- Setup Tab ---',apiStart);
+const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('function getTaskLogUpdate(',apiStart);
 assert(apiStart>=0 && apiEnd>apiStart);run(core.slice(apiStart,apiEnd));
 const start=source.indexOf('let prepBatchQueue ='),end=source.indexOf('// List/download the dataset ZIPs',start);
 assert(start>=0 && end>start);run(source.slice(start,end));
@@ -681,7 +681,7 @@ assert.deepStrictEqual(requests,Array(cases.length).fill('/api/preparer/start'))
 const path=require('path');
 const {File}=require('buffer');
 const core=fs.readFileSync(path.join(path.dirname(process.argv[1]),'app-core.js'),'utf8');
-const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('// --- Setup Tab ---',apiStart);
+const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('function getTaskLogUpdate(',apiStart);
 run(core.slice(apiStart,apiEnd));
 const start=source.indexOf('let prepBatchQueue ='),end=source.indexOf('// List/download the dataset ZIPs',start);
 assert(start>=0 && end>start);run(source.slice(start,end));
