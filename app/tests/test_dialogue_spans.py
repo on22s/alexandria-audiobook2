@@ -2691,6 +2691,12 @@ class DialogueEvidenceTests(_ScannerTestCase):
                     "Jemand von Stein und Anna rief.",
                     "Jemand von Stein leise rief.", "Jemand von und zu rief."):
             self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "Jemand von der Polizei rief.", titled=False))
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "Jemand rief.", titled=False))
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "rief Jemand den Namen.", titled=False))
         for lead in ("Jemand von der Polizei rief", "rief Jemand den Namen",
                      "Jemand von dem Kind rief", "Jemand von den Nachbarn rief",
                      "Jemand vom Amt rief", "Jemand aus der Stadt rief",
