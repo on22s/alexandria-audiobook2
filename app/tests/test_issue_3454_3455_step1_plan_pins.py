@@ -1354,30 +1354,96 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
 
     def test_worker_refuses_moved_paragraph_with_same_source_and_chunk_count(self):
         with self._admitted_cjk() as (root, output, _, scheduled, receipt):
-            records = script._get_admitted_chunk_records(_cjk_quoted_book(), receipt["spec"])
-            self.assertEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(records))
-            self.assertGreater(len(records), 1)
-            first, second, *tail = records
-            self.assertFalse(first["continues_paragraph_to_next"])
-            self.assertFalse(second["continues_paragraph_from_previous"])
-            before, separator, moved = first["text"].rpartition("\n\n")
-            self.assertTrue(before and separator and moved)
-            shifted = [dict(first, text=before), dict(second, text=moved + separator + second["text"]), *tail]
-            self.assertEqual(receipt["chunk_count"], len(shifted))
-            self.assertEqual(_cjk_quoted_book(), "\n\n".join(row["text"] for row in shifted))
-            self.assertNotEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(shifted))
+            book = _cjk_quoted_book()
+            records = script._get_admitted_chunk_records(book, receipt["spec"])
+            digests = receipt["spec"]["chunk_digests"]
+            self.assertEqual(digests, tp.get_segment_chunk_digests(records))
+            self.assertEqual(5, len(records))
+            self.assertEqual(5, receipt["chunk_count"])
+            self.assertEqual(len(digests), len(set(digests)))
+            state_path = root / "state.json"
+            receipt_path = Path(run_spec_receipt.receipt_path(str(root)))
+            state_bytes = state_path.read_bytes()
+            receipt_bytes = receipt_path.read_bytes()
+            initial_files = {
+                path.relative_to(root): path.read_bytes()
+                for path in root.rglob("*") if path.is_file()
+            }
 
-            # Change only the worker plan. Keep the CLI preflight and receipt intact.
-            run = tp.run_three_pass
-            planner = Mock(return_value=shifted)
+            def shift_boundary(index):
+                left, right = records[index], records[index + 1]
+                self.assertFalse(left["continues_paragraph_to_next"])
+                self.assertFalse(right["continues_paragraph_from_previous"])
+                before, separator, moved = left["text"].rpartition("\n\n")
+                self.assertTrue(before and separator and moved)
+                shifted = [
+                    *records[:index],
+                    dict(left, text=before),
+                    dict(right, text=moved + separator + right["text"]),
+                    *records[index + 2:],
+                ]
+                self.assertEqual(receipt["chunk_count"], len(shifted))
+                self.assertEqual(book, "\n\n".join(row["text"] for row in shifted))
+                return shifted
 
-            def run_with_shifted_cut(*args, **kwargs):
-                with patch.object(tp, "get_segment_chunk_records", planner):
-                    return run(*args, **kwargs)
+            shift_1_to_2 = shift_boundary(0)
+            shift_2_to_3 = shift_boundary(1)
+            shift_4_to_5 = shift_boundary(3)
+            swapped_1_and_5 = [records[-1], *records[1:-1], records[0]]
+            self.assertEqual(receipt["chunk_count"], len(swapped_1_and_5))
 
-            with patch.object(tp, "run_three_pass", side_effect=run_with_shifted_cut):
-                self._assert_refused_before_send(root, output, scheduled[0][4])
-            planner.assert_called_once()
+            cases = [
+                ("shift_1_to_2", shift_1_to_2, (2, 3, 4), (0, 1)),
+                ("shift_2_to_3", shift_2_to_3, (0, 3, 4), (1, 2)),
+                ("shift_4_to_5", shift_4_to_5, (0, 1, 2), (3, 4)),
+                ("swap_1_and_5", swapped_1_and_5, (1, 2, 3), (0, 4)),
+            ]
+            for idx in range(len(records)):
+                altered = [
+                    *records[:idx],
+                    dict(records[idx], text=records[idx]["text"] + "!"),
+                    *records[idx + 1:],
+                ]
+                self.assertEqual(receipt["chunk_count"], len(altered))
+                unchanged = tuple(pos for pos in range(len(records)) if pos != idx)
+                cases.append((f"single_chunk_{idx}", altered, unchanged, (idx,)))
+            for label, candidate_records, unchanged_indices, changed_indices in cases:
+                with self.subTest(case=label):
+                    candidate_digests = tp.get_segment_chunk_digests(candidate_records)
+                    self.assertNotEqual(digests, candidate_digests)
+                    for idx in unchanged_indices:
+                        self.assertEqual(digests[idx], candidate_digests[idx])
+                    for idx in changed_indices:
+                        self.assertNotEqual(digests[idx], candidate_digests[idx])
+                    if label == "swap_1_and_5":
+                        self.assertEqual(set(digests), set(candidate_digests))
+                        self.assertEqual(sorted(digests), sorted(candidate_digests))
+
+                    # Change only the worker plan. Keep the CLI preflight and receipt intact.
+                    run = tp.run_three_pass
+                    planner = Mock(return_value=candidate_records)
+
+                    def run_with_changed_plan(*args, _planner=planner, _run=run, **kwargs):
+                        with patch.object(tp, "get_segment_chunk_records", _planner):
+                            return _run(*args, **kwargs)
+
+                    try:
+                        with patch.object(tp, "run_three_pass", side_effect=run_with_changed_plan):
+                            self._assert_refused_before_send(root, output, scheduled[0][4])
+                        planner.assert_called_once()
+                        self.assertEqual(state_bytes, state_path.read_bytes())
+                        self.assertEqual(receipt_bytes, receipt_path.read_bytes())
+                    finally:
+                        for path in sorted(root.rglob("*"), reverse=True):
+                            rel = path.relative_to(root)
+                            if path.is_file() and rel not in initial_files:
+                                path.unlink()
+                            elif path.is_dir() and not any(path.iterdir()):
+                                path.rmdir()
+                        for rel, content in initial_files.items():
+                            dest = root / rel
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(content)
 
     def test_worker_refuses_manifest_created_after_fresh_admission(self):
         with self._admitted_cjk() as (root, output, _, scheduled, receipt):
