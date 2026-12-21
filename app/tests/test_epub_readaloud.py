@@ -1226,7 +1226,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
             audio_filename='audiobook.mp3', script_entries=_script_entries())
         self.assertEqual([{'resource': 'OEBPS/nav.xhtml', 'reason': 'mixed_navigation_title',
-                           'label_position': None}], report['encoding_warnings'])
+                           'label_position': None}], report.get('encoding_warnings'))
         with zipfile.ZipFile(io.BytesIO(built)) as archive:
             root = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
         self.assertEqual('Navigation', ''.join(root.find('.//{*}h2').itertext()))
@@ -1513,6 +1513,40 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             self.assertEqual([{'resource': 'nav.xhtml', 'reason': 'recovered_utf8'}], warnings_prose)
             self.assertIn('日本目次上巻あ山春冬', prepared_prose.decode('utf-8'))
 
+    def test_navigation_japanese_counts_distinct_characters_across_visible_headings_and_links(self):
+        for name in ('Shift_JIS', 'CP932'):
+            for heading, labels, recover in (
+                    ('日本目次上巻あ山春冬', ['日本'], True),
+                    ('目次上巻あ山', ['日本'], True),
+                    ('', ['上巻', '日本', 'あ山', '目次'], True),
+                    ('日本目次上巻春春', ['日本'], False),
+                    ('12345678 日本', ['日本'], False),
+                    (''.join(f'&#{ord(c)};' for c in '目次上巻あ山'), ['日本'], False),
+                    ('', [f'{i}: 日本' for i in range(8)], False)):
+                links = ''.join(f'<li><a href="c{i}">{label}</a></li>' for i, label in enumerate(labels))
+                points = ''.join(f'<navPoint id="n{i}"><navLabel><text>{label}</text></navLabel>'
+                                 f'<content src="c{i}"/></navPoint>' for i, label in enumerate(labels))
+                nav = ('<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+                       f'<h1>{heading}</h1><ol>{links}</ol></nav></body></html>')
+                ncx = (f'<ncx><docTitle><text>{heading}</text></docTitle>'
+                       f'<navMap>{points}</navMap></ncx>')
+                for member, body, path in (('nav.xhtml', nav, './/a'), ('toc.ncx', ncx, './/navLabel/text')):
+                    with self.subTest(member=member, name=name, heading=heading, labels=labels):
+                        doc = (f'<?xml version="1.0" encoding="{name}"?>' + body).encode()
+                        prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, member)
+                        if not recover:
+                            self.assertEqual((None, []), (prepared, warnings))
+                            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'declares ' + name):
+                                alignment.get_epub_navigation_export_bytes(doc, member)
+                            continue
+                        self.assertEqual([{'resource': member, 'reason': 'recovered_utf8'}], warnings)
+                        exported_warnings = []
+                        exported = alignment.get_epub_navigation_export_bytes(
+                            doc, member, on_warning=exported_warnings.append)
+                        self.assertEqual([], exported_warnings)
+                        for data in (prepared, exported):
+                            self.assertEqual(labels, [node.text for node in ET.fromstring(data).findall(path)])
+
     def test_navigation_cp1251_warns_on_ambiguous_labels(self):
         for label, alternate in (('Её', 'Ÿ'), ('ГЂ', 'À'), ('Part 1: Её', 'Part 1: Ÿ'),
                                  ('Unit 2 - ГЂ', 'Unit 2 - À')):
@@ -1591,11 +1625,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
         # Independent Latin words across visible heading (h1/docTitle) and link recover UTF-8.
-        for member, template in (('OEBPS/nav.xhtml', nav), ('OEBPS/toc.ncx', _NCX)):
-            with self.subTest(member=member, case='preface-cafe'):
-                heading = (b'<docTitle><text>' + 'Préface'.encode() + b'</text></docTitle><navMap>'
-                           if template == _NCX else b'<h1>' + 'Préface'.encode() + b'</h1><ol>')
+        for member, template, tag in (('OEBPS/nav.xhtml', nav, 'h1'), ('OEBPS/toc.ncx', _NCX, 'docTitle'),
+                                      ('OEBPS/toc.ncx', _NCX, 'docAuthor')):
+            with self.subTest(member=member, tag=tag):
                 marker = b'<navMap>' if template == _NCX else b'<ol>'
+                content = '<text>Préface</text>' if template == _NCX else 'Préface'
+                heading = f'<{tag}>{content}</{tag}>'.encode() + marker
                 doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
                        + template.replace(marker, heading, 1).replace(b'Chapter One', 'Café'.encode()))
                 raw = self._epub2(source, doc) if template == _NCX else _put_member(source, member, doc)
@@ -1614,14 +1649,15 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertFalse(exported.get('encoding_warnings'))
         # Repeating the same single-accent word across heading and link stays refused.
         refuse_source = _make_source_epub()
-        for repeated_word in ('À la porte', 'Café'):
+        for repeated_word, label in (('À la porte', 'À la porte'), ('Café', 'Café'),
+                                     ('CAFÉ', 'Café'), ('Contents', "Café'Café")):
             for member, template in (('OEBPS/nav.xhtml', nav), ('OEBPS/toc.ncx', _NCX)):
                 with self.subTest(member=member, repeated=repeated_word):
                     heading = (b'<docTitle><text>' + repeated_word.encode() + b'</text></docTitle><navMap>'
                                if template == _NCX else b'<h1>' + repeated_word.encode() + b'</h1><ol>')
                     marker = b'<navMap>' if template == _NCX else b'<ol>'
                     doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
-                           + template.replace(marker, heading, 1).replace(b'Chapter One', repeated_word.encode()))
+                           + template.replace(marker, heading, 1).replace(b'Chapter One', label.encode()))
                     raw = self._epub2(refuse_source, doc) if template == _NCX else _put_member(refuse_source, member, doc)
                     self._assert_navigation_refused(raw, member, 'valid UTF-8', skipped=True)
         # Non-visible head <title> does not supply independent visible heading evidence.
@@ -1645,7 +1681,11 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + '’! '.encode('cp1251')) * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + b'&#8217;! ') * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + ' ПОЙТИ’! '.encode('cp1251')) * 2,
-                           (b"'" + 'ГОТО'.encode('cp1251') + 'В'.encode() + b"'! ") * 2):
+                           (b"'" + 'ГОТО'.encode('cp1251') + 'В'.encode() + b"'! ") * 2,
+                           *(((opener + 'ГОТО').encode('cp1251') + 'В'.encode()
+                              + (' ПОЙТИ' + closer + '! ').encode('cp1251')) * 2
+                             for opener, closer in (("'", "'"), ('&apos;', '&apos;'), ('&#39;', '&#x27;'),
+                                                    ("'", "?'"), ('‘Глава ‚', '’ далее’')))):
             nav_doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
                        + nav.replace(b'<ol>', b'<p>' + mixed_text + b'</p><ol>'))
             ncx_doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
@@ -1690,7 +1730,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Глава первая. Москва и окрестности. ', 'СССР… и снова СССР…'),
                 ('windows-1251', 'Глава первая. Москва и окрестности. ', 'В\xa0Москве. В\xa0Туле.'),
                 *(('windows-1251', 'Москва и окрестности. ', f'В\xa0{word}. В\xa0{word}.')
-                  for word in ('ёлках', 'Ёлках', 'Їжаку', '5 городах', '№1 книги')),
+                  for word in ('ёлках', 'Ёлках', 'Їжаку', '5 городах', '№1 книги', '№ 4')),
                 ('windows-1251', 'Москва и окрестности. ', 'В\xa0(Москве).'),
                 ('windows-1251', 'Москва и окрестности. ', '‘МИР’! ‘СССР’!'),
                 ('windows-1251', 'Москва и окрестности. ', 'Он пишет: ‘ПРИМЕР’! И снова ‘ПРИМЕР’!'),
@@ -1700,6 +1740,10 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', 'Он пишет: &apos;ПРИМЕР’! И снова &apos;ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', 'Говори: ‚ПРИМЕР’! Снова ‚ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ у п’ятницю. ‘ПРИМЕР’ у п’ятницю.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘Глава ‚ПРИМЕР’ закончилась’. ‘Тема ‚ПРИМЕР’ завершена’.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘Глава ‚ПРИМЕР’ и СССР’. ' * 2),
+                ('windows-1251', 'Москва и окрестности. ', "‘Глава 'ПРИМЕР’ п'ятниця’. " * 2),
+                ('windows-1251', 'Москва и окрестности. ', "'Глава ‚ПРИМЕР’ закончилась'. " * 2),
                 ('windows-1251', 'Москва и окрестности. ', '«СССР» и «СССР»'),
                 ('windows-1251', 'Москва и окрестности. ', '“СССР” и “СССР”'),
                 ('windows-1251', 'Москва и окрестности. ', 'СССР— и снова СССР—'),

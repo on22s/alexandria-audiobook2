@@ -2098,14 +2098,7 @@ _CP1251_PUNCTUATION_COLLISION_RE = re.compile(
 _CP1251_AMBIGUOUS_NBSP_RE = re.compile(
     r'(?<![\u0400-\u04ff])В\xa0(?=[«‹„“‘(\[{"])'
 )
-# D0 92 also spells UTF-8 В. Only discount a closing single quote when
-# the visible XML text has a matching opener and no later closer before
-# the next opener. Allow mid-word apostrophes inside or after quotes.
-_CP1251_QUOTED_END_RE = re.compile(
-    r"[‘‚'](?:[^‘‚’']|’(?=[\u0400-\u04ff]))*[\u0400-\u04ff]([РС]’)"
-    r"(?![\u0400-\u04ff’'])"
-    r"(?!(?:[^‘‚’']|’(?=[\u0400-\u04ff]))*’(?![\u0400-\u04ff]))"
-)
+_CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
 _XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|(apos|quot|lt|gt|amp));')
 _XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
 
@@ -2138,6 +2131,33 @@ def _decode_xml_visible_chars(legacy):
         chars.append(legacy[i])
         spans.append((i, i + 1))
     return ''.join(chars), spans
+
+
+def _get_cp1251_quoted_ends(visible):
+    """Find literal Р’ or С’ candidates inside balanced single quotes."""
+    depth = 0
+    pending = []
+    for match in re.finditer(r"[‘‚’']", visible):
+        i = match.start()
+        quote = match[0]
+        before = visible[i - 1] if i else ''
+        after = visible[i + 1:i + 2]
+        if quote in "’'" and before.isalnum() and after.isalnum():
+            continue  # Mid-word apostrophe.
+        if quote in '‘‚' or (quote == "'" and not before.isalnum() and after.isalnum()):
+            if not depth:
+                yield from pending
+                pending.clear()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if i >= 2 and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
+                pending.append((i - 1, i + 1))
+        else:
+            # An extra closer means an apparent Р’ may actually be UTF-8 В.
+            pending.clear()
+    if not depth:
+        yield from pending
 
 
 def _mask_cp1251_visible_spans(legacy, spans, matches):
@@ -2399,14 +2419,14 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # overruling legacy evidence. Unrelated scripts like ß… never vote.
         # In cp1251, word-ending Р or С before closing punctuation/NBSP and
         # standalone В before NBSP can spell accidental UTF-8 pairs repeatedly.
-        # Match in decoded XML text beside independent legacy letters so
+        # Match beside independent legacy letters or the numero sign so
         # isolated UTF-8 letters such as А Б remain detected as evidence, and
         # warn when C2 A0 before opening punctuation explains the collision.
         ambiguous_nbsp = False
-        if name == 'cp1251' and target is None and re.search(r'[\udcc0-\udcff]', text):
+        if name == 'cp1251' and target is None and re.search(r'[\udcb9\udcc0-\udcff]', text):
             legacy = body.decode(name, 'surrogateescape')
             visible, spans = _decode_xml_visible_chars(legacy)
-            unambiguous = [m.span(1) for m in _CP1251_QUOTED_END_RE.finditer(visible)]
+            unambiguous = list(_get_cp1251_quoted_ends(visible))
             unambiguous.extend(m.span() for m in _CP1251_PUNCTUATION_COLLISION_RE.finditer(visible))
             filtered = _mask_cp1251_visible_spans(legacy, spans, unambiguous)
             text = filtered.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
@@ -2610,20 +2630,8 @@ def get_chinese_navigation_encoding(utf8, declared):
     return 'tie'
 
 
-def _get_navigation_labels(text):
-    """Pair each visible navigation label with its own target, in document order."""
-    visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
-    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
-    root = ET.fromstring(visible)  # nosec B314
-    nav = get_toc_navigation(root)
-    if nav is not None:
-        return [(''.join(link.itertext()), link.get('href'), True)
-                for link in nav.findall('.//{*}a') if link.get('href')]
-    return [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
-
-
-def _get_navigation_heading_and_label_texts(text):
-    """Return visible navigation headings and labels in document order."""
+def _get_navigation_headings_and_labels(text):
+    """Return visible headings and label/target pairs in document order."""
     visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
@@ -2631,12 +2639,13 @@ def _get_navigation_heading_and_label_texts(text):
     if nav is not None:
         headings = [''.join(node.itertext()) for node in root.iter()
                     if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
-        labels = [''.join(link.itertext()) for link in nav.findall('.//{*}a') if link.get('href')]
-        return headings + labels
+        labels = [(''.join(link.itertext()), link.get('href'), True)
+                  for link in nav.findall('.//{*}a') if link.get('href')]
+        return headings, labels
     headings = [''.join(node.itertext()) for tag in ('docTitle', 'docAuthor')
                 for node in root.findall(f'.//{{*}}{tag}')]
-    labels = [get_ncx_point_target(point)[0] for point in root.findall('.//{*}navPoint')]
-    return headings + labels
+    labels = [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
+    return headings, labels
 
 
 def _get_japanese_common_profile(text):
@@ -2798,7 +2807,8 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
         latin = False
         if name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252'):
             try:
-                texts = _get_navigation_heading_and_label_texts(utf8)
+                headings, links = _get_navigation_headings_and_labels(utf8)
+                texts = headings + [link[0] for link in links]
             except (ValueError, ET.ParseError, expat.ExpatError):
                 texts = []
             words = {word.casefold() for text in texts for word in re.findall(r'[^\W\d_]+', text)
@@ -2816,9 +2826,10 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
                                   above_threshold=False):
     """Resolve short navigation labels when both readings are strict."""
     try:
-        pairs = [(u, g) for u, g in zip(_get_navigation_labels(utf8),
-                                        _get_navigation_labels(declared), strict=True)
-                 if u[0] != g[0]]
+        headings, links = _get_navigation_headings_and_labels(utf8)
+        declared_headings, declared_links = _get_navigation_headings_and_labels(declared)
+        pairs = [(u, g) for u, g in zip(links, declared_links, strict=True) if u[0] != g[0]]
+        differing_headings = [u for u, g in zip(headings, declared_headings, strict=True) if u != g]
     except (ValueError, ET.ParseError, expat.ExpatError):
         return None if above_threshold else (raw, [])
     if not pairs:
@@ -2834,14 +2845,19 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
                     for u, g in pairs}
         # Refuse clear UTF-8 Japanese labels (common kana or JIS Level 1
         # kanji outscoring the declared reading) unless at least eight
-        # distinct non-ASCII UTF-8 characters justify recovery. Preserve
+        # distinct non-ASCII characters justify recovery. Preserve
         # ambiguous dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥
         # with a warning across all TOC lengths.
         u_text = ''.join(u for u, _ in readings)
         u_share, u_common = _get_japanese_common_profile(u_text)
         d_share, _ = _get_japanese_common_profile(''.join(g for _, g in readings))
         if u_common >= 2 and u_share >= 0.5 and u_share - d_share >= 0.25:
-            if len(set(u_text)) >= _UTF8_CONTRADICTION_MIN_SEQUENCES:
+            # Only a heading that differs between readings can corroborate
+            # the labels. Repeated characters and chapter numbers add nothing.
+            distinct = set(u_text)
+            for heading in differing_headings:
+                distinct.update(re.findall(r'[\u3040-\u30ff\u4e00-\u9fff]', heading))
+            if len(distinct) >= _UTF8_CONTRADICTION_MIN_SEQUENCES:
                 return None
             if exporting:
                 raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
