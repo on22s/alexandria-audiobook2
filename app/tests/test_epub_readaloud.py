@@ -2135,11 +2135,20 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             [(6, 8), (24, 26)],
             list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ завершён. ‘ТЕАТР’ открыт.')))
         self.assertEqual(
-            [(6, 8)],
+            [],
             list(alignment._get_cp1251_quoted_ends("'ПРИМЕР’")))
         self.assertEqual(
-            [(6, 8)],
+            [],
             list(alignment._get_cp1251_quoted_ends("'ПРИМЕР’ и ТЕАТР")))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends("‘Глава 'ПРИМЕР’ закончена’.")))
+        self.assertEqual(
+            [(13, 15)],
+            list(alignment._get_cp1251_quoted_ends("'Глава ‚ПРИМЕР’ закончилась'.")))
+        self.assertEqual(
+            [(21, 23)],
+            list(alignment._get_cp1251_quoted_ends("‘После 'СТУК' и ПРИМЕР’.")))
         self.assertEqual(
             [(6, 8), (26, 28)],
             list(alignment._get_cp1251_quoted_ends("‘ПРИМЕР’ don't stop. ‘ТЕАТР’ it's open.")))
@@ -2195,9 +2204,57 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertEqual([], list(alignment._get_cp1251_quoted_ends(fail_closed_text)))
 
     def test_navigation_cp1251_trailing_apostrophes_fail_closed(self):
-        # Mixed UTF-8 with trailing apostrophes and ambiguous cp1251 paragraphs
-        # combining Р’/С’ candidates with unmatched trailing apostrophes must
-        # fail closed in both EPUB 3 nav.xhtml and EPUB 2 toc.ncx.
+        # Mixed UTF-8 with straight-opener/curly-closer quotes (top-level and
+        # nested), lone unmasked Р’/С’ lookalikes, trailing apostrophes, and
+        # ambiguous cp1251 paragraphs must fail closed in both EPUB 3 nav.xhtml
+        # and EPUB 2 toc.ncx.
+        mixed_straight_open_curly_close = (
+            "'КОСТЁ".encode('cp1251') + bytes.fromhex('d0 92')
+            + " горел. 'ГОЛО".encode('cp1251') + bytes.fromhex('d1 92')
+            + ' умолк.'.encode('cp1251')
+        )
+        mixed_nested_straight_open_curly_close = (
+            "‘Глава 'КОСТЁ".encode('cp1251') + bytes.fromhex('d0 92')
+            + " был готов’. ‘Тема 'ГОЛО".encode('cp1251') + bytes.fromhex('d1 92')
+            + ' был тих’.'.encode('cp1251')
+        )
+        mixed_single_straight_open_curly_close_r = (
+            "'КОСТЁ".encode('cp1251') + bytes.fromhex('d0 92') + ' горел.'.encode('cp1251')
+        )
+        mixed_single_straight_open_curly_close_s = (
+            "'ГОЛО".encode('cp1251') + bytes.fromhex('d1 92') + ' умолк.'.encode('cp1251')
+        )
+        mixed_lone_r_trailing = (
+            'В Москве стоял ‘КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + ' возле дома. The guards’ coats were dry.'.encode('cp1251')
+        )
+        mixed_lone_s_trailing = (
+            'В Москве стоял ‘ГОЛО'.encode('cp1251') + bytes.fromhex('d1 92')
+            + ' возле дома. The guards’ coats were dry.'.encode('cp1251')
+        )
+        mixed_lone_r_entity_trailing = (
+            'В Москве стоял ‘КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + ' возле дома. The guards&#8217; lamp.'.encode('cp1251')
+        )
+        mixed_lone_r_no_open = (
+            'Москва и окрестности. КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + ' у дома.'.encode('cp1251')
+        )
+        mixed_lone_s_no_open = (
+            'Москва и окрестности. ГОЛО'.encode('cp1251') + bytes.fromhex('d1 92')
+            + ' у дома.'.encode('cp1251')
+        )
+        mixed_lone_r_curly_straight = (
+            'Москва. ‘КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + " горел'.".encode('cp1251')
+        )
+        mixed_lone_r_punct_collision = (
+            'Москва. СССР” стоял. ‘КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + ' возле дома. The guards’ lamp.'.encode('cp1251')
+        )
+        mixed_lone_r_non_cyrillic_invalid = (
+            'The “'.encode('cp1251') + bytes.fromhex('d0 92') + '” end.'.encode('cp1251')
+        )
         mixed_s_entity = ('‘ЛЕ'.encode('cp1251') + 'ђ'.encode()
                           + ' услышать the blues&#8217; echoed. '.encode('cp1251')) * 2
         mixed_after_possessive = (
@@ -2222,6 +2279,24 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             + " слушать jazz'. ".encode('cp1251')
         ) * 2
         ambiguous_cases = (
+            ('mixed-straight-open-curly-close', mixed_straight_open_curly_close),
+            ('mixed-nested-straight-open-curly-close', mixed_nested_straight_open_curly_close),
+            ('mixed-single-straight-open-curly-close-r', mixed_single_straight_open_curly_close_r),
+            ('mixed-single-straight-open-curly-close-s', mixed_single_straight_open_curly_close_s),
+            ('mixed-lone-r-trailing', mixed_lone_r_trailing),
+            ('mixed-lone-s-trailing', mixed_lone_s_trailing),
+            ('mixed-lone-r-entity-trailing', mixed_lone_r_entity_trailing),
+            ('mixed-lone-r-no-open', mixed_lone_r_no_open),
+            ('mixed-lone-s-no-open', mixed_lone_s_no_open),
+            ('mixed-lone-r-curly-straight', mixed_lone_r_curly_straight),
+            ('mixed-lone-r-punct-collision', mixed_lone_r_punct_collision),
+            ('mixed-lone-r-non-cyrillic-invalid', mixed_lone_r_non_cyrillic_invalid),
+            ('legacy-single-collision-r', 'Москва. ‘КОСТЁР’ горел возле дома. The guards’ lamp.'.encode('cp1251')),
+            ('legacy-single-collision-s', 'Москва. ‘ГОЛОС’ умолк возле дома. The guards’ lamp.'.encode('cp1251')),
+            ('legacy-single-no-open-r', 'Москва и окрестности. КОСТЁР’ у дома.'.encode('cp1251')),
+            ('legacy-single-no-open-s', 'Москва и окрестности. ГОЛОС’ у дома.'.encode('cp1251')),
+            ('legacy-straight-open-curly-close', "Он пишет: 'ПРИМЕР’! И снова 'ТЕАТР’!".encode('cp1251')),
+            ('legacy-nested-straight-open-curly-close', "‘Глава 'ПРИМЕР’ п'ятниця’. ‘Тема 'ТЕАТР’ п'ятниця’.".encode('cp1251')),
             ('mixed-s-entity', mixed_s_entity),
             ('mixed-after-possessive', mixed_after_possessive),
             ('mixed-ask-james-said-anna', mixed_ask_james),
@@ -2247,14 +2322,40 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, member))
                     with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'contains a UTF-8 run'):
                         alignment.get_epub_navigation_export_bytes(doc, member)
+        # A lone unmasked lookalike in an ambiguous nbsp paragraph refuses export
+        # instead of emitting an ambiguity warning.
+        lone_nbsp_doc = (
+            '<?xml version="1.0" encoding="windows-1251"?><html><p>'.encode('cp1251')
+            + 'Москва. ‘КОСТЁ'.encode('cp1251') + bytes.fromhex('d0 92')
+            + ' горел. В\xa0(Москве). The guards’ lamp.</p></html>'.encode('cp1251')
+        )
+        lone_nbsp_warnings = []
+        self.assertEqual((lone_nbsp_doc, []), alignment.get_epub_navigation_import_bytes(lone_nbsp_doc, 'nav.xhtml'))
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'contains a UTF-8 run'):
+            alignment.get_epub_navigation_export_bytes(lone_nbsp_doc, 'nav.xhtml', on_warning=lone_nbsp_warnings.append)
+        self.assertEqual([], lone_nbsp_warnings)
+        # A lone unmasked lookalike in a non-prose heading emits a warning instead of passing silently.
+        heading_doc = (
+            '<?xml version="1.0" encoding="windows-1251"?><html><h2>Москва. КОСТЁ'.encode('cp1251')
+            + bytes.fromhex('d0 92') + ' у дома.</h2></html>'.encode('cp1251')
+        )
+        _, heading_warnings = alignment.get_epub_navigation_import_bytes(heading_doc, 'nav.xhtml')
+        self.assertEqual(
+            [('nav.xhtml', 'mixed_navigation_title')],
+            [(w['resource'], w['reason']) for w in heading_warnings])
         # Windows-1251 paragraphs without Р’/С’ ambiguity still export trailing
         # possessives cleanly verbatim, as do balanced quotes with contractions.
         for label, text in (
             ('no-candidate-sailors', 'Москва и окрестности. The sailors’ final report.'),
+            ('no-candidate-guards', 'Весна в Москве. The guards’ coats and Fritz\' lamp.'),
             ('no-candidate-max-buch', 'Москва и окрестности. Max’ Buch liegt dort.'),
             ('no-candidate-serial-coord', 'Москва и окрестности. Jules’, Ellis’, and Tobias’ gardens were quiet.'),
+            ('balanced-curly-r-and-s', '‘КОСТЁР’ горел. ‘ГОЛОС’ умолк.'),
+            ('balanced-straight-r-and-s', "'КОСТЁР' горел. 'ГОЛОС' умолк."),
             ('balanced-contractions', "‘ПРИМЕР’ don't stop. ‘ТЕАТР’ it's open. ‘ИТОГ’ can’t fail."),
             ('balanced-nested', '‘ГОТОВ ‚Уйти’ сказал’. ‘ТЕАТР ‚Войти’ ответил’.'),
+            ('balanced-nested-straight-in-curly', "‘После 'СТУК' затих ГОЛОС’. ‘Наш КОСТЁР’ погас."),
+            ('balanced-nested-curly-in-straight', "'Глава ‚ПРИМЕР’ закончилась'. 'Тема ‚ТЕАТР’ завершена'."),
         ):
             payload = text.encode('cp1251')
             for root, tag, member in (('html', 'p', 'nav.xhtml'), ('ncx', 'navInfo', 'toc.ncx')):
@@ -2270,6 +2371,22 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     except alignment.EpubMarkupRefusal as exc:
                         self.fail(f'Unexpected refusal: {exc}')
                     self.assertEqual((doc, []), (exported, warnings))
+        # Non-cp1251 single-byte codecs whose bytes coincide with D0 92 / D1 92
+        # (Windows-1252 Ð’ and Ñ’) are not cp1251 quote lookalikes and stay clean.
+        cp1252_payload = 'Un été à la plage où l’on dîne. ‘CAÑ’ et ‘ESPAÑ’ et Ð’ fin.'.encode('cp1252')
+        for root, tag, member in (('html', 'p', 'nav.xhtml'), ('ncx', 'navInfo', 'toc.ncx')):
+            inner = (b'<text>' + cp1252_payload + b'</text>') if tag == 'navInfo' else cp1252_payload
+            doc = (b'<?xml version="1.0" encoding="windows-1252"?>'
+                   b'<' + root.encode() + b'><' + tag.encode() + b'>' + inner
+                   + b'</' + tag.encode() + b'></' + root.encode() + b'>')
+            with self.subTest(label='cp1252-d092-d192-control', member=member):
+                warnings = []
+                self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, member))
+                try:
+                    exported = alignment.get_epub_navigation_export_bytes(doc, member, on_warning=warnings.append)
+                except alignment.EpubMarkupRefusal as exc:
+                    self.fail(f'Unexpected refusal: {exc}')
+                self.assertEqual((doc, []), (exported, warnings))
 
     def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
         from routers.script import extract_epub_text
@@ -2287,9 +2404,9 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', 'Он пишет: ‘ПРИМЕР’! И снова ‘ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', 'Он пишет: &#8216;ПРИМЕР’! И снова &#8216;ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', 'Он пишет: &#x2018;ПРИМЕР’! И снова &#x2018;ПРИМЕР’!'),
-                ('windows-1251', 'Москва и окрестности. ', "Он пишет: 'ПРИМЕР’! И снова 'ПРИМЕР’!"),
-                ('windows-1251', 'Москва и окрестности. ', 'Он пишет: &apos;ПРИМЕР’! И снова &apos;ПРИМЕР’!'),
-                ('windows-1251', 'Москва и окрестности. ', "'ПРИМЕР’! ('ТЕАТР’!)"),
+                ('windows-1251', 'Москва и окрестности. ', "Он пишет: 'ПРИМЕР'! И снова 'ПРИМЕР'!"),
+                ('windows-1251', 'Москва и окрестности. ', 'Он пишет: &apos;ПРИМЕР&apos;! И снова &apos;ПРИМЕР&apos;!'),
+                ('windows-1251', 'Москва и окрестности. ', "'ПРИМЕР'! ('ТЕАТР'!)"),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’&#33; ‘ТЕАТР’&#33;'),
                 ('windows-1251', 'Москва и окрестности. ', 'Говори: ‚ПРИМЕР’! Снова ‚ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ у п’ятницю. ‘ПРИМЕР’ у п’ятницю.'),
@@ -2304,7 +2421,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', "‘Глава 'James' и ПРИМЕР’. ‘Тема 'Jones' и ТЕАТР’."),
                 ('windows-1251', 'Москва и окрестности. ', '‘Глава ‚ПРИМЕР’ закончилась’. ‘Тема ‚ПРИМЕР’ завершена’.'),
                 ('windows-1251', 'Москва и окрестности. ', '‘Глава ‚ПРИМЕР’ и СССР’. ' * 2),
-                ('windows-1251', 'Москва и окрестности. ', "‘Глава 'ПРИМЕР’ п'ятниця’. " * 2),
+                ('windows-1251', 'Москва и окрестности. ', "‘Глава 'СТУК' п'ятниця и ПРИМЕР’. " * 2),
                 ('windows-1251', 'Москва и окрестности. ', "'Глава ‚ПРИМЕР’ закончилась'. " * 2),
                 ('windows-1251', 'Москва и окрестности. ', 'В\xa0&#8470; 4. В\xa0&#8470; 4.'),
                 ('windows-1251', 'Москва и окрестности. ', 'В\xa0&#x2116; 4. В\xa0&#x2116; 4.'),

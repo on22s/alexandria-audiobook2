@@ -2101,6 +2101,8 @@ _CP1251_AMBIGUOUS_NBSP_RE = re.compile(
     rf'{_CP1251_WORD_START}В\xa0(?=[«‹„“‘(\[{{"])'
 )
 _CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
+# UTF-8 В (D0 92) and ђ (D1 92) coincide with Windows-1251 Р’ and С’.
+_CP1251_QUOTE_LOOKALIKE_RE = re.compile(r'[\u0412\u0452]')
 _XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|([\w.:-]+));')
 _XML_NUMERIC_CHAR_REF_RE = re.compile(rb'&#(?:x([0-9A-Fa-f]+)|([0-9]+));')
 _XML_QUOTED_LITERAL_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
@@ -2207,7 +2209,7 @@ def _get_cp1251_quoted_ends(visible):
               and (before.isspace() or before in '([{«„“‘‚—–-:')
               and (after.isalnum() or after in '([{«„“‘‚')):
             stack.append('straight')
-        elif stack and not (quote == "'" and stack[-1] == 'curly'):
+        elif stack and stack[-1] == ('straight' if quote == "'" else 'curly'):
             stack.pop()
             if _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
                 candidates.append((i - 1, i + 1))
@@ -2511,6 +2513,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # isolated UTF-8 letters such as А Б remain detected as evidence, and
         # warn when C2 A0 before opening punctuation explains the collision.
         ambiguous_nbsp = False
+        unmasked_quote_lookalike = False
         unambiguous_body = body
         if name == 'cp1251' and target is None:
             has_legacy_cyrillic = bool(re.search(r'[\udcc0-\udcff]', text))
@@ -2534,7 +2537,8 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                     relaxed = _mask_cp1251_visible_spans(filtered, spans, nbsp_spans)
                     text = relaxed.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
                     ambiguous_nbsp = True
-        suspect = target is None and has_two_plausible(text)
+            unmasked_quote_lookalike = bool(_CP1251_QUOTE_LOOKALIKE_RE.search(text))
+        suspect = target is None and (has_two_plausible(text) or unmasked_quote_lookalike)
         if suspect and prose:
             mixed_prose = True
             return
