@@ -40,6 +40,7 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
+from voice_collisions import require_one_voice_per_person
 from voice_config_store import InvalidVoiceConfigError, VoiceConfigReadError, read_voice_config
 from voice_storage import (_lock_voice_library, translate_library_storage_errors,
                            translate_book_storage_errors, translate_voice_storage_errors)
@@ -324,6 +325,7 @@ def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
                 raise HTTPException(status_code=409, detail=(
                     "Mapped cast members are unavailable for: " + ", ".join(missing)))
 
+        require_one_voice_per_person(current_config, chars or (), applied, cast=True)
         if applied:
             atomic_json_write(current_config, config_path, allow_nonatomic_fallback=False)
     return applied
@@ -370,6 +372,7 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
             nonlocal applied
             updated, applied = _apply_cast_mapping(
                 lib, cast_name, mapping, current, book_id=snapshot["book_id"])
+            require_one_voice_per_person(updated, _script_line_counts(SCRIPT_PATH), applied, cast=True)
             return updated
         _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH)
         return applied
@@ -723,11 +726,13 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                     applied = _apply_cast_to_saved_book(name, cast_name, request.mapping)
             except HTTPException as error:
                 result = {"name": name, "applied": [], "count": 0, "error": error.detail}
-                if isinstance(error, AppError) and get_book_fault_response(error.__cause__) is not None:
+                is_split = getattr(error, "message_key", None) == "error.voice.cast_splits_person"
+                if is_split or (isinstance(error, AppError) and get_book_fault_response(error.__cause__) is not None):
                     result.update(status_code=error.status_code, message_key=error.message_key)
                     if error.message_values:
                         result["message_values"] = error.message_values
-                    storage_error = error
+                    if not is_split:
+                        storage_error = error
                 results.append(result)
                 continue
 

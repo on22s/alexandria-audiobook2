@@ -97,8 +97,10 @@ from utils import (
     safe_load_json,
     secure_filename,
 )
+from generate_personas import get_selected_speakers
 from persona_validation import DESIGN_COUNT_MAX, get_design_text_range, get_selectable_design_texts, validate_persona_payload
 from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_voice_seeds
+from voice_collisions import require_one_voice_per_person
 from voice_candidates import (
     CANDIDATE_CONTROL,
     get_entry_using_candidate,
@@ -2122,6 +2124,24 @@ async def update_persona_voice_audit(speaker: str, request: PersonaVoiceAuditReq
             "persona_voice_audit": entry.get("persona_voice_audit", {})}
 
 
+def _refuse_split_persona_run(request):
+    """Refuse a persona run over a person with two voices before it takes the GPU (#3413).
+
+    The run asks the same question first, so a book that cannot be read here still
+    starts it and the run's log reports the damage. Blocking: call from a thread.
+    """
+    data_dir = os.path.dirname(SCRIPT_PATH)
+    try:
+        with ensure_book_state(data_dir):
+            snapshot = get_book_snapshot(data_dir)
+        script = json.loads(snapshot["script_bytes"])
+        state_targets = get_persona_state_targets(script) if request.advanced or request.state_version else {}
+        selected = get_selected_speakers(script, snapshot["voices"], request, state_targets)
+    except (AttributeError, LookupError, OSError, RecursionError, TypeError, ValueError):
+        return
+    require_one_voice_per_person(snapshot["voices"], map(get_entry_speaker, script), selected)
+
+
 @router.post("/api/generate_personas", responses=_VOICE_RESPONSES)
 async def generate_personas(background_tasks: BackgroundTasks, request: GeneratePersonasRequest = GeneratePersonasRequest()):
     """Generate LLM-derived voice persona descriptions and VoiceDesign previews.
@@ -2141,6 +2161,7 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
         if not request.speaker or request.age_group or not request.book_token:
             raise HTTPException(status_code=422, detail="State regeneration requires a speaker and book token, without an age override")
         await asyncio.to_thread(require_current_state_target, request.speaker, request.state_version, request.book_token)
+    await asyncio.to_thread(_refuse_split_persona_run, request)
     check_global_gpu_lock("persona")
 
     process_state["persona"]["cancel"] = False
@@ -2285,6 +2306,8 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                 return config
             _apply_book_voice_update(update)
 
+    if request.resume:
+        await asyncio.to_thread(_refuse_split_persona_run, GeneratePersonasRequest(speaker=request.speaker))
     claim_id = reserve_background_task("persona") if request.resume else None
     try:
         await asyncio.to_thread(_save)
