@@ -3702,7 +3702,7 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
 
 _GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|es|e)|alle)"
 _GERMAN_INDEFINITE_SUBJECT_TAG = re.compile(
-    rf"{_GERMAN_INDEFINITE}((?:\s+\S+)*?)\s+(?:{_GERMAN_REPORTING_VERBS})\b",
+    rf"({_GERMAN_INDEFINITE})((?:\s+\S+)*?)\s+((?:{_GERMAN_REPORTING_VERBS})\b.*)",
     re.IGNORECASE,
 )
 _GERMAN_INDEFINITE_VERB_TAG = re.compile(
@@ -3712,21 +3712,40 @@ _GERMAN_INDEFINITE_VERB_TAG = re.compile(
 _GERMAN_SURNAME_ATTACHED = re.compile(
     rf"[\w\-‐‑‒–—−'’{_LABEL_COMBINING_MARKS}]"
 )
-# A German article alone ("der Alte") is not a name prefix. Inside a
-# particle chain it can link a family name ("van der Waals").
-_GERMAN_SURNAME_PARTICLES = (_DASH_ATTRIBUTION_PARTICLES - {"der"}) | frozenset(
-    "vom zu zum zur des ter ten af".split()
+# Structured noble and compound surname prefixes after a German indefinite.
+# Bare German articles (der/die/das/den/dem) and German prepositional phrases
+# (von der/von dem/von den/vom, zu der/zu dem/zu den) stay excluded so
+# "Jemand von der Polizei rief." and "rief Jemand den Namen." stay unresolved.
+_GERMAN_SURNAME_PREFIXES = frozenset((
+    ("von", "und", "zu"),
+    ("van", "der"), ("van", "den"), ("van", "de"), ("van", "'t"), ("van", "’t"),
+    ("de", "la"), ("de", "le"), ("de", "las"), ("de", "los"),
+)) | frozenset(
+    (particle,) for particle in (
+        (_DASH_ATTRIBUTION_PARTICLES - {"der", "den", "das"})
+        | frozenset("zu zum zur des ter ten af".split())
+    )
 )
-_GERMAN_SURNAME_LINKERS = frozenset("der dem las los und 't ’t".split())
 _GERMAN_SURNAME_HEAD = re.compile(r"(?:[a-z]+['’])?([^\W\d_])")
 _REPORTING_TITLE_ABBREVS = frozenset(
     title.removesuffix(".").lower() for title in _REPLY_HONORIFICS if title.endswith(".")
 ) | frozenset("frl st gen sgt mag ing dipl mlle srta dokt".split())
-# Consume dotted lower-case qualifications together, only after a title.
-# Horizontal spacing is optional within h.c. but a line break ends the tag.
+_REPORTING_TITLE_QUALIFIER_WORDS = (
+    "med|phil|jur|iur|rer|nat|pol|oec|theol|sc|sci|dent|techn|vet|hum|pharm|"
+    "medic|agr|soc|univ|habil|mult|ing|dipl|mag|dr|prof|math|phys|chem|biol|"
+    "hist|lit|litt|art|mus|psych|paed|päd|soz|econ|arch|hon|em|cand|lic|jr|sr|"
+    "ret|publ|utr|lett"
+)
+_TITLE_HORIZONTAL_SPACE = r"[^\S\r\n\v\f\x1c-\x1f\x85\u2028\u2029]"
+# Consume dotted academic qualifiers and initials together, only after a title.
+# Unicode horizontal spaces (including thin spaces) and hyphens inside degrees
+# or initials (Dr.-Ing., M.-L.) are allowed; a line break ends the title span.
 _REPORTING_TITLE_QUALIFIERS = re.compile(
-    rf"(?:[{HORIZONTAL_SPACE}]*(?!(?:{_GERMAN_REPORTING_VERBS}|{_GERMAN_INDEFINITE})\.)"
-    r"(?:[a-z]+|[A-Z])\.)+"
+    rf"(?:(?:{_TITLE_HORIZONTAL_SPACE}*|[-‐‑])"
+    rf"(?:ès{_TITLE_HORIZONTAL_SPACE}+)?"
+    rf"(?:(?:{_REPORTING_TITLE_QUALIFIER_WORDS})\."
+    rf"|[^\W\d_][{_LABEL_COMBINING_MARKS}]*\.))+",
+    re.IGNORECASE,
 )
 
 
@@ -3742,49 +3761,54 @@ def _is_reporting_title_clause(clause, delimiter):
 
 
 def _has_german_surname_continuation(rest, *, complete=False):
-    """Look for a capitalized head, possibly after particles or an elision."""
+    """Look for a capitalized head, possibly after a structured surname prefix."""
     if _GERMAN_SURNAME_ATTACHED.match(rest):
         return True
     words = rest.split()
-    for index, word in enumerate(words):
-        if word in _GERMAN_SURNAME_PARTICLES or (index and word in _GERMAN_SURNAME_LINKERS):
-            continue
+    prefix_len = 0
+    for length in (3, 2, 1):
+        if tuple(words[:length]) in _GERMAN_SURNAME_PREFIXES:
+            prefix_len = length
+            break
+    tail = words[prefix_len:]
+    if not tail:
+        return False
+    for word in (tail if complete else tail[:1]):
         head = _GERMAN_SURNAME_HEAD.match(word)
         if not head or not head[1].isupper():
             return False
-        # In subject-first order every word up to the verb belongs to the
-        # name. An inverted name can be followed by an adverb.
-        if not complete or index == len(words) - 1:
-            return True
-    return False
+    return True
 
 
-def _get_german_indefinite_tag(clause, *, titled):
-    """Decide German indefinite tags in either order. Leave other tags to the shared reader."""
-    # A particle chain can put the verb beyond the shared four-word search.
+def _resolve_german_indefinite_clause(clause, *, titled):
+    """Validate German indefinite subjects and return the clause for shared tag checks."""
+    # A particle chain can put the verb beyond the shared four-word search, so
+    # collapse a validated compound subject onto its leading token while keeping
+    # the entire predicate for the shared reporting-tag checks.
     subject = _GERMAN_INDEFINITE_SUBJECT_TAG.match(clause)
     if subject:
-        return clause[0].isupper() and (
-            _has_german_surname_continuation(subject[1], complete=True) if subject[1] else titled
-        )
+        if subject[2]:
+            if not _has_german_surname_continuation(subject[2], complete=True):
+                return None
+            return f"{subject[1]} {subject[3]}"
+        return clause if titled else None
     inverted = _GERMAN_INDEFINITE_VERB_TAG.match(clause)
     if inverted and not _has_german_surname_continuation(clause[inverted.end():]):
-        return False
-    return None
+        return None
+    return clause
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
-    text = map_word_boundaries_to_spaces(remove_silent_word_characters(text))
+    text = unicodedata.normalize(
+        "NFC", map_word_boundaries_to_spaces(remove_silent_word_characters(text))
+    )
     start = 0
     titled = False
     while start < len(text):
         end, delimiter = _dash_tag_clause_end(text, start, len(text), quote=True)
-        clause = text[start:end].strip()
-        indefinite = _get_german_indefinite_tag(clause, titled=titled)
-        if indefinite is not None:
-            if indefinite:
-                return True
+        clause = _resolve_german_indefinite_clause(text[start:end].strip(), titled=titled)
+        if clause is None:
             titled = False
             start = end
             continue
