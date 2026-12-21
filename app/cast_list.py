@@ -122,6 +122,16 @@ _GROUP_CARDINAL_SCALES = {
     "sextillion": 10**21, "septillion": 10**24, "octillion": 10**27,
     "nonillion": 10**30, "decillion": 10**33,
 }
+_GROUP_UNIT_ORDINALS = frozenset({
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+})
+_GROUP_TENS_OR_TEENS_ORDINALS = frozenset({
+    "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth",
+    "sixteenth", "seventeenth", "eighteenth", "nineteenth",
+    "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth",
+    "seventieth", "eightieth", "ninetieth",
+})
+_GROUP_SCALE_ORDINALS = frozenset(f"{scale}th" for scale in _GROUP_CARDINAL_SCALES)
 _GROUP_COUNT_LABEL_PREFIXES = frozenset({"number", "unit"})
 _GROUP_PREPOSITIONS = frozenset({
     "of", "in", "with", "from", "on", "at", "by", "for", "to", "without",
@@ -273,25 +283,46 @@ def _has_plural_modifier(modifiers):
 
 
 def _normalize_group_dashes(text, *, separate_names=False):
-    """Keep spelling hyphens within names. Counted compounds accept any dash."""
+    """Normalize spelling hyphens to ``-``; map other Unicode dashes to space when separating."""
     separator = " " if separate_names else "-"
     return "".join("-" if char in _GROUP_HYPHENS else separator if unicodedata.category(char) == "Pd" else char
                    for char in text)
 
 
+def _is_hyphenated_compound_ordinal(value, part):
+    """True when ``part`` completes a valid hyphenated English ordinal after ``value``."""
+    if part in _GROUP_SCALE_ORDINALS:
+        return True
+    if part in _GROUP_UNIT_ORDINALS:
+        return value >= 20 and value % 10 == 0
+    if part in _GROUP_TENS_OR_TEENS_ORDINALS:
+        return value % 100 == 0
+    return False
+
+
 def _iter_group_tokens(text):
-    """Separate leading counts from words, keeping numeric adjectives and ordinals intact."""
-    for word in _GROUP_WORD_TOKEN_RE.findall(_normalize_group_dashes(text.lower())):
+    """Separate leading counts from words, keeping true hyphenated adjectives and ordinals intact."""
+    for word in _GROUP_WORD_TOKEN_RE.findall(_normalize_group_dashes(text.lower(), separate_names=True)):
         parts = word.split("-")
-        for i, part in enumerate(parts):
-            if part in _GROUP_PLURAL_DETERMINERS or _split_cardinal_token(part):
+        while len(parts) > 1:
+            if parts[0] in _GROUP_PLURAL_DETERMINERS:
+                if parts[0] == "many" and len(parts) == 2 and parts[1].endswith("ed"):
+                    break
+                yield parts[0]
+                parts = parts[1:]
                 continue
+            value, count_end = _consume_cardinal_span(parts, 0)
+            if value is None or count_end == len(parts):
+                break
+            rest = parts[count_end:]
             # TWO-FACED, TWENTY-YEAR-OLD and TWENTY-FIRST describe one person.
-            if i and not (word.endswith(("ed", "-old", "th")) or part in {"first", "second", "third"}):
-                yield "-".join(parts[:i])
-                word = "-".join(parts[i:])
-            break
-        yield word
+            if ((len(rest) == 1 and (rest[0].endswith("ed")
+                                     or _is_hyphenated_compound_ordinal(value, rest[0])))
+                    or (len(rest) == 2 and rest[1] == "old")):
+                break
+            yield "-".join(parts[:count_end])
+            parts = rest
+        yield "-".join(parts)
 
 
 def _is_cast_group_or_plural_label(name):
@@ -732,6 +763,7 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     contested_set = set(contested)
     normalized_rows = []
     claims = {}
+    refused_good = {}
     for item in cast:
         name = remove_silent_word_characters(item["name"].strip().upper())
         name_key = get_speaker_identity_key(name)
@@ -754,23 +786,26 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
                 continue
             aliases.append((alias, alias_key))
             claims.setdefault(alias_key, set()).add(claimant)
+            if (not name_ok and is_cast_alias_allowed(alias, "CHARACTER")
+                    and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
+                refused_good.setdefault(claimant, {}).setdefault(alias_key, alias)
         normalized_rows.append((item, name, claimant, aliases))
     kept_cast, dropped_aliases, refused_names = [], [], []
+    promoted_claimants = set()
     for item, name, claimant, aliases in normalized_rows:
         _, name_ok = claimant
         if not name_ok:
             refused_names.append((name, "not attested in source text"))
-            good = [(alias, alias_key) for alias, alias_key in aliases
-                    if is_cast_alias_allowed(alias, "CHARACTER")
-                    and get_cast_label_attestation(alias, source_text)]
-            good_keys = {alias_key for _, alias_key in good}
-            if len(good_keys) == 1:
-                promoted_alias, promoted_key = good[0]
+            good = refused_good.get(claimant, {})
+            if len(good) == 1:
+                promoted_key, promoted_alias = next(iter(good.items()))
                 if (promoted_key not in prior_set
                         and promoted_key not in contested_set
                         and promoted_key not in _get_promotion_refused_pronoun_keys()
                         and claims.get(promoted_key) == {claimant}):
-                    kept_cast.append({**item, "name": promoted_alias, "aliases": []})
+                    if claimant not in promoted_claimants:
+                        promoted_claimants.add(claimant)
+                        kept_cast.append({**item, "name": promoted_alias, "aliases": []})
                     continue
             for alias, _ in aliases:
                 dropped_aliases.append((alias, name, "its character's name is not attested"))
@@ -991,10 +1026,10 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                     if refusal_reason is not None:
                         raise ValueError(refusal_reason)
                 else:
-                    _, _, conflicts, refusal_reason = _preview_cast_window(
+                    _, _, _, refusal_reason, disputed = _preview_cast_window(
                         parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes)
                     if refusal_reason is not None:
-                        retry_disputes |= conflicts & prior_set
+                        retry_disputes |= disputed
                         raise ValueError(refusal_reason)
                 for row in parsed:
                     row.pop(_FROM_MAPPING_KEY, None)
@@ -1118,7 +1153,7 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
     from three_pass_generate import get_cast_from_data
     if previous:
         get_cast_from_data(previous)
-    merged, dropped, conflicts, _ = _resolve_cast_window(
+    merged, dropped, conflicts, _, _ = _resolve_cast_window(
         previous, contribution, contested, retry_disputes=retry_disputes)
     if merged:
         get_cast_from_data(merged)  # Safety invariant: all owners checked together.
@@ -1211,10 +1246,10 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     group_names = set()
     accepted_by_name = {}
     existing_keys_by_name = {}
-    ambiguous_owner = False
+    ambiguous_owners = set()
     for name, raw_label, label_key, aliases in resolved_rows:
         if label_key in disputed_prior_keys:
-            ambiguous_owner = True
+            ambiguous_owners.add(label_key)
         if (_is_cast_group_or_plural_label(name)
                 or _is_cast_group_or_plural_label(raw_label)
                 or any(_is_cast_group_or_plural_label(a) for a in by_name[name]["aliases"])):
@@ -1269,10 +1304,10 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                 by_name[name]["aliases"].append(alias)
     refusal_reason = (
         _GROUP_TOO_MANY_ALIASES_REASON if group_refused
-        else _AMBIGUOUS_ROW_OWNER_REASON if ambiguous_owner
+        else _AMBIGUOUS_ROW_OWNER_REASON if ambiguous_owners
         else None
     )
-    return merged, dropped, contested_in | newly_contested, refusal_reason
+    return merged, dropped, contested_in | newly_contested, refusal_reason, frozenset(ambiguous_owners)
 
 
 def _finalize_whole_book_cast(cast, text):
