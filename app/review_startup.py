@@ -626,7 +626,7 @@ _SSH_SINGLE_HOST_RE = re.compile(
     re.I,
 )
 _SSH_LIST_TOKEN_RE = re.compile(r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)")
-_SSH_CLOSE_RE = re.compile(r"[ \t]*\)")
+_SSH_CLOSE_RE = re.compile(r"[ \t]*\)(?![ \t]*=)")
 _SSH_LABEL_VALUE_RE = re.compile(r"[ \t]+(?:[0-9]+|[a-zA-Z-]+(?:[ \t]+[a-zA-Z-]+)*)(?=[ \t]*,)")
 _SSH_LIST_STATUS_RE = re.compile(r"(?:timed[ \t]+out|closed)(?=[ \t]*,)", re.I)
 _SSH_LIST_SUFFIX_RE = re.compile(r"[.:]+")
@@ -1024,6 +1024,22 @@ def _absorb_escaped_quoted_tails(line, marker, slots, slot_re):
             pos = close_end
     out.append(line[pos:])
     return ''.join(out)
+
+
+def _get_url_trailing_delimiter(token):
+    """Return trailing list or outer closing-paren delimiters consumed by a URL token."""
+    comma = ',' if token.endswith(',') else ''
+    body = token[:-1] if comma else token
+    tail = len(body.rstrip('.:;'))
+    close_start = len(body[:tail].rstrip(')'))
+    depth = 0
+    for ch in body[:close_start]:
+        if ch == '(':
+            depth += 1
+        elif ch == ')' and depth:
+            depth -= 1
+    extra = tail - close_start - depth
+    return body[tail - extra:] + comma if extra > 0 else comma
 
 
 def _strip_host_suffix(host):
@@ -1548,7 +1564,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
             closing = (frame_source and quote and end == len(line) and token.endswith(quote)
                        and (match['url'] or match['bare']))
             if match['url']:
-                token = new_slot('url') + (',' if token.endswith(',') else '')
+                token = new_slot('url') + _get_url_trailing_delimiter(token)
             elif match['address']:
                 parenthesized = line[match.start() - 1] == '('
                 between = line[host_end:match.start()].strip() if host_end is not None else ''

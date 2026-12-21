@@ -12227,6 +12227,8 @@
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3595_traceback_keeps_host_repeats_private_across_message_lines"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3595_unclosed_wrapped_slots_and_non_endpoint_markers_stop_ssh_lists"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3595_unicode_hosts_and_usernames_are_hidden_in_errors_and_tracebacks"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3595_wrapped_role_assignment_labels_stay_readable_while_endpoints_mask"
+    , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_3595_wrapped_url_delimiters_preserve_closing_parens_and_continue_ssh_lists"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_curly_close_end_glued_tails_and_clean_controls"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_hf_mutation_survivor_guards"
     , "tests.test_log_redaction_security.LogRedactionSecurityTests.test_round3_mutant_guards_aho_corasick_count_paren_and_ssh_shapes"

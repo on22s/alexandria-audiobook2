@@ -1026,6 +1026,212 @@ class LogRedactionSecurityTests(unittest.TestCase):
                 self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
                 self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
 
+    def test_3595_wrapped_url_delimiters_preserve_closing_parens_and_continue_ssh_lists(self):
+        cases = (
+            (
+                'Connection closed by vault.example, (https://relay.example/check), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check ), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted> ), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, ( https://relay.example/check), archive.example; retry archive.example',
+                'Connection closed by <redacted>, ( <redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check(v2)), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/a(b)c), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/a)b(c)), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/a(b(c)d)), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/a(b(c))), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check), edge9; retry edge9',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (https://relay.example/check), archive.example; retry archive.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (https://relay.example/a(b)), archive.example; retry archive.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by server (https://relay.example/check), archive.example; retry archive.example',
+                'Connection closed by server (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by (https://relay.example/check), archive.example; retry archive.example',
+                'Connection closed by (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (https://relay.example/check) port 22, archive.example; retry archive.example',
+                'Connection closed by peer (<redacted>) port 22, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (https://relay.example/check):, archive.example; retry archive.example',
+                'Connection closed by peer (<redacted>):, <redacted>; retry <redacted>',
+            ),
+            (
+                'See (https://relay.example/check).',
+                'See (<redacted>).',
+            ),
+            (
+                'See ((https://relay.example/check))',
+                'See ((<redacted>))',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check); retry vault.example',
+                'Connection closed by <redacted>, (<redacted>); retry <redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check, archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>, archive.example; retry archive.example',
+            ),
+            (
+                'Connection closed by vault.example, (https://relay.example/check(v2), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>, archive.example; retry archive.example',
+            ),
+            (
+                'Connection closed by peer (https://relay.example/check, archive.example; retry archive.example',
+                'Connection closed by peer (<redacted>, archive.example; retry archive.example',
+            ),
+            (
+                'https://relay.example/check(v2)',
+                '<redacted>',
+            ),
+            (
+                'https://relay.example/check(v2).',
+                '<redacted>',
+            ),
+            (
+                'https://relay.example/a((b)..',
+                '<redacted>',
+            ),
+            (
+                'https://relay.example/a)X',
+                '<redacted>',
+            ),
+            (
+                'https://relay.example/aX',
+                '<redacted>',
+            ),
+            (
+                'Connection closed by vault.example, (relay.example:443), archive.example; retry archive.example',
+                'Connection closed by <redacted>, (<redacted>), <redacted>; retry <redacted>',
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+    def test_3595_wrapped_role_assignment_labels_stay_readable_while_endpoints_mask(self):
+        cases = (
+            (
+                'Connection closed by peer (service.example) = blocked',
+                'Connection closed by peer (service.example) = blocked',
+            ),
+            (
+                'Connection closed by peer (service.example)=blocked',
+                'Connection closed by peer (service.example)=blocked',
+            ),
+            (
+                'Connection closed by server (region.test) = rejected, keep.example; retry keep.example',
+                'Connection closed by server (region.test) = rejected, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by server (region.test)=rejected, keep.example; retry keep.example',
+                'Connection closed by server (region.test)=rejected, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by (region.test) = rejected, keep.example; retry keep.example',
+                'Connection closed by (region.test) = rejected, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by vault.example, (service.example) = blocked, keep.example; retry keep.example',
+                'Connection closed by <redacted>, (service.example) = blocked, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by peer (198.51.100.7) = blocked, keep.example; retry keep.example',
+                'Connection closed by peer (198.51.100.7) = blocked, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by peer (2001:db8::7) = blocked, keep.example; retry keep.example',
+                'Connection closed by peer (2001:db8::7) = blocked, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by peer (service.example), host2.example; retry host2.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by server (region.test), host2.example; retry host2.example',
+                'Connection closed by server (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by (region.test), host2.example; retry host2.example',
+                'Connection closed by (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (198.51.100.7), keep.example; retry keep.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (2001:db8::7), keep.example; retry keep.example',
+                'Connection closed by peer (<redacted>), <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by server (203.0.113.7:2200) = rejected, keep.example; retry keep.example',
+                'Connection closed by server (<redacted>) = rejected, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by peer (198.51.100.7:443)=blocked',
+                'Connection closed by peer (<redacted>)=blocked',
+            ),
+            (
+                'Connection closed by server ([2001:db8::7]:2200) = rejected, keep.example; retry keep.example',
+                'Connection closed by server (<redacted>) = rejected, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by alpha.example (10.0.0.1) = blocked, keep.example; retry keep.example',
+                'Connection closed by <redacted> (<redacted>) = blocked, keep.example; retry keep.example',
+            ),
+            (
+                'Connection closed by server (https://relay.example/check) = rejected, keep.example; retry keep.example',
+                'Connection closed by server (<redacted>) = rejected, keep.example; retry keep.example',
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+        tab_message = 'Connection closed by peer (service.example)\t= blocked'
+        self.assertEqual(tab_message, get_path_free_text(tab_message))
+        self.assertEqual(
+            'RuntimeError (Connection closed by peer (service.example) = blocked)',
+            get_safe_error(RuntimeError(tab_message)),
+        )
+        self.assertEqual(f'RuntimeError: {tab_message}\n', get_path_free_traceback(RuntimeError(tab_message)))
+
     def test_3595_host_suffix_runs_preserve_punctuation_and_login_boundaries(self):
         for char in ('.', ']'):
             large_suffix = char * 320_000
