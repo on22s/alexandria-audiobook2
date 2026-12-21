@@ -2564,6 +2564,75 @@ class DialogueEvidenceTests(_ScannerTestCase):
             self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
             self.assertEqual(3, result["ambiguous"], lead)
 
+    def test_german_titled_and_compound_surnames_remain_reporting_clauses(self):
+        for title in ("Dr.", "Prof.", "Hr.", "Fr.", "Frl.", "Mr.", "Mrs.", "Ms.",
+                      "St.", "Rev.", "Gen.", "Col.", "Lt.", "Capt.", "Sgt.", "Mag.",
+                      "Ing.", "Dipl.", "Mme.", "Mlle.", "Sra.", "Sr.", "Srta.",
+                      "Insp.", "Det.", "Sen.", "Msgr.", "Comdr.", "M.",
+                      "Prof. Dr.", "Fr. Prof. Dr.", "Herr Prof.", "Frau Dr.",
+                      "Dipl.-Ing.", "Dr. med.", "Dr. phil.", "Dr. jur.", "Dr. rer. nat."):
+            clause = f"{title} Jemand rief."
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Hr. Niemand antwortete.", "Prof. Dr. Jemand von Stein rief.",
+                       "Dr. Jemand von Stein rief.", "Und Prof. Jemand rief.",
+                       "Prof. Alle sagten.", "Pr\u00adof. Jemand rief.",
+                       "rief Prof. Jemand.", "antwortete Hr. Niemand.",
+                       "rief Jemand von Stein.", "rief Niemand\u00adStein.",
+                       "rief Niemand\u2060Stein.", "rief Niemand\u200bStein.",
+                       "rief Niemand\u0301.", "rief Jemand Müller.", "rief Niemand Stein.",
+                       "rief Niemand zu Berg.", "rief Jemand vom Stein.",
+                       "rief Niemand zum Berg.", "rief Niemand zur Linde.",
+                       "rief Jemand van Berg.", "rief Niemand van der Berg.",
+                       "rief Niemand van den Berg.", "rief Jemand van de Berg.",
+                       "rief Jemand von der Leyen.",
+                       "rief Niemand von dem Bussche.", "rief Jemand von und zu Guttenberg.",
+                       "rief Jemand de Vries.", "rief Niemand de la Cruz.",
+                       "rief Jemand de los Santos.", "rief Jemand de las Casas.",
+                       "rief Jemand de le Roi.", "rief Jemand del Rio.",
+                       "rief Niemand della Rovere.", "rief Jemand da Silva.",
+                       "rief Niemand di Caprio.", "rief Jemand du Bois.",
+                       "rief Niemand des Champs.", "rief Jemand d'Artagnan.",
+                       "rief Jemand d’Artagnan.", "rief Alle von Stein.",
+                       "Jemand von Stein rief.", "Jemand Müller rief.",
+                       "Niemand zu Berg antwortete.", "Niemand\u00adStein rief.",
+                       "Niemand\u2060Stein rief."):
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Alle sagten.", "sagten Alle.", "sagten alle.",
+                       "Nie\u00admand rief.", "rief Jemand.", "rief Jemand\u00ad.",
+                       "rief Niemand\u200b.", "sagte Niemand leise.",
+                       "antwortete jemand, der wartete.", "antwortete Jemand, der wartete.",
+                       "sagte Niemand ein Wort.", "rief Jemand im Dunkeln.",
+                       "rief Jemand von uns.", "rief Niemand zu spät.",
+                       "rief Jemand von.", "rief Jemand von der.",
+                       "rief Jemand von der straße.", "rief Jemand von einem Berg.",
+                       "rief Jemand der Alte.",
+                       "rief Jemand und Anna.", "rief Jemand (Stein).",
+                       "rief Jemand von (Stein).", "rief Jemand 123 Stein.",
+                       "Er wartete. Jemand rief.", "Er weiß, was er mag. Jemand rief.",
+                       "Miss. Jemand rief.", "Prof, Jemand rief.",
+                       "Prof. (Prof). Jemand rief.", "Prof.\nJemand rief.",
+                       "Prof. ... Jemand rief.", "Prof. Jemand. Niemand antwortete.",
+                       "med. Jemand rief.", "Dr. und med. Jemand rief.",
+                       "Dr. a b med. Jemand rief.", "Prof. Rief Jemand? Jemand sagte.",
+                       ". Jemand rief."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
+        parts = ("Je dois chercher le sac.", "Tu peux attendre ici.", "Nous allons repartir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("Prof. Jemand rief", "Hr. Niemand antwortete", "Prof. Dr. Jemand rief",
+                     "rief Jemand von Stein", "rief Niemand\u00adStein", "rief Jemand Müller",
+                     "rief Niemand zu Berg", "Jemand von Stein rief", "Niemand\u00adStein rief"):
+            for pad in ("", " "):
+                source = f"Intro.\n\n{lead} «{pad}Avant.\n\n{speech}"
+                result = self._map_rows(source, parts)
+                self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], (lead, pad))
+                self.assertEqual(0, result["ambiguous"], (lead, pad))
+        for lead in ("Jemand rief", "Niemand antwortete", "Alle sagten",
+                     "rief Jemand", "sagte Niemand leise"):
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+
     def test_persian_join_control_preserves_the_printed_label_and_anchor(self):
         name = "امیر\u200cعلی"
         self.assertEqual([(9, name)], speaker_labels(name + " “سلام.”", 1, [name]))

@@ -6022,6 +6022,7 @@
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_dropped_g_progressive_keeps_its_voice_but_closing_quotes_stop_it"
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_french_unreopened_paragraphs_keep_the_voice"
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_german_indefinites_do_not_name_a_reporting_speaker"
+    , "tests.test_dialogue_spans.DialogueEvidenceTests.test_german_titled_and_compound_surnames_remain_reporting_clauses"
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_persian_join_control_preserves_the_printed_label_and_anchor"
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_repeat_opener_only_blocks_its_own_damaged_pair"
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_spaced_opener_separates_paragraph_indent_from_bounded_lead"

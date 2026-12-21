@@ -32,6 +32,7 @@ import unicodedata
 from speaker_identity import get_speaker_identity_key, is_speaker_merge_allowed
 from source_normalization import PARAGRAPH_BREAK as BLANK_LINE, iter_source_paragraph_ranges
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
+                                    map_word_boundaries_to_spaces,
                                     remove_silent_word_characters)
 
 PAIRED = [
@@ -3699,23 +3700,86 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
             yield start + 1, end
 
 
-_GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|e|es))"
-_GERMAN_INDEFINITE_TAG = re.compile(
-    rf"(?:{_GERMAN_INDEFINITE}\s+(?:{_GERMAN_REPORTING_VERBS})\b|"
-    rf"(?:{_GERMAN_REPORTING_VERBS})\s+{_GERMAN_INDEFINITE}(?![\w\-‐‑‒–—−'’]))",
+_GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|es|e)|alle)"
+_GERMAN_INDEFINITE_SUBJECT_TAG = re.compile(
+    rf"{_GERMAN_INDEFINITE}\s+(?:{_GERMAN_REPORTING_VERBS})\b",
     re.IGNORECASE,
 )
+_GERMAN_INDEFINITE_VERB_TAG = re.compile(
+    rf"(?:{_GERMAN_REPORTING_VERBS})\s+{_GERMAN_INDEFINITE}",
+    re.IGNORECASE,
+)
+_GERMAN_SURNAME_ATTACHED = re.compile(
+    rf"[\w\-‐‑‒–—−'’{_LABEL_COMBINING_MARKS}]"
+)
+_GERMAN_SURNAME_PARTICLES = frozenset(
+    "von vom van zu zum zur de del della da di du des d".split()
+)
+_GERMAN_SURNAME_LINKERS = frozenset(
+    "der den dem de la las los le zu und".split()
+)
+_REPORTING_TITLE_ABBREVS = frozenset(
+    title.removesuffix(".").lower() for title in _REPLY_HONORIFICS if title.endswith(".")
+) | frozenset("frl st gen sgt mag ing dipl mlle srta".split())
+_REPORTING_TITLE_QUALIFIERS = frozenset("med phil jur rer nat".split())
+
+
+def _is_reporting_title_clause(clause, delimiter, *, titled):
+    """Did this clause end at a title abbreviation that belongs to the next clause?"""
+    if delimiter != ".":
+        return False
+    tokens = _dash_tag_tokens(clause, 0, len(clause))
+    if not tokens or tokens[-1].end() != len(clause) - 1:
+        return False
+    last = tokens[-1].group()
+    lower = last.lower()
+    if last[0].isupper() and lower in _REPORTING_TITLE_ABBREVS:
+        return True
+    return titled and len(tokens) < 2 and lower in _REPORTING_TITLE_QUALIFIERS
+
+
+def _has_german_surname_continuation(rest):
+    """Does `rest` continue a compound or multi-word surname after an indefinite?"""
+    if _GERMAN_SURNAME_ATTACHED.match(rest):
+        return True
+    after_space = rest.lstrip()
+    tokens = _dash_tag_tokens(after_space, 0, len(after_space))
+    if not tokens or tokens[0].start():
+        return False
+    if tokens[0].group()[0].isupper():
+        return True
+    if tokens[0].group().lower() not in _GERMAN_SURNAME_PARTICLES:
+        return False
+    for previous, current in pairwise(tokens):
+        gap = after_space[previous.end():current.start()]
+        if not (gap.isspace() or gap in ("'", "’")):
+            return False
+        word = current.group()
+        if word[0].isupper():
+            return True
+        if word.lower() not in _GERMAN_SURNAME_LINKERS:
+            return False
+    return False
+
+
+def _is_bare_german_indefinite_clause(clause, *, titled):
+    """Reject bare German indefinites while keeping titled and compound names."""
+    if not titled and _GERMAN_INDEFINITE_SUBJECT_TAG.match(clause):
+        return True
+    match = _GERMAN_INDEFINITE_VERB_TAG.match(clause)
+    return bool(match and not _has_german_surname_continuation(clause[match.end():]))
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
-    # Keep a titled surname with its clause in either word order.
-    text = re.sub(rf"\bDr\.(?=\s+{_GERMAN_INDEFINITE}\b)", "Dr", text, flags=re.IGNORECASE)
+    text = map_word_boundaries_to_spaces(remove_silent_word_characters(text))
     start = 0
+    titled = False
     while start < len(text):
-        end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
+        end, delimiter = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        if _GERMAN_INDEFINITE_TAG.match(clause):
+        if _is_bare_german_indefinite_clause(clause, titled=titled):
+            titled = False
             start = end
             continue
         if is_quote_reporting_tag(clause):
@@ -3731,6 +3795,7 @@ def _has_reporting_clause(text):
                 and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
                 and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
+        titled = _is_reporting_title_clause(clause, delimiter, titled=titled)
         start = end
     return False
 
