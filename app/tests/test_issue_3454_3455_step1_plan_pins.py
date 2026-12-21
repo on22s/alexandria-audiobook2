@@ -19,7 +19,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -34,7 +34,9 @@ from script_selection_binding import (
     BINDING_NAME,
     _digest,
     capture_generation_selection,
-    make_script_selection_binding,
+    check_binding_source,
+    parse_script_binding,
+    saved_binding_matches,
 )
 import three_pass_generate as tp
 import three_pass_run_spec as run_spec
@@ -1220,6 +1222,28 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
             tp.main(client_factory=lambda *_args, **_kwargs: client)
         return stdout_buf.getvalue(), stderr_buf.getvalue()
 
+    def _run_successful_worker(self, root, command, client, *, context_length=32768):
+        try:
+            return self._dispatch_captured_worker(root, command, client, context_length=context_length)
+        except SystemExit as error:
+            self.fail(f"Expected worker completion, got SystemExit({error.code!r})")
+
+    def _assert_published_binding(self, root, selection, published_bytes):
+        path = root / BINDING_NAME
+        self.assertTrue(path.is_file())
+        raw = path.read_bytes()
+        digest = hashlib.sha256(published_bytes).hexdigest()
+        try:
+            binding = parse_script_binding(raw)
+            selected_digest = check_binding_source(
+                raw, selection["book_token"], selection["source_sha256"], source_path=selection["source_path"],
+            )
+        except ValueError as error:
+            self.fail(f"Published binding rejected by reader: {error}")
+        self.assertEqual(digest, binding["published_script_sha256"])
+        self.assertEqual(digest, selected_digest)
+        self.assertTrue(saved_binding_matches(binding, script_sha256=digest, entries=json.loads(published_bytes)))
+
     def _expected_receipt(self, cfg, params, text, chunks, selection, claim, *, resumed):
         # Build the wire document independently of the router and receipt writer.
         options = {"strip_front_matter": True, "first_person_narrator": None, "cast_sha256": None}
@@ -1298,6 +1322,136 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
         cancelled = dict(state)
         cancelled["script_generation_cancel_requested_run_id"] = cancelled.pop("script_generation_run_id")
         self.assertEqual(cancelled, json.loads((root / "state.json").read_bytes()))
+
+    @contextlib.contextmanager
+    def _admitted_cjk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_bytes(_cjk_quoted_book().encode())
+            output = root / "annotated_script.json"
+            _write_config(root, context_length=65536, max_tokens=4096, chunk_size=40000,
+                          segmentation="auto", profile_output_ceiling=4096)
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+            with self._route_env(root, source, output, context_length=32768) as (http, scheduled):
+                response = http.post("/api/generate_script")
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(1, len(scheduled))
+                receipt = run_spec_receipt.load_receipt(str(root))
+                self.assertEqual(32768, receipt["spec"]["params"]["context_length"])
+                yield root, output, http, scheduled, receipt
+
+    def _assert_refused_before_send(self, root, output, command):
+        client, sent = _scripted_client()
+        with self.assertRaises(SystemExit) as refusal:
+            self._dispatch_captured_worker(root, command, client)
+        self.assertEqual(1, refusal.exception.code)
+        self.assertEqual([], sent)
+        self.assertFalse(output.exists())
+        self.assertFalse((root / BINDING_NAME).exists())
+        self.assertNotIn("script_generation_published_run_id", json.loads((root / "state.json").read_bytes()))
+
+    def test_worker_refuses_moved_paragraph_with_same_source_and_chunk_count(self):
+        with self._admitted_cjk() as (root, output, _, scheduled, receipt):
+            records = script._get_admitted_chunk_records(_cjk_quoted_book(), receipt["spec"])
+            self.assertEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(records))
+            self.assertGreater(len(records), 1)
+            first, second, *tail = records
+            self.assertFalse(first["continues_paragraph_to_next"])
+            self.assertFalse(second["continues_paragraph_from_previous"])
+            before, separator, moved = first["text"].rpartition("\n\n")
+            self.assertTrue(before and separator and moved)
+            shifted = [dict(first, text=before), dict(second, text=moved + separator + second["text"]), *tail]
+            self.assertEqual(receipt["chunk_count"], len(shifted))
+            self.assertEqual(_cjk_quoted_book(), "\n\n".join(row["text"] for row in shifted))
+            self.assertNotEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(shifted))
+
+            # Change only the worker plan. Keep the CLI preflight and receipt intact.
+            run = tp.run_three_pass
+            planner = Mock(return_value=shifted)
+
+            def run_with_shifted_cut(*args, **kwargs):
+                with patch.object(tp, "get_segment_chunk_records", planner):
+                    return run(*args, **kwargs)
+
+            with patch.object(tp, "run_three_pass", side_effect=run_with_shifted_cut):
+                self._assert_refused_before_send(root, output, scheduled[0][4])
+            planner.assert_called_once()
+
+    def test_worker_refuses_manifest_created_after_fresh_admission(self):
+        with self._admitted_cjk() as (root, output, _, scheduled, receipt):
+            self.assertIsNone(receipt["manifest_at_start"])
+            manifest = Path(tp.three_pass_manifest_path(str(output)))
+            self.assertFalse(manifest.exists())
+            content = b'{"status":"failed","synthetic_fixture":true}'
+            manifest.write_bytes(content)
+            self._assert_refused_before_send(root, output, scheduled[0][4])
+            self.assertTrue(manifest.is_file())
+            self.assertEqual(content, manifest.read_bytes())
+
+    def test_resume_keeps_admitted_context_and_chunk_digests_when_server_grows(self):
+        with self._admitted_cjk() as (root, output, http, scheduled, receipt):
+            state = json.loads((root / "state.json").read_bytes())
+            cp = tp.three_pass_checkpoint_path(str(output))
+            first = self._interrupt_after_chunk(root, scheduled[0][4], cp, 1)
+            self.assertEqual(1, len(first))
+            self._cancel_via_http(http, root, state)
+            with patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 8192}):
+                refused = http.post("/api/generate_script")
+            self.assertEqual(409, refused.status_code, refused.text)
+            self.assertEqual(1, len(scheduled))
+            self.assertEqual(receipt, run_spec_receipt.load_receipt(str(root)))
+
+            with patch.object(script, "get_planned_request_context", return_value={"known": True, "context": 65536}):
+                response = http.post("/api/generate_script")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(2, len(scheduled))
+            command = scheduled[1][4]
+            self.assertIn("--require-matching-checkpoint", command)
+            resumed = run_spec_receipt.load_receipt(str(root))
+            self.assertEqual(32768, resumed["spec"]["params"]["context_length"])
+            self.assertEqual(receipt["spec"]["chunk_digests"], resumed["spec"]["chunk_digests"])
+            client, sent = _scripted_client()
+            with patch.object(tp, "run_three_pass", wraps=tp.run_three_pass) as worker:
+                self._run_successful_worker(root, command, client, context_length=65536)
+            worker.assert_called_once()
+            self.assertEqual(32768, worker.call_args.args[3].context_length)
+            self.assertEqual(receipt["spec"]["chunk_digests"],
+                             [hashlib.sha256(chunk.encode()).hexdigest() for chunk in first + sent])
+            self.assertTrue(output.is_file())
+
+    def test_worker_keeps_five_admitted_chunks_when_server_grows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "book.txt"
+            source.write_bytes(_gate_book().encode())
+            output = root / "annotated_script.json"
+            _write_config(root, context_length=32768, profile_output_ceiling=8192)
+            atomic_json_write({"input_file_path": str(source)}, root / "state.json",
+                              allow_nonatomic_fallback=False)
+            with self._route_env(root, source, output, context_length=8192) as (http, scheduled):
+                response = http.post("/api/generate_script")
+                self.assertEqual(200, response.status_code, response.text)
+                receipt = run_spec_receipt.load_receipt(str(root))
+                self.assertEqual(8192, receipt["spec"]["params"]["context_length"])
+                self.assertEqual(5, receipt["chunk_count"])
+                command = scheduled[0][4]
+                client, sent = _scripted_client()
+                with self.assertRaises(tp.RunRefusal) as refusal:
+                    self._dispatch_captured_worker(root, command, client, context_length=4096)
+                self.assertEqual("context_below_admission", refusal.exception.reason)
+                self.assertEqual([], sent)
+                self.assertFalse(output.exists())
+
+                self._run_successful_worker(root, command, client, context_length=32768)
+                self.assertEqual(receipt["spec"]["chunk_digests"],
+                                 [hashlib.sha256(chunk.encode()).hexdigest() for chunk in sent])
+                self.assertTrue(output.is_file())
+                published_bytes = output.read_bytes()
+                self._assert_published_binding(root, receipt["spec"], published_bytes)
+                published = json.loads(published_bytes)
+                self.assertEqual(_norm_ws(_gate_book()), _norm_ws(" ".join(row["text"] for row in published)))
 
     def test_route_admission_writes_receipt_dispatches_worker_and_resumes_end_to_end(self):
         cjk = _cjk_quoted_book()
@@ -1387,7 +1541,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                     else:
                         target = len(expected_chunks)
                         client, sent = _scripted_client()
-                        stdout, _ = self._dispatch_captured_worker(root, command, client)
+                        stdout, _ = self._run_successful_worker(root, command, client)
                         self.assertIn(f"Plan: Step 1 ~ {target} chunks", stdout)
                     self.assertEqual(expected_chunks[done:target], sent)
                     checkpoint, _ = get_generation_checkpoint_snapshot(cp_path)
@@ -1413,11 +1567,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                     {"run_id": claim, "script_sha256": hashlib.sha256(published_bytes).hexdigest()},
                     completed_manifest["publication"],
                 )
-                expected_binding = make_script_selection_binding(
-                    selection["book_token"], selection["source_sha256"],
-                    published_bytes, source_path=str(source),
-                )
-                self.assertEqual(expected_binding, json.loads((root / BINDING_NAME).read_bytes()))
+                self._assert_published_binding(root, selection, published_bytes)
 
     def test_resume_worker_refuses_missing_checkpoint_without_llm_requests_or_publication(self):
         cjk = _cjk_quoted_book()
@@ -1590,8 +1740,21 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                                     prior_manifest_sha256=run_spec.spec_digest(json.loads(manifest)))
                         del body["sha256"]
                         self.assertEqual(dict(body, sha256=run_spec.spec_digest(body)), receipt)
+                        # A whitespace-only rewrite keeps the parsed predecessor but breaks the byte pin.
+                        manifest_path = Path(tp.three_pass_manifest_path(str(output)))
+                        changed = manifest + b"\n"
+                        manifest_path.write_bytes(changed)
                         client, sent = _scripted_client()
-                        self._dispatch_captured_worker(root, command, client)
+                        with self.assertRaises(SystemExit) as refusal:
+                            self._dispatch_captured_worker(root, command, client)
+                        self.assertEqual(1, refusal.exception.code)
+                        self.assertEqual([], sent)
+                        self.assertEqual(changed, manifest_path.read_bytes())
+                        self.assertEqual(b"[]", output.read_bytes())
+
+                        manifest_path.write_bytes(manifest)
+                        client, sent = _scripted_client()
+                        self._run_successful_worker(root, command, client)
                         self.assertEqual([source.read_text(encoding="utf-8").strip()], sent)
                         self.assertTrue(output.is_file())
                         published_bytes = output.read_bytes()
@@ -1603,7 +1766,6 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                             _norm_cjk_chars(source.read_text(encoding="utf-8")),
                             _norm_cjk_chars("".join(row["text"] for row in published)),
                         )
-                        manifest_path = Path(tp.three_pass_manifest_path(str(output)))
                         self.assertTrue(manifest_path.is_file())
                         completed_manifest = json.loads(manifest_path.read_bytes())
                         self.assertEqual("complete", completed_manifest["status"])
@@ -1620,11 +1782,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                             "script_generation_receipt_sha256": receipt["sha256"],
                             "script_binding_required": True,
                         }, json.loads((root / "state.json").read_bytes()))
-                        expected_binding = make_script_selection_binding(
-                            selection["book_token"], selection["source_sha256"],
-                            published_bytes, source_path=str(source),
-                        )
-                        self.assertEqual(expected_binding, json.loads((root / BINDING_NAME).read_bytes()))
+                        self._assert_published_binding(root, selection, published_bytes)
 
     def test_receipt_seam_refuses_digest_mismatch_tampering_and_plan_drift(self):
         cjk = _cjk_quoted_book()
