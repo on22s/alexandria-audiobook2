@@ -767,6 +767,82 @@ class LogRedactionSecurityTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assertEqual(safe + expected, get_path_free_text(stem + tail))
 
+    def test_3595_external_punctuation_keeps_ssh_lists_and_repeats(self):
+        for first, masked, repeat in (
+            ('"site7":', '<redacted>:', 'site7'),
+            ("'storage.lan'.", '<redacted>.', 'storage.lan'),
+            ('invalid user "qa-user7":', 'invalid user <redacted>:', 'qa-user7'),
+            ('node-8::', '<redacted>::', 'node-8'),
+            ('mx9:::', '<redacted>:::', 'mx9'),
+            ('[2001:db8::1]::', '<redacted>::', '2001:db8::1'),
+            ('2001:db8::', '<redacted>', '2001:db8::'),
+        ):
+            for separator in (', ', ' , '):
+                with self.subTest(first=first, separator=separator):
+                    message = f'Connection reset by {first}{separator}archive.lan; retry {repeat} archive.lan'
+                    expected = f'Connection reset by {masked}{separator}<redacted>; retry <redacted> <redacted>'
+                    self.assertEqual(expected, get_path_free_text(message))
+                    self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                    self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+    def test_3595_masked_endpoints_count_toward_the_host_list_but_fields_stop_it(self):
+        for first, safe in (
+            ('user qa-user vault.lan', 'user <redacted> <redacted>'),
+            ('peer (vault.lan)', 'peer (<redacted>)'),
+        ):
+            for middle, masked in (
+                ('ops@relay.lan port 22', '<redacted> port 22'),
+                ('[2001:db8::75]:2222', '<redacted>'),
+                ('https://relay.lan/health', '<redacted>'),
+                ('ops@relay.lan, [2001:db8::75]:2222', '<redacted>, <redacted>'),
+            ):
+                with self.subTest(first=first, middle=middle):
+                    self.assertEqual(
+                        f'Connection closed by {safe}, {masked}, <redacted>; retry <redacted>',
+                        get_path_free_text(f'Connection closed by {first}, {middle}, edge9; retry edge9'),
+                    )
+        for field in ('host=relay.lan', 'user=sam'):
+            with self.subTest(field=field):
+                self.assertEqual(
+                    'Connection closed by <redacted>, <redacted>, public.example',
+                    get_path_free_text(f'Connection closed by vault.lan, {field}, public.example'),
+                )
+
+    def test_3595_status_values_preserve_diagnostics_and_hide_host_labels(self):
+        prefix = 'Connection closed by peer '
+        for status, expected, repeat in (
+            ('error: connection reset', 'error: connection reset', ''),
+            ('v2.7: ok-ish', 'v2.7: ok-ish', ''),
+            ('edge8: 404', '<redacted>: 404', ' edge8'),
+            ('stage2: blocked', '<redacted>: blocked', ' stage2'),
+            ('timed out, CLOSED', 'timed out, CLOSED', ''),
+            ('OpenSSH9, TCP4, ECONNRESET', 'OpenSSH9, TCP4, ECONNRESET', ''),
+        ):
+            with self.subTest(status=status):
+                message = f'{prefix}vault.lan, {status}, archive.lan; retry archive.lan{repeat}'
+                safe = f'{prefix}<redacted>, {expected}, <redacted>; retry <redacted>'
+                self.assertEqual(safe + (' <redacted>' if repeat else ''), get_path_free_text(message))
+
+    def test_3595_traceback_keeps_host_repeats_private_across_message_lines(self):
+        for newline in ('\n', '\r\n'):
+            with self.subTest(newline=newline):
+                message = 'Connection closed by user qa-user vault.lan, relay.invalid' + newline + 'retry relay.invalid'
+                first = 'Connection closed by user <redacted> <redacted>, <redacted>'
+                expected = first + newline + 'retry <redacted>'
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({first})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}\n', get_path_free_traceback(RuntimeError(message)))
+
+    def test_3595_long_host_list_stops_at_the_end_of_the_line(self):
+        prefix = 'x' * 280 + ' Connection closed by peer '
+        for tail in (',', ',   '):
+            with self.subTest(tail=tail):
+                try:
+                    result = get_path_free_text(prefix + 'archive.lan' + tail)
+                except IndexError as error:
+                    self.fail(f'List scanner read past the last separator: {error}')
+                self.assertEqual(prefix + '<redacted>' + tail, result)
+
     def test_3595_host_suffix_runs_preserve_punctuation_and_login_boundaries(self):
         for char in ('.', ']'):
             large_suffix = char * 320_000
