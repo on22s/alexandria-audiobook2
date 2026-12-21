@@ -2180,36 +2180,91 @@ def _decode_xml_runs_visible_chars(raw, runs, name, entities):
     return ''.join(chars), spans
 
 
+_POSSESSIVE_CLAUSE_WORDS = frozenset({
+    'a', 'about', 'after', 'against', 'all', 'also', 'although', 'am', 'an', 'and',
+    'are', 'as', 'at', 'be', 'became', 'because', 'been', 'before', 'between', 'but',
+    'by', 'can', 'could', 'did', 'do', 'does', 'during', 'for', 'from', 'had', 'has',
+    'have', 'he', 'her', 'him', 'i', 'if', 'in', 'into', 'is', 'it', 'may', 'me',
+    'might', 'must', 'nor', 'not', 'of', 'on', 'onto', 'or', 'over', 'said', 'seemed',
+    'shall', 'she', 'should', 'since', 'so', 'than', 'that', 'the', 'them', 'then',
+    'there', 'these', 'they', 'this', 'those', 'though', 'through', 'to', 'under',
+    'unless', 'until', 'us', 'was', 'we', 'were', 'when', 'where', 'which', 'while',
+    'who', 'whom', 'will', 'with', 'without', 'would', 'yet', 'you',
+    'aber', 'als', 'auch', 'auf', 'aus', 'bei', 'bin', 'bist', 'da',
+    'darf', 'das', 'dass', 'dem', 'den', 'denn', 'der', 'des', 'die', 'durch', 'ein',
+    'eine', 'einem', 'einen', 'einer', 'er', 'es', 'für', 'gegen', 'habe', 'haben',
+    'hat', 'hatte', 'hatten', 'ihr', 'im', 'ist', 'kann', 'konnte', 'mag', 'mit',
+    'muss', 'nach', 'nicht', 'ob', 'oder', 'ohne', 'seit', 'sie', 'sind', 'soll',
+    'um', 'und', 'vom', 'von', 'war', 'waren', 'weil', 'wenn', 'wird', 'wir',
+    'wurde', 'zu', 'zum', 'zur',
+})
+_CP1251_SENTENCE_SEP_RE = re.compile(r'\w[.!?]\s')
+_CP1251_CYRILLIC_RE = re.compile(r'[\u0400-\u04ff]')
+
+
 def _is_latin_letter(ch):
     """Return True for ASCII or Unicode Latin script letters."""
     return bool(ch) and ch.isalpha() and (ch.isascii() or unicodedata.name(ch, '').startswith('LATIN '))
 
 
-def _is_cp1251_trailing_possessive(visible, index, quote, has_pending):
-    """Decide whether a trailing apostrophe is safe to treat as a possessive."""
-    before = visible[index - 1] if index else ''
-    if not before.isalpha():
+def _is_latin_possessive_stem(word):
+    """Return True when ``word`` can take a bare trailing possessive apostrophe."""
+    if len(word) < 2 or not all(_is_latin_letter(ch) for ch in word):
         return False
-    if not has_pending:
-        # No earlier Р’/С’ candidate exists that this closer could leave open.
-        return not (quote == '’' and index >= 2
-                    and _CP1251_QUOTED_END_RE.fullmatch(visible, index - 2, index + 1))
-    if quote == "'":
-        return _is_latin_letter(before)
-    # Curly ’ can close an earlier apparent Р’/С’. Only keep English
-    # plural/s-ending possessives followed by another Latin word.
-    if before not in ('s', 'S') or not _is_latin_letter(visible[index - 2]):
+    lower = word.casefold()
+    if lower.endswith('s'):
+        return True
+    if not word[0].isupper():
         return False
+    return lower.endswith(('x', 'z', 'ce')) or any(not ch.isascii() for ch in word)
+
+
+def _classify_cp1251_trailing_apostrophe(visible, index, quote, last_cand_end):
+    """Classify an unmatched trailing apostrophe after a ``Р’``/``С’`` candidate."""
+    word_start = index
+    while word_start > 0 and visible[word_start - 1].isalpha():
+        word_start -= 1
+    word = visible[word_start:index]
+    if not _is_latin_possessive_stem(word):
+        return 'closer'
     after = index + 1
     while after < len(visible) and visible[after].isspace():
         after += 1
-    return after < len(visible) and _is_latin_letter(visible[after])
+    next_end = after
+    while next_end < len(visible) and _is_latin_letter(visible[next_end]):
+        next_end += 1
+    next_word = visible[after:next_end]
+    between = visible[last_cand_end:word_start]
+    seps = list(_CP1251_SENTENCE_SEP_RE.finditer(between))
+    sep = seps[-1] if seps else None
+    sep_clean = sep is not None and not _CP1251_CYRILLIC_RE.search(between[sep.end():])
+    if next_word:
+        if next_word.casefold() in _POSSESSIVE_CLAUSE_WORDS:
+            return 'ambiguous'
+        prev_end = word_start
+        while prev_end > last_cand_end and visible[prev_end - 1].isspace():
+            prev_end -= 1
+        has_latin_prev = prev_end > last_cand_end and _is_latin_letter(visible[prev_end - 1])
+        if word[0].isupper() or has_latin_prev or sep_clean:
+            return 'possessive'
+        return 'ambiguous'
+    if sep_clean and word[0].isupper():
+        return 'possessive'
+    if quote == "'" and not _CP1251_CYRILLIC_RE.search(between):
+        lead = between.lstrip()
+        lead_end = 0
+        while lead_end < len(lead) and lead[lead_end].isalpha():
+            lead_end += 1
+        if not lead_end or lead[:lead_end].casefold() in _POSSESSIVE_CLAUSE_WORDS:
+            return 'possessive'
+    return 'ambiguous'
 
 
 def _get_cp1251_quoted_ends(visible):
-    """Find literal Р’ or С’ candidates inside balanced single quotes."""
+    """Find literal Р’ or С’ candidates that stay unambiguous under competing readings."""
     stack = []
-    pending = []
+    candidates = []
+    ambiguous_extras = []
     mismatched_straight = False
     for match in re.finditer(r"[‘‚’']", visible):
         i = match.start()
@@ -2224,21 +2279,38 @@ def _get_cp1251_quoted_ends(visible):
               and (not before or before.isspace() or before in '([{«„“‘‚—–-:')
               and (after.isalnum() or after in '([{«„“‘‚')):
             stack.append('straight')
-        elif (not mismatched_straight
-              and (not stack or (quote == "'" and stack[-1] == 'curly'))
-              and _is_cp1251_trailing_possessive(visible, i, quote, bool(pending))):
-            continue  # Trailing possessive, never clearing pending mixed ends.
-        elif stack:
+        elif not stack or (quote == "'" and stack[-1] == 'curly'):
+            if not candidates:
+                if before.isalpha() and not (quote == '’' and i >= 2
+                                             and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1)):
+                    continue
+                return
+            if mismatched_straight:
+                return
+            kind = _classify_cp1251_trailing_apostrophe(visible, i, quote, candidates[-1][1][1])
+            if kind == 'closer':
+                return
+            if kind == 'ambiguous':
+                ambiguous_extras.append(i)
+        else:
             opener = stack.pop()
             if quote == '’' and opener == 'straight':
                 mismatched_straight = True
             if quote == '’' and i >= 2 and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
-                pending.append((i - 1, i + 1))
-        else:
-            # An unmatched closer means an apparent Р’ may actually be UTF-8 В.
-            return
-    if not stack:
-        yield from pending
+                candidates.append((i, (i - 1, i + 1)))
+    if stack:
+        return
+    # Pair each ambiguous trailing apostrophe with at most one earlier Р’/С’
+    # candidate so competing mixed-UTF-8 evidence is never dropped silently.
+    claimed = set()
+    for extra_idx in ambiguous_extras:
+        for idx in range(len(candidates) - 1, -1, -1):
+            if idx not in claimed and candidates[idx][0] < extra_idx:
+                claimed.add(idx)
+                break
+    for idx, (_, span) in enumerate(candidates):
+        if idx not in claimed:
+            yield span
 
 
 def _mask_cp1251_visible_spans(legacy, spans, matches):
@@ -2851,6 +2923,16 @@ def _read_css_ident(style, i):
     return ''.join(out).translate(_CSS_ASCII_LOWER), i
 
 
+def _skip_css_unquoted_url(style, i):
+    """Advance past an unquoted CSS ``url(...)`` payload starting after ``(``."""
+    n = len(style)
+    while i < n:
+        if style[i] == ')':
+            return i + 1
+        i += 2 if style[i] == '\\' else 1
+    return n
+
+
 def _iter_css_inline_declarations(style):
     """Yield top-level inline CSS declarations as ``(kind, value)`` token lists."""
     n = len(style)
@@ -2869,25 +2951,49 @@ def _iter_css_inline_declarations(style):
             i = _skip_css_string(style, i)
             if not stack:
                 tokens.append(('other', ch))
-        elif ch in closers:
+        elif ch == '@' and i + 1 < n and _is_css_ident_start(style, i + 1):
+            _, i = _read_css_ident(style, i + 1)
             if not stack:
-                tokens.append(('other', ch))
-                if (ch == '(' and len(tokens) >= 2 and tokens[-2] == ('ident', 'url')
-                        and i > 0 and style[i - 1] not in _CSS_WHITESPACE
-                        and style[i - 2:i] != '*/'):
+                tokens.append(('other', '@'))
+        elif ch == '#' and i + 1 < n and _is_css_ident_start(style, i + 1):
+            _, i = _read_css_ident(style, i + 1)
+            if not stack:
+                tokens.append(('other', '#'))
+        elif '0' <= ch <= '9':
+            while i < n and '0' <= style[i] <= '9':
+                i += 1
+            if i < n and _is_css_ident_start(style, i):
+                _, i = _read_css_ident(style, i)
+            if not stack:
+                tokens.append(('other', '0'))
+        elif _is_css_ident_start(style, i):
+            ident, i = _read_css_ident(style, i)
+            if i < n and style[i] == '(':
+                if ident == 'url':
                     j = i + 1
                     while j < n and style[j] in _CSS_WHITESPACE:
                         j += 1
-                    if j < n and style[j] not in ('"', "'"):
-                        while j < n and style[j] != ')':
-                            j += 2 if style[j] == '\\' else 1
-                        i = min(j + 1, n)
+                    if j >= n or style[j] not in ('"', "'"):
+                        i = _skip_css_unquoted_url(style, j)
+                        if not stack:
+                            tokens.append(('other', 'url'))
                         continue
+                if not stack:
+                    tokens.append(('other', '('))
+                stack.append(')')
+                i += 1
+            elif not stack:
+                tokens.append(('ident', ident))
+        elif ch in closers:
+            if not stack:
+                tokens.append(('other', ch))
             stack.append(closers[ch])
             i += 1
         elif stack and ch == stack[-1]:
             stack.pop()
             i += 1
+            if not stack and ch == '}' and tokens and tokens[0] == ('other', '@'):
+                tokens = []
         elif stack:
             i += 1
         elif ch == ';':
@@ -2901,9 +3007,6 @@ def _iter_css_inline_declarations(style):
         elif ch == '!':
             tokens.append(('bang', '!'))
             i += 1
-        elif _is_css_ident_start(style, i):
-            ident, i = _read_css_ident(style, i)
-            tokens.append(('ident', ident))
         else:
             tokens.append(('other', ch))
             i += 1

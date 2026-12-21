@@ -7411,6 +7411,7 @@
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_nav_recovery_does_not_repair_malformed_declarations"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_checks_later_mixed_runs_even_when_legacy_bytes_win_overall"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_cp1251_ambiguous_nbsp_before_opening_punctuation_warns"
+    , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_cp1251_competing_readings_quote_resolution"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_cp1251_isolated_utf8_letters_refuse_in_mixed_prose"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_cp1251_latin_heading_and_label_evidence"
     , "tests.test_epub_readaloud.MislabelledPackageDocumentTests.test_navigation_cp1251_short_exception_rejects_latin"

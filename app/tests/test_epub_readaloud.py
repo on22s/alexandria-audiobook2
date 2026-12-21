@@ -1582,6 +1582,24 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     ('<h2 style="display:none; background:url (a/*);display:block">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; background:url/* */(a/*);display:block">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; background:url(&quot;a);display:block;c&quot;)">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(url(data:text/plain,[x) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(url(data:text/plain,(x) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(url(data:text/plain,a\\)b) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: ur\\6c (data:text/plain,[x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(ur\\6c (data:text/plain,[x) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(ur\\6c  (data:text/plain,[x) 1x); display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; --cover:image-set(url(data:text/plain,[x) 1x); display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:none; --cover:image-set(url(data:text/plain,a\\\\) 1x); display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="--cover: image-set(url(data:text/plain,a\\29 b) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(url(data:text/plain,&quot;x) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(url(&quot;data:text/plain,[x&quot;) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: image-set(URL(data:text/plain,[x) 1x); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="--cover: #url(data:text/plain,[x); display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="--cover: @url(data:text/plain,[x); display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="--cover: 1url(data:text/plain,[x); display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="--cover: fn(a\\[b); display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="@unknown {} display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; display:block()">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; \u00e9url(a/*);display:block">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; display:!important">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display:none; display block block">目次上巻あ山春冬</h2>', False),
@@ -1839,6 +1857,24 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                                           '? Остальные ушли’. ', '… Остальные ушли’. ',
                                           ' слушать jazz’. ', ' играть Andr&#233;’. ',
                                           ' слушать jazz’ music. ', ' читает writers’ книги. ',
+                                          ' слушать blues’ was a plan. ',
+                                          ' слушать the blues’ was a plan. ',
+                                          ' слушать blues’ sounded great. ',
+                                          " слушать jazz'. ",
+                                          " слушать writers'. ",
+                                          " слушать James' was a plan. ",
+                                          ' слушать Andr&#233;&apos;. ',
+                                          " play Andr&#233;'. ",
+                                          " hear writers'. ",
+                                          ' завершён. Max’ war ein Plan. ',
+                                          ' завершён. Теперь Andr&#233;’. ',
+                                          ' завершён. слушать blues’ sounded great. ',
+                                          ' завершён. fans’. ',
+                                          ' was Andr&#233;’. ',
+                                          ' the s’ choice. ',
+                                          ' the словоs’ choice. ',
+                                          ' the jazz’ music. ',
+                                          ", слушать Andr&#233;&apos;. ",
                                           ' слушать fans’. ', ' слушать fans’ . ',
                                           ' читает writers’ книги’. ',
                                           ' и &#937;’. ', " стал СМИ'. ", ' s’ choice. ',
@@ -1989,9 +2025,86 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             ('display:none; --x:fn(a[b{c};display:block])', True),
             ('display:none; --x:); display:block', False),
             ('display:none; --x:a; display:inline flow-root', False),
+            ('--cover: image-set(url(  data:text/plain,[x) 1x); display:none', True),
+            ('display:none; --cover: image-set(url(a) foo; display:block; );', True),
+            ('display:none; --cover: url( "a);display:block;" )', True),
+            ('display:none; --cover: image-set(ur\\6c\r\n(data:text/plain,[x) 1x); display:block', False),
+            ('display:none; --cover: url(data:text/plain,a\\\n); display:block', False),
+            ('display:none; --cover: url(data:text/plain,unclosed; display:block', True),
+            ('display:none; --cover: url(; display:block', True),
+            ('display:none; --cover: #0url(data:text/plain,[x); display:block', True),
+            ('display:none; --cover: 1.5url(data:text/plain,[x); display:block', True),
+            ('display:none; --cover: .5url(data:text/plain,[x); display:block', True),
+            ('display:none; --cover: 100; display:block', False),
+            ('display:none; --cover: 1.5; display:block', False),
+            ('display:none; --cover: .5; display:block', False),
+            ('display:none; --cover: #fff; display:block', False),
+            ('display:none; --cover: @foo; display:block', False),
+            ('display:none; --cover: {a:b} display:block', True),
+            ('@unknown { display:block } display:none', True),
+            ('@unknown (a) display:none', False),
+            ('@unknown; display:none', True),
+            ('display:none; display:url(a)', True),
+            ('display:none; display:block()', True),
+            ('display:none; display:1', True),
+            ('display:none; display:#abc', True),
+            ('display:none; display:@foo', True),
+            ('display:none; display:@foo block', True),
+            ('display:none; display:#abc block', True),
+            ('display:none; display:1 block', True),
+            ('display:none; display:url(a) block', True),
+            ('display:none; display:block() block', True),
         ):
             with self.subTest(style=style):
                 self.assertIs(expected, alignment._is_navigation_display_none(ET.Element('h2', style=style)))
+
+    def test_navigation_cp1251_competing_readings_quote_resolution(self):
+        # One genuine balanced quote plus two mixed quotes with ambiguous
+        # later closers must still leave two unmasked mixed sequences and refuse.
+        mixed_after_clean = (
+            '‘ПРИМЕР’ завершён. '.encode('cp1251')
+            + ('‘ГОТО'.encode('cp1251') + 'В'.encode() + ' слушать blues’ was a plan. '.encode('cp1251')) * 2
+        )
+        for root, tag, member in (('html', 'p', 'nav.xhtml'), ('ncx', 'navInfo', 'toc.ncx')):
+            inner = (b'<text>' + mixed_after_clean + b'</text>') if tag == 'navInfo' else mixed_after_clean
+            doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
+                   b'<' + root.encode() + b'><' + tag.encode() + b'>' + inner
+                   + b'</' + tag.encode() + b'></' + root.encode() + b'>')
+            with self.subTest(member=member):
+                self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, member))
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'contains a UTF-8 run'):
+                    alignment.get_epub_navigation_export_bytes(doc, member)
+        # Direct competing-readings spans: two candidates + one ambiguous extra
+        # claims only the latest candidate; two ambiguous extras claim both.
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends('‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал Ren\u00e9’.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ слушать blues’ was a plan. ‘ГОТОР’ слушать blues’ was a plan.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. fans’. fans’.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ стал словоa’ choice. ‘ТЕАТР’ стал словоb’ choice.')))
+        # Ambiguous trailing apostrophes cannot claim a candidate that appears after them.
+        self.assertEqual(
+            [(28, 30)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ fans’. fans’. ‘ТЕАТР’ открыт.')))
+        # A non-possessive closer or an unclosed opener invalidates the entire pure-cp1251 reading.
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал \u03a9’.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ и ‘ТЕАТР’ и ‘НАЧАЛО')))
 
     def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
         from routers.script import extract_epub_text
@@ -2018,7 +2131,19 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was JAMES' book. ‘ТЕАТР’ was JONES' play."),
                 ('windows-1251', 'Москва и окрестности. ', "СМИ’ choice. ‘ПРИМЕР’ и ‘ТЕАТР’."),
                 *(('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал ' + suffix)
-                  for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’s.")),
+                  for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’.", "Ren&#xE9;’s.",
+                                 "Andr&#233;’.", "Max’.")),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Max’ Buch liegt dort. ‘ТЕАТР’ открыт. Fritz’ Haus steht hier.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. writers’ choice. ‘ТЕАТР’ открыт. actors’ choice.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Hans’. ‘ТЕАТР’ открыт. Alice’.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Andr&#233;’. ‘ТЕАТР’ открыт. Ren&#233;’.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ был Max’ Buch. ‘ТЕАТР’ был Fritz’ Haus.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ был Hans’ Buch. ‘ТЕАТР’ был Alice’ Haus.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ был Strau&#223;’ Werk. ‘ТЕАТР’ был Felix’ Haus.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ был Andr&#233;’ book. ‘ТЕАТР’ был Ren&#233;’ play.'),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ был Andr&#233;' book. ‘ТЕАТР’ был JAMES' play."),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was Andr&#233;'. ‘ТЕАТР’ was Ren&#233;'."),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ стал the writers’ choice. ‘ТЕАТР’ стал the actors’ choice.'),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was James’ book. ‘ТЕАТР’ was Jones’ play."),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал the ACTORS’ choice."),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ у п’ятницю, the writers’ choice. ‘ТЕАТР’ у п’ятницю.'),
