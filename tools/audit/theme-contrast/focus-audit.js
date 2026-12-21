@@ -1269,14 +1269,22 @@ async function runAudit() {
                   if (Math.abs(local[8]) > 1e-9 || Math.abs(local[9]) > 1e-9) {
                     hasTiltZ = true;
                   }
-                  matrix = mul4(local, matrix);
+                  const nodeZoom = node.currentCSSZoom || 1;
+                  matrix = mul4([
+                    local[0], local[1], local[2], local[3],
+                    local[4], local[5], local[6], local[7],
+                    local[8], local[9], local[10], local[11] * nodeZoom,
+                    local[12], local[13], local[14] / nodeZoom, local[15],
+                  ], matrix);
                   const next = nextBoxAncestor(node.parentElement);
                   if (next) {
                     if (next.css.perspective && next.css.perspective !== 'none') {
                       const dist = parseFloat(next.css.perspective);
-                      if (!hasTiltZ && Number.isFinite(dist) && dist > 0) {
-                        // CSS Transforms L2 clamps perspective distances below 1px to 1px.
-                        const clampedDist = Math.max(1, dist);
+                      if (!hasTiltZ && Number.isFinite(dist) && dist >= 0) {
+                        // CSS Transforms L2 clamps perspective distances below 1px to 1px
+                        // in zoomed layout pixels.
+                        const nextZoom = next.node.currentCSSZoom || 1;
+                        const clampedDist = Math.max(1, dist * nextZoom);
                         matrix = mul4([
                           1, 0, 0, 0,
                           0, 1, 0, 0,

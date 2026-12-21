@@ -2286,9 +2286,28 @@ async function runMockAudit(controls, required) {
   const subpixelPerspParent = {
     ...plate, _computedStyle: { backgroundColor: white, display: 'block', perspective: '0.5px' },
   };
+  const persp1Parent = {
+    ...plate, _computedStyle: { backgroundColor: white, display: 'block', perspective: '1px' },
+  };
   const persp2Parent = {
     ...plate, _computedStyle: { backgroundColor: white, display: 'block', perspective: '2px' },
   };
+  const zeroPerspParent = {
+    ...plate, _computedStyle: { backgroundColor: white, display: 'block', perspective: '0px' },
+  };
+  const zoom2SubpixelPerspParent = {
+    ...subpixelPerspParent, currentCSSZoom: 2,
+  };
+  const zoom2Persp1Parent = {
+    ...persp1Parent, currentCSSZoom: 2,
+  };
+  const zoom2ZeroPerspParent = {
+    ...zeroPerspParent, currentCSSZoom: 2,
+  };
+  const m3dPerspZoom2Parent = {
+    ...m3dPerspParent, currentCSSZoom: 2,
+  };
+  const withZoom = (ctrl, z) => Object.assign(ctrl, { currentCSSZoom: z });
   const wide320 = `0 0 320px 190px ${black}`;
   const fracOriginShadow = `0 0 128.5px 74px ${black}`;
   const svg = makeControl('scaled-svg', wideBlur, plate, {
@@ -2530,12 +2549,42 @@ async function runMockAudit(controls, required) {
     makeControl('clamp-subpixel-persp-negz', `0 0 460px 280px ${black}`, subpixelPerspParent, {
       rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -0.5px' },
     }),
+    makeControl('clamp-boundary-0.5-negz', `0 0 400px 236px ${black}`, subpixelPerspParent, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -0.5px' },
+    }),
     makeControl('clamp-subpixel-persp-posz', `0 0 160px 90px ${black}`, subpixelPerspParent, {
       ...small, css: { translate: '0px 0px 0.5px' },
     }),
     makeControl('clamp-persp-above-1', `0 0 160px 90px ${black}`, persp2Parent, {
       rectW: 32, rectH: 21.33, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.5px' },
     }),
+    withZoom(makeControl('zoom2-persp-0.5-posz', `0 0 75px 41px ${black}`, zoom2SubpixelPerspParent, {
+      rectW: 133.33, rectH: 88.89, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
+    withZoom(makeControl('zoom2-persp-1-posz', `0 0 75px 41px ${black}`, zoom2Persp1Parent, {
+      rectW: 70.59, rectH: 47.06, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
+    withZoom(makeControl('czoom2-persp-1-posz', `0 0 75px 41px ${black}`, persp1Parent, {
+      rectW: 133.33, rectH: 88.89, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
+    withZoom(makeControl('czoom2-m3d-anc-z1', `0 0 75px 41px ${black}`, m3dPerspParent, {
+      rectW: 96, rectH: 64, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 40px' },
+    }), 2),
+    withZoom(makeControl('m3d-anc-zoom2', `0 0 75px 41px ${black}`, m3dPerspZoom2Parent, {
+      rectW: 64, rectH: 42.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 40px' },
+    }), 2),
+    makeControl('persp-zero-visible', `0 0 160px 90px ${black}`, zeroPerspParent, {
+      rectW: 24, rectH: 16, offsetW: 24, offsetH: 16,
+    }),
+    makeControl('persp-zero-negz', `0 0 400px 236px ${black}`, zeroPerspParent, {
+      rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -0.5px' },
+    }),
+    withZoom(makeControl('persp-zero-zoom2-visible', `0 0 75px 41px ${black}`, zoom2ZeroPerspParent, {
+      rectW: 48, rectH: 32, offsetW: 24, offsetH: 16,
+    }), 2),
+    withZoom(makeControl('persp-zero-zoom2-posz', `0 0 75px 41px ${black}`, zoom2ZeroPerspParent, {
+      rectW: 133.33, rectH: 88.89, offsetW: 24, offsetH: 16, css: { translate: '0px 0px 0.32px' },
+    }), 2),
     makeControl('grp-p3d-unmodified', wide320, p3dDefaultMid, {
       rectW: 16, rectH: 10.67, offsetW: 24, offsetH: 16, css: { translate: '0px 0px -80px' },
     }),
@@ -2678,7 +2727,9 @@ async function runMockAudit(controls, required) {
       'local-proj-neg-cancel-x', 'ancestor-tilt-neg-cancel-x', 'ancestor-tilt-small-cancel-x',
       'contents-opacity', 'contents-filter', 'contents-overflow', 'contents-isolation',
       'contents-flat', 'contents-nested-two',
-      'clamp-subpixel-persp-negz', 'clamp-subpixel-persp-posz',
+      'clamp-subpixel-persp-negz', 'clamp-boundary-0.5-negz', 'clamp-subpixel-persp-posz',
+      'zoom2-persp-0.5-posz', 'czoom2-persp-1-posz', 'czoom2-m3d-anc-z1',
+      'persp-zero-negz', 'persp-zero-zoom2-posz',
       'grp-opacity', 'grp-isolation', 'grp-mix-blend', 'grp-filter', 'grp-backdrop-filter',
       'grp-clip-path', 'grp-clip-abs', 'grp-clip-fixed',
       'grp-mask', 'grp-webkit-mask', 'grp-webkit-mask-box',
