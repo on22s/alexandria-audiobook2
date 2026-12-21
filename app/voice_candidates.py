@@ -14,6 +14,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 
 from persona_validation import DESIGN_COUNT_MAX
 from tts import voice_is_set
@@ -121,6 +122,9 @@ def get_entry_using_candidate(entry, candidate, kept=()):
 # the candidate API accepts user-supplied strings, including speaker names.
 _EVENT_FILE = "voice_candidate_events.jsonl"
 _SEQ_FILE = "voice_candidate_seq"
+_SEQ_HWM_FILE = "voice_candidate_seq.hwm"
+_RESERVED_WATERMARKS = {}
+_RESERVED_WATERMARKS_LOCK = threading.Lock()
 _EVENT_LIMIT = 50
 _EVENT_BYTES = 128 * 1024
 _SEQ_BYTES = 32
@@ -285,30 +289,58 @@ def _read_candidate_events(root):
         return []
 
 
+def _read_seq_value(path):
+    with open(path, "rb", opener=_open_event_file) as stream:
+        raw = stream.read(_SEQ_BYTES + 1)
+    if len(raw) > _SEQ_BYTES:
+        return None
+    text = raw.decode("ascii").strip()
+    if not re.fullmatch(r"[0-9]+", text):
+        return None
+    return int(text)
+
+
 def reserve_candidate_event_seqs(root, count=1):
     """Reserve `count` contiguous monotonic event sequence numbers, or None."""
     if type(count) is not int or count < 1:
         return None
     with suppress(Exception):
         seq_path = os.path.join(root, _SEQ_FILE)
+        hwm_path = os.path.join(root, _SEQ_HWM_FILE)
+        book_key = os.path.realpath(os.fspath(root))
         with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
                 file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
             if os.path.lexists(seq_path):
-                with open(seq_path, "rb", opener=_open_event_file) as stream:
-                    raw = stream.read(_SEQ_BYTES + 1)
-                if len(raw) > _SEQ_BYTES:
+                file_current = _read_seq_value(seq_path)
+                if file_current is None:
                     return None
-                text = raw.decode("ascii").strip()
-                if not re.fullmatch(r"[0-9]+", text):
-                    return None
-                current = int(text)
             else:
-                current = max((event["seq"] for event in _read_candidate_events(root)
-                               if event["seq"] is not None), default=0)
+                file_current = 0
+            event_watermark = max(
+                (event["seq"] for event in _read_candidate_events(root)
+                 if event["seq"] is not None),
+                default=0,
+            )
+            hwm_exists = os.path.lexists(hwm_path)
+            hwm_value = None
+            if hwm_exists:
+                with suppress(OSError, ValueError):
+                    parsed_hwm = _read_seq_value(hwm_path)
+                    if parsed_hwm is not None and parsed_hwm <= _SEQ_LIMIT:
+                        hwm_value = parsed_hwm
+            with _RESERVED_WATERMARKS_LOCK:
+                mem_watermark = _RESERVED_WATERMARKS.get(book_key, 0)
+            current = max(file_current, event_watermark, hwm_value or 0, mem_watermark)
             last = current + count
             if last > _SEQ_LIMIT:
                 return None
-            _atomic_write_bytes(root, seq_path, f"{last}\n".encode("ascii"))
+            payload = f"{last}\n".encode("ascii")
+            _atomic_write_bytes(root, seq_path, payload)
+            if not hwm_exists or hwm_value is not None:
+                with suppress(OSError):
+                    _atomic_write_bytes(root, hwm_path, payload)
+            with _RESERVED_WATERMARKS_LOCK:
+                _RESERVED_WATERMARKS[book_key] = max(_RESERVED_WATERMARKS.get(book_key, 0), last)
             return current + 1
     return None
 

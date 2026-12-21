@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from book_state_transaction import get_book_snapshot
 from fastapi import FastAPI
@@ -140,8 +142,10 @@ class TraceTests(unittest.TestCase):
         self.path.write_bytes(self.path.read_bytes() + b" ")
         self.assertEqual([], self.report())
         self.assertEqual([], vc._read_candidate_events(self.root))
-        (self.root / vc._SEQ_FILE).unlink(missing_ok=True)
-        self.assertEqual(1, vc.reserve_candidate_event_seqs(self.root))
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            (fresh_root / vc._EVENT_FILE).write_bytes(b" " * (vc._EVENT_BYTES + 1))
+            self.assertEqual(1, vc.reserve_candidate_event_seqs(fresh_root))
         with patch.object(vc, "get_candidate_events", side_effect=OSError(SECRET)):
             self.assertEqual([], self.report())
 
@@ -849,16 +853,36 @@ class TraceBoundaryTests(unittest.TestCase):
         self.assertEqual(exact_limit, seq_path.read_bytes())
         self.assertEqual(vc._SEQ_LIMIT, vc.reserve_candidate_event_seqs(self.root, 1))
         self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 1))
-        padded = b" " * (vc._SEQ_BYTES - 2) + b"7\n"
-        self.assertEqual(vc._SEQ_BYTES, len(padded))
-        seq_path.write_bytes(padded)
-        self.assertEqual(8, vc.reserve_candidate_event_seqs(self.root, 1))
-        with patch("builtins.open") as opener:
-            stream = opener.return_value.__enter__.return_value
-            stream.read.return_value = b"9\n"
-            with patch.object(vc, "file_lock"), patch.object(vc.os.path, "lexists", return_value=True):
-                self.assertEqual(10, vc.reserve_candidate_event_seqs(self.root, 1))
-            stream.read.assert_called_once_with(vc._SEQ_BYTES + 1)
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            fresh_seq = fresh_root / vc._SEQ_FILE
+            padded = b" " * (vc._SEQ_BYTES - 2) + b"7\n"
+            self.assertEqual(vc._SEQ_BYTES, len(padded))
+            fresh_seq.write_bytes(padded)
+            self.assertEqual(8, vc.reserve_candidate_event_seqs(fresh_root, 1))
+            self.assertEqual(b"8\n", fresh_seq.read_bytes())
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            fresh_seq = fresh_root / vc._SEQ_FILE
+            Path(str(fresh_seq) + ".lock").touch()
+            real_open = open
+            seq_streams = []
+
+            def tracking_open(path, *args, **kwargs):
+                if os.fspath(path) == str(fresh_seq):
+                    stream = MagicMock()
+                    stream.__enter__.return_value = stream
+                    stream.__exit__.return_value = False
+                    stream.read.return_value = b"9\n"
+                    seq_streams.append(stream)
+                    return stream
+                return real_open(path, *args, **kwargs)
+
+            with patch("builtins.open", side_effect=tracking_open), \
+                 patch.object(vc, "file_lock"), patch.object(vc.os.path, "lexists", return_value=True):
+                self.assertEqual(10, vc.reserve_candidate_event_seqs(fresh_root, 1))
+            self.assertEqual(1, len(seq_streams))
+            seq_streams[0].read.assert_called_once_with(vc._SEQ_BYTES + 1)
 
     def test_batch_helpers_isolate_errors_and_preserve_caller_dicts(self):
         with patch.object(vc, "file_lock") as lock, \
@@ -995,24 +1019,33 @@ class TraceBoundaryTests(unittest.TestCase):
             events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
             self.assertEqual([("add", 0, 1, None), ("delete", 1, 0, 1)],
                              [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
-            # Corrupt counter emits 50 unsequenced adds; recovery delete must land at the end and evict oldest.
-            self.path.unlink()
-            counter = root / vc._SEQ_FILE
+        # Corrupt counter emits 50 unsequenced adds; recovery delete must land at the end and evict oldest.
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            fresh_config = fresh_root / "voice_config.json"
+            fresh_script = fresh_root / "annotated_script.json"
+            fresh_script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+            fresh_config.write_text(json.dumps({NAME: card}))
+            counter = fresh_root / vc._SEQ_FILE
             counter.write_bytes(b"interrupted\n")
-            for number in range(50):
-                self.assertEqual(200, client.post(
-                    f"/api/voices/{NAME}/candidates",
-                    json={"candidate_id": f"c-{number}", "config": card}).status_code)
-            self.assertEqual(b"interrupted\n", counter.read_bytes())
-            counter.write_bytes(b"0\n")
-            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/c-0").status_code)
-            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
-        self.assertEqual(50, len(events))
-        self.assertEqual(b"1\n", counter.read_bytes())
-        self.assertEqual(("add", 1, 2, None),
-                         (events[0]["stage"], events[0]["count_before"], events[0]["count_after"], events[0]["seq"]))
-        self.assertEqual(("delete", 50, 49, 1),
-                         (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+            with patch.object(voices, "SCRIPT_PATH", str(fresh_script)), \
+                 patch.object(voices, "VOICE_CONFIG_PATH", str(fresh_config)), \
+                 patch.object(system, "DATA_DIR", str(fresh_root)), \
+                 TestClient(api) as fresh_client:
+                for number in range(50):
+                    self.assertEqual(200, fresh_client.post(
+                        f"/api/voices/{NAME}/candidates",
+                        json={"candidate_id": f"c-{number}", "config": card}).status_code)
+                self.assertEqual(b"interrupted\n", counter.read_bytes())
+                counter.write_bytes(b"0\n")
+                self.assertEqual(200, fresh_client.delete(f"/api/voices/{NAME}/candidates/c-0").status_code)
+                events = fresh_client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual(50, len(events))
+            self.assertEqual(b"1\n", counter.read_bytes())
+            self.assertEqual(("add", 1, 2, None),
+                             (events[0]["stage"], events[0]["count_before"], events[0]["count_after"], events[0]["seq"]))
+            self.assertEqual(("delete", 50, 49, 1),
+                             (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
 
     def test_ordered_events_handles_mixed_unsequenced_out_of_order_and_ties(self):
         base = vc.describe_candidate_transition("add", {}, {})
@@ -1083,19 +1116,23 @@ class TraceBoundaryTests(unittest.TestCase):
         counter.unlink()
         self.assertIsNone(vc.reserve_candidate_event_seqs(root))
         self.assertFalse(counter.exists())
-        # All-unsequenced event file starts at 1.
-        self.path.write_text(json.dumps(dict(base, seq=None)) + "\n")
-        self.assertEqual(1, vc.reserve_candidate_event_seqs(root))
+        # All-unsequenced event file starts at 1 in a fresh book.
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            (fresh_root / vc._EVENT_FILE).write_text(json.dumps(dict(base, seq=None)) + "\n")
+            self.assertEqual(1, vc.reserve_candidate_event_seqs(fresh_root))
         # Symlinked event file is refused during watermark recovery.
         if os.name != "nt":
-            target = root / "event_target"
-            target.write_text(json.dumps(dict(base, seq=42)) + "\n")
-            self.path.unlink()
-            self.path.symlink_to(target)
-            counter.unlink()
-            self.assertEqual(1, vc.reserve_candidate_event_seqs(root))
-            self.assertTrue(self.path.is_symlink())
-            self.assertEqual(b"1\n", counter.read_bytes())
+            with tempfile.TemporaryDirectory() as fresh:
+                fresh_root = Path(fresh)
+                fresh_events = fresh_root / vc._EVENT_FILE
+                fresh_counter = fresh_root / vc._SEQ_FILE
+                target = fresh_root / "event_target"
+                target.write_text(json.dumps(dict(base, seq=42)) + "\n")
+                fresh_events.symlink_to(target)
+                self.assertEqual(1, vc.reserve_candidate_event_seqs(fresh_root))
+                self.assertTrue(fresh_events.is_symlink())
+                self.assertEqual(b"1\n", fresh_counter.read_bytes())
 
     def test_design_preview_events_wait_for_accepted_commit(self):
         root = self.root
@@ -1218,3 +1255,612 @@ class TraceBoundaryTests(unittest.TestCase):
                                              None, None, None, pending.append)
         with self.assertRaises(TypeError):
             personas.save_generated_voice_config(str(config), initial, initial, [NAME], {}, None, pending)
+
+    def test_stale_counter_restore_and_negative_counter_preserve_latest_events(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        card = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps({NAME: card}))
+        api = FastAPI()
+        api.include_router(voices.router)
+        api.include_router(system.router)
+        counter = root / vc._SEQ_FILE
+        hwm = root / vc._SEQ_HWM_FILE
+        book_key = os.path.realpath(str(root))
+        with patch.object(voices, "SCRIPT_PATH", str(script)), \
+             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+             patch.object(system, "DATA_DIR", str(root)), \
+             TestClient(api) as client:
+            for number in range(51):
+                self.assertEqual(200, client.post(
+                    f"/api/voices/{NAME}/candidates",
+                    json={"candidate_id": f"c-{number}", "config": card}).status_code)
+            # Restore counter to 0 with 50 retained events (seq 2..51).
+            counter.write_bytes(b"0\n")
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/c-0").status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual(50, len(events))
+            self.assertEqual(list(range(3, 53)), [e["seq"] for e in events])
+            self.assertEqual(("delete", 51, 50, 52),
+                             (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+            self.assertEqual(b"52\n", counter.read_bytes())
+            self.assertTrue(hwm.is_file())
+            self.assertEqual(b"52\n", hwm.read_bytes())
+            # Restore counter to max - 5 with hwm and in-process watermark removed so JSONL alone floors it.
+            hwm.unlink()
+            with vc._RESERVED_WATERMARKS_LOCK:
+                vc._RESERVED_WATERMARKS.pop(book_key, None)
+            counter.write_bytes(b"47\n")
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/c-1").status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual(b"53\n", counter.read_bytes())
+            self.assertTrue(hwm.is_file())
+            self.assertEqual(b"53\n", hwm.read_bytes())
+            self.assertEqual(("delete", 50, 49, 53),
+                             (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+            # Negative counter fails open as unsequenced at tail without modifying counter; later restore continues at 54.
+            counter.write_bytes(b"-5\n")
+            self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/c-2").status_code)
+            self.assertEqual(b"-5\n", counter.read_bytes())
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual(("delete", 49, 48, None),
+                             (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+            self.assertEqual(5, events[0]["seq"])
+            counter.write_bytes(b"0\n")
+            self.assertEqual(200, client.post(
+                f"/api/voices/{NAME}/candidates",
+                json={"candidate_id": "c-after", "config": card}).status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual(b"54\n", counter.read_bytes())
+            self.assertEqual(("add", 48, 49, 54),
+                             (events[-1]["stage"], events[-1]["count_before"], events[-1]["count_after"], events[-1]["seq"]))
+            self.assertIsNone(events[-2]["seq"])
+        # Shorter history restored to 0 must not duplicate or reverse the last two saves.
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            fresh_config = fresh_root / "voice_config.json"
+            fresh_script = fresh_root / "annotated_script.json"
+            fresh_script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+            fresh_config.write_text(json.dumps({NAME: card}))
+            with patch.object(voices, "SCRIPT_PATH", str(fresh_script)), \
+                 patch.object(voices, "VOICE_CONFIG_PATH", str(fresh_config)), \
+                 patch.object(system, "DATA_DIR", str(fresh_root)), \
+                 TestClient(api) as client:
+                self.assertEqual(200, client.post(
+                    f"/api/voices/{NAME}/candidates",
+                    json={"candidate_id": "a", "config": card}).status_code)
+                self.assertEqual(200, client.post(
+                    f"/api/voices/{NAME}/candidates",
+                    json={"candidate_id": "b", "config": card}).status_code)
+                (fresh_root / vc._SEQ_FILE).write_bytes(b"0\n")
+                self.assertEqual(200, client.delete(f"/api/voices/{NAME}/candidates/a").status_code)
+                events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+            self.assertEqual([("add", 0, 1, 1), ("add", 1, 2, 2), ("delete", 2, 1, 3)],
+                             [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
+            self.assertEqual(b"3\n", (fresh_root / vc._SEQ_FILE).read_bytes())
+        # Sidecar watermark edge cases: exact limit, out-of-range, equal, larger, corrupt, symlink, write failure, mem-only.
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            f_seq = fresh_root / vc._SEQ_FILE
+            f_hwm = fresh_root / vc._SEQ_HWM_FILE
+            f_key = os.path.realpath(str(fresh_root))
+            f_seq.write_bytes(b"0\n")
+            f_hwm.write_bytes(b"9\n")
+            self.assertEqual(10, vc.reserve_candidate_event_seqs(fresh_root))
+            self.assertEqual(b"10\n", f_seq.read_bytes())
+            self.assertTrue(f_hwm.is_file())
+            self.assertEqual(b"10\n", f_hwm.read_bytes())
+            # Deleting both counter and hwm still honors in-process watermark.
+            f_seq.unlink()
+            f_hwm.unlink()
+            self.assertEqual(11, vc.reserve_candidate_event_seqs(fresh_root))
+            self.assertTrue(f_hwm.is_file())
+            self.assertEqual(b"11\n", f_hwm.read_bytes())
+            # Higher valid hwm floors a reset counter and advances both files.
+            f_hwm.write_bytes(b"20\n")
+            with vc._RESERVED_WATERMARKS_LOCK:
+                vc._RESERVED_WATERMARKS.pop(f_key, None)
+            with patch.object(vc, "_atomic_write_bytes", wraps=vc._atomic_write_bytes) as write_bytes:
+                self.assertEqual(21, vc.reserve_candidate_event_seqs(fresh_root))
+            self.assertEqual(2, write_bytes.call_count)
+            self.assertEqual(b"21\n", f_seq.read_bytes())
+            self.assertEqual(b"21\n", f_hwm.read_bytes())
+            # Direct hwm == _SEQ_LIMIT blocks overflow; hwm > _SEQ_LIMIT is ignored as invalid.
+            with tempfile.TemporaryDirectory() as lim:
+                lim_root = Path(lim)
+                (lim_root / vc._SEQ_FILE).write_bytes(b"0\n")
+                (lim_root / vc._SEQ_HWM_FILE).write_bytes(f"{vc._SEQ_LIMIT}\n".encode("ascii"))
+                self.assertIsNone(vc.reserve_candidate_event_seqs(lim_root))
+                self.assertEqual(b"0\n", (lim_root / vc._SEQ_FILE).read_bytes())
+            with tempfile.TemporaryDirectory() as over:
+                over_root = Path(over)
+                (over_root / vc._SEQ_FILE).write_bytes(b"4\n")
+                (over_root / vc._SEQ_HWM_FILE).write_bytes(f"{vc._SEQ_LIMIT + 1}\n".encode("ascii"))
+                self.assertEqual(5, vc.reserve_candidate_event_seqs(over_root))
+                self.assertEqual(f"{vc._SEQ_LIMIT + 1}\n".encode("ascii"), (over_root / vc._SEQ_HWM_FILE).read_bytes())
+            # Corrupt hwm stays untouched and never blocks valid reservations.
+            with tempfile.TemporaryDirectory() as bad:
+                bad_root = Path(bad)
+                (bad_root / vc._SEQ_FILE).write_bytes(b"2\n")
+                (bad_root / vc._SEQ_HWM_FILE).write_bytes(b"corrupt\n")
+                self.assertEqual(3, vc.reserve_candidate_event_seqs(bad_root))
+                self.assertEqual(b"corrupt\n", (bad_root / vc._SEQ_HWM_FILE).read_bytes())
+            # hwm write failure is suppressed and still updates counter and in-process watermark.
+            with tempfile.TemporaryDirectory() as fail:
+                fail_root = Path(fail)
+                real_atomic = vc._atomic_write_bytes
+
+                def fail_hwm(r, p, payload):
+                    if os.path.basename(p) == vc._SEQ_HWM_FILE:
+                        raise OSError(SECRET)
+                    return real_atomic(r, p, payload)
+
+                with patch.object(vc, "_atomic_write_bytes", side_effect=fail_hwm):
+                    self.assertEqual(1, vc.reserve_candidate_event_seqs(fail_root))
+                (fail_root / vc._SEQ_FILE).unlink()
+                self.assertEqual(2, vc.reserve_candidate_event_seqs(fail_root))
+            # Symlinked hwm and symlinked root (realpath canonicalization) stay safe.
+            if os.name != "nt":
+                with tempfile.TemporaryDirectory() as sym:
+                    sym_root = Path(sym)
+                    real_book = sym_root / "book"
+                    real_book.mkdir()
+                    link_book = sym_root / "book_link"
+                    link_book.symlink_to(real_book)
+                    self.assertEqual(1, vc.reserve_candidate_event_seqs(real_book))
+                    (real_book / vc._SEQ_FILE).unlink()
+                    (real_book / vc._SEQ_HWM_FILE).unlink()
+                    self.assertEqual(2, vc.reserve_candidate_event_seqs(link_book))
+                    target = real_book / "hwm_target"
+                    target.write_bytes(b"99\n")
+                    hwm_sym = real_book / vc._SEQ_HWM_FILE
+                    hwm_sym.unlink()
+                    hwm_sym.symlink_to(target)
+                    self.assertEqual(3, vc.reserve_candidate_event_seqs(real_book))
+                    self.assertTrue(hwm_sym.is_symlink())
+                    self.assertEqual(b"99\n", target.read_bytes())
+            # Same-process hwm == last skips rewriting hwm; mem watermark alone prevents overflow at _SEQ_LIMIT.
+            with tempfile.TemporaryDirectory() as eq:
+                eq_root = Path(eq)
+                eq_key = os.path.realpath(str(eq_root))
+                (eq_root / vc._SEQ_FILE).write_bytes(b"5\n")
+                (eq_root / vc._SEQ_HWM_FILE).write_bytes(b"6\n")
+                with patch.object(vc, "_atomic_write_bytes", wraps=vc._atomic_write_bytes) as wb:
+                    self.assertEqual(7, vc.reserve_candidate_event_seqs(eq_root))
+                self.assertEqual(2, wb.call_count)
+                (eq_root / vc._SEQ_FILE).write_bytes(b"0\n")
+                (eq_root / vc._SEQ_HWM_FILE).write_bytes(b"8\n")
+                with vc._RESERVED_WATERMARKS_LOCK:
+                    vc._RESERVED_WATERMARKS[eq_key] = 7
+                with patch.object(vc, "_atomic_write_bytes", wraps=vc._atomic_write_bytes) as wb:
+                    self.assertEqual(9, vc.reserve_candidate_event_seqs(eq_root))
+                # last=9 > hwm=8 writes both; verify mem_watermark keeps max even if smaller count ran.
+                with vc._RESERVED_WATERMARKS_LOCK:
+                    self.assertEqual(9, vc._RESERVED_WATERMARKS[eq_key])
+                    vc._RESERVED_WATERMARKS[eq_key] = vc._SEQ_LIMIT
+                (eq_root / vc._SEQ_FILE).unlink()
+                (eq_root / vc._SEQ_HWM_FILE).unlink()
+                self.assertIsNone(vc.reserve_candidate_event_seqs(eq_root))
+                self.assertFalse((eq_root / vc._SEQ_FILE).exists())
+
+    def test_lost_counter_with_inflight_writers_and_cross_process_reset(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        card = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps({NAME: card}))
+        api = FastAPI()
+        api.include_router(voices.router)
+        api.include_router(system.router)
+        entered = []
+        entered_lock = threading.Lock()
+        both_entered = threading.Event()
+        release = threading.Event()
+        original = voices.record_candidate_transitions
+
+        def delayed(target_root, transitions, **kwargs):
+            if transitions[0][0] == "add":
+                with entered_lock:
+                    entered.append(transitions[0][5])
+                    if len(entered) == 2:
+                        both_entered.set()
+                self.assertTrue(release.wait(timeout=5))
+            return original(target_root, transitions, **kwargs)
+
+        with patch.object(voices, "SCRIPT_PATH", str(script)), \
+             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+             patch.object(system, "DATA_DIR", str(root)), \
+             patch.object(voices, "record_candidate_transitions", delayed), \
+             TestClient(api) as client, \
+             ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(client.post, f"/api/voices/{NAME}/candidates",
+                                json={"candidate_id": "w1", "config": card})
+            second = pool.submit(client.post, f"/api/voices/{NAME}/candidates",
+                                 json={"candidate_id": "w2", "config": card})
+            try:
+                self.assertTrue(both_entered.wait(timeout=5))
+                self.assertEqual([1, 2], sorted(entered))
+                self.assertEqual(b"2\n", (root / vc._SEQ_FILE).read_bytes())
+                # Delete BOTH counter and sidecar while 2 writers are in flight; in-process watermark gives seq 3.
+                self.assertTrue((root / vc._SEQ_HWM_FILE).is_file())
+                (root / vc._SEQ_FILE).unlink()
+                (root / vc._SEQ_HWM_FILE).unlink()
+                deleted = client.delete(f"/api/voices/{NAME}/candidates/w1")
+                self.assertEqual(200, deleted.status_code)
+                events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+                self.assertEqual([("delete", 3)], [(e["stage"], e["seq"]) for e in events])
+            finally:
+                release.set()
+            self.assertEqual(200, first.result(timeout=5).status_code)
+            self.assertEqual(200, second.result(timeout=5).status_code)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+        self.assertEqual([1, 2, 3], [e["seq"] for e in events])
+        self.assertEqual("delete", events[-1]["stage"])
+        # Cross-process counter deletion while subprocess holds an un-flushed seq=1 reservation.
+        with tempfile.TemporaryDirectory() as fresh:
+            fresh_root = Path(fresh)
+            ready = fresh_root / "ready"
+            go = fresh_root / "go"
+            worker = (
+                "from pathlib import Path; import sys, time; "
+                "import voice_candidates as vc; "
+                "r = Path(sys.argv[1]); "
+                "seq = vc.reserve_candidate_event_seqs(r); assert seq == 1; "
+                "(r / 'ready').touch(); "
+                "deadline = time.monotonic() + 10\n"
+                "while not (r / 'go').exists() and time.monotonic() < deadline: time.sleep(0.01)\n"
+                "assert (r / 'go').exists()\n"
+                "vc.record_candidate_events(r, [vc.describe_candidate_transition('add', {}, {}, seq=seq)])"
+            )
+            env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+            with subprocess.Popen([sys.executable, "-c", worker, str(fresh_root)], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  stdin=subprocess.DEVNULL, text=True) as proc:
+                try:
+                    deadline = time.monotonic() + 10
+                    while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(ready.exists())
+                    (fresh_root / vc._SEQ_FILE).unlink()
+                    self.assertEqual(2, vc.reserve_candidate_event_seqs(fresh_root))
+                    with patch("builtins.print"):
+                        vc.record_candidate_events(
+                            fresh_root, [vc.describe_candidate_transition("delete", {}, {}, seq=2)])
+                finally:
+                    go.touch()
+                _, stderr = proc.communicate(timeout=10)
+                self.assertEqual(0, proc.returncode, stderr)
+            events = vc.get_candidate_events(fresh_root)
+            self.assertEqual([("add", 1), ("delete", 2)], [(e["stage"], e["seq"]) for e in events])
+            # Cross-process stale counter restore with hwm removed still recovers above JSONL watermark.
+            (fresh_root / vc._SEQ_FILE).write_bytes(b"0\n")
+            self.assertTrue((fresh_root / vc._SEQ_HWM_FILE).is_file())
+            (fresh_root / vc._SEQ_HWM_FILE).unlink()
+            with vc._RESERVED_WATERMARKS_LOCK:
+                vc._RESERVED_WATERMARKS.pop(os.path.realpath(str(fresh_root)), None)
+            with file_lock(fresh_root / vc._EVENT_FILE):
+                self.assertEqual(3, vc.reserve_candidate_event_seqs(fresh_root))
+            self.assertEqual(b"3\n", (fresh_root / vc._SEQ_FILE).read_bytes())
+
+    def test_partial_design_merge_emits_committed_and_skipped_events(self):
+        root = self.root
+        config = root / "voice_config.json"
+        script = root / "annotated_script.json"
+        base_voice = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        starting = {
+            **base_voice,
+            "candidates": [
+                {**base_voice, "candidate_id": "first"},
+                {**base_voice, "candidate_id": "second", "ref_audio": "two.wav"},
+            ],
+            "active_candidate": "first",
+        }
+        initial = {NAME: starting}
+        script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+        config.write_text(json.dumps(initial))
+        snapshot = get_book_snapshot(root, include_voices=False)
+        pending = []
+        with patch("builtins.print"):
+            designed = personas.design_from_chosen_line(
+                initial, NAME, LINE, [LINE], FakeEngine(root), root,
+                book_id=snapshot["book_id"], step="1/1", on_transition=pending.append)
+        api = FastAPI()
+        api.include_router(voices.router)
+        api.include_router(system.router)
+        with patch.object(voices, "SCRIPT_PATH", str(script)), \
+             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+             patch.object(system, "DATA_DIR", str(root)), \
+             TestClient(api) as client:
+            selected = client.post(f"/api/voices/{NAME}/candidates/second/select", json={})
+            self.assertEqual(200, selected.status_code, selected.text)
+            with patch("builtins.print"):
+                saved = personas.save_generated_voice_config(
+                    str(config), designed, initial, [NAME], {},
+                    book_snapshot=snapshot, pending_events=pending)
+            events = client.get("/api/tts/diagnostics").json()["sections"]["voice_candidates"]["events"]
+        self.assertEqual(3, len(saved[NAME]["candidates"]))
+        self.assertEqual("second", saved[NAME]["active_candidate"])
+        self.assertTrue(all(e["seq"] is None for e in pending))
+        self.assertEqual([
+            ("select_archive_previous", 2, 2, 1),
+            ("select_apply", 2, 2, 2),
+            ("save_merge_skip", 2, 2, 3),
+            ("design_archive_previous", 2, 2, 4),
+            ("design_save_new", 2, 3, 5),
+        ], [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in events])
+        self.assertEqual(token("second"), events[-1]["active_after"])
+        self.assertEqual("appended", events[-1]["action"])
+        self.assertEqual("1/1", events[-1]["step"])
+        # Partial conflict with no initial candidates preserves human active_candidate and reports count 2.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_script = f_root / "annotated_script.json"
+            f_init = {NAME: base_voice}
+            f_script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+            f_config.write_text(json.dumps(f_init))
+            f_snap = get_book_snapshot(f_root, include_voices=False)
+            f_pending = []
+            with patch("builtins.print"):
+                f_designed = personas.design_from_chosen_line(
+                    f_init, NAME, LINE, [LINE], FakeEngine(f_root), f_root,
+                    book_id=f_snap["book_id"], step="1/1", on_transition=f_pending.append)
+            f_config.write_text(json.dumps({NAME: {**base_voice, "active_candidate": "human"}}))
+            with patch("builtins.print"):
+                f_saved = personas.save_generated_voice_config(
+                    str(f_config), f_designed, f_init, [NAME], {},
+                    book_snapshot=f_snap, pending_events=f_pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual(2, len(f_saved[NAME]["candidates"]))
+            self.assertEqual("human", f_saved[NAME]["active_candidate"])
+            self.assertEqual([("save_merge_skip", 0, 0, 1),
+                              ("design_archive_previous", 0, 1, 2),
+                              ("design_save_new", 1, 2, 3)],
+                             [(e["stage"], e["count_before"], e["count_after"], e["seq"]) for e in f_events])
+            self.assertEqual(token("human"), f_events[-1]["active_after"])
+        # Concurrent voice type edit reports the actual saved card's voice_type on design_save_new.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_script = f_root / "annotated_script.json"
+            f_init = {NAME: {**base_voice, "type": "design"}}
+            f_script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
+            f_config.write_text(json.dumps(f_init))
+            f_snap = get_book_snapshot(f_root, include_voices=False)
+            f_pending = []
+            with patch("builtins.print"):
+                f_designed = personas.design_from_chosen_line(
+                    f_init, NAME, LINE, [LINE], FakeEngine(f_root), f_root,
+                    book_id=f_snap["book_id"], step="1/1", on_transition=f_pending.append)
+            f_config.write_text(json.dumps({NAME: {**f_init[NAME], "type": "custom"}}))
+            with patch("builtins.print"):
+                f_saved = personas.save_generated_voice_config(
+                    str(f_config), f_designed, f_init, [NAME], {},
+                    book_snapshot=f_snap, pending_events=f_pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual("custom", f_saved[NAME]["type"])
+            self.assertEqual([("design_archive_previous", "design", 1),
+                              ("design_save_new", "custom", 2)],
+                             [(e["stage"], e["voice_type"], e["seq"]) for e in f_events])
+            self.assertIn("type:changed", f_events[-1]["active_before_diff_keys"])
+        # Held-out: candidates skips while active_candidate commits -> emit ONLY save_merge_skip.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            human_list = starting["candidates"] + [{**base_voice, "candidate_id": "human"}]
+            f_config.write_text(json.dumps({NAME: {**starting, "candidates": human_list}}))
+            with patch("builtins.print"):
+                f_saved = personas.save_generated_voice_config(
+                    str(f_config), designed, initial, [NAME], {}, pending_events=pending)
+            self.assertEqual(human_list, f_saved[NAME]["candidates"])
+            self.assertEqual(designed[NAME]["active_candidate"], f_saved[NAME]["active_candidate"])
+            self.assertEqual([("save_merge_skip", 2, 3, 1)],
+                             [(e["stage"], e["count_before"], e["count_after"], e["seq"])
+                              for e in vc.get_candidate_events(f_root)])
+        # Busy seq lock with both skip and committed events emits all three unsequenced in one batch.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text(json.dumps({NAME: {**starting, "active_candidate": "second"}}))
+            with file_lock(f_root / vc._SEQ_FILE), \
+                 patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as retry, \
+                 patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), designed, initial, [NAME], {}, pending_events=pending)
+            retry.assert_not_called()
+            self.assertEqual([("save_merge_skip", 2, 2, None),
+                              ("design_archive_previous", 2, 2, None),
+                              ("design_save_new", 2, 3, None)],
+                             [(e["stage"], e["count_before"], e["count_after"], e["seq"])
+                              for e in vc.get_candidate_events(f_root)])
+        # Skip formatting failure in combined batch preserves offset for committed events.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text(json.dumps({NAME: {**starting, "active_candidate": "second"}}))
+            real_desc = vc.describe_candidate_transition
+
+            def flake_skip(stage, *args, **kwargs):
+                if stage == "save_merge_skip":
+                    raise RuntimeError(SECRET)
+                return real_desc(stage, *args, **kwargs)
+
+            with patch.object(personas, "describe_candidate_transition", side_effect=flake_skip), \
+                 patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), designed, initial, [NAME], {}, pending_events=pending)
+            self.assertEqual([("design_archive_previous", 2), ("design_save_new", 3)],
+                             [(e["stage"], e["seq"]) for e in vc.get_candidate_events(f_root)])
+        # Brand-new speaker commits with pending_events; non-dict initial speaker removed from current skips only.
+        for label, init_map in (("new", {}), ("legacy", {NAME: "old"})):
+            with tempfile.TemporaryDirectory() as fresh:
+                f_root = Path(fresh)
+                f_config = f_root / "voice_config.json"
+                f_config.write_text("{}")
+                with patch("builtins.print"):
+                    personas.save_generated_voice_config(
+                        str(f_config), designed, init_map, [NAME], {}, pending_events=pending)
+                f_events = vc.get_candidate_events(f_root)
+                expected_stages = (["design_archive_previous", "design_save_new"] if label == "new"
+                                   else ["save_merge_skip", "save_merge_skip"])
+                self.assertEqual(expected_stages, [e["stage"] for e in f_events])
+                if label == "new":
+                    self.assertEqual(3, f_events[-1]["count_after"])
+        # Removed speaker with pending_events emits only save_merge_skip.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text("{}")
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), designed, initial, [NAME], {}, pending_events=pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertTrue(f_events)
+            self.assertTrue(all(e["stage"] == "save_merge_skip" for e in f_events))
+        # Versioned design: v1 commits while v2 skips; v1 commits while top-level active skips; v1 skips; non-dict versions skips.
+        v1 = {**base_voice, "candidates": []}
+        v2 = {**base_voice, "ref_audio": "v2.wav", "candidates": []}
+        v_init = {NAME: {**base_voice, "active_candidate": "top1", "versions": {"v1": v1, "v2": v2}}}
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text(json.dumps(v_init))
+            v_pending = []
+            with patch("builtins.print"):
+                v_designed = personas.design_from_chosen_line(
+                    v_init, NAME, LINE, [LINE], FakeEngine(f_root), f_root,
+                    version_id="v1", step="1/1", on_transition=v_pending.append)
+            v_designed[NAME]["versions"]["v2"] = {**v2, "description": "auto"}
+            # Case A: v2 skipped, v1 commits.
+            f_config.write_text(json.dumps({
+                NAME: {**v_init[NAME], "versions": {"v1": v1, "v2": {**v2, "description": "human"}}}}))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), v_designed, v_init, [NAME], {}, pending_events=v_pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual([("save_merge_skip", True, 1),
+                              ("design_archive_previous", True, 2),
+                              ("design_save_new", True, 3)],
+                             [(e["stage"], e["versioned"], e["seq"]) for e in f_events])
+            self.assertEqual(2, f_events[-1]["count_after"])
+            # Case B: v1 skipped with unrelated description write -> only save_merge_skip.
+            (f_root / vc._EVENT_FILE).unlink()
+            v1_only = copy.deepcopy(v_designed)
+            v1_only[NAME]["versions"]["v2"] = copy.deepcopy(v2)
+            v1_only[NAME]["description"] = "updated"
+            f_config.write_text(json.dumps({
+                NAME: {**v_init[NAME], "versions": {"v1": {**v1, "description": "human"}, "v2": v2}}}))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), v1_only, v_init, [NAME], {}, pending_events=v_pending)
+            self.assertEqual([("save_merge_skip", True)],
+                             [(e["stage"], e["versioned"]) for e in vc.get_candidate_events(f_root)])
+            # Case B2: versioned pending batch with candidates skip only and written=True -> only save_merge_skip.
+            (f_root / vc._EVENT_FILE).unlink()
+            cand_skip_gen = {NAME: {**v_init[NAME], "candidates": [{"candidate_id": "auto"}], "description": "u"}}
+            f_config.write_text(json.dumps({
+                NAME: {**v_init[NAME], "candidates": [{"candidate_id": "human"}]}}))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), cand_skip_gen, v_init, [NAME], {}, pending_events=v_pending)
+            self.assertEqual([("save_merge_skip", False)],
+                             [(e["stage"], e["versioned"]) for e in vc.get_candidate_events(f_root)])
+            # Case B3: multi-version commit (v2 first) does not misattribute v2 card to design_save_new.
+            (f_root / vc._EVENT_FILE).unlink()
+            multi_v_init = {NAME: {**base_voice, "versions": {"v2": v2, "v1": v1}}}
+            multi_v_gen = {NAME: {**base_voice, "versions": {
+                "v2": {**v2, "description": "other", "candidates": [{"candidate_id": "other"}]},
+                "v1": v_designed[NAME]["versions"]["v1"],
+            }}}
+            f_config.write_text(json.dumps(multi_v_init))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), multi_v_gen, multi_v_init, [NAME], {}, pending_events=v_pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual([("design_archive_previous", True), ("design_save_new", True)],
+                             [(e["stage"], e["versioned"]) for e in f_events])
+            self.assertEqual(v_pending[-1]["active_after"], f_events[-1]["active_after"])
+            self.assertEqual(v_pending[-1]["count_after"], f_events[-1]["count_after"])
+            # Case C: non-dict versions conflict with written=True -> only save_merge_skip.
+            (f_root / vc._EVENT_FILE).unlink()
+            f_config.write_text(json.dumps({NAME: {**v_init[NAME], "versions": "bad"}}))
+            bad_v_gen = {NAME: {**v_init[NAME], "versions": "new", "description": "updated"}}
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), bad_v_gen, v_init, [NAME], {}, pending_events=v_pending)
+            self.assertEqual([("save_merge_skip", True)],
+                             [(e["stage"], e["versioned"]) for e in vc.get_candidate_events(f_root)])
+            # Case D: v1 commits while top-level active_candidate skips -> both emitted.
+            (f_root / vc._EVENT_FILE).unlink()
+            v_designed[NAME]["active_candidate"] = "top2"
+            f_config.write_text(json.dumps({NAME: {**v_init[NAME], "active_candidate": "human_top"}}))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), v_designed, v_init, [NAME], {}, pending_events=v_pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual([("save_merge_skip", False),
+                              ("design_archive_previous", True),
+                              ("design_save_new", True)],
+                             [(e["stage"], e["versioned"]) for e in f_events])
+            self.assertEqual(2, f_events[-1]["count_after"])
+        # Multi-speaker save (OTHER first) does not overwrite design_save_new with an unrelated speaker card.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            other_init = {"OTHER": {"type": "clone", "candidates": []}, NAME: starting}
+            other_gen = {"OTHER": {"type": "custom", "candidates": [{"candidate_id": "x"}]}, NAME: designed[NAME]}
+            f_config.write_text(json.dumps(other_init))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), other_gen, other_init, ["OTHER", NAME], {}, pending_events=pending)
+            f_events = vc.get_candidate_events(f_root)
+            self.assertEqual([("design_archive_previous", 1), ("design_save_new", 2)],
+                             [(e["stage"], e["seq"]) for e in f_events])
+            self.assertEqual(pending[-1]["active_after"], f_events[-1]["active_after"])
+            self.assertEqual(pending[-1]["count_after"], f_events[-1]["count_after"])
+        # Brand-new speaker commits while another speaker skips candidates (written=True, has_skip=True).
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            mix_init = {"OTHER": {"type": "clone", "candidates": []}}
+            mix_cur = {"OTHER": {"type": "clone", "candidates": [{"candidate_id": "human"}]}}
+            mix_gen = {"OTHER": {"type": "clone", "candidates": [{"candidate_id": "auto"}]}, NAME: designed[NAME]}
+            f_config.write_text(json.dumps(mix_cur))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), mix_gen, mix_init, ["OTHER", NAME], {}, pending_events=pending)
+            self.assertEqual(["save_merge_skip", "design_archive_previous", "design_save_new"],
+                             [e["stage"] for e in vc.get_candidate_events(f_root)])
+        # Non-dict replacement skip with written=True suppresses both unversioned and versioned pending_events.
+        for label, batch, init_card, gen_card in (
+            ("unversioned", pending, starting, {**designed[NAME]}),
+            ("versioned", v_pending, {"type": "clone", "versions": {"v1": v1}},
+             {"type": "clone", "versions": {"v1": {**v1, "description": "auto"}}}),
+        ):
+            with tempfile.TemporaryDirectory() as fresh:
+                f_root = Path(fresh)
+                f_config = f_root / "voice_config.json"
+                nd_init = {NAME: init_card, "OTHER": {"description": "old"}}
+                nd_cur = {NAME: "legacy", "OTHER": {"description": "old"}}
+                nd_gen = {NAME: gen_card, "OTHER": {"description": "new"}}
+                f_config.write_text(json.dumps(nd_cur))
+                with patch("builtins.print"):
+                    personas.save_generated_voice_config(
+                        str(f_config), nd_gen, nd_init, [NAME, "OTHER"], {}, pending_events=batch)
+                f_events = vc.get_candidate_events(f_root)
+                self.assertTrue(f_events, label)
+                self.assertTrue(all(e["stage"] == "save_merge_skip" for e in f_events), (label, f_events))
+        # Wait: written=False with active_candidate skip and no candidates commit emits only save_merge_skip.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            only_active_gen = {NAME: {**starting, "active_candidate": "third"}}
+            f_config.write_text(json.dumps({NAME: {**starting, "active_candidate": "second"}}))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), only_active_gen, initial, [NAME], {}, pending_events=pending)
+            self.assertEqual([("save_merge_skip", 1)],
+                             [(e["stage"], e["seq"]) for e in vc.get_candidate_events(f_root)])
