@@ -176,7 +176,7 @@ class DeepMetadataTests(unittest.TestCase):
 
     def test_deep_sidecar_has_value_error_contract(self):
         from readalong_sidecar import get_validated_sidecar
-        raw = b'{"unknown":' + b'[' * 1500 + b'0' + b']' * 1500 + b'}'
+        raw = b'{"unknown":' + b'[' * 100000 + b'0' + b']' * 100000 + b'}'
         with self.assertRaises(ValueError):
             get_validated_sidecar(raw)
 
@@ -217,14 +217,14 @@ class DeepMetadataTests(unittest.TestCase):
     def test_deep_preference_is_explicit_corruption(self):
         from readalong_export import get_readaloud_timing_preference
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "readalong_timing.json").write_text("[" * 2000 + "0" + "]" * 2000)
+            (Path(tmp) / "readalong_timing.json").write_text("[" * 100000 + "0" + "]" * 100000)
             with self.assertRaisesRegex(ValueError, "corrupt"):
                 get_readaloud_timing_preference(tmp)
 
     def test_deep_receipt_is_explicit_invalidity(self):
         from readalong_export import get_validated_epub_receipt
         with self.assertRaises(ValueError):
-            get_validated_epub_receipt(b"[" * 2000 + b"0" + b"]" * 2000)
+            get_validated_epub_receipt(b"[" * 100000 + b"0" + b"]" * 100000)
 
     def test_deep_probe_is_unknown_not_ready(self):
         from types import SimpleNamespace
@@ -232,7 +232,7 @@ class DeepMetadataTests(unittest.TestCase):
         from tests.test_qwen_review_v2_native_symlinks import _model
         with tempfile.TemporaryDirectory() as tmp:
             model = _model(tmp)
-            output = SimpleNamespace(returncode=0, stdout=b"[" * 2000 + b"0" + b"]" * 2000)
+            output = SimpleNamespace(returncode=0, stdout=b"[" * 100000 + b"0" + b"]" * 100000)
             with patch.object(qr, "get_qwen_python_candidates", return_value=[sys.executable]), \
                     patch.object(qr, "get_qwen_model_candidates", return_value=[str(model)]), \
                     patch.object(qr, "run_owned_capture", return_value=output):
@@ -1391,7 +1391,7 @@ class ModelInventoryTests(unittest.TestCase):
     def test_invalid_model_config_fails_closed_without_probe(self):
         import qwen_runtime as qr
         invalid = [b'{"model_type":"qwen3_asr","thinker_config":{"model_type":"qwen3_forced_aligner"},"support_languages":[{},"English"]}',
-                   b'{"deep":' + b'[' * 2000 + b'0' + b']' * 2000 + b'}']
+                   b'{"deep":' + b'[' * 100000 + b'0' + b']' * 100000 + b'}']
         for data in invalid:
             with self.subTest(data=data[:50]), tempfile.TemporaryDirectory() as tmp:
                 model = self._complete_model(tmp)
