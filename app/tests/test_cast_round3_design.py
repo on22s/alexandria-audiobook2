@@ -2838,9 +2838,12 @@ class CastWindowContractTests(unittest.TestCase):
     def test_window_options_require_keywords(self):
         for function, args in (
             (cast_list._normalize_group_dashes, ("WES", True)),
+            (cast_list._get_alias_claimants, ({}, [], (), True)),
+            (cast_list._get_effective_alias_claims, ({}, [], (), True)),
             (cast_list._preview_cast_window, ([], "", set(), {}, (), ())),
             (cast_list._request_cast_window, (Client([[]]), "model", "text", 512, 1, "prompt")),
             (cast_list.merge_cast_window, ([], [], (), ())),
+            (cast_list._resolve_prior_alias_disputes, ({}, {}, {}, [], set(), frozenset(), False)),
             (cast_list._resolve_cast_window, ([], [], (), ())),
         ):
             with self.subTest(function=function.__name__), self.assertRaises(TypeError):
