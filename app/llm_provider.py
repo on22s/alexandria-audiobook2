@@ -19,6 +19,8 @@ import time
 from types import SimpleNamespace
 from urllib.parse import urlparse
 
+import h11
+import httpcore2
 import httpx2
 from openai import APIConnectionError, OpenAI as _SDKOpenAI
 from json_metadata import get_unique_json_object
@@ -216,11 +218,140 @@ def _decode_script_json_bytes(raw):
     return None
 
 
+class _PrefixReplayStream(httpx2.SyncByteStream):
+    """Replay peeked bytes before delegating remaining reads and one close."""
+
+    def __init__(self, stream, chunks, *, eof):
+        self._stream = stream
+        self._chunks = tuple(chunks)
+        self._eof = eof
+
+    @property
+    def elapsed(self):
+        return getattr(self._stream, "elapsed", None)
+
+    def __iter__(self):
+        yield from self._chunks
+        if not self._eof:
+            yield from self._stream
+
+    def close(self):
+        self._stream.close()
+
+
+def _iter_wrapped_streams(stream):
+    seen = set()
+    cur = stream
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        nxt = getattr(cur, "_stream", None)
+        if nxt is None:
+            nxt = getattr(cur, "_httpcore_stream", None)
+        cur = nxt
+
+
+def _find_http11_stream(stream):
+    # httpx2 wraps HTTP/1.1 bodies as BoundSyncStream -> ResponseStream ->
+    # PoolByteStream -> HTTP11ConnectionByteStream.
+    for cur in _iter_wrapped_streams(stream):
+        conn = getattr(cur, "_connection", None)
+        if (conn is not None
+                and isinstance(getattr(conn, "_h11_state", None), h11.Connection)
+                and callable(getattr(getattr(conn, "_network_stream", None), "read", None))
+                and hasattr(conn, "READ_NUM_BYTES")):
+            return cur, conn
+    return None
+
+
+def _find_in_memory_bytestream(stream):
+    for cur in _iter_wrapped_streams(stream):
+        if type(cur) is httpx2.ByteStream and isinstance(cur._stream, (bytes, bytearray, memoryview)):
+            return cur
+    return None
+
+
+def _peek_http11_body(http11_stream, conn):
+    """Synchronously peek up to _SCRIPT_REFUSAL_MAX_BYTES without closing conn.
+
+    Uses the network stream's bounded read timeout directly on this thread and
+    restores the socket timeout afterward, avoiding daemon threads and keeping
+    h11 state intact on timeout or oversize.
+    """
+    h11_state = conn._h11_state
+    network_stream = conn._network_stream
+    read_num_bytes = conn.READ_NUM_BYTES
+    request = getattr(http11_stream, "_request", None)
+    extensions = getattr(request, "extensions", None)
+    req_read_timeout = (extensions.get("timeout", {}).get("read")
+                        if isinstance(extensions, dict) else None)
+    budget = _SCRIPT_REFUSAL_READ_TIMEOUT
+    if isinstance(req_read_timeout, (int, float)) and req_read_timeout >= 0:
+        budget = min(budget, req_read_timeout)
+    deadline = time.monotonic() + budget
+
+    sock = (network_stream.get_extra_info("socket")
+            if callable(getattr(network_stream, "get_extra_info", None)) else None)
+    has_orig_timeout = False
+    orig_timeout = None
+    if sock is not None:
+        with suppress(OSError):
+            orig_timeout = sock.gettimeout()
+            has_orig_timeout = True
+
+    chunks = []
+    buffered_len = 0
+    reached_eof = False
+    try:
+        while True:
+            try:
+                event = h11_state.next_event()
+            except (h11.ProtocolError, RuntimeError):
+                break
+            if isinstance(event, h11.Data):
+                data = bytes(event.data)
+                if data:
+                    chunks.append(data)
+                    buffered_len += len(data)
+                    if buffered_len > _SCRIPT_REFUSAL_MAX_BYTES:
+                        break
+                if time.monotonic() >= deadline:
+                    break
+                continue
+            if isinstance(event, h11.EndOfMessage) or event is h11.PAUSED:
+                reached_eof = True
+                break
+            if event is not h11.NEED_DATA:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                raw_net = network_stream.read(read_num_bytes, timeout=remaining)
+            except (httpcore2.TimeoutException, httpcore2.NetworkError,
+                    httpcore2.ProtocolError, OSError, TimeoutError, RuntimeError):
+                break
+            if raw_net == b"" and h11_state.their_state == h11.SEND_RESPONSE:
+                break
+            try:
+                h11_state.receive_data(raw_net)
+            except h11.ProtocolError:
+                break
+    finally:
+        if has_orig_timeout and sock is not None:
+            with suppress(OSError):
+                sock.settimeout(orig_timeout)
+    return chunks, reached_eof
+
+
 def _read_bounded_script_response_body(response):
     """Peek up to _SCRIPT_REFUSAL_MAX_BYTES of an unread stream within a short deadline.
 
-    Never closes response on failure or non-refusal, so SDK retry cleanup and
-    CloseError handling remain unchanged.
+    Peeks only HTTP/1.1 connections (synchronously on this thread with a
+    bounded socket read timeout) and exact in-memory ByteStream buffers. Never
+    spawns threads, enters arbitrary generator streams, or closes response on
+    failure or non-refusal; consumed HTTP/1.1 bytes are wrapped in
+    _PrefixReplayStream so SDK read() and close() stay lossless and single-close.
     """
     if response.is_stream_consumed or not isinstance(response.stream, httpx2.SyncByteStream):
         return None
@@ -236,33 +367,24 @@ def _read_bounded_script_response_body(response):
         if length < 0 or length > _SCRIPT_REFUSAL_MAX_BYTES:
             return None
 
-    deadline = time.monotonic() + _SCRIPT_REFUSAL_READ_TIMEOUT
-    done = threading.Event()
-    cancelled = threading.Event()
-    result = {}
+    http11 = _find_http11_stream(response.stream)
+    if http11 is not None:
+        http11_stream, conn = http11
+        chunks, reached_eof = _peek_http11_body(http11_stream, conn)
+        if chunks or reached_eof:
+            response.stream = _PrefixReplayStream(response.stream, chunks, eof=reached_eof)
+        if not reached_eof:
+            return None
+        return b"".join(chunks)
 
-    def read_stream():
-        buf = bytearray()
-        try:
-            with suppress(Exception):
-                for chunk in response.stream:
-                    if cancelled.is_set() or time.monotonic() >= deadline:
-                        return
-                    if len(chunk) > _SCRIPT_REFUSAL_MAX_BYTES - len(buf):
-                        return
-                    buf.extend(chunk)
-                if not cancelled.is_set():
-                    result["raw"] = bytes(buf)
-        finally:
-            done.set()
+    byte_stream = _find_in_memory_bytestream(response.stream)
+    if byte_stream is not None:
+        raw = bytes(byte_stream._stream)
+        if len(raw) > _SCRIPT_REFUSAL_MAX_BYTES:
+            return None
+        return raw
 
-    thread = threading.Thread(target=read_stream, name="aa2-script-refusal-peek", daemon=True)
-    thread.start()
-    remaining = deadline - time.monotonic()
-    if remaining <= 0 or not done.wait(remaining):
-        cancelled.set()
-        return None
-    return result.get("raw")
+    return None
 
 
 def _read_script_response_body(response):
@@ -318,6 +440,8 @@ def read_script_refusal(error):
         if is_auth_code and ((status in (401, 403) and not message)
                              or _CREDENTIAL_REFUSAL.fullmatch(normalized)):
             return "auth"
+    if status in (401, 403):
+        return None
     if kind not in (None, "invalid_request_error"):
         return None
     if status in _SCRIPT_MODEL_STATUSES and code == "model_not_found" and param is None:
@@ -392,9 +516,8 @@ class _DeterministicErrorOpenAI(_SDKOpenAI):
             response.is_stream_consumed = True
             response.close()
             return False
-        # Preserve the full body if the SDK later declines to rewind, while
-        # leaving the stream open so err.response.close() still runs on retry.
-        response._content = raw
+        # Non-refusal: leave response unclosed and _content unset so SDK retry
+        # closes once and rewind()==False reads and closes via _PrefixReplayStream.
         return True
 
     def _prepare_url(self, url):

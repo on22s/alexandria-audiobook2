@@ -6013,8 +6013,6 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
                 if first_failure is None:
                     first_failure = exc
                     first_exhausted = sample_exhausted
-                outage_positions.intersection_update(
-                    item[0] for item in sample_exhausted)
                 continue
             # Later votes never ran, so the caller cannot treat this
             # history as proof that every vote was offline.

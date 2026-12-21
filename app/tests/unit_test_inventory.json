@@ -22551,6 +22551,7 @@
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_disconnected_attribution_saves_whole_window_after_retry_budget"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_duplicate_fields_preserve_subdivision_at_every_depth"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_explicit_credential_and_model_refusals_stop_without_split"
+    , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_full_outage_does_not_continue_after_prior_fallback"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_gateway_parse_failures_keep_the_sdk_retry"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_later_sibling_reply_clears_only_its_own_outage"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_only_complete_permanent_messages_prevent_subdivision"
