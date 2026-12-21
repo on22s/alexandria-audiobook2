@@ -297,6 +297,61 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(separator=separator):
                 self.assertEqual({'jo', 'vi'}, pq._get_tag_source_index(f'Jo{separator}Vi')[-1])
 
+    def test_undotted_index_keeps_words_joined_across_all_combining_mark_range_endpoints(self):
+        import unicodedata
+        import pass_quality as pq
+
+        # Compute every contiguous combining-mark run independently so deleting
+        # or shrinking any range or singleton in _TAG_WORD fails both direct
+        # index checks and public attribution checks.
+        runs = []
+        start = end = None
+        for lo, hi in ((0x0300, 0x20000), (0xE0100, 0xE01F0)):
+            for cp in range(lo, hi):
+                if unicodedata.category(chr(cp)) in ('Mn', 'Mc', 'Me'):
+                    if start is None:
+                        start = end = cp
+                    elif cp == end + 1:
+                        end = cp
+                    else:
+                        runs.append((start, end))
+                        start = end = cp
+        if start is not None:
+            runs.append((start, end))
+
+        endpoints = []
+        for lo, hi in runs:
+            endpoints.append(chr(lo))
+            if hi != lo:
+                endpoints.append(chr(hi))
+
+        for required in ('\u0300', '\u0591', '\u0610', '\u1ab0',
+                         '\u1dc0', '\u20d0', '\ufe00', '\U000e0100'):
+            self.assertIn(required, endpoints)
+
+        parsed = []
+        chars = pq._COMBINING_MARK_CHARS
+        i = 0
+        while i < len(chars):
+            if i + 2 < len(chars) and chars[i + 1] == '-':
+                parsed.extend((chars[i], chars[i + 2]))
+                i += 3
+            else:
+                parsed.append(chars[i])
+                i += 1
+        self.assertEqual(endpoints, parsed)
+
+        for ch in endpoints:
+            token = f'Jo{ch}Vi'
+            expected_key = unicodedata.normalize('NFC', token).casefold()
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                undotted = pq._get_tag_source_index(token)[-1]
+                self.assertEqual({expected_key}, undotted)
+                self.assertNotIn('jo', undotted)
+                self.assertNotIn('vi', undotted)
+                source = f'{token} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+
     def test_source_index_maps_folded_text_back_to_raw_positions(self):
         from array import array
         import pass_quality as pq
