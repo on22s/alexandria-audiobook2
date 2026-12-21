@@ -8,7 +8,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
-COPY app/requirements.txt /alexandria/app/requirements.txt
+COPY app/requirements.txt app/constraints-fastapi.txt /alexandria/app/
 RUN pip install --no-cache-dir -r app/requirements.txt && \
     pip install --no-cache-dir qwen-tts==0.1.1
 
