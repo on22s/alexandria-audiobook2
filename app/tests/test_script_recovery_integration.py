@@ -63,6 +63,7 @@ coreSlice('function showToast(', 'function showConfirm(');
 coreSlice('function escapeHtml(', 'function getInlineStringArgument(');
 coreSlice('const _pollGen =', '// A run can pause ITSELF');
 coreSlice('async function pollLogs(', '// --- Script tab progress');
+coreSlice('const SCRIPT_LLM_ERROR_MESSAGES =', '// --- Setup Tab ---');
 coreSlice('function scriptRecoveryContextMatches(', 'function captureScriptRecoveryOwnership()');
 coreSlice('function captureScriptRecoveryOwnership()', 'async function onCopyRecoveryPrompt()');
 coreSlice('function getTaskOwnershipMessage(', 'function renderActivity(');

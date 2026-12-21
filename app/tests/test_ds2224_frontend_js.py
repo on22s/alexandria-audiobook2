@@ -122,7 +122,7 @@ assert.strictEqual(editBody.edits[0].expected_revision,t1,
 
     def test_failed_presend_flush_keeps_rows_and_does_not_poll_status(self):
         self.run_scenario(r'''
-run(core.slice(core.indexOf('        const API = {'),core.indexOf('        // --- Setup Tab ---')));
+run(core.slice(core.indexOf('        const API = {'),core.indexOf('        function getTaskLogUpdate(')));
 const t='a'.repeat(64);context.showToast=()=>{};const toasts=[];context._toastSaveError=(kind,e)=>toasts.push([kind,e]);
 run("dsbCurrentProject='A';dsbLoadedProject='A';dsbRows=[{text:'one',emotion:'',seed:'',status:'done',audio_url:'/old.wav'}];applyDatasetRowRevisions('A',['a'.repeat(64)],1)");
 const posts=[],gets=[];context.fetch=async(url,request)=>{

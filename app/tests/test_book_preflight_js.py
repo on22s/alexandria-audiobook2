@@ -25,6 +25,7 @@ elements['upload-status']={innerHTML:'text-success'};
 const posts=[],toasts=[],manual=[]; let poll;
 const ctx={currentBookFilename:'book.txt',document:{getElementById:id=>elements[id]},escapeHtml:s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),confirmIfRemote:async()=>true,_isStripFrontMatterChecked:()=>false,showToast:s=>toasts.push(s),API:{post:async(url,data)=>{posts.push({url,data});return{...receipt,status:'running'};},get:async url=>url==='/api/status/script'?{running:true,manual_request:{id:'r1',sequence:1}}:receipt},renderManualRequest:(status,task)=>manual.push([status,task]),_startPolling:(key,fetch,options)=>{assert.strictEqual(key,'book_preflight');poll={fetch,options};}};
 ctx.window=ctx;vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),ctx.formatUiSafetyText=ctx.formatUiSafetyText||((key,english,values=Object())=>ctx.t(key,english,values)),ctx.tSafety=ctx.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',ctx.t(key,english,values)],['secondary',null]]));const run=code=>vm.runInContext(code,ctx);run(source.slice(source.indexOf('function _isLiteralSourcePreservingChecked('),source.indexOf('function _isStripFrontMatterChecked(')));
+run(source.slice(source.indexOf('function getTaskLogUpdate('),source.indexOf('// --- Setup Tab ---')));
 run(source.slice(source.indexOf('let bookPreflightJob ='),source.indexOf('// End book-preflight controls.')));
 '''
         result = subprocess.run(['node', '-e', harness + extra, str(source), json.dumps(receipt)],capture_output=True,text=True,timeout=15)
@@ -66,3 +67,65 @@ for(const name of ['startBookPreflight','buildCastList']){ctx.currentBookFilenam
 ctx.currentBookFilename='book-A.txt';ctx.confirmIfRemote=async()=>false;await ctx.startBookPreflight();await ctx.buildCastList();assert.strictEqual(posts.length,0);assert(!elements['btn-book-preflight'].disabled);
 ctx.confirmIfRemote=async()=>true;await ctx.buildCastList();assert.strictEqual(posts.length,1);assert.strictEqual(posts[0].url,'/api/cast_list/build');assert(elements['btn-build-cast-list'].disabled);finished=true;})().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
+
+    def test_sample_error_translates_llm_refusal_and_escapes_html(self):
+        static = Path(__file__).parent.parent / 'static'
+        code = r'''
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const staticDir=process.argv[1];
+const i18n=fs.readFileSync(path.join(staticDir,'js/app-i18n.js'),'utf8');
+const core=fs.readFileSync(path.join(staticDir,'js/app-core.js'),'utf8');
+const slice=(src,a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert(i>=0&&j>i,'missing '+a);return src.slice(i,j);};
+const catalogs={};
+for(const loc of ['en','es-419']){
+  const raw=JSON.parse(fs.readFileSync(path.join(staticDir,`i18n/ui.${loc}.json`),'utf8'));
+  const messages={};for(const [k,v] of Object.entries(raw)){if(k!=='_meta'){messages[k]=v;}}
+  catalogs[loc]={meta:raw._meta||{},messages};
+}
+const xss='<img src=x onerror="alert(1)">';
+for(const [locale,override,expectLoc] of [
+  ['es-419',catalogs['es-419'],'es-419'],
+  ['es-419',{meta:{},messages:{}},'en'],
+  ['en',null,'en'],
+]){
+  const elements={};
+  for(const id of ['book-preflight-result','btn-book-preflight','btn-cancel-book-preflight','script-batch-mode','book-preflight-controls','btn-gen-script-fresh']){
+    elements[id]={style:{},innerHTML:'',hidden:false,checked:false};
+  }
+  const ctx={window:null,console,document:{getElementById:id=>elements[id],querySelectorAll:()=>[],documentElement:{setAttribute(){}}}};
+  ctx.window=ctx;vm.createContext(ctx);vm.runInContext(i18n,ctx);
+  if(override){vm.runInContext(`uiCatalogs.set('es-419', ${JSON.stringify(override)});`,ctx);}
+  vm.runInContext(`uiLocale = ${JSON.stringify(locale)};`,ctx);
+  vm.runInContext(slice(core,'function escapeHtml(','// Parse a numeric input'),ctx);
+  vm.runInContext(slice(core,'function formatServerValues(','function getBracketRoleLabels('),ctx);
+  vm.runInContext(slice(core,'function getTaskLogUpdate(','// --- Setup Tab ---'),ctx);
+  vm.runInContext(slice(core,'let bookPreflightJob =','// End book-preflight controls.'),ctx);
+  ctx.renderBookPreflight({
+    status:'failed',
+    source_filename:'book.txt',
+    summary:{
+      planned_calls:{1:1,2:1,3:1},
+      samples:[
+        {label:'first',chunk_index:0,status:'failed',failure_codes:{auth:1},
+         error:`pass 1 (segment) failed on chunk 1/1: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized) ${xss}`},
+        {label:'middle',chunk_index:2,status:'failed',failure_codes:{reasoning_effort:1},
+         error:'pass 1 (segment) failed on chunk 1/1: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)'},
+        {label:'dialogue',chunk_index:4,status:'failed',failure_codes:{api_error:1},
+         error:`Loading book: my_novel_(error.llm.auth).epub ${xss}`},
+      ],
+    },
+  });
+  const html=elements['book-preflight-result'].innerHTML;
+  const authMsg=catalogs[expectLoc].messages['error.llm.auth'];
+  const effortMsg=catalogs[expectLoc].messages['error.llm.effort_unsupported'];
+  assert(html.includes(authMsg),`${locale} missing auth translation`);
+  assert(html.includes(effortMsg),`${locale} missing effort translation`);
+  assert(!html.includes('auth (error.llm.auth)'),`${locale} leaked raw auth key`);
+  assert(!html.includes('(error.llm.effort_levels)'),`${locale} leaked raw effort_levels key`);
+  assert(html.includes('Loading book: my_novel_(error.llm.auth).epub'),`${locale} rewrote non-error filename`);
+  assert(!html.includes(xss)&&!html.includes('<img'),`${locale} leaked unescaped HTML`);
+  assert(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'),`${locale} missing escaped HTML`);
+}
+'''
+        result = subprocess.run(['node', '-e', code, str(static)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)

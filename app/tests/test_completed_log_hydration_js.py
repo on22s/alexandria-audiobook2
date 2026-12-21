@@ -401,3 +401,177 @@ await ctx.reattachRunningPollers();
 assert.strictEqual(el('script-logs').innerText,M);
 assert.strictEqual(el('script-logs').title,'');
 """)
+
+
+class CompletedLogLlmErrorFormattingTests(unittest.TestCase):
+    """Reloaded logs and reattached activity sinks translate allowlisted error.llm.* keys."""
+
+    def test_index_loads_core_before_workbench_and_workspace(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / 'static/index.html').read_text(encoding='utf-8')
+        self.assertLess(html.index('/static/js/app-core.js'), html.index('/static/js/app-workbench.js'))
+        self.assertLess(html.index('/static/js/app-workbench.js'), html.index('/static/js/app-workspace.js'))
+
+    def test_reattach_pollers_and_activity_sinks_translate_llm_errors_and_preserve_non_errors(self):
+        import subprocess
+        from pathlib import Path
+        static = Path(__file__).resolve().parent.parent / 'static'
+        code = r"""
+const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm');
+const staticDir = process.argv[1];
+const i18n = fs.readFileSync(path.join(staticDir, 'js/app-i18n.js'), 'utf8');
+const core = fs.readFileSync(path.join(staticDir, 'js/app-core.js'), 'utf8');
+const wb = fs.readFileSync(path.join(staticDir, 'js/app-workbench.js'), 'utf8');
+const slice = (src, a, b) => {
+  const i = src.indexOf(a), j = src.indexOf(b, i);
+  assert(i >= 0 && j > i, 'missing slice ' + a);
+  return src.slice(i, j);
+};
+const catalogs = {};
+for (const loc of ['en', 'es-419']) {
+  const raw = JSON.parse(fs.readFileSync(path.join(staticDir, `i18n/ui.${loc}.json`), 'utf8'));
+  const messages = {};
+  for (const [k, v] of Object.entries(raw)) { if (k !== '_meta') { messages[k] = v; } }
+  catalogs[loc] = { meta: raw._meta || {}, messages };
+}
+function makeEnv(locale, overrideCatalog = null) {
+  const elements = {}, toasts = [], cleanups = [], polls = [];
+  const el = id => elements[id] || (elements[id] = {
+    disabled: false, style: {}, title: '', scrollHeight: 80, clientHeight: 80, scrollTop: 0,
+    _text: '', children: [],
+    get innerText() { return this.children.length ? this.children.map(c => c.textContent).join('') : this._text; },
+    set innerText(v) { this.children = []; this._text = String(v); },
+    get textContent() { return this.innerText; },
+    set textContent(v) { this.innerText = v; },
+    appendChild(c) { this.children.push(c); return c; },
+    replaceChildren(...n) { this.children = n; this._text = ''; },
+  });
+  const ctx = {
+    window: null, console, _pollGen: {},
+    document: { getElementById: el, createTextNode: text => ({ textContent: String(text) }),
+      querySelectorAll: () => [], documentElement: { setAttribute() {} } },
+    API: { get: async () => ({}) },
+    showToast: (msg, type) => toasts.push([msg, type]),
+    showActionError: () => {},
+    notifyJobDone: () => {},
+    scriptBatchPoller: null,
+    releaseTaskStart: () => {},
+    claimTaskStart: () => {},
+    observeScriptRecoveryRun: () => 42,
+    acceptScriptAdmission: () => {},
+    getScriptAdmissionByToken: () => observedAdmission,
+    registerScriptTerminalCleanup: (token, onTerminal, detach) => cleanups.push({ token, onTerminal, detach }),
+    _scriptRecoveryRunToken: 42,
+    _startPolling: (key, fetch, options) => { polls.push({ key, fetch, options }); return () => {}; },
+    createUiMessageNode: (tag, key, english) => ({ tag, key, english, textContent: english }),
+  };
+  let observedAdmission = null;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(i18n, ctx);
+  if (locale === 'es-419') {
+    vm.runInContext(`uiCatalogs.set('es-419', ${JSON.stringify(overrideCatalog || catalogs['es-419'])});`, ctx);
+  }
+  vm.runInContext(`uiLocale = ${JSON.stringify(locale)};`, ctx);
+  vm.runInContext(slice(core, 'function escapeHtml(', '// Parse a numeric input'), ctx);
+  vm.runInContext(slice(core, 'function formatServerValues(', 'function getBracketRoleLabels('), ctx);
+  vm.runInContext(slice(core, 'function getTaskLogUpdate(', '// --- Setup Tab ---'), ctx);
+  vm.runInContext(slice(core, 'function getTaskOwnershipMessage(', 'function renderActivity('), ctx);
+  vm.runInContext(slice(wb, '        function reattachTaskActivity(', '        // Init'), ctx);
+  return { ctx, el, toasts, cleanups, polls, setObserved: v => { observedAdmission = v; } };
+}
+
+(async () => {
+  const keys = [
+    ['error.llm.auth', 'error.llm.auth'],
+    ['error.llm.not_found', 'error.llm.not_found'],
+    ['error.llm.unsupported_parameter', 'error.llm.unsupported_parameter'],
+    ['error.llm.effort_unsupported', 'error.llm.effort_unsupported'],
+    ['error.llm.thinking_disabled', 'error.llm.thinking_disabled'],
+    ['error.llm.effort_levels', 'error.llm.effort_unsupported'],
+  ];
+  const filenameLine = 'Loading book: my_novel_(error.llm.auth).epub';
+  for (const [locale, override, expectLoc] of [
+    ['es-419', null, 'es-419'],
+    ['es-419', { meta: {}, messages: {} }, 'en'],
+    ['en', null, 'en'],
+  ]) {
+    const { ctx, el, toasts, cleanups, polls, setObserved } = makeEnv(locale, override);
+    const label = `${locale}:${override ? 'fallback' : 'full'}`;
+    for (const [rawKey, msgKey] of keys) {
+      const expected = catalogs[expectLoc].messages[msgKey];
+      const rawLine = `Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (${rawKey}) (HTTP 401 Unauthorized)`;
+      ctx.API.get = async path => {
+        if (path === '/api/status') { return { script: { running: false, status: 'failed', start_time: 100 } }; }
+        if (path === '/api/status/script') { return { running: false, status: 'failed', start_time: 100, logs: [filenameLine, rawLine] }; }
+        return { running: false, logs: [] };
+      };
+      await ctx.reattachRunningPollers();
+      const restored = el('script-logs').innerText;
+      const [gotFilename, gotError] = restored.split('\n');
+      assert.strictEqual(gotFilename, filenameLine, `${label} ${rawKey} rewrote non-error filename`);
+      assert(gotError.includes(expected), `${label} ${rawKey} missing translation in #script-logs`);
+      assert(!gotError.includes(`(${rawKey})`), `${label} ${rawKey} leaked raw key in #script-logs`);
+    }
+
+    // Batch script logs carry a [N] prefix from _stream_subprocess_to_logs.
+    const batchFilename = '[1] Loading book: my_novel_(error.llm.auth).epub';
+    const batchAuthLine = '[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
+    const batchLevelsLine = '[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)';
+    ctx.API.get = async path => {
+      if (path === '/api/status') { return { batch_script: { running: false, status: 'failed', start_time: 200 } }; }
+      if (path === '/api/status/batch_script') { return { running: false, status: 'failed', start_time: 200, logs: [batchFilename, batchAuthLine, batchLevelsLine] }; }
+      return { running: false, logs: [] };
+    };
+    await ctx.reattachRunningPollers();
+    const [gotBatchFile, gotBatchAuth, gotBatchLevels] = el('script-logs').innerText.split('\n');
+    assert.strictEqual(gotBatchFile, batchFilename, `${label} batch rewrote non-error filename`);
+    assert(gotBatchAuth.includes(catalogs[expectLoc].messages['error.llm.auth']), `${label} batch [1] auth missing translation`);
+    assert(!gotBatchAuth.includes('(error.llm.auth)'), `${label} batch [1] auth leaked raw key`);
+    assert(gotBatchLevels.includes(catalogs[expectLoc].messages['error.llm.effort_unsupported']), `${label} batch [12] effort missing translation`);
+    assert(!gotBatchLevels.includes('(error.llm.effort_levels)'), `${label} batch [12] effort leaked raw key`);
+
+    // All 3 reattachTaskActivity sinks: observed terminal cleanup, onTick, and onDone.
+    const authLine = 'Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)';
+    const authMsg = catalogs[expectLoc].messages['error.llm.auth'];
+    // Sink 1 (observed terminal cleanup, line 1774) with statusEl and toast fallback.
+    setObserved({ id: 'adm-1', state: 'running' });
+    cleanups.length = 0; polls.length = 0; toasts.length = 0;
+    ctx.reattachTaskActivity('script', [], 'script-obs-status', null, {
+      running: true, task_claim_id: 'a'.repeat(32), script_run_token: 42,
+    });
+    assert.strictEqual(cleanups.length, 1, label);
+    cleanups[0].onTerminal({ running: false, logs: [authLine] });
+    assert(el('script-obs-status').textContent.includes(authMsg), `${label} observed statusEl missing translation`);
+    assert(!el('script-obs-status').textContent.includes('(error.llm.auth)'), `${label} observed statusEl leaked key`);
+    // Observed terminal cleanup without statusEl uses showToast.
+    cleanups.length = 0; toasts.length = 0;
+    ctx.reattachTaskActivity('script', [], null, null, {
+      running: true, task_claim_id: 'b'.repeat(32), script_run_token: 42,
+    });
+    cleanups[0].onTerminal({ running: false, logs: [authLine] });
+    assert(toasts.some(t => t[0].includes(authMsg) && !t[0].includes('(error.llm.auth)')), `${label} observed toast`);
+    // Sink 2 (onTick, line 1788) and Sink 3 (onDone, line 1803) with statusEl.
+    setObserved(null);
+    polls.length = 0;
+    ctx.reattachTaskActivity('script', [], 'script-live-status', null, { running: true });
+    polls[0].options.onTick({ running: true, logs: [authLine] });
+    assert(el('script-live-status').textContent.includes(authMsg), `${label} onTick missing translation`);
+    assert(!el('script-live-status').textContent.includes('(error.llm.auth)'), `${label} onTick leaked key`);
+    await polls[0].options.onDone({ running: false, logs: [authLine] });
+    assert(el('script-live-status').textContent.includes(authMsg), `${label} onDone statusEl missing translation`);
+    assert(!el('script-live-status').textContent.includes('(error.llm.auth)'), `${label} onDone statusEl leaked key`);
+    polls.length = 0; toasts.length = 0;
+    ctx.reattachTaskActivity('voices', [], null, null, { running: true });
+    await polls[0].options.onDone({ running: false, logs: [authLine] });
+    assert(toasts.some(t => t[0].includes(authMsg) && !t[0].includes('(error.llm.auth)')), `${label} onDone toast`);
+    polls.length = 0; toasts.length = 0;
+    ctx.reattachTaskActivity('voices', [], 'voices-empty-status', null, { running: true });
+    await polls[0].options.onDone({ running: false, logs: [] });
+    const emptyExpected = catalogs[expectLoc].messages['core.task.finished-result-unavailable'].replace('{task}', 'voices');
+    assert.strictEqual(el('voices-empty-status').textContent, emptyExpected, label);
+  }
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        result = subprocess.run(['node', '-e', code, str(static)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
