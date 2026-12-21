@@ -1,6 +1,6 @@
 """Bounded, process-wide TTS observations. Caller content never enters records."""
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from functools import wraps
 import hashlib
@@ -340,7 +340,16 @@ def _get_report_residency(residency):
     return result
 
 
-def get_tts_diagnostics_bundle(*, residency=None, runtime=None, assets=None, device=None, configuration=None, collection=None):
+def get_tts_diagnostics_bundle(*, residency=None, runtime=None, assets=None, device=None, configuration=None, collection=None,
+                               data_dir=None):
+    # Import lazily because tts also instruments its operations here.
+    events = []
+    if data_dir is not None:
+        with suppress(Exception):
+            from voice_candidates import get_candidate_events
+            events = get_candidate_events(data_dir)
+    # Share the bundle budget with the newest TTS operations.
+    record_limit = min(48000, 58000 - len(json.dumps(events)))
     with _LOCK:
         snapshot = list(_RECORDS)
     records = []
@@ -348,7 +357,7 @@ def get_tts_diagnostics_bundle(*, residency=None, runtime=None, assets=None, dev
     for source in reversed(snapshot):
         record = _get_report_record(source)
         size = len(json.dumps(record, ensure_ascii=True).encode('utf-8'))
-        if record_bytes + size > 48000:
+        if record_bytes + size > record_limit:
             break
         records.append(record)
         record_bytes += size
@@ -380,7 +389,7 @@ def get_tts_diagnostics_bundle(*, residency=None, runtime=None, assets=None, dev
         'collection': {name: _get_enum(_get_mapping(collection).get(name), ('collected', 'unavailable')) or 'not_requested'
                        for name in ('residency', 'runtime', 'assets', 'device', 'configuration')},
         'collection_note': 'Collected means the observer returned, not that optional fields are available or validated.',
-    }}, schema_version=2, note='Allowlisted local report. No raw errors, logs, text, paths or endpoints. Sharing is separate. Null means unobserved or excluded. Private troubleshooting logs remain separate; never publish them without review.')
+    }, 'voice_candidates': {'events': events}}, schema_version=2, note='Allowlisted local report. No raw errors, logs, text, paths or endpoints. Sharing is separate. Null means unobserved or excluded. Private troubleshooting logs remain separate; never publish them without review.')
     return bundle
 
 
