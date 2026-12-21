@@ -3501,6 +3501,251 @@ class AutoQuoteGateTests(unittest.TestCase):
             bracket_roles.get_model_system_rows(prefix + bad), chunks, 3,
             auto_quote_roles=True, model_system=True))
 
+    def test_round8_carried_closer_ranking_and_multimask_parity(self):
+        from unittest.mock import patch
+
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def system(text):
+            return {"type": "SYSTEM", "text": text}
+
+        def opening(op):
+            return ["«…", f"—»‘?…’ Then {op}Stay quiet.\n\n{op}Meet me"]
+
+        def opening_rows(op):
+            return [[speak("«…")],
+                    [speak("—»"), speak("‘?…’"), narr("Then"), speak(op + "Stay quiet."), speak(op + "Meet me")]]
+
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        self.params.model_system = False
+
+        # High 1: local elisions, mid-phrase elisions, punctuation-ranked candidates, and ties.
+        for label, op, chunk3, good3, bad3 in (
+            ("goin-give-em", "‘", "when we’re goin’ to give ‘em a hand at the gate!’ Idris whispered.",
+             [speak("when we’re goin’ to give ‘em a hand at the gate!’"), narr("Idris whispered.")],
+             [speak("when we’re goin’"), narr("to give ‘em a hand at the gate!’ Idris whispered.")]),
+            ("guards-give-em", "‘", "when the guards’ men give ‘em a hand at the gate!’ Idris whispered.",
+             [speak("when the guards’ men give ‘em a hand at the gate!’"), narr("Idris whispered.")],
+             [speak("when the guards’"), narr("men give ‘em a hand at the gate!’ Idris whispered.")]),
+            ("goin-rock-n", "‘", "when we’re goin’ to rock ‘n roll at the gate!’ Idris whispered.",
+             [speak("when we’re goin’ to rock ‘n roll at the gate!’"), narr("Idris whispered.")],
+             [speak("when we’re goin’"), narr("to rock ‘n roll at the gate!’ Idris whispered.")]),
+            ("stairs-comma-boys", "‘", "by the stairs’, he nodded, passing the boys’ tower.",
+             [speak("by the stairs’"), narr(", he nodded, passing the boys’ tower.")],
+             [speak("by the stairs’, he nodded, passing the boys’"), narr("tower.")]),
+            ("guards-bang-boys", "‘", "to the guards’! He walked past the boys’ tower.",
+             [speak("to the guards’"), narr("! He walked past the boys’ tower.")],
+             [speak("to the guards’! He walked past the boys’"), narr("tower.")]),
+            ("stairs-comma-ol", "‘", "by the stairs’, he nodded, passing the ol’ bridge.",
+             [speak("by the stairs’"), narr(", he nodded, passing the ol’ bridge.")],
+             [speak("by the stairs’, he nodded, passing the ol’"), narr("bridge.")]),
+            ("goin-bang-boys", "‘", "and I’m goin’! He walked past the boys’ tower.",
+             [speak("and I’m goin’"), narr("! He walked past the boys’ tower.")],
+             [speak("and I’m goin’! He walked past the boys’"), narr("tower.")]),
+            ("straight-stairs-comma-boys", "'", "by the stairs', he nodded, passing the boys' tower.",
+             [speak("by the stairs'"), narr(", he nodded, passing the boys' tower.")],
+             [speak("by the stairs', he nodded, passing the boys'"), narr("tower.")]),
+            ("stairs-emdash-boys", "‘", "by the stairs’—he turned past the boys’ tower.",
+             [speak("by the stairs’"), narr("—he turned past the boys’ tower.")],
+             [speak("by the stairs’—he turned past the boys’"), narr("tower.")]),
+            ("stairs-spaced-emdash-boys", "‘", "by the stairs’\u00a0— he turned past the boys’ tower.",
+             [speak("by the stairs’"), narr("— he turned past the boys’ tower.")],
+             [speak("by the stairs’\u00a0— he turned past the boys’"), narr("tower.")]),
+            ("stairs-semi-boys", "‘", "by the stairs’; he turned past the boys’ tower.",
+             [speak("by the stairs’"), narr("; he turned past the boys’ tower.")],
+             [speak("by the stairs’; he turned past the boys’"), narr("tower.")]),
+            ("stairs-colon-boys", "‘", "by the stairs’: he turned past the boys’ tower.",
+             [speak("by the stairs’"), narr(": he turned past the boys’ tower.")],
+             [speak("by the stairs’: he turned past the boys’"), narr("tower.")]),
+            ("stairs-period-boys", "‘", "by the stairs’. He turned past the boys’ tower.",
+             [speak("by the stairs’"), narr(". He turned past the boys’ tower.")],
+             [speak("by the stairs’. He turned past the boys’"), narr("tower.")]),
+            ("stairs-qmark-boys", "‘", "by the stairs’? He turned past the boys’ tower.",
+             [speak("by the stairs’"), narr("? He turned past the boys’ tower.")],
+             [speak("by the stairs’? He turned past the boys’"), narr("tower.")]),
+            ("stairs-ellipsis-boys", "‘", "by the stairs’… He turned past the boys’ tower.",
+             [speak("by the stairs’"), narr("… He turned past the boys’ tower.")],
+             [speak("by the stairs’… He turned past the boys’"), narr("tower.")]),
+            ("stairs-newline-boys", "‘", "by the stairs’, he nodded, passing the boys’\ntower.",
+             [speak("by the stairs’"), narr(", he nodded, passing the boys’\ntower.")],
+             [speak("by the stairs’, he nodded, passing the boys’"), narr("tower.")]),
+            ("stairs-multi-mid", "‘", "by the stairs’, he crossed o’ th’ ol’ bridge wi’ bread an’ salt.",
+             [speak("by the stairs’"), narr(", he crossed o’ th’ ol’ bridge wi’ bread an’ salt.")],
+             [speak("by the stairs’, he crossed o’ th’ ol’ bridge wi’ bread an’"), narr("salt.")]),
+            ("guards-bang-dq-elision", "‘", "to the guards’! He muttered, “We’re goin’ now.”",
+             [speak("to the guards’"), narr("! He muttered,"), speak("We’re goin’ now.")],
+             [speak("to the guards’! He muttered, “We’re goin’"), narr("now.”")]),
+            ("guards-bang-boys-comma", "‘", "to the guards’! He passed the boys’, who waved.",
+             [speak("to the guards’"), narr("! He passed the boys’, who waved.")],
+             [speak("to the guards’! He passed the boys’"), narr(", who waved.")]),
+            ("comma-then-tag", "‘", "not the guards’, the captain’s watch ends’ Idris whispered.",
+             [speak("not the guards’, the captain’s watch ends’"), narr("Idris whispered.")],
+             [speak("not the guards’"), narr(", the captain’s watch ends’ Idris whispered.")]),
+            ("two-comma-then-tag", "‘", "not the guards’, the boys’, the captain’s watch ends’ Idris whispered.",
+             [speak("not the guards’, the boys’, the captain’s watch ends’"), narr("Idris whispered.")],
+             [speak("not the guards’, the boys’"), narr(", the captain’s watch ends’ Idris whispered.")]),
+        ):
+            chunks = [*opening(op), chunk3]
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            good = [*opening_rows(op), good3]
+            bad = [*opening_rows(op), bad3]
+            with self.subTest(label=label):
+                self.assertIsNone(analyses[2].get("unverified_carried_ranges"))
+                self.assertTrue(worker.validate_segment_for_params(chunks[2], good[2], self.params, analyses[2])["passed"])
+                self.assertFalse(worker.validate_segment_for_params(chunks[2], bad[2], self.params, analyses[2])["passed"])
+                decisions = worker.get_step1_quote_decisions(chunks, self.params, analyses)
+                resolutions = [item[1] or "clean" for item in decisions]
+                self.assert_worker_recovery(chunks, good, resolutions, exact=True, counted=True)
+                self.assert_worker_recovery(chunks, bad, resolutions, exact=False, counted=False)
+                if label in ("goin-give-em", "stairs-comma-boys", "guards-bang-boys"):
+                    saved, _ = self.get_worker_batches(chunks, good, system=False, retry=bad[2], retry_index=2)
+                    self.assertEqual(good, saved)
+
+        # Direct `_resolve_carried_single_quote_closer` checks: mid-phrase skip, opener after `‘em`,
+        # paragraph-end rank, sibling opener with tie vs tag vs untied, and linear scaling.
+        for op, text, marker, want_amb in (
+            ("‘", "past the ol’", None, False),
+            ("‘", "we were goin’ to give ‘em a hand. ‘Run!’", "goin’", False),
+            ("‘", "by the stairs’, he nodded. ‘The ol’ bridge fell.’", "stairs’", False),
+            ("‘", "not the guards’, the captain’s watch ends’", "ends’", False),
+            ("‘", "by the stairs’, he nodded. ‘Run!’", "stairs’", False),
+            ("‘", "the guards’, the boys’, ‘Run!’", "boys’", True),
+            ("‘", "by the stairs’, he passed the boys’, the guards’ tower.", "boys’", True),
+            ("‘", "by the stairs’ he passed the boys’ tower.", "boys’", True),
+            ("‘", "I was goin’ and the guards’, he said, ‘Run!’", "guards’", False),
+            ("‘", "by the stairs’, he turned past the boys’\n—no.", "stairs’", False),
+        ):
+            limit = pq._single_quote_span_limit(text, 0)
+            want_pos = None if marker is None else text.index(marker) + len(marker) - 1
+            want_end = limit if want_amb else None
+            self.assertEqual((want_pos, want_end), pq._resolve_carried_single_quote_closer(text, op, limit), text)
+
+        # Untagged rank-1 tie marks the paragraph unverified; `good` passes live, counted, uncounted,
+        # exact-only, and direct `expected=None` recovery (with retained single-quote closer before `,`).
+        tie_chunks = [*opening("‘"), "by the stairs’, he passed the boys’, the guards’ tower."]
+        tie_an = list(pq.iter_chunk_quote_analyses(tie_chunks))
+        self.assertEqual([(0, len(tie_chunks[2]))], tie_an[2].get("unverified_carried_ranges"))
+        tie_good = [*opening_rows("‘"), [speak("by the stairs’"), narr(", he passed the boys’, the guards’ tower.")]]
+        self.assertTrue(worker.validate_segment_for_params(tie_chunks[2], tie_good[2], self.params, tie_an[2])["passed"])
+        tie_dec = worker.get_step1_quote_decisions(tie_chunks, self.params, tie_an)
+        tie_res = [item[1] or "clean" for item in tie_dec]
+        self.assert_worker_recovery(tie_chunks, tie_good, tie_res, exact=True, counted=True)
+        self.assertTrue(pq.is_completed_prefix_matching(sum(tie_good, []), tie_chunks, 3, auto_quote_roles=True))
+        # `_get_single_closer_checkpoint_words` allows the `’` / `,` split without dropping punctuation.
+        self.assertIn(pq._get_single_closer_checkpoint_words,
+                      [pair[0] for pair in pq._iter_checkpoint_word_variants(tie_chunks[2])])
+        self.assertFalse(pq.is_completed_prefix_matching(
+            sum([*opening_rows("‘"), [speak("by the stairs’"), narr("x he passed the boys’, the guards’ tower.")]], []),
+            tie_chunks, 3, auto_quote_roles=True))
+
+        for count in (50, 400):
+            dense = "we were goin’ to give ‘em a hand at x‘y the ol’ guards’, " * count + "end!’ Idris whispered."
+            with patch.object(pq, "_is_single_quote_opener", wraps=pq._is_single_quote_opener) as opener_calls:
+                self.assertEqual(dense.rindex("’"), pq._find_carried_single_quote_closer(dense, "‘", len(dense)))
+            self.assertEqual(2 * count, opener_calls.call_count)
+
+        # Medium 2: per-view `check_cut_word_roles`, `unverified_carried_ranges`, and `system_unverified_rows`.
+        self.params.model_system = True
+        try:
+            pad1 = " ".join(["The wind swept over the stone wall and rattled the shutters along the lane."] * 3)
+            mid_c = " ".join(["Rowan carried the lantern into the courtyard and counted each stone."] * 3)
+            tie = 'Skill „Mill"Mill"„“» done'
+            ch3 = f"through the east gate!’ {pad1} {tie}\n\nIdris whispered. {mid_c}"
+            mm_chunks = [*opening("‘"), ch3]
+            r3_good = [speak("through the east gate!’"), narr(pad1), system(tie), narr(f"Idris whispered. {mid_c}")]
+            r3_bad_early = [narr("through the east gate!’"), narr(pad1), system(tie), narr(f"Idris whispered. {mid_c}")]
+            r3_bad_tail = [speak("through the east gate!’"), narr(pad1), system(tie), speak(f"Idris whispered. {mid_c}")]
+            mm_an = list(pq.iter_chunk_quote_analyses(mm_chunks, auto_quote_roles=True))
+            mm_sa = pq.get_system_quote_analysis(ch3, r3_good, mm_an[2], auto_quote_roles=True)
+            v0, v1 = pq.get_system_mask_views(mm_sa)
+            self.assertIsNone(v0.get("unverified_carried_ranges"))
+            self.assertTrue(v1.get("unverified_carried_ranges"))
+            self.assertTrue(worker.validate_segment_for_params(ch3, r3_good, self.params, mm_an[2])["passed"])
+            self.assertFalse(worker.validate_segment_for_params(ch3, r3_bad_early, self.params, mm_an[2])["passed"])
+            self.assertFalse(worker.validate_segment_for_params(ch3, r3_bad_tail, self.params, mm_an[2])["passed"])
+            mm_dec = worker.get_step1_quote_decisions(mm_chunks, self.params, mm_an)
+            mm_q = [item[1] for item in mm_dec]
+            mm_r = [item[1] or "clean" for item in mm_dec]
+            for label, r3, want in (("good", r3_good, True), ("bad-early", r3_bad_early, False), ("bad-tail", r3_bad_tail, False)):
+                saved = bracket_roles.get_model_system_rows(sum([*opening_rows("‘"), r3], []))
+                for res, counts in ((mm_r, [1, 5, len(r3)]), (mm_r, None), (None, None)):
+                    with self.subTest(label=label, has_res=res is not None, has_counts=counts is not None):
+                        self.assertIs(want, pq.is_completed_prefix_matching(
+                            saved, mm_chunks, 3, auto_quote_roles=True, model_system=True,
+                            segment_controls=self.params, quote_resolutions=mm_q,
+                            resolutions=res, segment_chunk_counts=counts))
+            # Direct `v1` still rejects `r3_bad_early` (outside `v1`'s unverified range).
+            v1_only = {**v1, "system_mask_alternatives": ()}
+            self.assertTrue(pq._are_exact_system_rows_matching(r3_good, ch3, v1_only, True))
+            self.assertFalse(pq._are_exact_system_rows_matching(r3_bad_early, ch3, v1_only, True))
+            # Reversed view order where view 0 has `unverified_carried_ranges` and `check_cut_word_roles=False`.
+            rev_sa = {**v1, "check_cut_word_roles": False, "system_mask_alternatives": (v0,)}
+            self.assertTrue(pq._are_exact_system_rows_matching(r3_good, ch3, rev_sa, True))
+            self.assertFalse(pq._are_exact_system_rows_matching(r3_bad_tail, ch3, rev_sa, True))
+            # `skip_rows` exempts only the specified 1-based row number.
+            self.assertTrue(pq._are_legacy_region_roles_matching(
+                [speak("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
+                skip_system_rows=True, reject_mixed=True, skip_rows={2}))
+            self.assertFalse(pq._are_legacy_region_roles_matching(
+                [narr("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
+                skip_system_rows=True, reject_mixed=True, skip_rows={2}))
+            # `system_unverified_rows` fails closed on exact-only, uncounted, and counted recovery.
+            unv_text = "Skill " + '„Mill"Mill"„“» ' * 4 + "done"
+            unv_chunks = [*opening("“"), f"through the east gate!” {unv_text} Idris whispered."]
+            unv_r3 = [speak("through the east gate!"), system(unv_text), narr("Idris whispered.")]
+            unv_an = list(pq.iter_chunk_quote_analyses(unv_chunks, auto_quote_roles=True))
+            unv_sa = pq.get_system_quote_analysis(unv_chunks[2], unv_r3, unv_an[2], auto_quote_roles=True)
+            self.assertTrue(unv_sa.get("system_unverified_rows"))
+            self.assertFalse(worker.validate_segment_for_params(unv_chunks[2], unv_r3, self.params, unv_an[2])["passed"])
+            self.assertFalse(pq._are_exact_system_rows_matching(unv_r3, unv_chunks[2], unv_an[2], True))
+            unv_dec = worker.get_step1_quote_decisions(unv_chunks, self.params, unv_an)
+            unv_base = [[speak("«…")], [speak("—»"), speak("‘?…’"), narr("Then"), speak("Stay quiet."), speak("Meet me")]]
+            unv_saved = bracket_roles.get_model_system_rows(sum([*unv_base, unv_r3], []))
+            unv_q = [item[1] for item in unv_dec]
+            unv_r = [item[1] or "clean" for item in unv_dec]
+            for res, counts in ((unv_r, [1, 5, len(unv_r3)]), (unv_r, None), (None, None)):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    unv_saved, unv_chunks, 3, auto_quote_roles=True, model_system=True,
+                    segment_controls=self.params, quote_resolutions=unv_q,
+                    resolutions=res, segment_chunk_counts=counts))
+
+            # Low 3 (L7628): trailing 0-token SYSTEM row after newline stays unmasked in line 7555
+            # (`first=start`) and is masked in line 7312 (`first=None`); forwarding `auto_quote_roles`
+            # keeps exact-only recovery aligned with the live gate.
+            z_chunks = [*opening("‘"), "through the east gate!’ Idris whispered.\n[“]"]
+            z_base = sum(opening_rows("‘"), [])
+            z_good = z_base + [speak("through the east gate!’"), narr("Idris whispered."), system("[“]")]
+            z_bad = z_base + [speak("through the east gate!’"), speak("Idris whispered."), system("[“]")]
+            z_an = list(pq.iter_chunk_quote_analyses(z_chunks, auto_quote_roles=True))
+            z_saved_good = bracket_roles.get_model_system_rows(z_good)
+            z_saved_bad = bracket_roles.get_model_system_rows(z_bad)
+            z_conv = [{**row, "type": pq.SYSTEM_SPEAKER} if pq.is_bracket_system_row(row) else row for row in z_saved_good]
+            z_a7555 = pq.get_system_quote_analysis(z_chunks[2], z_conv, z_an[2], auto_quote_roles=True, first=len(z_base))
+            self.assertNotIn("system_masked_source", z_a7555)
+            self.assertTrue(worker.validate_segment_for_params(z_chunks[2], z_good[len(z_base):], self.params, z_an[2])["passed"])
+            self.assertFalse(worker.validate_segment_for_params(z_chunks[2], z_bad[len(z_base):], self.params, z_an[2])["passed"])
+            self.assertTrue(pq.is_completed_prefix_matching(z_saved_good, z_chunks, 3, auto_quote_roles=True, model_system=True))
+            self.assertFalse(pq.is_completed_prefix_matching(z_saved_bad, z_chunks, 3, auto_quote_roles=True, model_system=True))
+            # Carried restart at mark 0 inside `_are_exact_system_rows_matching` runs `_get_carried_paragraph_reading`.
+            restart_ch = '“Wait.” Idris whispered.'
+            restart_rows = [speak("Wait."), narr("Idris whispered.")]
+            restart_an = {
+                "regions": [narr(restart_ch)],
+                "check_cut_word_roles": True,
+                "unverified_carried_ranges": [(0, len(restart_ch))],
+                "carried_speech_restart": (0, 0),
+                "system_masked_source": restart_ch,
+            }
+            self.assertTrue(pq._are_exact_system_rows_matching(restart_rows, restart_ch, restart_an, True))
+            self.assertFalse(pq._are_exact_system_rows_matching(
+                [narr("Wait."), narr("Idris whispered.")], restart_ch, restart_an, True))
+        finally:
+            self.params.model_system = False
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 

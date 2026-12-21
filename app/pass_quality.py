@@ -2232,8 +2232,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nested_single = False
     open_single_close = None
     if auto_quote_roles is True and initial_depth == 1 and initial_outer_opener in _SINGLE_QUOTE_OPEN_CLOSE:
-        open_single_close = _find_carried_single_quote_closer(
+        open_single_close, ambiguous_end = _resolve_carried_single_quote_closer(
             text, initial_outer_opener, _single_quote_span_limit(text, 0))
+        if ambiguous_end is not None:
+            carried_ranges.append((0, ambiguous_end))
+            unverified_split = True
     opened_single_spans = []  # only spans the analysis actually adopted
 
     label_hints = set()
@@ -4172,36 +4175,80 @@ def _is_enclosing_cut_speech(before, prefix, prev_depth=0, prev_opener=None, pre
     return _get_next_open_single_quote(prev_open_single, head, source, offset, cache=cache) is not None
 
 
-def _find_carried_single_quote_closer(text, opener, limit):
-    """Return the closing quote offset for a carried single-quoted turn in `text[:limit]`, or None.
+_CARRIED_CLAUSE_PUNCT = frozenset(",;:—–-)]}、，；：）］」』")
+
+
+def _get_carried_closer_rank(text, pos, limit):
+    """Rank a non-definite carried single-quote closer candidate in `text[:limit]`."""
+    nxt = pos + 1
+    while nxt < limit and text[nxt].isspace() and text[nxt] not in "\r\n":
+        nxt += 1
+    if nxt >= limit:
+        return 3
+    char = text[nxt]
+    if char in _SENTENCE_END:
+        return 2
+    if char in _CARRIED_CLAUSE_PUNCT:
+        return 1
+    return 0
+
+
+def _resolve_carried_single_quote_closer(text, opener, limit):
+    """Return `(closer_offset, ambiguous_end)` for a carried single-quoted turn in `text[:limit]`.
 
     A mark that can also be an apostrophe is not a definite closer: a plural
     possessive before a space or punctuation (`guards’ `, `guards’,`,
-    `_is_possessive_shaped_closer`) or a listed dialect elision (`goin’`,
-    `ol’`, `_is_elided_word_before`). The turn then runs on to a later closer
-    unless a sibling opener comes first. Each stretch of text is searched for
-    an opener once, so the walk stays linear.
+    `_is_possessive_shaped_closer`) or a listed non-mid-phrase dialect elision
+    (`goin’`, `_get_elided_word_before`). Mid-phrase elisions (`ol’`, `o’`,
+    `th’`, `wi’`, `an’`) can never end speech and are skipped. When no definite
+    closer or reporting tag resolves the turn, candidates rank as paragraph-end
+    (3) > sentence punctuation (2) > clause punctuation (1) > bare inline (0);
+    multiple untagged candidates tied at the winning non-end rank return
+    `ambiguous_end=limit` so callers mark the paragraph unverified instead of
+    guessing (#2852/#2901). Each stretch is searched for an opener once, so the
+    walk stays linear.
     """
     closer = _SINGLE_QUOTE_OPEN_CLOSE[opener]
-    apostrophe = None
+    best = None
+    best_rank = -1
+    best_tied = False
     tagged = None
+    scan_from = None
     pos = text.find(closer, 0, limit)
     while pos != -1:
         if _record_single_quote_closer(text, pos):
-            if apostrophe is not None:
-                op = text.find(opener, apostrophe + 1, pos)
+            elided = _get_elided_word_before(text, pos)
+            if elided in _MID_PHRASE_ELISIONS:
+                pos = text.find(closer, pos + 1, limit)
+                continue
+            if scan_from is not None:
+                op = text.find(opener, scan_from, pos)
                 while op != -1:
-                    if _is_single_quote_opener(text, op):
-                        return apostrophe if tagged is None else tagged
+                    if _is_single_quote_opener(text, op) and not _LOCAL_ELISION.match(text, op):
+                        if tagged is not None:
+                            return tagged, None
+                        return best, (limit if best_tied else None)
                     op = text.find(opener, op + 1, pos)
-            if not (_is_possessive_shaped_closer(text, pos) or _is_elided_word_before(text, pos)):
-                return pos
+            if not (_is_possessive_shaped_closer(text, pos) or elided):
+                return pos, None
             if tagged is None and _is_mixed_sibling_reporting_tag(
                     text[pos + 1:pos + 1 + _ATTRIBUTION_WINDOW]):
                 tagged = pos
-            apostrophe = pos
+            rank = _get_carried_closer_rank(text, pos, limit)
+            if rank > best_rank:
+                best, best_rank, best_tied = pos, rank, False
+            elif rank == best_rank:
+                best, best_tied = pos, True
+            scan_from = pos + 1
         pos = text.find(closer, pos + 1, limit)
-    return apostrophe if tagged is None else tagged
+    if tagged is not None:
+        return tagged, None
+    return best, (limit if best_tied else None)
+
+
+def _find_carried_single_quote_closer(text, opener, limit):
+    """Return the closing quote offset for a carried single-quoted turn in `text[:limit]`, or None."""
+    return _resolve_carried_single_quote_closer(text, opener, limit)[0]
 
 
 def _get_reopened_cut_singles(text, after, failed):
@@ -6212,6 +6259,10 @@ _CHECKPOINT_QUOTE_MARK = re.compile("[" + re.escape("".join(sorted(_PAIRED_QUOTE
 # A closer can end a spoken row right before the narrator's punctuation.
 _CHECKPOINT_CLOSER_BEFORE_PUNCTUATION = re.compile(
     "[" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "](?=[.,!?;:])")
+# Retained single-quote closers stay in the spoken row, so a split before
+# trailing punctuation adds a space there too (`stairs’` + `, he`).
+_CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT = re.compile(
+    "(?<=[" + re.escape("".join(sorted(_SINGLE_QUOTE_OPEN_CLOSE.values()))) + "])(?=[.,!?;:])")
 
 
 def get_checkpoint_source_words(text):
@@ -6222,6 +6273,10 @@ def _get_spaced_checkpoint_words(text):
     return _CHECKPOINT_QUOTE_MARK.sub(' ', text).split()
 
 
+def _get_single_closer_checkpoint_words(text):
+    return get_checkpoint_source_words(_CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT.sub(' ', text))
+
+
 def _iter_checkpoint_word_variants(source):
     """Yield (row words, source words) pairs a matching saved prefix may take."""
     yield get_checkpoint_source_words, get_checkpoint_source_words(source)
@@ -6230,6 +6285,8 @@ def _iter_checkpoint_word_variants(source):
     # A row cut at a mark with no space beside it, as in 「走れ」。, gains a word
     # boundary there. The rows and the source both take one at every mark (#2730).
     yield _get_spaced_checkpoint_words, _get_spaced_checkpoint_words(source)
+    if _CHECKPOINT_SINGLE_CLOSER_BEFORE_PUNCT.search(source):
+        yield _get_single_closer_checkpoint_words, _get_single_closer_checkpoint_words(source)
 
 
 def _get_system_checkpoint_end(rows, cursor, source, analysis):
@@ -7240,12 +7297,14 @@ def _get_range_checkpoint_regions(chunks, analyses):
 
 
 def _are_legacy_region_roles_matching(rows, source, regions, model_system, *,
-                                      skip_system_rows=False, reject_mixed=False):
+                                      skip_system_rows=False, reject_mixed=False, skip_rows=()):
     """Check each saved row's role after legacy word matching accepted the text.
 
     With `skip_system_rows`, a SYSTEM row takes no region role, as in the live
     gate's `_quote_region_findings`; the caller checks its text with
-    `_get_model_system_mismatch` (`_are_exact_system_rows_matching`).
+    `_get_model_system_mismatch` (`_are_exact_system_rows_matching`). Row
+    numbers in `skip_rows` (1-based) are checked for text only, for entries
+    inside a view's `unverified_carried_ranges`.
     """
     def compact(text):
         if model_system:
@@ -7272,14 +7331,14 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system, *,
         pos = found + len(part)
 
     offset = 0
-    for row in rows:
+    for row_number, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             return False
         saved = compact(row["text"])
         end = offset + len(saved)
         if target[offset:end] != saved:
             return False
-        if skip_system_rows and is_model_system_row(row, True):
+        if (skip_system_rows and is_model_system_row(row, True)) or row_number in skip_rows:
             offset = end
             continue
         # #3320 allowed narration for a cut that kept its opener or a
@@ -7296,25 +7355,42 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system, *,
     return offset == len(target)
 
 
-def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, check_roles):
+def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, check_roles=None):
     """Apply the live model_system contract to one chunk's exact rows (Rule 15).
 
     Exact words do not prove a SYSTEM row kept the source's punctuation and
     quote marks. The Step 1 gate reads a SYSTEM reply with its literal marks
     hidden (`get_system_quote_analysis`), under every smallest mask
     (`get_system_mask_views`), and each SYSTEM row must keep the source text
-    there (`_get_model_system_mismatch`). With `check_roles` (a carried
-    chunk), every other row must also take its region's role under each
-    reading, with a row across two roles refused.
+    there (`_get_model_system_mismatch`) with no unverified stray marks
+    (`system_unverified_rows`). When `check_roles` is None, each view decides
+    from its own `check_cut_word_roles` and exempts entries inside its
+    `unverified_carried_ranges`, matching `_quote_region_findings`. Passing
+    `check_roles=True` checks every view's regions unconditionally; passing
+    `False` checks only the SYSTEM rows.
     """
     system_rows = any(is_model_system_row(row, True) for row in rows)
     source_tokens = tokens(chunk)
     for view in get_system_mask_views(get_system_quote_analysis(
             chunk, rows, analysis, auto_quote_roles=auto_quote_roles)):
+        if system_rows and view.get("system_unverified_rows"):
+            return False
         if system_rows and _get_model_system_mismatch(chunk, source_tokens, rows, view) is not None:
             return False
-        if check_roles and not _are_legacy_region_roles_matching(
-                rows, chunk, view["regions"], True, skip_system_rows=True, reject_mixed=True):
+        if check_roles is None:
+            if not view.get("check_cut_word_roles"):
+                continue
+            if view.get("unverified_carried_ranges"):
+                view = _get_carried_paragraph_reading(chunk, view, model_system=system_rows)
+            unverified = view.get("unverified_carried_ranges")
+            skip_rows = _get_unverified_entry_numbers(chunk, rows, unverified) if unverified else ()
+        elif check_roles:
+            skip_rows = ()
+        else:
+            continue
+        if not _are_legacy_region_roles_matching(
+                rows, chunk, view["regions"], True, skip_system_rows=True,
+                reject_mixed=True, skip_rows=skip_rows):
             return False
     return True
 
@@ -7574,7 +7650,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
                             regions = split_outer_quote_regions(chunk)
-                        if len(regions) > 1 and not analysis.get("auto_quote_unverified"):
+                        if (len(regions) > 1 and not analysis.get("auto_quote_unverified")
+                                and not analysis.get("unverified_carried_ranges")):
                             analysis = dict(analysis, checkpoint_regions=regions)
                     ordinary.append(analysis)
                     continue
@@ -7625,9 +7702,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 if end is None:
                     return False
                 if not _are_exact_system_rows_matching(
-                        segmented[start:end], chunk, analysis, auto_quote_roles,
-                        check_roles=bool(analysis.get("check_cut_word_roles")
-                                         and not analysis.get("unverified_carried_ranges"))):
+                        segmented[start:end], chunk, analysis, auto_quote_roles):
                     return False
             cursor = end
             ordinary_start = index + 1
