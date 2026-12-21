@@ -712,15 +712,17 @@ def _is_token_edge(ch):
     return ch.isalnum() or ch in '_-'
 
 
-# Contiguous cased code-point ranges for Unicode 13.0.0 (Python 3.10).
-# Avoids scanning 1.1M code points on cold start; falls back to full scan on
-# any other Unicode version.
-_UNICODE_13_CASED_RANGES = (
+# Code-point ranges that hold every cased character of the listed Unicode
+# versions (Python 3.10 to 3.14). Avoids scanning 1.1M code points on cold
+# start; falls back to full scan on any other Unicode version.
+_CASED_RANGES_UNICODE = ('13.0.0', '14.0.0', '15.0.0', '15.1.0', '16.0.0')
+_CASED_RANGES = (
     (65, 670), (837, 1415), (4256, 4351), (5024, 5117), (7296, 7359),
     (7545, 7566), (7680, 8188), (8486, 8580), (9398, 9449), (11264, 11565),
     (42560, 42651), (42786, 42998), (43859, 43967), (64256, 64279),
-    (65313, 65370), (66560, 66639), (66736, 66811), (68736, 68850),
-    (71840, 71903), (93760, 93823), (125184, 125251),
+    (65313, 65370), (66560, 66639), (66736, 66811), (66928, 67004),
+    (68736, 68850), (68944, 68965), (68976, 68997), (71840, 71903),
+    (93760, 93823), (125184, 125251),
 )
 
 
@@ -733,8 +735,8 @@ def _build_ignorecase_fold_rules():
     the original edge test. Surrogates and uncased characters are singletons.
     """
     ranges = (
-        _UNICODE_13_CASED_RANGES
-        if unicodedata.unidata_version == '13.0.0'
+        _CASED_RANGES
+        if unicodedata.unidata_version in _CASED_RANGES_UNICODE
         else ((0, 0x10FFFF),)
     )
     groups = {}
@@ -1508,6 +1510,38 @@ def _redact_lock_paths(line):
     return ''.join(pieces)
 
 
+_JOINED_STRING_STARTS = {getattr(tokenize, name, None) for name in ('FSTRING_START', 'TSTRING_START')}
+_JOINED_STRING_ENDS = {getattr(tokenize, name, None) for name in ('FSTRING_END', 'TSTRING_END')}
+
+
+def _get_frame_tokens(line):
+    """Yield the tokens of one source line in the shape Python 3.10 gives them.
+
+    Python 3.12 splits an f-string into parts, reports a line continuation as
+    an error, and rejects a line that holds a NUL.
+    """
+    depth = 0
+    end = 0
+    try:
+        for token in tokenize.generate_tokens(iter([line.replace('\0', '?')]).__next__):
+            end = token.end[1]
+            if token.type in _JOINED_STRING_STARTS:
+                if not depth:
+                    opening = token
+                depth += 1
+            elif token.type in _JOINED_STRING_ENDS:
+                depth -= 1
+                if not depth:
+                    yield opening._replace(type=tokenize.STRING, end=token.end,
+                                           string=line[opening.start[1]:end])
+            elif not depth:
+                yield token
+    except tokenize.TokenError as error:
+        if line.endswith('\\') and end < len(line) and 'string' not in str(error.args[0]):
+            yield tokenize.TokenInfo(tokenize.ERRORTOKEN, '\\', (1, len(line) - 1), (1, len(line)), line)
+        raise
+
+
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
@@ -1713,7 +1747,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         adjacent = []
         comment_start = None
         try:
-            for token in tokenize.generate_tokens(iter([line]).__next__):
+            for token in _get_frame_tokens(line):
                 end = token.end[1]
                 if token.type != tokenize.STRING:
                     adjacent.clear()

@@ -260,6 +260,19 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
 
+    def test_frame_f_strings_are_cleaned_as_one_literal(self):
+        # Python 3.12 splits an f-string into tokens. Each literal must still
+        # hide the directory words in the fragments before it.
+        for line, expected in [
+                ("x = ('Zq7 ' f'Dir/{n}.epub')", "x = ('' f'{n}.epub')"),
+                ("x = (f'Zq7 {k} ' 'Dir/a.epub')", "x = (f'' 'a.epub')"),
+                ("x = (f'Zq7 ' f'Dir/a.epub')", "x = (f'' f'a.epub')"),
+                ("x = ('Zq7 ' rf'Dir\\{n}.epub')", "x = ('' rf'{n}.epub')"),
+                ("open(f'/srv/{u}/Zq7 Dir/{n}.epub', f'{m}')", "open(f'{n}.epub', f'{m}')"),
+                ("x = f'{a/b} /srv/Zq7 Dir/{n}.epub'", "x = f'{n}.epub'")]:
+            with self.subTest(line=line):
+                self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
+
     def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
         host = 'zq7host.example'
         conn = HTTPConnection(host, 7860)
