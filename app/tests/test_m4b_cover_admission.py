@@ -1,8 +1,10 @@
 import asyncio
+import ctypes
 import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -195,11 +197,36 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     if hasattr(time, 'pthread_getcpuclockid') and hasattr(time, 'clock_gettime')
                     else None
                 )
-                # Use a 1 ms beat when per-thread CPU clocks are available so
-                # max(tick_interval, d_cpu) resolves short alternating CPU+sleep
-                # stalls without counting SIGSTOP wall time. Keep 20 ms on
+                # Use a 1 ms beat when per-thread CPU clocks are available.
+                # Within normal timer slack + scheduling jitter, count elapsed
+                # wall time so sub-millisecond alternating CPU+sleep stalls and
+                # slack-delayed sleeps are fully captured; on beats interrupted
+                # by a process pause (d_wall - d_cpu > max_tick_credit), clamp
+                # to max(base_tick_credit, d_cpu) so SIGSTOP time is excluded
+                # without double-counting overlapping CPU. Keep 20 ms on
                 # fallback platforms (for example Windows ~15.6 ms timer tick).
                 tick_interval = 0.001 if loop_cpu_clock is not None else sample_interval
+
+                def read_timer_slack():
+                    if sys.platform != 'linux':
+                        return 0.0
+                    try:
+                        libc = ctypes.CDLL(None, use_errno=True)
+                        prctl = libc.prctl
+                        prctl.argtypes = [
+                            ctypes.c_int,
+                            ctypes.c_ulong,
+                            ctypes.c_ulong,
+                            ctypes.c_ulong,
+                            ctypes.c_ulong,
+                        ]
+                        prctl.restype = ctypes.c_long
+                        slack_ns = int(prctl(30, 0, 0, 0, 0))
+                        if slack_ns > 0:
+                            return slack_ns / 1_000_000_000.0
+                    except (AttributeError, OSError):
+                        pass
+                    return 0.00005
 
                 def read_loop_cpu():
                     if loop_cpu_clock is None:
@@ -209,18 +236,33 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 state_lock = threading.Lock()
                 ticks = 0
                 window_active = 0.0
+                window_peer = 0.0
+                window_wall = time.monotonic()
                 window_cpu = read_loop_cpu()
 
                 def beat():
-                    nonlocal ticks, window_active, window_cpu
+                    nonlocal ticks, window_active, window_peer, window_wall, window_cpu
                     try:
+                        slack_s = min(read_timer_slack(), 0.004)
+                        base_tick_credit = tick_interval + slack_s
+                        max_tick_credit = base_tick_credit + 0.0005
                         while not stop_heartbeat.wait(tick_interval):
                             with state_lock:
                                 if loop_cpu_clock is not None:
+                                    now_wall = time.monotonic()
                                     now_cpu = time.clock_gettime(loop_cpu_clock)
+                                    d_wall = max(0.0, now_wall - window_wall)
                                     d_cpu = max(0.0, now_cpu - window_cpu)
+                                    window_wall = now_wall
                                     window_cpu = now_cpu
-                                    window_active += max(tick_interval, d_cpu)
+                                    if d_wall <= d_cpu + max_tick_credit:
+                                        window_active += d_wall
+                                    else:
+                                        window_active += max(base_tick_credit, d_cpu)
+                                    if d_wall <= max_tick_credit:
+                                        window_peer += d_wall
+                                    else:
+                                        window_peer += base_tick_credit
                                 ticks += 1
                                 started = ticks == 1
                             if started:
@@ -241,12 +283,14 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     self.assertTrue(heartbeat.is_alive(), 'heartbeat exited unexpectedly')
 
                 async def monitor_loop():
-                    nonlocal window_active, window_cpu
+                    nonlocal window_active, window_peer, window_wall, window_cpu
                     with state_lock:
                         ticks_before = ticks
                         window_active = 0.0
+                        window_peer = 0.0
                         wall_before = time.monotonic()
                         cpu_before = read_loop_cpu()
+                        window_wall = wall_before
                         window_cpu = cpu_before
                     while True:
                         try:
@@ -261,16 +305,19 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                                 cpu_now = read_loop_cpu()
                                 wall_delta = max(0.0, wall_now - wall_before)
                                 cpu_delta = max(0.0, cpu_now - cpu_before)
-                                peer_delta = (ticks - ticks_before) * tick_interval
                                 if loop_cpu_clock is not None:
+                                    peer_delta = min(wall_delta, window_peer)
                                     tail_cpu = max(0.0, cpu_now - window_cpu)
                                     active_delta = min(wall_delta, window_active + tail_cpu)
                                 else:
+                                    peer_delta = (ticks - ticks_before) * tick_interval
                                     active_delta = min(wall_delta, cpu_delta + peer_delta)
                                 ticks_before = ticks
                                 window_active = 0.0
+                                window_peer = 0.0
                                 wall_before = wall_now
                                 cpu_before = cpu_now
+                                window_wall = wall_now
                                 window_cpu = cpu_now
                             check_heartbeat()
                             self.assertLess(cpu_delta, 0.4, 'event loop stalled on CPU')
