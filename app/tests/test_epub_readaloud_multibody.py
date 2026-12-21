@@ -357,6 +357,28 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         audio_filename='audiobook.mp3',
                         script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
 
+    def test_bodyless_title_in_a_later_visible_head(self):
+        # #3313: a malformed chapter can hold its title in a second head.
+        head = '<head><title>Chapter One</title></head>'
+        for media, heads in (
+                ('text/html', '<HEAD></HEAD>' + head),
+                ('text/html', '<head></head>' + head),
+                ('text/html', '<head><title hidden="">Other</title></head>' + head),
+                ('text/html', '<head aria-hidden="true"><title>Other</title></head>' + head),
+                ('application/xhtml+xml', '<head></head>' + head),
+                ('application/xhtml+xml', '<head hidden=""><title>Other</title></head>' + head),
+                # The first visible title wins.
+                ('text/html', head + '<head><title>Other</title></head>'),
+                ('application/xhtml+xml', head + '<head><title>Other</title></head>')):
+            with self.subTest(media=media, heads=heads):
+                doc = f'<html xmlns="{XHTML_NS}">{heads}<p>Alpha.</p> Bare tail</html>'
+                raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
+                self.assertEqual('Chapter One Alpha. Bare tail',
+                                 ' '.join(extract_epub_text('test.epub', archive_bytes=raw).split()))
+                segment, = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]
+                self.assertEqual('Chapter One', segment.get('bodyless_title'))
+                self._check_bodyless_title(doc, media)
+
     def _check_bodyless_title(self, doc, media):
         raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
         for texts, clip_begin in (
@@ -472,19 +494,19 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         aligned_rows=_aligned_rows(['Flow.']) if qwen else None)
                     validate_epub_readaloud(output)
 
-    def test_hidden_attributes_are_narrated_only_outside_xhtml(self):
-        # Rule 15 scope: a non-XHTML media type keeps origin/main's documented
-        # leak, so the root walk must not newly hide anything there.
+    def test_the_root_walk_skips_a_hidden_body_in_both_media_types(self):
         document = (
             '<?xml version="1.0"?>'
             f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
             '<p>BEFORE</p><body hidden=""><p>HIDDEN BODY</p></body>'
             '<body><p>VISIBLE BODY</p></body><p>AFTER</p></html>'
         )
-        raw = _make_epub(document, media_type='text/html')
-        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-        self.assertEqual(['BEFORE', 'HIDDEN BODY', 'VISIBLE BODY', 'AFTER'],
-                         [segment['text'] for segment in segments])
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media_type=media_type):
+                raw = _make_epub(document, media_type=media_type)
+                _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['BEFORE', 'VISIBLE BODY', 'AFTER'],
+                                 [segment['text'] for segment in segments])
 
     def test_declared_encoding_still_decodes_every_body(self):
         document = (

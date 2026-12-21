@@ -124,6 +124,14 @@ snapshot separately guards the original TXT identity.
   place of its base, any other reading is dropped, `<rp>` is never spoken.
   A paragraph whose spoken ruby differs from its characters is highlighted
   whole in Qwen mode.
+- Script extraction, `load_epub` and read-along share one set of rules for the
+  text of a chapter. In `application/xhtml+xml`, tag names are case-sensitive, so
+  `<P>` is no paragraph (#3298). Only `BR`, `SCRIPT`, `STYLE` and `TITLE` keep their
+  meaning in any case. In `text/html`, a CDATA section is a comment unless it is
+  inside `svg` or `math` (#3299), a `<title>` is read only as the label of a graphic
+  outside the head (#3300), and `hidden` hides an HTML element (#3304). The exported
+  chapter is XHTML, so it gets the letter case that HTML5 gives SVG and MathML names,
+  such as `viewBox` (#3655).
 - A TOC title that script extraction inserted (the chapter body has no
   heading matching it) is spoken but has no element to highlight: when the
   text at that point fails to match and the chunk there is exactly that

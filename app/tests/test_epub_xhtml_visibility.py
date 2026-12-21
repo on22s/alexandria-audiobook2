@@ -621,13 +621,16 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
 
     def test_aligned_sentences_follow_the_spine_media_type(self):
-        doc = (f'<html xmlns="{XHTML_NS}"><body><p>Alpha. <title>Beta.</title>'
+        # HTML has no namespaces, so only XHTML reads a foreign title as text.
+        doc = (f'<html xmlns="{XHTML_NS}"><body><p>Alpha. <m xmlns="urn:other"><title>Beta.</title></m>'
                ' Gamma.</p></body></html>')
         for media, spoken, ends in (
-                ('text/html', 'Alpha. Beta. Gamma.', ['00:00:00.250', '00:00:00.500', '00:00:00.750']),
-                ('application/xhtml+xml', 'Alpha. Gamma.', ['00:00:00.250', '00:00:00.500'])):
+                ('text/html', 'Alpha. Gamma.', ['00:00:00.250', '00:00:00.500']),
+                ('application/xhtml+xml', 'Alpha. Beta. Gamma.',
+                 ['00:00:00.250', '00:00:00.500', '00:00:00.750'])):
             with self.subTest(media=media):
                 raw = make_epub('', raw_document=doc, media_type=media)
+                self.assertIn(spoken, ' '.join(extract_epub_text('test.epub', archive_bytes=raw).split()))
                 self.assertEqual(spoken, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
                 clips, _ = _clips(_build(raw, [spoken], qwen=True)[0])
                 self.assertEqual(ends, [clip[3] for clip in clips])

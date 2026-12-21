@@ -254,10 +254,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('Seen first.\n\nSeen last.',
                          extract_epub_text('synthetic.epub', archive_bytes=raw))
 
-        # Full text/html EPUB extraction: every non-XHTML media type keeps
-        # origin/main's tolerant output byte for byte (hidden narrated).
+        # Full text/html EPUB extraction hides the same text (#3304).
         raw_html = make_epub(ISSUE_SNIPPET, media_type='text/html', toc_links=[])
-        self.assertEqual('Seen first.\n\nNever shown.\n\nNever shown either.\n\nSeen last.',
+        self.assertEqual('Seen first.\n\nSeen last.',
                          extract_epub_text('synthetic.epub', archive_bytes=raw_html))
 
         # Read-aloud segmentation
@@ -393,10 +392,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertIn('SVGTEXT', extracted)
         self.assertIn('SVGTEXT', loaded)
 
-    def test_bare_boolean_hidden_in_text_html_is_narrated_documented_leak(self):
-        # A bare HTML boolean attribute is not well-formed XML, so the document
-        # gets no hidden handling: the XML parse is not attempted and the
-        # tolerant extractor narrates the text. This is the documented leak.
+    def test_bare_boolean_hidden_in_text_html_is_omitted(self):
+        # A bare boolean attribute is ordinary HTML, though not well-formed
+        # XML. The HTML tokenizer reads it, so no XML parse is needed (#3304).
         for body in (
             '<p>Start.</p><p hidden>Secret.</p><p>End.</p>',
             '<p>Start.</p><p HIDDEN>Secret.</p><p>End.</p>',
@@ -404,36 +402,37 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             with self.subTest(body=body):
                 raw = make_epub(body, media_type='text/html', toc_links=[])
                 self.assertEqual(
-                    'Start.\n\nSecret.\n\nEnd.',
+                    'Start.\n\nEnd.',
                     extract_epub_text('synthetic.epub', archive_bytes=raw))
+                self.assertEqual('Start. End.', _normalised(_load_bytes(raw)))
 
-    def test_malformed_text_html_has_no_hidden_handling_and_narrates_hidden(self):
-        # Every document below is well-formed HTML soup but not well-formed
-        # XML. Output must be the legacy tolerant output: hidden text is
-        # narrated (a documented leak), never dropped, and no hidden_content
-        # report row is emitted.
+    def test_malformed_text_html_omits_hidden_text(self):
+        # Every document below is HTML soup, not well-formed XML. The HTML
+        # tokenizer ends each hidden element where a browser ends it (#3304).
+        # Extraction's report covers only the XHTML cut, so it has no
+        # hidden_content row here.
         cases = [
             ('unclosed_hidden_div',
              '<p>Before.</p><div hidden=""><p>Unclosed child</div><p>After.</p>',
-             'Before.\n\nUnclosed child\n\nAfter.'),
+             'Before.\n\nAfter.'),
             ('implicit_p_close',
              '<p>Before.</p><p hidden="">Hidden without close<p>After.</p>',
-             'Before.\n\nHidden without close\n\nAfter.'),
+             'Before.\n\nAfter.'),
             ('stray_close',
              '<p>Before.</p><div hidden=""><p>Secret</span>Still secret</p></div><p>After.</p>',
-             'Before.\n\nSecretStill secret\n\nAfter.'),
+             'Before.\n\nAfter.'),
             ('unclosed_hidden_at_eof',
              '<p>Before.</p><div hidden=""><p>Hidden until EOF',
-             'Before.\n\nHidden until EOF'),
+             'Before.'),
             ('unclosed_void',
              '<p>Start.</p><p hidden="">Secret.</p><br><p>End.</p>',
-             'Start.\n\nSecret.\n\nEnd.'),
+             'Start.\n\nEnd.'),
             ('html_entity',
              '<p>Start.</p><p hidden="">A&nbsp;B.</p><p>End.</p>',
-             'Start.\n\nA B.\n\nEnd.'),
+             'Start.\n\nEnd.'),
             ('malformed_script',
              '<p>Start.</p><script>if (a < b) {}</script><p hidden="">Secret.</p><p>End.</p>',
-             'Start.\n\nSecret.\n\nEnd.'),
+             'Start.\n\nEnd.'),
         ]
         for name, body, expected in cases:
             with self.subTest(case=name):
@@ -445,6 +444,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 self.assertEqual(expected, text)
                 self.assertEqual([], [r for r in report['rows']
                                       if r['kind'] == 'hidden_content'])
+                self.assertEqual(' '.join(expected.split()), _normalised(_load_bytes(raw)))
 
         # Hidden-free malformed documents are unchanged too.
         raw = make_epub('<p>One.<p>Two <b>bold',
@@ -452,40 +452,45 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('One.\n\nTwo bold',
                          extract_epub_text('synthetic.epub', archive_bytes=raw))
 
-    def test_html_keeps_hidden_words_and_separates_loose_text_after_blocks(self):
-        # The tolerant HTML path keeps hidden text. A closed block separates
-        # it from loose text on either side, even with no source whitespace.
+    def test_html_hides_words_but_never_drops_one_a_browser_shows(self):
+        # HTML5 moves each VIS out of the hidden element that holds it in the
+        # source (#2514, #3304), so a page shows it and import and alignment
+        # read it. html5lib agrees on every VIS except hidden_p_table's, which
+        # only a page with a DOCTYPE shows. SEC and X1 leak in the two foster
+        # rows that keep them: a hidden word read is better than a visible one
+        # lost. Read-along maps by XML nesting, so it refuses the export.
+        from tests.test_epub_readaloud_title_prefix import _build
         rows = [
             ('hidden_p_div',
              '<p>PRE.</p><p hidden="hidden">SEC<div>VIS</div></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_table',
              '<p>PRE.</p><p hidden="hidden">SEC<table><tr><td>VIS</td></tr></table></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_ul',
              '<p>PRE.</p><p hidden="hidden">SEC<ul><li>VIS</li></ul></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_h2',
              '<p>PRE.</p><p hidden="hidden">SEC<h2>VIS</h2></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_blockquote',
              '<p>PRE.</p><p hidden="hidden">SEC<blockquote>VIS</blockquote></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_p',
              '<p>PRE.</p><p hidden="hidden">SEC<p>VIS</p></p><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_td_caption',
              '<p>PRE.</p><table><tr><td hidden="hidden">SEC<caption>VIS</caption></td></tr></table><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_th_caption',
              '<p>PRE.</p><table><tr><th hidden="hidden">SEC<caption>VIS</caption></th></tr></table><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_td_colgroup',
              '<p>PRE.</p><table><tr><td hidden="hidden">SEC<colgroup><col/></colgroup>VIS</td></tr></table><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('foster_p_from_table',
              '<p>PRE.</p><table hidden="hidden"><tr><td>SEC</td></tr><p>VIS</p></table><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('foster_div_from_table',
              '<p>PRE.</p><table hidden="hidden"><div>VIS</div><tr><td>SEC</td></tr></table><p>POST.</p>',
              'PRE.\n\nVIS\n\nSEC\n\nPOST.'),
@@ -494,22 +499,22 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              'PRE.\n\nSEC\n\nVIS\nX1\n\nPOST.'),
             ('nested_a',
              '<p>PRE.</p><a hidden="hidden">SEC<a>VIS</a></a><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('nested_button',
              '<p>PRE.</p><button hidden="hidden">SEC<button>VIS</button></button><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('nested_nobr',
              '<p>PRE.</p><nobr hidden="hidden">SEC<nobr>VIS</nobr></nobr><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('nested_select',
              '<p>PRE.</p><select hidden="hidden"><option>SEC</option><select><option>VIS</option></select></select><p>POST.</p>',
-             'PRE.\n\nSECVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('h1_h2',
              '<p>PRE.</p><h1 hidden="hidden">SEC<h2>VIS</h2></h1><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('select_input_p',
              '<p>PRE.</p><select hidden="hidden"><option>SEC</option><input value="i"/><p>VIS</p></select><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('bare_svg',
              '<p>PRE.</p><svg><text hidden="hidden">SEC</text></svg><p>VIS</p>',
              'PRE.\n\nSEC\n\nVIS'),
@@ -526,18 +531,109 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 self.assertEqual(expected, text)
                 self.assertEqual([], [row for row in report['rows']
                                       if row['kind'] == 'hidden_content'])
+                self.assertEqual(' '.join(expected.split()), _normalised(_load_bytes(raw)))
+                if not name.startswith('bare_'):
+                    book = make_epub(body, media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
+                    with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                        _build(book, expected.split('\n\n'))
 
-    def test_text_html_hidden_never_gets_hidden_handling(self):
-        # Well-formed text/html shapes that r5 omitted through the XML route
-        # now keep origin/main's narrated output exactly.
+    def test_html_start_tags_decide_where_a_hidden_element_ends(self):
+        # The standard's tree construction rules. html5lib agrees on every row
+        # except dialog, search, template and an hr in a select, which it does
+        # not know, and aria-hidden, which keeps plain nesting.
+        parts = ('thead', 'tbody', 'tfoot', 'tr', 'colgroup')
+        rows = [f'<p hidden="">SEC<{tag}>VIS</{tag}></p>' for tag in (
+            'center', 'dialog', 'dir', 'listing', 'menu', 'plaintext', 'search', 'xmp')]
+        rows += [f'<select hidden=""><option>SEC</option>{inner}</select>' for inner in (
+            '<input value="i"/>VIS', '<select>VIS</select>', '<textarea>VIS</textarea>')]
+        rows += ['<select><optgroup hidden=""><option>SEC<hr><option>VIS</select>']
+        rows += ['<form hidden="">SEC<form></form>VIS</form>',
+                 '<table hidden="">VIS</table>', '<table hidden=""><p>VIS</p></table>']
+        rows += [f'<table hidden=""><{part}>{inner}</{part}></table>'
+                 for part in parts for inner in ('VIS', '<p>VIS</p>')]
+        # The next part of a table, or a new table, ends what HTML5 moved out of it.
+        rows += [f'<table>{before}<b hidden="">SEC{part}</b>{after}</table>'
+                 for before, after in (('', ''), ('<tr>', '</tr>'), ('<div>', '</div>'))
+                 for part in ('<caption>VIS</caption>', '<tr><td>VIS</td></tr>', '<td>VIS</td>', '<th>VIS</th>',
+                              '<table><tr><td>VIS</td></tr></table>')]
+        # A hidden table stays open around what HTML5 moves out of it. A table
+        # directly inside another one ends it.
+        rows += ['<table hidden=""><b>VIS</b><tr><td hidden="">SEC</td></tr></table>',
+                 '<table hidden=""><h1 hidden="">SEC</table><p>VIS</p>',
+                 '<table hidden=""><tr><td>SEC</td></tr><table><tr><td>PRE.</td></tr></table>'
+                 '<tr hidden=""><td>VIS</td></tr></table>',
+                 '<table><tr hidden=""><table><tr><td>PRE.</td></tr></table><tr hidden=""><td>VIS</td></tr></table>',
+                 '<table hidden=""><tr><td>SEC<table><table></table>SEC</table><p>VIS</p>',
+                 '<table><template hidden=""><table><tr><td>SEC</td></tr></table></template></table><p>VIS</p>']
+        # A cell keeps its content, and a table part outside a table is no part.
+        rows += [f'<table><{cell}><b hidden="">SEC<table><tr><td>SEC</td></tr></table></b></{cell}></table><p>VIS</p>'
+                 for cell in ('caption', 'td', 'th')]
+        rows += ['<div hidden=""><tr>SEC</tr></div><p>VIS</p>',
+                 '<table><template hidden=""><tr><td>SEC</td></tr></template></table><p>VIS</p>']
+        # A hidden table keeps its own parts, and what HTML5 leaves inside it.
+        rows += [f'<table hidden="">{inner}<tr><td>SEC</td></tr></table><p>VIS</p>' for inner in (
+            '', '<caption>SEC</caption>', '<colgroup><col/></colgroup>', '<col/>', '<tr><th>SEC</th></tr>',
+            '<thead><tr><td>SEC</td></tr></thead>', '<tbody><tr><td>SEC</td></tr></tbody>',
+            '<tfoot><tr><td>SEC</td></tr></tfoot>', '<script>SEC</script>', '<style>SEC</style>',
+            '<template>SEC</template>', ' \n ')]
+        # A tag that ends only something inside the hidden element, and
+        # aria-hidden, change nothing.
+        rows += [f'<div hidden="">{inner}</div><p>VIS</p>' for inner in (
+            '<a>SEC<a>SEC</a></a>', '<p>SEC<center>SEC</center></p>', '<table><p>SEC</p></table>')]
+        rows += ['<p hidden="">SEC<button>SEC<p>SEC<center>SEC</center></p></button></p><p>VIS</p>',
+                 '<a aria-hidden="true">SEC<a>SEC</a></a><p>VIS</p>',
+                 '<table aria-hidden="true"><p>SEC</p></table><p>VIS</p>']
+        # HTML5 puts nothing inside these elements, so their hidden hides nothing.
+        rows += [f'<p>PRE.</p><head hidden="">{inner}</head>' for inner in ('VIS', '<p>VIS</p>')]
+        cells = ('caption', 'td', 'th')
+        rows += [f'<{tag} hidden="">VIS</{tag}>' for tag in parts + cells]
+        rows += ['<form><form hidden="">VIS</form></form>', '<table><form hidden="">VIS</form></table>',
+                 '<select><option>PRE.</option><select hidden="">VIS</select></select>']
+        rows += [f'<table><{part}><form hidden="">VIS</form></{part}></table>' for part in parts]
+        rows += ['<table><tr><b>PRE.<form hidden="">VIS</form></b></tr></table>',
+                 '<table hidden=""><tr><b>PRE.</b><form hidden="">VIS</form></tr></table>']
+        # It closes these at once, or drops the tag, so they never hold the rest of a chapter.
+        rows += [body for tag in ('basefont', 'bgsound', 'frame', 'frameset', 'image', 'keygen') for body in (
+            f'<p>PRE.<{tag} hidden="">VIS</p>', f'<p>PRE.</p><{tag} hidden=""><p>VIS</p>', f'<{tag} hidden="">VIS</{tag}>')]
+        # Any heading's end tag ends the innermost heading.
+        rows += ['<h1 hidden="">SEC</h2><p>VIS</p>', '<h1><span hidden="">SEC</h2><p>VIS</p>',
+                 '<h1 hidden="">SEC<div><h2>SEC</h1>SEC</div></h1><p>VIS</p>',
+                 '<div hidden=""><h1>SEC</h2>SEC</div><p>VIS</p>',
+                 '<div><h1 aria-hidden="true">SEC</h2>SEC</div><p>VIS</p>']
+        # In their usual place they hide.
+        rows += [f'<table><{tag} hidden="">SEC</{tag}></table><p>VIS</p>' for tag in cells]
+        rows += [f'<table><{cell}><form hidden="">SEC</form></{cell}></table><p>VIS</p>' for cell in cells]
+        rows += [f'<{tag} hidden="">SEC</{tag}><{tag} hidden="">SEC</{tag}><p>VIS</p>' for tag in ('form', 'select')]
+        page = '<html xmlns="http://www.w3.org/1999/xhtml"><head hidden="">%s</head></html>'
+        documents = [(body, None) for body in rows] + [(page % head, page % head) for head in (
+            'VIS', '<p>VIS</p>', '<title>SEC</title><body><p>VIS</p></body>',
+            '<head><body><p>VIS</p></body></head>')]
+        # A malformed chapter can start with any tag.
+        documents.append(('', '<form hidden="">SEC</form><p>VIS</p>'))
+        for body, document in documents:
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type='text/html', toc_links=[], raw_document=document)
+                for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw)):
+                    self.assertIn('VIS', text)
+                    self.assertNotIn('SEC', text)
+        # The table that stays open still separates its text from the text around it.
+        raw = make_epub('PRE<table hidden="">VIS</table>POST', media_type='text/html', toc_links=[])
+        self.assertEqual('PRE\n\nVIS\n\nPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        self.assertEqual('PRE VIS POST', _normalised(_load_bytes(raw)))
+        # Where nothing is hidden, a mismatched end tag is read as before.
+        raw = make_epub('<h1>One</h2> two.<p>Three.</p>', media_type='text/html', toc_links=[])
+        self.assertEqual('One two.\n\nThree.', extract_epub_text('synthetic.epub', archive_bytes=raw))
+
+    def test_well_formed_text_html_omits_hidden_text(self):
+        # text/html hides what XHTML hides (#3304). A prefixed h:hidden is not
+        # the HTML attribute in either.
         cases = [
-            ('issue', ISSUE_SNIPPET,
-             'Seen first.\n\nNever shown.\n\nNever shown either.\n\nSeen last.'),
+            ('issue', ISSUE_SNIPPET, 'Seen first.\n\nSeen last.'),
             ('prefixed',
              '<p>Start.</p><p h:hidden="hidden">Secret.</p><p>End.</p>',
              'Start.\n\nSecret.\n\nEnd.'),
-            ('all_hidden_html', None, 'Secret.'),
-            ('all_hidden_body', None, 'Secret.'),
+            ('all_hidden_html', None, ''),
+            ('all_hidden_body', None, ''),
             ('voids', '<p>Visible.</p><br hidden=""/><img hidden="" src="x.png"/>',
              'Visible.'),
         ]
@@ -561,6 +657,19 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                                     extra_html_attrs=extra if name == 'prefixed' else '')
                 self.assertEqual(expected,
                                  extract_epub_text('synthetic.epub', archive_bytes=raw))
+
+    def test_html_hidden_rule(self):
+        # The one rule for text/html (Rule 15): names fold, any value hides,
+        # and only aria-hidden reaches a graphic, a formula or a head.
+        for attrs, html, graphic in (
+                ({'hidden': ''}, True, False), ({'HIDDEN': 'until-found'}, True, False),
+                ({'hidden': 'false'}, True, False), ({'ARIA-HIDDEN': 'true'}, True, True),
+                ({'aria-hidden': 'false'}, False, False), ({'data-hidden': ''}, False, False),
+                ({'{urn:x}hidden': ''}, False, False), ({}, False, False)):
+            with self.subTest(attrs=attrs):
+                self.assertIs(html, alignment.is_html_hidden('p', attrs))
+                self.assertIs(graphic, alignment.is_html_hidden('p', attrs, foreign=True))
+                self.assertIs(graphic, alignment.is_html_hidden('head', attrs))
 
     def test_hidden_handling_predicate_is_xhtml_and_well_formed_only(self):
         # The one predicate (Rule 15) both paths call: XHTML media type AND
@@ -813,19 +922,20 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('line 5, <p>', row['first_location'])
         self.assertNotIn(secret, json.dumps(report, ensure_ascii=False))
 
-        # Non-XHTML: no hidden handling and no report claim; the secret is
-        # narrated byte for byte as origin/main did.
+        # text/html omits the same text in the tokenizer (#3304), which the
+        # report does not record.
         raw_html = make_epub(body, media_type='text/html', toc_links=[])
         text_html, report_html = extract_epub_text(
             'synthetic.epub', archive_bytes=raw_html, include_report=True)
-        self.assertIn(secret, text_html)
+        self.assertEqual('Seen first.\n\nSeen last.', text_html)
         self.assertEqual([], [r for r in report_html['rows']
                               if r['kind'] == 'hidden_content'])
 
     def test_content_policy_claims_hidden_only_when_omission_applied(self):
-        # Review 7 finding 5: the policy line is emitted only when hidden
-        # omission applied to an included resource. A hidden-free or
-        # non-XHTML book therefore keeps origin/main's exact content_policy.
+        # Review 7 finding 5: the policy line is emitted only when the XHTML
+        # cut omitted hidden text from an included resource. A hidden-free
+        # book keeps origin/main's exact content_policy, and so does a
+        # text/html book, whose tokenizer hides the text (#3304).
         origin_main_policy = ('spine_order; style_script_title_not_spoken; '
                               'navigation_document_not_spoken; no_front_back_matter_exclusion')
         hidden_body = '<p>One.</p><p hidden="x">Secret.</p>'
@@ -892,18 +1002,18 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('insert_navigation_label', by_frag['dup']['reason'])
         self.assertEqual('insert_navigation_label', by_frag['vis']['reason'])
 
-        # Non-XHTML narrates the same document, so every target resolves into
-        # visible text exactly as origin/main resolved it.
+        # text/html reads the same words and inserts the same labels (#3304).
+        # Its tokenizer never sees a hidden target, so the report calls that
+        # target unresolved, as it does for aria-hidden.
         raw_html = make_epub(body, media_type='text/html', toc_links=toc_links)
         text_html, report_html = extract_epub_text(
             'synthetic.epub', archive_bytes=raw_html, include_report=True)
-        self.assertIn('Hidden body.', text_html)
-        self.assertIn('Hidden duplicate.', text_html)
+        self.assertEqual(text, text_html)
         by_frag_html = {r['fragment']: r for r in report_html['rows']
                         if r['kind'] == 'navigation_target'}
         for fragment in ('h-self', 'h-desc', 'h-name'):
-            self.assertNotEqual('target_in_hidden_subtree',
-                                by_frag_html[fragment]['reason'])
+            self.assertEqual('unresolved_anchor', by_frag_html[fragment]['reason'])
+            self.assertIsNone(by_frag_html[fragment]['position'])
 
     def test_load_epub_decides_hidden_from_the_xml_walk_not_an_html_scan(self):
         # `load_epub` no longer guesses the document root from an HTML parser;
@@ -1130,7 +1240,8 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         # in XML, so its annotation-xml child and the hidden <p> are XHTML
         # elements and hidden applies (exactly as a browser's XML parser
         # reads the document). This is namespace inheritance, not an HTML
-        # integration point. text/html gets no hidden handling.
+        # integration point. An HTML parser reads the <p> as HTML too, so
+        # text/html hides the same words (#3304).
         for encoding in ('text/html', 'application/xhtml+xml', 'application/xml'):
             body = (
                 '<p>Before.</p><math><annotation-xml encoding="' + encoding + '">'
@@ -1146,7 +1257,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                     loaded = ' '.join(alignment.load_epub(str(epub_path)).split())
                 self.assertEqual('Before. x After.', loaded)
                 raw_html = make_epub(body, media_type='text/html', toc_links=[])
-                self.assertEqual('Before.\n\nNote\n\nx\n\nAfter.',
+                self.assertEqual('Before.\n\nx\n\nAfter.',
                                  extract_epub_text('synthetic.epub', archive_bytes=raw_html))
 
     def test_foreign_content_children_do_not_reenter_html(self):
@@ -1272,11 +1383,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             epub_path.write_bytes(raw_x)
             loaded = ' '.join(alignment.load_epub(str(epub_path)).split())
         self.assertEqual('Before. After.', loaded)
-        # Non-XHTML: no hidden handling, both tokens narrated as origin/main.
+        # text/html reads both divs as HTML, so it hides the same text (#3304).
         raw_html = make_epub(html_wrapped, media_type='text/html', toc_links=[])
-        text_html = extract_epub_text('synthetic.epub', archive_bytes=raw_html)
-        self.assertIn('Omitted SVG', text_html)
-        self.assertIn('Omitted foreign HTML', text_html)
+        self.assertEqual('Before.\n\nAfter.',
+                         extract_epub_text('synthetic.epub', archive_bytes=raw_html))
 
     def test_prefixed_xhtml_hidden_is_narrated_on_every_xml_path(self):
         # Review gate 1 finding 1c: `h:hidden` is a namespaced attribute, not
@@ -1319,11 +1429,13 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                     epub_path.write_bytes(raw_x)
                     with self.assertRaisesRegex(ValueError, r'no readable text after omitting HTML hidden elements'):
                         alignment.load_epub(str(epub_path))
-                # Non-XHTML narrates the secret exactly as origin/main did.
+                # text/html hides it too (#3304). Alignment returns no text,
+                # as it does for a text/html book that is all aria-hidden.
                 raw_html = make_epub('', raw_document=raw_doc, media_type='text/html',
                                      toc_links=[])
-                self.assertEqual('Secret.',
-                                 extract_epub_text('synthetic.epub', archive_bytes=raw_html))
+                self.assertEqual('', extract_epub_text('synthetic.epub', archive_bytes=raw_html))
+                self.assertEqual('', _normalised(_load_bytes(raw_html)))
+                self.assertEqual([], get_xhtml_segments(raw_html, 'OEBPS/ch1.xhtml')[1])
 
         # Gate row c: a prefixed `h:hidden` on <body> is not the HTML
         # attribute, so the chapter is narrated on every path.
@@ -1614,6 +1726,18 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                     epub_path.write_bytes(raw)
                     loaded = ' '.join(alignment.load_epub(str(epub_path)).split())
                 self.assertIn(token, loaded)
+
+    def test_malformed_xhtml_keeps_hidden_text_in_the_html_projection(self):
+        # aria-hidden, or a graphic, sends the chapter through HtmlFlowParser.
+        # That must not bring the text/html rule for hidden along (#3304).
+        for body, expected in (
+                ('<p hidden>One <i aria-hidden="true">no</i>two.</p>', 'One two.'),
+                ('<p hidden>One <svg><text>tag</text></svg>.</p>', 'One tag.')):
+            with self.subTest(body=body):
+                page = f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>'
+                raw = make_epub('', raw_document=page, toc_links=[])
+                for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw)):
+                    self.assertEqual(expected, _normalised(text))
 
     def test_load_epub_hidden_void_only_document_is_not_entirely_hidden(self):
         # Review 6 finding 3: a document whose only hidden elements are void
@@ -4010,19 +4134,22 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                                   errors='strict')
 
     def test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html(self):
-        # Only the text/html import and alignment paths omit CDATA.
+        # HTML reads CDATA outside a graphic or formula as a comment (#3299).
         from tests.test_epub_readaloud_title_prefix import _build
         doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
             'Alpha <![CDATA[Gamma]]> Omega.')).encode()
-        for media_type in ('application/xhtml+xml', 'text/html'):
+        with_cdata, without = 'Alpha Gamma Omega.', 'Alpha Omega.'
+        for media_type, expected, other in (
+                ('application/xhtml+xml', with_cdata, without), ('text/html', without, with_cdata)):
             with self.subTest(media_type=media_type):
-                script = 'Alpha Gamma Omega.' if media_type == 'application/xhtml+xml' else 'Alpha Omega.'
-                self.assertEqual({'extraction': script, 'load_epub': script,
-                                  'read-aloud': 'Alpha Gamma Omega.'},
+                self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
                                  self._every_reader(doc, media_type))
-        raw = make_epub('', raw_document=doc, toc_links=[])
-        with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
-            _build(raw, ['Alpha Omega.'])
+                raw = make_epub('', raw_document=doc, media_type=media_type,
+                                toc_links=[('ch1.xhtml', 'Zq')])
+                for qwen in (False, True):
+                    _build(raw, [expected], qwen=qwen)
+                    with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                        _build(raw, [other], qwen=qwen)
 
     def test_alignment_uses_literal_xhtml_text_after_the_subset(self):
         for dtd, body, expected in (
@@ -4382,7 +4509,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # (read-aloud), and an HTML parser's text after the first ">" of a
         # processing instruction or DOCTYPE (text/html extraction and
         # load_epub). A document whose structure cannot be read is refused
-        # because the decision cannot place the damage.
+        # because the decision cannot place the damage. text/html readers have
+        # since stopped narrating a body title (#3300) and hidden text (#3304);
+        # damage there still refuses.
         #
         # Round 4 (score 2 M-A, L1): the HTML readers' own tokenizer decides
         # what is text. It ends a raw-text element (script, style, xmp,
@@ -4838,7 +4967,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         load_epub = {'application/xhtml+xml load_epub'}
         xhtml_readers = extraction | load_epub | {'application/xhtml+xml read-aloud'}
         # The damage check covers both media types. Only the legacy HTML
-        # read-aloud path expands entities and maps titles outside the head.
+        # read-aloud path expands entities.
         html_read_aloud = {'text/html read-aloud'}
         read_aloud = {'application/xhtml+xml read-aloud', *html_read_aloud}
         every_html = {f'{media_type} {reader}'
@@ -4854,16 +4983,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      '<p>Hello there.</p>{inner}</body></head>{after}</html>')
         rows = {
             'CDATA inside a prefixed paragraph': (self._narrated_doc(
-                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud | load_epub),
+                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), xhtml_readers),
             'XHTML script with a prefix': (self._narrated_doc(
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
-                {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
+                {'text/html extraction', 'text/html load_epub'}),
             'script in a foreign default namespace': (self._narrated_doc(
                 body='<m xmlns="urn:other"><script>表紙</script></m>'), xhtml_readers),
             'style in a foreign default namespace': (self._narrated_doc(
                 body='<m xmlns="urn:other"><style>表紙</style></m>'), xhtml_readers),
             'title in a foreign default namespace': (self._narrated_doc(
-                body='<m xmlns="urn:other"><title>表紙</title></m>'), extraction | load_epub | read_aloud),
+                body='<m xmlns="urn:other"><title>表紙</title></m>'), xhtml_readers),
             # Damage XHTML extraction narrates after its XML cut.
             'xmp close hidden in a PI': (self._narrated_doc(
                 body='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
@@ -4944,16 +5073,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
             'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
                 body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
-            'prefixed span inside a body title': (self._narrated_doc(
-                body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
-                html_read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
                 head='<x:title xmlns:x="urn:x">表紙</x:title>'),
                 {'text/html extraction', 'text/html load_epub'}),
             'reading outside a ruby': (self._narrated_doc(
-                body='<p>A <rt>表紙</rt> b.</p>'), every_html - {
-                    'application/xhtml+xml load_epub', 'text/html load_epub'}
-                | read_aloud),
+                body='<p>A <rt>表紙</rt> b.</p>'), every_html | read_aloud),
             'reading under a block inside the ruby': (self._narrated_doc(
                 body='<div><ruby><p>Kan<rt>表紙</rt></p></ruby></div>'),
                 read_aloud),
@@ -4965,18 +5089,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      ' b.</p>'), every_html),
             'RUBY and RT in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'),
-                {'application/xhtml+xml read-aloud'}),
+                xhtml_readers),
             # A nested reading's end closes the reading for both collectors.
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
                 every_html | {'application/xhtml+xml read-aloud'}),
-            'reading text after a nested reading, inside a body title': (
-                self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
-                                        '</ruby></title>'), html_read_aloud),
             'RUBY and RP in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RP>(表紙)</RP><RT>kan</RT></RUBY> b.</p>'),
-                {'application/xhtml+xml read-aloud'}),
+                xhtml_readers),
             'block inside a reading': (self._narrated_doc(
                 body='<div><ruby><rt><p>表紙</p></rt></ruby></div>'), read_aloud),
             'block inside a fallback parenthesis': (self._narrated_doc(
@@ -5065,6 +5186,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'title in a body inside the head, before the real body': (
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),
+            # #3300: no reader narrates a body title now. The walk still
+            # counts one, because it cannot tell it from a graphic's.
+            'prefixed span inside a body title': self._narrated_doc(
+                body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
+            'reading text after a nested reading, inside a body title':
+                self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
+                                        '</ruby></title>'),
         }
         # 3.10.11's tokenizer reads markup inside xmp (round 6, N2): measured
         # with that release's html.parser, these twins narrate as follows.
@@ -5320,21 +5448,19 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
         validate_epub_readaloud(result)
         return text, result, report
 
-    def test_text_html_readaloud_narrates_hidden_like_origin_main(self):
-        # The read-aloud segmentation uses the same document-scope predicate:
-        # a text/html spine item is not XHTML, so hidden attributes are
-        # stripped before the walk and the hidden text is narrated exactly as
-        # origin/main. The same body as XHTML omits it.
+    def test_text_html_readaloud_omits_hidden_text(self):
+        # Read-aloud segments the same body the same way in both media types,
+        # and the published chapter still hides the paragraph (#3304).
         body = ('<p>Seen first.</p><p hidden="hidden">Never shown.</p>'
                 '<p>Seen last.</p>')
-        raw_html = make_epub(body, media_type='text/html', toc_links=[])
-        _root, _segments, full = get_xhtml_segments(raw_html, 'OEBPS/ch1.xhtml')
-        self.assertIn('Never shown.', full)
-        raw_xhtml = make_epub(body, toc_links=[])
-        _root, _segments, hidden_applied = get_xhtml_segments(
-            raw_xhtml, 'OEBPS/ch1.xhtml')
-        self.assertNotIn('Never shown.', hidden_applied)
-        self.assertIn('Seen first.', hidden_applied)
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media_type=media_type):
+                raw = make_epub(body, media_type=media_type, toc_links=[])
+                root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Seen first.', 'Seen last.'],
+                                 [segment['text'] for segment in segments])
+                self.assertEqual(['Never shown.'], [
+                    element.text for element in root.iter() if 'hidden' in element.attrib])
 
     def test_end_to_end_script_and_readaloud_stay_in_sync_with_hidden_elements(self):
         body = (
@@ -5572,59 +5698,64 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
 
 
 class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
-    """#2514 decision: ``text/html`` hidden content stays narrated.
+    """#3304: ``hidden`` hides text in a ``text/html`` chapter too.
 
     The shared XML cut is exact only where the browser parses the document as
     XML. For ``text/html`` the browser applies HTML5 tree construction, which
     can move text out of a hidden element (a hidden paragraph containing a
     block, a hidden table cell containing a caption, fostered table content).
-    XML containment would omit that visible text, so #2326's review rejected it
-    and #2514 keeps the documented leak: hidden text is narrated, never a
-    visible drop. These controls pin that decision separately from the XHTML
-    fixtures and keep the malformed-markup behavior unchanged.
+    XML containment would omit that visible text, so #2514 kept narrating
+    hidden text. The HTML tokenizer now ends the hidden element where HTML5
+    does, and keeps #2514's rule for the rest: a documented leak, never a
+    visible drop (test_html_hides_words_but_never_drops_one_a_browser_shows).
     """
 
-    def test_well_formed_text_html_hidden_is_narrated_by_every_reader(self):
-        body = ('<p>Before café.</p><p hidden="">SECRET</p>'
-                '<p>After.</p>')
-        raw = make_epub(body, media_type='text/html', toc_links=[])
-        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
-        self.assertEqual('Before café.\n\nSECRET\n\nAfter.', extracted)
-        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-        self.assertIn('SECRET', [segment['text'] for segment in segments])
-        loaded = _load_bytes(raw)
-        self.assertEqual('Before café. SECRET After.', _normalised(loaded))
+    def test_well_formed_text_html_hidden_is_omitted_by_every_reader(self):
+        for hidden in ('hidden=""', 'hidden="hidden"', 'hidden="false"',
+                       'hidden="until-found"', 'HIDDEN=""', 'Hidden="until-found"'):
+            for media_type in ('text/html', 'TEXT/HTML; charset=utf-8', 'application/html'):
+                with self.subTest(hidden=hidden, media_type=media_type):
+                    raw = make_epub(f'<p>Before café.</p><p {hidden}>SECRET</p><p>After <i {hidden}>'
+                                    'SECRET</i>all.</p>', media_type=media_type, toc_links=[])
+                    self.assertEqual('Before café.\n\nAfter all.',
+                                     extract_epub_text('synthetic.epub', archive_bytes=raw))
+                    self.assertEqual('Before café. After all.', _normalised(_load_bytes(raw)))
+                    root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                    self.assertEqual(['Before café.', 'After all.'],
+                                     [segment['text'] for segment in segments])
+                    # The published XHTML is case-sensitive, so it needs the exact name.
+                    self.assertEqual(['p', 'i'], [
+                        element.tag.rpartition('}')[2] for element in root.iter()
+                        if 'hidden' in element.attrib])
 
     def test_text_html_literal_replacement_character_is_preserved(self):
-        # The literal U+FFFD control for the HTML path: source text is kept and
-        # the hidden paragraph is still narrated exactly as before.
+        # The literal U+FFFD control for the HTML path: source text is kept
+        # beside a hidden paragraph.
         body = ('<p>Caf\ufffd.</p><p hidden="">SECRET</p><p>After.</p>')
         raw = make_epub(body, media_type='text/html', toc_links=[])
         self.assertEqual(
-            'Caf\ufffd.\n\nSECRET\n\nAfter.',
+            'Caf\ufffd.\n\nAfter.',
             extract_epub_text('synthetic.epub', archive_bytes=raw))
         loaded = _load_bytes(raw)
-        self.assertEqual('Caf\ufffd. SECRET After.', _normalised(loaded))
+        self.assertEqual('Caf\ufffd. After.', _normalised(loaded))
 
-    def test_text_html_wholly_hidden_chapter_is_narrated_not_refused(self):
+    def test_text_html_wholly_hidden_chapter_is_empty_not_refused(self):
         body = '<p hidden="">SECRET</p>'
         raw = make_epub(body, media_type='text/html', toc_links=[])
-        self.assertEqual(
-            'SECRET', extract_epub_text('synthetic.epub', archive_bytes=raw))
-        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-        self.assertIn('SECRET', [segment['text'] for segment in segments])
-        self.assertEqual('SECRET', _normalised(_load_bytes(raw)))
+        self.assertEqual('', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        self.assertEqual([], get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1])
+        self.assertEqual('', _normalised(_load_bytes(raw)))
 
-    def test_malformed_text_html_keeps_its_documented_behavior(self):
-        # Malformed text/html keeps the tolerant extraction and narration.
-        # Read-aloud still refuses a non-XML chapter, exactly as before.
+    def test_malformed_text_html_hides_text_and_read_aloud_refuses_it(self):
+        # Import and alignment read malformed text/html with the HTML
+        # tokenizer. Read-aloud still refuses a non-XML chapter.
         for body in ('<p>Start.</p><p hidden>Secret.</p><p>End.</p>',
                      '<p>Start.</p><div hidden=""><p>Secret</div><p>End.</p>'):
             with self.subTest(body=body):
                 raw = make_epub(body, media_type='text/html', toc_links=[])
-                self.assertIn(
-                    'Secret', extract_epub_text('synthetic.epub', archive_bytes=raw))
-                self.assertIn('Secret', _load_bytes(raw))
+                self.assertEqual('Start.\n\nEnd.',
+                                 extract_epub_text('synthetic.epub', archive_bytes=raw))
+                self.assertEqual('Start. End.', _normalised(_load_bytes(raw)))
                 with self.assertRaisesRegex(
                         ValueError, r'^Spine document is malformed: OEBPS/ch1.xhtml$'):
                     get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
