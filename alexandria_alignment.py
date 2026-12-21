@@ -2089,18 +2089,44 @@ _UTF8_SEQUENCE_RE = re.compile(r'[^\x00-\x7f\udc80-\udcff]')
 _INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
 # Match in the declared alphabet so Ё, ё and other Cyrillic letters
 # outside the contiguous А-я range count at word boundaries too.
+_CP1251_WORD_START = r'(?<![^\s(\[{«„“‘‚"\'—–-])'
 _CP1251_PUNCTUATION_COLLISION_RE = re.compile(
     r'(?<=[\u0400-\u04ff])(?:[РС][…”–—›»](?![\u0400-\u04ff])|Р\xa0)'
-    r'|(?<![\u0400-\u04ff])В\xa0(?=[0-9\u0400-\u04ff№])'
+    rf'|{_CP1251_WORD_START}В\xa0(?=[0-9\u0400-\u04ff№])'
 )
+_CP1251_NUMERO_COLLISION_RE = re.compile(rf'{_CP1251_WORD_START}В\xa0(?=№)')
 # C2 A0 before opening punctuation can be either Windows-1251 В + NBSP
 # or a UTF-8 NBSP. Preserve the prose when it explains the pairs, and warn.
 _CP1251_AMBIGUOUS_NBSP_RE = re.compile(
-    r'(?<![\u0400-\u04ff])В\xa0(?=[«‹„“‘(\[{"])'
+    rf'{_CP1251_WORD_START}В\xa0(?=[«‹„“‘(\[{{"])'
 )
 _CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
 _XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|(apos|quot|lt|gt|amp));')
 _XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
+_XML_INLINE_PHRASING_TAGS = frozenset({
+    'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'data',
+    'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'q', 'rb', 'rp',
+    'rt', 'rtc', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong',
+    'sub', 'sup', 'time', 'tt', 'u', 'var',
+})
+_XML_GAP_COMMENT_OR_PI_RE = re.compile(rb'<!--.*?-->|<\?.*?\?>', re.S)
+_XML_GAP_TAG_RE = re.compile(
+    rb'</?([A-Za-z_][^\s<>/:!?="\']*:)?([A-Za-z_][^\s<>/]*)(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>',
+    re.S,
+)
+
+
+def _is_inline_markup_gap(gap):
+    """Return True when markup between two runs adds no visible break or space."""
+    cleaned = _XML_GAP_COMMENT_OR_PI_RE.sub(b'', gap)
+    pos = 0
+    for match in _XML_GAP_TAG_RE.finditer(cleaned):
+        if match.start() != pos:
+            return False
+        if match[2].decode('ascii', 'ignore').lower() not in _XML_INLINE_PHRASING_TAGS:
+            return False
+        pos = match.end()
+    return pos == len(cleaned)
 
 
 def _decode_xml_visible_chars(legacy):
@@ -2133,10 +2159,30 @@ def _decode_xml_visible_chars(legacy):
     return ''.join(chars), spans
 
 
+def _decode_xml_runs_visible_chars(raw, runs, name):
+    """Decode XML runs into visible text with spans into ``b' '.join(...)``."""
+    chars = []
+    spans = []
+    offset = 0
+    for index, (left, right) in enumerate(runs):
+        if index:
+            if not _is_inline_markup_gap(raw[runs[index - 1][1]:left]):
+                chars.append(' ')
+                spans.append(None)
+            offset += 1  # Skip the b' ' separator in body.
+        part_legacy = raw[left:right].decode(name, 'surrogateescape')
+        part_visible, part_spans = _decode_xml_visible_chars(part_legacy)
+        chars.append(part_visible)
+        spans.extend((offset + start, offset + end) for start, end in part_spans)
+        offset += len(part_legacy)
+    return ''.join(chars), spans
+
+
 def _get_cp1251_quoted_ends(visible):
     """Find literal Р’ or С’ candidates inside balanced single quotes."""
-    depth = 0
+    stack = []
     pending = []
+    mismatched_straight = False
     for match in re.finditer(r"[‘‚’']", visible):
         i = match.start()
         quote = match[0]
@@ -2144,31 +2190,43 @@ def _get_cp1251_quoted_ends(visible):
         after = visible[i + 1:i + 2]
         if quote in "’'" and before.isalnum() and after.isalnum():
             continue  # Mid-word apostrophe.
-        if quote in '‘‚' or (quote == "'" and not before.isalnum() and after.isalnum()):
-            if not depth:
-                yield from pending
-                pending.clear()
-            depth += 1
-        elif depth:
-            depth -= 1
-            if i >= 2 and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
+        if quote in '‘‚':
+            stack.append('curly')
+        elif (quote == "'"
+              and (not before or before.isspace() or before in '([{«„“‘‚—–-:')
+              and (after.isalnum() or after in '([{«„“‘‚')):
+            stack.append('straight')
+        elif (quote == "'" and before.isascii() and before.isalpha()
+              and not mismatched_straight and (not stack or stack[-1] != 'straight')):
+            continue  # Trailing Latin possessive or plural apostrophe (e.g. James').
+        elif stack:
+            opener = stack.pop()
+            if quote == '’' and opener == 'straight':
+                mismatched_straight = True
+            if quote == '’' and i >= 2 and _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
                 pending.append((i - 1, i + 1))
         else:
-            # An extra closer means an apparent Р’ may actually be UTF-8 В.
-            pending.clear()
-    if not depth:
+            # An unmatched closer means an apparent Р’ may actually be UTF-8 В.
+            return
+    if not stack:
         yield from pending
 
 
 def _mask_cp1251_visible_spans(legacy, spans, matches):
-    """Blank literal character collisions matched in decoded XML text."""
+    """Blank contiguous literal character collisions matched in decoded XML text."""
     chars = list(legacy)
     changed = False
     for start, end in matches:
-        if all(spans[i][1] - spans[i][0] == 1 for i in range(start, end)):
-            for i in range(start, end):
-                chars[spans[i][0]] = ' '
-            changed = True
+        if end <= start:
+            continue
+        group = spans[start:end]
+        if any(span is None or span[1] - span[0] != 1 for span in group):
+            continue
+        if any(group[k][0] != group[k - 1][1] for k in range(1, len(group))):
+            continue
+        for span in group:
+            chars[span[0]] = ' '
+        changed = True
     return ''.join(chars) if changed else legacy
 
 
@@ -2423,14 +2481,24 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # isolated UTF-8 letters such as А Б remain detected as evidence, and
         # warn when C2 A0 before opening punctuation explains the collision.
         ambiguous_nbsp = False
-        if name == 'cp1251' and target is None and re.search(r'[\udcb9\udcc0-\udcff]', text):
+        unambiguous_body = body
+        if name == 'cp1251' and target is None:
+            has_legacy_cyrillic = bool(re.search(r'[\udcc0-\udcff]', text))
             legacy = body.decode(name, 'surrogateescape')
-            visible, spans = _decode_xml_visible_chars(legacy)
-            unambiguous = list(_get_cp1251_quoted_ends(visible))
-            unambiguous.extend(m.span() for m in _CP1251_PUNCTUATION_COLLISION_RE.finditer(visible))
-            filtered = _mask_cp1251_visible_spans(legacy, spans, unambiguous)
-            text = filtered.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
-            if has_two_plausible(text):
+            visible, spans = _decode_xml_runs_visible_chars(raw, runs, name)
+            unambiguous = []
+            if has_legacy_cyrillic:
+                unambiguous.extend(_get_cp1251_quoted_ends(visible))
+                unambiguous.extend(m.span() for m in _CP1251_PUNCTUATION_COLLISION_RE.finditer(visible))
+            else:
+                unambiguous.extend(m.span() for m in _CP1251_NUMERO_COLLISION_RE.finditer(visible))
+            if unambiguous:
+                filtered = _mask_cp1251_visible_spans(legacy, spans, unambiguous)
+                unambiguous_body = filtered.encode(name, 'surrogateescape')
+                text = unambiguous_body.decode('utf-8', 'surrogateescape')
+            else:
+                filtered = legacy
+            if has_legacy_cyrillic and has_two_plausible(text):
                 nbsp_spans = [m.span() for m in _CP1251_AMBIGUOUS_NBSP_RE.finditer(visible)]
                 if nbsp_spans:
                     relaxed = _mask_cp1251_visible_spans(filtered, spans, nbsp_spans)
@@ -2448,12 +2516,15 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                         'resource': resource, 'reason': 'ambiguous_mixed_encoding',
                         'label_position': position}))
                 return
-            problem = get_mixed_refusal(body)
+            problem = get_mixed_refusal(unambiguous_body)
             # A long legacy sibling must not hide a run that was already
             # mixed on its own. The repair still covers the whole element.
             if problem is None and len(runs) > 1:
+                offset = 0
                 for left, right in runs:
-                    part = raw[left:right]
+                    size = right - left
+                    part = unambiguous_body[offset:offset + size]
+                    offset += size + 1
                     reading = part.decode('utf-8', 'surrogateescape')
                     if _INVALID_UTF8_BYTE_RE.search(reading) and _UTF8_SEQUENCE_RE.search(reading):
                         problem = get_mixed_refusal(part)
@@ -2630,14 +2701,39 @@ def get_chinese_navigation_encoding(utf8, declared):
     return 'tie'
 
 
+_NAVIGATION_SKIP_TAGS = ('script', 'style', 'template')
+_DISPLAY_NONE_STYLE_RE = re.compile(r'(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)', re.I)
+
+
+def _iter_visible_navigation_elements(node):
+    """Yield elements in document order, skipping inline ``display: none`` subtrees."""
+    if _DISPLAY_NONE_STYLE_RE.search(node.get('style', '')):
+        return
+    yield node
+    for child in node:
+        yield from _iter_visible_navigation_elements(child)
+
+
+def _get_visible_navigation_text(node):
+    """Return text under ``node``, skipping inline ``display: none`` subtrees."""
+    if _DISPLAY_NONE_STYLE_RE.search(node.get('style', '')):
+        return ''
+    parts = [node.text or '']
+    for child in node:
+        parts.append(_get_visible_navigation_text(child))
+        if child.tail:
+            parts.append(child.tail)
+    return ''.join(parts)
+
+
 def _get_navigation_headings_and_labels(text):
     """Return visible headings and label/target pairs in document order."""
-    visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
     nav = get_toc_navigation(root)
     if nav is not None:
-        headings = [''.join(node.itertext()) for node in root.iter()
+        headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
                     if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
         labels = [(''.join(link.itertext()), link.get('href'), True)
                   for link in nav.findall('.//{*}a') if link.get('href')]
@@ -2670,7 +2766,7 @@ def _is_short_cp1251_cyrillic_tie(utf8, declared):
         return False
     def parse_visible(text):
         # The caller bounds the navigation member before parsing its visible XML.
-        return ET.fromstring(cut_xml_subtrees(text, skip_tags=('script', 'style')).visible)  # nosec B314
+        return ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
 
     try:
         u_root = parse_visible(utf8)
