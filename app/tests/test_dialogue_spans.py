@@ -2595,7 +2595,7 @@ class DialogueEvidenceTests(_ScannerTestCase):
                        "rief Jemand d’Artagnan.", "rief Alle von Stein.",
                        "Jemand von Stein rief.", "Jemand Müller rief.",
                        "Niemand zu Berg antwortete.", "Niemand\u00adStein rief.",
-                       "Niemand\u2060Stein rief."):
+                       "Niemand\u2060Stein rief.", "word " * 60 + "Prof. Jemand rief."):
             self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
         for clause in ("Alle sagten.", "sagten Alle.", "sagten alle.",
                        "Nie\u00admand rief.", "rief Jemand.", "rief Jemand\u00ad.",
@@ -2610,12 +2610,22 @@ class DialogueEvidenceTests(_ScannerTestCase):
                        "rief Jemand von (Stein).", "rief Jemand 123 Stein.",
                        "Er wartete. Jemand rief.", "Er weiß, was er mag. Jemand rief.",
                        "Miss. Jemand rief.", "Prof, Jemand rief.",
+                       "Prof: Jemand rief.", "Prof; Jemand rief.",
+                       "Prof? Jemand rief.", "Prof… Jemand rief.",
                        "Prof. (Prof). Jemand rief.", "Prof.\nJemand rief.",
                        "Prof. ... Jemand rief.", "Prof. Jemand. Niemand antwortete.",
                        "med. Jemand rief.", "Dr. und med. Jemand rief.",
                        "Dr. a b med. Jemand rief.", "Prof. Rief Jemand? Jemand sagte.",
                        ". Jemand rief."):
             self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause, delimiter in (("Prof:", ":"), (".", "."), ("(Prof).", "."), ("Prof", ".")):
+            self.assertIs(dialogue_spans._is_reporting_title_clause(clause, delimiter, titled=False), False, clause)
+        for rest in (".", " leise.", " von (Stein).", " von einem Berg.", " von."):
+            self.assertIs(dialogue_spans._has_german_surname_continuation(rest), False, rest)
+        with self.assertRaises(TypeError):
+            dialogue_spans._is_reporting_title_clause("Prof.", ".", False)
+        with self.assertRaises(TypeError):
+            dialogue_spans._is_bare_german_indefinite_clause("Jemand rief.", False)
         parts = ("Je dois chercher le sac.", "Tu peux attendre ici.", "Nous allons repartir.")
         speech = "« " + "\n\n".join(parts) + " »"
         for lead in ("Prof. Jemand rief", "Hr. Niemand antwortete", "Prof. Dr. Jemand rief",
