@@ -2619,13 +2619,13 @@ class DialogueEvidenceTests(_ScannerTestCase):
                        ". Jemand rief."):
             self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
         for clause, delimiter in (("Prof:", ":"), (".", "."), ("(Prof).", "."), ("Prof", ".")):
-            self.assertIs(dialogue_spans._is_reporting_title_clause(clause, delimiter, titled=False), False, clause)
+            self.assertIs(dialogue_spans._is_reporting_title_clause(clause, delimiter), False, clause)
         for rest in (".", " leise.", " von (Stein).", " von einem Berg.", " von."):
             self.assertIs(dialogue_spans._has_german_surname_continuation(rest), False, rest)
         with self.assertRaises(TypeError):
             dialogue_spans._is_reporting_title_clause("Prof.", ".", False)
         with self.assertRaises(TypeError):
-            dialogue_spans._is_bare_german_indefinite_clause("Jemand rief.", False)
+            dialogue_spans._get_german_indefinite_tag("Jemand rief.", False)
         parts = ("Je dois chercher le sac.", "Tu peux attendre ici.", "Nous allons repartir.")
         speech = "« " + "\n\n".join(parts) + " »"
         for lead in ("Prof. Jemand rief", "Hr. Niemand antwortete", "Prof. Dr. Jemand rief",
@@ -2642,6 +2642,43 @@ class DialogueEvidenceTests(_ScannerTestCase):
             result = self._map_rows(source, parts)
             self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
             self.assertEqual(3, result["ambiguous"], lead)
+
+    def test_academic_qualifiers_stay_with_the_reporting_name(self):
+        for title in ("Dr. h.c.", "Dr. habil.", "Prof. Dr. rer. nat.", "Dr. Dr. h. c. mult.",
+                      "Dokt.", "Prof. Dr. J.", "Dr.-Ing.",
+                      "Dr. med. dent.", "Dr. iur.", "Dr. sc. hum.", "Dr. h.\u202fc."):
+            for tag in (f"{title} Jemand rief.", f"antwortete {title} Niemand."):
+                self.assertTrue(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertTrue(dialogue_spans._has_reporting_clause("Es war still. A. Jemand rief."))
+        for tag in ("Das war gut. Jemand rief.", "h.c. Niemand rief.", "Dr. h.c.\nJemand rief.",
+                    "Dr. habil. Er ging. Niemand rief.", "Dr. med. jemand rief.",
+                    "Dr. rief. Jemand rief.", "Dr. jemand. Niemand rief."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+
+    def test_compound_reporting_names_need_a_capitalized_head_in_both_orders(self):
+        for suffix in ("de l’Orme", "de l'Orme", "ter Horst", "ten Brink", "dell’Olio",
+                       "van der Waals", "van den Berg", "af Geijerstam", "dos Santos",
+                       "das Neves", "von und zu Stein", "van 't Hoff", "van ’t Hoff"):
+            for tag in (f"rief Jemand {suffix}.", f"Niemand {suffix} antwortete."):
+                self.assertTrue(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertTrue(dialogue_spans._has_reporting_clause("Jemand von der Linde flüsterte."))
+        self.assertTrue(dialogue_spans._has_reporting_clause("rief Jemand ter Horst leise."))
+        self.assertTrue(dialogue_spans._has_reporting_clause("Jemand de la Vallée Poussin rief."))
+        self.assertFalse(dialogue_spans._has_reporting_clause("Jemand von Stein und dann rief."))
+        for suffix in ("von uns", "von dort", "aus dem Haus", "zu mir", "ter horst",
+                       "de l’orme", "de la", "im Dunkeln", "in Berlin", "der Alte"):
+            for tag in (f"rief Jemand {suffix}.", f"Niemand {suffix} antwortete."):
+                self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+
+    def test_qualified_reporters_block_recovery_after_a_spaced_opener(self):
+        parts = ("Je dois rentrer.", "Tu peux rester ici.", "Nous allons partir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("Dr. h.c. Jemand rief", "Dr. habil. Niemand rief", "rief Jemand de l’Orme",
+                     "rief Niemand ter Horst", "Jemand van den Berg rief"):
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [row["speaker"] for row in result["entries"]], lead)
+            self.assertEqual(0, result["ambiguous"], lead)
 
     def test_persian_join_control_preserves_the_printed_label_and_anchor(self):
         name = "امیر\u200cعلی"

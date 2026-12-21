@@ -3702,7 +3702,7 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
 
 _GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|es|e)|alle)"
 _GERMAN_INDEFINITE_SUBJECT_TAG = re.compile(
-    rf"{_GERMAN_INDEFINITE}\s+(?:{_GERMAN_REPORTING_VERBS})\b",
+    rf"{_GERMAN_INDEFINITE}((?:\s+\S+)*?)\s+(?:{_GERMAN_REPORTING_VERBS})\b",
     re.IGNORECASE,
 )
 _GERMAN_INDEFINITE_VERB_TAG = re.compile(
@@ -3712,19 +3712,25 @@ _GERMAN_INDEFINITE_VERB_TAG = re.compile(
 _GERMAN_SURNAME_ATTACHED = re.compile(
     rf"[\w\-‐‑‒–—−'’{_LABEL_COMBINING_MARKS}]"
 )
-_GERMAN_SURNAME_PARTICLES = frozenset(
-    "von vom van zu zum zur de del della da di du des d".split()
+# A German article alone ("der Alte") is not a name prefix. Inside a
+# particle chain it can link a family name ("van der Waals").
+_GERMAN_SURNAME_PARTICLES = (_DASH_ATTRIBUTION_PARTICLES - {"der"}) | frozenset(
+    "vom zu zum zur des ter ten af".split()
 )
-_GERMAN_SURNAME_LINKERS = frozenset(
-    "der den dem de la las los le zu und".split()
-)
+_GERMAN_SURNAME_LINKERS = frozenset("der dem las los und 't ’t".split())
+_GERMAN_SURNAME_HEAD = re.compile(r"(?:[a-z]+['’])?([^\W\d_])")
 _REPORTING_TITLE_ABBREVS = frozenset(
     title.removesuffix(".").lower() for title in _REPLY_HONORIFICS if title.endswith(".")
-) | frozenset("frl st gen sgt mag ing dipl mlle srta".split())
-_REPORTING_TITLE_QUALIFIERS = frozenset("med phil jur rer nat".split())
+) | frozenset("frl st gen sgt mag ing dipl mlle srta dokt".split())
+# Consume dotted lower-case qualifications together, only after a title.
+# Horizontal spacing is optional within h.c. but a line break ends the tag.
+_REPORTING_TITLE_QUALIFIERS = re.compile(
+    rf"(?:[{HORIZONTAL_SPACE}]*(?!(?:{_GERMAN_REPORTING_VERBS}|{_GERMAN_INDEFINITE})\.)"
+    r"(?:[a-z]+|[A-Z])\.)+"
+)
 
 
-def _is_reporting_title_clause(clause, delimiter, *, titled):
+def _is_reporting_title_clause(clause, delimiter):
     """Did this clause end at a title abbreviation that belongs to the next clause?"""
     if delimiter != ".":
         return False
@@ -3732,42 +3738,39 @@ def _is_reporting_title_clause(clause, delimiter, *, titled):
     if not tokens or tokens[-1].end() != len(clause) - 1:
         return False
     last = tokens[-1].group()
-    lower = last.lower()
-    if last[0].isupper() and lower in _REPORTING_TITLE_ABBREVS:
-        return True
-    return titled and len(tokens) < 2 and lower in _REPORTING_TITLE_QUALIFIERS
+    return last[0].isupper() and last.lower() in _REPORTING_TITLE_ABBREVS
 
 
-def _has_german_surname_continuation(rest):
-    """Does `rest` continue a compound or multi-word surname after an indefinite?"""
+def _has_german_surname_continuation(rest, *, complete=False):
+    """Look for a capitalized head, possibly after particles or an elision."""
     if _GERMAN_SURNAME_ATTACHED.match(rest):
         return True
-    after_space = rest.lstrip()
-    tokens = _dash_tag_tokens(after_space, 0, len(after_space))
-    if not tokens or tokens[0].start():
-        return False
-    if tokens[0].group()[0].isupper():
-        return True
-    if tokens[0].group().lower() not in _GERMAN_SURNAME_PARTICLES:
-        return False
-    for previous, current in pairwise(tokens):
-        gap = after_space[previous.end():current.start()]
-        if not (gap.isspace() or gap in ("'", "’")):
+    words = rest.split()
+    for index, word in enumerate(words):
+        if word in _GERMAN_SURNAME_PARTICLES or (index and word in _GERMAN_SURNAME_LINKERS):
+            continue
+        head = _GERMAN_SURNAME_HEAD.match(word)
+        if not head or not head[1].isupper():
             return False
-        word = current.group()
-        if word[0].isupper():
+        # In subject-first order every word up to the verb belongs to the
+        # name. An inverted name can be followed by an adverb.
+        if not complete or index == len(words) - 1:
             return True
-        if word.lower() not in _GERMAN_SURNAME_LINKERS:
-            return False
     return False
 
 
-def _is_bare_german_indefinite_clause(clause, *, titled):
-    """Reject bare German indefinites while keeping titled and compound names."""
-    if not titled and _GERMAN_INDEFINITE_SUBJECT_TAG.match(clause):
-        return True
-    match = _GERMAN_INDEFINITE_VERB_TAG.match(clause)
-    return bool(match and not _has_german_surname_continuation(clause[match.end():]))
+def _get_german_indefinite_tag(clause, *, titled):
+    """Decide German indefinite tags in either order. Leave other tags to the shared reader."""
+    # A particle chain can put the verb beyond the shared four-word search.
+    subject = _GERMAN_INDEFINITE_SUBJECT_TAG.match(clause)
+    if subject:
+        return clause[0].isupper() and (
+            _has_german_surname_continuation(subject[1], complete=True) if subject[1] else titled
+        )
+    inverted = _GERMAN_INDEFINITE_VERB_TAG.match(clause)
+    if inverted and not _has_german_surname_continuation(clause[inverted.end():]):
+        return False
+    return None
 
 
 def _has_reporting_clause(text):
@@ -3778,7 +3781,10 @@ def _has_reporting_clause(text):
     while start < len(text):
         end, delimiter = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
-        if _is_bare_german_indefinite_clause(clause, titled=titled):
+        indefinite = _get_german_indefinite_tag(clause, titled=titled)
+        if indefinite is not None:
+            if indefinite:
+                return True
             titled = False
             start = end
             continue
@@ -3795,8 +3801,9 @@ def _has_reporting_clause(text):
                 and not is_quote_reporting_tag(clause[:words[verb[1]].start()])
                 and is_quote_reporting_tag(clause[words[verb[0]].start():])):
             return True
-        titled = _is_reporting_title_clause(clause, delimiter, titled=titled)
-        start = end
+        titled = _is_reporting_title_clause(clause, delimiter)
+        qualifiers = _REPORTING_TITLE_QUALIFIERS.match(text, end) if titled else None
+        start = qualifiers.end() if qualifiers else end
     return False
 
 
