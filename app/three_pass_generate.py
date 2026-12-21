@@ -2782,20 +2782,36 @@ def is_spec_literal_source_preserving(spec):
     return bool((spec.get("options") or {}).get("literal_source_preserving", False))
 
 
+class UnreadableCutPlanError(ValueError):
+    """A saved run names a cut plan this build does not know, or two at once."""
+
+
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
         if (spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS
                 or "relocate_source_cuts" in spec or NATIVE_CUT_PLAN_KEY in spec):
-            raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
+            raise UnreadableCutPlanError("Saved generation checkpoint has an unknown or conflicting quote policy.")
         return spec["auto_quote_policy"]
     if spec and NATIVE_CUT_PLAN_KEY in spec:
         if spec[NATIVE_CUT_PLAN_KEY] != NATIVE_CONTEXT_CUT_PLAN or "relocate_source_cuts" in spec:
-            raise ValueError("Saved generation checkpoint has an unknown or conflicting cut plan.")
+            raise UnreadableCutPlanError("Saved generation checkpoint has an unknown or conflicting cut plan.")
         return spec[NATIVE_CUT_PLAN_KEY]
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
     return value if value in _SAVED_CUT_PLANS else False
+
+
+def get_checkpoint_cut_plan(identity):
+    """-> the cut plan a saved checkpoint names, for every route that may resume it (#3646).
+
+    A plan this build cannot read raises: read as "no plan", it would look
+    like another job, and that job would start over the saved work."""
+    stored = identity.get('relocate_source_cuts')
+    if not (stored is None or isinstance(stored, bool)
+            or stored in _SAVED_CUT_PLANS):
+        raise UnreadableCutPlanError('Saved generation checkpoint has an unknown cut plan.')
+    return get_source_cut_plan(identity)
 
 
 def is_verified_split_plan(plan):
@@ -2950,13 +2966,10 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
         raise ValueError('Saved generation checkpoint has an invalid fingerprint.')
     if identity['source_sha256'] != hashlib.sha256(source_text.encode('utf-8')).hexdigest():
         return default_plan, None, None
-    stored = identity.get('relocate_source_cuts')
-    if not (stored is None or isinstance(stored, bool)
-            or stored in _SAVED_CUT_PLANS):
-        raise ValueError('Saved generation checkpoint has an unknown cut plan.')
+    plan = get_checkpoint_cut_plan(identity)
     get_layout_output_estimate(identity)
     validate_three_pass_checkpoint(checkpoint)
-    return get_source_cut_plan(identity), checkpoint, digest
+    return plan, checkpoint, digest
 
 
 def get_fresh_native_cut_plan(chunk_size, params):
@@ -4679,6 +4692,11 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                         "Saved progress was written with a different pass-2 keep scope; "
                         "it was preserved. Use Start over to begin again.")
                 else:
+                    if (isinstance(identity, dict)
+                            and identity.get("source_sha256") == fingerprint.get("source_sha256")):
+                        # Another job for this source may start over, but not on
+                        # a cut plan this build cannot read (#3646).
+                        get_checkpoint_cut_plan(identity)
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:
@@ -4875,7 +4893,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     plan = get_context_cut_plan(plan, chunk_size, params)
     if plan is None:
         if output_path and get_segment_auto_quote_policy(params):
-            plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            try:
+                plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            except UnreadableCutPlanError as error:
+                raise RuntimeError(str(error)) from error
             if saved is not None:
                 count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
         else:

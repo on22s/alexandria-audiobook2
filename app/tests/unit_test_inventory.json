@@ -11200,6 +11200,16 @@
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_second_script_reads_handle_replacement_after_initial_validation"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_suggestions_refuse_deep_scripts_before_applying_any_voice"
   ]
+  , "test_issue_3645_3646_checkpoint_markers": [
+    "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_a_direct_run_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_an_explicit_output_still_refuses"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_another_book_starts_over_whatever_plan_it_saved"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_every_route_asks_the_same_question_about_a_saved_plan"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_other_saved_runs_behave_as_before"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_progress_in_delta_shards_is_kept_too"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_default_output_command_line_refuses_and_names_the_file"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_worker_of_a_run_admitted_before_receipts_refuses"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
