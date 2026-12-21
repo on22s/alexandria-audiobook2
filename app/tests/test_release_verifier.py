@@ -494,18 +494,34 @@ class ReleaseVerifierTests(unittest.TestCase):
         self.assertIn(shown, captured.getvalue())
 
     def test_run_command_capture_output_passes_unittest_shard_to_validator(self):
-        passing = [sys.executable, "-c", "print('Ran 84 tests in 0.1s\\n\\nOK')"]
         failing = [sys.executable, "-c", "print('Ran 83 tests in 0.1s\\n\\nOK')"]
-        with contextlib.redirect_stdout(io.StringIO()):
-            count = verify_release.run_command(
-                "unit shard 1/6", passing, ".",
-                reject_unittest_skips=True, capture_output=True, unittest_shard=(1, 6))
-        self.assertEqual(84, count)
+        passing = [sys.executable, "-c", "print('Ran 84 tests in 0.1s\\n\\nOK')"]
         with contextlib.redirect_stdout(io.StringIO()), \
              self.assertRaisesRegex(ValueError, r"ran only 83 tests in shard 1/6, under the 84 floor"):
             verify_release.run_command(
                 "unit shard 1/6", failing, ".",
                 reject_unittest_skips=True, capture_output=True, unittest_shard=(1, 6))
+        with contextlib.redirect_stdout(io.StringIO()):
+            count = verify_release.run_command(
+                "unit shard 1/6", passing, ".",
+                reject_unittest_skips=True, capture_output=True, unittest_shard=(1, 6))
+        self.assertEqual(84, count)
+
+    def test_run_command_capture_output_rejects_skips_and_pins_single_shard_wording(self):
+        cases = (
+            ((1, 6), "Ran 84 tests in 0.1s\n\nOK (skipped=1)\n", r"1 skipped"),
+            ((1, 6), "Ran 84 tests in 0.1s\n\nFAILED (failures=1)\n", r"successful summary"),
+            ((1, 1), "Ran 499 tests in 0.1s\n\nOK\n",
+             r"ran only 499 tests in shard 1/1, under the 500 floor"),
+        )
+        for shard, output, pattern in cases:
+            command = [sys.executable, "-c", f"print({output!r}, end='')"]
+            with self.subTest(shard=shard, output=output), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 self.assertRaisesRegex(ValueError, pattern):
+                verify_release.run_command(
+                    f"unit shard {shard[0]}/{shard[1]}", command, ".",
+                    reject_unittest_skips=True, capture_output=True, unittest_shard=shard)
 
     def test_keyboard_interrupt_stops_child_group_before_propagating(self):
         class InterruptingOutput:

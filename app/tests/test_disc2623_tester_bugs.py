@@ -77,38 +77,14 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                 checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
                 manifest={"status": "complete", "diagnostic_failures": []},
             )
-            bg = Mock()
-            started_event = threading.Event()
-
-            def fake_run_process(*_args, **_kwargs):
-                started_event.set()
-                return 0
-
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
-                 patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None), \
-                 patch.object(script_router, "run_process", side_effect=fake_run_process) as run_proc:
-                result = script_router.start_script_generation(
-                    background_tasks=bg,
-                    input_file=str(book_b),
-                    request=script_router.GenerateScriptRequest(start_over=False),
-                )
-                self.assertTrue(started_event.wait(timeout=5), "start_over worker did not invoke run_process")
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline and (
-                    core.is_task_running("script", core.process_state) or "script" in core._task_claims
-                ):
-                    time.sleep(0.01)
+            result = self._start_and_wait(
+                root, uploads, script_path, book_b,
+                start_over=False, run_background=False,
+            )
             self.assertEqual(result.get("status"), "started")
             # The prior completed checkpoint must be replaced by fresh initial artifacts.
             new_cp = json.loads(Path(three_pass_checkpoint_path(str(script_path))).read_text(encoding="utf-8"))
             self.assertNotEqual(new_cp.get("stage"), "done")
-            run_proc.assert_called_once()
 
     def test_incomplete_prior_book_checkpoint_still_refuses_with_409(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,7 +108,8 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
                         request=script_router.GenerateScriptRequest(start_over=False),
                     )
             self.assertEqual(ctx.exception.status_code, 409)
-            self.assertIn("another or unverified selection", str(ctx.exception.detail))
+            self.assertIn("Start over discards the saved progress", ctx.exception.detail)
+            self.assertIn("discard_confirmation", ctx.exception.data)
 
     def test_legacy_checkpoint_without_selection_still_refuses_with_409(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -341,38 +318,16 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
             state[RECOVERY_CAST_INVALIDATED] = True
             state_path.write_text(json.dumps(state), encoding="utf-8")
-            started_event = threading.Event()
-
-            def fake_run_process(*_args, **_kwargs):
-                started_event.set()
-                return 0
-
-            with patch.object(script_router, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(script_router, "UPLOADS_DIR", str(uploads)), \
-                 patch.object(script_router, "CONFIG_PATH", str(root / "config.json")), \
-                 patch.object(core, "DATA_DIR", str(root)), \
-                 patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
-                 patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
-                 patch.object(script_router, "three_pass_refusal", return_value=None), \
-                 patch.object(script_router, "run_process", side_effect=fake_run_process):
-                result = script_router.start_script_generation(
-                    background_tasks=Mock(),
-                    input_file=str(book_b),
-                    request=script_router.GenerateScriptRequest(start_over=False),
-                )
-                self.assertTrue(started_event.wait(timeout=5))
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline and (
-                    core.is_task_running("script", core.process_state) or "script" in core._task_claims
-                ):
-                    time.sleep(0.01)
+            result = self._start_and_wait(
+                root, uploads, script_path, book_b,
+                start_over=False, run_background=False,
+            )
             self.assertEqual(result.get("status"), "started")
             updated_state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertNotIn(RECOVERY_CAST_INVALIDATED, updated_state)
 
-
-    def _start_and_wait(self, root, uploads, script_path, book_b, *, start_over):
+    def _start_and_wait(self, root, uploads, script_path, book_b, *,
+                        start_over, run_background=True, wait_timeout=5.0):
         started_event = threading.Event()
 
         def fake_run_process(*_args, **_kwargs):
@@ -387,23 +342,59 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
              patch.object(script_router, "load_app_config", return_value={"llm_mode": "manual"}), \
              patch.object(script_router, "get_active_llm_config", return_value={"model_name": "manual", "base_url": ""}), \
              patch.object(script_router, "three_pass_refusal", return_value=None), \
-             patch.object(script_router, "run_process", side_effect=fake_run_process):
-            # Start over runs its worker in a thread; a plain start queues it
-            # on the request's background tasks, so run those here.
-            background = BackgroundTasks()
+             patch.object(script_router, "run_process", side_effect=fake_run_process) as run_proc:
+            # Start over and auto-discard run their worker in a thread; a plain
+            # start queues it on the request's background tasks, so run those
+            # only when requested.
+            background = BackgroundTasks() if run_background else Mock()
             result = script_router.start_script_generation(
                 background_tasks=background,
                 input_file=str(book_b),
                 request=script_router.GenerateScriptRequest(start_over=start_over),
             )
-            asyncio.run(background())
-            self.assertTrue(started_event.wait(timeout=5))
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline and (
-                core.is_task_running("script", core.process_state) or "script" in core._task_claims
-            ):
+            if run_background:
+                asyncio.run(background())
+            self.assertTrue(
+                started_event.wait(timeout=wait_timeout),
+                "start_over worker did not invoke run_process",
+            )
+            deadline = time.monotonic() + wait_timeout
+            while core.is_task_running("script", core.process_state) or "script" in core._task_claims:
+                if time.monotonic() >= deadline:
+                    self.fail("script worker did not finish and release its claim before timeout")
                 time.sleep(0.01)
+            run_proc.assert_called_once()
         return result
+
+    def test_start_and_wait_fails_on_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, uploads, script_path, book_b = self._make_fixture(
+                tmp,
+                checkpoint={"stage": "done", "failed": None, "segmented": [], "named": [], "annotated": []},
+                manifest={"status": "complete", "diagnostic_failures": []},
+            )
+            with self.subTest(case="worker_never_starts"):
+                with patch.object(
+                    script_router, "start_script_generation", return_value={"status": "started"}
+                ):
+                    with self.assertRaisesRegex(AssertionError, "did not invoke run_process"):
+                        self._start_and_wait(
+                            root, uploads, script_path, book_b,
+                            start_over=False, run_background=False, wait_timeout=0.05,
+                        )
+            with self.subTest(case="worker_never_finishes"):
+                def start_without_release(**_kwargs):
+                    script_router.run_process(["noop"], "script")
+                    return {"status": "started"}
+
+                with patch.object(
+                    script_router, "start_script_generation", side_effect=start_without_release
+                ), patch.object(core, "is_task_running", return_value=True):
+                    with self.assertRaisesRegex(AssertionError, "did not finish and release its claim"):
+                        self._start_and_wait(
+                            root, uploads, script_path, book_b,
+                            start_over=False, run_background=False, wait_timeout=0.05,
+                        )
 
     def test_start_without_checkpoint_clears_recovery_cast_invalidated_flag(self):
         # No checkpoint and no explicit discard: a fresh run still sets a new
@@ -438,6 +429,38 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             state_path.write_text(json.dumps(state), encoding="utf-8")
             result = self._start_and_wait(root, uploads, script_path, book_b, start_over=True)
             self.assertEqual(result.get("status"), "started")
+
+    def test_start_over_ignores_edited_publication_of_discarded_checkpoint(self):
+        # Explicit discard (both Start over and auto-discard of a completed
+        # prior-book run) must skip _refuse_checkpoint_replay_over_edited_publication.
+        # Leave script_generation_base_sha256 unset so only the publication-replay
+        # guard at `not explicit_discard` is exercised.
+        cases = (
+            ("explicit_start_over", "annotate", True),
+            ("auto_discard_completed_other_book", "done", False),
+        )
+        for label, stage, start_over in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root, uploads, script_path, book_b = self._make_fixture(
+                    tmp,
+                    checkpoint={"stage": stage, "failed": None, "segmented": [], "named": [], "annotated": []},
+                    manifest={
+                        "status": "complete",
+                        "diagnostic_failures": [],
+                        "publication": {"script_sha256": "0" * 64},
+                    },
+                )
+                try:
+                    result = self._start_and_wait(
+                        root, uploads, script_path, book_b,
+                        start_over=start_over, run_background=False,
+                    )
+                except HTTPException as exc:
+                    self.fail(
+                        f"{label} must skip the edited-publication replay check "
+                        f"(got {exc.status_code}: {exc.detail})"
+                    )
+                self.assertEqual(result.get("status"), "started")
 
 
 class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
@@ -886,6 +909,124 @@ vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelS
   await ctx.applyStableVoiceSeeds();
   assert.strictEqual(posts.length, 0);
   assert.strictEqual(bannerHtml, '', 'refused click must not insert a banner');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_apply_refusal_after_mid_click_voices_reload_reenables_button_js(self):
+        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        harness = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const r1 = 'a'.repeat(64), r2 = 'b'.repeat(64), r3 = 'd'.repeat(64), tok = 'c'.repeat(64);
+const initialSeeds = [{name: 'OLD_CHAR', seed: 12345}];
+const reloadedSeeds = [{name: 'OLD_CHAR', seed: 12345}, {name: 'RELOADED_CHAR', seed: 67890}];
+let snapshotToReturn = {
+  book_token: tok, book_identity_token: 'id1', revision: r1, book_id: 'book2',
+  voices: [{name: 'NARRATOR', line_count: 1, config: {type: 'custom', voice: 'Aiden', seed: '5'}}],
+  seed_changes: initialSeeds
+};
+const posts = [], toasts = [];
+let bannerHtml = '';
+const existingBanner = {
+  get outerHTML() { return bannerHtml; },
+  set outerHTML(v) { bannerHtml = v; },
+  remove() { bannerHtml = ''; }
+};
+const container = {
+  _html: '',
+  get innerHTML() { return this._html; },
+  set innerHTML(v) { this._html = v; bannerHtml = v; },
+  querySelector(sel) { return sel === '[data-voice-seed-repair="1"]' && bannerHtml ? existingBanner : null; },
+  insertAdjacentHTML(_pos, html) { bannerHtml = html; }
+};
+let queuedWrite = null;
+const ctx = {
+  window: null, console, performance: {now: () => 0},
+  localStorage: {getItem: () => null, setItem: () => {}, removeItem: () => {}},
+  document: {getElementById: id => id === 'voices-list' ? container : null},
+  currentBookFilename: 'book2.json', _bookSelectionEpoch: 1,
+  _voiceResourcesRefreshedAt: -Infinity, _voiceRecoveryDrafts: [],
+  _voiceSaveSnapshot: null, _voiceCardsRevision: null, _voiceCardsBookToken: null,
+  _voiceDraftRecord: null, _voiceDraftStorageError: false, _voiceStatusClearTimer: null,
+  clearTimeout: () => {},
+  createSerializedSaveQueue: opts => {
+    queuedWrite = opts.write;
+    return {isDirty: () => false, getRevision: () => 0};
+  },
+  removeVoiceDraftRecord: () => {}, saveVoiceDraftRecord: () => {},
+  escapeHtml: s => String(s),
+  t: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  formatUiSafetyText: (k, e, v = {}) => Object.keys(v).reduce((s, n) => s.split('{' + n + '}').join(String(v[n])), String(e)),
+  tSafety: (k, e) => ({primary: e, secondary: null}),
+  uiMessageMarkup: (k, e) => e,
+  showToast: (m, kind) => toasts.push({m, kind}),
+  renderVoiceDrafts: () => {}, ensureVoiceRosterCache: () => {},
+  getVoiceListFocusSnapshot: () => null, getVoicePanelSnapshot: () => null,
+  restoreVoicePanels: () => {}, restoreVoiceListFocus: () => {},
+  getStateVoiceCardsMarkup: () => '',
+  refreshVoicesScope: () => {}, updateNarratorPreviewFields: () => {},
+  loadCastLibrary: async () => {}, renderReadyCount: () => {}, onToggleHideReady: () => {},
+  createVoiceCard: () => '<article>card</article>',
+  flushVoiceSaves: async () => {}, saveVoicesDebounced: () => {},
+  API: {
+    get: async url => url === '/api/voice_config/snapshot' ? snapshotToReturn : [],
+    post: async (url, data) => {
+      posts.push({url, data});
+      if (url === '/api/voice_config/save') {
+        return {status: 'saved', revision: r2, book_token: tok, seed_changes: initialSeeds};
+      }
+      if (url === '/api/voice_config/seed_unseeded') {
+        return {status: 'saved', changes: reloadedSeeds, backup: 'voice_config.json.bak-1'};
+      }
+      throw new Error('Unexpected POST ' + url);
+    }
+  }
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+vm.runInContext(cut('function showActionError(', 'function showConfirm('), ctx);
+vm.runInContext(cut('async function refreshVoiceMetadata()', 'let _voiceResourcesRefreshedAt ='), ctx);
+vm.runInContext(cut('let _voiceResourcesRefreshedAt =', 'function getVoicePanelSnapshot('), ctx);
+vm.runInContext(cut('function getVoiceCardMetadata(', 'function createVoiceCard('), ctx);
+vm.runInContext(cut('async function loadVoices(', 'window.selectVoiceVersion ='), ctx);
+vm.runInContext(cut('const voiceSaveQueue = createSerializedSaveQueue(', 'function saveVoicesDebounced('), ctx);
+(async () => {
+  await ctx.loadVoices();
+  await queuedWrite({book_token: tok, voices: {NARRATOR: {type: 'custom', voice: 'Aiden', seed: '5'}}});
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerBookToken', ctx), tok);
+  assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerRevision', ctx), r2);
+  const origLoadVoices = ctx.loadVoices;
+  snapshotToReturn = { ...snapshotToReturn, revision: r3, seed_changes: reloadedSeeds };
+  let reloadRan = false;
+  ctx.flushVoiceSaves = async () => {
+    if (!reloadRan) {
+      reloadRan = true;
+      await origLoadVoices();
+      assert(/applyStableVoiceSeeds\(\)"\s+disabled/.test(bannerHtml),
+        'Reload while Apply waits renders the banner button disabled');
+      assert.strictEqual(vm.runInContext('_voiceCardsBookToken', ctx), tok);
+      assert.strictEqual(vm.runInContext('_voiceSeedRepairBannerBookToken', ctx), null,
+        'Reload resets _voiceSeedRepairBannerBookToken to null');
+    }
+  };
+  await ctx.applyStableVoiceSeeds();
+  assert.strictEqual(reloadRan, true, 'Mid-click reload must have run');
+  assert.strictEqual(posts.filter(p => p.url === '/api/voice_config/seed_unseeded').length, 0,
+    'Mid-click reload that changes seed_changes must refuse that click');
+  assert.strictEqual(toasts.at(-1).kind, 'error');
+  assert(bannerHtml.includes('RELOADED_CHAR'), 'Refreshed banner must list reloaded seed suggestions');
+  assert(!/applyStableVoiceSeeds\(\)"\s+disabled/.test(bannerHtml),
+    'Refused click after mid-click Voices reload must not leave Apply button disabled');
+  assert(/applyStableVoiceSeeds\(\)"\s*>/.test(bannerHtml),
+    'Apply button must be enabled in refreshed banner without another reload');
+  await ctx.applyStableVoiceSeeds();
+  const seedPost = posts.filter(p => p.url === '/api/voice_config/seed_unseeded').at(-1);
+  assert(seedPost, 'Next click after reviewing reloaded banner must POST /api/voice_config/seed_unseeded');
+  assert.strictEqual(seedPost.data.revision, r3);
+  assert.strictEqual(toasts.at(-1).kind, 'success');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         res = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)

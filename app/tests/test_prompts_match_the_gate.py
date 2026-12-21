@@ -60,7 +60,11 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
         # #3331: quoted thought and mimicry are the character's speech turn. The rule
         # names no tags and gives no example tags: a version that did made the model
         # drop the comma before the closing quote, which the gate rejects.
-        rule = next(line for line in self.prompt.splitlines() if line.startswith("7. "))
+        rule = next((line for line in self.prompt.splitlines() if line.startswith("7. ")), None)
+        self.assertIsNotNone(
+            rule,
+            "default_prompts_segment.txt is missing rule 7 ('7. ...') for quoted thought and mimicry",
+        )
         self.assertIn("Thought and mimicry inside quote marks are speech", rule)
         self.assertIn("SPOKEN entry", rule)
         for unwanted in ('("', "NARRATOR", "title"):
@@ -121,12 +125,22 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 self.assertIn(expected_rule, messages[0]["content"])
 
     def test_pre_rule7_checkpoint_does_not_resume_silently_under_new_prompt(self):
+        import contextlib
+        import json
+        import sys
         import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
         from unittest.mock import patch
 
+        import core
         import default_prompts
         import three_pass_generate as tp
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
         from generate_script import LLMGenParams
+        from routers import script
+        from utils import atomic_json_write
 
         sys_prompt, usr_prompt = default_prompts.load_segment_prompts()
         old_lines = [line for line in sys_prompt.splitlines() if not line.startswith("7. ")]
@@ -134,6 +148,11 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
         self.assertNotEqual(sys_prompt, old_sys_prompt)
 
         source = 'She sat down. "I should leave now," Mara thought.'
+        segments = [
+            {"type": "NARRATOR", "text": "She sat down."},
+            {"type": "SPOKEN", "text": "I should leave now,"},
+            {"type": "NARRATOR", "text": "Mara thought."},
+        ]
         params = LLMGenParams(segmentation="llm")
         new_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
         with patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
@@ -149,6 +168,143 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
             self.assertIsNotNone(tp._load_three_pass_checkpoint(out_path, old_fp, chunk_count=1))
             self.assertIsNone(tp._load_three_pass_checkpoint(out_path, new_fp, chunk_count=1))
             self.assertTrue(os.path.exists(tp.three_pass_checkpoint_path(out_path)))
+
+        class _StoppedInStep2(BaseException):
+            pass
+
+        def _stub_client():
+            def create(**kwargs):
+                if "speaker" in json.dumps(kwargs.get("messages", [])).lower():
+                    raise _StoppedInStep2()
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(segments)),
+                        finish_reason="stop",
+                    )],
+                    usage=None,
+                )
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        claim_id = "b" * 32
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            root = Path(tmp)
+            (root / "uploads").mkdir()
+            (root / "uploads" / "book.txt").write_text(source, encoding="utf-8")
+            config_path = root / "config.json"
+            atomic_json_write({
+                "llm_mode": "local",
+                "generation": {"three_pass_chunk_size": 50000, "three_pass_segmentation": "llm"},
+                "llm": {
+                    "model_name": "test-model",
+                    "context_length": 262144,
+                    "base_url": "http://localhost:1234/v1",
+                    "retry_initial_delay_seconds": 0,
+                },
+            }, config_path)
+            output_path = root / "annotated_script.json"
+            states = {"script": {"running": False, "logs": [], "cancel": False}}
+            scheduled = []
+
+            def _reserve(_name, **_kwargs):
+                core._task_claims["script"] = {"id": claim_id, "phase": "pending"}
+                return claim_id
+
+            for target, name, value in (
+                (script, "DATA_DIR", str(root)),
+                (core, "DATA_DIR", str(root)),
+                (script, "SCRIPT_PATH", str(output_path)),
+                (script, "CONFIG_PATH", str(config_path)),
+                (script, "UPLOADS_DIR", str(root / "uploads")),
+                (script, "SCRIPTS_DIR", str(root / "scripts")),
+                (core, "API_LOG_DIR", str(root)),
+                (core, "process_state", states),
+                (script, "process_state", states),
+                (core, "_task_claims", {}),
+                (core, "_gpu_leases", {}),
+            ):
+                stack.enter_context(patch.object(target, name, value))
+            for target, name, options in (
+                (script, "check_global_gpu_lock", {}),
+                (script, "get_active_reasoning_effort", {"return_value": None}),
+                (script, "reserve_background_task", {"side_effect": _reserve}),
+                (script, "register_claimed_background_task",
+                 {"side_effect": lambda *args, **kwargs: scheduled.append(args)}),
+                (core, "acquire_gpu_lock", {"return_value": None}),
+                (tp, "get_runtime_data_dir", {"return_value": str(root)}),
+            ):
+                stack.enter_context(patch.object(target, name, **options))
+            stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}))
+            app = FastAPI()
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            app.include_router(script.router)
+            client = stack.enter_context(TestClient(app))
+            stack.enter_context(contextlib.redirect_stdout(stack.enter_context(open(os.devnull, "w"))))
+
+            selected = client.post("/api/uploads/select", json={"filename": "book.txt"})
+            self.assertEqual(200, selected.status_code, selected.text)
+
+            with (
+                patch.object(default_prompts, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
+                patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
+                patch.object(script, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)),
+            ):
+                started = client.post("/api/generate_script", json={})
+                self.assertEqual(200, started.status_code, started.text)
+                command = scheduled.pop()[4]
+                with patch.object(sys, "argv", [command[0]] + list(command[3:])):
+                    try:
+                        tp.main(client_factory=lambda *_args: _stub_client())
+                    except (_StoppedInStep2, SystemExit):
+                        pass
+                core._task_claims.pop("script", None)
+                states["script"]["running"] = True
+                core._task_claims["script"] = {"id": claim_id, "phase": "started"}
+                with patch.object(script, "_cancel_task", return_value={"status": "cancelled"}):
+                    cancelled = client.post("/api/generate_script/cancel", json={})
+                self.assertEqual(200, cancelled.status_code, cancelled.text)
+                states["script"]["running"] = False
+                core._task_claims.pop("script", None)
+
+            checkpoint_path = Path(tp.three_pass_checkpoint_path(str(output_path)))
+            self.assertTrue(checkpoint_path.is_file(), "pre-rule-7 checkpoint must exist before retry")
+            checkpoint_before = checkpoint_path.read_bytes()
+
+            def _run_files():
+                return {
+                    path: path.read_bytes()
+                    for path in root.rglob("*")
+                    if path.is_file() and "logs" not in path.parts and path.suffix != ".log"
+                }
+
+            files_before = _run_files()
+            self.assertEqual([], scheduled)
+
+            retry = client.post("/api/generate_script/retry", json={})
+            self.assertEqual(409, retry.status_code, retry.text)
+            body = retry.json()
+            self.assertEqual("safety.generation.recovery_identity_refusal", body.get("message_key"), body)
+            detail = body.get("detail", "")
+            self.assertIn("do not belong to the same saved run", detail, body)
+            self.assertIn("checkpoint was preserved", detail, body)
+            self.assertTrue(checkpoint_path.is_file(), "checkpoint file must remain on disk after 409")
+            self.assertEqual(checkpoint_before, checkpoint_path.read_bytes())
+            self.assertEqual(files_before, _run_files())
+            self.assertEqual([], scheduled)
+
+            diag_log = root / "logs" / "api" / "diagnostics-latest.log"
+            self.assertTrue(diag_log.is_file(), "expected recovery_refused diagnostic log")
+            refusals = [
+                json.loads(line)["run"]
+                for line in diag_log.read_text(encoding="utf-8").splitlines()
+                if json.loads(line)["stage"] == "recovery_refused"
+            ]
+            self.assertEqual(
+                [("identity", "receipt.fingerprint.settings_sha256")],
+                [(record.get("refusal"), record.get("field")) for record in refusals],
+                refusals,
+            )
+            self.assertNotEqual(refusals[0].get("expected"), refusals[0].get("found"), refusals)
+            self.assertEqual({}, core._task_claims)
 
 
 class Pass2PromptLabelsEveryEntry(unittest.TestCase):

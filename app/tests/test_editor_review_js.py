@@ -99,7 +99,9 @@ assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losse
 ''')
 
     def test_refused_pronunciation_dismissal_explains_why_and_refreshes(self):
-        self.run_js(r'''
+        for reply in ('{dismissed:false}', '{}', 'null'):
+            with self.subTest(reply=reply):
+                self.run_js(r'''
 const snapshot = facts(), list = document.getElementById('editor-quality-list');
 for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
 snapshot.pronunciation_rule_losses = [{uid:'old-a', line:1, reason:'no_unique_match'}];
@@ -108,13 +110,14 @@ let gets = 0;
 context.API.get = async () => { gets++; return snapshot; };
 context.API.post = async () => {
     snapshot.pronunciation_losses_revision = '4'.repeat(64);
-    return {dismissed:false};
+    return ''' + reply + r''';
 };
 await context.refreshEditorReview();
 const beforeGets = gets;
 context.showConfirm = async () => true;
 list.querySelector('button').fire('click'); await tick();
 assert.strictEqual(gets, beforeGets + 1);
+assert.strictEqual(errors.length, 0);
 assert.strictEqual(toasts.length, 1);
 assert.strictEqual(toasts[0][1], 'warning');
 assert(toasts[0][0].includes('changed'));
@@ -214,9 +217,15 @@ context.API.post = async () => new Promise((_resolve, reject) => { rejectPost = 
 context.showConfirm = async () => true;
 await context.refreshEditorReview();
 const beforeSameBookGets = gets;
+const failure = Object.assign(new Error('synthetic failure'), {status: 500});
 list.querySelector('button').fire('click'); await tick();
-rejectPost(Object.assign(new Error('synthetic failure'), {status: 500})); await tick();
+rejectPost(failure); await tick();
 assert.strictEqual(errors.length, 1);
+assert.strictEqual(errors[0].length, 4);
+assert.strictEqual(errors[0][0], 'Could not dismiss the pronunciation warnings.');
+assert.strictEqual(errors[0][1], failure);
+assert.strictEqual(errors[0][2], 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.');
+assert.strictEqual(errors[0][3], 'warning');
 assert.strictEqual(gets, beforeSameBookGets + 1);
 errors.length = 0;
 list.querySelector('button').fire('click'); await tick();
@@ -323,6 +332,78 @@ await context.refreshEditorReview();
 assert.strictEqual(list.querySelectorAll('button').length, 0);
 assert.strictEqual(list.children.length, 1);
 assert(list.children[0].textContent.includes('unavailable'));
+''')
+
+    def test_damaged_pronunciation_report_with_revision_can_be_dismissed_and_refuses_stale(self):
+        self.run_js(r'''
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{reason:'unavailable'}];
+snapshot.pronunciation_losses_revision = '1'.repeat(64);
+let gets = 0;
+const posts = [];
+context.API.get = async () => { gets++; return snapshot; };
+context.showConfirm = async () => true;
+await context.refreshEditorReview();
+assert.strictEqual(list.children.length, 2);
+assert(list.children[0].textContent.includes('unavailable'));
+assert(list.querySelector('button').textContent.includes('Dismiss'));
+
+snapshot.pronunciation_losses_revision = '2'.repeat(64);
+await context.refreshEditorReview();
+context.API.post = async (url, body) => {
+    posts.push([url, body.expected_book_token, body.expected_revision]);
+    return {dismissed: false};
+};
+const beforeRefusedGets = gets;
+list.querySelector('button').fire('click'); await tick();
+assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, '2'.repeat(64)]]);
+assert.strictEqual(gets, beforeRefusedGets + 1);
+assert.strictEqual(toasts.length, 1);
+assert.strictEqual(toasts[0][1], 'warning');
+assert(toasts[0][0].includes('unavailable'));
+
+toasts.length = 0;
+posts.length = 0;
+context.API.post = async (url, body) => {
+    posts.push([url, body.expected_book_token, body.expected_revision]);
+    snapshot.pronunciation_rule_losses = [];
+    snapshot.pronunciation_losses_revision = null;
+    return {dismissed: true};
+};
+list.querySelector('button').fire('click'); await tick();
+assert.deepStrictEqual(posts, [['/api/chunks/quality/dismiss-pronunciation-losses', snapshot.book_token, '2'.repeat(64)]]);
+assert.strictEqual(toasts.length, 0);
+assert.strictEqual(list.querySelectorAll('button').length, 0);
+assert(list.textContent.includes('No saved findings'));
+''')
+
+    def test_dismissal_busy_task_error_uses_busy_recovery_guidance(self):
+        for key in ('error.task.already_running', 'error.task.gpu_busy', 'error.other', 'error.task.gpu_busy.extra'):
+            with self.subTest(key=key):
+                self.run_js(r'''
+const messageKey = ''' + repr(key) + r''';
+const snapshot = facts(), list = document.getElementById('editor-quality-list');
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.pronunciation_rule_losses = [{reason:'unavailable'}];
+snapshot.pronunciation_losses_revision = '7'.repeat(64);
+let gets = 0;
+context.API.get = async () => { gets++; return snapshot; };
+context.showConfirm = async () => true;
+const failure = Object.assign(new Error('Task busy'), {status: 400, messageKey});
+context.API.post = async () => { throw failure; };
+await context.refreshEditorReview();
+const beforeGets = gets;
+list.querySelector('button').fire('click'); await tick();
+assert.strictEqual(gets, beforeGets + 1);
+assert.strictEqual(errors.length, 1);
+assert.strictEqual(errors[0][0], 'Could not dismiss the pronunciation warnings.');
+assert.strictEqual(errors[0][1], failure);
+assert.strictEqual(errors[0][3], 'warning');
+const expected = (messageKey === 'error.task.already_running' || messageKey === 'error.task.gpu_busy')
+    ? 'Wait for the running task to finish, then try again.'
+    : 'Review snapshot changed or edits are pending. Save or discard edits, then refresh review.';
+assert.strictEqual(errors[0][2], expected);
 ''')
 
     def test_pending_clear_does_not_block_the_same_uid_for_another_speaker_or_book(self):

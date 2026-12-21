@@ -70,10 +70,17 @@ single promotion score.
 ## Attribution adapters (LLM LoRA, `app/experiments/distill_train.py` and the per-model cloud trainers)
 
 **Every adapter row below was trained on the DEFAULT prompt shape** unless its
-recipe says otherwise: `build_examples` renders each training row through
-`load_attribute_prompts()` (the shipped system prompt plus the
-`ESTABLISHED ROSTER: ... / ENTRIES: [{"n", "type", "text", previous_context,
-next_context}]` user format), so the adapter learns that input shape along
+recipe says otherwise: `build_examples()` renders each training row through
+`load_attribute_prompts()`, which returns the shipped system prompt and a user
+template with `{roster}` and `{batch}` placeholders: an
+`ESTABLISHED ROSTER: {roster}` line, an instruction line asking for
+`{"n","speaker"}` per entry without repeating the text (escaped as
+`{{"n","speaker"}}` in `app/default_prompts_attribute.txt` for `str.format`),
+and `{batch}` (there is no `ENTRIES:` heading). The JSON input shape `[{"n", "type", "text", ...}]`
+with optional `previous_context` and `next_context` objects is rendered by
+`build_examples()` in `app/experiments/distill_train.py`, which formats
+`{roster}` from `r["roster"]` (or `"(none yet)"`) and `{batch}` as
+`json.dumps([entry], ensure_ascii=False)`. The adapter learns that input shape along
 with the task. Serve it under a different prompt and the gain does not carry:
 the rights-clean adapter (+11.7 on its own prompt) under `--prompt-variant
 michel` with reasoning low: **75.8 to 72.9, −2.9** (+73/−95, p=0.10, four books;
@@ -116,7 +123,7 @@ still holds ~62 GB of bf16 experts.
 | Gemma4-12B | "mixed-multin": the same 23-file set and seed with `task4k_multin_20260910` in place of the single-entry `task4k_20260902` (adapter `mixed-multin-r16-seed2`) | **keeps the contract, does not help**: 68.7 to 65.0, −3.6 (+88/−116, p=0.058), 14 LoRA rows blank | `lora_serving_eval__gemma4-12b-mixed-multin-r16-seed2-tnr4-product-batch25-mt4096-20260914.json` | with the row above, a one-file A/B: multi-entry training data is what keeps a 25-entry reply (4.2 to 65.0 answered-and-scored). Different box and run (772 vs 768 rows, base 68.7 vs 70.6), so compare the collapse, not the deltas |
 | Muse-Glimmer-30B | task4k-multin template-fixed, seed 2 (2026-09-11): 1 epoch, max_len 4096, lr 2e-4, r16 α16, bf16 LoRA on the HF model (A100 80 GB; the 30B in bf16 does not fit a 48 GB card), `muse_tplfix_queue_20260911b.sh`; served on llama.cpp `b6b003d2c` with the row below | works at the product window: 72.4 to 76.8, **+4.4** (+112/−78, p=0.016), LoRA arm 768/768 answered | `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoningnone-20260913.json` | first Muse adapter measurable at batch 25; the base arm still leaves 89 windows unanswered (46 PassExhausted), which is Muse reasoning past the schema, not the adapter. Earlier batch-1 numbers (54.2 to 61.6 task4k, to 59.9 mixed) are batch-1 signal only |
 | Qwen3-14B | hardcases only: 1,271 curated rows (`train_hardcases_split_nonmajor.jsonl`), 2026-09-11 adapter | works at the product window: 61.7 to 66.4, **+4.7** (+104/−68, p=0.007) | `lora_serving_eval__qwen3-14b-hardcases-a6000-product-batch25-20260913.json` | 7% of the "mixed" set's rows for 60% of its +7.8; a small curated set carries most of the skill (Maekawa et al., LREC 2026), not all of it |
-| Qwen3.8-27B | author-held-out balanced PDNC adapter, served on llama.cpp `b6b003d2c`, free-form JSON | **superseded: an instrument result** (54 blank LoRA rows were the deficit; see "Negatives that were setup defects"): read as 79.8 to 77.0, −2.9 (+33/−55, p=0.025), 54 LoRA rows blank | `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-latest-20260913.json` | the loss is the output contract, not the adapter (see the next row); do not ship on batch-1 evidence |
+| Qwen3.8-27B | author-held-out balanced PDNC adapter, served on llama.cpp `b6b003d2c`, free-form JSON | **superseded: an instrument result** (54 blank LoRA rows were the deficit; see "Negatives that were setup defects"): read as 79.8 to 77.0, −2.9 (+33/−55, p=0.025), 54 LoRA rows blank | `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-latest-20260913.json` | the loss is the output contract, not the adapter; see the next row. Do not ship on batch-1 evidence |
 | Qwen3.8-27B | same adapter, same server, **request-level JSON schema** (2026-09-14) | null: 81.4 to 82.6, +1.2 (+37/−28, p=0.32), **0 blank rows** in either arm (was 14 base / 54 LoRA) | `lora_serving_eval__qwen38-author-heldout-balanced-tnr0-product-batch25-jsonschema-latest-20260914.json` | the schema recovers every blank window and moves the base arm +12 too; the "hurts" verdict above was an output-contract failure read as an adapter failure |
 | Qwen3-14B | "mixed" adapter (the works row above) + JSON schema + minor-speaker rule, tnr-1 A100, clean gold (2026-09-14) | works, replicated: 63.5 to 72.0, **+8.5** (+122/−57, p=1.3e-6); per book seriesb 287 to 318, setcx18 61 to 65, seriesa16 75 to 95, owari 65 to 75 | `lora_serving_eval__qwen3-14b-mixed-tnr1-cleangold-hint-schema-reasoning-none-20260914.json` (checkpoint; the artifact write refused a partial EXPERIMENT_ENV and is being finalised) | second measurement of the only works row, on a different box and the corrected gold; reasoning-on arm pending |
 | Muse-Glimmer-30B base, reasoning low | no adapter, UD-Q3_K_XL, `--reasoning on --reasoning-format deepseek --chat-template-kwargs '{"reasoning_strength":"low"}'` + request-level JSON schema + the shipped minor-speaker rule, llama.cpp `b6b003d2c`, max_tokens 4096 | **works, four books: 81.5%** (626/768, 0 blank rows): seriesb03 86.0, setcx18 73.9, seriesa16 82.0, seriesd3 74.7; Qwen3-14B base on the same rows 63.0 (71.9/67.0/56.4/45.1), its best adapter 68.8 | `lora_serving_eval__muse-glimmer-30b-task4k-multin-tplfix-seed2-tnr0-product-batch25-q3-jsonschema-reasoninglow-baseonly-hint-20260914.json` (`--base-only`; the tag names the adapter the server was launched for, which the base arm never touches) | the highest attribution number in the tree, from the base model alone; one seed, temperature 0, the four light novels only. ~44 s per 25-line window on an A6000. Serving on the product's own RX 9070 XT (16 GB): the same file offloads fully at 16k context with q8 KV, 28 tok/s (smoke 2026-09-14; the four-book local run is `run_chains/muse_local_reasoninglow_20260914.sh`). Replicated: 81.1 locally (623/768, per-book artifacts 2026-09-14), 81.4 locally on llama.cpp-hip 0.4.1-dev (`local-12h-muse-base-20260916`). Reasoning **medium** 80.6 (+31/−38, p=0.47 vs low): no gain, slower. Out of genre: 86.9% on the 1,213 PDNC minor-speaker rows (`two_stage_attribution__usual_suspects_muse_reasoninglow_mt4096_20260914.json`; Qwen 57.2 on the same rows) |
@@ -127,8 +134,9 @@ still holds ~62 GB of bf16 experts.
 
 | setting | value | status | evidence | notes |
 |---|---|---|---|---|
-| **roster-line echo undone at the read point (2026-09-20)** | a reply speaker of the form `EMMA (also: EMMA WOODHOUSE, MISS WOODHOUSE)` (the roster entry copied whole instead of its main form, rule 6) is read as `EMMA` by `pass_quality.strip_roster_alias_echo`, in both the pass-2 gate and the binding in `attribute_batch`; the reply itself is not rewritten and the harness keeps scoring the raw string | measured on the PDNC two-book fixture (663 rows, adapter arm, reasoning on): **A3B IQ3_XXS adapter 77.5 raw to 88.7 with the tail stripped** (79 rows echoed; base 87.9), **IQ1_M reasoning-off 81.0 to 87.5** (52 rows; base 84.2); on IQ2_XXS 1 row, on the four-book fixture 0–2 rows, on the Qwen3.8 adapter 0. Before this the string failed `is_attested_name`, the batch burned its retries and the lines shipped UNKNOWN | `cloud_pull_20260920/lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-pdnc2lite-michel2_full-reasoningon-schema-20260917.json`, `…iq1m…pdnc2lite…reasoningoff…`; `app/tests/test_roster_alias_echo.py` | the raw number is what the adapter does and goes on its card; the stripped number is what the product now ships. Only fixtures whose rosters carry aliases can show it (the four-book rosters have few) |
-| **pass-2 `michel2` opening reworded (2026-09-19, issues #616)** | `MICHEL2_SYSTEM` now opens "You label EVERY marked entry … narration entries, marked [n], are always NARRATOR; spoken lines … get the roster name", and the RULES line says "narration entries included"; the seven decision rules and the passage format are unchanged. **2026-09-20 (#623):** the output-contract sentence now says `n` is a JSON integer and shows `{"n": 0, "speaker": "NARRATOR"}` because a schema-less transport returned `"n":"8"`; the gate also reads a digit string as its integer | **re-measured 2026-09-20 on the shipped base: 90.5 to 90.5** (695/768 both times, Muse Q3, reasoning low, same box/binary/fixture; harness 95dd670 + one commit carrying only the prompt text, `5e905c0` on tnr-1). Per book the two texts differ (setcx18 87.5 to 80.7, seriesa16 85.7 to 92.5, owari 93.8 to 92.0, seriesb 91.4 to 91.4), so the total is a coincidence of offsetting moves, not a null on every book; the 90.5 stands for both texts. Every michel2/michel2_full/michel2_shot score elsewhere in this file was taken with the previous opening ("You assign speaker names to the spoken lines…"), which made models drop the [n] entries (caught by `index_head_check`, retried locally, redone by hand in manual transport); `michel2_shot` re-measured the same way on 2026-09-20: **86.5 to 88.0** (664 to 676 of 768, 0 blank in both, paired +36/−24 across all 768 shared rows, two-sided sign test p=0.16). It is offsetting per book like `michel2_full`, but it moves *different* books: owari 82.1 to 93.8, seriesa16 87.2 to 82.7, seriesb 89.9 to 89.6, setcx18 78.4 to 78.4. Neither re-measure changes what ships: `michel2_full` stays the product default at 90.5, above `michel2_shot`'s 88.0 under the same text | `app/attribution_prompt_variants.py`, `test_prompts_match_the_gate.py`; `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` vs `…-replication-20260917.json`; `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` vs `…-replication-20260917.json` | the probe-branch harness carries its own prompt copy, so the artifacts remain valid for the text they measured |
+| **roster-line echo undone at the read point (2026-09-20)** | a reply speaker of the form `EMMA (also: EMMA WOODHOUSE, MISS WOODHOUSE)`, the roster entry copied whole instead of its main form (rule 6), is read as `EMMA` by `pass_quality.strip_roster_alias_echo`, in both the pass-2 gate and the binding in `attribute_batch`; the reply itself is not rewritten and the harness keeps scoring the raw string | measured on the PDNC two-book fixture (663 rows, adapter arm, reasoning on): **A3B IQ3_XXS adapter 77.5 raw to 88.7 with the tail stripped** (79 rows echoed; base 87.9), **IQ1_M reasoning-off 81.0 to 87.5** (52 rows; base 84.2); on IQ2_XXS 1 row, on the four-book fixture 0–2 rows, on the Qwen3.8 adapter 0. Before this the string failed `is_attested_name`, the batch burned its retries and the lines shipped UNKNOWN | `cloud_pull_20260920/lora_serving_eval__qwen36-35b-a3b-iq3xxs-rightsclean-michel2-adapter-tnr0-pdnc2lite-michel2_full-reasoningon-schema-20260917.json`, `…iq1m…pdnc2lite…reasoningoff…`; `app/tests/test_roster_alias_echo.py` | the raw number is what the adapter does and goes on its card; the stripped number is what the product now ships. Only fixtures whose rosters carry aliases can show it (the four-book rosters have few) |
+| **pass-2 `michel2` opening reworded (2026-09-19, issues #616)** | `MICHEL2_SYSTEM` now opens "You label EVERY marked entry … narration entries, marked [n], are always NARRATOR; spoken lines … get the roster name", and the RULES line says "narration entries included"; the seven decision rules and the passage format are unchanged. **2026-09-20 (#623):** the output-contract sentence now says `n` is a JSON integer and shows `{"n": 0, "speaker": "NARRATOR"}` because a schema-less transport returned `"n":"8"`; the gate also reads a digit string as its integer | **re-measured 2026-09-20 on the shipped base: 90.5 to 90.5** (695/768 both times, Muse Q3, reasoning low, same box/binary/fixture; harness 95dd670 + one commit carrying only the prompt text, `5e905c0` on tnr-1). Per book the two texts differ: setcx18 87.5 to 80.7, seriesa16 85.7 to 92.5, owari 93.8 to 92.0, seriesb 91.4 to 91.4. So the total is a coincidence of offsetting moves, not a null on every book; the 90.5 stands for both texts. Every michel2/michel2_full/michel2_shot score elsewhere in this file was taken with the previous opening ("You assign speaker names to the spoken lines…"), which made models drop the [n] entries (caught by `index_head_check`, retried locally, redone by hand in manual transport); `michel2_shot` re-measured the same way on 2026-09-20: **86.5 to 88.0** (664 to 676 of 768, 0 blank in both, paired +36/−24 across all 768 shared rows, two-sided sign test p=0.16). It is offsetting per book like `michel2_full`, but it moves *different* books: owari 82.1 to 93.8, seriesa16 87.2 to 82.7, seriesb 89.9 to 89.6, setcx18 78.4 to 78.4. Neither re-measure changes what ships: `michel2_full` stays the product default at 90.5, above `michel2_shot`'s 88.0 under the same text | `app/attribution_prompt_variants.py`, `test_prompts_match_the_gate.py`; `lora_serving_eval__muse-michel2full-low-tnr1-cleangold-reworded-20260920.json` vs `…-replication-20260917.json`; `lora_serving_eval__muse-michel2shot-low-tnr1-cleangold-reworded-20260920.json` vs `…-replication-20260917.json` | the probe-branch harness carries its own prompt copy, so the artifacts remain valid for the text they measured |
+| **pass-1 quoted thought and mimicry treated as speech (2026-12-18, #3331, PR #3465)** | rule 7 in `app/default_prompts_segment.txt` states that thought and mimicry inside quote marks are that character's `SPOKEN` entry, matching quoted dialogue; rule 7 names no tags and gives no example tags | measured in PR #3465 on public PDNC chunks with Qwen4 (blind GPU study): among chunks both versions accepted, 7 quoted-thought and mimicry cases fixed and none broken (`p = 0.016`); overall, Step 1 accepted 114 of 133 chunks versus 111 on main | PR #3465 (commit `95c83131f`, merged in `8f35488c7`); `app/default_prompts_segment.txt`; `app/tests/test_prompts_match_the_gate.py`. The study artifact is not tracked in this repository; these overall numbers come from PR #3465. | no per-book breakdown is recorded here; adding example tags caused the model to drop the comma before the closing quote, which the gate rejects |
 | **pass-1 formatting-only units dropped at the read point (2026-09-20, #628)** | a unit whose text is only whitespace (`{"type":"NARRATOR","text":"\n"}`, the line break between two quotations) is dropped by `three_pass_generate.drop_whitespace_entries` before the gate, **only when the source between its neighbours is itself just whitespace and quote marks**; any other empty unit still reaches the gate's `empty_text` finding (finding #7 stands: an empty unit may be a lost line). Rule 4 of the pass-1 prompt now says never to emit one | works by construction; `test_issue_628_whitespace_entries.py` runs the issue's reply through the drop and the gate, and keeps a lost-line case that must still fail | `app/three_pass_generate.py`, `app/default_prompts_segment.txt` | recorded as `dropped_whitespace_entry` in the repair changes; no attribution number moves |
 | **pass-1 prompt matched to its gate (2026-09-19, issues #609/#610)** | rule 5 no longer asks for TTS normalisation ("3rd" to "third" etc.), which `validate_segment_quality` rejects on token/trigram recall; rule 2 now says the SPOKEN/NARRATOR split is checked mechanically against the quote marks (a quoted term is a SPOKEN entry; an unquoted shout is NARRATOR) | works by construction: the prompt now describes the gate's accept set; `test_prompts_match_the_gate.py` runs the gate on the issue's replies | `app/default_prompts_segment.txt` | pass-1 scores are segmentation-gate rows, not the four-book attribution numbers; the quotes-mode segmenter never read this prompt |
 | minor-speaker rule (rule 4 in `default_prompts_attribute.txt`) | "Do not default to the story's main characters…" | works, small: never negative on seven books; PDNC minor rows 57.2 to 59.1 pooled (p=0.035, one book carries it); product window 477 to 488 of 768 (p=0.26), blank windows 13 to 3 | `two_stage_attribution__usual_suspects_hint_20260914.json`, `two_stage_attribution__all_rows_hint_20260914.json`, `lora_serving_eval__qwen3-14b-base-tnr1-cleangold-minorhint-20260914.json` (GOALS 1.2) | |
@@ -141,20 +149,21 @@ still holds ~62 GB of bf16 experts.
 
 | mode (stored value) | name users see | what pass 1 does | evidence |
 |---|---|---|---|
-| `auto` (default; every three-pass result above was measured with it) | Quote marks first, model for the rest (recommended) | quote marks where they split the chunk into more than one region and the segment gate passes; the model for the rest (in practice ~7% of chunks, almost all narration-only) | manifests `pipeline_repeats/run*.json.threepass_manifest.json`: 90/99 and 79/90 chunks `quote_presegmented` |
+| `auto` (default; every three-pass result above was measured with it) | Quote marks first, model for the rest (recommended) | quote marks where they split the chunk into more than one region and the segment gate passes; the model for the rest. The historical counts record 90/99 and 79/90 chunks under `quote_presegmented`, but the repeat manifests are not tracked in this repo and those counts do not say whether `quote_presegmented_repaired` and `quote_presegmented_continuation` were counted separately or pooled. Exact model-fallback rates and narration-only composition cannot be derived from those two observations alone. | historical docs cite `pipeline_repeats/run*.json.threepass_manifest.json` (not tracked in this repo) with 90/99 and 79/90 chunks recorded under `quote_presegmented`; counting method for `quote_presegmented_repaired` and `quote_presegmented_continuation` is not recorded |
 | `quotes` (issue #588) | Quote marks only (no Step 1 model calls) | never the model: quoted text is dialogue, everything else narration, `quote_forced` in the manifest for chunks the gate did not vouch for; a targeted single-quoted chunk it cannot certify (sibling speeches the analyzer did not adopt, or an unresolved single-quote range that nests a paired quote) is returned `quote_forced`, not `quote_presegmented`; a run on a book with no quote marks in more than half its chunks is refused before it starts | a plain quote segmenter finds **99.84%** of PDNC's 44,812 hand-labelled quotation spans across all 28 novels (`quote_segmenter_pdnc_20260918.json`); 12k chars of Emma through DeepSeek: pass 1 in 0.06 s, four model calls total (`--segmentation quotes`) |
 | `lexical` | Quote-aware (quoted terms as narration) | the same deterministic quote split as `quotes`, but strongly signalled quoted terms (for example "known as X") are narration; in a chunk where a paired quote is nested inside single-quoted speech, or an unresolved single-quote range nests one, it abstains to the model like `auto` instead of pre-segmenting inside out | no measurement recorded in this table |
 | `llm` | Model only | always the model | the old `three_pass_presegment_quotes: false` |
 
 **Naming rule.** The stored value (`auto`, `quotes`, `lexical`, `llm`) is what `config.json`, model profiles, the
-`--segmentation` flag and old results contain, so it never changes without a migration. Everything a person reads (the
-Setup dropdown, help text, reports, issues) uses the "name users see" column. `auto` in particular is never shown
-as "Auto": it mostly does not use the model (the table above: the marks settle about 93% of chunks), and "Auto" hides that. Where code uses a stored value, a comment names the user-facing text; `app/tests/test_segmentation_mode_names.py`
+`--segmentation` flag and old results contain, so it never changes without a migration. The "name users see" column is for everything a person reads: the
+Setup dropdown, help text, reports, and issues. `auto` in particular is never shown
+as "Auto": it mostly does not use the model (the historical docs record 90/99 and 79/90 chunks under `quote_presegmented`, without a tracked manifest breakdown of `quote_presegmented_repaired`, `quote_presegmented_continuation`, or model fallbacks), and "Auto" hides that. Where code uses a stored value, a comment names the user-facing text; `app/tests/test_segmentation_mode_names.py`
 fails if this table and the Setup dropdown disagree.
 
 Not yet measured: pass-2 accuracy under `quotes` against `auto` on the same
-rows (expected within noise, since `auto` already uses the marks on 93% of
-chunks). A book with em-dash or unmarked dialogue must stay on `auto`.
+rows. The two historical `quote_presegmented` observations above (90/99 and
+79/90) do not establish an exact model-fallback rate or pass-2 parity without
+the missing manifests. A book with em-dash or unmarked dialogue must stay on `auto`.
 
 ## Voice: dead air, per-line instructs, identity anchor (2026-09-18)
 
@@ -162,8 +171,8 @@ Three measurements behind PR #603, all on this machine's card (RX 9070 XT).
 
 **Dead air at the joins** (`dead_air_scan_20260918.json`, 6,593 generated
 lines, −45 dBFS over 20 ms frames): the LoRA path emits a median **310–340 ms
-of leading silence** per line (p90 540–600 ms) and 80 ms trailing (4–5% of a
-book, ~2.5–2.9 min per hour) on top of the configured pause, so a 250 ms
+of leading silence** per line (p90 540–600 ms) and 80 ms trailing on top of the configured pause. That is 4–5% of a
+book, ~2.5–2.9 min per hour, so a 250 ms
 same-speaker gap was really ~670 ms. The CustomVoice path emits ~80 ms. Fix:
 trim at join time to 40 ms head / 80 ms tail (`tts.trim_edge_silence`);
 on the 150 real chapter lines 991.8 s to 948.6 s, 40 ms lead left, no onset
@@ -200,10 +209,10 @@ point, not a second speaker. Not yet listened to (6.5).
 
 | setting | value | status | evidence | notes |
 |---|---|---|---|---|
-| product harness completion budget | `lora_serving_eval.py --max-tokens` = the product's `LLMGenParams.max_tokens` (4096) | works | #549. The harness pinned 2000 (half the product's), and Muse overflowed 70% of windows | |
+| product harness completion budget | `lora_serving_eval.py --max-tokens` = the product's `LLMGenParams.max_tokens` (4096) | works | #549. The harness pinned 2000, half the product's, and Muse overflowed 70% of windows | |
 | temperature-0 retry guard | keyed on (prompt, budget), not prompt alone | works | #549: keyed on the prompt, it cancelled every budget escalation, so a truncated window at temp 0 could never recover | |
 | Muse-Glimmer on llama-server | `--reasoning off --skip-chat-parsing --chat-template-kwargs '{"reasoning_strength":"none"}'` + request-level JSON schema, llama.cpp **`b6b003d2c`** (built 2026-09-13; CTest 59/60, the one failure a missing LFS vocab fixture) | works: full batch-25 run, LoRA arm 768/768 answered, zero PEG-native 500s | `muse_task4k_tnr0_product_20260913/server.log` (0 "output does not match"), the Muse row above | on the 2026-08-23 build the same flags passed a 12-entry smoke and then failed every LoRA request in a full run; the build is part of the recipe. The base arm still emits raw non-JSON on ~12% of windows; that is Muse, not serving |
-| ↳ **caveat found 2026-09-28** | the row above renders `Reasoning strength: none.` (Muse's template prints any non-empty value, and the server kwarg overrides the request's effort) | **not the trained strength** (adapters train at `low`); results served this way describe that condition | `ab_test_runtime/analysis/muse_reasoning_strength_audit_20260928.md` | |
+| ↳ **caveat found 2026-09-28** | the row above renders `Reasoning strength: none.` Muse's template prints any non-empty value, and the server kwarg overrides the request's effort | **not the trained strength** (adapters train at `low`); results served this way describe that condition | `ab_test_runtime/analysis/muse_reasoning_strength_audit_20260928.md` | |
 | Muse-Glimmer on llama-server | `--reasoning off` alone | **leaks reasoning** | same logs, the earlier runs | |
 | Muse-Glimmer adapter + reasoning on | `--reasoning on --reasoning-format deepseek --chat-template-kwargs '{"reasoning_strength":"low"}' --lora <any 2026-09-11 tplfix adapter>` (no `--skip-chat-parsing`, which reasoning separation cannot use) | **failed all 20/20 multi-entry windows in the 2026-09-14 diagnostic**; resolved by the loss-window fix; the 2026-09-14 `task4k-multin-lossfix` adapter served 768/768 windows with reasoning low and 0 parser failures (row in the 2026-09-17 section) | tnr-0 `diag_muse_server.log` (`--verbose`): `full peg-native output triggering error: <\|start\|>assistant=user<\|message\|>[{"n": 0, …}]<\|eot\|>`; tnr-1 `muse_parser_20line_smoke_tnr1_20260916c/adapter_parser.response.json` is the successful small-output counterexample | The failure is **configuration- and workload-sensitive**. The adapter/header diagnosis remains the leading explanation for the old multi-entry run, but the new build's small smoke means parser support is not categorically absent. Compare the same adapter, prompt, and batch size across builds before calling it a trainer-only bug. `--skip-chat-parsing` bypasses the parser but then reasoning cannot be split from content. Reported upstream on ggml-org/llama.cpp#27025 (closed; different trigger) |
 | Muse-Glimmer trainer loss window | `distill_train_muse_multin_templatefix_20260911.py` compute_loss: `keep = (labels != -100).sum().max()`, then `shifted[:, -keep:]` with `logits_to_keep=keep` | **off by one: the first answer token is never supervised** (batch 1, so exactly one token per example). Tokenised check on tnr-1: answer `[' to','=user','<\|message\|>','[{"',…,'<\|eot\|>']`, old window supervises from `'=user'` on. Same bug dropped the leading `[` in the pre-templatefix adapters (the memory's "missing leading `[`"), the first answer token then | the reproduction is the 12-line snippet in the 2026-09-14 session (tokenizer only, no GPU); fixed copy `distill_train_muse_multin_lossfix_20260914.py` keeps every position from the earliest supervised one (`keep = L − first_supervised_index`) and slices `outputs.logits[:, -keep:]` | every `*-tplfix` Muse adapter (task4k-multin, longcontext, hardcases, author-balanced, mixed, both seed-2s) has this defect; they still score +4.4 with `--skip-chat-parsing` because the header is never parsed there. Do not copy the 09-11 trainer's loss into another trainer; the Qwen/Gemma trainers use the HF `labels=` path and are not affected; verify by the same tokenised check before assuming |
@@ -249,7 +258,7 @@ loss curve or the accuracy number. Rule 19, again.
 | Muse gen 3 (09-14/15, lossfix) "adapters do not help Muse: null / negative with reasoning on" | training turns carried no reasoning channel, so the adapter taught the model to answer without thinking and was served in a mode where thinking is the accuracy (reasoning-trace collapse, arXiv 2605.21127; Unsloth's Muse guide: "mix reasoning-style examples with direct answers"). 98-100% of Muse's own correct traces are grounded in the row's context, so the reasoning itself was never the problem | the trace-quality filter (`filter_traces.py`) and the literature | gen-3 RFT retrain in flight (k=4 at T=0.7, own traces as `reasoning_content`); the first Muse adapter measured with its training shaped like inference | |
 | Qwen3.8-27B "hurts at the product window, −2.9" | free-form JSON with no schema: 54 LoRA rows blank; the blanks were the whole deficit | the schema rerun, 0 blank rows, +1.2 | null, not negative; and the base with reasoning is 82.9, the second-strongest local-class base measured | |
 | Qwen3-14B reasoning-on chains "wrong instrument (reasoning pinned to none against a 1024 server budget)" | my inference from the code; the checkpoints showed 76% bases with no blanks; the runs were fine | reading the artifact instead of the mechanism | withdrawn the same day; those chains produced the best Qwen3-14B number (mixed + reasoning, 78.0) | |
-| Muse 2026-09-11 artifacts at "0%" (`author-balanced-tplfix`, `hardcases`, `task4k`, `longcontext-tplfix`, and the lossfix pair) | a bad CUDA library path: the server never answered, the harness scored 768 blanks | the one-book Owari reruns with the corrected path and a fail-loud health check (tnr-0, 2026-09-17, reasoning low, schema): base **121/162 = 74.7%**, 0 blanks; mixed-lossfix 69.1% (+19/−28), task4k-multin-lossfix 70.4% (+15/−22), both 0 blanks: **served correctly, mildly negative on the hardest book**, in line with their four-book −7.7 / −0.8. longcontext-tplfix 45.1% with 56 blanks: a gen-2 (loss-window bug) adapter, still broken as expected | `cloud_pull_20260917/tnr0/lora_serving_eval__muse-glimmer-30b-*-onebook-owari-workingrecipe-20260917.json` | the zeros were the instrument; the adapters' real verdicts are the lossfix rows above. author-balanced-tplfix's rerun was stopped at window 87 for the prompt grid and resumes after it |
+| Muse 2026-09-11 artifacts at "0%" (`author-balanced-tplfix`, `hardcases`, `task4k`, `longcontext-tplfix`, and the lossfix pair) | a bad CUDA library path: the server never answered, the harness scored 768 blanks | the one-book Owari reruns with the corrected path and a fail-loud health check (tnr-0, 2026-09-17, reasoning low, schema): base **121/162 = 74.7%**, 0 blanks; mixed-lossfix 69.1% (+19/−28), task4k-multin-lossfix 70.4% (+15/−22), both 0 blanks: **served correctly, mildly negative on the hardest book**, in line with their four-book −7.7 / −0.8. longcontext-tplfix 45.1% with 56 blanks: a gen-2 (loss-window bug) adapter, still broken as expected | the zeros were the instrument; the adapters' real verdicts are the lossfix rows above. author-balanced-tplfix's rerun was stopped at window 87 for the prompt grid and resumes after it | `cloud_pull_20260917/tnr0/lora_serving_eval__muse-glimmer-30b-*-onebook-owari-workingrecipe-20260917.json` |
 | Muse gen 3 `michel2_full` RFT set (09-20/24), queued as "prompt-matched michel2_full" | `gen3_traces_michel2_full_20260920.py` line 25 calls the real production builder with **one** entry (`build_variant_request("michel2_full", [entry], …)`), while production `michel2_full` sends 25 segmented entries with 2,000 characters of surround. The variant name matched, so the chain's `grep -q michel2_full` preflight passed. All 40,616 trace rows are single-quote prompts (median user prompt 1,023 chars against 7,389 for a real window), all 40,616 carry the pre-#616 system prompt ("You assign speaker names to the spoken lines…") that the 2026-09-19 rewording replaced, and 800 rows are The Sun Also Rises, an evaluation book | reading the trace rows after the training step died on a renamed trainer; the name checked out and the shape did not | blocked 2026-09-23 before it trained. The 61 h of A100 sampling is unusable and **cannot be filtered into shape**; dropping the 800 contaminated rows still leaves a teacher that answered a different question. Rebuilt as the window25 set below | |
 
 **Rule for this file:** a negative adapter row needs the sentence "served correctly: N/N windows answered, 0 parser failures, base arm matches the standalone base" before it can say the adapter is the cause. None of the rows above had it.
@@ -277,8 +286,9 @@ served prompt:
 | narration entries | unmarked running text | **`[n] text`** |
 | expected answer | the spoken lines only (~7 objects) | **every entry (25), `NARRATOR` for narration** |
 
-So it was not a shorter preamble, it was a different task (name the speakers of
-the quoted lines, against label all 25 marked entries), and the missing clause is
+So it was not a shorter preamble. It was a different task. The first build asked
+the model to name the speakers of the quoted lines. The shipped prompt asks it to
+label all 25 marked entries. The missing clause is
 exactly the one #616 added because models were dropping narration. `build_window25
 _michel2_full_20260924.py` now **imports** `MICHEL2_SYSTEM`, `MICHEL2_INSTRUCTION`
 and `surround_passage` from `attribution_prompt_variants` instead of carrying
@@ -608,8 +618,8 @@ wrong, and the response log is what corrected it.
 
 `attribution_response_schema(n)` now sets `minItems = maxItems = n`, which
 llama.cpp turns into a bounded repetition. This states to the sampler the rule
-`index_head_check` already enforced afterwards (exactly one object per input
-entry, every index once), so it shapes generation instead of only judging it.
+`index_head_check` already enforced afterwards: exactly one object per input
+entry, every index once. It shapes generation instead of only judging it.
 
 Measured against a live Qwen3.8 IQ2_XXS server, one real 25-entry window:
 
@@ -619,8 +629,8 @@ Measured against a live Qwen3.8 IQ2_XXS server, one real 25-entry window:
 | unbounded (previous) | stop | 1,303 | yes | 25 |
 | bounded 25..25 | stop | 1,303 | yes | 25 |
 
-So the bound is a **no-op for a model that already stops** (identical token
-count, identical items) and binds only the runaway case. That probe could not
+So the bound is a **no-op for a model that already stops**, with identical token
+count and identical items. It binds only the runaway case. That probe could not
 reproduce the Gemma failure because Qwen does not have it; the 264-item reply is
 the evidence for that half.
 
@@ -643,8 +653,8 @@ already in their rows.
 
 `michel2_full`, reasoning low, batch 25, schema auto, temperature 0, 40
 windows/book; served correctly, both arms from one server with the adapter scale
-toggled. This is the **gen-3** adapter (the one trained on single-entry traces
-carrying the pre-#616 prompt and 800 Sun Also Rises rows), so it is that recipe's
+toggled. This is the **gen-3** adapter, trained on single-entry traces
+carrying the pre-#616 prompt and 800 Sun Also Rises rows. It is that recipe's
 second measured negative, after −2.0 on the four-book fixture. The contract defect
 recorded above has now cost it twice.
 
@@ -753,8 +763,9 @@ where the contract really does collapse (2,613 empty of 2,655).
 names. Distinct speakers predicted are 45–51 against gold's 52, and prediction
 entropy 4.66–4.84 against gold's 4.82, at every rung and in both arms.
 
-So quantisation degrades *discrimination* (which of several plausible
-characters) diffusely, breaking nothing structural.
+So quantisation degrades *discrimination* diffusely, breaking nothing
+structural. The lower-precision model gets worse at choosing among several
+plausible speakers.
 
 What the adapter does about that, splitting the 176 rows by what the BASE did at
 high versus low quant (Q4_K_M and IQ3_M, both from tnr-4, so no cross-GPU drift
@@ -843,7 +854,7 @@ narration entries. So the reframing lands where there are narration entries to
 get wrong and nowhere else.
 
 **The mechanism is still not established.** The clean-gold fixture scores no
-narration rows at all (all 768 are spoken), so the gain is measured entirely on
+narration rows at all. All 768 are spoken, so the gain is measured entirely on
 spoken lines even in the variant that carries narration. Index alignment is the
 plausible route (a dropped `[n]` shifts the array and misaligns the spoken
 answers after it) and it is testable against the stored replies, but it has not
@@ -866,8 +877,8 @@ each arm went unanswered and are excluded from the strict comparison.
 
 ### The A3B adapter was trained on a different task, so its rows say UNMEASURED
 
-Every A3B gold-LN row reads flat to negative (Q4_K_XL −2.2, IQ3_XXS −0.9,
-IQ2_XXS −0.4, IQ1_M −2.5), and none of it is a verdict on the recipe.
+Every A3B gold-LN row reads flat to negative: Q4_K_XL −2.2, IQ3_XXS −0.9,
+IQ2_XXS −0.4, IQ1_M −2.5. None of it is a verdict on the recipe.
 
 `qwen36a3b_rightsclean_michel2_20260917/train__rightsclean_michel2.jsonl` has
 **10,154 rows and every single one carries a one-element completion**
@@ -884,8 +895,8 @@ adapter rows on the nine-novel fixture emitting `EMMA (also: …)` instead of
 main-form convention across a 25-entry reply.
 
 The fix needs no new data. `build_window25_michel2_full_20260924.py` is
-base-agnostic (it renders windows from the source books with no tokenizer or
-model reference), so A3B retrains on the same 1,993 windows that produced the
+base-agnostic: it renders windows from the source books with no tokenizer or
+model reference. So A3B retrains on the same 1,993 windows that produced the
 working Muse adapter. Queued on the A100; `a3b_window25_michel2_full_20260925.sh`
 refuses if any training example has a single entry, and re-measures token
 lengths under A3B's own tokenizer rather than trusting the 8192 validated on
@@ -915,8 +926,8 @@ Its per-book log gives it away: `roster 0` for every book except
 
 Eight of tnr-1's nine PDNC fixtures were stale copies predating `4d337725`
 ("the seven other held-out PDNC fixtures carry the corpus cast as roster"). The
-one correct file was the one copied in that morning to fix a *different* fault
-(a missing fixture), which is how the rest escaped checking. `michel2_full` is
+one correct file was the one copied in that morning to fix a *different* fault,
+a missing fixture. That is how the rest escaped checking. `michel2_full` is
 built around a ROSTER, and the two arms are not handicapped equally by its
 absence, so those rows are unmeasured rather than negative.
 
@@ -1196,8 +1207,8 @@ budget 1024). Their window limits (20 vs 40) are each fixture's standard
 instrument, not a difference. So fixture and reasoning effort are confounded;
 a four-book re-run at reasoning `low` on the same older-prompt A6000 setup is
 queued on tnr-0 (2026-09-26) to separate them. Four
-independent model families (Muse, Qwen3.8, A3B once retrained, and Gemma)
-show the same dose-response.
+independent model families show the same dose-response: Muse, Qwen3.8, A3B
+once retrained, and Gemma.
 
 Artifacts: `cloud_pull_20260925/lora_serving_eval__gemma4-12b-w25-earlyread-w20-tnr4-20260925.json`
 (four-book), `cloud_pull_20260926/lora_serving_eval__gemma4-12b-w25-q8_0-paired-michel2_full-tnr-4g-pdnc9-20260925.json`
@@ -1213,8 +1224,8 @@ number that means nothing.
 The dose-response above is not a property of the adapter. It is two constants
 doing arithmetic, and separating them says where training effort should go.
 
-Across **15 paired serving cells** spanning base accuracy 15.9% to 94.6% (four
-model families, five quant rungs, three GPU architectures, both fixtures), score
+**15 paired serving cells** span base accuracy 15.9% to 94.6%, across four
+model families, five quant rungs, three GPU architectures, and both fixtures. Score
 each arm not by net accuracy but by what it does to the two populations the base
 hands it:
 
@@ -1270,8 +1281,8 @@ revisions. **65 rows break in ≥2 of the 3 cells; 15 break in all three.**
 
 Of the 105 collateral rows in the IQ3_XXS nine-novel cell, **41.9% are the
 speaker of an ADJACENT gold line**, against a ~3.5% chance baseline at the
-median roster size of 57. It is asymmetric (**34.3% the previous line's
-speaker, 7.6% the next**), so the adapter *lags*: it attributes a line to
+median roster size of 57. It is asymmetric: **34.3% the previous line's
+speaker, 7.6% the next**. The adapter *lags*: it attributes a line to
 whoever spoke before it. JAKE BARNES and BRETT ASHLEY, THE WIFE and THE HUSBAND.
 
 Not a contract failure, not an off-roster hallucination, not the roster-line
@@ -1381,8 +1392,8 @@ Two lessons, both recorded rather than fixed here:
 
 #### Training the adapter in 4-bit does not cut collateral (2026-09-26)
 
-`muse-qlora4bit-window25` (the window25b recipe with `--load_in_4bit`, nothing
-else changed), served at IQ3_XXS on the nine novels, tnr-1 A100, #619/#623
+`muse-qlora4bit-window25` is the window25b recipe with `--load_in_4bit` and nothing
+else changed. It was served at IQ3_XXS on the nine novels, tnr-1 A100, #619/#623
 prompt. Its base arm matches the bf16 window25b cell on the same box on **all
 2,655 rows**, so the two adapters are compared on identical ground:
 
@@ -1448,7 +1459,7 @@ usable range for Muse on this task ends at IQ3_XXS.
 #616 reopened `MICHEL2_SYSTEM` from "You assign speaker names to the spoken lines
 of a novel" to "You label EVERY marked entry … narration entries included". The
 probe branch carries its own copy of the prompt and had never been updated, so
-every `michel2_full` number on it (including the 90.5 in this file) was taken
+every `michel2_full` number on it, including the 90.5 in this file, was taken
 with a prompt the product had stopped shipping. Re-measured with the prompt text
 ported and nothing else changed (both literals 2,071 chars, sha256
 `a63e2124546ce050`), four-book gold, 768 rows:
@@ -1465,19 +1476,19 @@ Significant on `michel2_full` for both bases, null on `michel2`.
 `muse-michel2full-low-tnr1-cleangold-replication-20260917` vs
 `…-reworded-20260920` are **695/768 = 90.5% both times**, same box, same binary,
 same fixture, a commit apart carrying only the prompt text. The per-book numbers
-do move and offset (setcx18 87.5 to 80.7, seriesa16 85.7 to 92.5, owari 93.8 to
-92.0, seriesb 91.4 to 91.4), so it is a coincidence of cancelling shifts rather
+do move and offset: setcx18 87.5 to 80.7, seriesa16 85.7 to 92.5, owari 93.8 to
+92.0, seriesb 91.4 to 91.4. So it is a coincidence of cancelling shifts rather
 than a null on every book, but the total is unchanged.
 
 So the reframing's effect is **base-dependent: +5.2 and +3.0 on two ~8B bases,
 0.0 on Muse.** The reading that fits is that #616 fixes a compliance failure the
-weak bases had and the strong one never did (`index_head_check` was rejecting
-dropped `[n]` entries from small models, not from Muse), but that is an
-inference, and the mechanism above is still open.
+weak bases had and the strong one never did. `index_head_check` was rejecting
+dropped `[n]` entries from small models, not from Muse. That compliance-failure
+explanation is an inference, and the mechanism above is still open.
 
 **The mechanism is NOT established, and the obvious explanation is false.** The
-natural reading (that the fix teaches the model to label narration, and
-`michel2_full` is the variant whose window contains narration entries) was
+natural reading is that the fix teaches the model to label narration, and
+`michel2_full` is the variant whose window contains narration entries. That reading was
 checked against the rows rather than asserted: the clean-gold fixture contains
 **no narration rows at all**, all 768 are spoken lines, so the entire gain is on
 spoken lines. Why an instruction about narration entries improves spoken-line
@@ -1624,8 +1635,8 @@ tnr-1, 2026-09-20). Complete cells:
 Nine-novel base scores, 2,655 rows each, 0 blank (`lora_serving_eval__a3b-<quant>-<variant>-local-9070xt-pdnc9lite-low-schema-20260917.json`, 2026-09-18/20). **The chain was cut on 2026-09-19 at 9:18 PM** after the IQ1_M `michel2_full` cell: the four other IQ1_M prompts, the Qwen3.5-9B / Qwen3-8B / Uncensored / Gemma-E4B sweep were dropped so the reference arms, the contamination campaign and the full-book drift run could have the card (they are recorded here as dropped, not pending). The product prompt is 13–16 points over `default` at every rung, and the three rungs sit within 2.3 points of each other under it (91.6 / 90.5 / 89.3); the 10 GB IQ1_M loses less to quantisation on these novels than on the four light novels (85.0). The two hard books are the same at every rung: The Sun Also Rises 79–81 and The Sign of the Four 79–85.
 
 `lora_serving_eval__a3b-iq3xxs-michel2_full-local-9070xt-pdnc9lite-low-schema-20260917.json`.
-The two hard books are Doyle and Hemingway (terse, sparsely attributed
-dialogue), the same shape DeepSeek showed (Sun Also Rises its low book at
-92.1). Higher than its four-book 88.0: the light novels are the harder
+The two hard books are Doyle and Hemingway: terse, sparsely attributed
+dialogue. That is the same shape DeepSeek showed, with Sun Also Rises its low book at
+92.1. Higher than its four-book 88.0: the light novels are the harder
 fixture. Against its own `default` control on the same rows the prompt is
 worth ~18 points on books this project never tuned on.

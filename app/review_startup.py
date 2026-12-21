@@ -267,7 +267,8 @@ def get_app_version(root=None):
 
     def run(*command):
         process = subprocess.Popen(('git', '--no-optional-locks', '-C', str(root)) + command,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                                   encoding='utf-8', errors='surrogateescape')
         # A timer, not communicate(timeout=): on POSIX that polls with
         # time.sleep, which the review worker's watchdog accounting counts.
         timer = threading.Timer(GIT_TIMEOUT_SECONDS, process.kill)
@@ -281,8 +282,8 @@ def get_app_version(root=None):
         return output
 
     try:
-        # Porcelain v2 reports HEAD and tracked changes in one fresh snapshot.
-        # Ignore branch metadata (including upstream divergence) for dirtiness.
+        # Porcelain v2 reports HEAD and tracked changes together. Headers
+        # can arrive in any order and never count as changes.
         lines = run('status', '--porcelain=v2', '--branch', '--no-ahead-behind',
                     '--untracked-files=no').split('\n')
         commit = next((line.removeprefix('# branch.oid ') for line in lines
