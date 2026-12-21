@@ -1864,3 +1864,264 @@ class TraceBoundaryTests(unittest.TestCase):
                     str(f_config), only_active_gen, initial, [NAME], {}, pending_events=pending)
             self.assertEqual([("save_merge_skip", 1)],
                              [(e["stage"], e["seq"]) for e in vc.get_candidate_events(f_root)])
+
+    def test_seq_reservation_handles_oversized_hwm_and_writes_in_book_dir(self):
+        # Oversized hwm file (> _SEQ_BYTES) must fail open and still reserve using seq_path,
+        # while writing temporary files in the book directory (never system TMPDIR).
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            seq_path = f_root / vc._SEQ_FILE
+            hwm_path = f_root / vc._SEQ_HWM_FILE
+            seq_path.write_bytes(b"4\n")
+            oversized = b"9" * (vc._SEQ_BYTES + 1)
+            hwm_path.write_bytes(oversized)
+            with patch.object(tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as temp:
+                reserved = vc.reserve_candidate_event_seqs(f_root, 2)
+            self.assertEqual(5, reserved)
+            self.assertEqual(b"6\n", seq_path.read_bytes())
+            self.assertEqual(oversized, hwm_path.read_bytes())
+            self.assertEqual([f_root], [call.kwargs.get("dir") for call in temp.call_args_list])
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            with patch.object(tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as temp:
+                reserved = vc.reserve_candidate_event_seqs(f_root, 1)
+            self.assertEqual(1, reserved)
+            self.assertEqual([f_root, f_root], [call.kwargs.get("dir") for call in temp.call_args_list])
+
+    def test_merge_skip_field_classification_with_json_decoded_keys(self):
+        base_voice = {"type": "clone", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        cand_a = {**base_voice, "candidate_id": "a"}
+        cand_b = {**base_voice, "candidate_id": "b", "ref_audio": "two.wav"}
+        unver_pending = [vc.describe_candidate_transition(
+            "design_save_new", {**base_voice, "candidates": [cand_a]},
+            {**base_voice, "candidates": [cand_a, cand_b]}, versioned=False, step="1/1")]
+        ver_pending = [vc.describe_candidate_transition(
+            "design_save_new", {**base_voice, "candidates": [cand_a]},
+            {**base_voice, "candidates": [cand_a, cand_b]}, versioned=True, step="1/1")]
+
+        def run_case(init_obj, cur_obj, gen_obj, batch):
+            with tempfile.TemporaryDirectory() as fresh:
+                f_root = Path(fresh)
+                f_config = f_root / "voice_config.json"
+                f_config.write_text(json.dumps(cur_obj))
+                # Round-trip through json.loads so dict keys are non-interned strings as in production.
+                init_dec = json.loads(json.dumps(init_obj))
+                gen_dec = json.loads(json.dumps(gen_obj))
+                with patch("builtins.print"):
+                    personas.save_generated_voice_config(
+                        str(f_config), gen_dec, init_dec, list(gen_dec), {}, pending_events=batch)
+                return vc.get_candidate_events(f_root)
+
+        # Non-dict / removed speaker skip classification (written=True via OTHER).
+        other_init = {"description": "old"}
+        other_gen = {"description": "new"}
+        base_card = {**base_voice, "candidates": [cand_a], "active_candidate": "a"}
+        # Only candidates changed on removed speaker -> suppresses unversioned pending_events.
+        ev = run_case(
+            {NAME: base_card, "OTHER": other_init},
+            {"OTHER": other_init},
+            {NAME: {**base_card, "candidates": [cand_a, cand_b]}, "OTHER": other_gen},
+            unver_pending,
+        )
+        self.assertEqual(["save_merge_skip"], [e["stage"] for e in ev])
+        # Only active_candidate changed on removed speaker -> does NOT suppress unversioned or versioned pending_events.
+        for batch in (unver_pending, ver_pending):
+            ev = run_case(
+                {NAME: base_card, "OTHER": other_init},
+                {"OTHER": other_init},
+                {NAME: {**base_card, "active_candidate": "b"}, "OTHER": other_gen},
+                batch,
+            )
+            self.assertEqual(["save_merge_skip", "design_save_new"], [e["stage"] for e in ev])
+        # Only versions changed on removed speaker -> suppresses versioned, NOT unversioned pending_events.
+        ev = run_case(
+            {NAME: {**base_card, "versions": {"v1": base_voice}}, "OTHER": other_init},
+            {"OTHER": other_init},
+            {NAME: {**base_card, "versions": {"v1": {**base_voice, "description": "auto"}}}, "OTHER": other_gen},
+            unver_pending,
+        )
+        self.assertEqual(["save_merge_skip", "design_save_new"], [e["stage"] for e in ev])
+
+        # Dict-to-dict merge with JSON-decoded non-interned keys.
+        # NAME commits candidates while OTHER skips candidates -> has_commit=True emits both.
+        ev = run_case(
+            {NAME: base_card, "OTHER": base_card},
+            {NAME: base_card, "OTHER": {**base_card, "candidates": [cand_b]}},
+            {NAME: {**base_card, "candidates": [cand_a, cand_b]},
+             "OTHER": {**base_card, "candidates": [cand_a, cand_b]}},
+            unver_pending,
+        )
+        self.assertEqual(["save_merge_skip", "design_save_new"], [e["stage"] for e in ev])
+        # NAME skips only candidates (non-interned key) while OTHER writes -> suppresses unversioned batch.
+        ev = run_case(
+            {NAME: base_card, "OTHER": other_init},
+            {NAME: {**base_card, "candidates": [cand_b]}, "OTHER": other_init},
+            {NAME: {**base_card, "candidates": [cand_a, cand_b]}, "OTHER": other_gen},
+            unver_pending,
+        )
+        self.assertEqual(["save_merge_skip"], [e["stage"] for e in ev])
+        # Non-dict versions conflict (non-interned key) while OTHER writes -> suppresses versioned, NOT unversioned.
+        ev_unver = run_case(
+            {NAME: {**base_card, "versions": "old"}, "OTHER": other_init},
+            {NAME: {**base_card, "versions": "human"}, "OTHER": other_init},
+            {NAME: {**base_card, "versions": "auto"}, "OTHER": other_gen},
+            unver_pending,
+        )
+        self.assertEqual(["save_merge_skip", "design_save_new"], [e["stage"] for e in ev_unver])
+        ev_ver = run_case(
+            {NAME: {**base_card, "versions": "old"}, "OTHER": other_init},
+            {NAME: {**base_card, "versions": "human"}, "OTHER": other_init},
+            {NAME: {**base_card, "versions": "auto"}, "OTHER": other_gen},
+            ver_pending,
+        )
+        self.assertEqual(["save_merge_skip"], [e["stage"] for e in ev_ver])
+        # Only active_candidate conflicts while OTHER writes -> does NOT suppress unversioned or versioned batch.
+        for batch in (unver_pending, ver_pending):
+            ev = run_case(
+                {NAME: base_card, "OTHER": other_init},
+                {NAME: {**base_card, "active_candidate": "human"}, "OTHER": other_init},
+                {NAME: {**base_card, "active_candidate": "auto"}, "OTHER": other_gen},
+                batch,
+            )
+            self.assertEqual(["save_merge_skip", "design_save_new"], [e["stage"] for e in ev])
+
+    def test_partial_design_redescription_and_combined_sequence_offsets(self):
+        base_voice = {"type": "design", "ref_audio": "one.wav", "ref_text": LINE, "description": "Fixture"}
+        cand_a = {**base_voice, "candidate_id": "a"}
+        cand_b = {**base_voice, "candidate_id": "b", "ref_audio": "two.wav"}
+        saved_custom = {
+            **base_voice, "type": "custom", "candidates": [cand_a, cand_b], "active_candidate": "b",
+        }
+        stale_unver = vc.describe_candidate_transition(
+            "design_save_new", {**base_voice, "candidates": [cand_a]},
+            {**base_voice, "candidates": [cand_a]}, versioned=False, step="2/2")
+        stale_ver = vc.describe_candidate_transition(
+            "design_save_new", {**base_voice, "candidates": [cand_a]},
+            {**base_voice, "candidates": [cand_a]}, versioned=True, step="2/2")
+
+        # 1. Brand-new speaker 1-event batch redescribes from merged[speaker] (kills changed_cards=None and [1]/[+1]).
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text("{}")
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), {NAME: saved_custom}, {}, [NAME], {}, pending_events=[stale_unver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual(1, len(ev))
+            self.assertEqual(("design_save_new", "custom", 2, "2/2"),
+                             (ev[0]["stage"], ev[0]["voice_type"], ev[0]["count_after"], ev[0]["step"]))
+
+        # 2. Versioned single-card 1-event batch redescribes from merged[speaker]["versions"][version_id].
+        v1_before = {**base_voice, "candidates": [cand_a], "active_candidate": "a"}
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            v_init = {NAME: {**base_voice, "versions": {"v1": v1_before}}}
+            v_gen = {NAME: {**base_voice, "versions": {"v1": saved_custom}}}
+            f_config.write_text(json.dumps(v_init))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), v_gen, v_init, [NAME], {}, pending_events=[stale_ver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual(1, len(ev))
+            self.assertEqual(("design_save_new", True, "custom", 2, "2/2"),
+                             (ev[0]["stage"], ev[0]["versioned"], ev[0]["voice_type"],
+                              ev[0]["count_after"], ev[0]["step"]))
+
+        # 3. Cross-branch isolation: unversioned ignores changed_versions; versioned ignores changed_cards.
+        lora_card = {**base_voice, "type": "lora", "candidates": [cand_a], "active_candidate": "a"}
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            init_a = {NAME: v1_before, "OTHER": {**base_voice, "versions": {"v1": v1_before}}}
+            gen_a = {NAME: saved_custom, "OTHER": {**base_voice, "versions": {"v1": lora_card}}}
+            f_config.write_text(json.dumps(init_a))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), gen_a, init_a, [NAME, "OTHER"], {}, pending_events=[stale_unver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual(("custom", 2), (ev[-1]["voice_type"], ev[-1]["count_after"]))
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            init_b = {
+                NAME: {**base_voice, "versions": {"v1": v1_before, "v2": v1_before}},
+                "OTHER": {**base_voice, "candidates": []},
+            }
+            gen_b = {
+                NAME: {**base_voice, "versions": {"v1": saved_custom, "v2": saved_custom}},
+                "OTHER": lora_card,
+            }
+            f_config.write_text(json.dumps(init_b))
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), gen_b, init_b, [NAME, "OTHER"], {}, pending_events=[stale_ver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual(("design", 1), (ev[-1]["voice_type"], ev[-1]["count_after"]))
+
+        # 4. Last-event stage gate: non-interned design_save_new redescribes; earlier/later stages do not.
+        for stage, expect_type in (
+            ("design_save_new", "custom"),
+            ("design_archive_previous", "design"),
+            ("select_apply", "design"),
+        ):
+            with tempfile.TemporaryDirectory() as fresh:
+                f_root = Path(fresh)
+                f_config = f_root / "voice_config.json"
+                f_config.write_text(json.dumps({NAME: v1_before}))
+                # Round-trip through json.loads so stage string is non-interned.
+                batch = json.loads(json.dumps([vc.describe_candidate_transition(
+                    stage, v1_before, v1_before, versioned=False, step="1/1")]))
+                with patch("builtins.print"):
+                    personas.save_generated_voice_config(
+                        str(f_config), {NAME: saved_custom}, {NAME: v1_before}, [NAME], {}, pending_events=batch)
+                ev = vc.get_candidate_events(f_root)
+                self.assertEqual((stage, expect_type), (ev[-1]["stage"], ev[-1]["voice_type"]))
+
+        # 5. Multi-event batch where earlier event has a different step preserves the last event's step.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            f_config.write_text(json.dumps({NAME: v1_before}))
+            first_ev = vc.describe_candidate_transition(
+                "design_archive_previous", v1_before, v1_before, versioned=False, step="1/2")
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), {NAME: saved_custom}, {NAME: v1_before}, [NAME], {},
+                    pending_events=[first_ev, stale_unver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual([("design_archive_previous", "1/2"), ("design_save_new", "2/2")],
+                             [(e["stage"], e["step"]) for e in ev])
+            self.assertEqual("custom", ev[-1]["voice_type"])
+
+        # 6. Combined batch with 2 skips + 2 commits starting at seq_start=3 checks +, |, ^, -, <<, >> offsets.
+        with tempfile.TemporaryDirectory() as fresh:
+            f_root = Path(fresh)
+            f_config = f_root / "voice_config.json"
+            (f_root / vc._SEQ_FILE).write_bytes(b"2\n")
+            c_init = {NAME: v1_before, "SKIP_OTHER": v1_before}
+            c_cur = {
+                NAME: {**v1_before, "active_candidate": "human"},
+                "SKIP_OTHER": {**v1_before, "candidates": [cand_b]},
+            }
+            c_gen = {
+                NAME: saved_custom,
+                "SKIP_OTHER": {**v1_before, "candidates": [cand_a, cand_b]},
+            }
+            f_config.write_text(json.dumps(c_cur))
+            first_ev = vc.describe_candidate_transition(
+                "design_archive_previous", v1_before, v1_before, versioned=False, step="1/2")
+            with patch("builtins.print"):
+                personas.save_generated_voice_config(
+                    str(f_config), c_gen, c_init, [NAME, "SKIP_OTHER"], {},
+                    pending_events=[first_ev, stale_unver])
+            ev = vc.get_candidate_events(f_root)
+            self.assertEqual([
+                ("save_merge_skip", 3),
+                ("save_merge_skip", 4),
+                ("design_archive_previous", 5),
+                ("design_save_new", 6),
+            ], [(e["stage"], e["seq"]) for e in ev])
+            self.assertEqual(b"6\n", (f_root / vc._SEQ_FILE).read_bytes())
+            self.assertEqual(7, vc.reserve_candidate_event_seqs(f_root))
