@@ -1,7 +1,9 @@
-"""Saved Step 1 markers on every resume route (#3646).
+"""Saved Step 1 markers on every resume route (#3645, #3646).
 
 #3646: a saved cut plan this build cannot read refuses. It never starts the
 book over and writes over the saved work.
+#3645: a checkpoint saved without Step 1 labels resumes on its content, and
+the run it starts can be stopped and resumed again.
 
 The books are synthetic. The real worker, command line, batch preflight and
 UI admission run in-process; only the model's replies are scripted.
@@ -24,6 +26,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams
 from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
 from pass_quality import split_outer_quote_regions
+from routers import script
 from tests.test_recovery_validation_matrix import _config, _Harness
 
 # Narration only: 3 chunks at 12,000 characters, 6 when sized to the context.
@@ -36,6 +39,11 @@ HARBOR = "\n\n".join(
      '"The northern fog is lifting before sunrise," Thomas called out.'] * 80
     + ["The cold sea breeze moved quietly over the dry timber docks along the eastern shore."] * 140
     + ["Morning sunlight finally reached the granite quay and warmed the iron bollards."] * 80)
+# The same opening with enough narration to stop the run twice.
+LONG_HARBOR = "\n\n".join(
+    HARBOR.split("\n\n")[:80]
+    + [f"The cold sea breeze moved quietly over dry timber dock {dock} along the eastern shore."
+       for dock in range(540)])
 
 NATIVE = tp.NATIVE_CONTEXT_CUT_PLAN
 UNREADABLE = {
@@ -70,6 +78,19 @@ def _split(chunk):
     return [{"type": "NARRATOR", "text": text} for text in re.split(r"(?<=[.!?])\s+", chunk)]
 
 
+def _drop_word(rows):
+    """A reply the Step 1 gate accepts although it lost one harmless word."""
+    return _replace_first(rows, "quietly ", "")
+
+
+def _replace_first(rows, old, new):
+    rows = copy.deepcopy(rows)
+    row = next((row for row in rows if old in row["text"]), None)
+    if row is not None:
+        row["text"] = row["text"].replace(old, new, 1)
+    return rows
+
+
 def _get_model(sent, chunks, edit=None):
     """Split `chunks` Step 1 requests, then stop; Steps 2 and 3 never answer."""
     def create(**kwargs):
@@ -88,6 +109,9 @@ def _get_model(sent, chunks, edit=None):
 
 def _get_params(**kwargs):
     return LLMGenParams(**{"context_length": 8192, "max_tokens": 8192, "segmentation": "llm", **kwargs})
+
+
+AUTO = {"segmentation": "auto", "max_tokens": 2048, "hard_max_tokens": 4096, "segment_output_ratio": 1.5}
 
 
 def _get_marked(checkpoint, marker):
@@ -373,6 +397,191 @@ class UnreadableCutPlanTests(SavedRunTestCase):
             with self.subTest(auto=pattern):
                 self.save({**saved, **change})
                 self.assert_direct_refusal(self.run_direct(GATES, auto), pattern, ValueError)
+
+
+class MissingLabelTests(SavedRunTestCase):
+    """#3645"""
+
+    def seed_harbor(self, *, text=HARBOR, edit=_drop_word, **kwargs):
+        self.run_direct(text, _get_params(**AUTO), edit=edit, relocate_source_cuts=False, **kwargs)
+        saved = self.get_saved()
+        self.assertEqual(["quote_presegmented", "clean"], saved["resolutions"][:2])
+        self.assertFalse(set(PLAN_KEYS) & set(saved["fingerprint"]))
+        return saved
+
+    def get_unlabelled(self, saved):
+        return _get_without(saved, "resolutions", "segment_chunk_counts")
+
+    def test_a_direct_run_resumes_at_the_next_chunk(self):
+        saved = self.seed_harbor()
+        for label, checkpoint in (("no labels or counts", self.get_unlabelled(saved)),
+                                  ("no labels", _get_without(saved, "resolutions"))):
+            for options in ({}, {"require_matching_checkpoint": True}, {"relocate_source_cuts": False}):
+                with self.subTest(label=label, options=options):
+                    self.save(checkpoint)
+                    self.assert_resumed(self.run_direct(HARBOR, _get_params(**AUTO), **options), "Morning sunlight")
+                    finished = self.get_saved()
+                    self.assertEqual(["quote_presegmented", "resumed", "clean"], finished["resolutions"])
+                    # Every source word once and in order, less the one the reply dropped.
+                    words = " ".join(row["text"] for row in finished["segmented"]).split()
+                    source = HARBOR.replace('"', "").split()
+                    self.assertEqual(source.count("quietly") - 1, words.count("quietly"))
+                    kept, expected = ([word for word in part if word != "quietly"] for part in (words, source))
+                    # Not assertEqual: its diff of two long lists takes minutes.
+                    self.assertTrue(expected == kept, "the resumed run lost, moved or repeated source words")
+
+    def test_failed_diagnostic_and_later_stages_resume(self):
+        def break_last_chunk(rows):
+            return [{"type": "NARRATOR", "text": "No."}] if rows[0]["text"].startswith("Morning") else _drop_word(rows)
+
+        diagnostic = {"collect_all_failures": True}
+        for stage, edit, options in (("segment_failed", break_last_chunk, {}),
+                                     ("segment_incomplete", break_last_chunk, diagnostic),
+                                     ("segment", _drop_word, {})):
+            with self.subTest(stage=stage):
+                self.open_folder(stage)
+                saved = self.seed_harbor(edit=edit, chunks=99, **options)
+                self.assertEqual(stage, saved["stage"])
+                self.save(self.get_unlabelled(saved))
+                run = self.run_direct(HARBOR, _get_params(**AUTO), chunks=99, **options)
+                self.assertIsNone(run.error)
+                self.assertEqual("recovered" if options else "resumed", run.state)
+                self.assertEqual(int(stage != "segment"), len(run.sent))
+                labels = self.get_saved().get("resolutions")
+                self.assertEqual(["quote_presegmented", "resumed", "clean"] if run.sent else None, labels)
+
+    def test_the_resumed_run_can_be_stopped_and_resumed_again(self):
+        # The run that filled the gap must save labels its own next check accepts.
+        filled = ["quote_presegmented", "resumed", "resumed"]
+        for label, edit, labels, kept in (
+                ("gate rows", _drop_word, None, filled), ("exact rows", None, None, filled),
+                ("exact rows, emptied labels", None, [], filled),
+                ("exact rows, last label lost", None, ["quote_presegmented", "clean"],
+                 ["quote_presegmented", "clean", "resumed"])):
+            with self.subTest(label=label):
+                self.open_folder(label)
+                saved = self.seed_harbor(text=LONG_HARBOR, edit=edit, chunks=2)
+                self.save({**self.get_unlabelled(saved), **({} if labels is None else {"resolutions": labels})})
+                for done in (4, 5):
+                    run = self.run_direct(LONG_HARBOR, _get_params(**AUTO), edit=_drop_word)
+                    self.assert_resumed(run, "The cold sea breeze")
+                    self.assertEqual(done, self.get_saved()["chunks_done"])
+                self.assertEqual([*kept, "clean", "clean"], self.get_saved()["resolutions"])
+
+    def test_a_missing_label_never_changes_what_the_content_check_says(self):
+        # The same rows get the same answer with the labels the run saved and
+        # without any: the quote split and the Step 1 gate decide, not a label.
+        saved = self.seed_harbor()
+        first = saved["segment_chunk_counts"][0]
+        rows = saved["segmented"]
+        invented = [{"type": "NARRATOR", "text": "A dragon burned every ship in the harbor that night."}]
+        spoken = next(index for index, row in enumerate(rows) if row["type"] == "SPOKEN")
+        for label, change, refused in (
+                ("as saved", {}, False),
+                ("settled chunk loses a word", {"segmented": _replace_first(rows, "Clara checked", "Clara")}, True),
+                ("settled chunk gains a word", {
+                    "segmented": _replace_first(rows, "Clara checked", "Clara then checked")}, True),
+                ("settled quote called narration", {"segmented": [
+                    {**row, "type": "NARRATOR"} if index == spoken else row for index, row in enumerate(rows)]}, True),
+                ("every settled row called narration", {"segmented": [
+                    {**row, "type": "NARRATOR"} for row in rows]}, True),
+                ("model chunk loses rows", {"segmented": rows[:-40]}, True),
+                ("model chunk gains invented rows", {"segmented": [*rows, *invented * 20]}, True),
+                ("model chunk missing", {"segmented": rows[:first]}, True),
+                ("settled chunk missing", {"segmented": rows[first:]}, True),
+                ("counts move a settled row", {"segment_chunk_counts": [first - 1, len(rows) - first + 1]}, True),
+                # Rows an older build joined across a quote mark (#2773).
+                ("settled rows joined", {"segmented": [
+                    {"type": "NARRATOR", "text": " ".join(row["text"] for row in rows[:3])}, *rows[3:]]}, False)):
+            for labels in ({"resolutions": saved["resolutions"]}, {}):
+                with self.subTest(label=label, labels=labels):
+                    self.save({**self.get_unlabelled(saved), **labels, **change})
+                    run = self.run_direct(HARBOR, _get_params(**AUTO))
+                    if refused:
+                        self.assert_direct_refusal(run, LAYOUT_REFUSAL)
+                    else:
+                        self.assert_resumed(run, "Morning sunlight")
+
+    def test_saved_labels_that_disagree_still_refuse(self):
+        saved = _get_without(self.seed_harbor(), "segment_chunk_counts")
+        for labels in ([], ["quote_presegmented"], ["clean", "clean"], ["resumed", "clean"], ["resumed", "resumed"],
+                       ["quote_forced", "clean"], ["quote_presegmented", "quote_presegmented"],
+                       ["quote_presegmented", "fail"]):
+            with self.subTest(labels=labels):
+                self.save({**saved, "resolutions": labels})
+                self.assert_direct_refusal(self.run_direct(HARBOR, _get_params(**AUTO)), LAYOUT_REFUSAL)
+
+    def test_a_context_sized_checkpoint_that_lost_its_plan_still_refuses(self):
+        self.run_direct(HARBOR, _get_params(**AUTO), edit=_drop_word)
+        saved = _get_marked(self.get_saved(), {})
+        saved["fingerprint"].pop("auto_quote_parser")
+        self.save(self.get_unlabelled(saved))
+        self.assert_direct_refusal(self.run_direct(HARBOR, _get_params(**AUTO)), LAYOUT_REFUSAL)
+
+    def test_both_command_line_forms_resume(self):
+        for form in ("default", "explicit"):
+            with self.subTest(form=form):
+                self.open_folder(form)
+                output = self.root / "annotated_script.json" if form == "default" else self.output
+                argv = [self.write_book(HARBOR, "auto", max_tokens=2048)]
+                argv += ["--output", str(output)] if form == "explicit" else []
+                with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+                    self.run_command_line(argv, output=output, edit=_drop_word)
+                saved = self.get_saved(output)
+                self.assertEqual(["quote_presegmented", "clean"], saved["resolutions"])
+                self.save(self.get_unlabelled(saved), output)
+                self.assert_resumed(self.run_command_line(argv, output=output), "Morning sunlight")
+                self.assertEqual(["quote_presegmented", "resumed", "clean"], self.get_saved(output)["resolutions"])
+
+    def test_batch_and_the_app_resume(self):
+        config = _config(custom_chunk=12000, context=11264)
+        config["llm"]["max_output_tokens"] = config["generation"]["max_tokens"] = 8192
+        harness = _Harness({}, config=config, source_text=HARBOR)
+        self.addCleanup(harness.close)
+
+        def run_worker(command, edit=None):
+            sent = []
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(_Stop):
+                self.fail(f"the worker exited {harness.worker(command, lambda *_a, **_k: _get_model(sent, 1, edit))}")
+            return sent
+
+        def seed(command, output):
+            with patch.object(tp, "get_fresh_native_cut_plan", return_value=False):
+                run_worker([part for part in command if part != "--relocate-source-cuts"], _drop_word)
+            saved = self.get_saved(output)
+            self.assertEqual(["quote_presegmented", "clean"], saved["resolutions"])
+            self.assertFalse(set(PLAN_KEYS) & set(saved["fingerprint"]))
+            return saved
+
+        output = harness.root / "book.json"
+        command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+        request = {"tasks": [{"filename": "book.txt"}]}
+        saved = seed(command, output)
+        with patch.object(script, "UPLOADS_DIR", str(harness.root)), \
+                patch.object(script, "SCRIPTS_DIR", str(harness.root)):
+            for label, checkpoint, status in (
+                    ("no labels", self.get_unlabelled(saved), 200),
+                    ("labels that disagree", {**saved, "resolutions": ["clean", "clean"]}, 400)):
+                with self.subTest(batch=label):
+                    self.save(checkpoint, output)
+                    before = self.get_bytes(output)
+                    response = harness.api("post", "/api/generate_script/batch/preflight", request)
+                    self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual(before, self.get_bytes(output))
+        self.save(self.get_unlabelled(saved), output)
+        self.assertTrue(run_worker(command)[0].startswith("Morning sunlight"))
+
+        saved = seed(harness.admit_legacy(), harness.script_path)
+        self.save(self.get_unlabelled(saved), harness.script_path)
+        script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        command = harness.scheduled[-1][4]
+        self.assertIn("--require-matching-checkpoint", command)
+        self.assertNotIn("--run-spec-receipt", command)
+        self.assertTrue(run_worker(command)[0].startswith("Morning sunlight"))
+
+    def test_a_missing_label_is_the_one_the_quote_marks_settle(self):
+        self.assertEqual(["quote_presegmented", "resumed", "quote_forced"],
+                         tp.get_missing_resolutions(["quote_presegmented", None, "quote_forced"]))
 
 
 if __name__ == "__main__":

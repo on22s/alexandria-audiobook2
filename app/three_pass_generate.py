@@ -2087,6 +2087,14 @@ def get_step1_quote_resolutions(chunks, controls, count=None):
     return [resolution for _, resolution, _ in get_step1_quote_decisions(chunks, controls, count=count)]
 
 
+def get_missing_resolutions(quote_resolutions):
+    """-> per completed chunk, the resolution to use when the checkpoint saved none (#3645).
+
+    `quote_resolutions` is `get_step1_quote_resolutions`' answer: a chunk the
+    quote marks settle has that resolution, which the resume check requires."""
+    return [resolution or "resumed" for resolution in quote_resolutions]
+
+
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
                           *, title_context, auto_quote_roles):
     if mode == "llm":
@@ -3441,16 +3449,17 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
                 raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
     if count == 0:
         return
-    effective_resolutions = (["resumed"] * count if "resolutions" not in checkpoint
-                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
     controls = vars(params)
+    quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
+    effective_resolutions = (get_missing_resolutions(quote_resolutions) if "resolutions" not in checkpoint
+                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
     if not is_completed_prefix_matching(
             segmented, chunks, count,
             auto_quote_roles=get_segment_auto_quote_policy(controls),
             bracket_roles=controls.get("bracket_roles"),
             model_system=is_model_system_allowed(controls),
             segment_controls=controls,
-            quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+            quote_resolutions=quote_resolutions,
             resolutions=effective_resolutions,
             segment_chunk_counts=chunk_counts):
         raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
@@ -5066,7 +5075,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # eventual outcome instead of emitting two manifest rows for one chunk.
     resolutions = resolutions[:chunks_done]
     if len(resolutions) < chunks_done:
-        resolutions.extend(["resumed"] * (chunks_done - len(resolutions)))
+        # The next resume checks the labels saved here (#3645).
+        resolutions.extend(get_missing_resolutions(
+            get_step1_quote_resolutions(chunks, params, chunks_done))[len(resolutions):])
     elapsed_s = dict(state.get("elapsed_s", {})) if state else {}
     diagnostic_failures = list(state.get("diagnostic_failures", [])) if state else []
     if state:
