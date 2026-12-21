@@ -3051,17 +3051,24 @@ class ReviewRegressionTests(unittest.TestCase):
               patch.object(tempfile, 'tempdir', str(temp_root))):
             try:
                 if case.get('backup_failure'):
-                    def fail_copy(source, staged):
-                        staged.write(source.read(8))
-                        raise OSError('fixture interrupted the copy')
-                    with (patch('utils.shutil.copyfileobj', side_effect=fail_copy),
-                          self.assertRaises(OSError)):
+                    from tests.test_support import intercept_book_publications
+
+                    interrupted = False
+                    def fail_backup(target):
+                        nonlocal interrupted
+                        if not interrupted and target.name.startswith('replacement.json.bak-'):
+                            interrupted = True
+                            raise OSError('fixture interrupted the backup')
+
+                    with (intercept_book_publications(books, after=fail_backup),
+                          self.assertRaisesRegex(OSError, 'fixture interrupted the backup')):
                         script._run_batch_script_job(job, state, None, 1)
                     manifest = worker.load_three_pass_completion_manifest(three_pass_manifest_path(str(output)))
                     self.assertEqual(('publishing', 'publishing', 'failed'), (
                         manifest['status'], manifest['completion']['status'], state['tasks'][0]['status']))
                     self.assertEqual(prior, output.read_bytes())
-                    self.assertEqual([], list(harness.root.glob('replacement.json.bak-*')))
+                    self.assertEqual([], list(harness.root.glob('replacement*.bak-*')))
+                    self.assertFalse(output.with_suffix('.meta.json').exists())
                     self.assertEqual(['attribute', 'instruct'], seen['generation'])
                     seen['generation'].clear()
                 script._run_batch_script_job(job, state, None, 1)

@@ -623,9 +623,12 @@ pgrep -a python
 ```
 
 Set `pid` to the numeric PID of the AA2 process you want to inspect.
-For each recording, `mktemp -d` creates a fresh private directory that you own
-with mode `0700`. The unique path prevents overwrites and keeps other users
-from reading the stack traces even if the SVG has mode `0644` in shared `/tmp`.
+For each recording, `umask 077 && mktemp -d` inside a subshell creates a fresh
+private directory that you own with mode `0700`, without changing your shell's
+umask. Under a restrictive outer umask such as `0177`, bare `mktemp -d` creates
+mode `0600` without execute permission, which blocks access to the capture
+path. The unique path prevents overwrites and keeps other users from reading
+the stack traces even if the SVG has mode `0644` in shared `/tmp`.
 
 ```bash
 pid=12345
@@ -634,7 +637,7 @@ pid=12345
 py-spy dump --pid "$pid"
 
 # Flame graph over 60 seconds without restarting the job (3 seconds works for a smoke check)
-out_dir="$(mktemp -d)" &&
+out_dir="$(umask 077 && mktemp -d)" &&
   py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
 ```
 
@@ -658,7 +661,7 @@ during verification.
 ```bash
 pid=12345
 sudo /usr/local/bin/py-spy dump --pid "$pid"
-out_dir="$(mktemp -d)" &&
+out_dir="$(umask 077 && mktemp -d)" &&
   sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
 ```
 
@@ -679,12 +682,12 @@ local `app/env`, set `PY` to the main checkout's `app/env/bin/python`):
 PY=app/env/bin/python
 
 # Disposable duration-limited smoke run (terminates the child if still running at 3 s)
-out_dir="$(mktemp -d)" &&
+out_dir="$(umask 077 && mktemp -d)" &&
   PYTHONPATH=.:app py-spy record --duration 3 -o "$out_dir/profile.svg" -- \
     "$PY" -m unittest tests.test_script_preflight
 
 # Omit --duration to let a spawned command run to completion
-out_dir="$(mktemp -d)" &&
+out_dir="$(umask 077 && mktemp -d)" &&
   PYTHONPATH=.:app py-spy record -o "$out_dir/profile.svg" -- \
     "$PY" -m unittest tests.test_script_preflight
 ```
