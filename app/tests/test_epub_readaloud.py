@@ -1553,6 +1553,17 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     ('<h2 aria-hidden="true">目次上巻あ山春冬</h2>', False),
                     ('<h2 hidden="hidden">目次上巻あ山春冬</h2>', False),
                     ('<h2 style="display: none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none !important">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none;display:block">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:block!important;display:none">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:block;display:none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none!important;display:block">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:/**/none">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none; color:red; display:">目次上巻あ山春冬</h2>', False),
+                    ('<h2 style="display:none!important; DISPLAY:Block ! IMPORTANT">目次上巻あ山春冬</h2>', True),
+                    ('<h2 style="display:block!important; DISPLAY:None ! Important">目次上巻あ山春冬</h2>', False),
+                    ('<h2><span style="display:/* ; */none">目次上巻あ山春冬</span></h2>', False),
+                    ('<h2><span style="display:none;display:block">目次上巻あ山春冬</span></h2>', True),
                     ('<div style="display: none"><h2>目次上巻あ山春冬</h2></div>', False),
                     ('<h2><span style="display: none">目次上巻あ山春冬</span></h2>', False)):
                 with self.subTest(name=name, container=container):
@@ -1753,7 +1764,9 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                               + (' ПОЙТИ' + closer + '! ').encode('cp1251')) * 2
                              for opener, closer in (("'", "'"), ('&apos;', '&apos;'), ('&#39;', '&#x27;'),
                                                     ("'", "?'"), ('‘Глава ‚', '’ далее’'))),
-                           ('‘ГОТО'.encode('cp1251') + 'В'.encode() + ' ‚Уйти’ сказал’. '.encode('cp1251')) * 2,
+                           *(('‘ГОТО'.encode('cp1251') + 'В'.encode() + tail.encode('cp1251')) * 2
+                             for tail in (' ‚Уйти’ сказал’. ', ' ‚Уйти’ он сказал’. ', ' ‚Уйти’, сказал’. ',
+                                          ' ‚Уйти!’ он сказал’. ', ' ПОЙТИ ЗАВТРА’! ')),
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + ' ‚УЙТИ’ Сейчас’. '.encode('cp1251')) * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + " 'Уйти' сказал’. ".encode('cp1251')) * 2,
                            ('‘ГОТО'.encode('cp1251') + 'В'.encode() + " ПОЙТИ'! ".encode('cp1251')) * 2,
@@ -1766,6 +1779,8 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                            (b'A' + '\xa0'.encode() + '№ 4. '.encode('cp1251')) * 2,
                            (b'No.' + '\xa0'.encode() + '№ 4. '.encode('cp1251')) * 2,
                            prefix + (b'No' + '\xa0'.encode() + '№ 4. '.encode('cp1251')) * 2,
+                           *((prefix_tag + '\xa0'.encode() + b'&#8470; 4. ') * 2
+                             for prefix_tag in (b'No', b'No<span/>', b'No<wbr/>', b'No<wbr></wbr>')),
                            (b'<b>No</b>' + '\xa0'.encode() + '№ 4. '.encode('cp1251')) * 2,
                            '№ 4. № 5. В\xa04. В\xa05.'.encode('cp1251'),
                            '№ 4. № 5. В\xa0(4). В\xa0(5).'.encode('cp1251'),
@@ -1809,6 +1824,23 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                     self.assertEqual('utf-8', alignment.get_epub_declared_encoding(prepared)[0].lower())
                 self.assertEqual('Chapter One', ET.fromstring(prepared).find('.//{*}text').text)
 
+    def test_navigation_keeps_quotes_before_a_declared_letter_entity(self):
+        # The XHTML packager separately rejects retained internal doctypes.
+        # Exercise the encoding decision before publication replaces the DTD.
+        for root, tag, member in (('html', 'h2', 'nav.xhtml'), ('ncx', 'docAuthor', 'toc.ncx')):
+            for suffix in ("Ren&eacute;'s book.", "Ren&eacute;'."):
+                with self.subTest(member=member, suffix=suffix):
+                    phrase = '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал ' + suffix
+                    doc = (f'<?xml version="1.0" encoding="windows-1251"?>'
+                           f'<!DOCTYPE {root} [<!ENTITY eacute "&#233;">]>'
+                           f'<{root}><{tag}>{phrase}</{tag}></{root}>').encode('cp1251')
+                    prepared, warnings = alignment.get_epub_navigation_import_bytes(doc, member)
+                    self.assertEqual([], warnings)
+                    self.assertEqual(html.unescape(phrase), ET.fromstring(prepared)[0].text)
+                    exported = alignment.get_epub_navigation_export_bytes(doc, member, on_warning=warnings.append)
+                    self.assertEqual([], warnings)
+                    self.assertEqual(doc, exported)
+
     def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
         from routers.script import extract_epub_text
         source = _make_source_epub()
@@ -1831,6 +1863,10 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’&#33; ‘ТЕАТР’&#33;'),
                 ('windows-1251', 'Москва и окрестности. ', 'Говори: ‚ПРИМЕР’! Снова ‚ПРИМЕР’!'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ у п’ятницю. ‘ПРИМЕР’ у п’ятницю.'),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was JAMES' book. ‘ТЕАТР’ was JONES' play."),
+                ('windows-1251', 'Москва и окрестности. ', "СМИ’ choice. ‘ПРИМЕР’ и ‘ТЕАТР’."),
+                *(('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ и ‘ТЕАТР’ завершены. ‘ИТОГ’ стал ' + suffix)
+                  for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’s.", "&#937;’.", "СМИ'.")),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was James' book. ‘ТЕАТР’ was Jones' play."),
                 ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was the readers' choice. ‘ТЕАТР’ was the actors' choice."),
                 ('windows-1251', 'Москва и окрестности. ', "‘НАБОР’, James'. ‘ТЕАТР’, writers'."),
