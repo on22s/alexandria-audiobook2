@@ -272,6 +272,7 @@ class SourceTagTests(unittest.TestCase):
             ('.Vi 2-Jo _-Bo -Ed', {'jo', 'bo', 'vi', 'ed'}),
             ("'Jo ’Bo", {'jo', 'bo'}),
             ("A_ B2 C’ D' E-", {'a_', 'b2', 'c’', "d'", 'e-'}),
+            ('Aʼ A² A中 Aǅ AⅢ', {'aʼ', 'a²', 'a中', 'aǆ', 'aⅲ'}),
             ('Jo_ Jo2 Jo२ Jo²', {'jo_', 'jo2', 'jo२', 'jo²'}),
             ("Jo’ Jo' Jo- Jo’s Jo's Jo-Kit", {'jo’', "jo'", 'jo-', 'jo’s', "jo's", 'jo-kit'}),
             ('Jo\u0903 Jo\u20dd Jo\U000e0100', {'jo\u0903', 'jo\u20dd', 'jo\U000e0100'}),
@@ -289,7 +290,10 @@ class SourceTagTests(unittest.TestCase):
         import pass_quality as pq
 
         for source, folded, positions in (
+            ('', '', []),
+            ('\u00ad\u2060', '', []),
             ('Jo\u200bVi', 'Jo\u200bVi', [0, 1, 2, 3, 4]),
+            ('Jo\ufeffVi', 'Jo\ufeffVi', [0, 1, 2, 3, 4]),
             ('J\u00ado\u200bV\u2060i', 'Jo\u200bVi', [0, 2, 3, 4, 6]),
             ('\u2060J\u00ad\u2060o\u00ad', 'Jo', [1, 4]),
         ):
@@ -303,19 +307,73 @@ class SourceTagTests(unittest.TestCase):
                 else:
                     self.assertIsInstance(offsets, array)
                     self.assertGreaterEqual(offsets.itemsize, 8)
-                    self.assertIsInstance(offsets[0], int)
+                    if offsets:
+                        self.assertIsInstance(offsets[0], int)
 
     def test_quote_index_trims_only_horizontal_padding_inside_raw_spans(self):
         import pass_quality as pq
 
-        # Only the first quote has removable padding.
+        # Only the first quote has removable padding; non-horizontal spaces and
+        # format/invisible characters stay untouched on both boundaries.
         for pad in ('\n\r\v\f\x1c\x1d\x1e\x1f\x85\u1680\u2000\u2001\u2002\u2003\u2004'
-                    '\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u2028\u205f\u3000'):
+                    '\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f'
+                    '\u00ad\u034f\u061c\u180e\u2028\u205f\u2060\u3000\ufeff'):
             with self.subTest(pad=pad):
                 source = f'“\t\xa0Go, \u202f” “{pad}Stop.{pad}”'
                 spans, index, *_ = pq._get_tag_source_index(source)
                 self.assertEqual([(1, 8), (11, 18)], spans)
                 self.assertEqual({6: (3, 0), 18: (11, 1)}, index)
+                padded_source = f'“ {pad}Stop.{pad} ”'
+                spans, index, *_ = pq._get_tag_source_index(padded_source)
+                self.assertEqual([(1, 10)], spans)
+                self.assertEqual({9: (2, 0)}, index)
+        # Asymmetric and multi-character horizontal padding trims each side independently.
+        for source, expected_spans, expected_index in (
+            ('“ \t\xa0\u202fStop.”', [(1, 10)], {10: (5, 0)}),
+            ('“Stop.\u202f\xa0\t ”', [(1, 10)], {6: (1, 0)}),
+            ('“\t Go, \xa0\u202f”', [(1, 9)], {6: (3, 0)}),
+            # Whitespace-only spans stay indexed with content_start > content_end;
+            # empty double quotes and whitespace-only single quotes produce no span.
+            ('\u201c \t \u201d', [(1, 4)], {1: (4, 0)}),
+            ('“ ”', [(1, 2)], {1: (2, 0)}),
+            ('“\t\xa0\u202f ”', [(1, 5)], {1: (5, 0)}),
+            ('“”', [], {}),
+            ('‘ \t ’', [], {}),
+            ("' \t '", [], {}),
+            ('“ \t ” “Go.”', [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ('“Go.” “ \t ”', [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ('“ \t ” ‘Go.’', [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ('‘Go.’ “ \t ”', [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ("“ \t ” 'Go.'", [(1, 4), (7, 10)], {1: (4, 0), 10: (7, 1)}),
+            ("'Go.' “ \t ”", [(1, 4), (7, 10)], {4: (1, 0), 7: (10, 1)}),
+            ('“ \t ” “ \t ”', [(1, 4), (7, 10)], {1: (4, 0), 7: (10, 1)}),
+        ):
+            with self.subTest(source=source):
+                spans, index, *_ = pq._get_tag_source_index(source)
+                self.assertEqual(expected_spans, spans)
+                self.assertEqual(expected_index, index)
+        # Format/invisible characters are not quote padding in the public helper,
+        # while horizontal spaces on either side are trimmed.
+        for pad in ('\ufeff', '\u200b', '\u2060', '\u00ad'):
+            for source in (
+                f'“{self.TEXT}{pad}” Mara said.',
+                f'“{pad}{self.TEXT}” Mara said.',
+                f'“{self.TEXT}{pad} ” Mara said.',
+                f'“ {pad}{self.TEXT}” Mara said.',
+            ):
+                with self.subTest(pad=pad, source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
+        self.assertEqual({}, get_attribution_tag_evidence(
+            self.FROZEN, f'‘\ufeff{self.TEXT}’ Mara said.', {'MARA'}))
+        for ws in (' ', '\t', '\xa0', '\u202f'):
+            for source in (
+                f'“{self.TEXT}{ws}” Mara said.',
+                f'“{ws}{self.TEXT}” Mara said.',
+            ):
+                with self.subTest(ws=ws, source=source):
+                    self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                        self.FROZEN, source, {'MARA'}))
         # A paragraph break inside a continuing quote needs a second opener.
         spans, index, *_ = pq._get_tag_source_index('“\u2029“Stop.”')
         self.assertEqual([(1, 8)], spans)
@@ -330,11 +388,15 @@ class SourceTagTests(unittest.TestCase):
         for source, expected in (
             ('“First. ‘Second.” Third.’', []),
             ('‘First. “Second.’ Third.”', []),
+            ('"First. ‘Second." Third.’', []),
+            ("'First. “Second.' Third.”", []),
             ('“Wait.” ‘First. “Second.’ Third.” ‘Fourth.’', ['Wait.', 'Fourth.']),
             ('“First. ‘Second.’ End.”', ['First. ‘Second.’ End.']),
             ('‘First. “Second.” End.’', ['First. “Second.” End.']),
             ('“First. ‘Second.” Third.’ “Fourth. ‘Fifth.” Sixth.’', []),
             ('“Go.” ‘Wait.’ “Stay.” ‘Stop.’', ['Go.', 'Wait.', 'Stay.', 'Stop.']),
+            ('“Go.”‘Wait.’', ['Go.', 'Wait.']),
+            ('‘Wait.’“Go.”', ['Wait.', 'Go.']),
         ):
             with self.subTest(source=source):
                 try:
@@ -348,12 +410,29 @@ class SourceTagTests(unittest.TestCase):
         for source in (
             f'‘{self.TEXT}’ Mara said.',
             f"'{self.TEXT}' Mara said.",
+            f"Jo's hat fell. ‘{self.TEXT}’ Mara said.",
+            f"Jo’s hat fell. ‘{self.TEXT}’ Mara said.",
+            f"Jo’s hat fell. '{self.TEXT}' Mara said.",
+            f"‘Wait.’ '{self.TEXT}' Mara said.",
+            f"'Wait.' ‘{self.TEXT}’ Mara said.",
+            f"‘Wait.’ ‘{self.TEXT}’ Mara said.",
+            f"'Wait.' '{self.TEXT}' Mara said.",
+            f'“Wait.” ‘{self.TEXT}’ Mara said.',
+            f"“Wait.” '{self.TEXT}' Mara said.",
+            f'"Wait." ‘{self.TEXT}’ Mara said.',
+            f'"Wait." \'{self.TEXT}\' Mara said.',
+            f'«Wait.» ‘{self.TEXT}’ Mara said.',
+            f"“Wait.” Jo's hat fell. ‘{self.TEXT}’ Mara said.",
             f'“First. ‘Second.” Third.’ “{self.TEXT}” Mara said.',
             f'“First. ‘Second.” Third.’ ‘{self.TEXT}’ Mara said.',
         ):
             with self.subTest(source=source):
                 self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
-                    self.FROZEN, source, self.NAMES))
+                    self.FROZEN, source, {'MARA'}))
+        # Straight apostrophe inside curly single-quoted speech keeps both marks present.
+        self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': "Bring Jo's silver lantern."}],
+            "‘Bring Jo's silver lantern.’ Mara said.", {'MARA'}))
         # A plural possessive inside a single-quoted line needs paired_openers
         # to locate the following double-quoted speech span.
         possessive_source = '‘Bring the boys’ silver lantern,’ Mara said. “Now.”'
