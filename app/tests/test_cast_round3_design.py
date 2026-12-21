@@ -2843,7 +2843,7 @@ class CastWindowContractTests(unittest.TestCase):
             (cast_list._preview_cast_window, ([], "", set(), {}, (), ())),
             (cast_list._request_cast_window, (Client([[]]), "model", "text", 512, 1, "prompt")),
             (cast_list.merge_cast_window, ([], [], (), ())),
-            (cast_list._resolve_prior_alias_disputes, ({}, {}, {}, [], set(), frozenset(), False)),
+            (cast_list._resolve_prior_alias_disputes, ({}, {}, [], set(), frozenset(), (), False)),
             (cast_list._resolve_cast_window, ([], [], (), ())),
         ):
             with self.subTest(function=function.__name__), self.assertRaises(TypeError):
@@ -3543,6 +3543,247 @@ class CastWindowContractTests(unittest.TestCase):
                         self, source, out, client, "--incremental", "--source-chars", "180")
                 self.assertEqual((0, True), (code, out.exists()), tag)
                 self.assertEqual(expected_map, load_cast(out)["alias_to_name"], tag)
+
+    def test_forbidden_claims_neither_suppress_eligible_disputes_nor_leak_through_folded_owners(self):
+        from three_pass_generate import load_cast
+        bad_group = {"name": "THE GUARDS", "aliases": ["EVE", "FAY"]}
+        good_group = {"name": "THE GUARDS", "aliases": ["EVE"]}
+
+        # Direct _get_alias_claimants 4-tuple raw_owner vs resolved owner checks.
+        self.assertEqual(
+            {"clara": {"ALICE", "THECROWD"}},
+            cast_list._get_alias_claimants(
+                {"clara": "ALICE"}, [("THECROWD", "thecrowd", ["CLARA"], "THE CROWD")], allowed_only=False),
+        )
+        self.assertEqual(
+            {"clara": {"ALICE"}},
+            cast_list._get_alias_claimants(
+                {"clara": "ALICE"}, [("THECROWD", "thecrowd", ["CLARA"], "THE CROWD")], allowed_only=True),
+        )
+        self.assertEqual(
+            {"clara": {"ALICE"}},
+            cast_list._get_alias_claimants(
+                {"clara": "ALICE"}, [("THE CROWD", "thecrowd", ["CLARA"], "THECROWD")], allowed_only=True),
+        )
+        self.assertEqual(
+            {"clara": {"ALICE", "THECROWD"}},
+            cast_list._get_alias_claimants(
+                {"clara": "ALICE"}, [("THECROWD", "thecrowd", ["CLARA"], "THECROWD")], allowed_only=True),
+        )
+
+        # Unrelated forbidden claim must not suppress a separate eligible downstream dispute.
+        initial = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}, {"name": "BOB", "aliases": []}]
+        for source, owner_row, expected_retry in (
+            ("NARRATOR", True, frozenset({"dora"})),
+            ("THE TWINS", True, frozenset({"dora"})),
+            ("THE CROWD", True, frozenset({"dora"})),
+            ("UNKNOWN", True, frozenset({"dora"})),
+            (None, True, frozenset({"dora"})),
+            ("BOB", True, frozenset({"clara", "dora"})),
+            ("NARRATOR", False, frozenset()),
+            ("THE TWINS", False, frozenset()),
+            ("THE CROWD", False, frozenset()),
+            (None, False, frozenset()),
+            ("BOB", False, frozenset({"clara", "dora"})),
+        ):
+            with self.subTest(downstream_source=source, owner_row=owner_row):
+                draft = [{"name": "CLARA", "aliases": ["DORA"]}, bad_group]
+                if owner_row:
+                    draft.insert(0, {"name": "ALICE", "aliases": []})
+                if source is not None:
+                    draft.insert(0, {"name": source, "aliases": ["CLARA"]})
+                _, _, _, refusal, retry_disputed = cast_list._resolve_cast_window(initial, draft, frozenset())
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+                self.assertEqual(expected_retry, retry_disputed)
+
+        # Forbidden alias spelling alongside independent eligible dispute (THE CROWD vs THECROWD).
+        spell_init = [{"name": "ALICE", "aliases": ["THECROWD", "DORA"]}, {"name": "BOB", "aliases": []}]
+        for spelling, expected_retry in (
+            ("THE CROWD", frozenset({"dora"})),
+            ("THE-CROWD", frozenset({"dora"})),
+            ("THECROWD", frozenset({"thecrowd", "dora"})),
+        ):
+            with self.subTest(alias_spelling_downstream=spelling):
+                draft = [
+                    {"name": "BOB", "aliases": [spelling]},
+                    {"name": "ALICE", "aliases": []},
+                    {"name": "THECROWD", "aliases": ["DORA"]},
+                    bad_group,
+                ]
+                _, _, _, refusal, retry_disputed = cast_list._resolve_cast_window(spell_init, draft, frozenset())
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal)
+                self.assertEqual(expected_retry, retry_disputed)
+
+        # Folded raw-protected owner onto established ordinary canonical, reverse-folded canonical,
+        # folded prior alias, same-window folded canonical, and coupled separation/dispute fixed points.
+        fold_old = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}, {"name": "THECROWD", "aliases": []}]
+        for owner, expected_standalone, expected_downstream in (
+            ("THE CROWD", frozenset(), frozenset({"dora"})),
+            ("THE-CROWD", frozenset(), frozenset({"dora"})),
+            ("THECROWD", frozenset({"clara"}), frozenset({"clara", "dora"})),
+        ):
+            with self.subTest(folded_owner=owner):
+                _, _, _, refusal_s, retry_s = cast_list._resolve_cast_window(
+                    fold_old, [{"name": owner, "aliases": ["CLARA"]}, bad_group], frozenset())
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal_s)
+                self.assertEqual(expected_standalone, retry_s)
+                _, _, _, refusal_d, retry_d = cast_list._resolve_cast_window(
+                    fold_old,
+                    [{"name": owner, "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+                     {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+                    frozenset(),
+                )
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, refusal_d)
+                self.assertEqual(expected_downstream, retry_d)
+
+        rev_old = [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}, {"name": "THE CROWD", "aliases": []}]
+        _, _, _, _, rev_standalone = cast_list._resolve_cast_window(
+            rev_old, [{"name": "THECROWD", "aliases": ["CLARA"]}, bad_group], frozenset())
+        self.assertEqual(frozenset(), rev_standalone)
+        _, _, _, _, rev_downstream = cast_list._resolve_cast_window(
+            rev_old,
+            [{"name": "THECROWD", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+             {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"dora"}), rev_downstream)
+
+        prior_alias_old = [{"name": "ALICE", "aliases": ["THECROWD"]}, {"name": "BOB", "aliases": ["CLARA"]}]
+        for owner, expected_retry in (("THE CROWD", frozenset()), ("THE-CROWD", frozenset()),
+                                      ("THECROWD", frozenset({"clara"}))):
+            with self.subTest(folded_prior_alias=owner):
+                _, _, _, _, pa_retry = cast_list._resolve_cast_window(
+                    prior_alias_old, [{"name": owner, "aliases": ["CLARA"]}, bad_group], frozenset())
+                self.assertEqual(expected_retry, pa_retry)
+
+        # Coupled separation & dispute fixed points (same-window, Attack 6, Attack 6b, Attack 7).
+        _, _, _, _, sw_retry = cast_list._resolve_cast_window(
+            [{"name": "ALICE", "aliases": ["CLARA", "DORA"]}],
+            [{"name": "THE CROWD", "aliases": []}, {"name": "THECROWD", "aliases": ["CLARA"]},
+             {"name": "ALICE", "aliases": []}, {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"dora"}), sw_retry)
+        _, _, _, _, coupled_sep_retry = cast_list._resolve_cast_window(
+            [{"name": "ALICE", "aliases": ["THECROWD", "CLARA", "DORA"]}],
+            [{"name": "THE CROWD", "aliases": []}, {"name": "THECROWD", "aliases": ["CLARA"]},
+             {"name": "ALICE", "aliases": []}, {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"dora"}), coupled_sep_retry)
+        _, _, _, _, coupled_nonsep_retry = cast_list._resolve_cast_window(
+            [{"name": "ALICE", "aliases": ["THECROWD"]}, {"name": "BOB", "aliases": ["CLARA", "DORA"]}],
+            [{"name": "THE CROWD", "aliases": []}, {"name": "THECROWD", "aliases": ["CLARA"]},
+             {"name": "BOB", "aliases": []}, {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"clara", "dora"}), coupled_nonsep_retry)
+        _, _, _, _, coupled_post_dispute_retry = cast_list._resolve_cast_window(
+            [{"name": "ALICE", "aliases": ["THECROWD", "CLARA", "DORA"]}, {"name": "BOB", "aliases": []}],
+            [{"name": "BOB", "aliases": ["THECROWD"]}, {"name": "THE CROWD", "aliases": []},
+             {"name": "THECROWD", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+             {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+            frozenset(),
+        )
+        self.assertEqual(frozenset({"thecrowd", "dora"}), coupled_post_dispute_retry)
+
+        # Preview pass keeps allowed_only=False (ambiguous-owner refusal preserved) and self-alias separation.
+        _, _, amb_conflicts, amb_refusal, amb_retry = cast_list._resolve_cast_window(
+            initial,
+            [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+             {"name": "CLARA", "aliases": ["NADIA"]}],
+            frozenset(),
+        )
+        self.assertEqual(cast_list._AMBIGUOUS_ROW_OWNER_REASON, amb_refusal)
+        self.assertEqual(frozenset({"clara"}), amb_conflicts)
+        self.assertEqual(frozenset(), amb_retry)
+
+        self_merged, self_dropped, self_conflicts, self_refusal, self_retry = cast_list._resolve_cast_window(
+            [{"name": "ALICE", "aliases": ["CLARA"]}],
+            [{"name": "ALICE", "aliases": []}, {"name": "CLARA", "aliases": ["CLARA"]}],
+            frozenset(),
+        )
+        self.assertIsNone(self_refusal)
+        self.assertEqual(frozenset({"clara"}), self_conflicts)
+        self.assertEqual(frozenset(), self_retry)
+        self.assertEqual([("ALICE", ()), ("CLARA", ())], _rows_summary(self_merged))
+        self.assertEqual([("CLARA", "ALICE", "more than one character claims it")], self_dropped)
+
+        # End-to-end CLI + load_cast verification across downstream, folded, mapping retries, and carry-over.
+        ds_parts = (
+            "Alice, called Clara and Dora, spoke. Bob waited.",
+            "Alice and Clara met Dora. The Narrator, The Twins, and The Crowd watched. "
+            "Bob greeted Gio. The Guards met Eve and Fay.",
+            "Dora met Gio. Alice waited.",
+        )
+        repaired_gio = [{"name": "DORA", "aliases": ["GIO"]}, good_group]
+        ds_scenarios = (
+            ("downstream_narrator_list",
+             [initial,
+              [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+               {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+              repaired_gio, [{"name": "DORA", "aliases": ["GIO"]}]],
+             {"CLARA": "ALICE", "GIO": "DORA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("downstream_twins_mapping",
+             [initial,
+              [{"name": "THE TWINS", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+               {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+              {"DORA": ["GIO"], "THE GUARDS": ["EVE"]},
+              [{"name": "DORA", "aliases": ["GIO"]}], [{"name": "DORA", "aliases": ["GIO"]}]],
+             {"CLARA": "ALICE", "GIO": "DORA"}, [1, 3, 1]),
+            ("downstream_crowd_list",
+             [initial,
+              [{"name": "THE CROWD", "aliases": ["CLARA"]}, {"name": "ALICE", "aliases": []},
+               {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+              repaired_gio, [{"name": "DORA", "aliases": ["GIO"]}]],
+             {"CLARA": "ALICE", "GIO": "DORA", "EVE": "THE GUARDS"}, [1, 2, 1]),
+            ("multi_attempt_carryover",
+             [initial,
+              [{"name": "BOB", "aliases": ["CLARA"]}, bad_group],
+              [{"name": "NARRATOR", "aliases": ["CLARA"]}, {"name": "CLARA", "aliases": ["DORA"]}, bad_group],
+              repaired_gio, [{"name": "DORA", "aliases": ["GIO"]}]],
+             {"CLARA": "ALICE", "GIO": "DORA", "EVE": "THE GUARDS"}, [1, 3, 1]),
+        )
+        for tag, replies, expected_map, expected_attempts in ds_scenarios:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(218) + "\n\n" for part in ds_parts), encoding="utf-8")
+                client = Client(replies)
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "220")
+                self.assertEqual((0, True), (code, out.exists()), tag)
+                self.assertEqual(expected_map, load_cast(out)["alias_to_name"], tag)
+                saved = json.loads(out.read_bytes())
+                self.assertEqual(expected_attempts, [w["attempts"] for w in saved["provenance"]["windows"]], tag)
+
+        fold_cli_old = [{"name": "ALICE", "aliases": ["CLARA"]}, {"name": "THECROWD", "aliases": []}]
+        fold_cli_parts = (
+            "Alice, called Clara, spoke. Thecrowd waited.",
+            "The Crowd, The-Crowd and Thecrowd waited. Clara met Nadia. The Guards met Eve and Fay.",
+            "Clara greeted Nadia.",
+        )
+        for owner, expected_map in (
+            ("THE CROWD", {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}),
+            ("THE-CROWD", {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}),
+            ("THECROWD", {"NADIA": "CLARA", "EVE": "THE GUARDS"}),
+        ):
+            with self.subTest(cli_folded_owner=owner), tempfile.TemporaryDirectory() as directory:
+                source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+                source.write_text("".join(part.ljust(178) + "\n\n" for part in fold_cli_parts), encoding="utf-8")
+                client = Client([
+                    fold_cli_old,
+                    [{"name": owner, "aliases": ["CLARA"]}, bad_group],
+                    [{"name": "CLARA", "aliases": ["NADIA"]}, good_group],
+                    [{"name": "CLARA", "aliases": ["NADIA"]}],
+                ])
+                with patch("generate_script.get_response_log_path",
+                           return_value=str(Path(directory) / "responses.log")):
+                    code = inc_fixtures.IncrementalCastTests.run_main(
+                        self, source, out, client, "--incremental", "--source-chars", "180")
+                self.assertEqual((0, True), (code, out.exists()), owner)
+                self.assertEqual(expected_map, load_cast(out)["alias_to_name"], owner)
 
 
 if __name__ == "__main__":
