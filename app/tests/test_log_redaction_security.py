@@ -582,6 +582,195 @@ class LogRedactionSecurityTests(unittest.TestCase):
             get_path_free_text(prefix + 'backup.example, HTTP2, error-10054, v1.2.3, retry, 22, z8; retry z8'),
         )
 
+    def test_3595_parenthesized_and_port_continuations_preserve_suffixes(self):
+        script_path = Path(__file__).resolve().parent.parent / 'review_script.py'
+
+        def format_via_review_cli_hook(message):
+            original_hook = sys.excepthook
+            original_import = builtins.__import__
+
+            def synthetic_import(name, globals=None, locals=None, fromlist=(), level=0):
+                if name == 'core' and globals and Path(globals.get('__file__', '')).name == 'review_script.py':
+                    raise RuntimeError(message)
+                return original_import(name, globals, locals, fromlist, level)
+
+            destination = io.StringIO()
+            with tempfile.TemporaryDirectory() as tmp:
+                startup_log = Path(tmp, 'startup.log')
+                with mock.patch.dict(os.environ, {review_startup.ENV_PATH: str(startup_log)}):
+                    with mock.patch.object(builtins, '__import__', synthetic_import):
+                        try:
+                            runpy.run_path(str(script_path), run_name='__main__')
+                        except RuntimeError as error:
+                            with contextlib.redirect_stderr(destination):
+                                sys.excepthook(type(error), error, error.__traceback__)
+                        finally:
+                            sys.excepthook = original_hook
+                            review_startup.CURRENT.set(None)
+            return destination.getvalue().splitlines()[-1]
+
+        cases = (
+            (
+                'Connection closed by peer (cache.example) TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer (<redacted>) TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (cache.example), TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer (<redacted>), TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (cache.example)) backup.example.org; retry backup.example.org',
+                'Connection closed by peer (<redacted>)) <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (cache.example) port 22, TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer (<redacted>) port 22, TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer (cache.example) port 22 TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer (<redacted>) port 22 TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example port 22, TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer <redacted> port 22, TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example port 22 TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by peer <redacted> port 22 TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example port 22 backup.example.org; retry backup.example.org',
+                'Connection closed by peer <redacted> port 22 <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user cache.example port 22, TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by user <redacted> <redacted> port 22, TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by cache.example port 22, TLS1.3, backup.example.org; retry backup.example.org',
+                'Connection closed by <redacted> port 22, TLS1.3, <redacted>; retry <redacted>',
+            ),
+            (
+                'Connection closed by user qa-user cache.example, relay.invalid port 2222, backup.example.org',
+                'Connection closed by user <redacted> <redacted>, <redacted> port 2222, <redacted>',
+            ),
+            (
+                'Connection closed by peer cache.example port 22, relay.invalid port 2222 z8.; retry z8.',
+                'Connection closed by peer <redacted> port 22, <redacted> port 2222 <redacted>.; retry <redacted>.',
+            ),
+            (
+                'Connection closed by peer cache.example port 22,z8; retry z8',
+                'Connection closed by peer <redacted> port 22,<redacted>; retry <redacted>',
+            ),
+            # Controls: prose or a single unestablished short name after port 22 stays readable.
+            (
+                'Connection closed by peer cache.example port 22 negotiation failed',
+                'Connection closed by peer <redacted> port 22 negotiation failed',
+            ),
+            (
+                'Connection closed by peer cache.example port 22 z8',
+                'Connection closed by peer <redacted> port 22 z8',
+            ),
+            (
+                'Connection closed by peer cache.example port 22 TLS1.3, z8',
+                'Connection closed by peer <redacted> port 22 TLS1.3, z8',
+            ),
+            (
+                'Connection closed by peer (cache.example) negotiation failed',
+                'Connection closed by peer (<redacted>) negotiation failed',
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+                self.assertEqual(f'RuntimeError: {expected}', format_via_review_cli_hook(message))
+
+    def test_3595_established_list_short_hosts_punctuation_hyphens_and_diagnostics(self):
+        stem = 'Connection closed by user qa-user cache.example, relay.invalid, '
+        safe = 'Connection closed by user <redacted> <redacted>, <redacted>, '
+
+        for token, masked, repeat in (
+            ('z8.', '<redacted>.', 'z8.'),
+            ('z8..', '<redacted>..', 'z8'),
+            ('z8]', '<redacted>]', 'z8'),
+            ('z8].', '<redacted>].', 'z8'),
+            ('z8:', '<redacted>:', 'z8'),
+            ('node-8', '<redacted>', 'node-8'),
+            ('node-8.', '<redacted>.', 'node-8.'),
+            ('srv-2', '<redacted>', 'srv-2'),
+            ('app-01.', '<redacted>.', 'app-01'),
+            ('e8', '<redacted>', 'e8'),
+            ('E8', '<redacted>', 'E8'),
+            ('e104', '<redacted>', 'e104'),
+            ('edge1', '<redacted>', 'edge1'),
+            ('[2001:db8::1]', '<redacted>', '2001:db8::1'),
+            ('2001:db8::', '<redacted>', '2001:db8::'),
+        ):
+            message = f'{stem}{token}; retry {repeat}'
+            expected_repeat = '<redacted>.' if repeat.endswith('.') else '<redacted>'
+            expected = f'{safe}{masked}; retry {expected_repeat}'
+            with self.subTest(kind='short-host', token=token):
+                self.assertEqual(expected, get_path_free_text(message))
+                self.assertEqual(f'RuntimeError ({expected})', get_safe_error(RuntimeError(message)))
+
+        # Non-hostname punctuation-only, numeric-only, or malformed hyphen tokens stay readable.
+        for non_host in ('10-20', '22', 'retry', 'node8-', '-node8', 'node_8', 'ops-team'):
+            with self.subTest(kind='non-host', token=non_host):
+                self.assertEqual(safe + non_host, get_path_free_text(stem + non_host))
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>,.',
+            get_path_free_text('Connection closed by user qa-user cache.example,.'),
+        )
+
+        # Standard transport, protocol, and socket diagnostics stay visible even in established lists.
+        diagnostics = (
+            'WSA10054',
+            'WSA10054.',
+            'wsa-10054',
+            'SFTP3',
+            'SSH2',
+            'SSHv2',
+            'TLS1.3',
+            'TLS1.3.',
+            'TLSv1.2',
+            'SSL3',
+            'SSLv3',
+            'HTTP2',
+            'SOCK5',
+            'SOCKS5',
+            'ERR104',
+            'err104',
+            'err-104',
+            'errno-104',
+            'error-10054',
+            'ECONNRESET',
+            'EAI2',
+            'E104',
+            'v1.2.3',
+        )
+        for detail in diagnostics:
+            with self.subTest(kind='diagnostic', detail=detail):
+                self.assertEqual(safe + detail, get_path_free_text(stem + detail))
+                self.assertEqual(
+                    f'RuntimeError ({safe}{detail})',
+                    get_safe_error(RuntimeError(stem + detail)),
+                )
+        # Tightly attached diagnostics (including trailing period) also stay readable.
+        for detail in ('TLS1.3.', 'WSA10054', 'SFTP3', 'ECONNRESET'):
+            with self.subTest(kind='tight-diagnostic', detail=detail):
+                self.assertEqual(
+                    f'Connection closed by user <redacted> <redacted>,{detail}',
+                    get_path_free_text(f'Connection closed by user qa-user cache.example,{detail}'),
+                )
+        # Diagnostics between hosts do not block masking a later short hyphenated/dotted host.
+        self.assertEqual(
+            'Connection closed by user <redacted> <redacted>, SFTP3, <redacted>, <redacted>.; retry <redacted>.',
+            get_path_free_text(
+                'Connection closed by user qa-user cache.example, SFTP3, relay.invalid, node-8.; retry node-8.'
+            ),
+        )
+
     def test_3595_group_frame_prefixes_restore_only_header_filenames(self):
         # Exercise Python's group layout even on 3.10.
         for prefix in ('  |   ', '  | |   ', '      |   '):
