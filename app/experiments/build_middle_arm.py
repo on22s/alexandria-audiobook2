@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 from experiments.build_tight_dataset import (  # noqa: E402
     pool_from_book, texts_for, write_arm)
 from experiments.provenance import provenance  # noqa: E402
+from utils import atomic_json_write  # noqa: E402
 
 
 def main():
@@ -121,8 +122,7 @@ def main():
     prior["overlap_middle_tight"] = len(set(middle_idx) & set(tight_idx))
     prior["overlap_middle_control"] = len(set(middle_idx) & set(control_idx))
     prior["middle_provenance"] = provenance(__file__, vars(args))
-    with open(existing, "w", encoding="utf-8") as fh:
-        json.dump(prior, fh, ensure_ascii=False, indent=1)
+    atomic_json_write(prior, existing, allow_nonatomic_fallback=False)
 
     a = prior["arms"]
     print(f"control {a['control']['tightness']}  "

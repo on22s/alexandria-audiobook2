@@ -227,10 +227,10 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             unquoted_must_be_narrator=True,
         )
         self.assertEqual(
-            tp.BINARY_TAIL_AUTO_CUT_PLAN,
+            tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
             tp.get_context_cut_plan(True, 60000, params),
         )
-        self.assertTrue(tp.get_auto_quote_policy(tp.BINARY_TAIL_AUTO_CUT_PLAN))
+        self.assertTrue(tp.get_auto_quote_policy(tp.CONTEXT_BINARY_AUTO_CUT_PLAN))
         old_records = tp.get_segment_chunk_records(
             book, 60000, params, relocate_source_cuts=tp.TAIL_AUTO_CUT_PLAN
         )
@@ -248,7 +248,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
             relocate_source_cuts=True,
         )
         self.assertEqual(
-            tp.BINARY_TAIL_AUTO_CUT_PLAN,
+            tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
             spec_resolved["spec"]["relocate_source_cuts"],
         )
         self.assertEqual(len(new_records), spec_resolved["spec"]["chunk_count"])
@@ -1075,7 +1075,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                         chunk = chunks[i]
                         sys_p, _ = tp.get_segment_request_prompts(p, chunk=chunk, quote_analysis=analysis)
                         has_rescue = any(
-                            True for _ in tp._iter_planned_rescue_requests(chunks, i, sys_p, p)
+                            True for _ in tp._iter_layout_rescue_windows(chunks, i, sys_p, p)
                         )
                         tot += len(chunk)
                         if has_rescue:
@@ -1563,7 +1563,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         # Fail Pass 2 for any layout with <= len(main_recs) chunks, and make
         # rescue requests only fit on chunks larger than 1,500 chars so smaller
         # layouts have 0 rescue_cov while main_recs has positive rescue_cov.
-        orig_rescue = tp._iter_planned_rescue_requests
+        orig_rescue = tp._iter_layout_rescue_windows
 
         def large_chunk_only_rescue(chunks, index, segment_system, p, cw):
             if len(chunks[index]) <= 1500:
@@ -1573,7 +1573,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
         def small_layout_only_pass2(src, entries, p, **kw):
             return len(entries) > len(main_recs) and max(len(e["text"]) for e in entries) <= 1500
 
-        with patch.object(tp, "_iter_planned_rescue_requests", side_effect=large_chunk_only_rescue), \
+        with patch.object(tp, "_iter_layout_rescue_windows", side_effect=large_chunk_only_rescue), \
              patch.object(tp, "does_attribute_layout_fit", side_effect=small_layout_only_pass2):
             recs = tp.get_segment_chunk_records(book, 40000, params, relocate_source_cuts=True)
         self.assertGreater(len(recs), len(main_recs))
@@ -1877,7 +1877,7 @@ class Step1PlannerMonotonicityTest(unittest.TestCase):
                 return iter(["x" * 1000])
             return iter(["x" * (p.max_input_tokens * 3 + 600)])
 
-        with patch.object(tp, "_iter_planned_rescue_requests", side_effect=fake_rescue):
+        with patch.object(tp, "_iter_layout_rescue_windows", side_effect=fake_rescue):
             recs = tp.get_segment_chunk_records(
                 book, 40000, tight_params, relocate_source_cuts=True, context_windows=[500]
             )
