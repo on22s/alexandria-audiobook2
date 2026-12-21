@@ -2091,11 +2091,65 @@ _INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
 # outside the contiguous А-я range count at word boundaries too.
 _CP1251_PUNCTUATION_COLLISION_RE = re.compile(
     r'(?<=[\u0400-\u04ff])(?:[РС][…”–—›»](?![\u0400-\u04ff])|Р\xa0)'
-    r'|(?<![\u0400-\u04ff])В\xa0(?=[0-9\u0400-\u04ff«‹„“‘(\[{"№])'
+    r'|(?<![\u0400-\u04ff])В\xa0(?=[0-9\u0400-\u04ff№])'
 )
-# D0 92 also spells UTF-8 В. Only discount a closing single quote
-# when the same passage has a matching opener. Keep the intervening text.
-_CP1251_QUOTED_END_RE = re.compile(r'(‘[^‘’]*[\u0400-\u04ff])[РС]’(?![\u0400-\u04ff])')
+# C2 A0 before opening punctuation can be either Windows-1251 В + NBSP
+# or a UTF-8 NBSP. Preserve the prose when it explains the pairs, and warn.
+_CP1251_AMBIGUOUS_NBSP_RE = re.compile(
+    r'(?<![\u0400-\u04ff])В\xa0(?=[«‹„“‘(\[{"])'
+)
+# D0 92 also spells UTF-8 В. Only discount a closing single quote when
+# the visible XML text has a matching opener and no later closer before
+# the next opener. Allow mid-word apostrophes inside or after quotes.
+_CP1251_QUOTED_END_RE = re.compile(
+    r"[‘‚'](?:[^‘‚’']|’(?=[\u0400-\u04ff]))*[\u0400-\u04ff]([РС]’)"
+    r"(?![\u0400-\u04ff’'])"
+    r"(?!(?:[^‘‚’']|’(?=[\u0400-\u04ff]))*’(?![\u0400-\u04ff]))"
+)
+_XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|(apos|quot|lt|gt|amp));')
+_XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
+
+
+def _decode_xml_visible_chars(legacy):
+    """Map decoded XML text characters back to their source spans in ``legacy``."""
+    chars = []
+    spans = []
+    pos = 0
+    for match in _XML_TEXT_ENTITY_RE.finditer(legacy):
+        start, end = match.span()
+        for i in range(pos, start):
+            chars.append(legacy[i])
+            spans.append((i, i + 1))
+        hex_digits, dec_digits, named = match.groups()
+        ch = _XML_NAMED_ENTITIES.get(named) if named else None
+        if ch is None and (hex_digits or dec_digits):
+            codepoint = int(hex_digits, 16) if hex_digits else int(dec_digits)
+            if 0 <= codepoint <= 0x10FFFF and not (0xD800 <= codepoint <= 0xDFFF):
+                ch = chr(codepoint)
+        if ch is not None:
+            chars.append(ch)
+            spans.append((start, end))
+        else:
+            for i in range(start, end):
+                chars.append(legacy[i])
+                spans.append((i, i + 1))
+        pos = end
+    for i in range(pos, len(legacy)):
+        chars.append(legacy[i])
+        spans.append((i, i + 1))
+    return ''.join(chars), spans
+
+
+def _mask_cp1251_visible_spans(legacy, spans, matches):
+    """Blank literal character collisions matched in decoded XML text."""
+    chars = list(legacy)
+    changed = False
+    for start, end in matches:
+        if all(spans[i][1] - spans[i][0] == 1 for i in range(start, end)):
+            for i in range(start, end):
+                chars[spans[i][0]] = ' '
+            changed = True
+    return ''.join(chars) if changed else legacy
 
 
 @functools.lru_cache(maxsize=None)
@@ -2292,7 +2346,7 @@ def _get_encoding_contradiction(label, resource, *, mixed, legacy_run=False):
 
 
 def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exporting=False,
-                                     include_ambiguous=False):
+                                     include_ambiguous=False, on_ambiguous=None):
     """Locate mixed labels without decoding them as text for narration (#2959).
 
     Expat's Latin-1 view preserves byte offsets even for undefined Windows
@@ -2319,13 +2373,20 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     declared = (get_epub_declared_encoding(raw)[0] or name).encode('ascii')
     text_start = None
     mixed_prose = False
+    ambiguous_prose = False
+    scan_prose = exporting or on_ambiguous is not None
 
     def get_mixed_refusal(body):
         page = b'<?xml version="1.0" encoding="' + declared + b'"?><p>' + body + b'</p>'
         return _get_contradicted_declaration_refusal(page, resource)
 
+    def has_two_plausible(candidate):
+        plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(candidate)
+                     if _is_epub_utf8_reading_plausible(m[0], name))
+        return next(plausible, None) is not None and next(plausible, None) is not None
+
     def record(runs, target, *, prose=False):
-        nonlocal mixed_prose
+        nonlocal mixed_prose, ambiguous_prose
         # Preserve markup boundaries so two legacy bytes across a tag
         # cannot form a UTF-8 sequence that was never in the file.
         body = b' '.join(raw[left:right] for left, right in runs)
@@ -2338,15 +2399,24 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # overruling legacy evidence. Unrelated scripts like ß… never vote.
         # In cp1251, word-ending Р or С before closing punctuation/NBSP and
         # standalone В before NBSP can spell accidental UTF-8 pairs repeatedly.
-        # Match only those known byte pairs beside independent legacy letters so
-        # isolated UTF-8 letters such as А Б remain detected as evidence.
+        # Match in decoded XML text beside independent legacy letters so
+        # isolated UTF-8 letters such as А Б remain detected as evidence, and
+        # warn when C2 A0 before opening punctuation explains the collision.
+        ambiguous_nbsp = False
         if name == 'cp1251' and target is None and re.search(r'[\udcc0-\udcff]', text):
-            legacy = _CP1251_QUOTED_END_RE.sub(r'\1  ', body.decode(name, 'surrogateescape'))
-            filtered = _CP1251_PUNCTUATION_COLLISION_RE.sub('  ', legacy)
+            legacy = body.decode(name, 'surrogateescape')
+            visible, spans = _decode_xml_visible_chars(legacy)
+            unambiguous = [m.span(1) for m in _CP1251_QUOTED_END_RE.finditer(visible)]
+            unambiguous.extend(m.span() for m in _CP1251_PUNCTUATION_COLLISION_RE.finditer(visible))
+            filtered = _mask_cp1251_visible_spans(legacy, spans, unambiguous)
             text = filtered.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
-        plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(text)
-                     if _is_epub_utf8_reading_plausible(m[0], name))
-        suspect = target is None and next(plausible, None) is not None and next(plausible, None) is not None
+            if has_two_plausible(text):
+                nbsp_spans = [m.span() for m in _CP1251_AMBIGUOUS_NBSP_RE.finditer(visible)]
+                if nbsp_spans:
+                    relaxed = _mask_cp1251_visible_spans(filtered, spans, nbsp_spans)
+                    text = relaxed.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
+                    ambiguous_nbsp = True
+        suspect = target is None and has_two_plausible(text)
         if suspect and prose:
             mixed_prose = True
             return
@@ -2370,6 +2440,8 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                         if problem is not None:
                             break
             if problem is None:
+                if ambiguous_nbsp:
+                    ambiguous_prose = True
                 return
             if prose:
                 mixed_prose = True
@@ -2397,7 +2469,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                 # Keep NCX indentation outside the text element.
                 if raw[text_start:parser.CurrentByteIndex].strip():
                     region[2].append(run)
-            elif exporting:
+            elif scan_prose:
                 record([run], None, prose=True)
             text_start = None
 
@@ -2408,7 +2480,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
 
     def instruction(target, data):
         finish_text()
-        if exporting:
+        if scan_prose:
             begin = parser.CurrentByteIndex + 2  # after <?
             record([(begin, raw.index(b'?>', begin))], None, prose=True)
 
@@ -2429,7 +2501,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
             for match in re.finditer(
                     rb"""(\s(title|aria-label|alt|content)\s*=\s*)?(?:"([^"]*)"|'([^']*)')""", raw[first:last]):
                 title = match[1] and (match[2] != b'content' or local == 'meta')
-                if title or exporting:
+                if title or scan_prose:
                     left, right = match.span(3 if match[3] is not None else 4)
                     # Other attributes may be identifiers or links. Refuse
                     # mixed bytes rather than replacing their values.
@@ -2445,7 +2517,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         elif include_titles and region is None and active is None:
             if local in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'docTitle', 'docAuthor'):
                 region = (len(stack), False, [])
-            elif exporting and local in ('p', 'navInfo'):
+            elif scan_prose and local in ('p', 'navInfo'):
                 region = (len(stack), True, [])
         stack.append(local)
 
@@ -2479,8 +2551,10 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         return []  # Leave malformed documents to the existing XML refusal.
     # A whole-member refusal already protects unchanged prose. A repair
     # can change that vote, and a legacy majority can mask a single node.
-    if mixed_prose and (not refused or labels):
+    if exporting and mixed_prose and (not refused or labels):
         raise _get_encoding_contradiction(declared.decode('ascii'), resource, mixed=True, legacy_run=not refused)
+    if ambiguous_prose and not mixed_prose and on_ambiguous is not None:
+        on_ambiguous({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
     return labels
 
 
@@ -2546,6 +2620,23 @@ def _get_navigation_labels(text):
         return [(''.join(link.itertext()), link.get('href'), True)
                 for link in nav.findall('.//{*}a') if link.get('href')]
     return [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
+
+
+def _get_navigation_heading_and_label_texts(text):
+    """Return visible navigation headings and labels in document order."""
+    visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+    # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
+    root = ET.fromstring(visible)  # nosec B314
+    nav = get_toc_navigation(root)
+    if nav is not None:
+        headings = [''.join(node.itertext()) for node in root.iter()
+                    if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
+        labels = [''.join(link.itertext()) for link in nav.findall('.//{*}a') if link.get('href')]
+        return headings + labels
+    headings = [''.join(node.itertext()) for tag in ('docTitle', 'docAuthor')
+                for node in root.findall(f'.//{{*}}{tag}')]
+    labels = [get_ncx_point_target(point)[0] for point in root.findall('.//{*}navPoint')]
+    return headings + labels
 
 
 def _get_japanese_common_profile(text):
@@ -2669,18 +2760,21 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
             return raw, []
         utf8 = None
 
-    # Even a long TOC can repeat just one ambiguous Japanese character.
-    # Check the labels for ties even above the document threshold.
-    repeated = (name in ('shift_jis', 'cp932') and declared is not None and utf8 is not None
-                and refusal is not None and len(set(_UTF8_SEQUENCE_RE.findall(utf8))) == 1)
-    if declared is not None and (utf8 is None or refusal is None or repeated):
+    # Check distinct visible Japanese label evidence consistently across
+    # the document cutoff so repeating a small set of ambiguous labels
+    # cannot silently replace valid declared titles.
+    if declared is not None and (utf8 is None or refusal is None or name in ('shift_jis', 'cp932')):
         if utf8 is not None and name in ('gbk', 'gb18030', 'shift_jis', 'cp932'):
-            return _get_short_navigation_reading(
-                raw, resource, evidence, utf8, declared, name, exporting=exporting)
-        # Expat cannot stream a multibyte NCX. Only its parser copy changes.
-        if exporting:
-            return raw, []
-        return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
+            short = _get_short_navigation_reading(
+                raw, resource, evidence, utf8, declared, name, exporting=exporting,
+                above_threshold=refusal is not None)
+            if short is not None:
+                return short
+        elif utf8 is None or refusal is None:
+            # Expat cannot stream a multibyte NCX. Only its parser copy changes.
+            if exporting:
+                return raw, []
+            return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
     if name and not multibyte:
         if refusal is None or retained_only:
             return raw, []
@@ -2699,15 +2793,17 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
                         return raw, warnings
                     return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), warnings
         # A single cross-script pair can still be a coincidence. Require
-        # independent Latin letters before accepting a Latin UTF-8 title.
+        # independent Latin letters across distinct visible heading/label words
+        # before accepting a Latin UTF-8 title.
         latin = False
         if name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252'):
             try:
-                labels = {''.join(_UTF8_SEQUENCE_RE.findall(label))
-                          for label, _, _ in _get_navigation_labels(utf8)}
+                texts = _get_navigation_heading_and_label_texts(utf8)
             except (ValueError, ET.ParseError, expat.ExpatError):
-                labels = set()
-            latin = sum(1 for label in labels for c in label if c.isalpha()) >= 2
+                texts = []
+            words = {word.casefold() for text in texts for word in re.findall(r'[^\W\d_]+', text)
+                     if any(not c.isascii() and c.isalpha() for c in word)}
+            latin = sum(1 for word in words for c in word if not c.isascii() and c.isalpha()) >= 2
         if not latin and not _is_epub_utf8_reading_plausible(utf8, name):
             if exporting:
                 raise refusal
@@ -2716,15 +2812,18 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
     return encode_epub_markup_as_utf8(utf8, preserve_declaration_limit=True), warnings
 
 
-def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name, *, exporting):
+def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name, *, exporting,
+                                  above_threshold=False):
     """Resolve short navigation labels when both readings are strict."""
     try:
         pairs = [(u, g) for u, g in zip(_get_navigation_labels(utf8),
                                         _get_navigation_labels(declared), strict=True)
                  if u[0] != g[0]]
     except (ValueError, ET.ParseError, expat.ExpatError):
-        return raw, []
+        return None if above_threshold else (raw, [])
     if not pairs:
+        if above_threshold:
+            return None
         if exporting:
             return raw, []
         return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
@@ -2734,11 +2833,16 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
         readings = {(''.join(_UTF8_SEQUENCE_RE.findall(u[0])), ''.join(_UTF8_SEQUENCE_RE.findall(g[0])))
                     for u, g in pairs}
         # Refuse clear UTF-8 Japanese labels (common kana or JIS Level 1
-        # kanji outscoring the declared reading), but preserve ambiguous
-        # dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥 with a warning.
-        u_share, u_common = _get_japanese_common_profile(''.join(u for u, _ in readings))
+        # kanji outscoring the declared reading) unless at least eight
+        # distinct non-ASCII UTF-8 characters justify recovery. Preserve
+        # ambiguous dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥
+        # with a warning across all TOC lengths.
+        u_text = ''.join(u for u, _ in readings)
+        u_share, u_common = _get_japanese_common_profile(u_text)
         d_share, _ = _get_japanese_common_profile(''.join(g for _, g in readings))
         if u_common >= 2 and u_share >= 0.5 and u_share - d_share >= 0.25:
+            if len(set(u_text)) >= _UTF8_CONTRADICTION_MIN_SEQUENCES:
+                return None
             if exporting:
                 raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
             return None, []
@@ -2764,8 +2868,10 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name,
 
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
+    ambiguous = []
     labels = get_epub_mixed_navigation_labels(
-        raw, resource, include_titles=True, include_ambiguous=True)
+        raw, resource, include_titles=True, include_ambiguous=True,
+        on_ambiguous=ambiguous.append)
     warnings = [warning for *_, warning in labels if warning is not None]
     if any(warning['reason'] == 'mixed_navigation_label' for warning in warnings):
         return None, warnings
@@ -2776,6 +2882,8 @@ def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     reading, notices = _get_navigation_reading(repaired, resource, evidence, exporting=False)
     if notices:
         warnings = [w for w in warnings if w['reason'] != 'ambiguous_mixed_encoding']
+    elif reading is not None and ambiguous:
+        notices = ambiguous
     return reading, warnings + notices
 
 
@@ -2810,10 +2918,14 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     with a safe placeholder and refuse damaged prose or structural values.
     """
     # A repaired link does not establish the encoding of the rest of the file.
-    labels = get_epub_mixed_navigation_labels(raw, resource, include_titles=True, exporting=True)
+    ambiguous = []
+    labels = get_epub_mixed_navigation_labels(
+        raw, resource, include_titles=True, exporting=True, on_ambiguous=ambiguous.append)
     raw = _replace_navigation_text(raw, labels, replacement_title)
     raw, warnings = _get_navigation_reading(
         raw, resource, evidence, exporting=True, retained_only=retained_only)
+    if not warnings and ambiguous:
+        warnings = ambiguous
     if on_warning:
         for warning in warnings:
             on_warning(warning)
