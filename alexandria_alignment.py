@@ -2087,6 +2087,156 @@ _UTF8_CONTRADICTION_MIN_SEQUENCES = 8
 # One multi-byte UTF-8 sequence: a non-ASCII character of the UTF-8 reading.
 _UTF8_SEQUENCE_RE = re.compile(r'[^\x00-\x7f\udc80-\udcff]')
 _INVALID_UTF8_BYTE_RE = re.compile(r'[\udc80-\udcff]')
+# Match in the declared alphabet so Ё, ё and other Cyrillic letters
+# outside the contiguous А-я range count at word boundaries too.
+_CP1251_WORD_START = r'(?<![^\s(\[{«„“‘‚"\'—–-])'
+_CP1251_PUNCTUATION_COLLISION_RE = re.compile(
+    r'(?<=[\u0400-\u04ff])(?:[РС][…”–—›»](?![\u0400-\u04ff])|Р\xa0)'
+    rf'|{_CP1251_WORD_START}В\xa0(?=[0-9\u0400-\u04ff№])'
+)
+_CP1251_NUMERO_COLLISION_RE = re.compile(rf'{_CP1251_WORD_START}В\xa0(?=№)')
+# C2 A0 before opening punctuation can be either Windows-1251 В + NBSP
+# or a UTF-8 NBSP. Preserve the prose when it explains the pairs, and warn.
+_CP1251_AMBIGUOUS_NBSP_RE = re.compile(
+    rf'{_CP1251_WORD_START}В\xa0(?=[«‹„“‘(\[{{"])'
+)
+_CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
+# UTF-8 В (D0 92) and ђ (D1 92) coincide with Windows-1251 Р’ and С’.
+_CP1251_QUOTE_LOOKALIKE_RE = re.compile(r'[\u0412\u0452]')
+_XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|([\w.:-]+));')
+_XML_NUMERIC_CHAR_REF_RE = re.compile(rb'&#(?:x([0-9A-Fa-f]+)|([0-9]+));')
+_XML_QUOTED_LITERAL_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
+_XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
+_XML_INLINE_PHRASING_TAGS = frozenset({
+    'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'data',
+    'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'q', 'rb', 'rp',
+    'rt', 'rtc', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong',
+    'sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr',
+})
+_XML_GAP_COMMENT_OR_PI_RE = re.compile(rb'<!--.*?-->|<\?.*?\?>', re.S)
+_XML_GAP_TAG_RE = re.compile(
+    rb'</?([A-Za-z_][^\s<>/:!?="\']*:)?([A-Za-z_][^\s<>/]*)(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>',
+    re.S,
+)
+
+
+def _is_inline_markup_gap(gap):
+    """Return True when markup between two runs adds no visible break or space."""
+    cleaned = _XML_GAP_COMMENT_OR_PI_RE.sub(b'', gap)
+    pos = 0
+    for match in _XML_GAP_TAG_RE.finditer(cleaned):
+        if match.start() != pos:
+            return False
+        if match[2].decode('ascii', 'ignore').lower() not in _XML_INLINE_PHRASING_TAGS:
+            return False
+        pos = match.end()
+    return pos == len(cleaned)
+
+
+def _decode_xml_visible_chars(legacy, entities):
+    """Map decoded XML text characters back to their source spans in ``legacy``."""
+    chars = []
+    spans = []
+    pos = 0
+    for match in _XML_TEXT_ENTITY_RE.finditer(legacy):
+        start, end = match.span()
+        for i in range(pos, start):
+            chars.append(legacy[i])
+            spans.append((i, i + 1))
+        hex_digits, dec_digits, named = match.groups()
+        ch = entities.get(named) if named else None
+        if ch is None and (hex_digits or dec_digits):
+            codepoint = int(hex_digits, 16) if hex_digits else int(dec_digits)
+            if 0 <= codepoint <= 0x10FFFF and not (0xD800 <= codepoint <= 0xDFFF):
+                ch = chr(codepoint)
+        if ch is not None:
+            chars.append(ch)
+            spans.append((start, end))
+        else:
+            for i in range(start, end):
+                chars.append(legacy[i])
+                spans.append((i, i + 1))
+        pos = end
+    for i in range(pos, len(legacy)):
+        chars.append(legacy[i])
+        spans.append((i, i + 1))
+    return ''.join(chars), spans
+
+
+def _decode_xml_runs_visible_chars(raw, runs, name, entities):
+    """Decode XML runs into visible text with spans into ``b' '.join(...)``."""
+    chars = []
+    spans = []
+    offset = 0
+    for index, (left, right) in enumerate(runs):
+        if index:
+            if not _is_inline_markup_gap(raw[runs[index - 1][1]:left]):
+                chars.append(' ')
+                spans.append(None)
+            offset += 1  # Skip the b' ' separator in body.
+        part_legacy = raw[left:right].decode(name, 'surrogateescape')
+        part_visible, part_spans = _decode_xml_visible_chars(part_legacy, entities)
+        chars.append(part_visible)
+        spans.extend((offset + start, offset + end) for start, end in part_spans)
+        offset += len(part_legacy)
+    return ''.join(chars), spans
+
+
+def _is_cp1251_midword_apostrophe(visible, index, quote):
+    """Return True when an apostrophe sits between two letters."""
+    if quote not in "’'" or index == 0 or not visible[index + 1:index + 2].isalpha():
+        return False
+    prev = index - 1
+    while prev > 0 and unicodedata.category(visible[prev]) == 'Mn':
+        prev -= 1
+    return visible[prev].isalpha()
+
+
+def _get_cp1251_quoted_ends(visible):
+    """Find literal Р’ or С’ candidates inside strictly balanced single quotes."""
+    stack = []
+    candidates = []
+    for match in re.finditer(r"[‘‚’']", visible):
+        i = match.start()
+        quote = match[0]
+        before = visible[i - 1] if i else ''
+        after = visible[i + 1:i + 2]
+        if _is_cp1251_midword_apostrophe(visible, i, quote):
+            continue  # Mid-word apostrophe.
+        if quote in '‘‚':
+            stack.append('curly')
+        elif (quote == "'"
+              and (before.isspace() or before in '([{«„“‘‚—–-:')
+              and (after.isalnum() or after in '([{«„“‘‚')):
+            stack.append('straight')
+        elif stack and stack[-1] == ('straight' if quote == "'" else 'curly'):
+            stack.pop()
+            if _CP1251_QUOTED_END_RE.fullmatch(visible, i - 2, i + 1):
+                candidates.append((i - 1, i + 1))
+        else:
+            # Any unmatched trailing apostrophe or closer makes a competing
+            # mixed UTF-8 reading possible, so fail closed.
+            return
+    if not stack:
+        yield from candidates
+
+
+def _mask_cp1251_visible_spans(legacy, spans, matches):
+    """Blank contiguous literal character collisions matched in decoded XML text."""
+    chars = list(legacy)
+    changed = False
+    for start, end in matches:
+        if end <= start:
+            continue
+        group = spans[start:end]
+        if any(span is None or span[1] - span[0] != 1 for span in group):
+            continue
+        if any(group[k][0] != group[k - 1][1] for k in range(1, len(group))):
+            continue
+        for span in group:
+            chars[span[0]] = ' '
+        changed = True
+    return ''.join(chars) if changed else legacy
 
 
 @functools.lru_cache(maxsize=None)
@@ -2283,7 +2433,7 @@ def _get_encoding_contradiction(label, resource, *, mixed, legacy_run=False):
 
 
 def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exporting=False,
-                                     include_ambiguous=False):
+                                     include_ambiguous=False, on_ambiguous=None):
     """Locate mixed labels without decoding them as text for narration (#2959).
 
     Expat's Latin-1 view preserves byte offsets even for undefined Windows
@@ -2310,13 +2460,43 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     declared = (get_epub_declared_encoding(raw)[0] or name).encode('ascii')
     text_start = None
     mixed_prose = False
+    ambiguous_prose = False
+    scan_prose = exporting or on_ambiguous is not None
+    entities = _XML_NAMED_ENTITIES.copy()
+
+    def record_letter(key, parameter, value, *_):
+        # Only literal single letters or single numeric character references,
+        # never nested references or markup. Inspect raw declaration bytes so
+        # Expat's iso-8859-1 pass cannot turn a cp1251 byte (0xFF = Я) into ÿ.
+        if parameter or not value:
+            return
+        match = _XML_QUOTED_LITERAL_RE.match(raw, parser.CurrentByteIndex)
+        if not match:
+            return
+        literal = match[1] if match[1] is not None else match[2]
+        numeric = _XML_NUMERIC_CHAR_REF_RE.fullmatch(literal)
+        if numeric:
+            codepoint = int(numeric[1], 16) if numeric[1] else int(numeric[2])
+            if 0 <= codepoint <= 0x10FFFF and not (0xD800 <= codepoint <= 0xDFFF):
+                ch = chr(codepoint)
+                if ch.isalpha():
+                    entities[key] = ch
+        elif len(literal) == 1:
+            ch = literal.decode(name, 'surrogateescape')
+            if ch.isalpha():
+                entities[key] = ch
 
     def get_mixed_refusal(body):
         page = b'<?xml version="1.0" encoding="' + declared + b'"?><p>' + body + b'</p>'
         return _get_contradicted_declaration_refusal(page, resource)
 
+    def has_two_plausible(candidate):
+        plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(candidate)
+                     if _is_epub_utf8_reading_plausible(m[0], name))
+        return next(plausible, None) is not None and next(plausible, None) is not None
+
     def record(runs, target, *, prose=False):
-        nonlocal mixed_prose
+        nonlocal mixed_prose, ambiguous_prose
         # Preserve markup boundaries so two legacy bytes across a tag
         # cannot form a UTF-8 sequence that was never in the file.
         body = b' '.join(raw[left:right] for left, right in runs)
@@ -2327,9 +2507,38 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         # One accidental pair (С… in cp1251 or Å followed by NBSP in
         # cp1252) can spell a plausible character. Require two before
         # overruling legacy evidence. Unrelated scripts like ß… never vote.
-        plausible = (m for m in _UTF8_SEQUENCE_RE.finditer(text)
-                     if _is_epub_utf8_reading_plausible(m[0], name))
-        suspect = target is None and next(plausible, None) is not None and next(plausible, None) is not None
+        # In cp1251, word-ending Р or С before closing punctuation/NBSP and
+        # standalone В before NBSP can spell accidental UTF-8 pairs repeatedly.
+        # Match beside independent legacy letters or the numero sign so
+        # isolated UTF-8 letters such as А Б remain detected as evidence, and
+        # warn when C2 A0 before opening punctuation explains the collision.
+        ambiguous_nbsp = False
+        unmasked_quote_lookalike = False
+        unambiguous_body = body
+        if name == 'cp1251' and target is None:
+            has_legacy_cyrillic = bool(re.search(r'[\udcc0-\udcff]', text))
+            legacy = body.decode(name, 'surrogateescape')
+            visible, spans = _decode_xml_runs_visible_chars(raw, runs, name, entities)
+            unambiguous = []
+            if has_legacy_cyrillic:
+                unambiguous.extend(_get_cp1251_quoted_ends(visible))
+                unambiguous.extend(m.span() for m in _CP1251_PUNCTUATION_COLLISION_RE.finditer(visible))
+            else:
+                unambiguous.extend(m.span() for m in _CP1251_NUMERO_COLLISION_RE.finditer(visible))
+            if unambiguous:
+                filtered = _mask_cp1251_visible_spans(legacy, spans, unambiguous)
+                unambiguous_body = filtered.encode(name, 'surrogateescape')
+                text = unambiguous_body.decode('utf-8', 'surrogateescape')
+            else:
+                filtered = legacy
+            if has_legacy_cyrillic and has_two_plausible(text):
+                nbsp_spans = [m.span() for m in _CP1251_AMBIGUOUS_NBSP_RE.finditer(visible)]
+                if nbsp_spans:
+                    relaxed = _mask_cp1251_visible_spans(filtered, spans, nbsp_spans)
+                    text = relaxed.encode(name, 'surrogateescape').decode('utf-8', 'surrogateescape')
+                    ambiguous_nbsp = True
+            unmasked_quote_lookalike = bool(_CP1251_QUOTE_LOOKALIKE_RE.search(text))
+        suspect = target is None and (has_two_plausible(text) or unmasked_quote_lookalike)
         if suspect and prose:
             mixed_prose = True
             return
@@ -2341,18 +2550,23 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                         'resource': resource, 'reason': 'ambiguous_mixed_encoding',
                         'label_position': position}))
                 return
-            problem = get_mixed_refusal(body)
+            problem = get_mixed_refusal(unambiguous_body)
             # A long legacy sibling must not hide a run that was already
             # mixed on its own. The repair still covers the whole element.
             if problem is None and len(runs) > 1:
+                offset = 0
                 for left, right in runs:
-                    part = raw[left:right]
+                    size = right - left
+                    part = unambiguous_body[offset:offset + size]
+                    offset += size + 1
                     reading = part.decode('utf-8', 'surrogateescape')
                     if _INVALID_UTF8_BYTE_RE.search(reading) and _UTF8_SEQUENCE_RE.search(reading):
                         problem = get_mixed_refusal(part)
                         if problem is not None:
                             break
             if problem is None:
+                if ambiguous_nbsp:
+                    ambiguous_prose = True
                 return
             if prose:
                 mixed_prose = True
@@ -2380,7 +2594,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                 # Keep NCX indentation outside the text element.
                 if raw[text_start:parser.CurrentByteIndex].strip():
                     region[2].append(run)
-            elif exporting:
+            elif scan_prose:
                 record([run], None, prose=True)
             text_start = None
 
@@ -2391,7 +2605,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
 
     def instruction(target, data):
         finish_text()
-        if exporting:
+        if scan_prose:
             begin = parser.CurrentByteIndex + 2  # after <?
             record([(begin, raw.index(b'?>', begin))], None, prose=True)
 
@@ -2412,7 +2626,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
             for match in re.finditer(
                     rb"""(\s(title|aria-label|alt|content)\s*=\s*)?(?:"([^"]*)"|'([^']*)')""", raw[first:last]):
                 title = match[1] and (match[2] != b'content' or local == 'meta')
-                if title or exporting:
+                if title or scan_prose:
                     left, right = match.span(3 if match[3] is not None else 4)
                     # Other attributes may be identifiers or links. Refuse
                     # mixed bytes rather than replacing their values.
@@ -2428,7 +2642,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         elif include_titles and region is None and active is None:
             if local in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'docTitle', 'docAuthor'):
                 region = (len(stack), False, [])
-            elif exporting and local in ('p', 'navInfo'):
+            elif scan_prose and local in ('p', 'navInfo'):
                 region = (len(stack), True, [])
         stack.append(local)
 
@@ -2450,6 +2664,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     if include_titles:
+        parser.EntityDeclHandler = record_letter
         parser.CharacterDataHandler = characters
         parser.CommentHandler = comment
         parser.ProcessingInstructionHandler = instruction
@@ -2462,8 +2677,10 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
         return []  # Leave malformed documents to the existing XML refusal.
     # A whole-member refusal already protects unchanged prose. A repair
     # can change that vote, and a legacy majority can mask a single node.
-    if mixed_prose and (not refused or labels):
+    if exporting and mixed_prose and (not refused or labels):
         raise _get_encoding_contradiction(declared.decode('ascii'), resource, mixed=True, legacy_run=not refused)
+    if ambiguous_prose and not mixed_prose and on_ambiguous is not None:
+        on_ambiguous({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
     return labels
 
 
@@ -2519,16 +2736,323 @@ def get_chinese_navigation_encoding(utf8, declared):
     return 'tie'
 
 
-def _get_navigation_labels(text):
-    """Pair each visible navigation label with its own target, in document order."""
-    visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
+_NAVIGATION_SKIP_TAGS = ('script', 'style', 'template')
+_CSS_ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+_CSS_WHITESPACE = ' \t\n\r\f'
+_CSS_DISPLAY_SINGLE = frozenset({
+    'none', 'contents', 'block', 'inline', 'inline-block', 'flow', 'flow-root',
+    'table', 'inline-table', 'flex', 'inline-flex', 'grid', 'inline-grid',
+    'ruby', 'ruby-text', 'list-item', 'table-row-group', 'table-header-group',
+    'table-footer-group', 'table-row', 'table-cell', 'table-column-group',
+    'table-column', 'table-caption', 'math', 'initial', 'inherit', 'unset',
+    'revert', 'revert-layer', '-webkit-box', '-webkit-inline-box',
+    '-webkit-flex', '-webkit-inline-flex',
+})
+_CSS_DISPLAY_OUTSIDE = frozenset({'block', 'inline'})
+_CSS_DISPLAY_INSIDE = frozenset({'flow', 'flow-root', 'table', 'flex', 'grid', 'ruby'})
+
+
+def _is_valid_css_display_value(keywords):
+    """Validate CSS Display Level 3 single- and multi-keyword display values."""
+    if len(keywords) == 1:
+        return keywords[0] in _CSS_DISPLAY_SINGLE
+    outside = inside = None
+    list_item = False
+    for kw in keywords:
+        if kw in _CSS_DISPLAY_OUTSIDE and outside is None:
+            outside = kw
+        elif kw in _CSS_DISPLAY_INSIDE and inside is None:
+            inside = kw
+        elif kw == 'list-item' and not list_item:
+            list_item = True
+        else:
+            return False
+    return not (list_item and inside not in (None, 'flow', 'flow-root'))
+
+
+def _read_css_escape(style, i):
+    """Decode a CSS backslash escape starting after ``\\`` at index ``i``."""
+    n = len(style)
+    hex_end = i
+    while hex_end < n and hex_end - i < 6 and style[hex_end] in '0123456789abcdefABCDEF':
+        hex_end += 1
+    if hex_end > i:
+        codepoint = int(style[i:hex_end], 16)
+        if hex_end < n and style[hex_end] in _CSS_WHITESPACE:
+            hex_end += 2 if style[hex_end:hex_end + 2] == '\r\n' else 1
+        if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return '\ufffd', hex_end
+        return chr(codepoint), hex_end
+    return style[i], i + 1
+
+
+def _skip_css_string(style, i):
+    """Advance past a CSS quoted string starting at quote index ``i``."""
+    quote = style[i]
+    i += 1
+    n = len(style)
+    while i < n:
+        ch = style[i]
+        if ch == '\\':
+            i += 3 if style[i + 1:i + 3] == '\r\n' else 2
+            continue
+        if ch == quote:
+            return i + 1
+        if ch in '\n\r\f':
+            return i
+        i += 1
+    return n
+
+
+def _is_css_ident_start(style, i):
+    n = len(style)
+    ch = style[i]
+    if ch == '\\':
+        return i + 1 < n and style[i + 1] not in '\n\r\f'
+    if ch == '-':
+        nxt = style[i + 1:i + 2]
+        if nxt == '\\':
+            return i + 2 < n and style[i + 2] not in '\n\r\f'
+        return bool(nxt) and (nxt in '-_' or (nxt.isascii() and nxt.isalpha()) or ord(nxt) >= 0x80)
+    return ch == '_' or (ch.isascii() and ch.isalpha()) or ord(ch) >= 0x80
+
+
+def _read_css_ident(style, i):
+    n = len(style)
+    out = []
+    while i < n:
+        ch = style[i]
+        if ch == '\\' and i + 1 < n and style[i + 1] not in '\n\r\f':
+            decoded, i = _read_css_escape(style, i + 1)
+            out.append(decoded)
+        elif ch in '_-' or (ch.isascii() and ch.isalnum()) or ord(ch) >= 0x80:
+            out.append(ch)
+            i += 1
+        else:
+            break
+    return ''.join(out).translate(_CSS_ASCII_LOWER), i
+
+
+def _skip_css_unquoted_url(style, i):
+    """Advance past an unquoted CSS ``url(...)`` payload starting after ``(``."""
+    n = len(style)
+    while i < n:
+        if style[i] == ')':
+            return i + 1
+        i += 2 if style[i] == '\\' else 1
+    return n
+
+
+def _iter_css_inline_declarations(style):
+    """Yield top-level inline CSS declarations as ``(kind, value)`` token lists."""
+    n = len(style)
+    i = 0
+    stack = []
+    tokens = []
+    closers = {'(': ')', '[': ']', '{': '}'}
+    while i < n:
+        ch = style[i]
+        if ch in _CSS_WHITESPACE:
+            i += 1
+        elif ch == '/' and style[i + 1:i + 2] == '*':
+            end = style.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+        elif ch in ('"', "'"):
+            i = _skip_css_string(style, i)
+            if not stack:
+                tokens.append(('other', ch))
+        elif ch == '@' and i + 1 < n and _is_css_ident_start(style, i + 1):
+            _, i = _read_css_ident(style, i + 1)
+            if not stack:
+                tokens.append(('other', '@'))
+        elif ch == '#' and i + 1 < n and _is_css_ident_start(style, i + 1):
+            _, i = _read_css_ident(style, i + 1)
+            if not stack:
+                tokens.append(('other', '#'))
+        elif '0' <= ch <= '9':
+            while i < n and '0' <= style[i] <= '9':
+                i += 1
+            if i < n and _is_css_ident_start(style, i):
+                _, i = _read_css_ident(style, i)
+            if not stack:
+                tokens.append(('other', '0'))
+        elif _is_css_ident_start(style, i):
+            ident, i = _read_css_ident(style, i)
+            if i < n and style[i] == '(':
+                if ident == 'url':
+                    j = i + 1
+                    while j < n and style[j] in _CSS_WHITESPACE:
+                        j += 1
+                    if j >= n or style[j] not in ('"', "'"):
+                        i = _skip_css_unquoted_url(style, j)
+                        if not stack:
+                            tokens.append(('other', 'url'))
+                        continue
+                if not stack:
+                    tokens.append(('other', '('))
+                stack.append(')')
+                i += 1
+            elif not stack:
+                tokens.append(('ident', ident))
+        elif ch in closers:
+            if not stack:
+                tokens.append(('other', ch))
+            stack.append(closers[ch])
+            i += 1
+        elif stack and ch == stack[-1]:
+            stack.pop()
+            i += 1
+            if not stack and ch == '}' and tokens and tokens[0] == ('other', '@'):
+                tokens = []
+        elif stack:
+            i += 1
+        elif ch == ';':
+            if tokens:
+                yield tokens
+                tokens = []
+            i += 1
+        elif ch == ':':
+            tokens.append(('colon', ':'))
+            i += 1
+        elif ch == '!':
+            tokens.append(('bang', '!'))
+            i += 1
+        else:
+            tokens.append(('other', ch))
+            i += 1
+    if tokens:
+        yield tokens
+
+
+def _is_navigation_display_none(node):
+    """Resolve inline CSS ``display`` using CSS Syntax Level 3 tokenization."""
+    style = node.get('style', '')
+    if not style:
+        return False
+    normal = None
+    important_val = None
+    for tokens in _iter_css_inline_declarations(style):
+        if len(tokens) < 3 or tokens[0] != ('ident', 'display') or tokens[1][0] != 'colon':
+            continue
+        value_tokens = tokens[2:]
+        important = (len(value_tokens) >= 2 and value_tokens[-2][0] == 'bang'
+                     and value_tokens[-1] == ('ident', 'important'))
+        if important:
+            value_tokens = value_tokens[:-2]
+        if not value_tokens:
+            continue
+        keywords = tuple(val for _, val in value_tokens)
+        if not _is_valid_css_display_value(keywords):
+            continue
+        if important:
+            important_val = keywords[0]
+        else:
+            normal = keywords[0]
+    winner = important_val if important_val is not None else normal
+    return winner == 'none'
+
+
+def _iter_visible_navigation_elements(node):
+    """Yield elements in document order, skipping inline ``display: none`` subtrees."""
+    if _is_navigation_display_none(node):
+        return
+    yield node
+    for child in node:
+        yield from _iter_visible_navigation_elements(child)
+
+
+def _get_visible_navigation_text(node):
+    """Return text under ``node``, skipping inline ``display: none`` subtrees."""
+    if _is_navigation_display_none(node):
+        return ''
+    parts = [node.text or '']
+    for child in node:
+        parts.append(_get_visible_navigation_text(child))
+        if child.tail:
+            parts.append(child.tail)
+    return ''.join(parts)
+
+
+def _get_navigation_headings_and_labels(text):
+    """Return visible headings and label/target pairs in document order."""
+    visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
     nav = get_toc_navigation(root)
     if nav is not None:
-        return [(''.join(link.itertext()), link.get('href'), True)
-                for link in nav.findall('.//{*}a') if link.get('href')]
-    return [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
+        headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)
+                    if node.tag.rsplit('}', 1)[-1] in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')]
+        labels = [(''.join(link.itertext()), link.get('href'), True)
+                  for link in nav.findall('.//{*}a') if link.get('href')]
+        return headings, labels
+    headings = [''.join(node.itertext()) for tag in ('docTitle', 'docAuthor')
+                for node in root.findall(f'.//{{*}}{tag}')]
+    labels = [(*get_ncx_point_target(point), False) for point in root.findall('.//{*}navPoint')]
+    return headings, labels
+
+
+def _get_japanese_common_profile(text):
+    """Return ``(common_share, common_count)`` over non-ASCII Japanese characters."""
+    common = total = 0
+    for char in text:
+        if char.isascii() or '\u3000' <= char <= '\u303f':
+            continue
+        total += 1
+        if '\u3040' <= char <= '\u30ff':
+            common += 1
+        elif '\u4e00' <= char <= '\u9fff':
+            encoded = char.encode('cp932', 'ignore')
+            if len(encoded) == 2 and 0x889F <= ((encoded[0] << 8) | encoded[1]) <= 0x9872:
+                common += 1
+    return (common / total if total else 0.0), common
+
+
+def _is_short_cp1251_cyrillic_tie(utf8, declared):
+    """Preserve short cp1251 Cyrillic ties (С…, Её) without hiding Latin UTF-8 (À la porte)."""
+    if re.search(r'[^\x00-\x7f]{2}', utf8):
+        return False
+    def parse_visible(text):
+        # The caller bounds the navigation member before parsing its visible XML.
+        return ET.fromstring(cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS).visible)  # nosec B314
+
+    try:
+        u_root = parse_visible(utf8)
+        d_root = parse_visible(declared)
+    except (ValueError, ET.ParseError, expat.ExpatError):
+        return False
+    tags = frozenset({'a', 'text', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'title', 'navInfo'})
+
+    def non_ascii_blocks(root):
+        blocks = []
+        for node in root.iter():
+            if node.tag.rsplit('}', 1)[-1] not in tags:
+                continue
+            if any(child is not node and child.tag.rsplit('}', 1)[-1] in tags for child in node.iter()):
+                continue
+            block = ''.join(node.itertext())
+            if not block.isascii():
+                blocks.append(block)
+        return blocks
+
+    u_blocks = non_ascii_blocks(u_root)
+    d_blocks = non_ascii_blocks(d_root)
+    if not u_blocks or len(u_blocks) != len(d_blocks):
+        return False
+    total_non_ascii = sum(1 for c in ''.join(d_root.itertext()) if not c.isascii())
+    if sum(1 for block in d_blocks for c in block if not c.isascii()) != total_non_ascii:
+        return False
+    if all(re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', u) for u in u_blocks):
+        return len(set(_UTF8_SEQUENCE_RE.findall(utf8))) == 1
+    return all(
+        re.fullmatch(r'[\x00-\x7f]*[^\x00-\x7f][\x00-\x7f]*', u)
+        and not re.search(r'[\u0400-\u04ff]', u)
+        # A separated prefix such as "Part 1: " is shared by both
+        # readings. Adjacent Latin letters or a continuation like
+        # " la porte" give the UTF-8 reading independent support.
+        and re.fullmatch(r'[\x00-\x7f]*(?<![A-Za-z])[\u0400-\u04ff]{2}[\x00-\x7f]*', d)
+        and not re.search(r'[^\x00-\x7f].*[A-Za-z]', d, re.DOTALL)
+        for u, d in zip(u_blocks, d_blocks, strict=True)
+    )
 
 
 def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only=False):
@@ -2547,12 +3071,19 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
         if not label or not raw.startswith(b'<?xml'):
             return raw, []
         try:
-            codecs.lookup(label)
+            codec = codecs.lookup(label)
         except LookupError:
             pass
         except ValueError:
             return raw, []
         else:
+            # An ASCII XML prefix rules out both byte orders of UTF-16.
+            if codec.name.startswith('utf-16'):
+                if exporting:
+                    raise EpubMarkupRefusal(
+                        f'EPUB resource declares {label} but lacks UTF-16 markup bytes. '
+                        f'Correct the XML encoding declaration: {resource!r}')
+                return None, []
             return raw, []
     try:
         _check_retained_epub_xml_declaration(raw)
@@ -2581,32 +3112,51 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
             return raw, []
         utf8 = None
 
-    if declared is not None and (utf8 is None or refusal is None):
-        if utf8 is not None and name in ('gbk', 'gb18030'):
-            return _get_short_navigation_reading(
-                raw, resource, evidence, utf8, declared, exporting=exporting)
-        # Expat cannot stream a multibyte NCX. Only its parser copy changes.
-        if exporting:
-            return raw, []
-        return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
+    # Check distinct visible Japanese label evidence consistently across
+    # the document cutoff so repeating a small set of ambiguous labels
+    # cannot silently replace valid declared titles.
+    if declared is not None and (utf8 is None or refusal is None or name in ('shift_jis', 'cp932')):
+        if utf8 is not None and name in ('gbk', 'gb18030', 'shift_jis', 'cp932'):
+            short = _get_short_navigation_reading(
+                raw, resource, evidence, utf8, declared, name, exporting=exporting,
+                above_threshold=refusal is not None)
+            if short is not None:
+                return short
+        elif utf8 is None or refusal is None:
+            # Expat cannot stream a multibyte NCX. Only its parser copy changes.
+            if exporting:
+                return raw, []
+            return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
     if name and not multibyte:
         if refusal is None or retained_only:
             return raw, []
-        # A lone Cyrillic character can be a capital and punctuation in
-        # genuine Windows-1251. Keep the declaration on that short tie.
-        if name == 'cp1251' and re.fullmatch(r'[\x00-\x7f]*[\u0400-\u04ff][\x00-\x7f]*', utf8):
+        # A single sequence may be a Cyrillic capital and punctuation (С…)
+        # or pure two-letter Cyrillic labels (Её, even repeated). Keep
+        # Я… vs U+07C5 and mixed Cyrillic+Latin labels like À la porte refused.
+        if name == 'cp1251':
             try:
                 declared = raw.decode(name)
             except UnicodeDecodeError:
                 pass  # Only UTF-8 decodes, for example И (D0 98).
             else:
-                if exporting:
-                    return raw, []
-                return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
+                if _is_short_cp1251_cyrillic_tie(utf8, declared):
+                    warnings = [{'resource': resource, 'reason': 'ambiguous_navigation_encoding'}]
+                    if exporting:
+                        return raw, warnings
+                    return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), warnings
         # A single cross-script pair can still be a coincidence. Require
-        # independent Latin letters before accepting a Latin UTF-8 title.
-        latin = (name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252')
-                 and sum(1 for c in utf8 if not c.isascii() and c.isalpha()) >= 2)
+        # independent Latin letters across distinct visible heading/label words
+        # before accepting a Latin UTF-8 title.
+        latin = False
+        if name == 'cp1251' and _is_epub_utf8_reading_plausible(utf8, 'cp1252'):
+            try:
+                headings, links = _get_navigation_headings_and_labels(utf8)
+                texts = headings + [link[0] for link in links]
+            except (ValueError, ET.ParseError, expat.ExpatError):
+                texts = []
+            words = {word.casefold() for text in texts for word in re.findall(r'[^\W\d_]+', text)
+                     if any(not c.isascii() and c.isalpha() for c in word)}
+            latin = sum(1 for word in words for c in word if not c.isascii() and c.isalpha()) >= 2
         if not latin and not _is_epub_utf8_reading_plausible(utf8, name):
             if exporting:
                 raise refusal
@@ -2615,24 +3165,54 @@ def _get_navigation_reading(raw, resource, evidence, *, exporting, retained_only
     return encode_epub_markup_as_utf8(utf8, preserve_declaration_limit=True), warnings
 
 
-def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, *, exporting):
-    """Resolve short Chinese labels when both readings are strict (#2957)."""
+def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, name, *, exporting,
+                                  above_threshold=False):
+    """Resolve short navigation labels when both readings are strict."""
     try:
-        pairs = [(u, g) for u, g in zip(_get_navigation_labels(utf8),
-                                        _get_navigation_labels(declared), strict=True)
-                 if u[0] != g[0]]
+        headings, links = _get_navigation_headings_and_labels(utf8)
+        declared_headings, declared_links = _get_navigation_headings_and_labels(declared)
+        pairs = [(u, g) for u, g in zip(links, declared_links, strict=True) if u[0] != g[0]]
+        differing_headings = [u for u, g in zip(headings, declared_headings, strict=True) if u != g]
     except (ValueError, ET.ParseError, expat.ExpatError):
-        return raw, []
+        return None if above_threshold else (raw, [])
     if not pairs:
+        if above_threshold:
+            return None
         if exporting:
             return raw, []
         return encode_epub_markup_as_utf8(declared, preserve_declaration_limit=True), []
-    labels = ''.join(u[0] for u, _ in pairs)
-    choice = evidence.get_heading_choice(resource, pairs) if evidence else None
-    if choice is None:
-        choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
-    if choice == 'tie':
-        choice = evidence.package_choice if evidence else None
+    if name in ('shift_jis', 'cp932'):
+        # Different targets or chapter numbers do not make the same
+        # byte collision independent evidence for UTF-8.
+        readings = {(''.join(_UTF8_SEQUENCE_RE.findall(u[0])), ''.join(_UTF8_SEQUENCE_RE.findall(g[0])))
+                    for u, g in pairs}
+        # Refuse clear UTF-8 Japanese labels (common kana or JIS Level 1
+        # kanji outscoring the declared reading) unless at least eight
+        # distinct non-ASCII characters justify recovery. Preserve
+        # ambiguous dual-decoding ties such as Shift_JIS 讀･ vs UTF-8 椥
+        # with a warning across all TOC lengths.
+        u_text = ''.join(u for u, _ in readings)
+        u_share, u_common = _get_japanese_common_profile(u_text)
+        d_share, _ = _get_japanese_common_profile(''.join(g for _, g in readings))
+        if u_common >= 2 and u_share >= 0.5 and u_share - d_share >= 0.25:
+            # Only a heading that differs between readings can corroborate
+            # the labels. Repeated characters and chapter numbers add nothing.
+            distinct = set(u_text)
+            for heading in differing_headings:
+                distinct.update(re.findall(r'[\u3040-\u30ff\u4e00-\u9fff]', heading))
+            if len(distinct) >= _UTF8_CONTRADICTION_MIN_SEQUENCES:
+                return None
+            if exporting:
+                raise _get_encoding_contradiction(get_epub_declared_encoding(raw)[0], resource, mixed=False)
+            return None, []
+        choice = None
+    else:
+        choice = evidence.get_heading_choice(resource, pairs) if evidence else None
+        if choice is None:
+            labels = ''.join(u[0] for u, _ in pairs)
+            choice = get_chinese_navigation_encoding(labels, ''.join(g[0] for _, g in pairs))
+        if choice == 'tie':
+            choice = evidence.package_choice if evidence else None
     warnings = []
     if choice in (None, 'declared_by_tier', 'utf-8_by_tier'):
         warnings.append({'resource': resource, 'reason': 'ambiguous_navigation_encoding'})
@@ -2647,16 +3227,23 @@ def _get_short_navigation_reading(raw, resource, evidence, utf8, declared, *, ex
 
 def get_epub_navigation_import_bytes(raw, resource, *, evidence=None):
     """Keep links around mixed titles, but never narrate a mixed label."""
-    reading, warnings = _get_navigation_reading(raw, resource, evidence, exporting=False)
-    if warnings or reading != raw:
-        return reading, warnings
+    ambiguous = []
     labels = get_epub_mixed_navigation_labels(
-        raw, resource, include_titles=True, include_ambiguous=True)
+        raw, resource, include_titles=True, include_ambiguous=True,
+        on_ambiguous=ambiguous.append)
     warnings = [warning for *_, warning in labels if warning is not None]
     if any(warning['reason'] == 'mixed_navigation_label' for warning in warnings):
         return None, warnings
     titles = [row for row in labels if row[3] is None or row[3]['label_position'] is None]
-    return _replace_navigation_text(raw, titles, None), warnings
+    # As on export, decide the encoding after replacing damaged headings.
+    # The removed title may have held the last non-UTF-8 byte.
+    repaired = _replace_navigation_text(raw, titles, None)
+    reading, notices = _get_navigation_reading(repaired, resource, evidence, exporting=False)
+    if notices:
+        warnings = [w for w in warnings if w['reason'] != 'ambiguous_mixed_encoding']
+    elif reading is not None and ambiguous:
+        notices = ambiguous
+    return reading, warnings + notices
 
 
 def _replace_navigation_text(raw, labels, replacement_title):
@@ -2690,10 +3277,14 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
     with a safe placeholder and refuse damaged prose or structural values.
     """
     # A repaired link does not establish the encoding of the rest of the file.
-    labels = get_epub_mixed_navigation_labels(raw, resource, include_titles=True, exporting=True)
+    ambiguous = []
+    labels = get_epub_mixed_navigation_labels(
+        raw, resource, include_titles=True, exporting=True, on_ambiguous=ambiguous.append)
     raw = _replace_navigation_text(raw, labels, replacement_title)
     raw, warnings = _get_navigation_reading(
         raw, resource, evidence, exporting=True, retained_only=retained_only)
+    if not warnings and ambiguous:
+        warnings = ambiguous
     if on_warning:
         for warning in warnings:
             on_warning(warning)
