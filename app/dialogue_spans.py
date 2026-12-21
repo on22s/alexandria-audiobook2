@@ -542,6 +542,10 @@ def get_dash_mark_length(text, index):
 # The paired-quote repair in pass_quality uses a separate English vocabulary.
 # These forms need a subject because disse, sagte and сказал can also
 # mean "I said". They cannot establish weak -- dialogue by themselves.
+_GERMAN_REPORTING_VERBS = (
+    "sagte|sagten|fragte|fragten|antwortete|erwiderte|rief|flüsterte|"
+    "murmelte|erklärte|meinte|entgegnete"
+)
 _DASH_SUBJECT_VERBS = (
     # Italian and Portuguese share disse.
     "disse|dissero|rispose|risposero|chiese|domandò|aggiunse|esclamò|"
@@ -553,9 +557,7 @@ _DASH_SUBJECT_VERBS = (
     "добавил|добавила|воскликнул|воскликнула|крикнул|крикнула|"
     "прошептал|прошептала|продолжил|продолжила|пояснил|пояснила|"
     "произнёс|произнес|произнесла|заметил|заметила|"
-    # German
-    "sagte|sagten|fragte|fragten|antwortete|erwiderte|rief|flüsterte|"
-    "murmelte|erklärte|meinte|entgegnete|"
+    f"{_GERMAN_REPORTING_VERBS}|"
     # Polish
     "powiedział|powiedziała|powiedzieli|odparł|odparła|odpowiedział|"
     "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|"
@@ -3532,6 +3534,130 @@ def _has_quote_punctuation(text):
                or "QUOTATION MARK" in unicodedata.name(char, "") for char in text)
 
 
+_DROPPED_G_PARTICIPLES = frozenset((
+    "achin agreein aimin answerin appearin arguin armin askin assistin attackin "
+    "attendin avoidin awakenin backin bailin bakin bannin bargainin barkin bashin "
+    "bathin battlin beamin bearin beatin becomin beggin beginnin bein believin "
+    "belongin bendin bettin bindin bitin blamin blastin bleedin blessin blinkin "
+    "blockin bloomin blowin bluffin blushin boardin boastin boilin borin borrowin "
+    "bossin botherin bouncin bowin bowlin braggin breakin breathin breedin brewin "
+    "bringin brushin bubblin bucklin budgin buildin bumpin burnin burstin buryin "
+    "bustin buyin callin campin cannin capturin carin carryin carvin cashin "
+    "castin catchin changin chantin chargin charmin chasin chatterin cheatin "
+    "checkin cheerin chewin chillin chokin choosin choppin chucklin churnin "
+    "claimin clampin clappin clashin cleanin clearin clickin climbin clingin "
+    "clippin cloggin closin clownin clutchin coastin coilin coinin combin comin "
+    "commandin complainin confessin confidin considerin containin continuin "
+    "cookin coolin copin copyin costin coughin countin courtin coverin cowerin "
+    "crackin crammin crashin crawlin creakin creamin creepin crossin crouchin "
+    "crowin crownin crumblin crunchin crushin cryin cuddlin curin cussin cuttin "
+    "dancin darin darkenin dartin dashin datin dealin deceivin decidin deepenin "
+    "defendin deliverin demandin dependin deservin detainin differin diggin "
+    "dinin disappearin discoverin discussin ditchin dividin divin dodgin doin "
+    "doublin doubtin draggin drainin drawin dreadin dreamin dressin driftin "
+    "drillin drinkin drippin drivin droolin droppin drownin drummin dryin duckin "
+    "dumpin dwellin dyin earnin eatin endin endurin enterin entertainin escapin "
+    "excitin existin expectin explainin explorin extendin facin fadin failin "
+    "faintin fallin farmin fastenin favorin fearin feedin feelin fetchin fiddlin "
+    "fightin figurin filin fillin findin finishin firin fishin fittin fixin "
+    "flailin flamin flappin flashin flatterin fleein flinchin flingin flippin "
+    "flirtin floatin floggin floppin flowin flushin flutterin flyin foamin "
+    "foldin followin foolin forgettin forgivin framin freein freezin frettin "
+    "frightenin frownin fryin fussin gainin gamblin gaspin gatherin gazin gearin "
+    "gettin givin glancin glarin gleamin gleanin glidin glimmerin glistenin "
+    "glowin gnawin goin grabbin grantin greetin grievin grillin grindin grinnin "
+    "grippin groanin groomin groundin growin growlin grumblin gruntin guardin "
+    "guessin guidin gulpin gunnin gushin hailin hammerin handin handlin hangin "
+    "hankerin happenin harmin hastenin hatchin hatin haulin havin headin healin "
+    "hearin heatin helpin hidin hintin hirin hissin hitchin hittin hoardin "
+    "holdin honorin hopin hoppin hostin hoverin howlin huddlin huffin huggin "
+    "hummin huntin hurryin hurtin hushin hustlin ignorin imaginin informin "
+    "insistin intendin invadin invitin itchin jabbin jailin jammin jeerin joggin "
+    "joinin jokin judgin jugglin jumpin keepin kickin kiddin killin kissin "
+    "kneelin knittin knockin knowin laborin laggin landin lastin latchin laughin "
+    "layin leadin leakin leanin leapin learnin leavin lendin lettin lickin "
+    "liftin lightenin lightin likin limpin lingerin listenin listin livin loadin "
+    "loanin lockin loggin longin lookin loomin loosenin losin lovin lowerin "
+    "luggin lurkin lyin mailin maintainin makin managin marchin markin marryin "
+    "mashin matchin matterin meanin measurin meddlin meetin meltin mendin messin "
+    "mindin missin mixin moanin mockin moppin mountin movin muggin mullin "
+    "mumblin munchin murderin mutterin naggin nailin namin nappin nearin needin "
+    "noddin noticin observin obtainin offerin openin orderin owin ownin pacin "
+    "packin paddlin paintin pantin parkin partin passin patchin pawin payin "
+    "peekin peelin peepin peerin performin persistin pettin pickin pilin pinchin "
+    "pinnin pitchin placin plannin plantin playin pleadin ploddin plottin plowin "
+    "pluckin pluggin plungin pointin pokin ponderin poppin postin poundin pourin "
+    "poutin praisin prayin preachin pressin pretendin printin promisin protectin "
+    "protestin provin providin prowlin pryin pullin pumpin punchin punishin "
+    "pushin puttin quibblin quittin quiverin racin rainin ramblin rammin rangin "
+    "rantin rappin rattlin reachin reactin readin reapin receivin recoverin "
+    "regrettin relyin remainin rememberin rentin repeatin replyin reportin "
+    "requestin resistin restin restorin retainin returnin reviewin rhymin ridin "
+    "riggin ringin rippin risin riskin roamin roarin roastin robbin rockin "
+    "rollin rootin rottin rowin rubbin ruinin runnin rushin rustin rustlin "
+    "saddlin sailin savin sawin sayin scannin scarin scatterin schoolin scoldin "
+    "scorin scornin scoutin scowlin scramblin scrapin scratchin screamin screwin "
+    "scribblin scrollin scrubbin sealin searchin seatin securin seein seekin "
+    "seemin seepin sellin sendin servin settin settlin sewin shakin shamin "
+    "shapin sharin shatterin shavin sheddin shieldin shiftin shinin shippin "
+    "shiverin shockin shootin shoppin shoutin shovin showin shreddin shrinkin "
+    "shruggin shunnin shuttin sighin singin sinkin sinnin sippin sittin skatin "
+    "sketchin skimmin skinnin skippin slammin slappin slashin slayin sleepin "
+    "slidin slippin slitherin sloppin slouchin slowin sluggin slumpin smashin "
+    "smearin smellin smilin smirkin smokin smotherin smugglin snaggin snappin "
+    "snatchin sneakin sneerin sniffin snorin snortin snowin snubbin soarin "
+    "sobbin softenin soilin sortin soundin sowin sparklin speakin speedin "
+    "spellin spendin spillin spinnin spittin splashin splittin spoilin spookin "
+    "spottin sprawlin sprayin spreadin springin sprinklin sprintin spyin "
+    "squintin stabbin stackin staggerin stainin stalkin stallin stammerin "
+    "stampin standin starin startin starvin stayin stealin steamin steerin "
+    "stemmin steppin stewin stickin stingin stinkin stirrin stitchin stompin "
+    "stoppin storin stormin stowin strainin stranglin strappin strayin streamin "
+    "stretchin strikin stringin strippin strollin strugglin strummin struttin "
+    "studyin stuffin stumblin stumpin stunnin suckin sufferin suggestin sunnin "
+    "supportin supposin sustainin swallowin swarmin swayin swearin sweatin "
+    "sweepin swellin swimmin swingin switchin takin talkin tamin tamperin tappin "
+    "tastin teachin tearin teasin tellin tendin testin thankin thawin thinkin "
+    "thinnin threatenin thrillin throbbin throwin thrustin thumpin thunderin "
+    "tickin ticklin tightenin tillin timin tinkerin tippin tirin toastin toilin "
+    "tossin touchin towerin towin tracin trackin tradin trailin trainin trampin "
+    "trappin trashin travelin treadin treatin tremblin trickin trimmin trippin "
+    "trottin troublin trustin tryin tuckin tuggin tumblin turnin twistin "
+    "twitchin tyin unpackin untyin usin vanishin venturin viewin visitin votin "
+    "vowin wadin waggin wailin waitin wakin walkin wanderin wantin warmin warnin "
+    "washin wastin watchin waterin wavin weakenin wearin weatherin weavin weepin "
+    "weighin welcomin wettin wheelin whimperin whinin whippin whiskin whisperin "
+    "whistlin widenin wieldin willin windin winkin winnin wipin wirin wishin "
+    "witherin wobblin wonderin workin worryin woundin wrappin wrestlin wringin "
+    "writin yawnin yellin yelpin yieldin zippin zoomin"
+).split())
+_DROPPED_G_PROGRESSIVE = re.compile(
+    r"\b(?:(?:[Ii]['’]m|(?:[Ww]e|[Yy]ou)['’]re)[ \t]+[a-z]+in|"
+    r"(?:I['’]M|(?:WE|YOU)['’]RE)[ \t]+[A-Z]+IN)['’](?!\w)")
+
+
+def _is_dropped_g_progressive(match):
+    return match.group().split()[1][:-1].lower() in _DROPPED_G_PARTICIPLES
+_FRENCH_MODAL = re.compile(
+    r"(?:je (?:peux|dois|vais)|tu (?:peux|dois|vas)|nous (?:pouvons|devons|allons)|"
+    r"vous (?:pouvez|devez|allez))\b", re.IGNORECASE)
+
+
+def _is_spaced_guillemet_opener(text, pos):
+    """A repeated opener after indentation or a reporting lead signals damage."""
+    if text[pos + 1] not in HORIZONTAL_SPACE:
+        return False
+    start = _paragraph_start(text, pos)
+    left = pos
+    while left > start and text[left - 1].isspace():
+        left -= 1
+    if left == start:
+        return True
+    # Bound the reporting lead, even on a long line of stray guillemets.
+    lead = text[max(start, pos - 512):pos].rstrip()
+    return lead.endswith(":") or _has_reporting_clause(lead)
+
+
 def _get_unreopened_spans(text, primary_delimiters, inside_primary):
     """Find plain paragraph-bound pairs for the row check in mark_entries (#3048)."""
     guillemet_opener = get_guillemet_direction(text)[0]
@@ -3539,17 +3665,18 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
     previous = None
     for start, end in pairwise(marks):
         prior, previous = previous, start
-        # A repeat opener belongs to the preceding damaged speech. Do not
-        # take its last two paragraphs as a new, clean pair.
-        if (prior is not None and prior not in primary_delimiters and text[prior] == text[start]
-                and is_speech_opener_shaped(text, prior)
-                and not is_inch_mark(text, prior, text[prior])):
-            continue
         if text[start] in ("«", "»") and text[start] != guillemet_opener:
             continue
         if text[end] not in _closer_marks(text[start]):
             continue
         if start in primary_delimiters or end in primary_delimiters or inside_primary(start, start):
+            continue
+        # A repeat opener belongs to the preceding damaged speech. Do not
+        # take its last two paragraphs as a new, clean pair.
+        if (prior is not None and prior not in primary_delimiters and text[prior] == text[start]
+                and (is_speech_opener_shaped(text, prior)
+                     or (text[prior] == guillemet_opener and _is_spaced_guillemet_opener(text, prior)))
+                and not is_inch_mark(text, prior, text[prior])):
             continue
         gap = BLANK_LINE.search(text, start + 1, end)
         if not gap or not _has_word_character(text, start + 1, gap.start()):
@@ -3562,17 +3689,35 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
         body = text[start + 1:end]
         if text[end] in '"＂“”' and is_number_char(body.rstrip()[-1]):
             continue
-        if not (_CONTINUATION_BREAK.search(body) or DASH_LINE.search(body)
-                or _has_quote_punctuation(body)):
+        # Ignore only the apostrophes accounted for by a contracted progressive.
+        punctuation = _DROPPED_G_PROGRESSIVE.sub(
+            lambda match: " " if _is_dropped_g_progressive(match) else match.group(),
+            body,
+        )
+        if not (_CONTINUATION_BREAK.search(punctuation) or DASH_LINE.search(body)
+                or _has_quote_punctuation(punctuation)):
             yield start + 1, end
+
+
+_GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|e|es))"
+_GERMAN_INDEFINITE_TAG = re.compile(
+    rf"(?:{_GERMAN_INDEFINITE}\s+(?:{_GERMAN_REPORTING_VERBS})\b|"
+    rf"(?:{_GERMAN_REPORTING_VERBS})\s+{_GERMAN_INDEFINITE}(?![\w\-‐‑‒–—−'’]))",
+    re.IGNORECASE,
+)
 
 
 def _has_reporting_clause(text):
     """A row can contain action and a separate tag in either order."""
+    # Keep a titled surname with its clause in either word order.
+    text = re.sub(rf"\bDr\.(?=\s+{_GERMAN_INDEFINITE}\b)", "Dr", text, flags=re.IGNORECASE)
     start = 0
     while start < len(text):
         end, _ = _dash_tag_clause_end(text, start, len(text), quote=True)
         clause = text[start:end].strip()
+        if _GERMAN_INDEFINITE_TAG.match(clause):
+            start = end
+            continue
         if is_quote_reporting_tag(clause):
             return True
         # For a prepositional complement, check the predicate on its own
@@ -3598,6 +3743,10 @@ def _is_plain_speech_row(text):
     tokens = _dash_tag_tokens(text, 0, end)
     if end != len(text) or len(tokens) < 3 or _dash_tag_verb(tokens):
         return False
+    dropped_g = _DROPPED_G_PROGRESSIVE.match(text)
+    if (dropped_g and _is_dropped_g_progressive(dropped_g)) or _FRENCH_MODAL.match(text):
+        # The tag reader only searches the first four words for a verb.
+        return not any(_dash_tabled_tag_word(tokens, i) for i in range(4, len(tokens)))
     # A pronoun alone can also be an article in another language.
     return (tokens[0].group().lower() in _DASH_OTHER_PERSON
             and bool(_SUBJECT_MODAL_RE.match(text[tokens[1].start():])))
@@ -4105,7 +4254,7 @@ def apply_source_narration(entries):
 # Where that answer is printed, copying it is free and deterministic, and it
 # needs no model call at all.
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
-_LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200d" + r"-"
+_LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200c\u200d" + r"-"
 _LABEL_COMB_RE = r"[" + _LABEL_COMBINING_MARKS + r"]*"
 _LABEL_TOKEN_RE = (
     r"[^\W\d_]" + _LABEL_COMB_RE
@@ -4113,7 +4262,7 @@ _LABEL_TOKEN_RE = (
 )
 LABEL_BEFORE_QUOTE = re.compile(
     # A label may begin with an invisible character (#2316) and include Unicode
-    # combining marks (NFD Latin, Indic/Malayalam abugidas + ZWJ chillu); fold below.
+    # combining marks (NFD Latin, Indic/Malayalam ZWJ chillu, Persian ZWNJ); fold below.
     r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE
     + r'(?:[ \t]+' + _LABEL_TOKEN_RE + r'){0,2})'
     r'[ \t]+(?=[' + QUOTE_OPENERS + '])')

@@ -2529,6 +2529,165 @@ class UnclosedOpenerTest(_ScannerTestCase):
             self.assertEqual(expected, actual, f"text #{index}: {text!r}")
 
 
+class DialogueEvidenceTests(_ScannerTestCase):
+    def test_german_indefinites_do_not_name_a_reporting_speaker(self):
+        for clause in ("Niemand antwortete.", "Jemand rief.", "Keiner sagte.", "JEDER fragte.",
+                       "sagte Jemand.", "antwortete Niemand.", "erklärte Keiner.",
+                       "sagte Irgendjemand.", "sagte Irgendwer.", "sagte Jedes.",
+                       "Irgendjemand flüsterte.", "Jede erwiderte.", "Keines murmelte.",
+                       "Irgendwer meinte.", "antwortete Niemand — und ging."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Herr Niemand antwortete.", "Frau Keiner sagte.", "Dr. Jemand rief.",
+                       "antwortete Herr Niemand.", "antwortete Frau Niemand.", "fragte Dr. Jeder.",
+                       "Dr. Niemand-Stein antwortete.", "antwortete Dr. Niemand-Stein.",
+                       "antwortete Niemand-Stein.", "sagte Jemand-Lenz.", "erklärte Keiner-Wendt.",
+                       "antwortete Niemand\u2010Stein.", "antwortete Niemand\u2011Stein.",
+                       "antwortete Niemand\u2012Stein.", "antwortete Niemand\u2013Stein.",
+                       "antwortete Niemand\u2014Stein.", "antwortete Niemand\u2212Stein.",
+                       "sagte Jemand's.", "entgegnete Jemand’", "sagte Niemandʼs.", "sagte Niemands.",
+                       "Niemand-Stein antwortete.", "Jemand-Lenz sagte.", "Keiner-Wendt erklärte.",
+                       "Hans rief.", "Er sagte.", "Niemand antwortete. Rosa rief.",
+                       "Niemand said.", "dijo Rosa.", "он сказал."):
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        parts = ("Je dois retourner.", "Tu peux prendre la clé.", "Nous allons rentrer.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("antwortete Niemand-Stein ", "sagte Jemand-Lenz ", "erklärte Keiner-Wendt ",
+                     "antwortete Niemand\u2011Stein ", "Niemand-Stein antwortete ",
+                     "antwortete Herr Niemand "):
+            source = "En haut.\n\n" + lead + "« Avant.\n\n" + speech
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, len(result["narration_changes"]), lead)
+        for lead in ("antwortete Niemand ", "Niemand flüsterte "):
+            source = "En haut.\n\n" + lead + "« Avant.\n\n" + speech
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+
+    def test_persian_join_control_preserves_the_printed_label_and_anchor(self):
+        name = "امیر\u200cعلی"
+        self.assertEqual([(9, name)], speaker_labels(name + " “سلام.”", 1, [name]))
+        self.assertEqual([], speaker_labels(name + " “سلام.”", 1, ["علی"]))
+        self.assertEqual([], speaker_labels("ا\u200c “سلام.”", 1, ["ا\u200c"]))
+        source = "\n".join(f"{name} “سلام{i}.”" for i in range(6))
+        rows = [dict(text=f"سلام{i}.", speaker=name if i else "MIRA") for i in range(6)]
+        mapped = apply_dialogue_map(rows, source)
+        self.assertEqual(1, len(mapped["speaker_changes"]))
+        for row in mapped["entries"]:
+            self.assertEqual(name, row["speaker"])
+            self.assertEqual(row["text"], source[slice(*row["source_span"])])
+
+    def _map_rows(self, source, parts):
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in parts]
+        result = apply_dialogue_map(rows, source + QuoteLineBreakRegionTests._ANCHORS)
+        self.assertEqual(len(parts), result["located"])
+        for row in result["entries"]:
+            self.assertEqual(row["text"], source[slice(*row["source_span"])])
+        return result
+
+    def test_french_unreopened_paragraphs_keep_the_voice(self):
+        parts = ("Vous pouvez ouvrir.", "Je vais tenir la porte.", "Nous devons partir.")
+        for left in " \xa0\u202f":
+            for right in " \xa0\u202f":
+                source = "«" + left + "\n\n".join(parts) + right + "»"
+                result = self._map_rows(source, parts)
+                self.assertEqual(3, result["ambiguous"])
+                self.assertEqual([], result["narration_changes"])
+        for subject, verbs in (("Je", "peux dois vais"), ("Tu", "peux dois vas"),
+                               ("Nous", "pouvons devons allons"), ("Vous", "pouvez devez allez")):
+            for verb in verbs.split():
+                self.assertTrue(dialogue_spans._is_plain_speech_row(f"{subject} {verb} rester."))
+        for row in ("Tu vaseline ici.", "Il peut partir.", "Tu vais partir.", "Vous pouvez.", "Je dois.", "Nous allons."):
+            self.assertFalse(dialogue_spans._is_plain_speech_row(row))
+        closed = f"« {parts[0]} »\n\n{parts[1]}\n\n« {parts[2]} »"
+        self.assertEqual(["ADA", "NARRATOR", "ADA"],
+                         [r["speaker"] for r in self._map_rows(closed, parts)["entries"]])
+
+    def test_spaced_repeated_opener_does_not_recover_a_partial_speech(self):
+        parts = ("Tu vas rester ici.", "Nous pouvons attendre.", "Vous devez sortir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("", " " * 600, "Nora dit : ", "Nora dit ", "Elle entra. Nora dit ", "Texte : ",
+                     "Nora se retourna. Elle répondit "):
+            for space in (" ", "\t", "\xa0", "\u202f"):
+                source = "Intro.\n\n" + lead + "«" + space + "Avant.\n\n" + speech
+                self.assertEqual(3, len(self._map_rows(source, parts)["narration_changes"]), lead)
+        self.assertIs(dialogue_spans._is_spaced_guillemet_opener("«Avant", 0), False)
+        self.assertIs(dialogue_spans._is_spaced_guillemet_opener("«\tAvant.", 0), True)
+        for lead in ("Note ", "Note" + " " * 600, "Nora dit" + " " * 513, "Note\n" + " " * 600):
+            source = lead + "« Avant.\n\n" + speech
+            self.assertEqual(3, self._map_rows(source, parts)["ambiguous"], lead)
+
+    def test_spaced_opener_separates_paragraph_indent_from_bounded_lead(self):
+        for lead, expected in (
+                ("   ", True), ("Note" * 80 + "\n\n   ", True),
+                ("Nora dit : " + " " * 510, True), ("Nora dit : " + " " * 511, False),
+                ("   X", False), ("Go:", True)):
+            source = lead + "« Avant."
+            with self.subTest(lead=lead):
+                self.assertIs(dialogue_spans._is_spaced_guillemet_opener(source, len(lead)), expected)
+
+    def test_repeat_opener_only_blocks_its_own_damaged_pair(self):
+        class PrintedText(str):
+            # Equal marks need not share an object.
+            def __getitem__(self, key):
+                return PrintedText(super().__getitem__(key))
+
+        def spans(source):
+            return list(dialogue_spans._get_unreopened_spans(source, set(), lambda *_: False))
+
+        for prefix, pair in (("“Lost.", "“”"), ("« Avant.", "«»"), ("6“…Lost.", "“”")):
+            source = PrintedText(prefix + "\n\n" + pair[0] + "First.\n\nLast." + pair[1])
+            self.assertEqual([], spans(source))
+            more = source + "\n\n“New.\n\nEnd.”"
+            self.assertEqual([(more.index("New."), len(more) - 1)], spans(more))
+        for prefix, pair in (("「Lost.", "“”"), ("“Lost.", "「」"), ('" Lost.', '""')):
+            source = prefix + "\n\n" + pair[0] + "First.\n\nLast." + pair[1]
+            self.assertEqual([(source.index("First."), len(source) - 1)], spans(source))
+
+    def test_dropped_g_progressive_keeps_its_voice_but_closing_quotes_stop_it(self):
+        for middle in ("We’re comin’ soon.", "I'm headin' home.", "You’re goin' outside.",
+                       "We’re settlin’ in.", "I’m goin’ home.", "You’re talkin’ fast.",
+                       "I’m waitin’ here.", "I’m runnin’ late.", "WE’RE COMIN’.",
+                       "I’M GOIN’ HOME.", "YOU’RE WAITIN’ HERE.", "we’re settlin’ in."):
+            parts = ("You can wait.", middle, "I will stay.")
+            result = self._map_rows("“" + "\n\n".join(parts) + "”", parts)
+            self.assertEqual(3, result["ambiguous"], middle)
+            self.assertEqual([], result["narration_changes"])
+        for bad in ("We’re comin’ soon: wait.", "I can wait’ here.", "We’re comin’soon.", "We’re comin’ soon.’",
+                    "‘We’re comin’ soon.’", "You’re callin’ [now].", "I can watch ‘you’.",
+                    "I’m thinkin’ ‘no’.", "I’m thinkin’ ’bout it.", "I’m thinkin’ twice’ today.",
+                    "I’m within’ reach.", "I’m certain’ of it.", "You’re Berlin’ bound.",
+                    "YOU’RE BERLIN’ BOUND.", "I’m cabin’ crazy.", "I’m captain’ now.",
+                    "I’m begin’ now.", "You’re again’ late.", "I’m maudlin’ tonight.",
+                    "I’m akin’ to him.", "I’m paladin’ class.", "I’m qxzpin’ now.",
+                    "I’m Comin’ soon.", "We’re COMIN’ soon.", "WE’RE Comin’ soon.", "WE’RE comin’ soon."):
+            source = f"“You can wait.\n\n{bad}\n\nI will stay.”"
+            self.assertEqual([], list(dialogue_spans._get_unreopened_spans(source, set(), lambda *_: False)), bad)
+        for row in ("I’m within’ reach.", "I’m certain’ of it.", "We’re in Berlin’ today.",
+                    "You’re Berlin’ bound.", "YOU’RE BERLIN’ BOUND.", "She’s in the cabin’ now.",
+                    "I’m cabin’ crazy.", "He’s the captain’ here.", "I’m captain’ now.",
+                    "We’ll begin’ soon.", "I’m begin’ now.", "Try again’ later.",
+                    "You’re again’ late.", "I’m maudlin’ tonight.", "I’m akin’ to him.",
+                    "I’m paladin’ class.", "I’m qxzpin’ now.", "I’m Comin’ soon.",
+                    "We’re COMIN’ soon.", "WE’RE Comin’ soon.", "WE’RE comin’ soon.",
+                    "She’s comin’ soon.", "He’s runnin’ late.", "They’re goin’ home.",
+                    "Nothin’ to see.", "’Bout time we left.", "We’re comin’ she said."):
+            self.assertFalse(dialogue_spans._is_plain_speech_row(row), row)
+        for middle in ("Wait’ near the door.", "‘We’re comin’ soon.’", "We’re comin’ soon.’",
+                       "We’re comin’soon.", "She’s comin’ soon.", "He’s runnin’ late.",
+                       "They’re goin’ home.", "Nothin’ to see.", "We’re home’ now.",
+                       "We’re comin’ [soon].", "We’re comin’ soon: wait.", "We’re comin’ she said.",
+                       "I’m within’ reach.", "I’m certain’ of it.", "We’re in Berlin’ today.",
+                       "You’re Berlin’ bound.", "YOU’RE BERLIN’ BOUND.", "She’s in the cabin’ now.",
+                       "He’s the captain’ here.", "We’ll begin’ soon.", "Try again’ later.",
+                       "You’re again’ late.", "I’m Comin’ soon.", "We’re COMIN’ soon.",
+                       "WE’RE Comin’ soon.", "I’m thinkin’ ‘no’.", "I’m thinkin’ ’bout it.",
+                       "’Bout time we left."):
+            parts = ("You can wait.", middle, "I will stay.")
+            result = self._map_rows("“" + "\n\n".join(parts) + "”", parts)
+            self.assertEqual("NARRATOR", result["entries"][-1]["speaker"], middle)
+
+
 class MarkEntriesTest(_ScannerTestCase):
     SOURCE = ('Petra looked over. “Is there some problem, Subaru?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
