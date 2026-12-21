@@ -166,11 +166,13 @@ class TraceTests(unittest.TestCase):
     def test_atomic_failure_symlinks_and_independent_sinks(self):
         logger = Mock()
         logger.info.side_effect = OSError(SECRET)
-        with patch.object(vc, "file_lock", wraps=vc.file_lock) as lock:
+        with patch("builtins.print") as output, patch.object(vc, "file_lock", wraps=vc.file_lock) as lock:
             try:
                 vc.record_candidate_transition(self.root, "delete", {}, {}, logger=logger)
             except OSError:
                 self.fail("A failed live log must still allow the file write")
+        logger.info.assert_called_once()
+        output.assert_not_called()
         self.assertTrue(self.path.is_file())
         self.assertTrue(Path(str(self.path) + ".lock").is_file())
         self.assertTrue((self.root / vc._SEQ_FILE).is_file())
@@ -265,7 +267,9 @@ class TraceTests(unittest.TestCase):
         path = self.root / "voices.json"
         initial = {NAME: {"versions": {SECRET: CARD}}}
         generated = {NAME: {**DRIFT, "versions": {SECRET: DRIFT}}}
-        for current in ({NAME: {"candidates": [], "active_candidate": NAME, "versions": {}}}, {}):
+        for expected_seqs, current in (
+                ([1, 2, 3], {NAME: {"candidates": [], "active_candidate": NAME, "versions": {}}}),
+                ([4, 5, 6], {})):
             path.write_text(json.dumps(current))
             with patch("builtins.print") as output, \
                  patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append:
@@ -277,8 +281,7 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(current.get(NAME, {}).get(key), merged.get(NAME, {}).get(key))
             events = self.report()
             self.assertEqual([False, False, True], sorted(e["versioned"] for e in events))
-            self.assertEqual(3, len({e["seq"] for e in events}))
-            self.assertEqual([e["seq"] for e in events], sorted(e["seq"] for e in events))
+            self.assertEqual(expected_seqs, [e["seq"] for e in events])
             self.assertTrue(all(e["stage"] == "save_merge_skip" and e["action"] == "skipped" for e in events))
             self.path.unlink()
         self.assertEqual(b"6\n", (self.root / vc._SEQ_FILE).read_bytes())
@@ -311,7 +314,7 @@ class TraceTests(unittest.TestCase):
         with patch.object(personas, "_save_generated_preview", return_value=False), \
              patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
              patch("builtins.print"):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, f"^Voice design failed for {NAME}$"):
                 personas.design_from_chosen_line({NAME: DRIFT}, NAME, LINE, [LINE], FakeEngine(self.root), self.root)
         self.assertEqual(1, append.call_count)
         self.assertEqual(["design_archive_previous"], [e["stage"] for e in self.report()])
@@ -382,22 +385,27 @@ class RouteTraceTests(unittest.TestCase):
     def test_select_batches_archive_and_apply_in_one_write(self):
         self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
         self.assertEqual(200, self.add(fixtures.DESIGNED, NAME).status_code)
+        # Run select at an odd sequence start (3) so arithmetic + and bitwise | differ.
+        self.assertEqual(200, self.add(fixtures.DESIGNED, NAME).status_code)
         with patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append:
             self.assertEqual(NAME, self.use(NAME)["active_candidate"])
         self.assertEqual(1, append.call_count)
-        self.assertEqual(b"3\n", (self.config.parent / vc._SEQ_FILE).read_bytes())
+        self.assertEqual(b"4\n", (self.config.parent / vc._SEQ_FILE).read_bytes())
         events = vc.get_candidate_events(self.config.parent)
-        self.assertEqual(["add", "select_archive_previous", "select_apply"], [e["stage"] for e in events])
-        self.assertEqual([1, 2, 3], [e["seq"] for e in events])
+        self.assertEqual(["add", "add", "select_archive_previous", "select_apply"], [e["stage"] for e in events])
+        self.assertEqual([1, 2, 3, 4], [e["seq"] for e in events])
         # Mutating the config dict inside publish must not alter the captured after snapshot.
         orig_write = voices.atomic_json_write
+        fallback_flags = []
 
         def mutating_write(data, path, **kwargs):
+            fallback_flags.append(kwargs.get("allow_nonatomic_fallback"))
             orig_write(data, path, **kwargs)
             data["ALICE"]["candidates"] = []
 
         with patch.object(voices, "atomic_json_write", side_effect=mutating_write):
             self.assertEqual(200, self.add(fixtures.DESIGNED, "after-copy").status_code)
+        self.assertEqual([False], fallback_flags)
         self.assertEqual(3, vc.get_candidate_events(self.config.parent)[-1]["count_after"])
 
     def test_contended_trace_lock_does_not_block_unrelated_voice_save(self):
@@ -438,6 +446,7 @@ class RouteTraceTests(unittest.TestCase):
             return orig_record(*args, **kwargs)
 
         with patch.object(personas, "safe_load_json", read), \
+             patch.object(personas, "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
              patch.object(personas, "reserve_candidate_event_seqs", reserve), \
              patch.object(personas, "record_candidate_transitions", record), \
              patch.object(vc, "_append_candidate_events", wraps=vc._append_candidate_events) as append, \
@@ -455,6 +464,7 @@ class RouteTraceTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.assertLess(add_elapsed, 2.0)
         self.assertLess(save_elapsed, 2.0)
+        book_guard.assert_called_once_with(str(root))
         self.assertEqual(2, append.call_count)
         self.assertEqual([True], reserve_lock_held)
         self.assertEqual([False], flush_lock_held)
@@ -531,6 +541,26 @@ class RouteTraceTests(unittest.TestCase):
                          [(e["stage"], e["count_before"], e["count_after"],
                            e["duplicate_audio_pairs"], e["seq"]) for e in events])
 
+    def test_mutate_helpers_preserve_defaults_book_token_and_timeline_flag(self):
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        Path(self.config.parent, "annotated_script.json").write_bytes(Path(voices.SCRIPT_PATH).read_bytes())
+        stale = self.client.post("/api/voices/ALICE/candidates",
+                                 json={"candidate_id": NAME, "config": fixtures.DESIGNED,
+                                       "book_token": "0" * 64})
+        self.assertEqual(409, stale.status_code, stale.text)
+        try:
+            voices._mutate_book_voice_entry("ALICE", lambda entry: None)
+            voices._mutate_voice_target("ALICE", lambda entry: None)
+        except (TypeError, voices.AppError) as exc:
+            self.fail(f"Default helper arguments must allow tokenless default publishing: {exc}")
+        with patch.object(voices, "_apply_book_voice_update", return_value={"ALICE": fixtures.OLD}) as apply_update:
+            voices._mutate_book_voice_entry("ALICE", voices._TimelineMutation(lambda entry, chunks: None))
+        self.assertIs(True, apply_update.call_args.kwargs.get("timeline_edit"))
+        with self.assertRaises(TypeError):
+            voices._mutate_book_voice_entry("ALICE", lambda entry: None, None, False)
+        with self.assertRaises(TypeError):
+            voices._mutate_voice_target("ALICE", lambda entry: None, None, None, None)
+
 
 class TraceBoundaryTests(unittest.TestCase):
     setUp = TraceTests.setUp
@@ -592,6 +622,11 @@ class TraceBoundaryTests(unittest.TestCase):
             result = personas.design_from_chosen_line({NAME: CARD}, NAME, LINE, [LINE], FakeEngine(self.root), self.root)
         preview = self.root / result[NAME]["ref_audio"]
         self.assertEqual("book", json.loads(preview.with_name("meta.json").read_text())["book_id"])
+        with patch("builtins.print"):
+            explicit = personas.design_from_chosen_line(
+                {NAME: CARD}, NAME, LINE, [LINE], FakeEngine(self.root), self.root, book_id="explicit-book")
+        explicit_preview = self.root / explicit[NAME]["ref_audio"]
+        self.assertEqual("explicit-book", json.loads(explicit_preview.with_name("meta.json").read_text())["book_id"])
 
     def test_missing_scope_does_not_read_the_working_directory(self):
         with patch.object(vc, "get_candidate_events", return_value=[]) as read:
@@ -750,14 +785,19 @@ class TraceBoundaryTests(unittest.TestCase):
         self.assertEqual([*range(5, 54), None], [e["seq"] for e in ordered])
 
     def test_sequence_counter_limits_and_corruption_fail_safe(self):
+        self.assertEqual(32, vc._SEQ_BYTES)
         seq_path = self.root / vc._SEQ_FILE
         for bad_count in (0, -1, True, "1"):
             self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, bad_count))
         self.assertFalse(seq_path.exists())
-        self.assertEqual(1, vc.reserve_candidate_event_seqs(self.root, 1))
-        self.assertEqual(2, vc.reserve_candidate_event_seqs(self.root, 3))
-        self.assertEqual(b"4\n", seq_path.read_bytes())
-        for content in (b"", b"abc\n", b"-1\n", b"1" * (vc._SEQ_BYTES + 1), b"\xff\n"):
+        with patch.object(tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as temp:
+            self.assertEqual(1, vc.reserve_candidate_event_seqs(self.root))
+        self.assertEqual(self.root, temp.call_args.kwargs.get("dir"))
+        self.assertEqual(2, vc.reserve_candidate_event_seqs(self.root))
+        self.assertEqual(b"2\n", seq_path.read_bytes())
+        self.assertEqual(3, vc.reserve_candidate_event_seqs(self.root, 3))
+        self.assertEqual(b"5\n", seq_path.read_bytes())
+        for content in (b"", b"abc\n", b"-1\n", b"0" * (vc._SEQ_BYTES + 1), b"1" * (vc._SEQ_BYTES + 1), b"\xff\n"):
             seq_path.write_bytes(content)
             self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 1))
             self.assertEqual(content, seq_path.read_bytes())
@@ -814,6 +854,16 @@ class TraceBoundaryTests(unittest.TestCase):
         with patch.object(vc, "reserve_candidate_event_seqs", return_value=None), patch("builtins.print"):
             vc.record_candidate_events(self.root, [unsequenced], assign_seq=True)
         self.assertEqual([1, 5, 6, None], [e["seq"] for e in vc.get_candidate_events(self.root)])
+        self.path.unlink()
+        with patch.object(vc, "reserve_candidate_event_seqs") as reserve, patch("builtins.print"):
+            vc.record_candidate_events(self.root, [unsequenced])
+            vc.record_candidate_transitions(self.root, [("delete", {}, {}, False, None, None)])
+        reserve.assert_not_called()
+        self.assertEqual([None, None], [e["seq"] for e in vc.get_candidate_events(self.root)])
+        with self.assertRaises(TypeError):
+            vc.record_candidate_events(self.root, [], None)
+        with self.assertRaises(TypeError):
+            vc.record_candidate_transitions(self.root, [], None)
 
     def test_duplicate_audio_pairs_skips_malformed_type_and_strings(self):
         rows = [
@@ -835,11 +885,30 @@ class TraceBoundaryTests(unittest.TestCase):
         path = self.root / "voice_config.json"
         existing = {NAME: {"active_candidate": NAME}}
         path.write_text(json.dumps(existing))
-        with patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
+        with patch.object(personas, "ensure_book_state", wraps=personas.ensure_book_state) as book_guard, \
+             patch.object(personas, "reserve_candidate_event_seqs") as reserve, \
              patch.object(personas, "record_candidate_transitions") as record:
             self.assertEqual(existing, personas.save_generated_voice_config(path, existing, existing, [NAME], {}))
+        book_guard.assert_not_called()
         reserve.assert_not_called()
         record.assert_not_called()
+
+    def test_merge_skip_busy_seq_lock_emits_unsequenced_without_retrying(self):
+        path = self.root / "voice_config.json"
+        initial = {NAME: {"candidates": []}}
+        current = {NAME: {"candidates": [{"candidate_id": "human"}]}}
+        generated = {NAME: {"candidates": [{"candidate_id": "auto"}]}}
+        path.write_text(json.dumps(current))
+        with file_lock(self.root / vc._SEQ_FILE), \
+             patch.object(personas, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
+             patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as flush_reserve, \
+             patch("builtins.print"):
+            personas.save_generated_voice_config(path, generated, initial, [NAME], {})
+        self.assertEqual(1, lock_reserve.call_count)
+        flush_reserve.assert_not_called()
+        events = vc.get_candidate_events(self.root)
+        self.assertEqual(1, len(events))
+        self.assertIsNone(events[0]["seq"])
 
     def test_merge_write_failure_does_not_reserve_sequence_or_emit(self):
         path = self.root / "voice_config.json"
