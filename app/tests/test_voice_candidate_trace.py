@@ -332,3 +332,201 @@ class RouteTraceTests(unittest.TestCase):
         with patch.object(vc, "_append_candidate_event", side_effect=OSError(SECRET)):
             self.exercise()
         self.assertEqual([], vc.get_candidate_events(self.config.parent))
+
+
+class TraceBoundaryTests(unittest.TestCase):
+    setUp = TraceTests.setUp
+
+    def test_merge_reports_both_snapshots_for_each_conflict(self):
+        path = self.root / "voice_config.json"
+        old = {"active_candidate": "old", "candidates": [{}]}
+        edited = {"active_candidate": "edited", "candidates": [{}, {}]}
+        generated = {"active_candidate": "new", "candidates": []}
+        # Parse keys as the CLI does, without relying on interned string identities.
+        versions = json.loads('"versions"')
+        for before, latest, proposed, scope in (
+                (old, edited, generated, [False, False]),
+                (old, None, {**old, "active_candidate": "new"}, [False]),
+                ({versions: {"v": old}}, {versions: {"v": edited}}, {versions: {"v": generated}}, [True]),
+                ({**old, versions: {"v": old}}, {**edited, versions: {"v": edited}}, old, [True])):
+            with self.subTest(scope=scope, proposed=proposed):
+                current = {} if latest is None else {NAME: latest}
+                path.write_text(json.dumps(current))
+                with patch("builtins.print"):
+                    result = personas.save_generated_voice_config(path, {NAME: proposed}, {NAME: before}, [NAME], {})
+                self.assertEqual(current, result)
+                events = vc.get_candidate_events(self.root)
+                self.assertEqual(scope, [e["versioned"] for e in events])
+                for event in events:
+                    self.assertEqual((token("old"), 1), (event["active_before"], event["count_before"]))
+                    self.assertEqual((None, 0) if latest is None else (token("edited"), 2),
+                                     (event["active_after"], event["count_after"]))
+                self.path.unlink()
+
+    def test_merge_ignores_equal_copies_unrelated_fields_and_non_cards(self):
+        path = self.root / "voice_config.json"
+        card = {"candidates": [{"candidate_id": "old"}], "description": "old"}
+        initial = {"same": card, "deleted": card, "legacy": [], "removed": None}
+        current = {"same": {"candidates": [], "description": "human"}, "legacy": []}
+        proposed = copy.deepcopy(initial)
+        proposed["same"]["description"] = "auto"
+        proposed["legacy"] = card
+        path.write_text(json.dumps(current))
+        with patch("builtins.print"):
+            try:
+                result = personas.save_generated_voice_config(path, proposed, initial, initial.keys(), {})
+            except AttributeError:
+                self.fail("A removed non-card must bypass candidate field inspection")
+        self.assertEqual(current, result)
+        self.assertEqual([], vc.get_candidate_events(self.root))
+
+    def test_cli_state_step_and_default_book_target(self):
+        from book_state_transaction import get_book_snapshot, get_book_snapshot_token
+        from tests.test_voice_design_text_range import state_book
+        targets, _ = state_book(self.root)
+        book_token = get_book_snapshot_token(get_book_snapshot(str(self.root)))
+        state = targets[1]["version_id"]
+        run_main(str(self.root), ["--speaker", "ARTHUR", "--state-version", state, "--book-token", book_token,
+                                  "--ref-text=This is adult line number 3."], engine=FakeEngine(self.root))
+        events = vc.get_candidate_events(self.root)
+        self.assertEqual([(True, "1/1")] * 2, [(e["versioned"], e["step"]) for e in events])
+        with patch("builtins.print"):
+            result = personas.design_from_chosen_line({NAME: CARD}, NAME, LINE, [LINE], FakeEngine(self.root), self.root)
+        preview = self.root / result[NAME]["ref_audio"]
+        self.assertEqual("book", json.loads(preview.with_name("meta.json").read_text())["book_id"])
+
+    def test_missing_scope_does_not_read_the_working_directory(self):
+        with patch.object(vc, "get_candidate_events", return_value=[]) as read:
+            bundle = tts_diagnostics.get_tts_diagnostics_bundle()
+        read.assert_not_called()
+        self.assertEqual([], bundle["sections"]["voice_candidates"]["events"])
+        self.assertEqual(2, bundle["schema_version"])
+        self.assertEqual("Allowlisted local report. No raw errors, logs, text, paths or endpoints. "
+                         "Sharing is separate. Null means unobserved or excluded. "
+                         "Private troubleshooting logs remain separate; never publish them without review.",
+                         bundle["note"])
+
+    def test_report_keeps_newest_records_right_up_to_both_byte_limits(self):
+        event = vc.describe_candidate_transition("delete", {}, {})
+        for events in ([], [event] * 50):
+            limit = 48000 if not events else 58000 - len(json.dumps(events))
+            for extra in (0, 1):
+                # Size the projected records exactly. Leave the real bundle builder and redaction in place.
+                records = [{"data": "x" * 1500} for _ in range(limit // 1512)]
+                remaining = limit + extra - sum(len(json.dumps(r)) for r in records)
+                records.insert(0, {"data": "y" * (remaining - 12)})
+                self.assertEqual(limit + extra, sum(len(json.dumps(r)) for r in records))
+                with patch.object(tts_diagnostics, "_RECORDS", records), \
+                     patch.object(tts_diagnostics, "_get_report_record", side_effect=lambda r: r), \
+                     patch.object(vc, "get_candidate_events", return_value=events):
+                    report = tts_diagnostics.get_tts_diagnostics_bundle(data_dir=self.root)["sections"]["tts"]
+                self.assertEqual(extra, report["records_omitted"])
+                self.assertEqual(records[extra:], report["records"])
+
+    def test_scope_must_be_explicitly_named_before_either_sink_runs(self):
+        with self.assertRaises(TypeError):
+            vc.describe_candidate_transition("add", {}, {}, True)
+        with patch("builtins.print") as output, self.assertRaises(TypeError):
+            vc.record_candidate_transition(self.root, "add", {}, {}, True)
+        output.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_absent_malformed_and_non_ascii_identifiers_never_leak(self):
+        for value in ("", 17, None, "\ud800"):
+            card = {"type": [SECRET], "active_candidate": value}
+            with patch("builtins.print") as output:
+                vc.record_candidate_transition(self.root, "delete", card, card)
+            output.assert_called_once()
+            self.assertIn("diff_keys=- dup_audio=0", output.call_args.args[0])
+            events = vc.get_candidate_events(self.root)
+            self.assertEqual(1, len(events))
+            expected = hashlib.sha256(b"\xed\xa0\x80").hexdigest()[:16] if value == "\ud800" else None
+            self.assertEqual((expected, expected, "unknown"),
+                             (events[0]["active_before"], events[0]["active_after"], events[0]["voice_type"]))
+            self.path.unlink()
+
+    def test_only_exact_ids_and_growing_lists_describe_an_append(self):
+        for saved_id, active in (("a", "b"), ("b", "a"), (None, None)):
+            card = {"active_candidate": active, "candidates": [{"candidate_id": saved_id}]}
+            event = vc.describe_candidate_transition("delete", card, {})
+            self.assertFalse(event["active_before_in_list"])
+        for n in (1, 300):
+            before = {"candidates": [{"candidate_id": "old"}] * n, "active_candidate": "old"}
+            after = dict(before, candidates=[{"candidate_id": "new"}] * n, seed=42)
+            event = vc.describe_candidate_transition(json.loads('"add"'), before, after)
+            self.assertEqual(("reused", []), (event["action"], event["active_before_diff_keys"]))
+        # An add with an existing ID removes all old rows for that ID.
+        event = vc.describe_candidate_transition("add", before, {"candidates": [{"candidate_id": "old"}]})
+        self.assertEqual("reused", event["action"])
+        self.assertEqual("lora", vc.describe_candidate_transition(
+            "delete", {}, {"type": json.loads('"builtin_lora"')})["voice_type"])
+
+    def test_slash_only_is_reserved_for_paths_with_identical_components(self):
+        saved = {"ref_audio": "b/wav", "adapter_path": "b/dir", "description": "a/b", "seed": [23]}
+        for new in ("a", "z"):
+            card = {"ref_audio": new + "/wav", "adapter_path": new + "/dir", "description": "a\\b", "seed": [23]}
+            self.assertEqual(["adapter_path:changed", "description:changed", "ref_audio:changed"],
+                             vc._get_diff_keys(saved, card))
+
+    def test_validation_limits_and_canonical_tags(self):
+        event = vc.describe_candidate_transition("delete", {}, {})
+        self.assertIs(True, vc._is_safe_event(dict(event, count_before=10**12)))
+        self.assertIs(False, vc._is_safe_event(dict(event, count_before=10**12 + 1)))
+        for step in ("1/0", "2/1", 1):
+            try:
+                self.assertIs(False, vc._is_safe_event(dict(event, step=step)))
+            except TypeError:
+                self.fail("The step must be a string before parsing")
+        self.assertIs(False, vc._is_safe_event(dict(event, extra=0)))
+        tags = sorted(vc._DIFF_TAGS)
+        for values, accepted in ((tags[:15], True), (tags[:16], False), (tags[1::-1], False),
+                                 ([tags[0], tags[0], tags[1]], False), (tags[:2], True)):
+            self.assertIs(accepted, vc._is_safe_event(dict(event, active_before_diff_keys=values)))
+
+    def test_untrusted_schema_substitution_does_not_hide_valid_history(self):
+        event = vc.describe_candidate_transition("delete", {}, {})
+        broken = {**event, SECRET: 0}
+        del broken["step"]
+        self.path.write_text(json.dumps(broken) + "\n" + json.dumps(event))
+        self.assertEqual([event], tts_diagnostics.get_tts_diagnostics_bundle(
+            data_dir=self.root)["sections"]["voice_candidates"]["events"])
+
+    def test_opener_rejects_non_files_and_preserves_flags_on_each_platform(self):
+        with self.assertRaisesRegex(OSError, "^Expected a regular file$"):
+            vc._open_event_file(self.root, os.O_RDONLY)
+        # Some platforms lack one or both optional flags. The opener must
+        # retain existing flags even when the caller already requested one.
+        for flags in ({}, {"O_NOFOLLOW": 8}, {"O_NONBLOCK": 16}, {"O_NOFOLLOW": 8, "O_NONBLOCK": 16},
+                      {"O_NOFOLLOW": 24, "O_NONBLOCK": 16}):
+            platform = Mock(spec=["path", "open", *flags], **flags)
+            platform.path.lexists.return_value = False
+            with patch.object(vc, "os", platform):
+                try:
+                    for requested in (2, 10):
+                        vc._open_event_file(self.path, requested)
+                except ArithmeticError:
+                    self.fail("Missing optional flags must be harmless")
+                except TypeError:
+                    self.fail("A missing flag must default to zero")
+            mask = flags.get("O_NOFOLLOW", 0) | flags.get("O_NONBLOCK", 0)
+            self.assertEqual([(self.path, 2 | mask, 0o600), (self.path, 10 | mask, 0o600)],
+                             [call.args for call in platform.open.call_args_list])
+
+    def test_store_reads_one_overflow_byte_and_replaces_in_the_same_directory(self):
+        self.assertEqual(128 * 1024, vc._EVENT_BYTES)
+        for size in (vc._EVENT_BYTES, 511):
+            with patch("builtins.open") as reader, patch.object(vc, "_EVENT_BYTES", size):
+                stream = reader.return_value.__enter__.return_value
+                stream.read.return_value = b""
+                self.assertEqual([], vc.get_candidate_events(self.root))
+                stream.read.assert_called_once_with(size + 1)
+        event = vc.describe_candidate_transition("delete", {}, {})
+        limit = len(json.dumps(event).encode("ascii")) + 1
+        with patch.object(vc, "_EVENT_BYTES", limit), patch.object(vc, "file_lock", wraps=file_lock) as lock, \
+             patch.object(tempfile, "NamedTemporaryFile", wraps=tempfile.NamedTemporaryFile) as temp:
+            vc._append_candidate_event(self.root, event)
+        self.assertEqual(0.2, lock.call_args.kwargs["timeout"])
+        self.assertTrue(self.path.is_file())
+        self.assertEqual(self.root, temp.call_args.kwargs.get("dir"))
+        self.assertEqual(limit, self.path.stat().st_size)
+        self.assertEqual([event], vc.get_candidate_events(self.root))
