@@ -1927,7 +1927,8 @@ def _is_quote_reopener(mark, outer_opener, openers):
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
-                                auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=False):
+                                auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=False,
+                                carried_cut_word_roles=False):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -1940,7 +1941,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
-                   unmarked_start=unmarked_start, enclosing_speech=enclosing_speech)
+                   unmarked_start=unmarked_start, enclosing_speech=enclosing_speech,
+                   carried_cut_word_roles=carried_cut_word_roles)
     regions, current, pending_source_label = [], [], None
     depth, saw_quote, repairs = initial_depth, bool(initial_depth), []
     carried_low = initial_depth == 1 and initial_outer_opener == "„"
@@ -1974,10 +1976,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nested_straight = False
     inner_terms = []
     unverified_split = unverified_continuation or unmarked_start
+    carried_roles = bool(auto_quote_roles is True and carried_cut_word_roles and initial_depth == 1)
     # A deferred split can still contain proven speech. Record only the
     # unmarked words whose role a reply or a paste may choose.
-    uncertain_start = 0 if unmarked_start else None
-    unresolved_cut = unmarked_start
+    uncertain_start = 0 if unmarked_start and not carried_roles else None
+    unresolved_cut = unmarked_start and not carried_roles
     carried_ranges = []
     local_restart = None
     interrupted_turn = None
@@ -2847,10 +2850,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result["initial_outer_opener"] = initial_outer_opener
     if depth:
         result["final_outer_opener"] = outer_opener or initial_outer_opener
-    if result["regions"] and (enclosing_speech or (depth == 1 and cut_closer >= 0)):
+    if result["regions"] and (enclosing_speech or carried_roles or (depth == 1 and cut_closer >= 0)):
         result["check_cut_word_roles"] = True
     if depth and (unverified_continuation or unresolved_cut):
         result["unverified_open_end"] = True
+    if (depth == 1 and (cut_closer >= 0 or carried_roles)
+            and not result.get("unverified_open_end")
+            and not carried_ranges):
+        result["carry_cut_word_roles"] = True
     if unverified_dash:
         # Skip cannot vouch for the speech or narration after an unresolved dash break (#3071).
         result["unverified_quote_split"] = True
@@ -4043,30 +4050,54 @@ def _find_cut_single_closer(source, mark, start, cache=None):
     return result
 
 
-def _has_cut_sibling_opener(source, start, end, closer):
-    """True when a sibling single-quote opener starts inside `source[start:end]`."""
-    sentence_end = False
+def _get_cut_sibling_threshold(source, start, end, closer):
+    """Return the last `s` in `[start, end)` with a sibling opener after `s`, or -1."""
+    threshold = -1
+    last_sent = -1
     cursor = start
+    last_paired_open = None
+    last_other_closer = None
     for match in _SINGLE_QUOTE_OPENER_MARK.finditer(source, start, end):
         position = match.start()
         if not _is_single_quote_opener(source, position):
             continue
-        if not sentence_end:
-            sentence_end = any(char in _SENTENCE_END for char in source[cursor:position])
-            cursor = position
-        if sentence_end:
-            return True
+        for at in range(position - 1, cursor - 1, -1):
+            if source[at] in _SENTENCE_END:
+                last_sent = at
+                break
+        cursor = position
+        if last_sent > threshold:
+            threshold = last_sent
         other = _SINGLE_QUOTE_OPEN_CLOSE[match.group()]
         if other == closer:
-            if _contains_paired_quote(source, position + 1, end):
-                return True
+            if last_paired_open is None:
+                last_paired_open = -1
+                for op, cl in _DOUBLE_QUOTE_PAIRS:
+                    last_cl = source.rfind(cl, start, end)
+                    while last_cl >= 0 and _is_inch_mark(source, last_cl, cl):
+                        last_cl = source.rfind(cl, start, last_cl)
+                    if last_cl < 0:
+                        continue
+                    last_op = source.rfind(op, start, last_cl)
+                    while last_op >= 0 and _is_inch_mark(source, last_op, op):
+                        last_op = source.rfind(op, start, last_op)
+                    last_paired_open = max(last_paired_open, last_op)
+            if position + 1 <= last_paired_open:
+                threshold = max(threshold, position)
         else:
-            own = source.find(other, position + 1, end)
-            while own >= 0 and not _record_single_quote_closer(source, own):
-                own = source.find(other, own + 1, end)
-            if own < 0:
-                return True
-    return False
+            if last_other_closer is None:
+                own = source.rfind(other, start, end)
+                while own >= 0 and not _record_single_quote_closer(source, own):
+                    own = source.rfind(other, start, own)
+                last_other_closer = own
+            if last_other_closer <= position:
+                threshold = max(threshold, position)
+    return threshold
+
+
+def _has_cut_sibling_opener(source, start, end, closer):
+    """True when a sibling single-quote opener starts inside `source[start:end]`."""
+    return start <= _get_cut_sibling_threshold(source, start, end, closer)
 
 
 def _is_cut_single_closer(source, opener, pos, cache=None):
@@ -4078,9 +4109,24 @@ def _is_cut_single_closer(source, opener, pos, cache=None):
         return True
     mark = source[pos]
     later = _find_cut_single_closer(source, mark, start, cache=cache)
-    if later < 0 or not _contains_paired_quote(source, opener + 1, later):
+    if later < 0:
         return True
-    return _has_cut_sibling_opener(source, start, later, mark)
+    if cache is None:
+        return (not _contains_paired_quote(source, opener + 1, later)
+                or _has_cut_sibling_opener(source, start, later, mark))
+    pair_key = ("paired", opener + 1, later)
+    has_pair = cache.get(pair_key)
+    if has_pair is None:
+        has_pair = _contains_paired_quote(source, opener + 1, later)
+        cache[pair_key] = has_pair
+    if not has_pair:
+        return True
+    sibling_key = ("sibling", later, mark)
+    cached = cache.get(sibling_key)
+    if cached is None or start < cached[0]:
+        cached = (start, _get_cut_sibling_threshold(source, start, later, mark))
+        cache[sibling_key] = cached
+    return start <= cached[1]
 
 
 def _get_next_open_single_quote(open_single, text, source=None, offset=0, cache=None):
@@ -6224,6 +6270,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         closer_cache = {}
     open_single = None
     prev_depth, prev_opener, prev_open_single = 0, None, None
+    carry_cut_roles = False
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
         enclosing = False
@@ -6240,13 +6287,15 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        unverified_continuation=unverified_parent or unverified, mixed_siblings=mixed_siblings,
                        previous_tail=before,
                        next_head=chunks[index + 1] if index + 1 < len(chunks) else "",
-                       enclosing_speech=enclosing)
+                       enclosing_speech=enclosing,
+                       carried_cut_word_roles=carry_cut_roles)
         analysis = _analyze_chunk_quotes(chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
         yield analysis
         prev_depth, prev_opener, prev_open_single = depth, outer_opener, open_single
         depth = analysis["final_depth"]
         unverified = analysis.get("unverified_open_end", False)
         outer_opener = analysis.get("final_outer_opener")
+        carry_cut_roles = bool(analysis.get("carry_cut_word_roles"))
         if single_source is not None:
             open_single = _get_next_open_single_quote(open_single, chunk, single_source, offset, closer_cache)
             offset += len(chunk) + 1
@@ -7450,6 +7499,9 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     if settled:
                         regions = _get_checkpoint_regions(chunk, analysis, segmentation)
                         analysis = dict(analysis, checkpoint_regions=regions)
+                    elif (analysis.get("check_cut_word_roles") and analysis.get("regions")
+                          and not analysis.get("unverified_carried_ranges")):
+                        analysis = dict(analysis, checkpoint_regions=analysis["regions"])
                     elif expected is None and not pause_reading and auto_quote_roles in (False, True):
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
@@ -7503,6 +7555,11 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     continue
                 end = _get_ordinary_checkpoint_end(segmented, start, chunk, system_analysis=analysis)
                 if end is None:
+                    return False
+                if (analysis.get("check_cut_word_roles") and analysis.get("regions")
+                        and not analysis.get("unverified_carried_ranges")
+                        and not _are_legacy_region_roles_matching(
+                            segmented[start:end], chunk, analysis["regions"], True)):
                     return False
             cursor = end
             ordinary_start = index + 1

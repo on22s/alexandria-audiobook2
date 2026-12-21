@@ -2563,6 +2563,323 @@ class AutoQuoteGateTests(unittest.TestCase):
         many_chunks = ["A."] * 256 + ["«...", "—»‘?…’ The latch fell."]
         self.assertIn("auto_quote_spans", list(pq.iter_chunk_quote_analyses(many_chunks))[-1])
 
+    def test_reopened_turn_carries_role_check_through_closing_chunk(self):
+        import copy
+        import three_pass_generate as worker
+
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def check_batches(chunks, batches, resolutions, *, exact=True, counted=True):
+            self.assert_worker_recovery(chunks, batches, resolutions, exact=exact, counted=counted)
+
+        # All six quote conventions: split-pause chunk carries role check to the closing chunk.
+        for pair_name, opener, closer in (
+            ("curly-double", "“", "”"),
+            ("curly-single", "‘", "’"),
+            ("straight-double", '"', '"'),
+            ("fwd-guil", "«", "»"),
+            ("rev-guil", "»", "«"),
+            ("cjk", "「", "」"),
+        ):
+            def conv(text, o=opener, z=closer):
+                return text.replace("“", o).replace("”", z)
+
+            chunks = list(map(conv, [
+                "«...",
+                "—»‘?…’ Then “Wait.\n\n“Come",
+                "inside!” Ada whispered.",
+                "Afterward the hall was still.",
+            ]))
+            good = [
+                [speak("«...")],
+                [speak("—»"), speak("‘?…’"), narr("Then"), speak(conv("“Wait.")), speak(conv("“Come"))],
+                [speak(conv("inside!”")), narr("Ada whispered.")],
+                [narr("Afterward the hall was still.")],
+            ]
+            if opener != "‘":
+                for row in good[1][-2:]:
+                    row["text"] = row["text"][1:]
+                good[2][0]["text"] = good[2][0]["text"][:-1]
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertTrue(analyses[1].get("check_cut_word_roles"), pair_name)
+            self.assertTrue(analyses[1].get("carry_cut_word_roles"), pair_name)
+            self.assertTrue(analyses[2].get("check_cut_word_roles"), pair_name)
+            self.assertNotIn("carry_cut_word_roles", analyses[2], pair_name)
+            self.assertIs(True, analyses[2]["chunk_quote_context"]["carried_cut_word_roles"], pair_name)
+            self.assertNotIn("unverified_carried_ranges", analyses[2], pair_name)
+            self.assertNotIn("unverified_open_end", analyses[2], pair_name)
+            self.assertIs(False, analyses[3]["chunk_quote_context"]["carried_cut_word_roles"], pair_name)
+            self.assertNotIn("check_cut_word_roles", analyses[3], pair_name)
+
+            bad_close = copy.deepcopy(good)
+            bad_close[2][0]["type"] = "NARRATOR"
+            bad_tag = copy.deepcopy(good)
+            bad_tag[2][1]["type"] = "SPOKEN"
+            decisions = worker.get_step1_quote_decisions(chunks[:3], self.params, analyses[:3])
+            resolutions = [item[1] or "clean" for item in decisions]
+
+            for system in (False, True):
+                self.params.model_system = system
+                self.assertTrue(worker.validate_segment_for_params(chunks[2], good[2], self.params, analyses[2])["passed"], (pair_name, system))
+                check_batches(chunks[:3], good[:3], resolutions, exact=True, counted=True)
+                for label, bad in (("close", bad_close), ("tag", bad_tag)):
+                    report = worker.validate_segment_for_params(chunks[2], bad[2], self.params, analyses[2])
+                    self.assertFalse(report["passed"], (pair_name, system, label))
+                    check_batches(chunks[:3], bad[:3], resolutions, exact=False, counted=False)
+                if opener != "‘":
+                    ret_good = copy.deepcopy(good)
+                    ret_good[2][0]["text"] += closer
+                    ret_bad = copy.deepcopy(ret_good)
+                    ret_bad[2][0]["type"] = "NARRATOR"
+                    # Live gate rejects a retained closer delimiter, while legacy checkpoint recovery accepts valid roles and refuses flipped ones.
+                    check_batches(chunks[:3], ret_good[:3], resolutions, exact=True, counted=True)
+                    self.assertFalse(worker.validate_segment_for_params(chunks[2], ret_bad[2], self.params, analyses[2])["passed"], (pair_name, system, "ret-bad"))
+                    check_batches(chunks[:3], ret_bad[:3], resolutions, exact=False, counted=False)
+
+        # Multi-chunk continuations propagate carry_cut_word_roles through every intermediate chunk to the closer.
+        for pair_name, opener, closer in (
+            ("curly-double", "“", "”"),
+            ("straight-double", '"', '"'),
+            ("fwd-guil", "«", "»"),
+            ("rev-guil", "»", "«"),
+            ("cjk", "「", "」"),
+        ):
+            def conv(text, o=opener, z=closer):
+                return text.replace("“", o).replace("”", z)
+
+            chunks = list(map(conv, [
+                "«...",
+                "—»‘?…’ Then “Wait.\n\n“Come",
+                "down the stone stair slowly.",
+                "quietly past the dark arch.",
+                "inside!” Ada said.",
+                "Silence followed.",
+            ]))
+            good = [
+                [speak("«...")],
+                [speak("—»"), speak("‘?…’"), narr("Then"), speak("Wait."), speak("Come")],
+                [speak("down the stone stair slowly.")],
+                [speak("quietly past the dark arch.")],
+                [speak("inside!"), narr("Ada said.")],
+            ]
+            analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            for idx in (1, 2, 3):
+                self.assertTrue(analyses[idx].get("check_cut_word_roles"), (pair_name, idx))
+                self.assertTrue(analyses[idx].get("carry_cut_word_roles"), (pair_name, idx))
+                self.assertNotIn("unverified_open_end", analyses[idx], (pair_name, idx))
+            self.assertTrue(analyses[4].get("check_cut_word_roles"), pair_name)
+            self.assertNotIn("carry_cut_word_roles", analyses[4], pair_name)
+            self.assertIs(False, analyses[5]["chunk_quote_context"]["carried_cut_word_roles"], pair_name)
+            decisions = worker.get_step1_quote_decisions(chunks[:5], self.params, analyses[:5])
+            resolutions = [item[1] or "clean" for item in decisions]
+            for system in (False, True):
+                self.params.model_system = system
+                check_batches(chunks[:5], good, resolutions, exact=True, counted=True)
+                for flip_idx in (2, 3, 4):
+                    bad = copy.deepcopy(good)
+                    bad[flip_idx][0]["type"] = "NARRATOR"
+                    self.assertFalse(worker.validate_segment_for_params(chunks[flip_idx], bad[flip_idx], self.params, analyses[flip_idx])["passed"], (pair_name, system, flip_idx))
+                    check_batches(chunks[:5], bad, resolutions, exact=False, counted=False)
+
+        # model_system=True with an actual SYSTEM notice row keeps carried_cut_word_roles and still refuses a flipped closer.
+        sys_chunks = ["«...", "—»‘?…’ Then ‘Wait.\n\n‘Come", "inside!’ [ALERT] Ada said."]
+        sys_analyses = list(pq.iter_chunk_quote_analyses(sys_chunks))
+        sys_good = [
+            [speak("«...")],
+            [speak("—»"), speak("‘?…’"), narr("Then"), speak("‘Wait."), speak("‘Come")],
+            [speak("inside!’"), {"type": "SYSTEM", "text": "[ALERT]"}, narr("Ada said.")],
+        ]
+        sys_bad = copy.deepcopy(sys_good)
+        sys_bad[2][0]["type"] = "NARRATOR"
+        self.params.model_system = True
+        sys_decisions = worker.get_step1_quote_decisions(sys_chunks, self.params, sys_analyses)
+        sys_labels = [item[1] for item in sys_decisions]
+        sys_resolutions = [item[1] or "clean" for item in sys_decisions]
+        self.assertTrue(worker.validate_segment_for_params(sys_chunks[2], sys_good[2], self.params, sys_analyses[2])["passed"])
+        self.assertFalse(worker.validate_segment_for_params(sys_chunks[2], sys_bad[2], self.params, sys_analyses[2])["passed"])
+        for label, batches, want in (("good", sys_good, True), ("bad", sys_bad, False)):
+            saved = sum(batches, [])
+            for counted in (False, True):
+                counts = list(map(len, batches)) if counted else None
+                self.assertIs(
+                    want,
+                    pq.is_completed_prefix_matching(
+                        saved, sys_chunks, 3, auto_quote_roles=True, model_system=True,
+                        segment_controls=self.params, quote_resolutions=sys_labels,
+                        resolutions=sys_resolutions, segment_chunk_counts=counts),
+                    (label, counted))
+        # Direct control-less legacy prefix match fails closed when a SYSTEM row occupies a checked cut chunk.
+        self.assertFalse(pq.is_completed_prefix_matching(sum(sys_bad, []), sys_chunks, 3, auto_quote_roles=True, model_system=True))
+        self.params.model_system = False
+
+        # Exact recovery with unverified_carried_ranges or SYSTEM mode boundaries.
+        blank_chunks = ["«...", "—»‘?…’ Then “Wait.\n\n“Come", "more words.\n\nUnmarked next paragraph.", "Afterward."]
+        blank_analyses = list(pq.iter_chunk_quote_analyses(blank_chunks))
+        self.assertTrue(blank_analyses[2].get("check_cut_word_roles"))
+        self.assertEqual([(13, len(blank_chunks[2]))], blank_analyses[2].get("unverified_carried_ranges"))
+        self.assertNotIn("carry_cut_word_roles", blank_analyses[2])
+        self.assertIs(False, blank_analyses[3]["chunk_quote_context"]["carried_cut_word_roles"])
+        blank_good = [
+            [speak("«...")],
+            [speak("—»"), speak("‘?…’"), narr("Then"), speak("Wait."), speak("Come")],
+            [speak("more words."), narr("Unmarked next paragraph.")],
+        ]
+        blank_flip_first = copy.deepcopy(blank_good)
+        blank_flip_first[2][0]["type"] = "NARRATOR"
+        blank_decisions = worker.get_step1_quote_decisions(blank_chunks[:3], self.params, blank_analyses[:3])
+        blank_res = [item[1] or "clean" for item in blank_decisions]
+        for system in (False, True):
+            self.params.model_system = system
+            self.assertFalse(worker.validate_segment_for_params(blank_chunks[2], blank_flip_first[2], self.params, blank_analyses[2])["passed"])
+            # Recovery must not reject an unverified carried range as if its role were settled.
+            check_batches(blank_chunks[:3], blank_good, blank_res, exact=True, counted=True)
+        self.params.model_system = False
+
+        # Stop-carry and direct-API guards: enclosing_speech, auto_quote_roles=False, depth != 1, unverified_open_end.
+        poss_chunks = ["‘Listen.", "Tess’ hands held a coat.", "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
+        poss_analyses = list(pq.iter_chunk_quote_analyses(poss_chunks))
+        self.assertTrue(poss_analyses[3].get("check_cut_word_roles"))
+        self.assertNotIn("carry_cut_word_roles", poss_analyses[3])
+        self.assertIs(False, poss_analyses[4]["chunk_quote_context"]["carried_cut_word_roles"])
+        self.assertTrue(worker.validate_segment_for_params(
+            poss_chunks[4], [speak("I left."), narr("Ada said.")], self.params, poss_analyses[4])["passed"])
+
+        plain_carried = pq.analyze_outer_quote_regions("inside!” Ada said.", initial_depth=1, initial_outer_opener="“", unmarked_start=True)
+        self.assertIs(False, plain_carried["chunk_quote_context"]["carried_cut_word_roles"])
+        self.assertNotIn("check_cut_word_roles", plain_carried)
+        auto_off = pq.analyze_outer_quote_regions(
+            "more words.", initial_depth=1, allow_open_end=True, initial_outer_opener="“", unmarked_start=True,
+            auto_quote_roles=False, carried_cut_word_roles=True)
+        self.assertNotIn("check_cut_word_roles", auto_off)
+        self.assertNotIn("carry_cut_word_roles", auto_off)
+        self.assertTrue(auto_off.get("unverified_open_end"))
+        self.assertEqual([(0, len("more words."))], auto_off.get("unverified_carried_ranges"))
+        depth2 = pq.analyze_outer_quote_regions(
+            "more words.", initial_depth=2, allow_open_end=True, initial_outer_opener="“", unmarked_start=True,
+            carried_cut_word_roles=True)
+        self.assertNotIn("check_cut_word_roles", depth2)
+        self.assertNotIn("carry_cut_word_roles", depth2)
+        self.assertTrue(depth2.get("unverified_open_end"))
+        unver_cont = pq.analyze_outer_quote_regions(
+            "more words.", initial_depth=1, allow_open_end=True, initial_outer_opener="“", unmarked_start=True,
+            unverified_continuation=True, carried_cut_word_roles=True)
+        self.assertTrue(unver_cont.get("check_cut_word_roles"))
+        self.assertTrue(unver_cont.get("unverified_open_end"))
+        self.assertNotIn("carry_cut_word_roles", unver_cont)
+        # Empty regions with carried_roles set carry_cut_word_roles without check_cut_word_roles.
+        empty_carry = pq.analyze_outer_quote_regions(
+            "   ", initial_depth=1, allow_open_end=True, initial_outer_opener="“", carried_cut_word_roles=True)
+        self.assertNotIn("check_cut_word_roles", empty_carry)
+        self.assertTrue(empty_carry.get("carry_cut_word_roles"))
+        # Marked open turn does not set unverified_open_end; depth == 2 and prior carried_ranges both stop carry.
+        marked_open = pq.analyze_outer_quote_regions(
+            "Wait", initial_depth=1, allow_open_end=True, initial_outer_opener="“", unmarked_start=False)
+        self.assertNotIn("unverified_open_end", marked_open)
+        nested_depth2 = pq.analyze_outer_quote_regions(
+            "x 「nested", initial_depth=1, allow_open_end=True, initial_outer_opener="“", carried_cut_word_roles=True)
+        self.assertEqual(2, nested_depth2["final_depth"])
+        self.assertNotIn("carry_cut_word_roles", nested_depth2)
+        reopened_after_carried = pq.analyze_outer_quote_regions(
+            'more words.\n\nUnmarked!" "Next', initial_depth=1, allow_open_end=True,
+            initial_outer_opener='"', unmarked_start=True, carried_cut_word_roles=True)
+        self.assertEqual(1, reopened_after_carried["final_depth"])
+        self.assertNotIn("unverified_open_end", reopened_after_carried)
+        self.assertTrue(reopened_after_carried.get("unverified_carried_ranges"))
+        self.assertNotIn("carry_cut_word_roles", reopened_after_carried)
+
+    def test_cut_sibling_threshold_scales_linearly_and_matches_boundaries(self):
+        from unittest.mock import patch
+
+        # Linear scaling: sibling opener threshold is computed once per (closer, mark), not per possessive.
+        original_threshold = pq._get_cut_sibling_threshold
+        measured = {}
+        for count in (200, 400):
+            chunks = ["‘Listen.", *["Tess’ hands " * 20] * (count // 20),
+                      "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
+            calls = [0, 0]
+
+            def count_threshold(source, start, end, closer, _calls=calls):
+                _calls[0] += 1
+                _calls[1] += end - start
+                return original_threshold(source, start, end, closer)
+
+            with patch.object(pq, "_has_cut_sibling_opener", side_effect=AssertionError("must use cached threshold")), \
+                    patch.object(pq, "_get_cut_sibling_threshold", count_threshold):
+                analyses = list(pq.iter_chunk_quote_analyses(chunks))
+            self.assertTrue(analyses[-2]["chunk_quote_context"]["enclosing_speech"])
+            self.assertEqual(1, calls[0], count)
+            measured[count] = calls[1]
+        self.assertLess(measured[400], measured[200] * 2.1, measured)
+
+        # Direct boundary checks on _get_cut_sibling_threshold.
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("abc", 2, 2, "’"))
+        # Non-opener ignored; sentence end strictly before opener sets threshold to last sentence-end offset.
+        sent_src = "x’s a. b ‘wait"
+        dot = sent_src.index(".")
+        self.assertEqual(dot, pq._get_cut_sibling_threshold(sent_src, 0, len(sent_src), "’"))
+        self.assertTrue(pq._has_cut_sibling_opener(sent_src, dot, len(sent_src), "’"))
+        self.assertFalse(pq._has_cut_sibling_opener(sent_src, dot + 1, len(sent_src), "’"))
+        # Multiple sentence ends keep the rightmost one before the opener, and do not lower an earlier higher threshold.
+        two_sent = "a. b! ‘first c ‘second"
+        self.assertEqual(two_sent.index("!"), pq._get_cut_sibling_threshold(two_sent, 0, len(two_sent), "’"))
+        # Same-convention opener checks max last paired opener across conventions and skips inch marks.
+        two_pairs = "‘one “a” ‘two «b»"
+        self.assertEqual(two_pairs.rindex("‘"), pq._get_cut_sibling_threshold(two_pairs, 0, len(two_pairs), "’"))
+        inch_only = "‘one 6\" 7\""
+        self.assertEqual(-1, pq._get_cut_sibling_threshold(inch_only, 0, len(inch_only), "’"))
+        inch_close = "‘one “a” 6”"
+        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_close, 0, len(inch_close), "’"))
+        inch_open = '‘one "a" ‘two 6" b"'
+        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_open, 0, len(inch_open), "’"))
+        inch_close_kill = '‘one "a ‘two" 6"'
+        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_close_kill, 0, len(inch_close_kill), "’"))
+        earlier_higher = "‘first «b» ‘second"
+        self.assertEqual(0, pq._get_cut_sibling_threshold(earlier_higher, 0, len(earlier_higher), "’"))
+        exact_pair = "‘“y”’"
+        self.assertEqual(0, pq._get_cut_sibling_threshold(exact_pair, 0, len(exact_pair) - 1, "’"))
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("“y”‘x’", 3, 5, "’"))
+        no_open_before_close = "”‘x’"
+        self.assertEqual(-1, pq._get_cut_sibling_threshold(no_open_before_close, 0, len(no_open_before_close), "’"))
+        # Other-convention opener steps backward past apostrophes/contractions and compares closer <= position.
+        other_closed_then_apos = " 'wait' can't"
+        self.assertEqual(-1, pq._get_cut_sibling_threshold(other_closed_then_apos, 0, len(other_closed_then_apos), "’"))
+        other_apos_only = " 'wait can't"
+        self.assertEqual(1, pq._get_cut_sibling_threshold(other_apos_only, 0, len(other_apos_only), "’"))
+        other_none = " 'wait"
+        self.assertEqual(1, pq._get_cut_sibling_threshold(other_none, 0, len(other_none), "’"))
+        # Cached opener threshold stays exact across earlier-then-later and later-then-earlier queries.
+        shuf_src = "‘Tess’ hands Chris’ coat a. ‘wait «…»’"
+        first_p = shuf_src.index("Tess’") + 4
+        second_p = shuf_src.index("Chris’") + 5
+        later = shuf_src.rindex("’")
+        cache = {}
+        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, second_p, cache=cache))
+        self.assertEqual((second_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
+        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, first_p, cache=cache))
+        self.assertEqual((first_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
+        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, second_p, cache=cache))
+        self.assertEqual((first_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
+        self.assertIn(("paired", 1, later), cache)
+        # Cached pair=False and cache=None paths.
+        nopair = "‘Tess’ hands Chris’ coat’"
+        np_cache = {}
+        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Tess’") + 4, cache=np_cache))
+        self.assertIs(False, np_cache[("paired", 1, nopair.rindex("’"))])
+        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Chris’") + 5, cache=np_cache))
+        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Tess’") + 4))
+        self.assertFalse(pq._is_cut_single_closer("‘Tess’ «…»’", 0, 5))
+        self.assertTrue(pq._is_cut_single_closer("‘Tess’ a. ‘wait «…»’", 0, 5))
+        # Boundary start == later returns False from cached threshold; no later closer returns True.
+        self.assertEqual(-1, pq._get_cut_sibling_threshold("‘a’", 2, 2, "’"))
+        self.assertTrue(pq._is_cut_single_closer("‘Tess’ hands", 0, 5))
+        # Mixed earlier position with higher threshold than later sentence end.
+        mix_src = "‘first a. ‘second «b»"
+        self.assertEqual(mix_src.rindex("‘"), pq._get_cut_sibling_threshold(mix_src, 0, len(mix_src), "’"))
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 
