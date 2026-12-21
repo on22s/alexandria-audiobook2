@@ -1860,6 +1860,31 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                                           ' слушать blues’ was a plan. ',
                                           ' слушать the blues’ was a plan. ',
                                           ' слушать blues’ sounded great. ',
+                                          ' встретить Max’ startled the guide. ',
+                                          ' слушать the blues’ echoed through the hall. ',
+                                          ' увидеть Ren&#xE9;&apos; startled the guide. ',
+                                          ' встретить Max’ replied softly. ',
+                                          ' встретить Max’ spoke. ',
+                                          ' встретить Max’ fragte den F&#252;hrer. ',
+                                          ' встретить Max’ lachte. ',
+                                          ' слушать the blues’ faded away. ',
+                                          ' слушать blues’ died. ',
+                                          ' увидеть Rene&#x301;&apos; startled the guide. ',
+                                          ' встретить Max’, she said. ',
+                                          ' слушать blues’ — nobody spoke. ',
+                                          ' слушать blues’ (loudly). ',
+                                          ' слушать blues’)',
+                                          '. Meet Max’ startled the guide. ',
+                                          '. Meet Max’ replied quietly. ',
+                                          '. The blues’ echoed through the hall. ',
+                                          '. Call James’ and leave. ',
+                                          '. Call James’ and Charles’ startled them. ',
+                                          ' сейчас. Max’ saw the guide. ',
+                                          ' сейчас. Max’ replied quietly. ',
+                                          ' слушать James’ and Charles’ books. ',
+                                          '. Call Max’, Fritz’. ',
+                                          ' Andr&#233;&apos;. ',
+                                          ' слово я&#x301;’. ',
                                           " слушать jazz'. ",
                                           " слушать writers'. ",
                                           " слушать James' was a plan. ",
@@ -2106,6 +2131,140 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             list(alignment._get_cp1251_quoted_ends(
                 '‘ПРИМЕР’ и ‘ТЕАТР’ и ‘НАЧАЛО')))
 
+    def test_navigation_cp1251_sentence_and_coordinated_possessives(self):
+        # Mixed UTF-8 after a genuine separate-sentence possessive must still
+        # refuse in both EPUB 3 nav.xhtml and EPUB 2 toc.ncx.
+        mixed_s_entity = ('‘ЛЕ'.encode('cp1251') + 'ђ'.encode()
+                          + ' услышать the blues&#8217; echoed. '.encode('cp1251')) * 2
+        mixed_after_possessive = (
+            '‘ПРИМЕР’ завершён. Max’ Buch lag dort. '.encode('cp1251')
+            + '‘ГОТО'.encode('cp1251') + 'В'.encode()
+            + ' слушать the blues’ echoed through the hall. '.encode('cp1251')
+        )
+        mixed_after_possessive_one_word = (
+            '‘ПРИМЕР’ завершён. Max’ Buch lag dort. '.encode('cp1251')
+            + '‘ГОТО'.encode('cp1251') + 'В'.encode()
+            + ' слушать the blues’ echoed. '.encode('cp1251')
+        )
+        mixed_after_possessive_spoke = (
+            '‘ПРИМЕР’ завершён. Max’ Buch lag dort. '.encode('cp1251')
+            + '‘ГОТО'.encode('cp1251') + 'В'.encode()
+            + ' встретить Max’ spoke. '.encode('cp1251')
+        )
+        for label, payload in (
+            ('mixed-s-entity', mixed_s_entity),
+            ('mixed-after-possessive', mixed_after_possessive),
+            ('mixed-after-possessive-echoed', mixed_after_possessive_one_word),
+            ('mixed-after-possessive-spoke', mixed_after_possessive_spoke),
+        ):
+            for root, tag, member in (('html', 'p', 'nav.xhtml'), ('ncx', 'navInfo', 'toc.ncx')):
+                inner = (b'<text>' + payload + b'</text>') if tag == 'navInfo' else payload
+                doc = (b'<?xml version="1.0" encoding="windows-1251"?>'
+                       b'<' + root.encode() + b'><' + tag.encode() + b'>' + inner
+                       + b'</' + tag.encode() + b'></' + root.encode() + b'>')
+                with self.subTest(label=label, member=member):
+                    self.assertEqual((doc, []), alignment.get_epub_navigation_import_bytes(doc, member))
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'contains a UTF-8 run'):
+                        alignment.get_epub_navigation_export_bytes(doc, member)
+        # Direct edge checks covering coordinated possessives, combining marks,
+        # leading punctuation, and sentence boundaries without spaces before ‘.
+        self.assertEqual(
+            [(6, 8), (59, 61)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. James’ and Charles’ books arrived. ‘ТЕАТР’ открыт. '
+                'Charles’ and James’ maps were missing.')))
+        self.assertEqual(
+            [(6, 8), (55, 57)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. Max’ und Fritz’ Bücher warten. ‘ТЕАТР’ открыт. '
+                'Fritz’ und Max’ Mäntel hängen hier.')))
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. Alice’, Max’ und Fritz’ Bücher warten.')))
+        self.assertEqual(
+            [(6, 8), (35, 37)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ was Max’ und Fritz’. ‘ТЕАТР’ was Hans’ und Alice’.')))
+        self.assertEqual(
+            [(6, 8), (25, 27)],
+            list(alignment._get_cp1251_quoted_ends(
+                "‘ПРИМЕР’ was Andr\u00e9'.‘ТЕАТР’ was Ren\u00e9'.")))
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. Rene\u0301’s book.')))
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. Rene\u0301’ livre.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ завершён. \u0301’ livre.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ слушать blues’—echoed.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ завершён. Max’ Buch.’')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ встретить Max’ startled the guide. ‘ГОТОР’ встретить Max’ startled the guide.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’. Max’ Buch’s. ‘ГОТОР’. Meet Max’ startled the guide.')))
+        # Targeted invariants for ellipsis, quote-delimited tails, combining
+        # marks, -eed nouns, leading punctuation, non-ed verbs, and commas.
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’... Max’ Buch liegt dort. ‘ГОТОР’... Max’ Buch liegt dort.')))
+        self.assertEqual(
+            [(6, 8), (39, 41)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ стал the writers’ choice ‘ТЕАТР’.')))
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ стал Rene\u0301’s book.')))
+        self.assertEqual(
+            [(6, 8)],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ стал James’ need.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. ‘ГОТОР’ читает writers’ книги.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ПРИМЕР’ завершён. ‘ГОТОР’ слушать blues’)')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’. Max’. ‘ГОТОР’. Max’.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ was writers’ and actors’. ‘ГОТОР’ was writers’ and actors’.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ слушать the blues’ rang softly. ‘ГОТОР’ слушать the blues’ rang softly.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’. Meet Max’ rang softly. ‘ГОТОР’. Meet Max’ rang softly.')))
+        self.assertEqual(
+            [],
+            list(alignment._get_cp1251_quoted_ends(
+                '‘ГОТОР’ завершён. Call Max’, Fritz’. ‘ГОТОР’ завершён. Call Max’, Fritz’.')))
+
     def test_navigation_keeps_genuine_legacy_prose_and_headings(self):
         from routers.script import extract_epub_text
         source = _make_source_epub()
@@ -2134,6 +2293,22 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                   for suffix in ("the writers’ choice.", "Ren&#233;'.", "Ren&#xE9;’.", "Ren&#xE9;’s.",
                                  "Andr&#233;’.", "Max’.")),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Max’ Buch liegt dort. ‘ТЕАТР’ открыт. Fritz’ Haus steht hier.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. James’ and Charles’ books arrived. ‘ТЕАТР’ открыт. Charles’ and James’ maps were missing.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Max’ und Fritz’ B&#252;cher warten. ‘ТЕАТР’ открыт. Fritz’ und Max’ M&#228;ntel h&#228;ngen hier.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Alice’, Max’ und Fritz’ B&#252;cher warten. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Max’ und Fritz’. ‘ТЕАТР’ открыт. James’ and Charles’.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ was James’ and Charles’ book. ‘ТЕАТР’ was Jones’ and Burns’ play.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ was Max’ und Fritz’. ‘ТЕАТР’ was Hans’ und Alice’.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ — the writers’ choice. ‘ТЕАТР’ — the actors’ choice.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ — Max’ Buch. ‘ТЕАТР’ — Fritz’ Haus.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. James’ first and second books arrived. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. James’ letter to Mary arrived. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Rene&#x301;’ livre. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Rene&#x301;’s book. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. The key is Ren&#xE9;’. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. James’ very old book arrived. ‘ТЕАТР’ открыт.'),
+                ('windows-1251', 'Москва и окрестности. ', "‘ПРИМЕР’ was Andr&#233;'.‘ПРИМЕР’ was Andr&#233;'."),
+                ('windows-1251', 'Москва и окрестности. ', '‘ГОТОВ ‚Уйти’ сказал’. ‘ТЕАТР ‚Войти’ ответил’.'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. writers’ choice. ‘ТЕАТР’ открыт. actors’ choice.'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Hans’. ‘ТЕАТР’ открыт. Alice’.'),
                 ('windows-1251', 'Москва и окрестности. ', '‘ПРИМЕР’ завершён. Andr&#233;’. ‘ТЕАТР’ открыт. Ren&#233;’.'),

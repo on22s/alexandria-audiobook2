@@ -2180,31 +2180,63 @@ def _decode_xml_runs_visible_chars(raw, runs, name, entities):
     return ''.join(chars), spans
 
 
-_POSSESSIVE_CLAUSE_WORDS = frozenset({
-    'a', 'about', 'after', 'against', 'all', 'also', 'although', 'am', 'an', 'and',
-    'are', 'as', 'at', 'be', 'became', 'because', 'been', 'before', 'between', 'but',
-    'by', 'can', 'could', 'did', 'do', 'does', 'during', 'for', 'from', 'had', 'has',
-    'have', 'he', 'her', 'him', 'i', 'if', 'in', 'into', 'is', 'it', 'may', 'me',
-    'might', 'must', 'nor', 'not', 'of', 'on', 'onto', 'or', 'over', 'said', 'seemed',
-    'shall', 'she', 'should', 'since', 'so', 'than', 'that', 'the', 'them', 'then',
-    'there', 'these', 'they', 'this', 'those', 'though', 'through', 'to', 'under',
-    'unless', 'until', 'us', 'was', 'we', 'were', 'when', 'where', 'which', 'while',
-    'who', 'whom', 'will', 'with', 'without', 'would', 'yet', 'you',
-    'aber', 'als', 'auch', 'auf', 'aus', 'bei', 'bin', 'bist', 'da',
-    'darf', 'das', 'dass', 'dem', 'den', 'denn', 'der', 'des', 'die', 'durch', 'ein',
-    'eine', 'einem', 'einen', 'einer', 'er', 'es', 'für', 'gegen', 'habe', 'haben',
-    'hat', 'hatte', 'hatten', 'ihr', 'im', 'ist', 'kann', 'konnte', 'mag', 'mit',
-    'muss', 'nach', 'nicht', 'ob', 'oder', 'ohne', 'seit', 'sie', 'sind', 'soll',
-    'um', 'und', 'vom', 'von', 'war', 'waren', 'weil', 'wenn', 'wird', 'wir',
-    'wurde', 'zu', 'zum', 'zur',
+_POSSESSIVE_NON_NOUN_WORDS = frozenset({
+    # Closed-class determiners, auxiliaries, pronouns, conjunctions, and
+    # prepositions that cannot act as the head noun after a possessive stem.
+    'a', 'an', 'the', 'this', 'that', 'these', 'those',
+    'am', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+    'do', 'does', 'did', 'has', 'have', 'had',
+    'can', 'could', 'may', 'might', 'must', 'shall', 'should', 'will', 'would',
+    'and', 'or', 'but', 'nor', 'yet', 'so',
+    'he', 'she', 'it', 'we', 'they', 'you', 'i', 'me', 'him', 'her', 'us', 'them',
+    'in', 'on', 'at', 'to', 'for', 'of', 'by', 'with', 'from', 'into', 'onto',
+    'through', 'over', 'under', 'after', 'before', 'about', 'against', 'between',
+    'during', 'without', 'as', 'if', 'than', 'then', 'while', 'when', 'where',
+    'which', 'who', 'whom', 'because', 'although', 'though', 'since', 'unless', 'until',
+    'not',
+    'ein', 'eine', 'einem', 'einen', 'einer', 'der', 'die', 'das', 'dem', 'den', 'des',
+    'bin', 'bist', 'ist', 'sind', 'war', 'waren', 'wird', 'wurde',
+    'habe', 'haben', 'hat', 'hatte', 'hatten',
+    'darf', 'kann', 'konnte', 'mag', 'muss', 'soll',
+    'und', 'oder', 'aber', 'denn', 'weil', 'wenn', 'dass', 'ob', 'als',
+    'er', 'sie', 'es', 'wir', 'ihr',
+    'auf', 'aus', 'bei', 'durch', 'für', 'gegen', 'im', 'mit', 'nach', 'ohne',
+    'seit', 'um', 'vom', 'von', 'zu', 'zum', 'zur', 'nicht',
 })
-_CP1251_SENTENCE_SEP_RE = re.compile(r'\w[.!?]\s')
+_POSSESSIVE_DET_OR_OBJ_WORDS = frozenset({
+    'a', 'an', 'the', 'this', 'that', 'these', 'those',
+    'me', 'him', 'her', 'us', 'them',
+})
+_POSSESSIVE_COPULA_WORDS = frozenset({'was', 'is', 'are', 'were', 'became', 'seemed'})
+_CP1251_SENTENCE_SEP_RE = re.compile(r'(?<![.\u2026])[.!?]\s+')
+_CP1251_SENTENCE_END_RE = re.compile(r'(?<![.\u2026])[.!?](?=\s|$|[‘‚])|[‘‚]')
+_CP1251_COORD_AFTER_RE = re.compile(r'(?:,\s+|\s+(and|or|und|oder|et|ou|y|e|o|&)\s+)', re.I)
+_CP1251_COORD_BEFORE_RE = re.compile(r'\s+(and|or|und|oder|et|ou|y|e|o|&)\s+$', re.I)
+_CP1251_TAIL_WORD_RE = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 _CP1251_CYRILLIC_RE = re.compile(r'[\u0400-\u04ff]')
 
 
 def _is_latin_letter(ch):
     """Return True for ASCII or Unicode Latin script letters."""
     return bool(ch) and ch.isalpha() and (ch.isascii() or unicodedata.name(ch, '').startswith('LATIN '))
+
+
+def _is_combining_mark(ch):
+    """Return True for Unicode nonspacing combining marks."""
+    return bool(ch) and unicodedata.category(ch) == 'Mn'
+
+
+def _is_cp1251_midword_apostrophe(visible, index, quote):
+    """Return True when an apostrophe sits between word characters."""
+    if quote not in "’'" or index == 0 or index + 1 >= len(visible):
+        return False
+    after = visible[index + 1]
+    if not after.isalnum():
+        return False
+    prev = index - 1
+    while prev > 0 and _is_combining_mark(visible[prev]):
+        prev -= 1
+    return visible[prev].isalnum()
 
 
 def _is_latin_possessive_stem(word):
@@ -2219,45 +2251,163 @@ def _is_latin_possessive_stem(word):
     return lower.endswith(('x', 'z', 'ce')) or any(not ch.isascii() for ch in word)
 
 
+def _extract_cp1251_latin_stem(visible, index):
+    """Return ``(start, nfc_stem)`` for a valid Latin possessive stem before ``index``."""
+    start = index
+    while start > 0 and (visible[start - 1].isalpha() or _is_combining_mark(visible[start - 1])):
+        start -= 1
+    raw_word = visible[start:index]
+    stem = unicodedata.normalize('NFC', raw_word)
+    if not _is_latin_possessive_stem(stem):
+        return start, ''
+    return start, stem
+
+
+def _is_cp1251_past_verb(word):
+    """Return True for regular lowercase ``-ed`` past-tense verb shapes."""
+    return word.islower() and len(word) >= 4 and word.endswith('ed') and not word.endswith('eed')
+
+
+def _get_cp1251_sent_tail_info(visible, after_index):
+    """Return ``(leading_punct, tail_words)`` up to the end of the current sentence."""
+    end_match = _CP1251_SENTENCE_END_RE.search(visible, after_index)
+    sent_end = end_match.start() if end_match else len(visible)
+    raw_tail = unicodedata.normalize('NFC', visible[after_index:sent_end])
+    if _CP1251_CYRILLIC_RE.search(raw_tail):
+        return None, []
+    stripped = raw_tail.lstrip()
+    leading_punct = ''
+    if stripped and not stripped[0].isalpha() and not stripped[0].isdigit() and not _is_combining_mark(stripped[0]):
+        leading_punct = stripped[0]
+    return leading_punct, _CP1251_TAIL_WORD_RE.findall(raw_tail)
+
+
+def _get_cp1251_possessive_tail_kind(visible, after_index, stem, quote, between, *,
+                                     same_sentence, has_cyrillic_before, after_sep_has_text,
+                                     coordinated=False):
+    """Classify a valid possessive stem from the text following its apostrophe."""
+    leading_punct, tail_words = _get_cp1251_sent_tail_info(visible, after_index)
+    if leading_punct is None:
+        return 'closer'
+    if not tail_words:
+        if leading_punct:
+            return 'closer'
+        if not same_sentence:
+            return 'possessive' if (after_sep_has_text and stem[0].isupper()) else 'ambiguous'
+        if (quote == "'" or (coordinated and stem[0].isupper())) and not has_cyrillic_before:
+            lead = between.lstrip()
+            if lead and lead[0] in ',;:—–':
+                return 'possessive'
+            lead_words = _CP1251_TAIL_WORD_RE.findall(lead)
+            if lead_words and lead_words[0].casefold() in _POSSESSIVE_COPULA_WORDS:
+                return 'possessive'
+        return 'ambiguous'
+    if leading_punct:
+        return 'closer'
+    first = tail_words[0]
+    first_low = first.casefold()
+    if first_low in _POSSESSIVE_NON_NOUN_WORDS:
+        return 'closer'
+    if same_sentence:
+        if len(tail_words) >= 2 or _is_cp1251_past_verb(first):
+            return 'closer'
+        if stem.isascii() and not stem.casefold().endswith('s') and first[0].islower():
+            return 'closer'
+        return 'possessive'
+    second_low = tail_words[1].casefold() if len(tail_words) > 1 else ''
+    if _is_cp1251_past_verb(first) and (not second_low or second_low in _POSSESSIVE_NON_NOUN_WORDS
+                                        or second_low.endswith('ly')):
+        return 'closer'
+    if second_low in _POSSESSIVE_DET_OR_OBJ_WORDS:
+        return 'closer'
+    if not after_sep_has_text and len(tail_words) >= 2 and first[0].islower():
+        return 'closer'
+    return 'possessive'
+
+
+def _get_cp1251_coordinated_possessive_kind(visible, word_start, index, stem, quote, between, *,
+                                            sent_start, same_sentence, after_sep_has_text):
+    """Classify ``X’ and Y’`` style coordinated possessives in a Cyrillic-free sentence."""
+    if _CP1251_CYRILLIC_RE.search(visible[sent_start:word_start]):
+        return None
+    saw_chain = False
+    saw_conj = False
+    pos = word_start
+    while pos > sent_start:
+        match = _CP1251_COORD_BEFORE_RE.search(visible[sent_start:pos])
+        if not match:
+            break
+        prev_q = sent_start + match.start() - 1
+        if prev_q <= sent_start or visible[prev_q] not in "’'":
+            break
+        if _is_cp1251_midword_apostrophe(visible, prev_q, visible[prev_q]):
+            break
+        prev_start, prev_stem = _extract_cp1251_latin_stem(visible, prev_q)
+        if not prev_stem:
+            break
+        saw_chain = True
+        if match[1]:
+            saw_conj = True
+        pos = prev_start
+    after_pos = index + 1
+    end_stem = stem
+    end_quote = quote
+    while after_pos < len(visible):
+        end_match = _CP1251_SENTENCE_END_RE.search(visible, after_pos)
+        sent_end = end_match.start() if end_match else len(visible)
+        match = _CP1251_COORD_AFTER_RE.match(visible, after_pos, sent_end)
+        if not match:
+            break
+        next_start = match.end()
+        next_q = next_start
+        while next_q < sent_end and (visible[next_q].isalpha() or _is_combining_mark(visible[next_q])):
+            next_q += 1
+        if next_q <= next_start or next_q >= sent_end or visible[next_q] not in "’'":
+            break
+        if _is_cp1251_midword_apostrophe(visible, next_q, visible[next_q]):
+            break
+        _, next_stem = _extract_cp1251_latin_stem(visible, next_q)
+        if not next_stem:
+            break
+        saw_chain = True
+        if match[1]:
+            saw_conj = True
+        end_stem = next_stem
+        end_quote = visible[next_q]
+        after_pos = next_q + 1
+    if not (saw_chain and saw_conj):
+        return None
+    return _get_cp1251_possessive_tail_kind(
+        visible, after_pos, end_stem, end_quote, between,
+        same_sentence=same_sentence, has_cyrillic_before=False,
+        after_sep_has_text=after_sep_has_text, coordinated=True,
+    )
+
+
 def _classify_cp1251_trailing_apostrophe(visible, index, quote, last_cand_end):
     """Classify an unmatched trailing apostrophe after a ``Р’``/``С’`` candidate."""
-    word_start = index
-    while word_start > 0 and visible[word_start - 1].isalpha():
-        word_start -= 1
-    word = visible[word_start:index]
-    if not _is_latin_possessive_stem(word):
+    word_start, stem = _extract_cp1251_latin_stem(visible, index)
+    if not stem:
         return 'closer'
-    after = index + 1
-    while after < len(visible) and visible[after].isspace():
-        after += 1
-    next_end = after
-    while next_end < len(visible) and _is_latin_letter(visible[next_end]):
-        next_end += 1
-    next_word = visible[after:next_end]
     between = visible[last_cand_end:word_start]
     seps = list(_CP1251_SENTENCE_SEP_RE.finditer(between))
     sep = seps[-1] if seps else None
-    sep_clean = sep is not None and not _CP1251_CYRILLIC_RE.search(between[sep.end():])
-    if next_word:
-        if next_word.casefold() in _POSSESSIVE_CLAUSE_WORDS:
-            return 'ambiguous'
-        prev_end = word_start
-        while prev_end > last_cand_end and visible[prev_end - 1].isspace():
-            prev_end -= 1
-        has_latin_prev = prev_end > last_cand_end and _is_latin_letter(visible[prev_end - 1])
-        if word[0].isupper() or has_latin_prev or sep_clean:
-            return 'possessive'
-        return 'ambiguous'
-    if sep_clean and word[0].isupper():
-        return 'possessive'
-    if quote == "'" and not _CP1251_CYRILLIC_RE.search(between):
-        lead = between.lstrip()
-        lead_end = 0
-        while lead_end < len(lead) and lead[lead_end].isalpha():
-            lead_end += 1
-        if not lead_end or lead[:lead_end].casefold() in _POSSESSIVE_CLAUSE_WORDS:
-            return 'possessive'
-    return 'ambiguous'
+    same_sentence = sep is None or bool(_CP1251_CYRILLIC_RE.search(between[sep.end():]))
+    sent_start = (last_cand_end + sep.end()) if not same_sentence else last_cand_end
+    after_sep_has_text = not same_sentence and bool(between[:sep.start()].strip())
+    coordinated = _get_cp1251_coordinated_possessive_kind(
+        visible, word_start, index, stem, quote, between,
+        sent_start=sent_start, same_sentence=same_sentence,
+        after_sep_has_text=after_sep_has_text,
+    )
+    if coordinated is not None:
+        return coordinated
+    has_cyrillic_before = bool(_CP1251_CYRILLIC_RE.search(visible[sent_start:word_start]))
+    return _get_cp1251_possessive_tail_kind(
+        visible, index + 1, stem, quote, between,
+        same_sentence=same_sentence, has_cyrillic_before=has_cyrillic_before,
+        after_sep_has_text=after_sep_has_text,
+    )
 
 
 def _get_cp1251_quoted_ends(visible):
@@ -2271,7 +2421,7 @@ def _get_cp1251_quoted_ends(visible):
         quote = match[0]
         before = visible[i - 1] if i else ''
         after = visible[i + 1:i + 2]
-        if quote in "’'" and before.isalnum() and after.isalnum():
+        if _is_cp1251_midword_apostrophe(visible, i, quote):
             continue  # Mid-word apostrophe.
         if quote in '‘‚':
             stack.append('curly')
