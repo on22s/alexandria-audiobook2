@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 
 import synthesis_recovery_code as code
 from synthesis_recovery_identity import RecoveryIdentityUnavailable
@@ -179,6 +180,15 @@ print(json.dumps({'module': module_sha, 'callable': callable_sha}, sort_keys=Tru
             self.assertEqual(results[0], results[1])
             self.assertEqual(results[0], results[2])
             self.assertTrue(all(len(value) == 64 for value in results[0].values()))
+
+    def test_structural_code_hash_reads_no_deprecated_code_attribute(self):
+        # co_lnotab warns on Python 3.12 and later. With warnings as errors, loading any module that
+        # records its own identity would stop.
+        from loaded_module_code import get_loaded_code_identity
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            digest, _size = get_loaded_code_identity(compile('x = 1\ny = 2\n', 'fixture.py', 'exec'))
+        self.assertEqual(64, len(digest))
 
     def test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import(self):
         from loaded_module_code import get_loaded_code_identity, LoadedCodeIdentityUnavailable

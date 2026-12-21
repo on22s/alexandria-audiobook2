@@ -82,7 +82,7 @@ def get_loaded_code_identity(code):
                 value.co_nlocals, value.co_stacksize, value.co_flags, value.co_code,
                 value.co_consts, value.co_names, value.co_varnames, value.co_freevars,
                 value.co_cellvars, value.co_filename, value.co_name, getattr(value, 'co_qualname', None),
-                value.co_firstlineno, getattr(value, 'co_linetable', value.co_lnotab),
+                value.co_firstlineno, value.co_linetable,
                 getattr(value, 'co_exceptiontable', None),
             )
             visit(fields, sink, depth + 1)

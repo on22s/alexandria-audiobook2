@@ -21932,6 +21932,7 @@
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_native_config_integer_keys_are_typed_bounded_and_order_independent"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_restart_digest_is_stable_across_import_history_and_hash_seeds"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import"
+    , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_structural_code_hash_reads_no_deprecated_code_attribute"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_typed_state_and_manifest_order_are_stable_and_changes_invalidate"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_unknown_objects_callables_code_files_and_unbounded_values_are_refused"
   ]
