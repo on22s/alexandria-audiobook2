@@ -3370,6 +3370,7 @@
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_unrelated_contest_preserves_group_evidence_without_adding_an_alias"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_refused_row_with_earlier_dropped_alias_stays_off_stdout"
     , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_save_applies_attestation_before_ownership_resolution"
+    , "tests.test_cast_round3_design.CastRound3ReplyShapeTests.test_whole_book_unattested_multi_owner_claims_reclassify_only_attested_rows"
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"

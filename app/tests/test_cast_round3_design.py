@@ -1746,6 +1746,34 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
             self.assertIn("GHOST (ALICE): not attested in source text", log_text)
             self.assertNotIn("NARRATOR", log_text)
 
+    def test_whole_book_unattested_multi_owner_claims_reclassify_only_attested_rows(self):
+        text = "Then Alice, Bob, and Carol spoke."
+        rows = [
+            {"name": "UNSEEN", "aliases": ["NARRATOR", "MYSTERY"]},
+            {"name": "ALICE", "aliases": ["MYSTERY"]},
+            {"name": "BOB", "aliases": ["MYSTERY"]},
+            {"name": "CAROL", "aliases": ["SOLO"]},
+        ]
+        final_cast, dropped, private_unattested, refused_names = cast_list._finalize_whole_book_cast(rows, text)
+        self.assertEqual(
+            [{"name": "ALICE", "aliases": []},
+             {"name": "BOB", "aliases": []},
+             {"name": "CAROL", "aliases": []}],
+            final_cast)
+        self.assertEqual([("UNSEEN", "not attested in source text")], refused_names)
+        self.assertEqual(
+            [("NARRATOR", "UNSEEN", "its character's name is not attested"),
+             ("MYSTERY", "UNSEEN", "its character's name is not attested"),
+             ("MYSTERY", "ALICE", "more than one character claims it"),
+             ("MYSTERY", "BOB", "more than one character claims it"),
+             ("SOLO", "CAROL", "not attested in source text")],
+            dropped)
+        self.assertEqual(
+            [("NARRATOR", "UNSEEN", "its character's name is not attested"),
+             ("MYSTERY", "UNSEEN", "its character's name is not attested"),
+             ("SOLO", "CAROL", "not attested in source text")],
+            private_unattested)
+
     def test_post_dispute_row_ownership_re_evaluates_and_requires_clarification(self):
         w1 = [{"name": "ALICE", "aliases": ["CLARA"]}]
         prior = dict.fromkeys(("alice", "clara"), ("alice", frozenset({"clara"}), frozenset({"ALICE", "CLARA"})))
