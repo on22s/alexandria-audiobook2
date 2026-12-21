@@ -10786,6 +10786,7 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_pause_rules_apply_only_to_current_auto"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_phase2_round5_survivor_boundaries"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_phase2_round6_survivor_boundaries"
+    , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_phase2_round7_survivor_boundaries"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_phase2_survivor_boundaries"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_possessive_before_cut_preserves_the_open_single_turn"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_printed_label_does_not_displace_the_pause"

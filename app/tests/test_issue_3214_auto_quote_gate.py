@@ -3443,6 +3443,64 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertFalse(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=True))
         self.assertTrue(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=False))
 
+    def test_phase2_round7_survivor_boundaries(self):
+        def speak(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narr(text):
+            return {"type": "NARRATOR", "text": text}
+
+        def system(text):
+            return {"type": "SYSTEM", "text": text}
+
+        # L7313: `_are_exact_system_rows_matching` must forward `auto_quote_roles`
+        # to `get_system_quote_analysis` when `analysis` is not yet masked; here
+        # only `auto_quote_roles=True` closes the carried single quote before
+        # `Idris whispered.` after masking the stray mark in `[Alert “x]`.
+        chunks = [
+            "«…",
+            "—»‘?…’ Then ‘Stay quiet.\n\n‘Meet me",
+            "through the [Alert “x] east gate!’ Idris whispered.",
+        ]
+        good = [
+            speak("through the"),
+            system("[Alert “x]"),
+            speak("east gate!’"),
+            narr("Idris whispered."),
+        ]
+        bad = [
+            speak("through the"),
+            system("[Alert “x]"),
+            speak("east gate!’"),
+            speak("Idris whispered."),
+        ]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[2]
+        self.assertNotIn("system_masked_source", analysis)
+        self.params.model_system = True
+        try:
+            self.assertTrue(worker.validate_segment_for_params(
+                chunks[2], good, self.params, quote_analysis=analysis)["passed"])
+            self.assertFalse(worker.validate_segment_for_params(
+                chunks[2], bad, self.params, quote_analysis=analysis)["passed"])
+        finally:
+            self.params.model_system = False
+        self.assertIs(True, pq._are_exact_system_rows_matching(good, chunks[2], analysis, True, check_roles=True))
+        self.assertIs(False, pq._are_exact_system_rows_matching(good, chunks[2], analysis, False, check_roles=True))
+        self.assertIs(False, pq._are_exact_system_rows_matching(good, chunks[2], analysis, None, check_roles=True))
+        self.assertIs(False, pq._are_exact_system_rows_matching(bad, chunks[2], analysis, True, check_roles=True))
+        self.assertIs(True, pq._are_exact_system_rows_matching(bad, chunks[2], analysis, False, check_roles=True))
+        self.assertIs(True, pq._are_exact_system_rows_matching(bad, chunks[2], analysis, None, check_roles=True))
+        prefix = [
+            speak("«…"), speak("—»"), speak("‘?…’"), narr("Then"),
+            speak("‘Stay quiet."), speak("‘Meet me"),
+        ]
+        self.assertTrue(pq.is_completed_prefix_matching(
+            bracket_roles.get_model_system_rows(prefix + good), chunks, 3,
+            auto_quote_roles=True, model_system=True))
+        self.assertFalse(pq.is_completed_prefix_matching(
+            bracket_roles.get_model_system_rows(prefix + bad), chunks, 3,
+            auto_quote_roles=True, model_system=True))
+
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
 
