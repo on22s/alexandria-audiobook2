@@ -1470,6 +1470,46 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         self.assertEqual(4, len(client.requests))
                         self.assertFalse(out.exists())
 
+    def test_dash_suffix_uses_the_name_after_the_dash_and_ignores_trailing_hyphens(self):
+        for label in ("THE EX-AIDE—WES", "THE CO-PILOT–WES", "THE WES‑IN‑BLUE", "THE WES‐OF‑YORK"):
+            with self.subTest(label=label):
+                self.assertFalse(cast_list._is_cast_group_or_plural_label(label))
+                rows = [{"name": label, "aliases": ["NADIA", "CLARA"]}]
+                self.assertEqual((rows, [], frozenset()), cast_list.merge_cast_window([], rows))
+        self.assertTrue(cast_list._is_cast_group_or_plural_label("THE TWO WES‑IN‑BLUE"))
+
+    def test_mapping_contests_exclude_only_disputed_prior_spellings_and_keys(self):
+        person = ("mary", frozenset({"amy", "zoe"}), frozenset({"MARY", "AMY", "ZOE"}))
+        prior = dict.fromkeys(("amy", "mary", "zoe"), person)
+        parsed = [("AMY", "amy", {"jane"})]
+        # ZOE belongs to this roster. A dispute over BETH must not introduce a new alias.
+        self.assertEqual({"mary": ({"AMY", "MARY"}, {"amy", "jane"})},
+                         cast_list._resolve_person_combined_aliases(
+                             parsed, prior, contested={"zoe", "beth"}))
+        self.assertEqual({"mary": ({"AMY", "MARY", "ZOE"}, {"amy", "zoe", "jane"})},
+                         cast_list._resolve_person_combined_aliases(parsed, prior))
+
+    def test_admission_previews_one_owner_and_only_uncontested_promotions(self):
+        # The alias keys sort on either side of the owner's key.
+        mary = {"name": "MARY", "aliases": ["AMY", "ZOE"]}
+        person = ("mary", frozenset({"amy", "zoe"}), frozenset({"MARY", "AMY", "ZOE"}))
+        prior = dict.fromkeys(("amy", "mary", "zoe"), person)
+        update = {"name": "MARY", "aliases": ["JANE"]}
+        rows = [{"name": "GHOST", "aliases": ["MARTA"]}, update]
+        promoted = {"name": "MARTA", "aliases": []}
+        for contested, expected in (({"marta"}, [update]), (set(), [promoted, update])):
+            with self.subTest(contested=contested), patch.object(
+                    cast_list, "_resolve_cast_window", wraps=cast_list._resolve_cast_window) as preview:
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(
+                    rows, "Then Marta met Jane.", set(prior), prior, contested=contested))
+                previous, contribution, carried = preview.call_args.args
+                self.assertEqual([mary], [{**row, "aliases": sorted(row["aliases"])} for row in previous])
+                self.assertEqual(expected, contribution)
+                self.assertEqual(contested, carried)
+            merged, dropped, conflicts, refused = cast_list._resolve_cast_window([mary], expected, contested)
+            self.assertIs(refused, False)
+            self.assertEqual((merged, dropped, conflicts), cast_list.merge_cast_window([mary], expected, contested))
+
     def test_contested_alias_becomes_canonical_and_retries_as_a_group(self):
         parts = ("Then Alice, known as Theguards, waited.", "Then Bob, known as Theguards, replied.",
                  "Then the Guards answered.", "Then Theguards turned to Clara and Eve.")
