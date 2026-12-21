@@ -394,6 +394,143 @@ class SourceTagTests(unittest.TestCase):
                 source = f'{token} “{self.TEXT}” said Vi. Vale left.'
                 self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
 
+    def test_undotted_index_skips_unicode_digits_before_word_connectors(self):
+        import unicodedata
+        import pass_quality as pq
+
+        # Non-ASCII decimal digits (Nd) must stay excluded from _TAG_WORD's leading
+        # class [^\W\d_]; otherwise a digit plus connector ('-', "'", '’') swallows
+        # the following name and the uppercase gate drops the whole token.
+        non_ascii_digits = [
+            chr(cp) for cp in range(0x80, 0x110000)
+            if unicodedata.category(chr(cp)) == 'Nd'
+        ]
+        sample_digits = (
+            '\u0968', '\u0662', '\u06f2', '\uff12', '\u09e8',
+            '\u0a68', '\u0be8', '\u0e52', '\U0001d7ce',
+        )
+        for required in sample_digits:
+            self.assertIn(required, non_ascii_digits)
+
+        for digit in non_ascii_digits:
+            self.assertEqual(
+                {'vi'}, pq._get_tag_source_index(f'{digit}-Vi')[-1],
+                f'U+{ord(digit):04X}',
+            )
+
+        for lead in (*sample_digits, '_'):
+            for connector in ('-', "'", '’'):
+                prefix = f'{lead}{connector}Vi arrived.'
+                with self.subTest(lead=f'U+{ord(lead):04X}', connector=connector):
+                    self.assertEqual({'vi'}, pq._get_tag_source_index(prefix)[-1])
+                    source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                    self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
+
+        for digit in sample_digits:
+            prefix = f'{digit}Vi arrived.'
+            with self.subTest(attached=f'U+{ord(digit):04X}'):
+                self.assertEqual(set(), pq._get_tag_source_index(prefix)[-1])
+                source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+
+    def test_undotted_index_splits_words_across_bmp_non_word_punctuation_and_symbols(self):
+        import re
+        import unicodedata
+        import pass_quality as pq
+        from silent_word_characters import SILENT_WORD_CHARACTERS
+
+        # Derive every BMP non-word punctuation, dash, quote, connector, space/separator,
+        # symbol, format, and control character independently so adding any lookalike to
+        # _TAG_WORD's tail class or _TAG_PERIOD fails both direct and public checks.
+        categories = (
+            'Pd', 'Ps', 'Pe', 'Pi', 'Pf', 'Po', 'Pc',
+            'Sm', 'Sc', 'Sk', 'So', 'Zs', 'Zl', 'Zp', 'Cf', 'Cc',
+        )
+        non_word_chars = [
+            chr(cp) for cp in range(0x10000)
+            if unicodedata.category(chr(cp)) in categories
+            and unicodedata.category(chr(cp)) not in ('Mn', 'Mc', 'Me')
+            and chr(cp) not in ("'", '’', '-', '.')
+            and chr(cp) not in SILENT_WORD_CHARACTERS
+            and not re.fullmatch(r'\w', chr(cp))
+        ]
+        round7_chars = ('\u2212', '\uff0d', '\u30fb', '\u00ab', '\u2012')
+        for required in round7_chars:
+            self.assertIn(required, non_word_chars)
+
+        for ch in (*non_word_chars, '\U00010100', '\U00010101', '\U0001f642'):
+            self.assertEqual(
+                {'jo', 'vi'}, pq._get_tag_source_index(f'Jo{ch}Vi')[-1],
+                f'U+{ord(ch):04X}',
+            )
+
+        public_chars = []
+        seen = set()
+        for ch in non_word_chars:
+            cat = unicodedata.category(ch)
+            if (cat == 'Pd'
+                    or (cat in ('Pi', 'Pf') and ch != '\u201c')
+                    or (cat == 'Sm' and (ord(ch) < 0x100
+                                         or 0x2200 <= ord(ch) <= 0x22FF
+                                         or ord(ch) >= 0xFE00))):
+                if ch not in seen:
+                    seen.add(ch)
+                    public_chars.append(ch)
+        for ch in (
+            '\u00b7', '\u2027', '\u30fb', '\u22c5', '\uff65',
+            '(', '[', '{', '\uff08', ')', ']', '}', '\uff09',
+            ',', ';', ':', '!', '?', '/', '\u2024', '\u2026', '\u3002', '\uff0e',
+            '\u203f', '\u2040', '\uff3f',
+            ' ', '\xa0', '\u2000', '\u3000', '\u2028', '\u2029',
+            '$', '\u20ac', '^', '`', '\u00a9', '\u2605',
+            '\u200b', '\u200c', '\u200d', '\ufeff', '\t', '\n', '\r',
+            '\U00010100', '\U00010101', '\U0001f642',
+        ):
+            if ch not in seen:
+                seen.add(ch)
+                public_chars.append(ch)
+        for required in round7_chars:
+            self.assertIn(required, public_chars)
+
+        for ch in public_chars:
+            source = f'Jo{ch}Vi “{self.TEXT}” said Vi. Vale left.'
+            self.assertEqual(
+                {0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source),
+                f'U+{ord(ch):04X}',
+            )
+        # U+201C needs a matching closer so the following speech quote stays paired.
+        self.assertEqual(
+            {0: 'VI'},
+            get_attribution_tag_evidence(
+                self.FROZEN, f'Jo\u201cVi\u201d “{self.TEXT}” said Vi. Vale left.',
+            ),
+        )
+
+    def test_undotted_index_keeps_names_before_unicode_period_lookalikes(self):
+        import pass_quality as pq
+
+        # Only an ASCII period after horizontal spaces/tabs marks a dotted title.
+        self.assertEqual({'vale'}, pq._get_tag_source_index('Vi. Vale arrived.')[-1])
+        self.assertEqual(
+            {},
+            get_attribution_tag_evidence(
+                self.FROZEN, f'Vi. Vale arrived. “{self.TEXT}” said Vi. Vale left.',
+            ),
+        )
+
+        lookalikes = (
+            '\u2024', '\u2025', '\u2026', '\uff0e', '\u3002', '\ufe52', '\u06d4',
+            '\u0964', '\u0589', '\u1362', '\u16eb', '\u1803', '\u00b7', '\u2027',
+            '\u30fb', '\u22c5', '\uff61', '\ufe12', '\ufe50', '\ufe54', '\ufe55',
+            '\ufe56', '\ufe57',
+        )
+        for ch in lookalikes:
+            prefix = f'Vi{ch} Vale arrived.'
+            with self.subTest(codepoint=f'U+{ord(ch):04X}'):
+                self.assertEqual({'vale', 'vi'}, pq._get_tag_source_index(prefix)[-1])
+                source = f'{prefix} “{self.TEXT}” said Vi. Vale left.'
+                self.assertEqual({0: 'VI'}, get_attribution_tag_evidence(self.FROZEN, source))
+
     def test_source_index_maps_folded_text_back_to_raw_positions(self):
         from array import array
         import pass_quality as pq
