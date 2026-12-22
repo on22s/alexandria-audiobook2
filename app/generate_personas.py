@@ -22,7 +22,7 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import TTSEngine, get_voice_config_key, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
+from tts import TTSEngine, get_resolved_speaker, get_voice_config_key, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
 from voice_candidates import (
     USED_BY_CATEGORY,
     describe_candidate_transition,
@@ -897,6 +897,15 @@ def _generate_persona_preview_wav(root, engine, description, ref_text):
     return wav_path
 
 
+def is_spoken_by_another_card(speaker, voice_config):
+    """Whether the renderer speaks this name with the card of another spelling (#3674).
+
+    An advanced run puts its reference on a new card before the preview. That card is not a voice yet."""
+    others = {name: card for name, card in voice_config.items() if name != speaker}
+    return (not voice_config.get(speaker, {}).keys() - {"persona_ref"}
+            and bool(others.get(get_voice_config_key(speaker, others))))
+
+
 def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None, *, recovered=None):
     """Give a character a new voice. `recovered` is the card the voice goes on, if not the saved one.
 
@@ -907,8 +916,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         from external_tts_design import is_external_design_engine
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
         card = voice_config.get(speaker, {})
-        if not card and voice_config.get(get_voice_config_key(speaker, voice_config)):
-            return False  # the renderer speaks this spelling with the card of another one
+        if is_spoken_by_another_card(speaker, voice_config):
+            return False
         # A card without a type speaks as a preset if it has a field that a preset uses.
         speaks = any(card.get(field) not in (None, "") for field in VOICE_RENDER_IDENTITY_FIELDS
                      if USED_BY_CATEGORY.get(field, "custom") == "custom")
@@ -1311,8 +1320,11 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text)
     else:
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text, book_id=book_id)
-    if not saved and previous and voice_config[speaker] is voice_entry:
-        voice_config[speaker] = previous  # The reference describes a voice that was not made.
+    if not saved and voice_config[speaker] is voice_entry:  # The reference describes a voice that was not made.
+        if previous:
+            voice_config[speaker] = previous
+        elif is_spoken_by_another_card(speaker, voice_config):
+            del voice_config[speaker]
     return saved
 
 
@@ -1517,7 +1529,8 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
         if speaker not in all_targets or getattr(args, "age_group", ""):
             regular.append(speaker)
             continue
-        voice = copy.deepcopy(voice_config.get(speaker) or {})
+        # Without a card of its own, the states go on a copy of the card that speaks for this name (#3674).
+        voice = copy.deepcopy(voice_config.get(speaker) or voice_config.get(get_resolved_speaker(speaker, voice_config)) or {})
         targets = get_pending_state_targets(script, speaker, voice,
                     getattr(args, "new_only", False), getattr(args, "state_version", ""), state_targets=all_targets)
         # Completed states may remain after the user clears only the base.

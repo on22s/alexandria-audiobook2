@@ -210,6 +210,46 @@ class PersonaRunTests(FinishedBookCase):
                         self.assertEqual({"NARRATOR": card}, json.loads((self.root / "voice_config.json").read_text()))
                         self.assertEqual(set(), self.get_reset_speakers())
 
+    def test_a_failed_advanced_run_leaves_a_narrator_with_the_card_of_another_spelling(self):
+        for arguments in (["--advanced"], ["--advanced", "--age-group", "adult"]):
+            for external in (True, False):
+                with self.subTest(arguments=arguments, external=external):
+                    self.open_finished_book({"Narrator": TRAINED})
+                    (self.root / "voice_config.json").write_text(json.dumps({"NARRATOR": TRAINED}))
+                    self.run_without_preview("Narrator", external, arguments)
+                    self.assertEqual({"NARRATOR": TRAINED}, json.loads((self.root / "voice_config.json").read_text()))
+                    self.assertEqual(set(), self.get_reset_speakers())
+
+    def test_a_preview_that_cannot_be_stored_leaves_a_narrator_with_the_card_of_another_spelling(self):
+        for arguments in ([], ["--advanced"]):
+            with self.subTest(arguments=arguments):
+                self.open_finished_book({"Narrator": TRAINED})
+                (self.root / "voice_config.json").write_text(json.dumps({"NARRATOR": TRAINED}))
+                with patch.object(generate_personas.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "full")), \
+                        patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                        self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
+                    run_main(str(self.root), ["--speaker", "Narrator", *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
+                self.assertEqual({"NARRATOR": TRAINED}, json.loads((self.root / "voice_config.json").read_text()))
+                self.assertEqual(set(), self.get_reset_speakers())
+
+    def test_a_failed_state_keeps_the_voice_of_a_character_with_the_card_of_another_spelling(self):
+        for failing in (1, 2):
+            with self.subTest(failing=failing):
+                self.speaker = "ARTHUR"
+                state_book(self.root)
+                (self.root / "voice_config.json").write_text(json.dumps({"Arthur": TRAINED, "GUARD": {"alias_of": "ARTHUR"}}))
+                self.finish_lines()
+                previews = [self.engine.generate_voice_design("a voice", "a line") for _ in range(2)]
+                previews[failing - 1] = RuntimeError("no preview")
+                with patch.object(self.engine, "generate_voice_design", side_effect=previews), \
+                        patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                        self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
+                    run_main(str(self.root), ["--advanced", "--speaker", "ARTHUR"], engine=self.engine,
+                             reply=lambda *args, **_: {**NEW, "ref_text": json.loads(re.search(r'"reference_sample": ("[^"]*")', args[3](args[4]))[1])})
+                card = self.get_card("ARTHUR")
+                self.assertEqual((TRAINED, 1), ({field: card[field] for field in TRAINED}, len(card["versions"])))
+                self.assertEqual(set(), self.get_reset_speakers())
+
     def test_a_recovered_persona_gets_its_age_group_with_its_voice(self):
         card = {**DESIGNED, "versions": {"adult": {**DESIGNED, **NEW, "age_group": "adult"}}, "active_version": "teen"}
         for arguments in ([], ["--advanced"]):

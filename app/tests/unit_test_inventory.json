@@ -17235,12 +17235,15 @@
     , "tests.test_repetition_scan.RepetitionScanTests.test_repeated_suffix_work_is_bounded"
   ]
   , "test_replaced_voice_lines": [
-    "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_preview_gives_a_character_without_a_voice_the_text"
+    "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_advanced_run_leaves_a_narrator_with_the_card_of_another_spelling"
+    , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_preview_gives_a_character_without_a_voice_the_text"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_preview_gives_a_preset_its_text_and_no_other_voice"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_preview_leaves_a_narrator_with_the_card_of_another_spelling"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_preview_leaves_an_existing_voice_alone"
+    , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_failed_state_keeps_the_voice_of_a_character_with_the_card_of_another_spelling"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_new_design_of_one_state_resets_that_state_once_the_book_uses_it"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_new_voice_resets_its_old_lines_and_no_others"
+    , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_preview_that_cannot_be_stored_leaves_a_narrator_with_the_card_of_another_spelling"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_recovered_persona_gets_its_age_group_with_its_voice"
     , "tests.test_replaced_voice_lines.PersonaRunTests.test_a_spelling_that_joins_another_card_keeps_the_lines_that_sound_the_same"
     , "tests.test_replaced_voice_lines.PersonaSaveTests.test_a_book_without_lines"
