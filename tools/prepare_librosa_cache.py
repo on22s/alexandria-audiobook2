@@ -31,9 +31,16 @@ for dtype in ("float32", "float64"):
     librosa.effects.time_stretch(tone, rate=1.1)
 """
 
-# numba then finds no saved function, compiles each one, and writes its file again.
+# numba then finds no saved function, compiles each one, and writes its file again. An index that it cannot read counts as empty.
 REBUILD = """
 from numba.core.caching import IndexDataCacheFile
+load_index = IndexDataCacheFile._load_index
+def get_index(self):
+    try:
+        return load_index(self)
+    except Exception:
+        return {}
+IndexDataCacheFile._load_index = get_index
 IndexDataCacheFile.load = lambda self, key: None
 """
 
@@ -43,6 +50,8 @@ def run_work(code):
     try:
         result = run_owned_capture([sys.executable, "-c", code], timeout=TIMEOUT_SECONDS,
                                    text=True, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return f"no answer after {TIMEOUT_SECONDS} seconds"
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         return f"{type(error).__name__} {error}"
     if result.returncode == 0:
@@ -51,15 +60,19 @@ def run_work(code):
 
 
 def prepare_librosa_cache():
+    if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     print("Preparing librosa. After a new install this can take a few minutes.", flush=True)
     failure = run_work(WORK)
     if failure:
         print("The saved librosa functions do not work. Making them again.", flush=True)
-        failure = run_work(REBUILD + WORK)
+        failure = run_work(REBUILD + WORK) or run_work(WORK)
     if failure:
-        detail = re.sub(r"(?i)(error|errno)[: ]", r"\1, ", failure)
+        detail = re.sub(r"(?i)(error|errno)[: ]", r"\1, ", re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", failure))
+        # Outside an environment sys.prefix is the computer's own Python. Never tell the user to delete that.
+        folder = sys.prefix if sys.prefix != sys.base_prefix else "the environment folder"
         print(f"librosa could not be prepared ({detail}). The install continues. Voice Lab and unison voices may "
-              f"stop while they run. If they do, click Update. If that does not help, delete {sys.prefix} and click Install.")
+              f"stop while they run. If they do, click Update. If that does not help, delete {folder} and click Install or Reinstall.")
     else:
         print("librosa is ready.")
 

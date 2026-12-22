@@ -119,6 +119,40 @@ class LibrosaCachePreparationTests(unittest.TestCase):
             with self.subTest(error=error), mock.patch.object(preparation, "run_owned_capture", side_effect=error):
                 self.check_failure_text()
 
+    def test_an_index_that_cannot_be_read_is_made_again(self):
+        cache = self.get_copy("unreadable")
+        next(cache.rglob("pitch._pi_wrapper-*.nbi")).write_bytes(b"")
+        self.assertNotEqual(0, self.run_python(cache, "-c", APP_WORK)[0])
+        code, output = self.run_python(cache, str(ROOT / "tools" / "prepare_librosa_cache.py"))
+        self.assertEqual(0, code, output)
+        self.assertTrue(output.endswith("librosa is ready.\n"), output)
+        code, output = self.run_python(cache, "-c", APP_WORK)
+        self.assertEqual(0, code, output)
+
+    def test_a_repair_that_changed_nothing_is_a_failure(self):
+        # numba hides a file that Windows refuses to replace, so only another run shows it.
+        with mock.patch.object(preparation, "run_work", side_effect=["broken", None, "broken"]):
+            self.check_failure_text()
+
+    def test_the_failure_message_fits_every_console_and_names_no_system_folder(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with mock.patch.object(preparation, "run_work", return_value="broken"), \
+                mock.patch.object(sys, "prefix", "/books/\u540d/env"), contextlib.redirect_stdout(console):
+            preparation.prepare_librosa_cache()
+        console.flush()
+        self.assertIn(b"delete /books/\\u540d/env", console.buffer.getvalue())
+        with mock.patch.object(preparation, "run_work", return_value="broken"), \
+                mock.patch.object(sys, "prefix", sys.base_prefix), contextlib.redirect_stdout(io.StringIO()) as output:
+            preparation.prepare_librosa_cache()
+        self.assertNotIn(sys.base_prefix, output.getvalue())
+
+    def test_a_timeout_and_colour_codes_keep_the_message_short_and_safe(self):
+        late = subprocess.TimeoutExpired(["python", "-c", preparation.WORK], 900)
+        with mock.patch.object(preparation, "run_owned_capture", side_effect=late):
+            self.assertEqual("no answer after 900 seconds", preparation.run_work(preparation.WORK))
+        with mock.patch.object(preparation, "run_work", return_value="\x1b[31mError\x1b[0m: the file is gone"):
+            self.check_failure_text()
+
     def check_failure_text(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             preparation.prepare_librosa_cache()

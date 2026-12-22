@@ -11478,8 +11478,12 @@
   , "test_librosa_cache_preparation": [
     "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_broken_cache_is_made_again"
     , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_failure_lets_the_install_continue"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_repair_that_changed_nothing_is_a_failure"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_timeout_and_colour_codes_keep_the_message_short_and_safe"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_an_index_that_cannot_be_read_is_made_again"
     , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_every_broken_function_is_noticed"
     , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_the_app_finds_every_function_already_compiled"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_the_failure_message_fits_every_console_and_names_no_system_folder"
     , "tests.test_librosa_cache_preparation.LibrosaInstallStepTests.test_each_environment_with_librosa_gets_the_step_before_its_next_use"
   ]
   , "test_limit_zero_means_all": [
