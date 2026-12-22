@@ -6486,6 +6486,12 @@
     "tests.test_distill_training_resume.DistillTrainingResumeTest.test_disabled_resume_starts_without_a_checkpoint"
     , "tests.test_distill_training_resume.DistillTrainingResumeTest.test_resume_preserves_training_state_rng_and_sample_order"
   ]
+  , "test_dockerfile_requirements": [
+    "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_late_or_missing_copy_is_reported"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
+  ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
     , "tests.test_docx_admission.DocxAdmissionTests.test_ordinary_text_is_not_docx"
