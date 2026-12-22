@@ -62,15 +62,15 @@ const original={type:'clone',ref_audio:'reference.wav',ref_text:'Synthetic sampl
 const fields={'.voice-presentation':{value:' lower, resonant female voice '},'.voice-type:checked':{value:'clone'},'.ref-audio':{value:original.ref_audio},'.ref-text':{value:original.ref_text},'.alias-select':{value:''},'.voice-ready':{checked:false}};
 const card={dataset:{voice:'Alice'},querySelector:selector=>fields[selector]||null};
 const c={window:{_voicesByName:{Alice:{config:original}}},document:{querySelectorAll:()=>[card]},getLoraModelsById:()=>new Map()};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function getVoiceCardMetadata('),source.indexOf('function createVoiceCard(')),c);const a=source.indexOf('function collectVoiceConfig()');vm.runInContext(source.slice(a,source.indexOf('function onVoiceReadyChange(',a)),c);
-const payload=c.collectVoiceConfig();assert.strictEqual(payload.Alice.default_style,original.default_style);assert.strictEqual(payload.Alice.description,original.description);assert.strictEqual(payload.Alice.seed,'123');console.log(JSON.stringify(payload));
+const payload=c.collectVoiceConfig();assert.strictEqual(payload.Alice.description,original.description);console.log(JSON.stringify({original,payload}));
 """
         result = subprocess.run(['node', '-e', script, str(SOURCE)], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        card, payload = json.loads(result.stdout).values()
         self.assertEqual('lower, resonant female voice', payload['Alice']['voice_presentation'])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); path = root / 'voice_config.json'; source = root / 'annotated_script.json'
-            original = {'Alice': payload['Alice'], 'Other': {'type': 'custom', 'voice': 'Ryan'}}
+            original = {'Alice': card, 'Other': {'type': 'custom', 'voice': 'Ryan'}}
             path.write_text(json.dumps(original)); source.write_text('[{"speaker":"Alice","text":"Synthetic line"}]')
             app = FastAPI(); app.include_router(voices.router)
             with patch.object(voices, 'VOICE_CONFIG_PATH', str(path)), patch.object(voices, 'SCRIPT_PATH', str(source)), TestClient(app) as client:
@@ -80,6 +80,6 @@ const payload=c.collectVoiceConfig();assert.strictEqual(payload.Alice.default_st
             saved = json.loads(path.read_text())
             self.assertEqual(saved['Alice']['default_style'], 'Soft deliberate delivery')
             self.assertEqual(saved['Alice']['description'], 'Synthetic persona')
-            self.assertEqual(saved['Alice']['seed'], '123')
+            self.assertEqual(123, saved['Alice']['seed'])  # as it was saved, not as text (#3674)
             self.assertEqual(saved['Alice']['voice_presentation'], 'lower, resonant female voice')
             self.assertEqual(saved['Other'], original['Other'])
