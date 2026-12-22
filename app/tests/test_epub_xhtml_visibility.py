@@ -360,6 +360,14 @@ class XhtmlVisibilityTests(unittest.TestCase):
                  '<option>One<option>Two</select>', 'One\nTwo'),
                 ('<ruby>字<rt>じ<rt>あ</ruby>', 'じあ'),
                 ('<ruby>字<rp>(<rt>じ<rp>)</ruby>', 'じ'),
+                # A new base ends the reading before it, so its text is read.
+                ('<ruby><rb>One <rt>x<rb>two <rt>y</ruby>end.', 'One two end.'),
+                ('<ruby><rb>One <rp>(<rt>x<rp>)<rb>two <rp>(<rt>y<rp>)</ruby>end.', 'One two end.'),
+                ('<ruby><rb>One <rb>two <rtc><rt>x<rt>y<rtc>three </ruby>end.', 'One two three end.'),
+                ('<ruby><rb>漢<rt>かん<rb>字<rt>じ</ruby>', 'かんじ'),
+                ('<ruby><rb>One <rt>x<rb>two </rb></rt></rb></ruby>end.', 'One two end.'),
+                ('<ruby><rb aria-hidden="true">Skip<rb>Keep</ruby>', 'Keep'),
+                ('<ruby><rb>One <rtc aria-hidden="true">Skip<rb>two</ruby>', 'One two'),
                 ('<h1>First<h2>Next</h2><p>Text</p><hr><p>Last</p>',
                  'First\n\nNext\n\nText\n\n' + SCENE_BREAK_MARKER + '\n\nLast'),
                 ('<h1 aria-hidden="true">Skip<h2>Keep</h2>', 'Keep'),
@@ -367,9 +375,8 @@ class XhtmlVisibilityTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 raw = make_epub(fragment + '<p>After.</p>', media_type='text/html', toc_links=[])
                 self.assertEqual(expected + '\n\nAfter.', extract_epub_text('a.epub', archive_bytes=raw))
-                if '<ruby>' not in fragment:
-                    self.assertEqual(expected.replace(SCENE_BREAK_MARKER, '').split() + ['After.'],
-                                     _load_bytes(raw).split())
+                self.assertEqual(expected.replace(SCENE_BREAK_MARKER, '').split() + ['After.'],
+                                 _load_bytes(raw).split())
 
     def test_prefixed_cells_keep_soft_lines_and_cold_alignment_finds_the_body(self):
         for body in ('<table><tr><td>One.</td><td><x:b>Two</x:b> three.</td></tr></table>',

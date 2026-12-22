@@ -7320,8 +7320,10 @@
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_hidden_root_with_markup_like_prolog_text_is_not_reparsed"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_hidden_void_elements_are_not_counted_as_omitted_elements"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_hidden_void_nested_and_malformed_markup_paths"
+    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_html_hidden_element_without_its_end_tag_hides_nothing"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_html_hidden_rule"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_html_hides_words_but_never_drops_one_a_browser_shows"
+    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_html_inside_a_graphic_or_an_object_ends_nothing_outside_it"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_html_start_tags_decide_where_a_hidden_element_ends"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_issue_reproduction_all_extraction_paths"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_load_epub_decides_hidden_from_the_xml_walk_not_an_html_scan"
@@ -7356,7 +7358,7 @@
     , "tests.test_epub_hidden_attribute.HtmlHiddenReadaloudParityTests.test_text_html_readaloud_omits_hidden_text"
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_malformed_text_html_hides_text_and_read_aloud_refuses_it"
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_text_html_literal_replacement_character_is_preserved"
-    , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_text_html_wholly_hidden_chapter_is_empty_not_refused"
+    , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_text_html_wholly_hidden_book_is_refused_by_alignment"
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_well_formed_text_html_hidden_is_omitted_by_every_reader"
   ]
   , "test_epub_navigation_document": [
@@ -7954,6 +7956,7 @@
     , "tests.test_epub_text_readers.TextReaderTests.test_html_hidden_attribute_hides_in_every_reader"
     , "tests.test_epub_text_readers.TextReaderTests.test_html_hidden_head_still_supplies_its_body"
     , "tests.test_epub_text_readers.TextReaderTests.test_html_inside_a_graphic_or_formula_obeys_hidden"
+    , "tests.test_epub_text_readers.TextReaderTests.test_html_prefixed_names_are_unknown_elements"
     , "tests.test_epub_text_readers.TextReaderTests.test_html_svg_entities_and_label_gaps"
     , "tests.test_epub_text_readers.TextReaderTests.test_html_svg_inherits_html_graphic_context"
     , "tests.test_epub_text_readers.TextReaderTests.test_html_svg_title_and_labels"

@@ -1459,10 +1459,16 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
 
     aria-hidden always applies. ``omit_hidden`` adds the HTML attribute, and
     defaults to the document mode: malformed XHTML keeps reading that text.
+
+    ``hidden`` on an element that lacks its end tag hides nothing. A browser
+    hides everything up to the end of the parent, so one forgotten ``</div>``
+    would silence the rest of a chapter. An extra sentence is better than a
+    lost one, so this differs from a browser on purpose (#3304).
     """
     _CELLS = {'td', 'th', 'caption', 'colgroup'}
     _ROWS = _CELLS | {'tr'}
     _TABLE = _ROWS | {'thead', 'tbody', 'tfoot'}
+    RUBY_PARTS = frozenset({'rb', 'rt', 'rp', 'rtc'})
     _RULES = {
         'li': ({'li'}, {'ol', 'ul', 'menu'}),
         'dt': ({'dt', 'dd'}, {'dl'}),
@@ -1475,7 +1481,27 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         'rt': ({'rt', 'rp'}, {'ruby'}),
         'rp': ({'rt', 'rp'}, {'ruby'}),
     }
+    # Any part of a ruby ends the part before it, or its reading would take in
+    # the next base. Malformed XHTML keeps the two rows above.
+    _HTML_RULES = {
+        **_RULES,
+        'rb': (RUBY_PARTS, {'ruby'}),
+        'rtc': (RUBY_PARTS, {'ruby'}),
+        'rt': (RUBY_PARTS - {'rtc'}, {'ruby', 'rtc'}),
+        'rp': (RUBY_PARTS - {'rtc'}, {'ruby', 'rtc'}),
+    }
+    # HTML lets an author leave out the end tags of these.
+    _OPTIONAL_ENDS = _TABLE | set(_HTML_RULES) | {'html', 'head', 'body', 'p'}
     _P_END = HTML_BLOCKS | HTML_CONTAINERS | {'hr', 'details', 'summary', 'form'}
+    # A start tag that ends a paragraph, or a list item, leaves one outside
+    # these elements open. '#html' is an HTML part of a graphic or a formula.
+    # A wrong end can lose text only where something is hidden. So malformed
+    # XHTML and aria-hidden content keep the first pair, and other chapters
+    # get only the graphic.
+    _BASE_SCOPES = {'button', 'table', 'td', 'th', 'template'}, set()
+    _SCOPES = _BASE_SCOPES[0] | {'#html'}, {'#html'}
+    _HIDDEN_SCOPES = ({'#html', 'applet', 'button', 'marquee', 'object',
+                       'select', 'table', 'template'},) * 2
     # HTML5 ends an open element of the second name at each of these start tags,
     # or at the matching end tag. _P_END and _RULES close the other pairs. The
     # standard's tree construction rules fix this table. Only older versions
@@ -1502,9 +1528,16 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         self.parts = []
         self._open = []
         self._foreign = []
+        self._lacks_end = []
         self._positions = {}
+        self._missing_ends = {}
+        self._rules, self._scopes = (
+            (self._HTML_RULES, self._SCOPES) if self._omit_hidden else (self._RULES, self._BASE_SCOPES))
         self._hidden_depth = None
         self._hidden_by_aria = False
+        # Whether ``hidden``, not aria-hidden, took words from the chapter, and
+        # whether a start tag ended a part of a ruby.
+        self.hidden_text_removed = self.ruby_part_ended = False
         self._labels = ForeignLabelSpacing(html=True)
 
     def _get_flow_tag(self, tag):
@@ -1516,7 +1549,11 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         while len(self._open) > depth:
             tag = self._open.pop()
             self._foreign.pop()
+            self._lacks_end.pop()
             self._positions[tag].pop()
+            html_parts = self._positions.get('#html')
+            if html_parts and html_parts[-1] == len(self._open):
+                html_parts.pop()
             if self._hidden_depth is None:
                 self._labels.end_element(len(self._open) + 1)
                 self.on_end(self._get_flow_tag(tag))
@@ -1578,6 +1615,33 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
                 or tag in ('form', 'select') and bool(self._positions.get(tag))
                 or tag == 'form' and self._is_in_table())
 
+    @staticmethod
+    def _get_end_name(tag):
+        # In HTML5 any heading's end tag ends the open heading.
+        return 'h1' if tag in HTML_HEADINGS else tag
+
+    def _may_lack_end(self, tag):
+        """Return whether the element that starts here may lack its end tag.
+
+        A paragraph or a list item needs none. It ends with its parent at the
+        latest, so it counts only when the parent may lack its own.
+        """
+        first = self._missing_ends.get(self._get_end_name(tag))
+        if first is None or self.getpos() < first:
+            return False
+        return tag not in self._OPTIONAL_ENDS or bool(self._lacks_end) and self._lacks_end[-1]
+
+    def feed(self, data):
+        # Callers feed a whole chapter at once. So the scan finds each start
+        # tag at the position where this parser finds it.
+        if self._omit_hidden and 'hidden' in data.lower():
+            scan = _MissingEndScan()
+            scan.feed(data)
+            if scan.has_hidden:
+                self._missing_ends = scan.get_missing_ends()
+                self._scopes = self._HIDDEN_SCOPES
+        super().feed(data)
+
     def set_cdata_mode(self, elem, **options):
         # Only an HTML title is raw text. HTML5 parses a graphic's title (#3300).
         if self._get_flow_tag(elem) == elem:
@@ -1588,26 +1652,38 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self.on_start(tag, attrs)
             return
         self._close_misnested_hidden(tag)
+        in_aria = self._hidden_depth is not None and self._hidden_by_aria
+        p_scopes, item_scopes = self._BASE_SCOPES if in_aria else self._scopes
         if self._positions.get('p') and tag in self._P_END:
-            self._close_implied({'p'}, {'button', 'table', 'td', 'th', 'template'})
+            self._close_implied({'p'}, p_scopes)
         if tag in HTML_HEADINGS and self._open and self._open[-1] in HTML_HEADINGS:
             self._close_from(len(self._open) - 1)
-        if tag in self._RULES:
-            self._close_implied(*self._RULES[tag])
+        if tag in self._rules:
+            ended, scopes = self._rules[tag]
+            depth = len(self._open)
+            self._close_implied(ended, scopes | item_scopes if tag in ('li', 'dt', 'dd') else scopes)
+            if tag in self.RUBY_PARTS and len(self._open) < depth:
+                self.ruby_part_ended = True
         elif tag in self._TABLE:
             self._close_implied(self._TABLE, {'table'})
         parent = self._open[-1] if self._open else ''
         foreign = is_html_foreign_element(
             tag, parent, parent_is_foreign=bool(self._foreign) and self._foreign[-1])
-        hidden = (is_html_hidden(tag, attrs, foreign=foreign or self._is_left_empty(tag))
+        lacks_end = self._may_lack_end(tag)
+        hidden = (is_html_hidden(tag, attrs, foreign=foreign or lacks_end or self._is_left_empty(tag))
                   if self._omit_hidden else is_aria_hidden(attrs))
         if tag not in HTML_VOID_TAGS:
             if hidden and self._hidden_depth is None:
                 self._hidden_depth = len(self._open)
                 self._hidden_by_aria = is_aria_hidden(attrs)
             self._positions.setdefault(tag, []).append(len(self._open))
+            if foreign and tag in _HTML_INTEGRATION_POINTS and (
+                    tag != 'annotation-xml' or (dict(attrs).get('encoding') or '').lower()
+                    in ('text/html', _XHTML_MEDIA_TYPE)):
+                self._positions.setdefault('#html', []).append(len(self._open))
             self._open.append(tag)
             self._foreign.append(foreign)
+            self._lacks_end.append(lacks_end)
         if self._hidden_depth is None and not hidden:
             if self._positions.get('svg') and tag not in HTML_VOID_TAGS and not self._positions.get('ruby'):
                 self._labels.start_element(len(self._open), '', tag)
@@ -1639,6 +1715,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
                     and not self._positions.get('ruby') and self._labels.consume_text(data)):
                 self.on_text(' ')
             self.on_text(data)
+        elif data.strip() and not self._hidden_by_aria and self.cdata_elem not in HTML_SKIPPED_TAGS:
+            self.hidden_text_removed = True
 
     # Alignment feeds the surviving markup to its usual BeautifulSoup reader.
     # The importer consumes the same events directly, retaining anchor offsets.
@@ -1658,10 +1736,63 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         return 'aria-hidden' in text.lower()
 
     @classmethod
-    def get_visible_markup(cls, markup, *, omit_hidden=False):
+    def read_chapter(cls, markup, *, omit_hidden):
+        """Return a parser that holds what is visible of a whole chapter."""
         parser = cls(html_rcdata=True, omit_hidden=omit_hidden)
         parser.feed(markup)
-        return ''.join(parser.parts)
+        if omit_hidden:
+            # The tokenizer still holds the text of an open text area, or the
+            # text around an entity that the end of the file cuts. Python
+            # 3.10.11 drops the first at close().
+            if parser.cdata_elem == 'textarea':
+                parser.feed('</textarea>')
+            parser.close()
+        return parser
+
+    @classmethod
+    def get_visible_markup(cls, markup):
+        """Return malformed XHTML without its aria-hidden content."""
+        return ''.join(cls.read_chapter(markup, omit_hidden=False).parts)
+
+
+class _MissingEndScan(HtmlFlowParser):
+    """Find the start tags of a text/html chapter that may lack their end tag.
+
+    An end tag goes with the last open start tag of its name. If one is
+    missing, any start tag of that name may be the one it is missing from,
+    beginning with the first that stays open. The tags do not say which.
+    """
+
+    def __init__(self):
+        super().__init__(html_rcdata=True, omit_hidden=False)
+        self._rules, self._scopes = self._HTML_RULES, self._HIDDEN_SCOPES
+        self._starts = {}
+        self.has_hidden = False
+
+    def get_missing_ends(self):
+        """Return the position of the first such start tag of each name."""
+        return {name: starts[0] for name, starts in self._starts.items() if starts}
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        self.has_hidden = self.has_hidden or any(name == 'hidden' for name, _value in attrs)
+        if tag not in HTML_VOID_TAGS:
+            self._starts.setdefault(self._get_end_name(tag), []).append(self.getpos())
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        starts = self._starts.get(self._get_end_name(tag))
+        if starts:
+            starts.pop()
+
+    def handle_data(self, data):
+        """Text ends no element here."""
+
+    def on_start(self, tag, attrs):
+        """Keep no markup."""
+
+    def on_end(self, tag):
+        """Keep no markup."""
 
 
 def _count_decode_marks(text):
@@ -1687,11 +1818,15 @@ class _ExtractionDamageScan(Html5CommentMixin, HTMLParser):
     def __init__(self, raw_text):
         super().__init__()
         self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + raw_text
+        self.html = bool(raw_text)
         self.skipped = self.fallback = 0
         self.ruby = self.reading = False
         self.narrated = 0  # decode marks in narrated text
 
     def handle_starttag(self, tag, attrs):
+        if self.html and tag in HtmlFlowParser.RUBY_PARTS:
+            # In text/html each part of a ruby ends the part before it.
+            self.reading, self.fallback = False, 0
         if tag == _RUBY_TAG and not self.ruby and not self.skipped:
             self.ruby = True
         elif tag == _RUBY_READING_TAG and self.ruby:
@@ -4769,18 +4904,24 @@ def load_epub(path: str | BinaryIO) -> str:
             hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
+        item_hidden = False
+        hidden_text_removed = False
+        visible_text_remains = False
         if not hidden_applies:
             # Give the HTML tokenizer's reading of a text/html chapter to
             # EbookLib. Malformed XHTML keeps its own CDATA and hidden rules.
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
             folded = decoded_text.lower()
-            if (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
-                    or html and ('hidden' in folded or '<![CDATA[' in decoded_text)):
-                decoded_text = HtmlFlowParser.get_visible_markup(decoded_text, omit_hidden=html)
+            projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
+                         or html and ('hidden' in folded or '<![CDATA[' in decoded_text))
+            if projected or html and '<ruby' in folded:
+                chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
+                # EbookLib's parser would nest the next part of a ruby in the
+                # one before it, and drop it with a reading.
+                if projected or chapter.ruby_part_ended:
+                    decoded_text = ''.join(chapter.parts)
+                item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)
-        item_hidden = False
-        hidden_text_removed = False
-        visible_text_remains = False
         if hidden_applies and hidden_scan.omitted:
             item_hidden = hidden_scan.saw_hidden
             hidden_text_removed = hidden_scan.hidden_text_removed
@@ -4840,6 +4981,7 @@ def load_epub(path: str | BinaryIO) -> str:
                 text = ''
         else:
             text = _get_epub_item_text(item)
+            visible_text_remains = bool(text.strip())
         if not (item_hidden and hidden_text_removed
                 and not visible_text_remains):
             # A document is entirely hidden only when hidden omission actually
