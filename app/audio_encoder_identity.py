@@ -22,7 +22,8 @@ from project_scope_files import capture_scope_file
 # the executable into RAM. This is separate from the metadata byte allowance.
 MAX_EXECUTABLE_BYTES = 512 * 1024**2
 MAX_VERSION_BYTES = 64 * 1024
-VersionPart = Annotated[StrictInt, Field(ge=0, le=2**64-1)]
+# A file ID has up to 128 bits (Windows ReFS).
+VersionPart = Annotated[StrictInt, Field(ge=0, le=2**128-1)]
 Digest = Annotated[StrictStr, Field(pattern=r'^[0-9a-f]{64}$')]
 
 

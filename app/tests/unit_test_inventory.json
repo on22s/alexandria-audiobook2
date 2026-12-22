@@ -13214,7 +13214,7 @@
   , "test_merge_group_workflows": [
     "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_every_pr_workflow_also_runs_for_merge_groups"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_matrix_checks_have_unambiguous_names"
-    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_python_3_12_runs_the_linux_jobs_with_its_own_python"
+    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_python_3_12_runs_every_job_with_its_own_python"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_queue_checkouts_use_the_event_ref_and_hints_use_its_base"
   ]
   , "test_merge_integrity": [
@@ -26007,6 +26007,24 @@
     , "tests.test_windows_export_staging_retirement.WindowsRetirementTests.test_partial_creation_and_owner_only_stage_are_recovered"
     , "tests.test_windows_export_staging_retirement.WindowsRetirementTests.test_replaced_empty_stage_is_preserved"
     , "tests.test_windows_export_staging_retirement.WindowsRetirementTests.test_windows_top_level_marker_collision_still_uses_private_stage"
+  ]
+  , "test_windows_file_identity": [
+    "tests.test_windows_file_identity.EveryReaderLoadsTheRuleTests.test_a_started_program_has_the_rule_before_its_first_function_runs"
+    , "tests.test_windows_file_identity.EveryReaderLoadsTheRuleTests.test_every_module_that_reads_an_identity_loads_the_rule"
+    , "tests.test_windows_file_identity.LongFileIdTests.test_a_media_worker_accepts_a_128_bit_file_id"
+    , "tests.test_windows_file_identity.NativeHandleTests.test_a_volume_without_long_ids_keeps_the_short_numbers"
+    , "tests.test_windows_file_identity.NativeHandleTests.test_python_3_10_asks_only_for_the_short_numbers"
+    , "tests.test_windows_file_identity.NativeHandleTests.test_the_native_identity_is_the_one_that_python_reports"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_a_path_and_its_open_file_give_one_version"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_a_real_file_has_one_version_after_a_later_change"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_a_replaced_file_of_the_same_size_and_times_stays_a_different_file"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_a_result_has_the_meaning_that_python_3_10_gave_it"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_file_ids_that_differ_only_above_64_bits_stay_different"
+    , "tests.test_windows_file_identity.OneIdentityTests.test_saved_prompts_and_settings_can_be_read"
+    , "tests.test_windows_file_identity.ReplacedCallTests.test_a_class_can_store_a_call_like_the_built_in"
+    , "tests.test_windows_file_identity.ReplacedCallTests.test_a_second_request_changes_nothing"
+    , "tests.test_windows_file_identity.ReplacedCallTests.test_other_systems_and_older_pythons_keep_their_own_calls"
+    , "tests.test_windows_file_identity.ReplacedCallTests.test_the_standard_library_still_finds_what_each_call_supports"
   ]
   , "test_windows_gold_ci": [
     "tests.test_windows_gold_ci.WindowsGoldCiTests.test_gold_regressions_run_unconditionally_on_windows"

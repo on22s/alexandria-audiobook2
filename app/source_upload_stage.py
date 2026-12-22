@@ -12,6 +12,10 @@ import threading
 import time
 import weakref
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
+
 _stages = weakref.WeakSet()
 _stages_lock = threading.RLock()
 

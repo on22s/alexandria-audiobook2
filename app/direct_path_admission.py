@@ -4,6 +4,10 @@ import os
 from pathlib import Path
 import stat
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
+
 # POSIX owners whose symlinked ancestors are trusted. Only root can create or
 # retarget /var, /tmp or /etc on macOS, or an admin-made symlinked volume.
 TRUSTED_ALIAS_OWNERS = frozenset({0})

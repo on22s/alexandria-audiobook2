@@ -8,9 +8,11 @@ import ctypes
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 from export_staging_directory import StageDirectoryChanged, OWNER_FILE, RECOVERY_FILE
 from audio_take_history import _version
+from windows_file_identity import get_kept_volume_number, is_windows_file_identity_split
 
 
 class _FileTime(ctypes.Structure):
@@ -25,6 +27,12 @@ class _FileInformation(ctypes.Structure):
                 ('index_high', ctypes.c_uint32), ('index_low', ctypes.c_uint32)]
 
 
+class _FileIdInformation(ctypes.Structure):
+    """FILE_ID_INFO: the 64-bit volume number and the 128-bit file ID."""
+    _fields_ = [('volume', ctypes.c_uint64), ('id_low', ctypes.c_uint64),
+                ('id_high', ctypes.c_uint64)]
+
+
 def _api():
     if os.name != 'nt':
         raise StageDirectoryChanged('Native Windows staging cleanup is unavailable')
@@ -34,6 +42,8 @@ def _api():
                          ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
                          ctypes.c_void_p], ctypes.c_void_p),
         'GetFileInformationByHandle': ([ctypes.c_void_p, ctypes.POINTER(_FileInformation)], ctypes.c_int),
+        'GetFileInformationByHandleEx': ([ctypes.c_void_p, ctypes.c_int,
+                                          ctypes.c_void_p, ctypes.c_uint32], ctypes.c_int),
         'SetFileInformationByHandle': ([ctypes.c_void_p, ctypes.c_int,
                                         ctypes.c_void_p, ctypes.c_uint32], ctypes.c_int),
         'CloseHandle': ([ctypes.c_void_p], ctypes.c_int),
@@ -74,8 +84,27 @@ class _Handle:
         info = _FileInformation()
         if not self.api.GetFileInformationByHandle(self.handle, ctypes.byref(info)):
             raise ctypes.WinError(ctypes.get_last_error())
+        if is_windows_file_identity_split():
+            return self._get_information_with_file_id(info)
         return info
 
+    def _get_information_with_file_id(self, info):
+        """Take the volume and the file ID from the source that os.fstat uses from Python 3.12.
+
+        Like os.fstat, keep the short numbers where the volume has no 128-bit IDs
+        (FAT32, exFAT, some network drives), and the short ID where the long one is 0.
+        """
+        long = _FileIdInformation()
+        # FileIdInfo = 18.
+        if not self.api.GetFileInformationByHandleEx(
+                self.handle, 18, ctypes.byref(long), ctypes.sizeof(long)):
+            return info
+        fields = {name: getattr(info, name) for name, _ in info._fields_}
+        fields['volume'] = get_kept_volume_number(long.volume)
+        if long.id_low or long.id_high:
+            file_id = (long.id_high << 64) | long.id_low
+            fields.update(index_high=file_id >> 32, index_low=file_id & 0xFFFFFFFF)
+        return SimpleNamespace(**fields)
 
     def delete(self):
         delete = ctypes.c_ubyte(1)

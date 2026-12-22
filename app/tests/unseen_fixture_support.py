@@ -16,7 +16,7 @@ COMPLETION_DEPENDENCY_MODULES = (
     'publication_source.py', 'adapter_publication.py',
     'audio_take_history.py', 'audio_source_io.py',
     'direct_path_admission.py', 'utils.py',
-    'gpu_stats.py', 'loaded_module_code.py', 'audio_generation_owner.py',
+    'gpu_stats.py', 'loaded_module_code.py', 'windows_file_identity.py', 'audio_generation_owner.py',
     'audio_validation.py', 'export_file_io.py', 'take_metadata_pool.py')
 
 

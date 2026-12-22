@@ -562,6 +562,7 @@ class TestInventoryTests(unittest.TestCase):
             shutil.copyfile(app / 'utils.py', root / 'utils.py')
             shutil.copyfile(app.parent / 'gpu_stats.py', root.parent / 'gpu_stats.py')
             shutil.copyfile(app / 'loaded_module_code.py', root / 'loaded_module_code.py')
+            shutil.copyfile(app / 'windows_file_identity.py', root / 'windows_file_identity.py')
             shutil.copyfile(app / 'skip_registry.py', root / 'skip_registry.py')
             shutil.copyfile(Path(__file__), root / 'tests/test_inventory.py')
             shutil.copyfile(Path(__file__).with_name('test_support.py'), root / 'tests/test_support.py')
