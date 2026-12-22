@@ -5401,7 +5401,7 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
 
     def test_inline_events_label_spacing_and_ruby_title_skip_witnesses(self):
-        # F2: pin _inline_events ruby outside_body/in_svg forwarding and
+        # F2: pin _inline_events ruby in_svg forwarding and
         # mark_empty_boundaries title-skip and depth+1 label spacing behavior.
         import xml.etree.ElementTree as ET
 
@@ -5414,13 +5414,13 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
                 value if kind == 'text' else ' '
                 for kind, value in events if kind in ('text', 'break', 'space'))
 
-        # HM33 / L2378: ruby inside _inline_events must forward outside_body
-        # so a title-only ruby outside <body> does not clear ForeignLabelSpacing._after_label.
+        # HM33 / L2378: text/html never speaks a title outside a graphic (#3300),
+        # so a title-only ruby does not clear ForeignLabelSpacing._after_label.
         ruby_out = ET.fromstring(
             f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha</text></svg>'
             '<ruby><title>OnlyTitle</title></ruby>'
             f'<svg xmlns="{svg}"><text>Beta</text></svg></p>')
-        self.assertEqual('Alpha Beta', flat(ruby_out, er._EXCLUDE_METADATA, outside_body=True))
+        self.assertEqual('Alpha Beta', flat(ruby_out, er._EXCLUDE_METADATA))
 
         # Forwarding in_svg into _collect_ruby_element keeps nested <html><title> spoken.
         ruby_in_svg = ET.fromstring(
@@ -5437,7 +5437,7 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
             f'<p xmlns="{x}"><svg xmlns="{svg}"><text>Alpha<tspan><g/></tspan>Beta</text></svg></p>')
         self.assertEqual(
             'Alpha Beta',
-            flat(empty_g, er._EXCLUDE_METADATA, skip_titles=True, outside_body=False))
+            flat(empty_g, er._EXCLUDE_METADATA, skip_titles=True))
 
         # L2336 Witness A: mark_empty_boundaries must recurse with depth + 1 (not depth + 0,
         # depth | 1, depth / 1, depth // 1, depth * 1, or depth ** 1).

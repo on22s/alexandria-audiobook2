@@ -153,8 +153,14 @@ class EpubStructureTests(unittest.TestCase):
                               toc_links=[('ch1.xhtml', 'Zq')])
         for aligned in (False, True):
             with self.subTest(media='xhtml', aligned=aligned):
-                with self.assertRaisesRegex(ValueError, r'Script entries outside spine coverage .*mapped of 2'):
+                with self.assertRaisesRegex(ValueError, (
+                        r'Script entries outside spine coverage .*mapped of 2.*'
+                        r"audio chunk 2 in book order: 'Para two\.'\.$")):
                     _build(xhtml_raw, ['Para one.', 'Para two.'], qwen=aligned)
+                # The name is a hint, not the whole entry (#3313).
+                with self.assertRaisesRegex(ValueError, "audio chunk 3 in book order: '(word ){16}'\\.$"):
+                    _build(make_epub('<p>Para one.</p><p>Para two.</p>', toc_links=[('ch1.xhtml', 'Zq')]),
+                           ['Para one.', 'Para two.', 'word ' * 20], qwen=aligned)
 
     def test_html_block_inside_body_head_refuses_missing_text(self):
         # Import keeps this paragraph. Treating it as metadata leaves its audio without a target.
@@ -2253,10 +2259,11 @@ class EpubStructureTests(unittest.TestCase):
         # Direct text, child tail, nested text, and script skipping inside folded BODY.
         from epub_readaloud import (_EXCLUDE_METADATA, _XHTML_EXCLUDE, _first_visible_body,
                                     _is_title_element, _repair_leaf_toc_spans, _visible_pieces, _visible_text)
-        # Default skip_titles=False keeps <title> inside _visible_pieces/_visible_text.
-        title_node = ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>')
-        self.assertEqual('Keep', ''.join(_visible_pieces(title_node, _EXCLUDE_METADATA)))
-        self.assertEqual('Keep', _visible_text(title_node, _EXCLUDE_METADATA))
+        # text/html shows a <title> only as the label of a graphic (#3300).
+        title_node = ET.fromstring(f'<p xmlns="{X}"><title>Label.</title>Prose.</p>')
+        for in_svg, spoken in ((False, 'Prose.'), (True, 'Label.Prose.')):
+            self.assertEqual(spoken, ''.join(_visible_pieces(title_node, _EXCLUDE_METADATA, in_svg=in_svg)))
+            self.assertEqual(spoken, _visible_text(title_node, _EXCLUDE_METADATA, in_svg=in_svg))
         # In text/html, non-XHTML <title> inside folded BODY is skipped like HTMLParser;
         # XHTML policies keep the XHTML namespace requirement.
         svg = 'http://www.w3.org/2000/svg'
@@ -2342,17 +2349,17 @@ class EpubStructureTests(unittest.TestCase):
         nt_root, nt_segs, _ = get_xhtml_segments(nested_title_raw, nt_path)
         self.assertEqual(['Real.'], [s['text'] for s in nt_segs])
         self.assertEqual([f'{{{X}}}span', f'{{{X}}}p'], [child.tag for child in nt_root.find(f'.//{{{X}}}body')])
-        # Outside a folded <BODY> in <head>, <title> keeps skip_titles=False during mixed-flow wrapping.
-        for outside_body in ('body', 'BODY'):
-            outside_doc = (
+        # A <title> in an ordinary <body> also stays outside the <p> made for the loose words (#3300).
+        for body_tag in ('body', 'BODY'):
+            ordinary_doc = (
                 f'<html xmlns="{X}"><head><title>T</title></head>'
-                f'<{outside_body}><title>Keep</title>Loose.<p>Real.</p></{outside_body}></html>')
-            outside_raw = make_epub('', media_type='text/html', raw_document=outside_doc, toc_links=[('ch1.xhtml', 'Ch1')])
-            ob_path = get_spine_documents(outside_raw)[4][0]['path']
-            ob_root, _ob_segs, _ = get_xhtml_segments(outside_raw, ob_path)
+                f'<{body_tag}><title>Skip</title>Loose.<p>Real.</p></{body_tag}></html>')
+            ordinary_raw = make_epub('', media_type='text/html', raw_document=ordinary_doc, toc_links=[('ch1.xhtml', 'Ch1')])
+            ob_path = get_spine_documents(ordinary_raw)[4][0]['path']
+            ob_root, ob_segs, _ = get_xhtml_segments(ordinary_raw, ob_path)
+            self.assertEqual(['Loose.', 'Real.'], [s['text'] for s in ob_segs])
             ob_el = ob_root.find(f'.//{{{X}}}body')
-            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
-            self.assertEqual(f'{{{X}}}title', ob_el[0][0].tag)
+            self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ob_el])
         # #3582: lowercase <body> inside <head> also skips <title> during mixed-flow wrapping.
         in_head_lc_doc = (
             f'<html xmlns="{X}"><head><title>T</title>'
@@ -2500,7 +2507,7 @@ class EpubStructureTests(unittest.TestCase):
         _nh_root, nh_segs, _ = get_xhtml_segments(non_html_raw, nh_path, legacy_bodyless_root=True)
         self.assertEqual(['Loose.', 'One.'], [s['text'] for s in nh_segs])
         # Uppercase <HTML> root folds for loose-flow wrapping, and a direct <title> child
-        # beside <body> keeps _get_loose_flow_root's default skip_titles=False.
+        # beside <body> stays outside the <p> made for the loose words.
         upper_html = f'<HTML xmlns="{X}"><HEAD><TITLE>T</TITLE></HEAD>Loose.<BODY><p>Body.</p></BODY></HTML>'
         upper_html_raw = make_epub('', media_type='text/html', raw_document=upper_html, toc_links=[('ch1.xhtml', 'Zq')])
         uh_path = get_spine_documents(upper_html_raw)[4][0]['path']
@@ -2990,10 +2997,10 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual([f'{{{X}}}title', f'{{{X}}}body'], [c.tag for c in root_to])
         self.assertEqual(['Body.'], [s['text'] for s in segs_to])
         self.assertEqual(f'{{{X}}}p', segs_to[0]['element'].tag)
-        # Loose text on <html> before <body><title>Keep</title></body> resets outside_body on <body>.
+        # A <title> inside <body> is as silent as one beside it (#3300).
         from epub_readaloud import _EXCLUDE_METADATA, _visible_text
-        reset_root = ET.fromstring(f'<html xmlns="{X}">Loose.<body><title>Keep</title></body></html>')
-        self.assertEqual('Loose. Keep', _visible_text(reset_root, _EXCLUDE_METADATA))
+        body_title_root = ET.fromstring(f'<html xmlns="{X}">Loose.<body><title>Skip</title></body></html>')
+        self.assertEqual('Loose.', _visible_text(body_title_root, _EXCLUDE_METADATA))
 
     def test_three_way_html_xhtml_differential_parity_matrix(self):
         # >= 40 synthetic text/html and application/xhtml+xml edge shapes verifying
@@ -3017,7 +3024,7 @@ class EpubStructureTests(unittest.TestCase):
             ('text/html', f'<html xmlns="{X}"><head><body/></head>Loose.</html>'),
             ('text/html', f'<html xmlns="{X}"><head><BODY aria-hidden="true"><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
             ('text/html', f'<html xmlns="{X}"><head aria-hidden="true"><BODY><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
-            ('text/html', f'<html xmlns="{X}"><head><BODY hidden=""><p>Visible.</p></BODY></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY hidden=""><p>No.</p></BODY></head><body><p>Out.</p></body></html>'),
             # text/html: #3582 title elements in various positions
             ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><title>Keep</title><p>Lower.</p></body></head></html>'),
             ('text/html', f'<html xmlns="{X}"><head><title>T</title><BODY><TITLE>Keep</TITLE><p>Upper.</p></BODY></head></html>'),
@@ -3036,7 +3043,7 @@ class EpubStructureTests(unittest.TestCase):
             ('text/html', f'<html xmlns="{X}"><head><title>T</title></head>Loose.<body><p>Body.</p></body></html>'),
             ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p>Body.</p></body>Loose.</html>'),
             ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><BODY><P>One.</P><P>Two.</P></BODY></html>'),
-            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p hidden="">Shown.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p hidden="">Hidden.</p><p>Shown.</p></body></html>'),
             ('text/html', f'<html xmlns="{X}"><head><title>T</title></head><body><p aria-hidden="true">Hidden.</p><p>Shown.</p></body></html>'),
             # application/xhtml+xml variants
             ('application/xhtml+xml', f'<html xmlns="{X}"><head><title>T</title></head><body><p>One.</p><p>Two.</p></body></html>'),
@@ -3197,37 +3204,41 @@ class EpubStructureTests(unittest.TestCase):
         )
         ops = 'http://www.idpf.org/2007/ops'
 
-        # 1. _visible_pieces / _visible_text: uppercase HTML, < 'body' & > 'body' outside_body propagation.
+        # 1. _visible_text: a <title> is silent in any case and under any HTML parent.
         self.assertEqual('Loose.', _visible_text(
             ET.fromstring(f'<HTML xmlns="{X}"><TITLE>Keep</TITLE>Loose.</HTML>'), _EXCLUDE_METADATA))
         self.assertEqual('Loose.', _visible_text(
             ET.fromstring(f'<html xmlns="{X}"><article><title>No1</title></article>'
                           '<div><title>No2</title></div>Loose.</html>'), _EXCLUDE_METADATA))
 
-        # 2. _collect_ruby_element: default skip_titles=False, keyword-only, uppercase TITLE, script, hidden.
-        ruby_title = ET.fromstring(f'<ruby xmlns="{X}"><title>Keep</title>Base</ruby>')
-        self.assertEqual('KeepBase', _collect_ruby_element(ruby_title, _EXCLUDE_METADATA).get_spoken_text())
+        # 2. _collect_ruby_element: the title rule, uppercase TITLE, script, hidden.
+        ruby_title = ET.fromstring(f'<ruby xmlns="{X}"><title>Label</title>Base</ruby>')
+        self.assertEqual('Base', _collect_ruby_element(ruby_title, _EXCLUDE_METADATA).get_spoken_text())
+        self.assertEqual('LabelBase', _collect_ruby_element(
+            ruby_title, _EXCLUDE_METADATA, in_svg=True).get_spoken_text())
         self.assertEqual('Base', _collect_ruby_element(
             ruby=ET.fromstring(f'<ruby xmlns="{X}"><TITLE>No</TITLE>Base</ruby>'),
-            excluded_tags=_EXCLUDE_METADATA, skip_titles=True).get_spoken_text())
+            excluded_tags=_EXCLUDE_METADATA, skip_titles=True, in_svg=True).get_spoken_text())
         self.assertEqual('Base', _collect_ruby_element(
             ET.fromstring(f'<ruby xmlns="{X}"><script>No</script>Base</ruby>'),
             _EXCLUDE_METADATA).get_spoken_text())
-        self.assertEqual('Base', _collect_ruby_element(
-            ET.fromstring(f'<ruby xmlns="{X}"><span hidden="">No</span>Base</ruby>'),
-            _XHTML_EXCLUDE).get_spoken_text())
-        self.assertEqual('ShowBase', _collect_ruby_element(
-            ET.fromstring(f'<ruby xmlns="{X}"><span hidden="">Show</span>Base</ruby>'),
-            _EXCLUDE_METADATA).get_spoken_text())
+        for policy in (_XHTML_EXCLUDE, _EXCLUDE_METADATA):
+            self.assertEqual('Base', _collect_ruby_element(
+                ET.fromstring(f'<ruby xmlns="{X}"><span hidden="">No</span>Base</ruby>'),
+                policy).get_spoken_text())
 
-        # 3. _get_visible_label_text: propagates segment skip_titles for ruby fallback labels.
-        rb_el = ET.fromstring(f'<p xmlns="{X}"><ruby><title>No</title>山<rt>やま</rt></ruby> path.</p>')
-        self.assertEqual('山 path.', _get_visible_label_text(
-            {'element': rb_el, 'text': 'やま path.', 'skip_titles': True}, 'text/html'))
+        # 3. _get_visible_label_text: propagates segment skip_titles and in_svg for ruby fallback labels.
+        rb_el = ET.fromstring(f'<p xmlns="{X}"><ruby><title>Label</title>山<rt>やま</rt></ruby> path.</p>')
+        for flags, label in (({}, '山 path.'), ({'in_svg': True}, 'Label山 path.'),
+                             ({'in_svg': True, 'skip_titles': True}, '山 path.')):
+            self.assertEqual(label, _get_visible_label_text(
+                {'element': rb_el, 'text': 'やま path.', **flags}, 'text/html'))
 
         # 4. _direct_pieces & _has_direct_text: defaults, uppercase HTML, is_root=False, tag comparisons, whitespace.
-        self.assertEqual('Keep', _direct_pieces(
-            ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>'), excluded_tags=_EXCLUDE_METADATA))
+        for in_svg, spoken in ((False, ''), (True, 'Label')):
+            self.assertEqual(spoken, _direct_pieces(
+                ET.fromstring(f'<p xmlns="{X}"><title>Label</title></p>'),
+                excluded_tags=_EXCLUDE_METADATA, in_svg=in_svg))
         self.assertEqual('Yes', _direct_pieces(
             ET.fromstring(f'<p xmlns="{X}"><script>No</script>Yes</p>')))
         self.assertEqual('Yes', _direct_pieces(
@@ -3237,15 +3248,15 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual('Yes', _direct_pieces(
             ET.fromstring(f'<html xmlns="{X}"><a><title>No1</title></a>'
                           '<span><title>No2</title></span>Yes</html>'), excluded_tags=_EXCLUDE_METADATA))
-        self.assertEqual('Keep', _direct_pieces(
-            ET.fromstring(f'<body xmlns="{X}"><title>Keep</title></body>'),
-            excluded_tags=_EXCLUDE_METADATA, outside_body=True))
+        self.assertEqual('', _direct_pieces(
+            ET.fromstring(f'<body xmlns="{X}"><title>No</title></body>'), excluded_tags=_EXCLUDE_METADATA))
         self.assertFalse(_has_direct_text(ET.fromstring(f'<p xmlns="{X}">   </p>')))
 
         # 5. _get_flow_segments: hidden attr in head div, nested <HEAD>, uppercase <TITLE>, < 'body' & > 'body',
         #    body<title><p>, block-only <p><title>, non-block wrapper <span>, direct skip_titles=True.
         hb_cases = (
-            (f'<html xmlns="{X}"><head><div hidden=""><BODY><p>Vis.</p></BODY></div></head></html>', ['Vis.']),
+            (f'<html xmlns="{X}"><head><div hidden=""><BODY><p>No.</p></BODY></div>'
+             '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><article><p>No1.</p></article><div><p>No2.</p></div>'
              '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><TITLE><BODY><p>No.</p></BODY></TITLE>'
@@ -3253,8 +3264,9 @@ class EpubStructureTests(unittest.TestCase):
             (f'<html xmlns="{X}"><head><HEAD><BODY><p>Yes.</p></BODY></HEAD></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><BODY><p><title>No</title></p><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><BODY><span><p><title>No</title>Yes.</p></span></BODY></head></html>', ['Yes.']),
-            (f'<html xmlns="{X}"><body><title><p>Keep.</p></title></body></html>', ['Keep.']),
-            (f'<html xmlns="{X}"><body><section><title><p>Keep.</p></title></section></body></html>', ['Keep.']),
+            (f'<html xmlns="{X}"><body><title><p>No.</p></title><p>Yes.</p></body></html>', ['Yes.']),
+            (f'<html xmlns="{X}"><body><section><title><p>No.</p></title></section><p>Yes.</p></body></html>',
+             ['Yes.']),
             (f'<html xmlns="{X}"><article><title><p>No1.</p></title></article>'
              '<section><title><p>No2.</p></title></section>'
              '<div><title><p>No3.</p></title></div>'
@@ -3266,27 +3278,26 @@ class EpubStructureTests(unittest.TestCase):
                 path = get_spine_documents(raw)[4][0]['path']
                 self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(raw, path)[1]])
 
-        p_title = ET.fromstring(f'<p xmlns="{X}"><title>Keep</title></p>')
-        self.assertEqual(['Keep'], [s['text'] for s in _get_flow_segments(
-            p_title, p_title, True, False, _EXCLUDE_METADATA)])
-        p_hidden = ET.fromstring(f'<p xmlns="{X}" hidden="">Shown.</p>')
-        self.assertEqual(['Shown.'], [s['text'] for s in _get_flow_segments(
-            p_hidden, p_hidden, True, False, _EXCLUDE_METADATA)])
-        hd_hidden = ET.fromstring(f'<html xmlns="{X}"><head><div hidden=""><BODY><p>Vis.</p></BODY></div></head></html>')
-        self.assertEqual(['Vis.'], [s['text'] for s in _get_flow_segments(
-            hd_hidden, hd_hidden, True, False, _EXCLUDE_METADATA)])
-        t_start = ET.fromstring(f'<title xmlns="{X}"><p>Keep.</p></title>')
-        self.assertEqual(['Keep.'], [s['text'] for s in _get_flow_segments(
-            t_start, t_start, True, False, _EXCLUDE_METADATA)])
-        b_skip = ET.fromstring(f'<body xmlns="{X}"><p><title>No</title>Yes.</p></body>')
-        self.assertEqual(['Yes.'], [s['text'] for s in _get_flow_segments(
-            b_skip, b_skip, True, False, _EXCLUDE_METADATA, skip_titles=True)])
+        # The start element of a walk follows the same rules as its descendants.
+        for markup, expected in (
+                (f'<p xmlns="{X}"><title>No</title></p>', []),
+                (f'<p xmlns="{X}" hidden="">No.</p>', []),
+                (f'<html xmlns="{X}"><head><div hidden=""><BODY><p>No.</p></BODY></div></head></html>', []),
+                (f'<title xmlns="{X}"><p>No.</p></title>', []),
+                (f'<body xmlns="{X}"><p><title>No</title>Yes.</p></body>', ['Yes.'])):
+            start = ET.fromstring(markup)
+            with self.subTest(start=markup):
+                self.assertEqual(expected, [s['text'] for s in _get_flow_segments(
+                    start, start, True, False, _EXCLUDE_METADATA)])
 
-        # 6. _get_loose_flow_root: section >= 'html' keeps <title>/<script> in <p>; html wraps <span>.
-        sec_title = ET.fromstring(f'<section xmlns="{X}"><title>Keep</title>Loose.<p>Block.</p></section>')
+        # 6. _get_loose_flow_root: <section> keeps <script> and a graphic's <title> in <p>, and a page
+        #    <title> outside it; html wraps <span>.
+        sec_title = ET.fromstring(f'<section xmlns="{X}"><title>Label</title>Loose.<p>Block.</p></section>')
         proj_sec = _get_loose_flow_root(sec_title, _EXCLUDE_METADATA)
-        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_sec])
-        self.assertEqual(f'{{{X}}}title', proj_sec[0][0].tag)
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_sec])
+        proj_label = _get_loose_flow_root(sec_title, _EXCLUDE_METADATA, in_svg=True)
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_label])
+        self.assertEqual(f'{{{X}}}title', proj_label[0][0].tag)
         sec_script = ET.fromstring(f'<section xmlns="{X}"><script>s</script>Loose.<p>Block.</p></section>')
         proj_scr = _get_loose_flow_root(sec_script, _EXCLUDE_METADATA)
         self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_scr])
@@ -3313,17 +3324,17 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual(['Loose.', 'Out.'], [s['text'] for s in xlb_segs])
         self.assertEqual([f'{{{X}}}head', f'{{{X}}}p', f'{{{X}}}body'], [c.tag for c in xlb_root])
         for wrap in ('article', 'div'):
-            hd_wrap = f'<html xmlns="{X}"><head><{wrap}><title>Keep</title>Loose.<p>B.</p></{wrap}></head><body><p>Out.</p></body></html>'
+            hd_wrap = f'<html xmlns="{X}"><head><{wrap}><title>Skip</title>Loose.<p>B.</p></{wrap}></head><body><p>Out.</p></body></html>'
             raw_hw = make_epub('', media_type='text/html', raw_document=hd_wrap, toc_links=[('ch1.xhtml', 'Zq')])
             hw_root, _, _ = get_xhtml_segments(raw_hw, get_spine_documents(raw_hw)[4][0]['path'])
             hw_el = hw_root.find(f'.//{{{X}}}{wrap}')
             self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in hw_el])
-            bd_wrap = f'<html xmlns="{X}"><body><{wrap}><title>Keep</title>Loose.<p>B.</p></{wrap}></body></html>'
+            bd_wrap = f'<html xmlns="{X}"><body><{wrap}><title>Skip</title>Loose.<p>B.</p></{wrap}></body></html>'
             raw_bw = make_epub('', media_type='text/html', raw_document=bd_wrap, toc_links=[('ch1.xhtml', 'Zq')])
-            bw_root, _, _ = get_xhtml_segments(raw_bw, get_spine_documents(raw_bw)[4][0]['path'])
+            bw_root, bw_segs, _ = get_xhtml_segments(raw_bw, get_spine_documents(raw_bw)[4][0]['path'])
             bw_el = bw_root.find(f'.//{{{X}}}{wrap}')
-            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in bw_el])
-            self.assertEqual(f'{{{X}}}title', bw_el[0][0].tag)
+            self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in bw_el])
+            self.assertEqual(['Loose.', 'B.'], [s['text'] for s in bw_segs])
 
         # 8. _inline_events ruby skip_titles=True in aligned multi-sentence export & SVG ruby label spacing.
         from epub_readaloud import _inline_events
@@ -3409,12 +3420,11 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual(['two.xhtml'], [a.get('href') for a in landmarks.iter(f'{{{X}}}a')])
 
     def test_readalong_edge_round2_regressions_and_hardening(self):
-        """Cover round-2 SVG title, outside_body propagation, nested TOC repair, nits, and mutant witnesses."""
+        """Cover round-2 SVG title, titles outside the body, nested TOC repair, nits, and mutant witnesses."""
         import epub_readaloud as _er
         from epub_readaloud import (
             _EXCLUDE_METADATA, _collect_ruby_element, _first_visible_body,
-            _get_chapter_segments, _get_extracted_segment_texts,
-            _get_toc_list_error, _get_visible_label_text, _inline_events,
+            _get_chapter_segments, _get_toc_list_error, _get_visible_label_text, _inline_events,
             _repair_toc_list, _visible_text, get_xhtml_segments,
         )
         from routers.script import extract_epub_text
@@ -3485,9 +3495,9 @@ class EpubStructureTests(unittest.TestCase):
                     built, _ = _build(raw, ['Zq'] + expected_chunks, qwen=qwen)
                     self.assertTrue(_clips(built)[0])
 
-        # 2. F2: outside_body propagates through _FLOW_BLOCKS, _get_loose_flow_root,
-        #    and all downstream segment consumers (_inline_events, _get_extracted_segment_texts,
-        #    _get_visible_label_text, _collect_ruby_element).
+        # 2. F2: a <title> outside <body> stays silent in _FLOW_BLOCKS, _get_loose_flow_root,
+        #    and all downstream segment consumers (_inline_events, _get_visible_label_text,
+        #    _collect_ruby_element).
         outside_cases = [
             (
                 'span_title_before_body',
@@ -3551,18 +3561,15 @@ class EpubStructureTests(unittest.TestCase):
                     built, _ = _build(raw, ['Zq'] + expected_chunks, qwen=qwen)
                     self.assertTrue(_clips(built)[0])
 
-        # Direct consumer checks for outside_body:
-        # _get_extracted_segment_texts (CDATA + outside_body), _get_visible_label_text (ruby + outside_body),
-        # _collect_ruby_element (outside_body vs svg reset), _inline_events (outside_body + html/svg/empty).
-        cdata_out_str = (
-            f'<html xmlns="{X}"><p><title>Keep</title><![CDATA[Raw]]> After.</p>'
-            '<body><p>Body.</p></body></html>')
-        cdata_out_epub = make_epub('', media_type='text/html', raw_document=cdata_out_str)
-        root_co, segs_co, _ = get_xhtml_segments(cdata_out_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        self.assertTrue(segs_co[0].get('outside_body'))
-        ext_co = _get_extracted_segment_texts(
-            cdata_out_str.encode('utf-8'), 'OEBPS/ch1.xhtml', root_co, segs_co)
-        self.assertEqual('After.', ext_co[segs_co[0]['element']])
+        # Direct consumer checks for a title outside a graphic: segment text beside CDATA,
+        # _get_visible_label_text (ruby), _collect_ruby_element (html vs svg title),
+        # _inline_events (html/svg/empty).
+        cdata_out_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><p><title>Skip</title><![CDATA[Raw]]> After.</p>'
+                         '<body><p>Body.</p></body></html>')
+        _, segs_co, _ = get_xhtml_segments(cdata_out_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual(['After.', 'Body.'], [s['text'] for s in segs_co])
 
         ruby_out_epub = make_epub(
             '', media_type='text/html',
@@ -3575,7 +3582,7 @@ class EpubStructureTests(unittest.TestCase):
             f'<ruby xmlns="{X}"><title>No</title><svg xmlns="{svg}"><title>Yes</title></svg>山</ruby>')
         self.assertEqual(
             'Yes山',
-            _collect_ruby_element(ruby_svg, _EXCLUDE_METADATA, outside_body=True).get_spoken_text())
+            _collect_ruby_element(ruby_svg, _EXCLUDE_METADATA).get_spoken_text())
         self.assertEqual(
             '山',
             _collect_ruby_element(ruby_svg, _EXCLUDE_METADATA, skip_titles=True).get_spoken_text())
@@ -3583,7 +3590,7 @@ class EpubStructureTests(unittest.TestCase):
         svg_out_p = ET.fromstring(
             f'<p xmlns="{X}"><title>No</title><svg xmlns="{svg}"><title>Yes</title>'
             '<g><title/></g><text>G</text></svg></p>')
-        ev_out = _inline_events(svg_out_p, _EXCLUDE_METADATA, outside_body=True)
+        ev_out = _inline_events(svg_out_p, _EXCLUDE_METADATA)
         flat_out = ''.join(v if k == 'text' else ' ' for k, v in ev_out if k in ('text', 'break', 'space'))
         self.assertEqual('Yes G', ' '.join(flat_out.split()))
         html_direct = ET.fromstring(
@@ -3592,9 +3599,9 @@ class EpubStructureTests(unittest.TestCase):
         flat_html = ''.join(v if k == 'text' else ' ' for k, v in ev_html if k in ('text', 'break', 'space'))
         self.assertEqual('Yes Hi.', ' '.join(flat_html.split()))
 
-        # Kill M18 (_process svg reset), M21 (_BLOCK no-block emit outside_body),
-        # M22/M26 (_has_mixed_flow outside_body), M25 (get_xhtml_segments svg reset),
-        # and M31 (_sentence_rows_for_segment outside_body).
+        # A title in a graphic is a label for _process (M18) and get_xhtml_segments (M25). Elsewhere
+        # it is silent for a block with no other text (M21), _has_mixed_flow (M22) and
+        # _sentence_rows_for_segment (M31).
         m18_epub = make_epub(
             '', media_type='text/html',
             raw_document=f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
@@ -3635,19 +3642,17 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual(3, len(_clips(m31_built)[0]))
 
         # 3. F3 + N1: All 6 surviving mutant witnesses & _first_visible_body skip_titles=True.
-        # M05: _visible_pieces ruby outside_body
+        # M05: _visible_pieces ruby beside a silent title
         m05_root = ET.fromstring(f'<html xmlns="{X}"><ruby><title>Keep</title>山</ruby></html>')
         self.assertEqual('山', _visible_text(m05_root, _EXCLUDE_METADATA))
 
-        # M07: _get_extracted_segment_texts skip_titles=True inside <head><body>
-        m07_str = (
-            f'<html xmlns="{X}"><head><title>T</title><body>'
-            '<p><title>Keep</title><![CDATA[Raw]]> After.</p></body></head></html>')
-        m07_epub = make_epub('', media_type='text/html', raw_document=m07_str)
-        m07_root, m07_segs, _ = get_xhtml_segments(m07_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        m07_ext = _get_extracted_segment_texts(
-            m07_str.encode('utf-8'), 'OEBPS/ch1.xhtml', m07_root, m07_segs)
-        self.assertEqual(['After.'], list(m07_ext.values()))
+        # M07: a title and CDATA inside <head><body>
+        m07_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><head><title>T</title><body>'
+                         '<p><title>Skip</title><![CDATA[Raw]]> After.</p></body></head></html>')
+        _, m07_segs, _ = get_xhtml_segments(m07_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual(['After.'], [s['text'] for s in m07_segs])
 
         # M23: _get_chapter_segments must not fall back to raw head-body in text/html
         m23_root = ET.fromstring(
@@ -3720,8 +3725,7 @@ class EpubStructureTests(unittest.TestCase):
     def test_readalong_edge_phase2_mutation_kills(self):
         """Kill all non-equivalent fermut and Cosmic Ray survivors from HF round-2 mutation run."""
         from epub_readaloud import (
-            _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element,
-            _get_extracted_segment_texts, _get_flow_segments,
+            _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element, _get_flow_segments,
             _get_loose_flow_root, _get_toc_list_error, _has_direct_text, _has_mixed_flow,
             _inline_events, _repair_toc_list, _visible_pieces, _visible_text,
             get_xhtml_segments,
@@ -3740,20 +3744,19 @@ class EpubStructureTests(unittest.TestCase):
             ET.fromstring(f'<html xmlns="{X}"><script>No</script>Hi.<body><p>B</p></body></html>'))
         self.assertEqual([f'{{{X}}}script', f'{{{X}}}p', f'{{{X}}}body'], [c.tag for c in loose_default])
 
-        # L594: _get_extracted_segment_texts passes _EXCLUDE_METADATA (skips <script> / HTML metadata)
-        cdata_meta_str = (
-            f'<html xmlns="{X}"><body><p><script>No</script><![CDATA[Raw]]>Keep.</p></body></html>')
-        cdata_meta_epub = make_epub('', media_type='text/html', raw_document=cdata_meta_str)
-        cm_root, cm_segs, _ = get_xhtml_segments(cdata_meta_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        cm_ext = _get_extracted_segment_texts(cdata_meta_str.encode('utf-8'), 'OEBPS/ch1.xhtml', cm_root, cm_segs)
-        self.assertEqual(['Keep.'], list(cm_ext.values()))
+        # A script and the CDATA comment after it are both silent.
+        cdata_meta_epub = make_epub(
+            '', media_type='text/html',
+            raw_document=f'<html xmlns="{X}"><body><p><script>No</script><![CDATA[Raw]]>Keep.</p></body></html>')
+        _, cm_segs, _ = get_xhtml_segments(cdata_meta_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual(['Keep.'], [s['text'] for s in cm_segs])
 
-        # L670: _collect_ruby_element resets outside_body on <body> and only when excluded_tags is _EXCLUDE_METADATA
-        ruby_body = ET.fromstring(f'<ruby xmlns="{X}"><body><title>Yes</title></body>山</ruby>')
-        self.assertEqual('Yes山', _collect_ruby_element(ruby_body, _EXCLUDE_METADATA, outside_body=True).get_spoken_text())
+        # L670: _collect_ruby_element skips a <body> title, and XHTML skips an SVG title too
+        ruby_body = ET.fromstring(f'<ruby xmlns="{X}"><body><title>No</title></body>山</ruby>')
+        self.assertEqual('山', _collect_ruby_element(ruby_body, _EXCLUDE_METADATA).get_spoken_text())
         ruby_svg_xhtml = ET.fromstring(
             f'<ruby xmlns="{X}"><svg xmlns="{svg}"><title>XhtmlT</title></svg>山</ruby>')
-        self.assertEqual('山', _collect_ruby_element(ruby_svg_xhtml, _XHTML_EXCLUDE, outside_body=True).get_spoken_text())
+        self.assertEqual('山', _collect_ruby_element(ruby_svg_xhtml, _XHTML_EXCLUDE).get_spoken_text())
 
         # L920, L921, L930: _get_flow_segments tag=='html' forwards el_skip_titles
         html_svg_p = ET.fromstring(f'<html xmlns="{X}"><svg xmlns="{svg}"><title>Skip</title></svg><p>After.</p></html>')
@@ -3768,15 +3771,18 @@ class EpubStructureTests(unittest.TestCase):
         segs_nhb = _get_flow_segments(nested_html_hb, nested_html_hb, True, False, _EXCLUDE_METADATA)
         self.assertEqual(['Hi.'], [s['text'] for s in segs_nhb])
 
-        # L949: _has_mixed_flow default skip_titles=False, outside_body=False
-        self.assertTrue(_has_mixed_flow(ET.fromstring(f'<div xmlns="{X}"><title>T</title><p>P</p></div>'), _EXCLUDE_METADATA))
+        # L949: only a graphic's title is prose for _has_mixed_flow
+        title_div = ET.fromstring(f'<div xmlns="{X}"><title>T</title><p>P</p></div>')
+        for in_svg in (False, True):
+            self.assertIs(in_svg, _has_mixed_flow(title_div, _EXCLUDE_METADATA, in_svg=in_svg))
 
-        # L1161: non-<html> XHTML root starts mixed-flow pass with outside_body=False
+        # L1161: a <title> under a non-<html> XHTML root is silent as well
         div_root_epub = make_epub(
             '', media_type='text/html',
-            raw_document=f'<div xmlns="{X}"><title>Keep</title><p>P</p></div>')
-        dr_root, _, _ = get_xhtml_segments(div_root_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in dr_root])
+            raw_document=f'<div xmlns="{X}"><title>Skip</title><p>P</p></div>')
+        dr_root, dr_segs, _ = get_xhtml_segments(div_root_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p'], [c.tag for c in dr_root])
+        self.assertEqual(['P'], [s['text'] for s in dr_segs])
 
         # L1179: get_xhtml_segments skip_titles requires el_tag == 'body' (not <head> or <article>)
         for tag_in_head in ('head', 'article'):
@@ -3792,25 +3798,20 @@ class EpubStructureTests(unittest.TestCase):
             self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in d_h])
 
         # L2294, L2333, L2336, L2340, L2342, L2344, L2368, L2378, L2382: _inline_events hardening
-        # Default outside_body=False keeps <title> in <p>
-        ev_def = _inline_events(ET.fromstring(f'<p xmlns="{X}"><title>Keep</title>Hi.</p>'), _EXCLUDE_METADATA)
-        self.assertEqual('KeepHi.', ''.join(v for k, v in ev_def if k == 'text'))
+        # Only a graphic's <title> is read
+        title_p = ET.fromstring(f'<p xmlns="{X}"><title>Label</title>Hi.</p>')
+        for in_svg, spoken in ((False, 'Hi.'), (True, 'LabelHi.')):
+            ev_def = _inline_events(title_p, _EXCLUDE_METADATA, in_svg=in_svg)
+            self.assertEqual(spoken, ''.join(v for k, v in ev_def if k == 'text'))
         # L2340: uppercase <HTML> lowercased via _flow_name(node.tag, excluded)
         ev_uc_html = _inline_events(ET.fromstring(f'<HTML xmlns="{X}"><title>No</title>Hi.</HTML>'), _EXCLUDE_METADATA)
         self.assertEqual('Hi.', ''.join(v for k, v in ev_uc_html if k == 'text'))
-        # L2342: node_tag <= 'html' must NOT set outside_body on <div>
-        ev_div = _inline_events(ET.fromstring(f'<div xmlns="{X}"><title>Keep</title>Hi.</div>'), _EXCLUDE_METADATA)
-        self.assertEqual('KeepHi.', ''.join(v for k, v in ev_div if k == 'text'))
-        # L2344: <body> root resets outside_body inside _inline_events
-        ev_html_body = _inline_events(
-            ET.fromstring(f'<body xmlns="{X}"><title>Keep</title>Hi.</body>'),
-            _EXCLUDE_METADATA, outside_body=True)
-        self.assertEqual('KeepHi.', ''.join(v for k, v in ev_html_body if k == 'text'))
-        # L2382: walk forwards outside_body into nested <span>
-        ev_span_out = _inline_events(
-            ET.fromstring(f'<p xmlns="{X}"><span><title>No</title>Hi.</span></p>'),
-            _EXCLUDE_METADATA, outside_body=True)
-        self.assertEqual('Hi.', ''.join(v for k, v in ev_span_out if k == 'text'))
+        # L2342, L2344, L2382: the root element and a nested <span> make no difference
+        for markup in (f'<div xmlns="{X}"><title>No</title>Hi.</div>',
+                       f'<body xmlns="{X}"><title>No</title>Hi.</body>',
+                       f'<p xmlns="{X}"><span><title>No</title>Hi.</span></p>'):
+            ev_root = _inline_events(ET.fromstring(markup), _EXCLUDE_METADATA)
+            self.assertEqual('Hi.', ''.join(v for k, v in ev_root if k == 'text'))
         # L2333, L2336, L2368: mark_empty_boundaries depth+1 and skip_titles inside <svg><text>A<tspan><title/></tspan>B</text></svg>
         svg_empty_t = ET.fromstring(
             f'<p xmlns="{X}"><svg xmlns="{svg}"><text>A<tspan><title/></tspan>B</text></svg></p>')
@@ -3834,28 +3835,30 @@ class EpubStructureTests(unittest.TestCase):
         self.assertTrue(_repair_toc_list(lt_ns_nav))
         self.assertIsNone(_get_toc_list_error(lt_ns_nav))
 
-    def test_svg_nested_html_title_preserved_and_title_skip_state_hardening(self):
-        # F1 + N1: consolidated _get_title_skip_state tracks (outside_body, in_svg)
-        # so nested <html> inside <svg> never suppresses <title> in text/html.
+    def test_svg_nested_html_title_preserved_and_title_rule_hardening(self):
+        # F1 + N1: in text/html a nested <html> inside <svg> never suppresses <title>.
         from epub_readaloud import (
             _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element,
-            _direct_pieces, _get_extracted_segment_texts, _get_flow_segments,
-            _get_loose_flow_root, _get_title_skip_state, _get_visible_label_text,
-            _has_mixed_flow, _inline_events, _visible_pieces, _visible_text,
-            get_normalized_words,
+            _direct_pieces, _get_flow_segments, _get_loose_flow_root,
+            _get_visible_label_text, _has_mixed_flow, _inline_events,
+            _is_skipped_title, _visible_pieces, _visible_text, get_normalized_words,
         )
         from tests.test_epub_hidden_attribute import _load_bytes
         svg = 'http://www.w3.org/2000/svg'
 
-        # 1. Direct state-transition table for _get_title_skip_state.
-        self.assertEqual((True, False), _get_title_skip_state('html', _EXCLUDE_METADATA, False, False))
-        self.assertEqual((False, True), _get_title_skip_state('svg', _EXCLUDE_METADATA, True, False))
-        self.assertEqual((False, True), _get_title_skip_state('html', _EXCLUDE_METADATA, False, True))
-        self.assertEqual((False, False), _get_title_skip_state('body', _EXCLUDE_METADATA, True, False))
-        self.assertEqual((False, True), _get_title_skip_state('body', _EXCLUDE_METADATA, False, True))
-        self.assertEqual((True, False), _get_title_skip_state('div', _EXCLUDE_METADATA, True, False))
-        self.assertEqual((False, False), _get_title_skip_state('html', _XHTML_EXCLUDE, False, False))
-        self.assertEqual((True, False), _get_title_skip_state('svg', _XHTML_EXCLUDE, True, False))
+        # 1. Direct table for _is_skipped_title. In XHTML the exclusion list decides instead.
+        for tag, policy, skip_titles, in_svg, skipped in (
+                (f'{{{X}}}title', _EXCLUDE_METADATA, False, False, True),
+                (f'{{{X}}}title', _EXCLUDE_METADATA, False, True, False),
+                (f'{{{X}}}title', _EXCLUDE_METADATA, True, True, True),
+                (f'{{{svg}}}title', _EXCLUDE_METADATA, False, True, False),
+                (f'{{{svg}}}title', _EXCLUDE_METADATA, True, True, True),
+                (f'{{{X}}}div', _EXCLUDE_METADATA, True, False, False),
+                (f'{{{X}}}title', _XHTML_EXCLUDE, False, False, False),
+                (f'{{{X}}}title', _XHTML_EXCLUDE, True, True, True)):
+            with self.subTest(tag=tag, skip_titles=skip_titles, in_svg=in_svg, xhtml=policy is _XHTML_EXCLUDE):
+                self.assertIs(skipped, _is_skipped_title(
+                    tag, policy, skip_titles=skip_titles, in_svg=in_svg))
 
         # 2. All 10 nested <svg><foreignObject><html><title> / <svg><html><title> shapes:
         # 3-way parity + unmocked CPU (and aligned where supported) export & validation.
@@ -3925,10 +3928,8 @@ class EpubStructureTests(unittest.TestCase):
             '</foreignObject></svg>山</ruby>')
         self.assertEqual(
             'RubySvgTitle山',
-            _collect_ruby_element(ruby_svg_html, _EXCLUDE_METADATA, outside_body=True).get_spoken_text())
-        self.assertEqual(
-            'RubySvgTitle山',
-            _visible_text(ruby_svg_html, _EXCLUDE_METADATA, outside_body=True))
+            _collect_ruby_element(ruby_svg_html, _EXCLUDE_METADATA).get_spoken_text())
+        self.assertEqual('RubySvgTitle山', _visible_text(ruby_svg_html, _EXCLUDE_METADATA))
         ruby_html_only = ET.fromstring(f'<ruby xmlns="{X}"><html xmlns="{X}"><title>Rt</title></html>山</ruby>')
         self.assertEqual('山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=False).get_spoken_text())
         self.assertEqual('Rt山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=True).get_spoken_text())
@@ -3946,7 +3947,7 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_svg])
 
         # Segment inside <svg><foreignObject><div id="d"> carries segment["in_svg"]=True into
-        # _visible_text, _get_visible_label_text, _get_extracted_segment_texts, and _sentence_rows_for_segment.
+        # _visible_text, _get_visible_label_text, and _sentence_rows_for_segment.
         svg_div_doc = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>First sentence.</title></html>'
@@ -3954,15 +3955,12 @@ class EpubStructureTests(unittest.TestCase):
             '</foreignObject></svg><p>After.<![CDATA[x]]></p></body></html>')
         raw_sd = make_epub('', media_type='text/html', raw_document=svg_div_doc, toc_links=[])
         path_sd = get_spine_documents(raw_sd)[4][0]['path']
-        root_sd, segs_sd, _ = get_xhtml_segments(raw_sd, path_sd, legacy_bodyless_root=False)
+        _, segs_sd, _ = get_xhtml_segments(raw_sd, path_sd, legacy_bodyless_root=False)
         self.assertEqual(2, len(segs_sd))
+        self.assertEqual('After.', segs_sd[1]['text'])
         self.assertTrue(segs_sd[0].get('in_svg'))
         self.assertIn('First sentence.', segs_sd[0]['text'])
         self.assertIn('First sentence.', _get_visible_label_text(segs_sd[0], 'text/html'))
-        with zipfile.ZipFile(io.BytesIO(raw_sd)) as archive:
-            raw_sd_bytes = archive.read(path_sd)
-        ext_map = _get_extracted_segment_texts(raw_sd_bytes, path_sd, root_sd, segs_sd)
-        self.assertIn('First sentence.', ext_map[segs_sd[0]['element']])
         ev_in_svg = _inline_events(segs_sd[0]['element'], _EXCLUDE_METADATA, in_svg=True)
         self.assertIn('First sentence.', ''.join(v for k, v in ev_in_svg if k == 'text'))
         # Aligned E2E multi-sentence build on segment with in_svg=True:
@@ -3986,16 +3984,17 @@ class EpubStructureTests(unittest.TestCase):
 
         # 5. Phase-2 HF mutation kills (zero production changes):
         # L465 CR #10: tag == 'svg' (not >= 'svg' on tags like 'table').
-        self.assertEqual((True, False), _get_title_skip_state('table', _EXCLUDE_METADATA, True, False))
+        self.assertEqual('Hi.', _visible_text(ET.fromstring(
+            f'<table xmlns="{X}"><title>No</title>Hi.</table>'), _EXCLUDE_METADATA))
         # L475, L675, L969: default in_svg=False when omitted.
         self.assertEqual('Hi.', ''.join(_visible_pieces(nested_html_el, _EXCLUDE_METADATA)))
         self.assertEqual('山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA).get_spoken_text())
         self.assertFalse(_has_mixed_flow(mixed_div, _EXCLUDE_METADATA))
-        # L890: bodyless root <html> _emit defaults el_outside_body=False.
+        # L890: bodyless root <html> _emit defaults el_in_svg=False.
         bodyless_root = ET.fromstring(f'<html xmlns="{X}">Hi.</html>')
         segs_bl = _get_flow_segments(bodyless_root, bodyless_root, False, False, _EXCLUDE_METADATA)
         self.assertEqual(1, len(segs_bl))
-        self.assertFalse(segs_bl[0].get('outside_body'))
+        self.assertNotIn('in_svg', segs_bl[0])
         # L945: _process forwards in_svg across nested <html> children inside <svg>.
         doc_l945 = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'

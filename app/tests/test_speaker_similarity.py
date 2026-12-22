@@ -48,6 +48,7 @@ class _NoGrad:
 
 
 _FAKE_TORCH = types.ModuleType("torch")
+_FAKE_TORCH.Tensor = _Tensor
 _FAKE_TORCH.from_numpy = lambda value: _Tensor(value)
 _FAKE_TORCH.tensor = lambda value: _Tensor(value)
 _FAKE_TORCH.no_grad = lambda: _NoGrad()

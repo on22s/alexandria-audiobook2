@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from experiments.provenance import provenance  # noqa: E402
 from experiments.expected_prosody_fusion import get_japanese_template  # noqa: E402
+from experiments.language_packages import get_install_hint, get_openjtalk_versions  # noqa: E402
 
 VOWELS = ("a", "i", "u", "e", "o")
 # Every phone pyopenjtalk emits, in the letters MMS_FA knows. Two-letter
@@ -44,7 +45,10 @@ VOWELS = ("a", "i", "u", "e", "o")
 PHONE_LABELS = {p: tuple(p) for p in (
     "a", "i", "u", "e", "o", "k", "g", "s", "z", "t", "d", "n", "h", "b",
     "p", "m", "y", "r", "w", "j", "f", "v", "ky", "gy", "sh", "ch", "ts",
-    "ny", "hy", "by", "py", "my", "ry", "dy", "ty")}
+    "ny", "hy", "by", "py", "my", "ry", "dy", "ty",
+    # pyopenjtalk-plus only: kw and gw as in クォ and グァ, fy as in フュ.
+    # pyopenjtalk writes two phones for each.
+    "kw", "gw", "fy")}
 PHONE_LABELS["N"] = ("n",)
 # A mora is at least this long once the blanks after its token are counted.
 TAIL = 0.12
@@ -58,7 +62,10 @@ def mora_units(text):
     A mora is its vowel, a moraic N, or a cl closure; consonants ride on the
     vowel that follows them. Same rule as expected_prosody.japanese_accent.
     """
-    import pyopenjtalk
+    try:
+        import pyopenjtalk
+    except ImportError as exc:
+        raise SystemExit(get_install_hint("pyopenjtalk-plus")) from exc
     phones = []
     for label in pyopenjtalk.extract_fullcontext(text):
         phone = re.search(r"\-([^+]+)\+", label)
@@ -253,6 +260,8 @@ def main():
                         help="checkout the wav paths in --generated are relative to")
     args = parser.parse_args()
     document = json.load(open(args.generated, encoding="utf-8"))
+    openjtalk = get_openjtalk_versions()
+    mora_units("橋")  # stops here without the package, before the aligner loads
     aligner = Aligner(args.device)
     arms, detail = {}, {}
     for arm in args.arms:
@@ -267,7 +276,8 @@ def main():
         detail[arm] = rows
         print(arm, json.dumps(arms[arm]))
     result = {"source": os.path.relpath(args.generated, REPO), "language": "ja",
-              "aligner": "torchaudio MMS_FA", "arms": arms, "rows": detail,
+              "aligner": "torchaudio MMS_FA", "openjtalk": openjtalk,
+              "arms": arms, "rows": detail,
               "provenance": provenance(__file__, args)}
     from utils import atomic_json_write
     atomic_json_write(result, args.out)

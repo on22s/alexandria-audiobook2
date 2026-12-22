@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" alt="Alexandria Logo" width="200">
+  <img src="icon.png" alt="Alexandria 2 logo" width="200">
 </p>
 
 # Alexandria Audiobook2
@@ -23,9 +23,11 @@ la lee; y obtienes un MP3 o un M4B con capítulos.
 - Exportación a MP3 combinado, archivos por capítulo, M4B con capítulos, paquetes de Audacity y EPUB con lectura sincronizada.
 - Ediciones del README y localización de la interfaz en inglés, chino, japonés y español, con 10 idiomas de TTS.
 
+https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
+
 | Generación de guion | Voces de personajes y reparto de serie |
 | :---: | :---: |
-| <img width="100%" src="docs/screenshots/script.png" alt="Pestaña Script con carga de archivo, fusión de alias y opciones de revisión"> | <img width="100%" src="docs/screenshots/voices.png" alt="Pestaña Voices con generación de perfiles, sugerencias LoRA y reparto de serie"> |
+| <img width="100%" src="docs/screenshots/script.png" alt="Pestaña Script con vista previa del texto original, fusión de alias y opciones de revisión"> | <img width="100%" src="docs/screenshots/voices.png" alt="Pestaña Voices con una voz y un estilo para cada hablante"> |
 
 ## Dónde empezar
 

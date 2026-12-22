@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" alt="Alexandria Logo" width="200">
+  <img src="icon.png" alt="Alexandria 2 logo" width="200">
 </p>
 
 # Alexandria Audiobook2
@@ -23,9 +23,11 @@ reads it; and you get an MP3 or a chaptered M4B.
 - Exports to combined MP3, chapter files, chaptered M4B, Audacity packages, and EPUB read-along.
 - README editions and UI locales in English, Chinese, Japanese, and Spanish, with 10 TTS languages.
 
+https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
+
 | Script generation | Character voices and series cast |
 | :---: | :---: |
-| <img width="100%" src="docs/screenshots/script.png" alt="Script tab showing upload, alias merging, and review options"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices tab showing persona generation, LoRA suggestions, and series casts"> |
+| <img width="100%" src="docs/screenshots/script.png" alt="Script tab showing the source text preview, alias merging, and review options"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices tab showing a voice and a character style for each speaker"> |
 
 ## Where to start
 

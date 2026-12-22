@@ -444,8 +444,9 @@ class StructuredChunkTests(unittest.TestCase):
         self.assertEqual('later', ol_later.get('id'))
 
     def test_html_table_attributes_preserve_reading_order(self):
-        body = ('<TABLE SUMMARY="Schedule"><TR HIDDEN=""><TD COLSPAN="2">North</TD><TD>South</TD></TR>'
-                '<TR ARIA-HIDDEN="true"><TD>Quiet</TD><TD>Secret</TD></TR></TABLE>')
+        body = ('<TABLE SUMMARY="Schedule"><TR VALIGN="top"><TD COLSPAN="2">North</TD><TD>South</TD></TR>'
+                '<TR ARIA-HIDDEN="true"><TD>Quiet</TD><TD>Secret</TD></TR>'
+                '<TR HIDDEN=""><TD>Unseen</TD></TR></TABLE>')
         raw = _make_epub(_chapter(body), media_type='text/html', toc_label='North')
         segments = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]
         self.assertEqual(['North', 'South'], [s['text'] for s in segments])
@@ -462,8 +463,9 @@ class StructuredChunkTests(unittest.TestCase):
             table = root.find('.//' + XHTML + 'table')
             self.assertEqual({'summary': 'Schedule'}, table.attrib)
             self.assertEqual({'colspan': '2'}, table[0][0].attrib)
-            self.assertNotIn('hidden', table[0].attrib)
+            self.assertEqual('top', table[0].get('valign'))
             self.assertEqual({'aria-hidden': 'true'}, table[1].attrib)
+            self.assertEqual({'hidden': ''}, table[2].attrib)
 
     def test_html_qualified_attributes_and_foreign_names(self):
         body = ('<P xmlns:f="urn:foreign" xmlns:h="http://www.w3.org/1999/xhtml" '
@@ -491,9 +493,11 @@ class StructuredChunkTests(unittest.TestCase):
                 root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[0]
                 self.assertEqual(ET.fromstring(body).attrib, root.find('.//' + XHTML + 'p').attrib)
                 self.assertIsNotNone(root.find('.//' + XHTML + 'Custom'))
+        # No reader narrates this paragraph, so the published chapter hides it.
         raw = _make_epub(_chapter('<p HIDDEN="yes">Alder</p>'), media_type='application/other-html')
-        root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')[0]
-        self.assertEqual({}, root.find('.//' + XHTML + 'p').attrib)
+        root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')
+        self.assertEqual({'hidden': 'yes'}, root.find('.//' + XHTML + 'p').attrib)
+        self.assertEqual([], segments)
 
     def test_html_case_folding_is_ascii_only(self):
         # HTML name folding applies only to ASCII A-Z, so Kelvin sign and

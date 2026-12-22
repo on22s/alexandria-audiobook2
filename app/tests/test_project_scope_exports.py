@@ -78,7 +78,7 @@ class ScopeExportTests(unittest.TestCase):
                 ('malformed', '{', 'not valid JSON', 'malformed'),
                 ('nan', '{"active_book_id": NaN}', 'non-finite number', 'non-finite'),
                 ('overflow', '{"book_generation": 1e999}', 'non-finite number', 'non-finite'),
-                ('deep', '{"extra":' + '[' * 2000 + '0' + ']' * 2000 + '}',
+                ('deep', '{"extra":' + '[' * 100000 + '0' + ']' * 100000 + '}',
                  'deeply nested', 'malformed'),
             )
             if hasattr(sys, 'set_int_max_str_digits'):
