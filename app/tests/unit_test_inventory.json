@@ -11810,7 +11810,8 @@
     , "tests.test_legacy_mix_publication_receipt.LegacyMixedPublicationTests.test_real_publication_under_legacy_seven_key_record"
   ]
   , "test_legacy_text_encoding": [
-    "tests.test_legacy_text_encoding.BenchmarkTests.test_a_login_banner_does_not_stop_a_remote_benchmark"
+    "tests.test_legacy_text_encoding.BenchmarkTests.test_a_login_banner_does_not_hide_that_a_remote_benchmark_stopped"
+    , "tests.test_legacy_text_encoding.BenchmarkTests.test_a_login_banner_does_not_stop_a_remote_benchmark"
     , "tests.test_legacy_text_encoding.BenchmarkTests.test_the_m4b_benchmark_reads_a_chapter_title"
     , "tests.test_legacy_text_encoding.CommandLineTests.test_a_redirected_tool_can_print_every_character"
     , "tests.test_legacy_text_encoding.DefaultEncodingTests.test_a_file_opened_without_an_encoding_does_not_give_the_text_back"

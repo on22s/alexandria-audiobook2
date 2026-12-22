@@ -32,8 +32,9 @@ from fastapi import BackgroundTasks
 import numpy as np
 import soundfile as sf
 
-from benchmark_execution import BENCHMARK_STATE
+from benchmark_execution import BENCHMARK_STATE, run_benchmark_subprocess
 import benchmark_fixtures
+import benchmark_remote_execution
 import benchmark_runner
 import core  # Its imports put the repository root on sys.path, which the preparer needs.
 import alexandria_preparer_rocm_compatible as preparer
@@ -599,7 +600,8 @@ class BenchmarkTests(TextFolderCase):
             Path(manager.root_dir, 'audiobook.m4b').write_bytes(b'book')
             return True, ''
         self.patch(export_benchmark.ProjectManager, 'merge_m4b', merge)
-        with answer_commands(lambda _command: (json.dumps(media, ensure_ascii=False).encode('utf-8'), b'', 0)):
+        answer = json.dumps(media, ensure_ascii=False).encode('utf-8')
+        with answer_commands(lambda _command: (answer, UNREADABLE, 0)):
             try:
                 result = export_benchmark.execute_payload(
                     {'stage': 'm4b_export', 'fixture': fixture, 'source_root': str(self.root)})
@@ -614,9 +616,36 @@ class BenchmarkTests(TextFolderCase):
         with answer_commands(lambda _command: (f'\u2554\u2550\u2557\n{folder}\n'.encode('utf-8'), UNREADABLE, 0)):
             try:
                 created = benchmark_runner.create_remote_benchmark_dataset_directory('box', 'dedup')
+                benchmark_runner.apply_remote_benchmark_asset_cleanup('box', created, 'dedup')
             except UnicodeDecodeError as error:
                 self.fail(f'The benchmark stopped: {error}')
         self.assertEqual(folder, created)
+
+    def test_a_login_banner_does_not_hide_that_a_remote_benchmark_stopped(self):
+        """The connection ends without the stop line, so the app asks for the receipt and then removes it."""
+        state = {'cancel': False}
+        token = BENCHMARK_STATE.set(state)
+        self.addCleanup(BENCHMARK_STATE.reset, token)
+
+        def start(_command, **options):
+            process = subprocess.Popen([sys.executable, '-I', '-S', '-c', 'print("finished")'],
+                                       stdout=options['stdout'], stderr=options['stderr'])
+            process.wait(timeout=60)
+            return process
+        self.patch(benchmark_remote_execution, 'start_owned_subprocess', start)
+        questions = []
+
+        def answer(command):
+            questions.append(command[2])
+            receipt = 'BENCHMARK_RECEIPT=' + command[2].split()[-1]
+            return f'\u2554\u2550\u2557\n{receipt}\n'.encode('utf-8'), UNREADABLE, 0
+        with answer_commands(answer):
+            try:
+                result = run_benchmark_subprocess(['ssh', 'box', 'python3 /srv/app/dedup_benchmark.py'],
+                                                  capture_output=True, text=True, timeout=60)
+            except (UnicodeDecodeError, AttributeError) as error:
+                self.fail(f'The benchmark stopped: {error}')
+        self.assertEqual(('finished', 2, []), (result.stdout.strip(), len(questions), state['processes']))
 
 
 DEDUP_STAND_IN = '''
