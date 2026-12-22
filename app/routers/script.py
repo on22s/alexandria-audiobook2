@@ -599,6 +599,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._skip_stack = []
         self._anchor_ids = frozenset(anchor_ids or ())
         self.anchor_counts = {}
+        self.hidden_anchors = set()
         # Ruby is narrated by ruby_text's rule (a kana reading replaces its
         # base), the same rule the read-aloud mapper applies.
         self._ruby = None
@@ -704,6 +705,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 self._resolve_pending_scene_break()
         if self._ruby is not None and self._ruby.end_tag(tag):
             self._flush_ruby()
+
+    def on_hidden_start(self, tag, attrs):
+        anchor_id = _get_anchor_id(tag, attrs) if self._anchor_ids else None
+        if anchor_id in self._anchor_ids:
+            self.hidden_anchors.add(anchor_id)
 
     @staticmethod
     def _is_explicit_divider(attrs):
@@ -1277,6 +1283,11 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         # Ruby is the one collector that must still emit at EOF.
         extractor.flush_unclosed_ruby()
         text, positions = extractor.get_text_with_anchor_positions()
+        if media_type != 'application/xhtml+xml':
+            # XHTML counts these in its own XML pass, before the extractor.
+            xml_stats.update(hidden_elements=extractor.hidden_elements,
+                             first_hidden_location=extractor.first_hidden_location,
+                             hidden_anchors=extractor.hidden_anchors)
         return text, positions, extractor.anchor_counts
 
     xml_stats = _get_new_xml_stats()

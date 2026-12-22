@@ -127,6 +127,12 @@ def get_checkpoint_identity(jsonl_path: str, source_path: str, output_path: str)
     return identity
 
 
+def get_word_list_identity(words: list) -> dict:
+    """Identify the source words that a session's cursors count in."""
+    return {'word_count': len(words),
+            'words_sha256': hashlib.sha256(json.dumps(words).encode('ascii')).hexdigest()}
+
+
 def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
     cp = checkpoint_path(jsonl_path)
     if cp.exists():
@@ -203,7 +209,7 @@ def clear_checkpoint(jsonl_path):
 
 
 def save_checkpoint(jsonl_path: str, decisions: dict, cursor: int,
-                    identity: dict | None = None):
+                    identity: dict | None = None, source_words: dict | None = None):
     cp = checkpoint_path(jsonl_path)
     generation = uuid.uuid4().hex
     temporary = None
@@ -212,7 +218,8 @@ def save_checkpoint(jsonl_path: str, decisions: dict, cursor: int,
                                          prefix=f'.{cp.name}.', suffix='.tmp', delete=False) as stream:
             temporary = Path(stream.name)
             json.dump({'decisions': decisions, 'cursor': cursor, 'identity': identity,
-                       'generation': generation}, stream, ensure_ascii=False, indent=2)
+                       'source_words': source_words, 'generation': generation},
+                      stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
         temporary.replace(cp)
@@ -380,7 +387,7 @@ def apply_targeted_reset(
             # cursor_after of the entry just before min_idx, if present
             prev = decisions.get(str(min_idx - 1)) if min_idx > 0 else None
             cp['cursor'] = prev['cursor_after'] if (prev and 'cursor_after' in prev) else 0
-        save_checkpoint(jsonl_path, decisions, cp.get('cursor', 0), identity)
+        save_checkpoint(jsonl_path, decisions, cp.get('cursor', 0), identity, cp.get('source_words'))
 
     log_removed = remove_log_entries(log_path, valid_indices) if valid_indices and also_clear_log and log_path.exists() else 0
 
@@ -468,7 +475,8 @@ def run(
           f"— it uses the correct source words while keeping those markers.{RESET}")
     print()
 
-    generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity)
+    source_words = get_word_list_identity(orig_match)
+    generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity, source_words)
 
     idx = 0
     while idx < len(entries):
@@ -526,7 +534,7 @@ def run(
             save_decision_checkpoint(jsonl_path, key, decisions[key], cursor, generation)
             auto_ct += 1
             if auto_ct % 200 == 0:
-                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity)
+                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity, source_words)
                 print(f"{DIM}  [{idx+1}/{total}] {auto_ct} auto-approved, checkpoint saved{RESET}")
             idx += 1
             continue
@@ -686,7 +694,7 @@ def run(
                 # state rather than the undone attempt.
                 n_log = remove_log_entries(log_path, set(to_remove))
 
-                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity)
+                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity, source_words)
                 tail = f" + {len(to_remove)-1} subsequent auto-approve(s)" if len(to_remove) > 1 else ""
                 log_note = f", {n_log} log record(s) removed" if n_log else ""
                 print(f"  {YELLOW}↶ Undone entry {target+1}{tail}{log_note}. Rewinding…{RESET}")
@@ -695,7 +703,7 @@ def run(
                 break
 
             elif choice == 'q':
-                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity)
+                generation = save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity, source_words)
                 write_output(entries, decisions, output_path)
                 n_done = sum(1 for d in decisions.values() if d['action'] != 'skip')
                 print(f"\n{YELLOW}Paused.{RESET}  {len(decisions)}/{total} entries seen, {n_done} decided.")
@@ -738,7 +746,7 @@ def run(
         idx += 1
 
     # ── All entries processed ─────────────────────────────────────────────────
-    save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity)
+    save_checkpoint(jsonl_path, decisions, cursor, checkpoint_identity, source_words)
     write_output(entries, decisions, output_path)
 
     kept     = sum(1 for d in decisions.values() if d['action'] == 'keep' and not d.get('auto'))
@@ -896,6 +904,7 @@ def main():
     # as separate words with a slight pause anyway).
     orig_display, orig_match = get_source_word_lists(source_text)
     print(f"  {len(orig_display):,} words")
+    source_words = get_word_list_identity(orig_match)
 
     # Checkpoint
     if args.reset:
@@ -911,9 +920,20 @@ def main():
         saved     = load_checkpoint(jsonl_path, checkpoint_identity)
         decisions = saved.get("decisions", {})
         cursor    = saved.get("cursor", 0)
+        saved_words = saved.get('source_words')
+        # A new version can read other words from the same file, and every
+        # saved cursor is a position in the old ones.
+        if decisions and saved_words and saved_words != source_words:
+            sys.exit(f"Checkpoint {get_terminal_text(checkpoint_path(jsonl_path))} was saved by a version "
+                     f"that reads other words from this source, so the review would resume at the wrong "
+                     f"word. Nothing was changed, and all saved decisions ({len(decisions)}) are kept. "
+                     f"Finish the review with that version, or use --reset to discard them and start again.")
         if decisions:
             print(f"Resuming checkpoint: {len(decisions)} entries already decided, "
                   f"cursor at source word {cursor}")
+            if not saved_words:
+                print(f"{YELLOW}This session does not record which source words it counts, so its position "
+                      f"cannot be checked. Compare the first ORIGINAL text below with its entry.{RESET}")
 
     fresh_session = not decisions
     anchor_entry_idx = 0
@@ -975,7 +995,7 @@ def main():
                                 'pre_anchor':   True,
                             }
                         save_checkpoint(jsonl_path, decisions, cursor,
-                                        checkpoint_identity)
+                                        checkpoint_identity, source_words)
                         print(f"     ✓ Auto-kept as-is "
                               f"({DIM}use --review-preanchor to review them individually{RESET})")
             else:
