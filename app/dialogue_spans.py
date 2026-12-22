@@ -1588,6 +1588,10 @@ def is_opener_shaped(text, position):
     return before.isspace() and not after.isspace()
 
 
+# A stop or a closing bracket, but not an ellipsis: that can begin a reply.
+_CLOSING_PUNCTUATION = re.compile(r"(?!\.\.\.)[.,;:!?)\]}]")
+
+
 def _is_glued_opener_shaped(text, position):
     """Is the mark at `position` glued to the reply it starts, not a closer?
 
@@ -2479,6 +2483,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # A mark glued to a colon or a dash looks like a closer too.
                 return _is_closer_shaped(text, position) and not _is_glued_opener_shaped(text, position)
 
+            def begins_speech(position):
+                # A mark before a stop or a closing bracket ends a speech, also after a space.
+                return is_opener_shaped(text, position) and not _CLOSING_PUNCTUATION.match(text, position + 1)
+
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
@@ -2497,7 +2505,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 while index + 1 < len(positions):
                     start = positions[index]
                     if (by_shape and not nested and index + 2 < len(positions) and ends_speech(start)
-                            and is_opener_shaped(text, positions[index + 1])
+                            and begins_speech(positions[index + 1])
                             and ends_speech(positions[index + 2])):
                         # A stray closing mark before a whole quotation. Pairing
                         # it would swap speech and narration from here on (#3691).
@@ -3496,8 +3504,10 @@ def _unclosed_opener_spans(text, pairs, inside_primary):
     # them per opener, which made well-formed books quadratic. The mark that
     # CLOSES a real pair is skipped: `“` closes `„…“`, so without this every
     # German speech ended in a phantom "unclosed opener".
-    # A “ that closes a „ is no opener either, even when that pair was refused (#3692).
-    closed = {stop for _begin, stop in pairs} | set(_ambiguous_mark_roles(text)[0])
+    # A “ that closes a „ is no opener either, even when that pair was refused
+    # (#3692). One that begins a paragraph still opens a speech.
+    closed = {stop for _begin, stop in pairs} | {
+        at for at in _ambiguous_mark_roles(text)[0] if text[_paragraph_start(text, at):at].strip()}
     spans = []
     # Openers are ordered: reuse this paragraph's end, including the absence
     # of another break, as _paired_spans does.

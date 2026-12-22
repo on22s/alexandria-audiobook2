@@ -2366,6 +2366,27 @@ class SpanTest(_ScannerTestCase):
         found = [dashes[a:b].strip() for a, b in dialogue_spans.get_other_speech_spans(dashes, "dash_lines")]
         self.assertEqual(speech, found)
 
+    def test_a_space_inside_a_quotation_does_not_swap_the_rest(self):
+        # No mark is missing here. A closer with a space before it and a stop
+        # after it looks like an opener.
+        tail = 'Elle posa la lampe et dit : " Pas encore ". Il ferma la porte et dit : " Il est tard ".'
+        for text, spoken in (
+                (f'Paul rit (" Jamais ! ") et sortit. Ada le suivit (" Demain ! ") puis revint. {tail}',
+                 ["Jamais !", "Demain !", "Pas encore", "Il est tard"]),
+                (f'Il dit :" Jamais ". Ada sortit et dit :" Demain ". {tail}', ["Jamais", "Demain", "Pas encore", "Il est tard"]),
+                ('He said," Come here ". She left. He said," Wait there ", and sat. "Fine," she said.',
+                 ["Come here", "Wait there", "Fine,"])):
+            for form in (text, text.replace(". ", ".\n"), text.replace('"', "＂"), text.replace('" ', '"\xa0')):
+                with self.subTest(source=form):
+                    self.assertEqual(spoken, [form[a:b].strip() for a, b in spoken_spans(form, "paired_quotes")])
+        # A reply that begins with an ellipsis is still an opener.
+        text = 'The lamb began to bleat"\nHe sat up. "...come," he said.'
+        self.assertEqual(["...come,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_stray_mark_after_a_quotation_inside_a_speech_does_not_swap_the_rest(self):
+        text = '"She said "go home" to me," said Ada. The lamb began to bleat" She sat. "One," said Ben. He rose. "Two," he said.'
+        self.assertEqual(["She said", "to me,", "One,", "Two,"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
     def test_marks_that_open_a_quotation_inside_a_speech_pair_as_before(self):
         for text, spoken in (
                 ('"She told me "I am going" and then left," said Ada. "Good."', ["She told me", "and then left,", "Good."]),
@@ -2620,6 +2641,13 @@ class UnclosedOpenerTest(_ScannerTestCase):
         rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (*speech.split("\n\n"), "sagte er.")]
         after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
         self.assertEqual(["ADA", "NARRATOR", "NARRATOR"], [row["speaker"] for row in after])
+
+    def test_an_english_speech_after_an_unclosed_german_one_keeps_its_voice(self):
+        source = "„Gut.\n\n“It's late.\n\n“We wait here.”" + "\n\n„Ja.“" * 5
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in ("Gut.", "It's late.", "We wait here.", *["Ja."] * 5)]
+        for form in (source, source.replace("\n", "\r\n")):
+            with self.subTest(source=form):
+                self.assertEqual({"ADA"}, {row["speaker"] for row in apply_dialogue_map(rows, form)["entries"]})
 
     def test_non_empty_spans_are_byte_identical_to_origin_main(self):
         # Differential against a frozen origin/main original. Only spans whose
@@ -3702,6 +3730,18 @@ class MarkEntriesTest(_ScannerTestCase):
         source = self._get_book(10) + "“" + "\n\n".join((first, speech, narration, speech, last)) + "”"
         rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (first, speech, narration, speech, last)]
         self.assertEqual({"ADA"}, {row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]})
+
+    def test_each_long_speech_is_judged_alone(self):
+        first, last = "Open the gate now.", "Bring me the key."
+        speech = "You won't tell me why I need my kettle at your chapel, so you know my answer: I won't go."
+        narration = "She hadn't carried the kettle past the chapel. She set it down there and carried the anchor past the mill."
+        # Short plain lines keep their voice as before. The words are not asked.
+        short = ("You can wait.", "We must go past the mill there.", "I will stay.")
+        speeches = ((first, narration, last), short, (first, speech, last))
+        source = self._get_book(10) + "\n\n".join("“" + "\n\n".join(parts) + "”" for parts in speeches)
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for parts in speeches for t in parts]
+        after = [row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]]
+        self.assertEqual(["ADA", "NARRATOR", "NARRATOR"] + ["ADA"] * 6, after)
 
     def test_the_words_of_a_book_are_counted_by_side(self):
         text = "“Don’t go,” she said. “GO now.” E\u0301t\xe9 12 他说好。去 "
