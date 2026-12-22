@@ -6691,12 +6691,11 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     carry_cut_roles = False
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
-        enclosing, chunk_turns, cut_prefix, closes_later = False, None, "", True
+        enclosing, chunk_turns, cut_prefix, closes_later = False, (), "", True
         if auto_quote_roles is True:
             if before and _LEADING_PAUSE_HALF.match(chunk) and _TRAILING_PAUSE_HALF.search(before):
                 cut_prefix, _ = _get_pause_across_cut(before, chunk)
             after_pause = bool(cut_prefix or after_pause and depth == 1 and outer_opener in _SINGLE_QUOTE_OPEN_CLOSE)
-            chunk_turns = ()
             if after_pause:
                 if turns is None:
                     turns = _get_single_turns(
@@ -6707,7 +6706,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             if cut_prefix:
                 enclosing = _is_enclosing_cut_speech(before, cut_prefix, chunk_turns, prev_depth, prev_opener, prev_turns)
             if (index + 1 < len(chunks) and (cut_prefix or carry_cut_roles)
-                    and not any(last >= len(chunk) for _, _, last, _ in chunk_turns or ())):
+                    and not any(last >= len(chunk) for _, _, last, _ in chunk_turns)):
                 if doubles is None:
                     joined = _CHUNK_EDGE.join(chunks)
                     doubles = joined, *_get_double_quoted_ranges(joined)
@@ -6722,7 +6721,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        closes_later=closes_later)
         analysis = _analyze_chunk_quotes(chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
         yield analysis
-        prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns or ()
+        prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
         depth = analysis["final_depth"]
         unverified = analysis.get("unverified_open_end", False)
         outer_opener = analysis.get("final_outer_opener")
