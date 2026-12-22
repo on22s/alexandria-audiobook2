@@ -133,5 +133,5 @@ def capture_composite_speech_input(children, output_path, text, kind):
     return capture_speech_input(output_path, text, language, 'composed_' + kind + '_api_inputs')
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

@@ -519,3 +519,7 @@ def export_pcm_mp3(raw_path, output_path, settings, cancel_check, mastering=None
 
 
 _RAW_EXPORT_AUDIO_SEGMENT = export_audio_segment
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
