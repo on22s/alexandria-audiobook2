@@ -155,8 +155,8 @@ _LOG_VALUE_CALLS = frozenset((
     'os.path.basename', 'os.path.getsize', 'time.monotonic', 'time.time',
 ))
 _LOG_TEXT_HELPERS = frozenset((
-    'review_startup.get_exception_evidence', 'review_startup.get_safe_error',
-    'review_startup.get_safe_file_name',
+    'render_failure_reason.get_render_failure_reason', 'review_startup.get_exception_evidence',
+    'review_startup.get_safe_error', 'review_startup.get_safe_file_name',
 ))
 _LOG_LEVELS = frozenset(('critical', 'debug', 'error', 'exception', 'info', 'warning'))
 _APP_ROOT = Path(__file__).resolve().parent

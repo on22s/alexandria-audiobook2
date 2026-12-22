@@ -1058,7 +1058,8 @@
     , "tests.test_audio_judge_probe.TranscriptTests.test_json_transcript_and_raw_text"
   ]
   , "test_audio_log_privacy": [
-    "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_backend_and_compiler_failures_omit_configuration_paths"
+    "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_a_failed_chunk_prints_the_kind_of_failure"
+    , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_backend_and_compiler_failures_omit_configuration_paths"
     , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_failures_return_the_original_diagnostic_without_printing_it"
     , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_batch_publication_and_decode_keep_names_even_on_file_errors"
     , "tests.test_audio_log_privacy.AudioLogPrivacyTests.test_cached_model_retry_and_lora_switch_keep_only_names"
@@ -12330,6 +12331,7 @@
     , "tests.test_log_privacy_followups.EditorLogs.test_render_workers_keep_raw_error_only_in_status"
     , "tests.test_log_privacy_followups.EditorLogs.test_report_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_restore_refusal_has_frame_evidence_without_a_traceback"
+    , "tests.test_log_privacy_followups.EditorLogs.test_the_console_gives_the_same_render_reason_as_the_task_log"
     , "tests.test_log_privacy_followups.EditorLogs.test_word_timing_and_speech_keep_the_http_detail"
     , "tests.test_log_privacy_followups.RouteRedactionTests.test_local_optimize_failure_redacts_response_and_logs_excerpt"
     , "tests.test_log_privacy_followups.RouteRedactionTests.test_preparer_batch_logs_only_file_names_and_keeps_disk_lookup"

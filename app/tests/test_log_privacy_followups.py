@@ -27,6 +27,7 @@ from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NameResolutio
 import core
 import lmstudio_settings as settings
 import readalong_export
+import render_failure_reason
 import review_startup
 import speaker_identity
 import tts
@@ -1490,6 +1491,17 @@ class EditorLogs(unittest.TestCase):
         bare = f"No voice configuration for '{SENTENCE}'."
         self.assertEqual(editor.get_log_safe_value(bare, allow_label=False), editor._get_render_log_reason(bare))
         self.assertNotIn(SENTENCE, editor._get_render_log_reason(bare))
+
+    def test_the_console_gives_the_same_render_reason_as_the_task_log(self):
+        """The Editor still has its own copy of these tables. They must not drift apart (#2969)."""
+        self.assertEqual(editor._RENDER_ACTIONS, render_failure_reason.RENDER_ACTIONS)
+        self.assertEqual(editor._FIXED_RENDER_REASONS,
+                         render_failure_reason.FIXED_RENDER_REASONS | {GENERATION_INPUTS_CHANGED})
+        for message in (*editor._FIXED_RENDER_REASONS, SENTENCE, 'Invalid chunk index ' + SENTENCE, '', None,
+                        *editor._RENDER_ACTIONS, *(SENTENCE + ' ' + action for action in editor._RENDER_ACTIONS)):
+            with self.subTest(message=message):
+                self.assertEqual(editor._get_render_log_reason(message),
+                                 render_failure_reason.get_render_failure_reason(message))
 
     def test_restore_refusal_has_frame_evidence_without_a_traceback(self):
         with patch('take_restoration.capture_restore_target'), \

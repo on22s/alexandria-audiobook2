@@ -87,6 +87,7 @@ from tts import (
                  voice_config_for_chunk, resolve_narrator_voice_config, get_resolved_speaker,
                  get_chunk_render_voice_selection, get_seeded_batch_voice_config, get_chunk_voice_inputs)
 from pydub import AudioSegment
+from render_failure_reason import get_render_failure_reason
 from timeline_anchors import ambiguous_uids, build_uid_index, full_uid_index_context, resolve_timeline_anchors
 from voice_config_store import read_voice_config
 from audio_assembly import AudioSegmentBuilder
@@ -4503,7 +4504,7 @@ class ProjectManager:
                             print(f"Chunk {idx} failed (VRAM)")
                         else:
                             hard_failed.append((idx, msg))
-                            print(f"Chunk {idx} failed")
+                            print(f"Chunk {idx} failed: {get_render_failure_reason(msg)}")
                     except Exception as e:
                         oom_failure = is_oom_failure(e) and (speech_retry_budgets.get(idx) is None
                             or speech_retry_budgets[idx].allows_memory_stepdown())
