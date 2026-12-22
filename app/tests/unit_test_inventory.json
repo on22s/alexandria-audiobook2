@@ -16471,6 +16471,14 @@
     , "tests.test_readaloud_extraction_followups.RubyTests.test_read_aloud_builds_in_both_modes"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_spoken_form_rule"
   ]
+  , "test_readaloud_hidden_text_refusal": [
+    "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_a_chunk_timed_refusal_does_not_read_the_next_file_for_the_note"
+    , "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_a_refusal_for_hidden_text_names_the_chunks_and_the_advice_works"
+    , "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_a_refusal_for_other_words_has_no_note"
+    , "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_the_note_counts_chunks_as_the_script_does"
+    , "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_the_note_follows_the_whole_refusal"
+    , "tests.test_readaloud_hidden_text_refusal.HiddenTextRefusalTests.test_the_note_quotes_both_ends_of_a_long_text"
+  ]
   , "test_readaloud_source_normalization": [
     "tests.test_readaloud_source_normalization.ReadaloudNormalizationMappingTests.test_caption_inside_span_group_consumes_its_record"
     , "tests.test_readaloud_source_normalization.ReadaloudNormalizationMappingTests.test_caption_only_spine_document_is_skipped_in_both_modes"

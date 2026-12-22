@@ -110,7 +110,11 @@ snapshot separately guards the original TXT identity.
   run still matches exactly. Sustained mismatch, a changed
   word at high ratio, a missing interior/leading chunk, or a split beyond
   exact coverage fails closed, and the refusal names the first differing
-  word (EPUB vs spoken) and the audio chunk. Many chunks may form one
+  word (EPUB vs spoken) and the audio chunk. An older import can have read
+  text that the EPUB hides. When the script holds hidden words at the place
+  of the mismatch, the refusal also names the audio chunks that hold them.
+  It tells the user to delete them, or to import the book again and generate
+  a new script. Many chunks may form one
   segment when coverage is exact. When chunks and blocks share no
   boundary (a chunk runs on into the next block, first or later in the
   run), the smallest run of blocks and chunks that ends together becomes

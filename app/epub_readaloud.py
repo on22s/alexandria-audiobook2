@@ -36,12 +36,14 @@ case/punctuation intentionally ignored) over contiguous chunks — many
 chunks may form one segment. In chunk mode, several segments can
 share one highlight only when a single target covers the group.
 """
+from bisect import bisect_right
 import copy
 import datetime
 from functools import cache, partial
 import hashlib
 from html import unescape
 import io
+from itertools import zip_longest
 import json
 import posixpath
 import re
@@ -1299,6 +1301,157 @@ def _describe_first_difference(source_words, chunk_words):
     return "the spoken script continues past the EPUB text"
 
 
+# XML has no such character, so a chapter's own text cannot hold this mark.
+_HIDDEN_MARK_RE = re.compile('\x01(\\d+)\x01')
+
+
+def _get_hidden_runs(read_chapter, path, media_type):
+    """Place the words of each hidden element among a chapter's visible words.
+
+    Returns (visible words, each segment's offset in them, [(offset, hidden
+    words)]). It reads its own copy of the chapter, because it marks the tree.
+    """
+    root, segments, _full = read_chapter(path, media_type=media_type)
+    excluded = _get_excluded_tags(media_type)
+    order = {id(segment["element"]): number for number, segment in enumerate(segments, 1)}
+    hidden, after, started = [], {}, 0
+    pending = [(root, excluded)]
+    while pending:
+        element, policy = pending.pop()
+        policy = _get_flow_exclusions(element, policy)
+        started = order.get(id(element), started)
+        if _is_hidden_element(element, policy):
+            for node in element.iter():
+                for key in [key for key in node.attrib if key.lower() in ('hidden', 'aria-hidden')]:
+                    del node.attrib[key]
+            tail, element.tail = element.tail, None
+            parent = ET.Element(f'{{{XHTML_NS}}}div')
+            parent.append(element)
+            words = get_spoken_words(_visible_text(parent, policy))
+            # Hide it again from the text around it, and mark its place there.
+            element.set('aria-hidden', 'true')
+            element.tail = f'\x01{len(hidden)}\x01{tail or ""}'
+            after.setdefault(started, []).append(len(hidden))
+            hidden.append(words)
+        elif _is_head_element(element.tag, policy) or not _is_excluded_tag(element.tag, policy):
+            pending.extend((child, policy) for child in reversed(list(element)))
+    visible, starts = [], []
+    runs = [(0, hidden[mark]) for mark in after.get(0, ())]
+    for number, segment in enumerate(segments, 1):
+        starts.append(len(visible))
+        pieces = _HIDDEN_MARK_RE.split(_visible_text(
+            segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
+            skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg"))))
+        parts = [get_spoken_words(piece) for piece in pieces[::2]]
+        marks = [int(mark) for mark in pieces[1::2]]
+        words = get_spoken_words(segment["text"])
+        if [word for part in parts for word in part] != words:
+            # The element stands inside a word. Put its words after this segment.
+            parts, marks = [words], []
+        for part, mark in zip_longest(parts, marks):
+            visible.extend(part)
+            if mark is not None:
+                runs.append((len(visible), hidden[mark]))
+        inside = set(marks)
+        runs.extend((len(visible), hidden[mark]) for mark in after.get(number, ()) if mark not in inside)
+    return visible, starts, runs
+
+
+def _find_hidden_words(visible, runs, position, spoken, at, ends):
+    """Find the script words at the first mismatch that the EPUB hides.
+
+    ``position`` in ``visible`` and ``at`` in ``spoken`` name one place, and
+    ``ends`` holds the end of each chunk in ``spoken``. Returns (start, end)
+    in ``spoken``, or None when hidden text does not explain the mismatch.
+    """
+    while position < len(visible) and at < len(spoken) and visible[position] == spoken[at]:
+        position += 1
+        at += 1
+    for offset, words in reversed(runs):
+        # Visible text can repeat the start of the hidden text before it, as
+        # after a hidden copy of a heading. The mismatch comes that much later.
+        repeated = position - offset
+        if not 0 <= repeated <= len(words):
+            continue
+        start, end = at - repeated, at - repeated + len(words)
+        if (start >= 0 and spoken[start:end] == words
+                and spoken[end:end + repeated] == visible[offset:position]):
+            return start, end
+        if repeated:
+            continue
+        # The user may have removed some of these chunks already. Look for
+        # the others in order, and require the visible text after them.
+        text = f" {' '.join(words + visible[position:])} "
+        hidden_end = len(' '.join(words)) + 1
+        cursor, end = 0, at
+        for chunk_end in ends[bisect_right(ends, at):]:
+            if chunk_end == end:
+                continue
+            part = f" {' '.join(spoken[end:chunk_end])} "
+            found = text.find(part, cursor)
+            if not 0 <= found < hidden_end:
+                break
+            cursor = found + len(part) - 1
+            if cursor > hidden_end:
+                end += text.count(' ', found, hidden_end)
+                break
+            end = chunk_end
+        if end > at and (position == len(visible) or spoken[end:end + 1] == [visible[position]]):
+            return at, end
+    return None
+
+
+def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries, chunk, matched_words):
+    """Say what helps when the script holds words that the EPUB hides.
+
+    ``chapters`` are the (path, media type) pairs of the last synchronized
+    chapter and of those read after it. The mismatch is at ``segment_index``
+    of the last pair, or at that chapter's end for None, ``matched_words``
+    into ``chunk``. Returns '' when hidden text does not explain it.
+    """
+    visible, starts, runs, offset = [], [], [], 0
+    try:
+        for path, media_type in chapters:
+            offset = len(visible)
+            words, starts, hidden = _get_hidden_runs(read_chapter, path, media_type)
+            visible.extend(words)
+            for place, hidden_words in hidden:
+                if runs and runs[-1][0] == offset + place:
+                    runs[-1][1].extend(hidden_words)
+                elif hidden_words:
+                    runs.append((offset + place, list(hidden_words)))
+    except RecursionError:
+        # Segmenting skips a hidden element, however deep it is nested.
+        return ""
+    if not runs:
+        return ""
+    position = len(visible) if segment_index is None else offset + starts[segment_index]
+    spoken, ends = [], []
+    for entry in script_entries:
+        spoken.extend(_get_script_words(entry["prepared_text"]))
+        ends.append(len(spoken))
+    found = _find_hidden_words(
+        visible, runs, position, spoken, (ends[chunk - 1] if chunk else 0) + matched_words, ends)
+    if found is None:
+        return ""
+    start, end = found
+    first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
+    if first == last:
+        chunks, those, whose = f"chunk {script_entries[first]['index'] + 1}", "that chunk", "its"
+    else:
+        chunks, those, whose = (f"chunks {script_entries[first]['index'] + 1} to "
+                                f"{script_entries[last]['index'] + 1}"), "those chunks", "their"
+    if start == (ends[first - 1] if first else 0) and end == ends[last]:
+        note = f"the words in audio {chunks}, so the export leaves them out. Delete {those}"
+    else:
+        words = spoken[start:end]
+        if len(words) > 12:
+            words = words[:6] + ['...'] + words[-6:]
+        note = (f"{' '.join(words)!r} in audio {chunks}, so the export leaves it out. "
+                f"Take it out of {those} and generate {whose} audio again")
+    return f" The EPUB hides {note}, or import the book again and generate a new script."
+
+
 def get_word_alignment_score(source_words, script_words):
     """Simple ratio via difflib; high only when texts genuinely agree."""
     import difflib
@@ -1453,7 +1606,7 @@ def _get_structure_hint(elements):
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
-                        allow_joined_title=False, get_inserted_titles=None):
+                        allow_joined_title=False, get_inserted_titles=None, get_hidden_note=None):
     """Map each spine segment to a contiguous chunk range or fail closed.
 
     script_entries: [{index, prepared_text, start_frame, end_frame}]
@@ -1510,6 +1663,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     read-only input; the returned consumed set is the caller's to carry into
     the next spine document (Rule 17).
 
+    ``get_hidden_note`` takes a segment index, a chunk and the words already
+    matched in it. It returns what a refusal at that place adds when the EPUB
+    hides the script's words there (:func:`_describe_hidden_words`), or ''.
+
     Returns (mapping, end_cursor, consumed_normalizations), retaining each
     row's original segment_index.
     """
@@ -1550,6 +1707,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 row["open_group"] = True
             mapping.append(row)
 
+    def _get_note(index, chunk, matched_words=0):
+        return get_hidden_note(index, chunk, matched_words) if get_hidden_note is not None else ""
+
     def _match_chunks(target_words):
         combined = []
         for candidate in range(cursor, len(script_entries)):
@@ -1575,7 +1735,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             raise ValueError(
                 f"A script chunk continues past the end of the previous EPUB file, but the "
                 f"next file does not start with its remaining words (next file starts "
-                f"{first_text[:80]!r}).")
+                f"{first_text[:80]!r}).{_get_note(0, group_start, matched)}")
         consumed.update(used)
         _append_group(members, group_start, group_end, True, still_open,
                       spoken_overrides=carry_overrides)
@@ -1705,13 +1865,15 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     f"One script chunk spans multiple spine segments "
                     f"(first spine text {segment['text'][:80]!r} continues beyond one segment); "
                     f"supported mapping is one segment per contiguous chunk range "
-                    f"— re-split the chunk or re-align the script.{structure}")
+                    f"— re-split the chunk or re-align the script.{structure}"
+                    f"{_get_note(segment_index, cursor)}")
             hint = get_word_alignment_score(source_words, probe) if probe else 0.0
             raise ValueError(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(no exact contiguous normalized coverage; partial hint {hint:.2f}; "
                 f"{_describe_first_difference(source_words, probe)}, "
-                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}")
+                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}"
+                f"{_get_note(segment_index, cursor)}")
         chunk_indexes = list(range(cursor, end_candidate))
         row = {"fragment": segment["fragment"], "text": segment["text"],
                "segment_index": segment_index,
@@ -4248,6 +4410,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     cursor = 0
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
+    read_chapter = partial(get_xhtml_segments, retained_epub_bytes, declared_paths=declared_paths,
+                           package_path=opf_path, legacy_bodyless_root=aligned_rows is None)
+    recent_chapters = []  # the last synchronized one and those read after it
+
+    def get_hidden_note(segment_index, chunk, matched_words):
+        return _describe_hidden_words(read_chapter, recent_chapters, segment_index,
+                                      script_entries, chunk, matched_words)
+
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
     for spine_item in spine:
@@ -4319,10 +4489,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     "message": "Spine item declares no media type; it is not "
                                "narrated, as in text extraction."})
             continue
-        root, segments, _full = get_xhtml_segments(
-            retained_epub_bytes, spine_item["path"], media_type=mtype,
-            declared_paths=declared_paths, package_path=opf_path,
-            legacy_bodyless_root=aligned_rows is None)
+        root, segments, _full = read_chapter(spine_item["path"], media_type=mtype)
+        recent_chapters.append((spine_item["path"], mtype))
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -4337,9 +4505,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             allow_joined_title=aligned_rows is None,
             get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
                                          spine_item["path"], mtype, root, segments, get_targets)
-                                 if meta["toc"] else None))
+                                 if meta["toc"] else None),
+            get_hidden_note=get_hidden_note)
         if not mapping:
             continue
+        del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
                         for label in (_get_visible_label_text(segment, mtype),) if label), None)
@@ -4354,7 +4524,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 f"A script chunk continues from one EPUB file into the next (a chapter split "
                 f"across files, at {spine_item['path']!r}). Chunk-timed mode has no timing "
                 f"inside a chunk to split its audio between the files; build in Qwen mode, "
-                f"which times each file from aligned words.")
+                f"which times each file from aligned words."
+                f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
         xml_local = '{http://www.w3.org/XML/1998/namespace}id'
         existing_ids = set()
         for el in root.iter():
@@ -4444,13 +4615,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     if not smil_records:
         raise ValueError("No spine document could be synchronized; refusing to substitute a text-only EPUB.")
     if carry is not None:
-        raise ValueError("The book ends inside a script chunk that has more words than the EPUB text; failing closed.")
+        raise ValueError("The book ends inside a script chunk that has more words than the EPUB text; failing closed."
+                         f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
     if cursor != len(script_entries):
         entry = script_entries[cursor]
         raise ValueError(
             f"Script entries outside spine coverage ([0..{cursor-1}] mapped of {len(script_entries)}); "
             f"failing closed. The first uncovered entry is audio chunk {entry['index'] + 1} in book order: "
-            f"{entry['prepared_text'][:80]!r}.")
+            f"{entry['prepared_text'][:80]!r}.{get_hidden_note(None, cursor, 0)}")
 
     repaired_navigation = {}
 
