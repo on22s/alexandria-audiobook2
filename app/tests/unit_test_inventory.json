@@ -26162,6 +26162,7 @@
     , "tests.test_windows_file_identity.EveryReaderLoadsTheRuleTests.test_every_module_that_reads_an_identity_loads_the_rule"
     , "tests.test_windows_file_identity.LongFileIdTests.test_a_media_worker_accepts_a_128_bit_file_id"
     , "tests.test_windows_file_identity.NativeHandleTests.test_a_volume_without_long_ids_keeps_the_short_numbers"
+    , "tests.test_windows_file_identity.NativeHandleTests.test_every_bit_of_a_long_file_id_is_kept"
     , "tests.test_windows_file_identity.NativeHandleTests.test_python_3_10_asks_only_for_the_short_numbers"
     , "tests.test_windows_file_identity.NativeHandleTests.test_the_native_identity_is_the_one_that_python_reports"
     , "tests.test_windows_file_identity.OneIdentityTests.test_a_path_and_its_open_file_give_one_version"
@@ -26172,6 +26173,7 @@
     , "tests.test_windows_file_identity.OneIdentityTests.test_saved_prompts_and_settings_can_be_read"
     , "tests.test_windows_file_identity.ReplacedCallTests.test_a_class_can_store_a_call_like_the_built_in"
     , "tests.test_windows_file_identity.ReplacedCallTests.test_a_second_request_changes_nothing"
+    , "tests.test_windows_file_identity.ReplacedCallTests.test_every_argument_reaches_the_call"
     , "tests.test_windows_file_identity.ReplacedCallTests.test_other_systems_and_older_pythons_keep_their_own_calls"
     , "tests.test_windows_file_identity.ReplacedCallTests.test_the_standard_library_still_finds_what_each_call_supports"
   ]

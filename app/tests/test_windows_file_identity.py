@@ -138,6 +138,7 @@ class OneIdentityTests(unittest.TestCase):
                 self.assertEqual((VOLUME & 0xFFFFFFFF, get_short_id(plain), plain.st_size, plain.st_mtime_ns, CREATED_NS),
                                  _version(info))
                 self.assertEqual((CREATED_NS // 10**9, CREATED_NS / 1e9), (info[9], info.st_ctime))
+                self.assertEqual((CREATED_NS, CREATED_NS / 1e9), (info.st_birthtime_ns, info.st_birthtime))
                 self.assertEqual((plain.st_mode, plain.st_nlink, plain.st_atime_ns, 32),
                                  (info.st_mode, info.st_nlink, info.st_atime_ns, info.st_file_attributes))
                 self.assertEqual((int(plain.st_atime), int(plain.st_mtime)), (info[7], info[8]))
@@ -194,10 +195,26 @@ class ReplacedCallTests(unittest.TestCase):
             self.assertEqual(before, (os.stat, os.lstat, os.fstat))
 
     def test_the_standard_library_still_finds_what_each_call_supports(self):
+        def get_support():
+            return {(group, name): getattr(os, name) in getattr(os, group) for name in PLAIN
+                    for group in ('supports_dir_fd', 'supports_fd', 'supports_follow_symlinks')}
         with SimulatedWindows(with_rule=False):
-            before = {name: os.stat in getattr(os, name) for name in rule._SUPPORT_SETS}
+            before = get_support()
+        self.assertEqual({True, False}, set(before.values()))
         with SimulatedWindows():
-            self.assertEqual(before, {name: os.stat in getattr(os, name) for name in rule._SUPPORT_SETS})
+            self.assertEqual(before, get_support())
+
+    def test_every_argument_reaches_the_call(self):
+        # Without follow_symlinks=False, a link would show the identity of its target.
+        seen = []
+
+        def stat(*args, **kwargs):
+            seen.append((args, kwargs))
+            return get_windows_stat(PLAIN['stat'](__file__), opened=False)
+        kept = rule._KeptCall(stat)
+        kept('line_0001.wav', dir_fd=3, follow_symlinks=False)
+        self.assertEqual([(('line_0001.wav',), {'dir_fd': 3, 'follow_symlinks': False})], seen)
+        self.assertEqual('stat', kept.__name__)
 
     def test_a_class_can_store_a_call_like_the_built_in(self):
         with SimulatedWindows():
@@ -252,6 +269,13 @@ class NativeHandleTests(unittest.TestCase):
                 python = os.fstat(self.descriptor)
                 self.assertEqual((python.st_dev, python.st_ino), staging._identity(info))
                 self.assertEqual((32, self.info.st_nlink, 14), (info.attributes, info.links, info.size_low))
+
+    def test_every_bit_of_a_long_file_id_is_kept(self):
+        for low, high in ((0x76543210FEDCBA98, REFS), (0, 0x703)):      # A ReFS folder has only the high half.
+            info = SimpleNamespace(st_ino=low, st_nlink=1, st_size=14)
+            with self.subTest(low=low), SimulatedWindows():
+                found = get_native_information(FakeKernel(info, id_high=high))
+                self.assertEqual((VOLUME & 0xFFFFFFFF, high << 64 | low), staging._identity(found))
 
     def test_a_volume_without_long_ids_keeps_the_short_numbers(self):
         for options in ({'long_id': False}, {'zero_id': True}):
