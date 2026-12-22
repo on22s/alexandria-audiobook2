@@ -1,14 +1,16 @@
-name: Python 3.12 tests
+name: Python 3.14 tests
 
-# The Linux jobs of tests.yml on Python 3.12. A pull request runs them only when
-# it touches what an interpreter change depends on; main always runs them.
-# The Windows jobs wait for #3812: Windows file identities differ on 3.12.
-# Remove linux_only with that fix, before the app moves to 3.12.
+# The Linux jobs of tests.yml on Python 3.14, which new installations get. The
+# usual run is on 3.10. No run covers 3.12, which only Intel Macs get. A pull
+# request runs these jobs only when it touches what an interpreter change
+# depends on; main always runs them.
+# The Windows jobs wait for #3812: Windows file identities differ since 3.12.
+# Remove linux_only with that fix.
 on:
   pull_request:
     paths:
       - .github/workflows/tests.yml
-      - .github/workflows/python-3.12.yml
+      - .github/workflows/python-3.14.yml
       - app/requirements*.txt
       - app/constraints-fastapi.txt
       - install.js
@@ -27,12 +29,12 @@ permissions:
 
 # A newer push covers the older one, so only the newest run on a branch goes on.
 concurrency:
-  group: python-3.12-${{ github.ref }}
+  group: python-3.14-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  python-3-12:
+  python-3-14:
     uses: ./.github/workflows/tests.yml
     with:
-      python_version: "3.12"
+      python_version: "3.14"
       linux_only: true
