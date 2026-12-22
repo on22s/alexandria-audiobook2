@@ -13214,6 +13214,7 @@
   , "test_merge_group_workflows": [
     "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_every_pr_workflow_also_runs_for_merge_groups"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_matrix_checks_have_unambiguous_names"
+    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_python_3_12_runs_the_linux_jobs_with_its_own_python"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_queue_checkouts_use_the_event_ref_and_hints_use_its_base"
   ]
   , "test_merge_integrity": [
