@@ -8,11 +8,15 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.language_packages import get_install_hint  # noqa: E402
 from experiments.provenance import provenance  # noqa: E402
 
 
 def get_tones(text):
-    from pypinyin import Style, pinyin
+    try:
+        from pypinyin import Style, pinyin
+    except ImportError as exc:
+        raise SystemExit(get_install_hint("pypinyin")) from exc
     return [int(item[0][-1]) if item[0][-1].isdigit() else 5
             for item in pinyin(text, style=Style.TONE3, neutral_tone_with_five=True)]
 
@@ -115,6 +119,7 @@ def main():
     parser.add_argument("--model", default="jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn")
     args = parser.parse_args()
     document = json.load(open(args.generated, encoding="utf-8"))
+    get_tones("你")  # stops here without pypinyin, before the model loads
     rows = extract_rows(document, args.model, args.device, args.limit)
     train_ids = {row["id"] for row in document["rows"][:args.train]}
     train, test = [r for r in rows if r["id"] in train_ids], [r for r in rows if r["id"] not in train_ids]

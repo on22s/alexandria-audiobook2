@@ -2,10 +2,9 @@ FROM pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime
 
 WORKDIR /alexandria
 
-# Install system dependencies for audio processing. g++ and make compile
-# pyopenjtalk, which PyPI offers only as source.
+# Install system dependencies for audio processing
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg g++ libsndfile1 make && \
+    apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies

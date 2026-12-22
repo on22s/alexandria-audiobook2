@@ -66,7 +66,9 @@ def build_detector():
         from sudachipy import Dictionary
         from spellchecker import SpellChecker
     except ImportError as exc:
-        return None, f"missing {exc.name}: pip install sudachipy sudachidict_core romkan2 pyspellchecker"
+        from experiments.language_packages import get_install_hint
+        return None, (f"cannot import {exc.name}. "
+                      + get_install_hint("sudachipy sudachidict_core romkan2 pyspellchecker"))
     tokenizer = Dictionary(dict="core").create()
     english = SpellChecker()
 

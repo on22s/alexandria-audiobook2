@@ -43,6 +43,14 @@ class MoraUnits(unittest.TestCase):
             for label in m["labels"]:
                 self.assertIn(label, MMS_LABELS)
 
+    def test_a_loanword_line_is_scored_not_skipped(self):
+        # pyopenjtalk-plus writes クァ, グァ and フュ with one consonant each
+        # (kw, gw, fy). A phone without a label drops the whole line.
+        for text in ("クァルテットを聴く。", "グァムに行く。", "フュージョンを聴く。"):
+            with self.subTest(text=text):
+                self.assertIsNotNone(mora_units(text))
+        self.assertLessEqual({"kw", "gw", "fy"}, set(PHONE_LABELS))
+
     def test_phrases_follow_the_accent_field_not_punctuation(self):
         morae = mora_units("「さんぼう本部へんさんの地図をまたくりひらいて見るでもなかろう、")
         phrases = phrases_of(morae)
