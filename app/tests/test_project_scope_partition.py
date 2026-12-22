@@ -159,7 +159,8 @@ class ScopePartitionTests(unittest.TestCase):
         # #2546: layouts saved by main (68bd895) cut after "Vale Co." before
         # "And" and after an opening-quote "“Co.". With null and absent
         # spoken flags (#2541) both coalescing profiles stay candidates, and
-        # each saved layout must still match exactly.
+        # each saved layout must still match exactly. The current layout cuts
+        # before the quotation and keeps it whole (#2491).
         from delivery_review import get_delivery_retry_chunks
         from qwen_align import TTS_UNGUARDED_COMPANY_SUFFIXES
 
@@ -167,7 +168,7 @@ class ScopePartitionTests(unittest.TestCase):
             'and': ('word ' * 95 + 'Vale Co. And Sons for a job. Then the door closed.',
                     [484, 41], [499, 26]),
             'quote': ('word ' * 93 + '“Co. The door closed behind the old clerk.” Then rain fell.',
-                      [470, 54], [497, 27]),
+                      [470, 54], [465, 59]),
         }
         for name, (text, saved_lengths, current_lengths) in texts.items():
             for spoken in ('absent', 'null'):
@@ -180,7 +181,7 @@ class ScopePartitionTests(unittest.TestCase):
                               {'speaker': 'NARRATOR', 'text': text, 'instruct': ''}]
                     saved = group_into_chunks(
                         script, include_source_indices=True,
-                        coalesce_unlocated=coalesce,
+                        coalesce_unlocated=coalesce, keep_together=False,
                         terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES)
                     heads = [21] if coalesce or spoken == 'absent' else [10, 10]
                     current = group_into_chunks(script, include_source_indices=True,
@@ -290,8 +291,26 @@ class ScopePartitionTests(unittest.TestCase):
         self.assertEqual({True, False}, {profile['coalesce_unlocated']
                                          for profile in full})
         self.assertEqual({True, False}, {profile['sentence_cuts'] for profile in full})
-        for flag in ('cjk_limits', 'coalesce_unlocated', 'sentence_cuts'):
+        for flag in ('cjk_limits', 'coalesce_unlocated', 'sentence_cuts', 'keep_together'):
             self.assertIs(True, full[0][flag], flag)
+
+    def test_layout_cut_inside_a_quotation_is_recognised_for_scope(self):
+        # Saved before #2491.
+        script = [{'speaker': 'NARRATOR', 'instruct': '', 'text': (
+                      'He walked along the lane until the light went. ' * 10
+                      + '"I will not go back there. Not for them. Not for anyone in that house." He left.')},
+                  {'speaker': 'ALICE', 'text': 'She stayed.', 'instruct': ''}]
+        current = group_into_chunks(script, include_source_indices=True)
+        saved = group_into_chunks(script, include_source_indices=True, keep_together=False)
+        self.assertNotEqual(current, saved)
+        for layout in (current, saved):
+            chunks = [{**row, 'id': i, 'uid': f'quoted-{i}', 'status': 'done', 'audio_path': f'{i}.wav'}
+                      for i, row in enumerate(layout)]
+            plan = get_scope_partition(script, chunks, 1)
+            self.assertEqual((2, 1, [[0]]), (plan['chunk_start'], plan['script_start'], plan['source_entry_indices']))
+            chunks[0]['text'] = 'Editor correction.'
+            with self.assertRaisesRegex(ValueError, 'no longer match'):
+                get_scope_partition(script, chunks, 1)
 
     def test_pre_cjk_limit_layout_is_recognised_for_scope(self):
         # #2496: a layout written before the CJK limits (#1353) still matches,

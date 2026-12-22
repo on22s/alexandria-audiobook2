@@ -11,7 +11,7 @@ from synthesis_recovery_context import get_synthesis_recovery_parent
 from synthesis_recovery_identity import RecoveryIdentityUnavailable, get_recovery_digest
 from synthesis_recovery_native import ensure_native_recovery_model_capture
 from synthesis_recovery_serving import (capture_native_serving_identity,
-    ensure_native_recovery_serving, ensure_native_recovery_serving_current, _capture_engine_methods)
+    ensure_native_recovery_serving, ensure_native_recovery_serving_current, ensure_native_engine)
 from synthesis_input import (is_speech_input_capture_active, get_captured_speech_input,
                               capture_speech_input)
 
@@ -129,7 +129,7 @@ def ensure_synthesis_recovery(engine, category, plan, settings, request=None):
         return
     try:
         # Refuse public/internal replacements before model initialization.
-        _capture_engine_methods(engine, {}, [])
+        ensure_native_engine(engine)
         policy = engine.get_synthesis_recovery_policy()
         with ensure_native_recovery_model_capture():
             identity = capture_native_serving_identity(engine, request)
@@ -177,5 +177,5 @@ def retire_committed_synthesis_recovery(parent, receipt):
         logging.getLogger(__name__).debug('Committed synthesis cache cleanup deferred', exc_info=True)
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

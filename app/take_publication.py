@@ -3,11 +3,11 @@
 This records evidence for future explicit restoration; it never selects audio.
 Unsupported/older renders remain unproven. Browsing does not inspect a model.
 
-The proof binds the active native serving fingerprint, which includes the loaded
-AA2 module code. A release that changes that code yields a different fingerprint,
-so older receipts become audition-only instead of restorable; this is not a
-promise of restoration across releases. The supported schemas apply only while
-every proven dependency still matches.
+The proof binds the active native serving fingerprint, which includes the app
+code that can change the audio (take_code_identity). A release that changes that
+code yields a different fingerprint, so older receipts become audition-only
+instead of restorable; this is not a promise of restoration across releases. The
+supported schemas apply only while every proven dependency still matches.
 """
 from dataclasses import asdict, dataclass
 import os
@@ -142,9 +142,9 @@ def get_take_publication_book_token(admission):
 
 def _is_current_engine(engine):
     from synthesis_recovery_identity import RecoveryIdentityUnavailable
-    from synthesis_recovery_serving import _capture_engine_methods
+    from synthesis_recovery_serving import ensure_native_engine
     try:
-        _capture_engine_methods(engine, {}, [])
+        ensure_native_engine(engine)
     except RecoveryIdentityUnavailable:
         return False
     return True
@@ -315,5 +315,5 @@ def get_take_publication_receipt(admission, inputs, preparation, speech_input, s
         return receipt, version
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

@@ -91,16 +91,38 @@ def _get_script_inputs(group):
     return {key: value for key, value in group.items() if key not in ('source_entry_indices', 'pause_after')}
 
 
+def _get_saved_layout(before, rows):
+    """Return the chunk layout that the saved rows have, and its groups.
+
+    Rows saved before #2491 can be cut inside a quotation. A row can also be
+    edited or deleted later, so the layout that explains most rows wins, and
+    today's layout wins a tie. The caller holds the book's locks and every
+    grouping takes seconds for a long novel, so this does not try older ones.
+    """
+    saved = Counter(map(_key, rows))
+    layouts = []
+    for keep_together in (True, False):
+        groups = group_into_chunks(before, include_source_indices=True, keep_together=keep_together)
+        explained = (saved & Counter(map(_key, groups))).total()
+        layouts.append((explained, keep_together, groups))
+        if explained == len(rows):
+            break
+    return max(layouts, key=lambda layout: layout[0])[1:]
+
+
 def get_publication_plan(manager, rows, before, after, token, new_voices):
     """Keep entire journal-applied rows only for unique unchanged groups.
 
     The caller has verified the prior script's binding to this token and source.
     Count occurrences independently in all three inputs. A missing or edited
     Editor row must never make a duplicate in the script look unique.
+    The new script is cut the way the saved rows were, so an unchanged line
+    keeps its audio when it was cut before #2491.
     """
-    previous = group_into_chunks(before, include_source_indices=True)
+    keep_together, previous = _get_saved_layout(before, rows)
     review = []
-    groups = group_into_chunks(after, include_source_indices=True, review_sink=review)
+    groups = group_into_chunks(after, include_source_indices=True, review_sink=review,
+                               keep_together=keep_together)
     counts = [Counter(map(_key, items)) for items in (previous, rows, groups)]
     originals = {_key(group): group for group in previous}
     saved = {_key(row): (index, row) for index, row in enumerate(rows)}

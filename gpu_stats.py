@@ -193,3 +193,15 @@ def run_rocm_smi_json(args, rocm_smi_path="rocm-smi", timeout=5):
                 logger.debug(f"{rocm_smi_path} JSON parse error: {e}")
                 continue
     return None
+
+
+# Root-level scripts import this module without app/ on their path. They render
+# no takes, so a missing stamp is safe there.
+try:
+    from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+except ModuleNotFoundError as error:
+    if error.name != 'loaded_module_code':
+        raise
+    _LOADED_RECOVERY_CODE_SHA256 = None
+else:
+    _LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
