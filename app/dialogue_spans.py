@@ -1588,8 +1588,11 @@ def is_opener_shaped(text, position):
     return before.isspace() and not after.isspace()
 
 
-# A stop or a closing bracket, but not an ellipsis: that can begin a reply.
-_CLOSING_PUNCTUATION = re.compile(r"(?!\.\.\.)[.,;:!?)\]}]")
+# A reply begins with a word. Marks may stand before it, but no stop or closing
+# bracket, except an ellipsis. A reply can also be an ellipsis alone.
+_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_)*(?:[^\W_]|(?<=[.…])[\"＂])")
+_UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
+_INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 
 
 def _is_glued_opener_shaped(text, position):
@@ -2481,11 +2484,19 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
 
             def ends_speech(position):
                 # A mark glued to a colon or a dash looks like a closer too.
-                return _is_closer_shaped(text, position) and not _is_glued_opener_shaped(text, position)
+                # So does one after a colon or an opening bracket.
+                return (_is_closer_shaped(text, position) and not _is_glued_opener_shaped(text, position)
+                        and text[position - 1] not in ":([{：（［｛")
 
             def begins_speech(position):
                 # A mark before a stop or a closing bracket ends a speech, also after a space.
-                return is_opener_shaped(text, position) and not _CLOSING_PUNCTUATION.match(text, position + 1)
+                return is_opener_shaped(text, position) and _REPLY_START.match(text, position + 1)
+
+            def has_inner_spaces(start, end):
+                # Chinese and Japanese put no space between words, so a space
+                # after one mark and before the next lies inside the marks.
+                return (text[start + 1] in _INNER_SPACE and text[end - 1] in _INNER_SPACE
+                        and _UNSPACED.match(text, end + 1))
 
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
@@ -2506,6 +2517,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     start = positions[index]
                     if (by_shape and not nested and index + 2 < len(positions) and ends_speech(start)
                             and begins_speech(positions[index + 1])
+                            and not has_inner_spaces(start, positions[index + 1])
                             and ends_speech(positions[index + 2])):
                         # A stray closing mark before a whole quotation. Pairing
                         # it would swap speech and narration from here on (#3691).

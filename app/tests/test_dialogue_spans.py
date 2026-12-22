@@ -2383,6 +2383,39 @@ class SpanTest(_ScannerTestCase):
         text = 'The lamb began to bleat"\nHe sat up. "...come," he said.'
         self.assertEqual(["...come,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
+    def test_what_follows_a_spaced_closing_mark_does_not_swap_the_rest(self):
+        # No mark is missing here either. The space lies inside the marks.
+        def get_found(text):
+            return [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")]
+        spoken = ["Viens ici", "Jamais", "Pas encore"]
+        for before in (":", "(", ",", "*"):
+            for after in (".", ",", ";", ":", "!", "?", ")", "]", "}", "...", "…", "— ", "*", "_", "**, "):
+                text = "".join(f'{lead}{before}" {speech} "{after} et sortit. ' for lead, speech in zip(("Il cria", "Elle dit", "Paul rit"), spoken, strict=True))
+                with self.subTest(source=text):
+                    self.assertEqual(spoken, get_found(text))
+        text = "".join(f'{lead}:" {speech} "[{n}] et sortit. ' for n, (lead, speech) in enumerate(zip(("Il cria", "Elle dit", "Paul rit"), spoken, strict=True)))
+        self.assertEqual(spoken, get_found(text))
+        spoken = ["你过来", "我不走。", "灯在哪里？"]
+        for before in ("：", "，", ""):
+            for after in ("。", "，", "；", "！", "？", "）", "、", "……", "……他", "他"):
+                for space in (" ", "\xa0", "\u3000"):
+                    text = "".join(f'{lead}{before}"{space}{speech}{space}"{after}走了。\n' for lead, speech in zip(("他说", "她回答", "他问"), spoken, strict=True))
+                    with self.subTest(source=text):
+                        self.assertEqual(spoken, get_found(text))
+        text = '彼は言った。" ここに来て "と。彼女は座った。" 行かない。 "\n雨がやんだ。" どこ？ "と彼は聞いた。'
+        self.assertEqual(["ここに来て", "行かない。", "どこ？"], get_found(text))
+
+    def test_a_reply_after_a_stray_mark_can_begin_with_a_mark(self):
+        for reply in ("...come,", "…come,", "...", "…", "—come,", "'Tis late,", "’Tis late,", "¿Dónde?", "*Go* now,", "_Go_ now,", "(low) Yes,", "$5,", "5,"):
+            text = f'The lamb began to bleat"\nHe sat up. "{reply}" he said. "Fine," she said.'
+            with self.subTest(source=text):
+                self.assertEqual([reply, "Fine,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+        # A space on one side only: before a Chinese reply, or after the stray mark.
+        for text in ('羊羔叫了起来"，她坐在火边。 "再等一个小时。"\n他躺下了。 "到时候叫醒我。"\n雨停了。',
+                     '羊羔叫了起来" 她坐在火边。\n"再等一个小时。"\n他躺下了。\n"到时候叫醒我。"\n雨停了。'):
+            with self.subTest(source=text):
+                self.assertEqual(["再等一个小时。", "到时候叫醒我。"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
     def test_a_stray_mark_after_a_quotation_inside_a_speech_does_not_swap_the_rest(self):
         text = '"She said "go home" to me," said Ada. The lamb began to bleat" She sat. "One," said Ben. He rose. "Two," he said.'
         self.assertEqual(["She said", "to me,", "One,", "Two,"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
