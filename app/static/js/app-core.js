@@ -6444,7 +6444,6 @@
                 intervalMs: 1500,
                 doneCheck: status => !status.running,
                 onTick: status => {
-                    rememberVoicesBeforePersona();
                     const advanced = !!(document.getElementById('advanced-persona-toggle')?.checked);
                     renderManualRequest(status, 'persona');
                     statusSpan.innerText = status.ownership_unconfirmed ? getTaskOwnershipMessage(status)
@@ -7734,8 +7733,7 @@
                 // Read-only navigations (task guides) pass skipDefaultSave
                 // so opening Voices never implicitly publishes defaults for
                 // unconfigured speakers; ordinary navigation is unchanged.
-                if (!opts.skipDefaultSave && !_voiceRecoveryDrafts.some(record => record.book_token === ownBookToken)
-                        && (markVoicesReplacedByPersona() || voices.some(v => !v.config || Object.keys(v.config).length === 0))) {
+                if (!opts.skipDefaultSave && !_voiceRecoveryDrafts.some(record => record.book_token === ownBookToken) && voices.some(v => !v.config || Object.keys(v.config).length === 0)) {
                     saveVoicesDebounced();
                 }
 
@@ -7771,42 +7769,6 @@
             loadVoices.pendingOwnBookToken = _voiceSaveSnapshot?.book_token;
             try { return await loading; }
             finally { if (loadVoices.pending === loading) { loadVoices.pending = null; loadVoices.pendingIdentity = null; } }
-        }
-
-        // The persona program replaces a voice and keeps the lines that the old one spoke. The page
-        // saves each replaced voice once, as soon as it is drawn. That save resets the old lines, and
-        // lines rendered later are kept (#3674). The old voices are remembered across a reload too.
-        const voicesBeforePersonaKey = 'alexandria.voices-before-persona.v1';
-        let _voicesBeforePersona = null;
-
-        function getSavedCardVoice(card) {
-            const saved = getVoiceCardMetadata(card);
-            return JSON.stringify(getVoiceFormKeys(saved.type).map(key => saved[key]));
-        }
-
-        function rememberVoicesBeforePersona() {
-            if (_voicesBeforePersona) { return; }
-            const cards = Array.from(document.querySelectorAll('.voice-card'));
-            if (!cards.length) { return; }
-            _voicesBeforePersona = {book_token: _voiceCardsBookToken,
-                voices: Object.fromEntries(cards.map(card => [getVoiceCardKey(card), getSavedCardVoice(card)]))};
-            try { window.localStorage.setItem(voicesBeforePersonaKey, JSON.stringify(_voicesBeforePersona)); }
-            catch (error) { /* storage blocked: remembered until this tab closes */ }
-        }
-
-        function markVoicesReplacedByPersona() {
-            let before = _voicesBeforePersona;
-            _voicesBeforePersona = null;
-            try {
-                const saved = window.localStorage.getItem(voicesBeforePersonaKey);
-                window.localStorage.removeItem(voicesBeforePersonaKey);
-                before ||= JSON.parse(saved);
-            } catch (error) { /* storage blocked or damaged */ }
-            if (!before || before.book_token !== _voiceCardsBookToken) { return false; }
-            const replaced = Array.from(document.querySelectorAll('.voice-card'))
-                .filter(card => before.voices[getVoiceCardKey(card)] !== getSavedCardVoice(card));
-            replaced.forEach(card => { card.dataset.voiceEdited = '1'; });
-            return replaced.length > 0;
         }
 
         window.selectVoiceVersion = async function selectVoiceVersion(select) {

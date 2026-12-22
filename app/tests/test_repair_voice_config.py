@@ -514,7 +514,7 @@ class TestRepairPersistence(unittest.TestCase):
                 saved = json.load(source)
             self.assertEqual(dict(CLONE), saved["NEW"])
             self.assertEqual(dict(CUSTOM), saved["ANASTASIA"])
-            self.assertEqual(["voice_config.json", "voice_config.json.lock"], sorted(os.listdir(directory)))
+            self.assertEqual(["chunks.json.lock", "voice_config.json", "voice_config.json.lock"], sorted(os.listdir(directory)))
             from tests.test_support import assert_file_lock_released
             assert_file_lock_released(path)
 

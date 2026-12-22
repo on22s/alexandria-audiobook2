@@ -12,7 +12,7 @@ function element(id){if(elements[id]){return elements[id];}let text='';const sta
 Object.defineProperty(el,'innerText',{get:()=>text,set:value=>{text=value;stats.replaces++;}});Object.defineProperty(el,'scrollTop',{get:()=>scrollPosition,set:value=>{scrollPosition=value;stats.scrolls++;}});el.appendChild=node=>{text+=node.textContent;stats.appends++;};elements[id]=el;return el;}
 const ctx={window:null,console,Date,document:{getElementById:element,querySelector:()=>null,createTextNode:text=>({textContent:text}),createElement:()=>({textContent:''})},API:{get:async()=>({})},
  _startPolling:(key,fetch,options)=>polls[key]={fetch,...options},syncPauseButton:(...args)=>pause.push(args),syncSnapshotButton:()=>{},renderManualRequest:(...args)=>manual.push(args),renderActivity:(...args)=>activity.push(args),
- _updateReviewBatchTotals:()=>{},notifyJobDone:()=>notices++,_showTaskRecoveryPanel:()=>{},loadSavedScripts:()=>{},loadVoices:async()=>{},rememberVoicesBeforePersona:()=>{},showToast:()=>{},loadChunks:()=>{}};ctx.window=ctx;
+ _updateReviewBatchTotals:()=>{},notifyJobDone:()=>notices++,_showTaskRecoveryPanel:()=>{},loadSavedScripts:()=>{},loadVoices:async()=>{},showToast:()=>{},loadChunks:()=>{}};ctx.window=ctx;
 vm.createContext(ctx);const run=code=>vm.runInContext(code,ctx);
 ctx.t=(key,english,values={})=>Object.entries(values).reduce((text,[name,value])=>text.replace('{'+name+'}',value),english);
 function load(start,end){const a=source.indexOf(start);assert(a>=0);const b=end?source.indexOf(end,a):source.length;assert(b>a);run(source.slice(a,b));}

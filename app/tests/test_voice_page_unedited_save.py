@@ -2,20 +2,14 @@
 
 The page sends every card with every save and shows some saved values in another form: a number seed
 as text, a missing style as "". That alone must not reset a line. A real edit resets the lines of its
-character, and so does a new design, which the persona program writes without touching the lines.
-These tests run the real page code, routes, chunk store and persona program. All text is synthetic.
+character. These tests run the real page code, routes, chunk store and persona program. All text is
+synthetic. `test_replaced_voice_lines` has the lines of a voice that a program replaces.
 """
 import json
-import socket
-import subprocess
-import threading
-import time
 import unittest
 
-from tests.test_single_narrator_http_ui import CORE, VOICE, _NODE_HARNESS, _NODE_TAIL
-from tests.test_support import create_test_api_server
-from tests.test_voice_candidate_page_save import DESIGNED, LINES, MODELS, SUGGESTED, VoicesPageCase
-from tests.test_voice_design_text_range import run_main, state_book
+from tests.test_voice_candidate_page_save import DESIGNED, LINES, SUGGESTED, VoicesPageCase
+from tests.test_voice_design_text_range import state_book
 from tts import VOICE_RENDER_IDENTITY_FIELDS
 
 DESIGNER = {"type": "clone", "ref_audio": "designed_voices/fern.wav", "ref_text": LINES[1], "description": "Soft alto."}
@@ -182,166 +176,6 @@ class EditedVoiceTests(FinishedBookCase):
         self.assertEqual(("lora_models/warm_tenor", "Aiden", ["NO NAME"], ["ONE", "TWO"]),
                          (saved["NO PATH", ""]["adapter_path"], saved["NO NAME", ""]["voice"],
                           saved["CROWD", ""]["members"], saved["ONE and TWO", ""]["members"]))
-
-
-# The cards that loadVoices() draws, read back for clones too. `job` is one persona run that the page
-# watches: `run` is what happens on the server between its first status and its last.
-TAB = r'''
-const stored=JSON.parse(process.argv[5]);
-context.window.localStorage={length:0,key:()=>null,getItem:key=>{if(stored.blocked){throw Error('blocked');}return stored[key]??null;},
- setItem(key,value){if(stored.blocked||stored.full){throw Error('refused');}stored[key]=value;},removeItem(key){delete stored[key];}};
-let drawn='',cards=[];
-document.querySelectorAll=selector=>{
- const html=elements['voices-list'].innerHTML;
- if(selector!=='.voice-card'){return [];}
- if(html!==drawn){
-  drawn=html;
-  const markup=html.split('<div class="card voice-card').slice(1);
-  cards=parseCards(html).map((card,index)=>{
-   const query=card.querySelector,read=pattern=>({value:(markup[index].match(pattern)||[])[1]||''});
-   const boxes={'.ref-text':read(/form-control ref-text[^>]*value="([^"]*)"/),'.ref-audio':read(/form-control ref-audio[^>]*value="([^"]*)"/),
-    '.persona-description':read(/persona-description[^>]*>([^<]*)</)};
-   card.querySelector=selector=>boxes[selector]||query(selector);
-   return card;
-  });
- }
- return cards;
-};
-for(const id of ['persona-refresh-status','persona-refresh-retry','voices-logs','persona-status']){elements[id]=makeElement(id);}
-let poll;
-Object.assign(context,{_startPolling:(key,fetchStatus,options)=>{poll=options;},claimTaskStart(){},releaseTaskStart(){},createTaskLogRenderer:()=>()=>{},
- renderManualRequest(){},notifyJobDone(){},isTaskFailed:()=>false});
-vm.runInContext(core.slice(core.indexOf('let personaVoiceRefreshRequest ='),core.indexOf('// --- Voices Tab ---')),context);
-const load=async options=>{await vm.runInContext('loadVoices',context)(true,options);await vm.runInContext('flushVoiceSaves()',context);};
-const save=async()=>{vm.runInContext('saveVoicesDebounced()',context);await vm.runInContext('flushVoiceSaves()',context);};
-const edit=async(name,box,value)=>{document.querySelectorAll('.voice-card').find(card=>card.dataset.voice===name)._set(box,value);await save();};
-const server=(name,body={})=>context.API.post('/test/'+name,body);
-const reset=async()=>(await server('reset')).speakers;
-const watch=()=>{vm.runInContext('pollPersonaStatus()',context);poll.onTick({running:true,logs:[]});};
-const job=async(...run)=>{
- watch();
- for(const [name,body] of run){await server(name,body);poll.onTick({running:true,logs:[]});}
- poll.onTick({running:false,logs:[]});
- await poll.onDone({running:false,logs:[]});await vm.runInContext('flushVoiceSaves()',context);
-};
-'''
-KEY = "alexandria.voices-before-persona.v1"
-
-
-class NewDesignTests(FinishedBookCase):
-    """The persona program replaces a voice and keeps the lines that the old one spoke. The page resets
-    them once, as soon as it has drawn the new voice, and keeps the lines that are rendered after that."""
-    CARDS = {"ALICE": DESIGNED, "BOB": {"type": "custom", "voice": "Ryan", "character_style": "", "seed": 7},
-             "CARA": {**DESIGNED, "ref_audio": "designed_voices/persona/b/preview.wav"}}
-
-    def setUp(self):
-        super().setUp()
-        self.saves = 0
-        for path in ("/api/voice_design/list", "/api/clone_voices/list", "/api/lora/models"):
-            self.app.get(path)(lambda: [])
-        self.app.post("/test/design")(self.design_line)
-        self.app.post("/test/render")(self.finish_lines)
-        self.app.post("/test/saves")(lambda: {"count": self.saves})
-        self.app.post("/test/reset")(lambda: {"speakers": sorted(self.get_reset_speakers())})
-
-        @self.app.middleware("http")
-        async def count_saves(request, call_next):
-            self.saves += request.url.path == "/api/voice_config/save"
-            return await call_next(request)
-
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        self.url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = create_test_api_server(self.app)
-        thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
-        thread.start()
-
-        def stop():
-            server.should_exit = True
-            thread.join(5)
-            sock.close()
-            self.assertFalse(thread.is_alive())
-        self.addCleanup(stop)
-        deadline = time.monotonic() + 5
-        while not server.started and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertTrue(server.started)
-        self.open_finished_book(self.CARDS)
-
-    def design_line(self, body: dict):
-        run_main(str(self.root), ["--speaker", body.get("speaker", "ALICE"), f"--ref-text={LINES[body['line']]}"], engine=self.engine)
-
-    def open_tab(self, scenario, stored=None):
-        """Run one tab from its opening to its closing. -> the old voices that the browser still remembers."""
-        result = subprocess.run(
-            ["node", "-e", _NODE_HARNESS + TAB + scenario + "\nconsole.log(JSON.stringify(stored));" + _NODE_TAIL,
-             str(CORE), str(VOICE), self.url, str(self.root / "voice_config.json"), json.dumps(stored or {})],
-            capture_output=True, text=True, encoding="utf-8", timeout=60)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        left, summary = map(json.loads, result.stdout.strip().splitlines()[-2:])
-        self.assertEqual(([], False), (summary["actionErrors"], summary["dirty"]))
-        return {KEY: left[KEY]} if KEY in left else {}
-
-    def test_an_open_page_resets_old_lines_once_per_design(self):
-        for stored in ({}, {"blocked": True}, {"full": True}):
-            with self.subTest(stored=stored):
-                self.saves = 0
-                self.open_finished_book(self.CARDS)
-                self.open_tab(r'''
-await load();
-await job(['design',{line:1}]);
-assert.deepStrictEqual(await reset(),['ALICE'],'the old voice spoke these lines');
-await server('render');
-await load();
-assert.strictEqual((await server('saves')).count,1,'the new voice is saved once');
-await edit('BOB','.character-style','Hushed');
-assert.deepStrictEqual(await reset(),['BOB'],'the new voice spoke the lines of ALICE');
-await server('render');
-await job(['design',{line:2}],['design',{line:0,speaker:'CARA'}]);
-assert.deepStrictEqual(await reset(),['ALICE','CARA']);
-''', stored)
-
-    def test_a_page_closed_during_the_run_resets_them_when_it_opens_again(self):
-        left = self.open_tab("await load();watch();")
-        self.assertIn(KEY, left)
-        self.design(LINES[1])
-        # A task guide reads the page and saves nothing, so the old voices stay remembered.
-        left = self.open_tab("await load({skipDefaultSave:true});assert.deepStrictEqual(await reset(),[]);", left)
-        self.assertIn(KEY, left)
-        left = self.open_tab(r'''
-watch();  // the run is still going, and its status arrives before the cards are drawn
-await load();
-assert.deepStrictEqual(await reset(),['ALICE']);
-await server('render');
-await edit('BOB','.character-style','Hushed');
-assert.deepStrictEqual(await reset(),['BOB']);
-''', left)
-        self.assertEqual({}, left)
-
-    def test_a_page_opened_during_the_run(self):
-        """The first status can arrive before any card is drawn, and a task guide draws the new voice before the run ends."""
-        self.open_tab(r'''
-watch();
-await load();
-poll.onTick({running:true,logs:[]});
-await server('design',{line:1});
-await load({skipDefaultSave:true});
-await job();
-assert.deepStrictEqual(await reset(),['ALICE']);
-''')
-        self.assertEqual(1, self.saves)
-
-    def test_a_run_that_changes_no_voice_saves_nothing(self):
-        self.open_tab("await load();await job();await load();assert.deepStrictEqual(await reset(),[]);")
-        self.assertEqual(0, self.saves)
-
-    def test_voices_of_another_book_or_a_damaged_record_reset_nothing(self):
-        left = self.open_tab("await load();watch();")
-        self.open_finished_book({"ALICE": {**DESIGNED, "seed": 9}, "BOB": PRESET, "DANA": PRESET})
-        for stored in (left, {KEY: "{"}, {KEY: "null"}, {KEY: "7"}):
-            with self.subTest(stored=stored):
-                self.assertEqual({}, self.open_tab("await load();assert.deepStrictEqual(await reset(),[]);", stored))
-        self.assertEqual(0, self.saves)
 
 
 if __name__ == "__main__":

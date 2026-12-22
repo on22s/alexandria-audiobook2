@@ -31,6 +31,7 @@ from voice_candidates import (
     reserve_candidate_event_seqs,
 )
 from casting_catalog import get_persona_clone_entry
+from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
 from validation_reporting import get_log_safe_value
@@ -1594,7 +1595,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
 
     seq_start = None
     book_guard = ensure_book_state(root) if book_snapshot is not None else nullcontext()
-    with book_guard, file_lock(path):
+    with book_guard, lock_book_lines(root) as manager, file_lock(path):
         if book_snapshot is not None:
             require_book_snapshot_current(root, book_snapshot)
         current = safe_load_json(path, default=None) if os.path.exists(path) else {}
@@ -1671,6 +1672,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         get_validated_voice_alias_map(merged)
         written = merged != current or not os.path.exists(path)
         if written:
+            reset_replaced_voice_lines_locked(manager, current, merged)
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
         if written and pending_events:
             versioned_batch = any(event.get("versioned") for event in pending_events)
