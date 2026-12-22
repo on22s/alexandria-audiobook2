@@ -90,6 +90,7 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
+from english_noun_heads import HUMAN_ROLE_NOUNS
 from silent_word_characters import remove_silent_word_characters
 from validation_reporting import get_log_safe_value
 
@@ -991,18 +992,84 @@ def _is_extended_person_name(first, second):
             and not any(word.isdigit() or word in relation_words for word in longer))
 
 
+_GROUP_KEYWORD_RE = re.compile(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b")
+
+# Singular person nouns that HUMAN_ROLE_NOUNS lacks. Saved chunk layouts depend on that set, so add new nouns here.
+# Leave out a noun that can also name a group, a plural or a count: VOICE, HEAD, HOST, YOUTH, CHIEF, COUNT, TENOR.
+_EXTRA_PERSON_NOUNS = frozenset("""
+    agent banker baron bartender boss captain chairman coach coachman colonel conductor director doctor driver duchess
+    duke elder engineer fellow footman founder genius gentleman governor guide heckler heiress hero hostess jester king
+    lad lady landlady landlord leader lieutenant lord manager master member minister newcomer official owner peasant
+    person photographer pickpocket president prince princess prisoner queen reporter schoolmaster scout secretary
+    soloist speaker spokesman superintendent tinker
+""".split())
+
+# Each word of a label that mentions a group becomes one letter: N person noun, T title, D determiner, P preposition,
+# K or C group word. "-" is a counting word, which keeps the group answer wherever it stands.
+_LABEL_WORD_CLASSES = {
+    # GUARD can be a body of guards. The other four are plurals.
+    **{noun.upper(): "N" for noun in _EXTRA_PERSON_NOUNS | (
+        HUMAN_ROLE_NOUNS - {"children", "guard", "men", "people", "women"})},
+    **dict.fromkeys("MR MR. MRS MRS. MS MS. MISS DR DR. SIR".split(), "T"),
+    **dict.fromkeys("THE A AN THIS THAT MY YOUR HIS HER OUR THEIR".split(), "D"),
+    # The prepositions in cast_list, without WITH and BY: those can bring in a second speaker.
+    **dict.fromkeys("OF IN FROM ON AT FOR TO WITHOUT INTO ONTO UPON OVER UNDER NEAR BEHIND BESIDE ABOUT AROUND "
+                    "BETWEEN THROUGH".split(), "P"),
+    **dict.fromkeys("TWINS CROWD GROUP".split(), "K"),
+    "CHORUS": "C",
+    # A test checks these against the number tables in cast_list. ONE is left out: ONE MAN IN THE CROWD is one person.
+    **dict.fromkeys("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE WHICHEVER WHATEVER "
+                    "MULTIPLE VARIOUS NUMEROUS SUNDRY COUPLE ZERO TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN "
+                    "TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN NINETEEN TWENTY THIRTY FORTY FIFTY "
+                    "SIXTY SEVENTY EIGHTY NINETY DOZEN HUNDRED THOUSAND MILLION BILLION TRILLION QUADRILLION "
+                    "QUINTILLION SEXTILLION SEPTILLION OCTILLION NONILLION DECILLION".split(), "-"),
+}
+# The head is a title and a name, or a person noun after at most a determiner, an owner and one describing word.
+# Only objects may follow: OF THE OLD KING, IN THE CHORUS, IN CROWD. "IN CHORUS" means people speak together. A word
+# right before the group word can be part of a group's name: THE MAN IN THE MOON GROUP.
+_ONE_PERSON_SHAPE_RE = re.compile(r"(?:T[NW]|D?(?:[NTW]?O)?W?N|DNN)(?:P(?:D[LNW]{1,2}|DC|D?K))*")
+
+
+def _get_label_word_class(word):
+    """Return a word's letter from the table. Other words are O for an owner, L for a plural look or W if plain.
+    A word with any other character, with a group word inside it, or made of counting words is "-"."""
+    stem = re.sub(r"'S?\Z", "", word)
+    kind = _LABEL_WORD_CLASSES.get(stem)
+    if kind is None:
+        if not re.fullmatch(r"[A-Z]+(?:-[A-Z]+)*", stem) or _GROUP_KEYWORD_RE.search(stem):
+            return "-"
+        if "-" in stem and all(part == "ONE" or _LABEL_WORD_CLASSES.get(part) == "-" for part in stem.split("-")):
+            return "-"      # TWENTY-ONE, but not TWO-FACED or TWENTY-FIRST
+        kind = "L" if re.search(r"(?:[A-RTV-Z]S|MEN|CHILDREN|PEOPLE)\Z", stem) else "W"
+    return kind if stem == word else "O"
+
+
+def _is_one_person_label(label):
+    """True if an upper-case label that mentions a group clearly names one person, as in 'A MAN IN THE CROWD'."""
+    words = label.replace("\u2019", "'").split()
+    shape = "".join(map(_get_label_word_class, words))
+    # THE MOTHER FATHER is two people. ELDER and FELLOW only describe the noun after them.
+    if shape.startswith("DNN") and words[1] not in ("ELDER", "FELLOW"):
+        return False
+    return bool(_ONE_PERSON_SHAPE_RE.fullmatch(shape))
+
+
+def is_group_mention(name):
+    """True if a label contains a group word, even if it names one person, as in 'A MAN IN THE CROWD'."""
+    return bool(_GROUP_KEYWORD_RE.search((name or "").upper()))
+
+
 def is_group_speaker_label(name):
     """True if a speaker label denotes multiple characters speaking together
     (e.g. 'RAM AND REM', 'EMILIA/PUCK (DUAL)', 'TWINS', 'CROWD'). Such labels must
-    never be merged into a single character — that would collapse two voices into one."""
+    never be merged into a single character — that would collapse two voices into one.
+    A label that mentions a group but clearly names one person is not a group (#3576)."""
     n = (name or "").upper()
     if "/" in n or "&" in n or "+" in n:
         return True
     if re.search(r"\bAND\b", n):
         return True
-    if re.search(r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b", n):
-        return True
-    return False
+    return is_group_mention(n) and not _is_one_person_label(n)
 
 
 def is_speaker_merge_allowed(variant, canonical):
