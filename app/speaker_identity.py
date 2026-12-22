@@ -1017,22 +1017,29 @@ _LABEL_WORD_CLASSES = {
                     "BETWEEN THROUGH".split(), "P"),
     **dict.fromkeys("TWINS CROWD GROUP".split(), "K"),
     "CHORUS": "C",
-    **dict.fromkeys("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE "
-                    "TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN".split(), "-"),
+    # A test checks these against the number tables in cast_list. ONE is left out: ONE MAN IN THE CROWD is one person.
+    **dict.fromkeys("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE WHICHEVER WHATEVER "
+                    "MULTIPLE VARIOUS NUMEROUS SUNDRY COUPLE ZERO TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN "
+                    "TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN NINETEEN TWENTY THIRTY FORTY FIFTY "
+                    "SIXTY SEVENTY EIGHTY NINETY DOZEN HUNDRED THOUSAND MILLION BILLION TRILLION QUADRILLION "
+                    "QUINTILLION SEXTILLION SEPTILLION OCTILLION NONILLION DECILLION".split(), "-"),
 }
 # The head is a title and a name, or a person noun after at most a determiner, an owner and one describing word.
-# Only objects may follow: IN THE CHORUS, OF THE SEARCH GROUP, IN CROWD. "IN CHORUS" means people speak together.
-_ONE_PERSON_SHAPE_RE = re.compile(r"(?:T[NW]|D?(?:[NTW]?O)?W?N|DNN)(?:P(?:D[LNW]?[CKLNW]|K))*")
+# Only objects may follow: OF THE OLD KING, IN THE CHORUS, IN CROWD. "IN CHORUS" means people speak together. A word
+# right before the group word can be part of a group's name: THE MAN IN THE MOON GROUP.
+_ONE_PERSON_SHAPE_RE = re.compile(r"(?:T[NW]|D?(?:[NTW]?O)?W?N|DNN)(?:P(?:D[LNW]{1,2}|DC|D?K))*")
 
 
 def _get_label_word_class(word):
     """Return a word's letter from the table. Other words are O for an owner, L for a plural look or W if plain.
-    A word with any other character, or a group word inside it, is "-"."""
+    A word with any other character, with a group word inside it, or made of counting words is "-"."""
     stem = re.sub(r"'S?\Z", "", word)
     kind = _LABEL_WORD_CLASSES.get(stem)
     if kind is None:
         if not re.fullmatch(r"[A-Z]+(?:-[A-Z]+)*", stem) or _GROUP_KEYWORD_RE.search(stem):
             return "-"
+        if "-" in stem and all(part == "ONE" or _LABEL_WORD_CLASSES.get(part) == "-" for part in stem.split("-")):
+            return "-"      # TWENTY-ONE, but not TWO-FACED or TWENTY-FIRST
         kind = "L" if re.search(r"(?:[A-RTV-Z]S|MEN|CHILDREN|PEOPLE)\Z", stem) else "W"
     return kind if stem == word else "O"
 
@@ -1040,7 +1047,16 @@ def _get_label_word_class(word):
 def _is_one_person_label(label):
     """True if an upper-case label that mentions a group clearly names one person, as in 'A MAN IN THE CROWD'."""
     words = label.replace("\u2019", "'").split()
-    return bool(_ONE_PERSON_SHAPE_RE.fullmatch("".join(map(_get_label_word_class, words))))
+    shape = "".join(map(_get_label_word_class, words))
+    # THE MOTHER FATHER is two people. ELDER and FELLOW only describe the noun after them.
+    if shape.startswith("DNN") and words[1] not in ("ELDER", "FELLOW"):
+        return False
+    return bool(_ONE_PERSON_SHAPE_RE.fullmatch(shape))
+
+
+def is_group_mention(name):
+    """True if a label contains a group word, even if it names one person, as in 'A MAN IN THE CROWD'."""
+    return bool(_GROUP_KEYWORD_RE.search((name or "").upper()))
 
 
 def is_group_speaker_label(name):
@@ -1053,9 +1069,7 @@ def is_group_speaker_label(name):
         return True
     if re.search(r"\bAND\b", n):
         return True
-    if _GROUP_KEYWORD_RE.search(n):
-        return not _is_one_person_label(n)
-    return False
+    return is_group_mention(n) and not _is_one_person_label(n)
 
 
 def is_speaker_merge_allowed(variant, canonical):

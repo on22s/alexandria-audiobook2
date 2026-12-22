@@ -2510,7 +2510,9 @@ ONE_PERSON_LABELS = (
     # One describing word. MYSTERIOUS and HOMELESS end in S but aren't plural.
     "THE OLD MAN IN THE CROWD", "THE RED-HAIRED GIRL IN THE CROWD", "THE POLICE OFFICER IN THE CROWD",
     "THE FAMILY DOCTOR OF THE GROUP", "THE MYSTERIOUS WOMAN IN THE CROWD", "THE HOMELESS MAN IN THE CROWD",
-    # Two person nouns in a row.
+    # ONE is one person, and a number inside a longer word doesn't count people.
+    "ONE MAN IN THE CROWD", "THE TWO-FACED MAN IN THE CROWD", "THE TWENTY-FIRST SPEAKER OF THE GROUP",
+    # Two person nouns in a row, where the first describes the second.
     "A FELLOW MEMBER OF THE GROUP", "THE ELDER BROTHER OF THE TWINS",
     # An owner.
     "THE TWINS' MOTHER", "THE TWINS\u2019 MOTHER", "THE TWINS' OLD NURSE", "THE LITTLE TWINS' MOTHER",
@@ -2519,9 +2521,9 @@ ONE_PERSON_LABELS = (
     # A title and a name.
     "DR. GREY OF THE GROUP", "MISS KING IN THE CHORUS",
     # Longer objects.
-    "A SINGER IN THE CHORUS", "THE LEADER OF THE SEARCH GROUP", "THE SPEAKER FROM THE LADIES GROUP",
-    "THE MOTHER OF THE BOY TWINS", "THE MOTHER OF THE TWINS IN THE CROWD", "THE MOTHER OF THE KING IN THE CROWD",
-    "THE FATHER OF THE BRIDE IN THE CROWD", "THE TEACHER OF THE BOYS IN THE CROWD",
+    "A SINGER IN THE CHORUS", "THE MOTHER OF THE TWINS IN THE CROWD", "THE MOTHER OF THE KING IN THE CROWD",
+    "THE MOTHER OF THE OLD KING IN THE CROWD", "THE FATHER OF THE BRIDE IN THE CROWD",
+    "THE TEACHER OF THE BOYS IN THE CROWD", "THE DAUGHTER OF THE LORD MAYOR IN THE CROWD",
 )
 
 # Labels that keep the group answer, by reason.
@@ -2540,7 +2542,13 @@ KEPT_GROUP_LABELS = {
         "MR. CROWD"),
     "it counts people": (
         "EVERY MEMBER OF THE GROUP", "EACH OF THE TWINS", "MANY A MAN IN THE CROWD", "2 MAN IN THE CROWD",
-        "THE MOTHER OF EVERY MAN IN THE CROWD"),
+        "THE MOTHER OF EVERY MAN IN THE CROWD", "TWELVE SOLDIER IN THE CROWD", "A DOZEN MAN IN THE CROWD",
+        "TWENTY-ONE MAN IN THE CROWD", "THE FORTY-TWO SPEAKER OF THE GROUP", "MULTIPLE PERSON IN THE CROWD",
+        "WHICHEVER MEMBER OF THE GROUP"),
+    "two people stand together": (
+        "THE MOTHER FATHER OF THE TWINS", "THE HUSBAND WIFE OF THE GROUP", "THE KING QUEEN IN THE CROWD",
+        "THE BROTHER ELDER OF THE TWINS", "THE LORD LADY IN THE CROWD", "THE LADY LORD IN THE CROWD",
+        "THE ELDER MOTHER FATHER IN THE CROWD"),
     "people speak together": (
         "THE BOY IN CHORUS", "THE KING IN FULL CHORUS", "THE MOTHER OF THE TWINS IN UNISON", "EVERYONE'S FRIEND",
         "THE FRIEND OF EVERYONE", "A MAN IN THE CROWD TOGETHER", "THE SINGER OF BOTH TWINS"),
@@ -2560,11 +2568,19 @@ KEPT_GROUP_LABELS = {
     "the object has no article": (
         "MAN UPON MAN IN THE CROWD", "THE KING IN ADDITION TO THE TWINS", "THE MAN IN BLACK GROUP"),
     "two names or titles": ("MR. SMITH FAMILY IN THE CROWD", "MR. MRS. SMITH IN THE CROWD"),
+    "a title has no name": ("MR. IN THE CROWD", "MISS OF THE GROUP"),
     "a character outside plain words": (
         "THE M\u00c9RE MOTHER OF THE TWINS", "THE \u041cAN IN THE CROWD", "THE MAN\u200b IN THE CROWD",
         "THE 'TWINS' MOTHER", "- MAN IN THE CROWD"),
+    "the group can be named after a person": (
+        "THE MAN IN THE MOON GROUP", "THE CHILD OF THE SUN CROWD", "THE MAN OF THE PEOPLE GROUP",
+        "THE LEADER OF THE SEARCH GROUP", "THE MOTHER OF THE BOY TWINS", "A SINGER IN THE BACH CHORUS",
+        "THE MAN IN THE CROWD GROUP"),
     "one person, but more words than the rule reads": (
-        "A TALL THIN MAN IN THE CROWD", "THE TWINS' MOTHER'S FRIEND", "THE LEADER OF THE LITTLE SEARCH GROUP"),
+        "A TALL THIN MAN IN THE CROWD", "THE TWINS' MOTHER'S FRIEND", "THE LEADER OF THE LITTLE SEARCH GROUP",
+        "THE MOTHER OF THE KING'S TWINS", "THE MOTHER OF THE KING'S SON IN THE CROWD", "THE DR. GREY OF THE GROUP",
+        "THE WIFE OF MR. SMITH IN THE CROWD", "THE BROTHER OF THE MISS IN THE CROWD", "THE LEADER OF THE IN CROWD",
+        "THE MAN FROM THE BIG OLD HOUSE IN THE CROWD"),
 }
 
 
@@ -2594,6 +2610,12 @@ class OnePersonGroupMentionTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 for label in labels:
                     self.assert_group(label)
+
+    def test_a_group_mention_is_any_label_with_a_group_word(self):
+        for label in (*ONE_PERSON_LABELS, "THE CROWD", "the twins", "NORA (CHORUS)"):
+            self.assertIs(True, speaker_identity.is_group_mention(label), label)
+        for label in ("NORA", "NORA AND IVO", "THE GUARDS", "A MAN INTHECROWD", "", None):
+            self.assertIs(False, speaker_identity.is_group_mention(label), label)
 
     def test_group_labels_stay_out_of_saved_aliases(self):
         self.assertEqual({"A MAN IN THE CROWD": "TOM"}, get_saveable_alias_graph({"A MAN IN THE CROWD": "TOM"}))
@@ -2633,8 +2655,11 @@ class OnePersonGroupMentionTests(unittest.TestCase):
             check(f"THE {noun.upper()} IN THE CROWD")
 
     def test_each_small_word_has_its_own_effect(self):
-        for word in ("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE "
-                     "TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN").split():
+        for word in ("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE WHICHEVER WHATEVER "
+                     "MULTIPLE VARIOUS NUMEROUS SUNDRY COUPLE ZERO TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN "
+                     "TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN NINETEEN TWENTY THIRTY FORTY FIFTY "
+                     "SIXTY SEVENTY EIGHTY NINETY DOZEN HUNDRED THOUSAND MILLION BILLION TRILLION QUADRILLION "
+                     "QUINTILLION SEXTILLION SEPTILLION OCTILLION NONILLION DECILLION").split():
             self.assert_group(f"{word} MAN IN THE CROWD")
         for word in "DUAL UNISON BOTH EVERYONE TOGETHER VOICES".split():
             self.assert_group(f"THE MAN OF THE {word} IN THE CROWD")
@@ -2648,8 +2673,9 @@ class OnePersonGroupMentionTests(unittest.TestCase):
 
     def test_a_very_long_label_is_checked_in_one_pass(self):
         started = time.perf_counter()
-        self.assertFalse(is_group_speaker_label("THE MOTHER" + " OF THE OLD TWINS" * 20_000))
-        self.assertTrue(is_group_speaker_label("THE MOTHER" + " OF THE OLD TWINS" * 20_000 + " SPOKE"))
+        long_label = "THE MOTHER" + " OF THE OLD KING IN THE CROWD" * 20_000
+        self.assertFalse(is_group_speaker_label(long_label))
+        self.assertTrue(is_group_speaker_label(long_label + " SPOKE"))
         self.assertTrue(is_group_speaker_label("THE " + "MAN-IN-" * 20_000 + "MAN IN THE CROWD, WAITING"))
         self.assertLess(time.perf_counter() - started, 20)
 

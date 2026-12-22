@@ -3432,9 +3432,14 @@
     , "tests.test_cast_round3_design.CastWindowContractTests.test_window_options_require_keywords"
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_both_issue_labels_keep_one_and_two_aliases"
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_doubtful_labels_save_the_cast_without_their_aliases"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_every_cast_saves_the_aliases_that_nothing_disputes"
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_names_that_resemble_plurals_keep_both_aliases"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_no_random_cast_fails_or_loses_anybody"
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_cast_row_rule_answers_as_it_did_before"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_drop_report_has_only_the_aliases_that_stay_out"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_label_rule_knows_the_cast_numbers"
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_label_rule_knows_the_cast_prepositions"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_last_step_changes_only_what_it_returns"
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
@@ -20915,6 +20920,7 @@
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_safe_alias_proposals_keep_a_fold_pair_in_both_directions"
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_three_way_fold_registry_main_refused_is_still_refused"
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_zwsp_inside_a_name_is_kept_not_turned_into_a_space"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_a_group_mention_is_any_label_with_a_group_word"
     , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_a_very_long_label_is_checked_in_one_pass"
     , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_each_added_noun_counts_only_in_the_singular"
     , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_each_small_word_has_its_own_effect"

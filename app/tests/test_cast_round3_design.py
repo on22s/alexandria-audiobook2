@@ -1,6 +1,7 @@
 """Frozen design tests and mutant-killing regressions for cast-list round 3 (#3446, #3419, #3420)."""
 import io
 import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -3788,6 +3789,74 @@ class CastWindowContractTests(unittest.TestCase):
                 self.assertEqual(expected_map, load_cast(out)["alias_to_name"], owner)
 
 
+MAN, WOMAN, LEADER, MOTHER = (
+    "A MAN IN THE CROWD", "A WOMAN IN THE CROWD", "THE LEADER OF THE GROUP", "THE MOTHER OF THE TWINS")
+# Casts with a label that mentions a group, and what each one saves. A window has one reply: (name, aliases) rows, a
+# dict for the name-to-aliases form, or a tuple with one reply for each attempt. ZEBEDEE isn't in the book. A label
+# that ends in OF THE CHORUS is only in the first window.
+GROUP_MENTION_CASTS = {
+    # The build counts aliases in a row with a group or plural label. A label that mentions a group must not count.
+    "a group row": ([[("THE CROWD", [MAN, WOMAN])]], {"THE CROWD": []}),
+    "a group row with a name": ([[("THE TWINS", [MOTHER, "NORA"])]], {"THE TWINS": []}),
+    "a plural row with a name": ([[("THE GUARDS", [MAN, "NORA"])]], {"THE GUARDS": ["NORA"]}),
+    "a plural row with a plural": ([[("THE GUARDS", [MAN, "THE SOLDIERS"])]], {"THE GUARDS": ["THE SOLDIERS"]}),
+    "a plural row with one man": ([[("THE GUARDS", [MAN])]], {"THE GUARDS": []}),
+    "a person with a plural": ([[("NORA", [MAN, "THE GUARDS"])]], {"NORA": ["THE GUARDS"]}),
+    "a person with a later plural": ([[("NORA", [WOMAN])], [("NORA", ["THE GUARDS"])]], {"NORA": ["THE GUARDS"]}),
+    "a label with a plural": ([[(MAN, ["THE GUARDS"])]], {MAN: []}),
+    "a label with a group": ([[(MAN, ["THE CROWD", "TOM"])]], {MAN: ["TOM"]}),
+    "each row has its own answer": (
+        [[("THE GUARDS", [MAN, "NORA"]), ("IVO", [LEADER]), ("CLARA", [WOMAN, "THE TINKER"]), (MOTHER, ["DORA"])]],
+        {"THE GUARDS": ["NORA"], "IVO": [LEADER], "CLARA": ["THE TINKER", WOMAN], MOTHER: ["DORA"]}),
+    "two labels for one person": ([[("NORA", [WOMAN, LEADER])]], {"NORA": [WOMAN, LEADER]}),
+    "one label spelled twice": ([[("NORA", [WOMAN, WOMAN + "."])]], {"NORA": [WOMAN]}),
+    "one label listed twice in a label's row": ([[(LEADER, [WOMAN, WOMAN])]], {LEADER: [WOMAN]}),
+    # A name that isn't in the book gives its row to its only other name.
+    "a name that is not in the book": ([[("ZEBEDEE", [MAN, "TOM"])]], {"TOM": []}),
+    "a claim from a name that is not in the book": ([[("ZEBEDEE", [WOMAN]), ("NORA", [WOMAN])]], {"NORA": [WOMAN]}),
+    # Any doubt about who the label is keeps the characters apart.
+    "two claims": ([[("NORA", [WOMAN]), ("CLARA", [WOMAN])]], {"NORA": [], "CLARA": []}),
+    "the narrator claims it too": ([[("NARRATOR", [MAN]), ("TOM", [MAN])]], {"NARRATOR": [], "TOM": []}),
+    "a later claim": ([[("NORA", [WOMAN])], [("CLARA", [WOMAN])]], {"NORA": [], "CLARA": []}),
+    "a later claim on the row's own label": ([[(MAN, ["TOM"])], [("TOM", []), ("CLARA", [MAN])]],
+                                             {MAN: [], "TOM": [], "CLARA": []}),
+    "a later claim and a row": (
+        [[("NORA", [MAN])], [("IVO", [MAN]), (MAN, ["TOM"])]], {"NORA": [], "IVO": [], MAN: ["TOM"]}),
+    "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {MAN: [], "IVO": ["TOM"]}),
+    "one reply lists both": ([[("NORA", [WOMAN]), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
+    "a later reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
+    "a later reply lists both by another name": (
+        [[("NORA", [WOMAN, "MRS. SMITH"])], [("MRS. SMITH", []), (WOMAN, [])]], {"NORA": ["MRS. SMITH"], WOMAN: []}),
+    "a later reply lists both, but one is not in its window": (
+        [[("NORA", ["THE LEADER OF THE CHORUS"])], [("NORA", []), ("THE LEADER OF THE CHORUS", [])]], {"NORA": []}),
+    "an earlier row": ([[(WOMAN, [])], [("NORA", [WOMAN])]], {WOMAN: [], "NORA": []}),
+    # A later window doesn't know about the alias, so the label or the name gets a row of its own.
+    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
+    "a later row for the name": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", ["DORA"])]],
+                                 {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
+    "a later row for the first name": ([[(MOTHER, ["CLARA", "MRS. SMITH"])], [("CLARA", ["DORA"])]],
+                                       {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
+    "later rows for two names": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", [])], [("MRS. SMITH", [])]],
+                                 {"MRS. SMITH": [MOTHER], "CLARA": []}),
+    "a later claim by the same person": ([[("NORA", [WOMAN, LEADER])], [(LEADER, [WOMAN])]], {"NORA": [LEADER, WOMAN]}),
+    "a chain that ends with both": ([[("NORA", [WOMAN])], [(WOMAN, [LEADER])], [("NORA", []), (LEADER, [])]],
+                                    {"NORA": [WOMAN], LEADER: []}),
+    "a run-together spelling of a group": ([[(MAN, ["THE REST OF THECROWD"])], [("THE REST OF THE CROWD", [])]],
+                                           {MAN: [], "THE REST OF THE CROWD": []}),
+    # Two more places where the build would count or dispute the label.
+    "a later name-to-aliases reply": ([[("NORA", [WOMAN])], {"NORA": ["CLARA"], "TOM": []}],
+                                      {"NORA": ["CLARA", WOMAN], "TOM": []}),
+    "a claim in a refused reply": (
+        [[("NORA", ["TOM"])], ([(MAN, ["TOM"]), ("THE GUARDS", ["IVO", "CLARA"])], [("TOM", [])])], {"NORA": ["TOM"]}),
+    "a claim in a refused reply, run-together spelling": (
+        [[("NORA", ["TOM"])], ([(MAN, []), ("A MAN INTHECROWD", ["TOM"]), ("TOM", ["NORA"])], [("TOM", [])])],
+        {"NORA": ["TOM"]}),
+    "a claim in a refused reply, earlier run-together spelling": (
+        [[("A MAN INTHECROWD", []), ("NORA", ["TOM"])], ([("TOM", ["IVO"]), (MAN, ["TOM"])], [("TOM", [])])],
+        {"A MAN INTHECROWD": [], "NORA": ["TOM"]}),
+}
+
+
 class OnePersonGroupMentionCastTests(unittest.TestCase):
     """A cast keeps the aliases of one person whose label mentions a group (#3576)."""
 
@@ -3809,6 +3878,44 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
             with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
                 code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
             return code, len(client.requests), load_cast(out)["alias_to_name"] if out.exists() else None
+
+    def build_windows(self, windows, mode="--incremental"):
+        """Run the cast command with the replies of each window. A window's last reply repeats if the build asks again.
+        Return the exit code, the prompts, the saved cast and the reported drops."""
+        from three_pass_generate import load_cast
+        attempts = [list(window) if isinstance(window, tuple) else [window] for window in windows]
+        replies = [[reply if isinstance(reply, dict)
+                    else [{"name": name, "aliases": aliases} for name, aliases in reply] for reply in window]
+                   for window in attempts]
+        rows = [row for window in attempts for reply in window
+                for row in (reply.items() if isinstance(reply, dict) else reply)]
+        labels = dict.fromkeys(label for name, aliases in rows for label in (name, *aliases) if label != "ZEBEDEE")
+        parts = [f"Window {index}. " + " ".join(
+            f"{label} spoke." if not index or not label.endswith("OF THE CHORUS") else "." * len(f"{label} spoke.")
+            for label in labels) + "\n\n" for index in range(len(windows))]
+        client = Client([])
+
+        def answer(_):
+            window = replies[int(client.requests[-1]["messages"][0]["content"].rsplit("Window ", 1)[1][0])]
+            client.replies = iter([window.pop(0) if len(window) > 1 else window[0]])
+
+        client.action = answer
+        with tempfile.TemporaryDirectory() as directory:
+            source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
+            source.write_text("".join(parts), encoding="utf-8")
+            with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+                code = inc_fixtures.IncrementalCastTests.run_main(
+                    self, source, out, client, mode, "--source-chars", str(len(parts[0])))
+            data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"cast": [], "provenance": {}}
+            if data["cast"]:
+                load_cast(out)      # The next step must accept the file.
+        return (code, [request["messages"][0]["content"] for request in client.requests],
+                {row["name"]: row["aliases"] for row in data["cast"]},
+                [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])])
+
+    def build_windows_before_3576(self, *args):
+        with patch("speaker_identity.is_group_speaker_label", is_group_before_3576):
+            return self.build_windows(*args)
 
     def assert_aliases_kept(self, label, aliases):
         kept = dict.fromkeys(aliases, label)
@@ -3844,6 +3951,63 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
         for label in ("ELEANOR KNIGHTS", "JOHN PANEL", "HERBERT SCORE OF LEEDS"):
             self.assert_aliases_kept(label, ["NORA", "IVO"])
 
+    def test_every_cast_saves_the_aliases_that_nothing_disputes(self):
+        for reason, (windows, cast) in GROUP_MENTION_CASTS.items():
+            for mode in ("--no-incremental", "--incremental") if len(windows) == 1 else ("--incremental",):
+                with self.subTest(reason=reason, mode=mode):
+                    code, prompts, saved, _ = self.build_windows(windows, mode)
+                    self.assertEqual((0, cast), (code, saved))
+                    self.assertEqual(prompts, self.build_windows_before_3576(windows, mode)[1])
+
+    def test_no_random_cast_fails_or_loses_anybody(self):
+        rng = random.Random(3576)
+        labels = [MAN, WOMAN, LEADER, MOTHER, "A MAN INTHECROWD", "THE CROWD", "THE GUARDS", "THE SOLDIERS", "NARRATOR",
+                  "NORA", "IVO", "TOM", "CLARA", "ZEBEDEE"]
+        failed = joined = 0
+        for number in range(80):
+            pool = rng.sample(labels, 6)
+            windows = [[(name, [alias for alias in rng.sample(pool, rng.randrange(4)) if alias != name])
+                        for name in rng.sample(pool, rng.randint(1, 4))] for _ in range(rng.randint(1, 3))]
+            with self.subTest(number=number, windows=windows):
+                code, prompts, saved, _ = self.build_windows(windows)
+                code_before, prompts_before, saved_before, _ = self.build_windows_before_3576(windows)
+                self.assertEqual((code_before, prompts_before), (code, prompts))
+                people = [{name, *aliases} for name, aliases in saved.items()]
+                for name, aliases in saved_before.items():
+                    self.assertTrue(any({name, *aliases} <= person for person in people), (name, aliases, saved))
+                failed += code != 0
+                joined += saved != saved_before
+        self.assertGreater(failed, 2)
+        self.assertGreater(joined, 20)
+
+    def test_the_drop_report_has_only_the_aliases_that_stay_out(self):
+        reason, singer = "narration, UNKNOWN and groups stay separate speakers", "THE LEADER OF THE CHORUS"
+        for windows, saved, dropped in (
+                ([[("NORA", [WOMAN, "THE CROWD"]), ("THE GUARDS", [MAN])], [("NORA", [WOMAN])]],
+                 {"NORA": [WOMAN], "THE GUARDS": []}, [("THE CROWD", "NORA", reason), (MAN, "THE GUARDS", reason)]),
+                ([[("NORA", [WOMAN]), ("CLARA", [WOMAN])]], {"NORA": [], "CLARA": []},
+                 [(WOMAN, "NORA", reason), (WOMAN, "CLARA", reason)]),
+                ([[("ZEBEDEE", [WOMAN]), ("NORA", [WOMAN])]], {"NORA": [WOMAN]},
+                 [(WOMAN, "ZEBEDEE", "its character's name is not attested")]),
+                # A later reply says the same the other way round, or in a window that doesn't have the label.
+                ([[("CLARA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"CLARA": [WOMAN]}, []),
+                ([[("NORA", [singer])], [("NORA", [singer])]], {"NORA": [singer]}, []),
+                # The build kept both names out of the label's row. Then the label moved to Tom, who has Ivo.
+                ([[(MAN, ["TOM", "IVO"])], [("TOM", ["IVO"])]], {"TOM": ["IVO", MAN]}, [])):
+            with self.subTest(windows=windows):
+                self.assertEqual((saved, dropped), self.build_windows(windows)[2:])
+
+    def test_the_last_step_changes_only_what_it_returns(self):
+        cast = [{"name": "NORA", "aliases": ["MRS. SMITH"]}, {"name": WOMAN, "aliases": []}]
+        dropped = [(WOMAN, "NORA", "narration, UNKNOWN and groups stay separate speakers")]
+        before = json.dumps([cast, dropped])
+        self.assertEqual(([{"name": "NORA", "aliases": ["MRS. SMITH", WOMAN]}], []),
+                         cast_list.get_cast_with_held_aliases(cast, dropped))
+        self.assertEqual(before, json.dumps([cast, dropped]))
+        # An alias that one window didn't have and a later one did. The build keeps the record, so this step does too.
+        cast, dropped = [{"name": "NORA", "aliases": ["IVO"]}], [("IVO", "NORA", "not attested in source text")]
+        self.assertEqual((cast, dropped), cast_list.get_cast_with_held_aliases(cast, dropped))
+
     def test_the_cast_row_rule_answers_as_it_did_before(self):
         labels = [*ONE_PERSON_LABELS, *(label for group in KEPT_GROUP_LABELS.values() for label in group)]
         now = {label: cast_list._is_cast_group_or_plural_label(label) for label in labels}
@@ -3855,6 +4019,13 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
     def test_the_label_rule_knows_the_cast_prepositions(self):
         words = {word.lower() for word, kind in speaker_identity._LABEL_WORD_CLASSES.items() if kind == "P"}
         self.assertEqual(cast_list._GROUP_PREPOSITIONS - {"with", "by"}, words)
+
+    def test_the_label_rule_knows_the_cast_numbers(self):
+        units, tens = cast_list._GROUP_CARDINAL_UNITS, cast_list._GROUP_CARDINAL_TENS
+        words = {*units, *tens, *cast_list._GROUP_CARDINAL_SCALES, *cast_list._GROUP_PLURAL_DETERMINERS,
+                 *(f"{ten}-{unit}" for ten in tens for unit, value in units.items() if 1 <= value <= 9)}
+        self.assertEqual({"one"}, {
+            word for word in words if speaker_identity._get_label_word_class(word.upper()) != "-"})
 
 
 if __name__ == "__main__":
