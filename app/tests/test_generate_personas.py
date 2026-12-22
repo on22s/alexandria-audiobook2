@@ -1325,6 +1325,8 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", both))
         self.assertTrue(personas.is_fold_only_claim_on_configured_name(
             "ANNÁ BELL", "ANNA BELL", {"ANNA BELL": ryan, "ANN ABELL": ryan}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "ANN ÁBELL", "ANN ABELL", {"ANN ABELL": ryan, "ANNA BELL": ryan}))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "Jose", {"Jose": ryan}))
         # The only saved name with these letters still serves the speaker, whatever its punctuation.
         self.assertFalse(personas.is_fold_only_claim_on_configured_name(

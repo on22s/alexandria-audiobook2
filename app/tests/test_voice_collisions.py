@@ -25,7 +25,7 @@ from core import AppError, handle_app_error
 import generate_personas as personas
 from project import ProjectManager
 from routers import editor, pronunciation_panel, voice_library, voices as voice_routes
-from speaker_traits import get_persona_state_targets
+from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests.test_delivery_clips import NEUTRAL, SHOUT, WHISPER, alice, bind_clips, line
 from tests.test_state_personas import state_script
 from timeline_anchors import resolve_timeline_anchors
@@ -113,6 +113,7 @@ class SameVoiceTests(unittest.TestCase):
     def test_only_the_setting_a_voice_renders_from_counts(self):
         from voice_collisions import is_one_voice
         design = {"type": "design", "description": "a low voice"}
+        later = changed_at(ERIC, 5, "Ryan")
         for label, first, second, expected in (
                 ("preset", RYAN, ERIC, False),
                 ("same preset, own style and seed", custom("Ryan", seed=1, character_style="calm"),
@@ -127,13 +128,17 @@ class SameVoiceTests(unittest.TestCase):
                  {"type": "lora", "adapter_path": "lora_models/tenor"}, True),
                 ("one adapter, saved by id only", lora("tenor"), {"type": "lora", "adapter_id": "tenor"}, True),
                 ("adapter against preset", lora("tenor"), RYAN, False),
+                ("adapter with the name of a preset", lora("Ryan"), RYAN, False),
                 ("design", design, {**design, "description": "a high voice"}, False),
                 ("one design", design, {**design, "seed": 7}, True),
                 ("choir", ensemble("ANNA", "BOB"), ensemble("ANNA", "EVE"), False),
                 ("one choir in another order", ensemble("ANNA", "BOB"), ensemble("BOB", "ANNA"), True),
-                ("a later version differs", ERIC, changed_at(ERIC, 5, "Ryan"), False),
-                ("the later versions agree", changed_at(ERIC, 5, "Ryan"), changed_at(ERIC, 5, "Ryan"), True),
-                ("the versions start apart", changed_at(ERIC, 5, "Ryan"), changed_at(ERIC, 6, "Ryan"), False),
+                ("a later version differs", ERIC, later, False),
+                ("the later versions agree", later, later, True),
+                ("the versions start apart", later, changed_at(ERIC, 6, "Ryan"), False),
+                ("only line 0 differs", ERIC, changed_at(RYAN, 1, "Eric"), False),
+                ("a version after a point the renderer skips", ERIC,
+                 {**later, "version_timeline": ["x", *later["version_timeline"]]}, False),
                 ("damaged entry", "broken", ERIC, True),
                 ("empty entry", {}, ERIC, True)):
             with self.subTest(label):
@@ -289,6 +294,7 @@ class PersonaScriptTests(unittest.TestCase):
         result = self.run_script(SAME, ["PEPE"], "--alias-check", llm_aliases={"PEPE": "JOSE"})
         self.assertEqual((0, []), (result["exit"], result["designed"]))
         self.assertEqual("JOSE", result["voices"]["PEPE"]["alias_of"])
+        self.assertIn("Batch LLM alias detected: PEPE -> JOSE", result["output"].splitlines())
 
     def test_other_answers_of_the_alias_check_are_handled_as_before(self):
         for label, voices, speakers, answers, designed, line in (
@@ -482,14 +488,18 @@ class PersonaRouteTests(RouteCase):
     def test_the_route_asks_about_the_speakers_the_run_covers(self):
         # The command the route starts goes to the real script, and both record whom they check.
         script = [*state_script(), *script_rows(["BOB", "ANNA"])]
-        voices = {"ARTHUR": clone("a.wav"), "BOB": clone("b.wav")}
-        everyone = ["NARRATOR", "ARTHUR", "BOB", "ANNA"]
-        for body, covered in (
-                ({}, everyone), ({"advanced": True}, everyone), ({"new_only": True}, ["NARRATOR", "ANNA"]),
+        ages = {target["version_id"]: {**clone("a.wav"), **get_state_version_identity(target)}
+                for target in get_persona_state_targets(script)["ARTHUR"]}
+        base = {"ARTHUR": clone("a.wav"), "BOB": clone("b.wav")}
+        complete = {**base, "ARTHUR": clone("a.wav", versions=ages)}
+        everyone, new_ages = ["NARRATOR", "ARTHUR", "BOB", "ANNA"], {"new_only": True, "advanced": True}
+        for voices, body, covered in (
+                (base, {}, everyone), (base, {"advanced": True}, everyone),
+                (base, {"new_only": True}, ["NARRATOR", "ANNA"]),
                 # ARTHUR has a voice, but the voices of his four ages are still missing.
-                ({"new_only": True, "advanced": True}, ["NARRATOR", "ARTHUR", "ANNA"]),
-                ({"speaker": "BOB"}, ["BOB"]), ({"speaker": "BOB", "new_only": True}, [])):
-            with self.subTest(body=body):
+                (base, new_ages, ["NARRATOR", "ARTHUR", "ANNA"]), (complete, new_ages, ["NARRATOR", "ANNA"]),
+                (base, {"speaker": "BOB"}, ["BOB"]), (base, {"speaker": "BOB", "new_only": True}, [])):
+            with self.subTest(body=body, ages=len(voices["ARTHUR"].get("versions", ()))):
                 self.write_book(voices, script)
                 with patch.object(voice_routes, "require_one_voice_per_person", create=True) as early:
                     self.assert_started(self.post(body))
@@ -617,7 +627,9 @@ class AudioStartTests(RouteCase):
                  ["Jose", "JOSE"], [0], differ),
                 ("a spelling without a voice", PAIR, ["JOSÉ"], [0], choose),
                 ("two spellings without a voice", PAIR, ["JOSÉ", "josé"], [1], choose),
-                ("the unused entry is one of the two", PAIR, ["JOSÉ", "Jose"], [1], choose)):
+                ("the unused entry is one of the two", PAIR, ["JOSÉ", "Jose"], [1], choose),
+                ("two people each have such a spelling", {**PAIR, "Ana": RYAN, "ANA": ERIC}, ["JOSÉ", "ANÁ"],
+                 [0, 1], choose)):
             self.open_book(voices, speakers)
             for route, response, scheduled in self.start(indices):
                 with self.subTest(label, route=route):
@@ -641,7 +653,7 @@ class AudioStartTests(RouteCase):
                 ("different last names", {"JOSÉ GARCIA": RYAN, "JOSE LOPEZ": ERIC}, ["JOSÉ GARCIA", "JOSE LOPEZ"], [0, 1]),
                 ("the other spelling has no line", PAIR, ["Jose"], [0]),
                 ("one saved spelling", {"JOSÉ": ERIC}, ["JOSE"], [0]),
-                ("another character has no voice", PAIR, ["Jose", "ANNA"], [0]),
+                ("other characters have no voice", PAIR, ["Jose", "ANNA", "ZOE"], [0]),
                 ("the names alias each other", {"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}},
                  ["Jose", "JOSE"], [0, 1]),
                 ("damaged voices", "{", ["Jose", "JOSE"], [0, 1])):
