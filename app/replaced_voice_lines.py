@@ -9,6 +9,7 @@ import os
 
 from project import ProjectManager
 from review_startup import get_safe_error
+from speaker_identity import get_validated_alias_graph
 from take_retention import admit_take_history_edit
 from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
                  get_voice_config_key, resolve_flat_ensemble_members, voice_category)
@@ -131,6 +132,10 @@ def get_voices_with_kept_names(before, after, names, failed=()):
         card = after.get(link.get("alias_of"))
         if isinstance(card, dict) and card.get("alias_of"):
             link["alias_of"] = card["alias_of"]
+    try:
+        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items() if isinstance(card, dict) and card.get("alias_of")})
+    except ValueError:  # another spelling links to someone else. A copy of the shared card needs no link
+        after.update({name: get_speaking_card(name, before) for name in kept if name in links})
     return after
 
 

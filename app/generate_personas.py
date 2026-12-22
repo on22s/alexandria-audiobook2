@@ -1715,15 +1715,19 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             voice = merged.setdefault(speaker, {})
             voice["alias_of"] = proposals[speaker]
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
-        for speaker, canonical in accepted.items():
-            target, speaking = merged.get(proposals[speaker]), get_speaking_name(speaker, merged)
-            if speaking:
-                if isinstance(target, dict) and target.get("alias_of"):
-                    merged[speaker]["alias_of"] = speaking  # the end of a chain of links, found by exact names
-            elif not get_speaking_name(speaker, voices):  # a speaker with a voice keeps it: see the last step
-                merged[speaker]["alias_of"] = canonical
         texts = [name for name in failed if merged.get(name) != current.get(name)]
-        merged = get_voices_with_kept_names(voices, merged, dict.fromkeys([*roster, *lines.get_speakers()]), texts)
+        names = dict.fromkeys([*roster, *lines.get_speakers()])
+        kept = get_voices_with_kept_names(voices, merged, names, texts)  # who keeps a voice if every link stays as printed
+        merged = {name: copy.deepcopy(kept[name]) if name in accepted or name in texts else card
+                  for name, card in merged.items() if name in kept}  # the last step decides again for all other names
+        for speaker, canonical in accepted.items():  # reads `kept` only, so the order of the names has no effect
+            if kept[speaker].get("alias_of") != proposals[speaker]:
+                continue  # the printed name has no voice, and the speaker keeps its own
+            if not (speaking := get_speaking_name(speaker, kept)):
+                merged[speaker]["alias_of"] = canonical
+            elif isinstance(target := kept.get(proposals[speaker]), dict) and target.get("alias_of"):
+                merged[speaker]["alias_of"] = speaking  # the end of a chain of links, found by exact names
+        merged = get_voices_with_kept_names(voices, merged, names, texts)
         get_validated_voice_alias_map(merged)
         written = merged != current or not os.path.exists(path)
         if written:
