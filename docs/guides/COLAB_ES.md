@@ -52,8 +52,9 @@ paquete fallido y su traceback**, por encima del resumen final de pip. Un error 
 faltante puede ser consecuencia de una instalación incompleta; instalar solo ese
 módulo puede dejar otros requisitos sin instalar.
 
-Los requisitos actuales usan `romkan2` en lugar del antiguo `romkan==0.2.1`, cuyo setup
-importa `imp`, eliminado en versiones más recientes de Python. La app también usa anotaciones de
+Los requisitos actuales ya no incluyen `romkan`. Si el paquete fallido es
+`romkan==0.2.1`, tu copia es antigua: su setup importa `imp`, eliminado en versiones más
+recientes de Python. La app también usa anotaciones de
 configuración compatibles con Python 3.13. Vuelve a abrir el notebook desde main cuando uses una copia
 guardada antigua; actualizar solo el checkout no actualiza las celdas de código ya
 cargadas en tu navegador. No sigas ejecutando celdas antiguas contra un checkout nuevo.

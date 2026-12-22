@@ -247,8 +247,8 @@ class Step1EstimateResumeTests(unittest.TestCase):
 
     def test_unreadable_saved_estimate_is_left_to_the_worker_loader(self):
         # A checkpoint naming an estimate this code does not know is not read
-        # for its layout; the worker's loader then treats it as main does: a
-        # run without --require-matching-checkpoint starts Step 1 again.
+        # for its layout; the worker's loader then refuses it, because a new
+        # run would write over the saved progress (#3646).
         harness = self._harness(120, 40000)
         text = harness.source.read_text(encoding="utf-8")
         layout = _layout(text, relocate_source_cuts=False)
@@ -257,9 +257,9 @@ class Step1EstimateResumeTests(unittest.TestCase):
         damaged = worker.load_generation_delta_checkpoint(checkpoint_path)
         damaged["fingerprint"][worker.OUTPUT_ESTIMATE_KEY] = "unspaced_v9"
         GenerationCheckpointDeltas(checkpoint_path, reset=True).save_checkpoint(damaged, compact=True)
-        self.assertEqual(layout, self._run_worker(self._admit_before_receipts(harness), _exact_regions))
-        self.assertEqual(worker.UNSPACED_OUTPUT_ESTIMATE, worker.load_generation_delta_checkpoint(
-            checkpoint_path)["fingerprint"][worker.OUTPUT_ESTIMATE_KEY])
+        before = Path(checkpoint_path).read_bytes()
+        self.assertEqual([], self._run_worker(self._admit_before_receipts(harness), _exact_regions))
+        self.assertEqual(before, Path(checkpoint_path).read_bytes())
 
     def test_failed_run_from_before_receipts_is_upgraded_on_its_own_layout(self):
         # S2: Retry upgrades a failed native run that has no receipt. The new

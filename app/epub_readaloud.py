@@ -36,12 +36,14 @@ case/punctuation intentionally ignored) over contiguous chunks — many
 chunks may form one segment. In chunk mode, several segments can
 share one highlight only when a single target covers the group.
 """
+from bisect import bisect_right
 import copy
 import datetime
 from functools import cache, partial
 import hashlib
 from html import unescape
 import io
+from itertools import zip_longest
 import json
 import posixpath
 import re
@@ -59,7 +61,7 @@ from alexandria_alignment import (
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
-    HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
+    HTML_PROJECTION_RE, HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
@@ -68,7 +70,10 @@ from alexandria_alignment import (
     is_safe_epub_member_name,
     html_hidden_handling_applies,
     is_aria_hidden,
+    is_html_foreign_element,
+    is_html_hidden,
     is_html_hidden_attrs,
+    is_xhtml_break,
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
@@ -123,6 +128,26 @@ _ASCII_LOWER = str.maketrans(
     "abcdefghijklmnopqrstuvwxyz",
 )
 
+# HTML5 lowercases every name, then gives the tags and attributes of an inline
+# svg or math these spellings back. The standard fixes the tables ("adjust SVG
+# attributes" and its neighbours), and an XML reader needs the exact case.
+_HTML_FOREIGN_NAMES = {name.translate(_ASCII_LOWER): name for name in """
+    altGlyph altGlyphDef altGlyphItem animateColor animateMotion animateTransform clipPath feBlend
+    feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting
+    feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR
+    feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight
+    feSpecularLighting feSpotLight feTile feTurbulence foreignObject glyphRef linearGradient
+    radialGradient textPath
+    attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant
+    edgeMode filterUnits gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints
+    keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth
+    maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform
+    patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits
+    refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant
+    specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage
+    tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector
+    zoomAndPan definitionURL""".split()}
+
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
 _FLOW_BLOCKS = _BLOCK | _CONTAINER
@@ -137,6 +162,12 @@ def _local(tag):
     if not isinstance(tag, str):
         return ""
     return tag.rsplit("}", 1)[-1]
+
+
+def _get_html_name(name, is_foreign):
+    """Return the exact name HTML5 gives a tag or attribute (#3655)."""
+    folded = name.translate(_ASCII_LOWER)
+    return _HTML_FOREIGN_NAMES.get(folded, folded) if is_foreign else folded
 
 
 def _flow_name(tag, excluded):
@@ -163,6 +194,12 @@ def _is_title_element(tag, excluded):
     if excluded is _EXCLUDE_METADATA:
         return _flow_name(tag, excluded) == 'title'
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
+
+
+def _is_skipped_title(tag, excluded, *, skip_titles, in_svg):
+    """text/html shows a title only as the label of a graphic outside the head."""
+    return (_is_title_element(tag, excluded)
+            and (skip_titles or excluded is _EXCLUDE_METADATA and not in_svg))
 
 
 def _is_excluded_tag(tag, excluded_tags):
@@ -241,7 +278,8 @@ def _namespace(tag):
 
 def _is_hidden_element(element, excluded=_XHTML_EXCLUDE):
     if excluded is _EXCLUDE_METADATA:
-        return is_aria_hidden(element.attrib, html_names=True)
+        # get_xhtml_segments has already dropped hidden from SVG and MathML.
+        return is_html_hidden(_flow_name(element.tag, excluded), element.attrib)
     return is_html_hidden_attrs(element.attrib, element_namespace=_namespace(element.tag))
 
 
@@ -458,25 +496,10 @@ def _is_xhtml_break(tag, excluded_tags):
     if excluded_tags is _EXCLUDE_METADATA:
         return _flow_name(tag, excluded_tags) == 'br'
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
-            and _namespace(tag) in ('', XHTML_NS)
-            and _local(tag).lower() == 'br')
+            and is_xhtml_break(_local(tag), _namespace(tag)))
 
 
-def _get_title_skip_state(tag, excluded, outside_body, in_svg):
-    """Return ``(outside_body, in_svg)`` after entering ``tag`` under ``excluded``."""
-    if excluded is not _EXCLUDE_METADATA:
-        return outside_body, in_svg
-    if tag == 'svg':
-        return False, True
-    if tag == 'body':
-        return False, in_svg
-    if tag == 'html' and not in_svg:
-        return True, False
-    return outside_body, in_svg
-
-
-def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False,
-                    in_svg=False):
+def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
     """Yield visible text-node strings of a subtree in order."""
     labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
 
@@ -486,15 +509,14 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_
                 yield " "
             yield text
 
-    def walk(element, excluded, depth, outside_body, in_svg):
+    def walk(element, excluded, depth, in_svg):
         excluded = _get_flow_exclusions(element, excluded)
         if excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA:
             labels.start_element(depth, _namespace(element.tag), _local(element.tag))
-        el_tag = _flow_name(element.tag, excluded)
-        outside_body, in_svg = _get_title_skip_state(el_tag, excluded, outside_body, in_svg)
+        in_svg = in_svg or _flow_name(element.tag, excluded) == 'svg'
         yield from pieces(element.text)
         for child in element:
-            if not (((skip_titles or outside_body) and _is_title_element(child.tag, excluded))
+            if not (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                     or _is_excluded_tag(child.tag, excluded)
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
@@ -504,20 +526,19 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
                         _collect_ruby_element(
-                            child, excluded, skip_titles=skip_titles,
-                            outside_body=outside_body, in_svg=in_svg))
+                            child, excluded, skip_titles=skip_titles, in_svg=in_svg))
                     if space:
                         yield " "
                     if spoken:
                         yield spoken
                 else:
-                    yield from walk(child, excluded, depth + 1, outside_body, in_svg)
+                    yield from walk(child, excluded, depth + 1, in_svg)
                 if block:
                     yield " "
             yield from pieces(child.tail)
         labels.end_element(depth)
 
-    yield from walk(node, excluded_tags, 0, outside_body, in_svg)
+    yield from walk(node, excluded_tags, 0, in_svg)
 
 
 def get_open_group_carry(mapping):
@@ -585,35 +606,6 @@ def _get_extraction_toc_targets(toc):
     return targets
 
 
-def _get_extracted_segment_texts(raw, path, root, segments):
-    """Project retained elements into the HTML importer's text, keeping SVG CDATA."""
-    markup = decode_epub_markup(raw, resource=path)
-    if '<![CDATA[' not in markup:
-        return {}
-    cut = cut_xml_subtrees(markup, omit_hidden=False, empty_cdata=True)
-    if not cut.omitted:
-        return {}
-    projected = parse_epub_xml(
-        encode_epub_markup_as_utf8(cut.visible, preserve_declaration_limit=True), path)
-    # Cutting character data preserves every element, including empty ones.
-    # Segment roots and hidden-attribute policy come from the original walk.
-    roots = {segment['element'] for segment in segments}
-    segment_roots = {}
-    segment_skip = {segment['element']: bool(segment.get('skip_titles')) for segment in segments}
-    segment_outside = {segment['element']: bool(segment.get('outside_body')) for segment in segments}
-    segment_in_svg = {segment['element']: bool(segment.get('in_svg')) for segment in segments}
-    for element, shadow in zip(root.iter(), projected.iter(), strict=True):
-        shadow.attrib = element.attrib
-        if element in roots:
-            segment_roots[element] = shadow
-    return {element: _visible_text(
-                shadow, _EXCLUDE_METADATA,
-                skip_titles=segment_skip.get(element, False),
-                outside_body=segment_outside.get(element, False),
-                in_svg=segment_in_svg.get(element, False))
-            for element, shadow in segment_roots.items()}
-
-
 def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     excluded = _get_excluded_tags(media_type)
@@ -643,24 +635,16 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     def characters(value):
         return ((i, ch) for i, ch in enumerate(value) if not ch.isspace() and ch != SCENE_BREAK_MARKER)
 
-    projected_texts = ({} if excluded is _XHTML_EXCLUDE
-                       else _get_extracted_segment_texts(raw, path, root, segments))
     source = characters(text)
     titles = {}
     start = cursor = 0
     for index, segment in enumerate(segments):
         end = start
-        retained = segment['text']
-        projected = projected_texts.get(segment['element'], retained)
-        for _, char in characters(projected):
+        for _, char in characters(segment['text']):
             at, actual = next(source, (None, None))
             if char != actual:
                 return titles
             end = at + 1
-        if projected != retained and get_spoken_words(text[start:end]) != get_spoken_words(retained):
-            # Omission can remove a word or even join two words across a
-            # punctuation-only CDATA section. Check the whole imported span.
-            return titles
         spoken_before = False
         while cursor < len(insertions) and insertions[cursor]['position'] < end:
             row = insertions[cursor]
@@ -675,37 +659,34 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     return titles
 
 
-def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, outside_body=False,
-                          in_svg=False):
+def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False):
     collector = RubyCollector()
 
-    def _walk(node, outside_body, in_svg):
+    def _walk(node, in_svg):
         tag = _flow_name(node.tag, excluded_tags)
-        if (((skip_titles or outside_body) and _is_title_element(node.tag, excluded_tags))
+        if (_is_skipped_title(node.tag, excluded_tags, skip_titles=skip_titles, in_svg=in_svg)
                 or _is_excluded_tag(node.tag, excluded_tags)
                 or _is_hidden_element(node, excluded_tags)):
             return
-        outside_body, in_svg = _get_title_skip_state(tag, excluded_tags, outside_body, in_svg)
+        in_svg = in_svg or tag == 'svg'
         if node is not ruby:
             collector.start_tag(tag)
         if node.text:
             collector.add(node.text)
         for child in node:
-            _walk(child, outside_body, in_svg)
+            _walk(child, in_svg)
             if child.tail:
                 collector.add(child.tail)
         collector.end_tag(tag)
 
-    _walk(ruby, outside_body, in_svg)
+    _walk(ruby, in_svg)
     return collector
 
 
-def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False,
-                  in_svg=False):
+def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
     return " ".join(get_epub_word_text(
         "".join(_visible_pieces(
-            node, excluded_tags, skip_titles=skip_titles, outside_body=outside_body,
-            in_svg=in_svg))).split())
+            node, excluded_tags, skip_titles=skip_titles, in_svg=in_svg))).split())
 
 
 def _get_visible_label_text(segment, media_type):
@@ -723,7 +704,6 @@ def _get_visible_label_text(segment, media_type):
     return _visible_text(
         clone, excluded,
         skip_titles=bool(segment.get("skip_titles")),
-        outside_body=bool(segment.get("outside_body")),
         in_svg=bool(segment.get("in_svg")))
 
 
@@ -758,18 +738,18 @@ def _get_fallback_chapter_label(segments, media_type, chapter_title):
 
 
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=False,
-                   outside_body=False, in_svg=False):
+                   in_svg=False):
     """Text outside BLOCK/CONTAINER descendants (tails of blocks included)."""
     excluded_tags = _get_flow_exclusions(node, excluded_tags)
     tag = _flow_name(node.tag, excluded_tags)
     if not is_root and tag in _FLOW_BLOCKS:
         return ""
-    outside_body, in_svg = _get_title_skip_state(tag, excluded_tags, outside_body, in_svg)
+    in_svg = in_svg or tag == 'svg'
     out = []
     if node.text:
         out.append(node.text)
     for child in node:
-        if (((skip_titles or outside_body) and _is_title_element(child.tag, excluded_tags))
+        if (_is_skipped_title(child.tag, excluded_tags, skip_titles=skip_titles, in_svg=in_svg)
                 or _is_excluded_tag(child.tag, excluded_tags)
                 or _is_hidden_element(child, excluded_tags)):
             if child.tail:
@@ -780,18 +760,15 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
                 out.append(child.tail)
             continue
         out.append(_direct_pieces(child, is_root=False, excluded_tags=excluded_tags,
-                                  skip_titles=skip_titles, outside_body=outside_body,
-                                  in_svg=in_svg))
+                                  skip_titles=skip_titles, in_svg=in_svg))
         if child.tail:
             out.append(child.tail)
     return "".join(out)
 
 
-def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, outside_body=False,
-                     in_svg=False):
+def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
     return bool(" ".join(_direct_pieces(
-        node, excluded_tags=excluded_tags,
-        skip_titles=skip_titles, outside_body=outside_body, in_svg=in_svg).split()))
+        node, excluded_tags=excluded_tags, skip_titles=skip_titles, in_svg=in_svg).split()))
 
 
 def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
@@ -891,10 +868,8 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
     """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
     segments = []
 
-    def _emit(el, policy, *, el_skip_titles=False, el_outside_body=False, el_in_svg=False):
-        text = _visible_text(
-            el, policy, skip_titles=el_skip_titles,
-            outside_body=el_outside_body, in_svg=el_in_svg)
+    def _emit(el, policy, *, el_skip_titles=False, el_in_svg=False):
+        text = _visible_text(el, policy, skip_titles=el_skip_titles, in_svg=el_in_svg)
         if not text:
             return
         segment = {"fragment": el.get('id') or None, "text": text, "element": el}
@@ -902,8 +877,6 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
             segment["in_body"] = True
         if el_skip_titles:
             segment["skip_titles"] = True
-        if el_outside_body:
-            segment["outside_body"] = True
         if el_in_svg:
             segment["in_svg"] = True
         segments.append(segment)
@@ -914,12 +887,12 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
             return
         for child in el:
             if _flow_name(child.tag, policy) == 'body':
-                _process(child, policy, el_skip_titles=True, outside_body=False)
+                _process(child, policy, el_skip_titles=True)
             elif (not _is_title_element(child.tag, policy)
                   and (not _is_excluded_tag(child.tag, policy) or _is_head_element(child.tag, policy))):
                 _process_head_bodies(child, policy)
 
-    def _process(el, policy, *, el_skip_titles=False, outside_body=False, in_svg=False):
+    def _process(el, policy, *, el_skip_titles=False, in_svg=False):
         policy = _get_flow_exclusions(el, policy)
         tag = _flow_name(el.tag, policy)
         if _is_hidden_element(el, policy):
@@ -928,62 +901,56 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
             _process_head_bodies(el, policy)
             return
         if (_is_excluded_tag(el.tag, policy)
-                or ((el_skip_titles or outside_body) and _is_title_element(el.tag, policy))):
+                or _is_skipped_title(el.tag, policy, skip_titles=el_skip_titles, in_svg=in_svg)):
             return
-        outside_body, in_svg = _get_title_skip_state(tag, policy, outside_body, in_svg)
+        in_svg = in_svg or tag == 'svg'
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
             direct = _EXCLUDE if legacy_bodyless_root else policy
             if el is root and not saw_body and _has_direct_text(el, direct, skip_titles=el_skip_titles):
                 _emit(el, policy, el_skip_titles=el_skip_titles)
-                head = next((child for child in el if _is_head_element(child.tag, policy)), None)
-                if segments and head is not None and not _is_hidden_element(head, policy):
-                    title = next((child for child in head if _namespace(child.tag) == XHTML_NS
-                                  and _flow_name(child.tag, policy) == 'title'), None)
-                    if title is not None and not _is_hidden_element(title, policy):
-                        segments[-1]["bodyless_title"] = _visible_text(title, policy)
+                # A malformed chapter can hold its title in a later head (#3313).
+                title = next((
+                    child for head in el if _is_head_element(head.tag, policy)
+                    and not _is_hidden_element(head, policy)
+                    for child in head if _namespace(child.tag) == XHTML_NS
+                    and _flow_name(child.tag, policy) == 'title'
+                    and not _is_hidden_element(child, policy)), None)
+                if segments and title is not None:
+                    segments[-1]["bodyless_title"] = _visible_text(title, policy)
                 return
             for child in el:
-                _process(child, policy, el_skip_titles=el_skip_titles,
-                         outside_body=outside_body, in_svg=in_svg)
+                _process(child, policy, el_skip_titles=el_skip_titles, in_svg=in_svg)
             return
         if tag in _FLOW_BLOCKS:
-            if _has_direct_text(el, policy, skip_titles=el_skip_titles,
-                                outside_body=outside_body, in_svg=in_svg):
-                _emit(el, policy, el_skip_titles=el_skip_titles,
-                      el_outside_body=outside_body, el_in_svg=in_svg)
+            if _has_direct_text(el, policy, skip_titles=el_skip_titles, in_svg=in_svg):
+                _emit(el, policy, el_skip_titles=el_skip_titles, el_in_svg=in_svg)
                 return
             if tag in _BLOCK and not _has_block_descendant(el, policy):
-                _emit(el, policy, el_skip_titles=el_skip_titles,
-                      el_outside_body=outside_body, el_in_svg=in_svg)
+                _emit(el, policy, el_skip_titles=el_skip_titles, el_in_svg=in_svg)
                 return
             for child in el:
-                _process(child, policy, el_skip_titles=el_skip_titles,
-                         outside_body=outside_body, in_svg=in_svg)
+                _process(child, policy, el_skip_titles=el_skip_titles, in_svg=in_svg)
             return
         for child in el:
-            _process(child, policy, el_skip_titles=el_skip_titles,
-                     outside_body=outside_body, in_svg=in_svg)
+            _process(child, policy, el_skip_titles=el_skip_titles, in_svg=in_svg)
 
     _process(start, excluded, el_skip_titles=skip_titles)
     return segments
 
 
-def _has_mixed_flow(element, excluded, *, skip_titles=False, outside_body=False, in_svg=False):
+def _has_mixed_flow(element, excluded, *, skip_titles=False, in_svg=False):
     """Only split direct runs beside blocks in containers that accept prose."""
     if (_namespace(element.tag) != XHTML_NS
             or _flow_name(element.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS):
         return False
     return (any(_flow_name(child.tag, excluded) in _FLOW_BLOCKS
                 for child in element)
-            and _has_direct_text(
-                element, excluded, skip_titles=skip_titles,
-                outside_body=outside_body, in_svg=in_svg))
+            and _has_direct_text(element, excluded, skip_titles=skip_titles, in_svg=in_svg))
 
 
-def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False,
-                         outside_body=False, in_svg=False):
+def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False):
     """Give each inline run beside a body one target, even for bare text."""
     projected = ET.Element(root.tag, root.attrib)
     projected.tail = root.tail
@@ -994,12 +961,10 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False,
     else:
         projected.text = root.text
     root_tag = _flow_name(root.tag, excluded)
-    root_outside_body, _ = _get_title_skip_state(root_tag, excluded, outside_body, in_svg)
-    skip_root_titles = skip_titles or root_outside_body
     for child in root:
         tag = _flow_name(child.tag, excluded)
         if (tag in _FLOW_BLOCKS or _has_block_descendant(child, excluded)
-                or (skip_root_titles and _is_title_element(child.tag, excluded))
+                or _is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                 or (root_tag == 'html' and
                     (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
             run = None
@@ -1035,15 +1000,22 @@ def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCL
     return segments, False
 
 
+_ENTITY_DECLARATION_RE = re.compile('<!ENTITY')
+
+
+def _get_projected_markup(markup, **rules):
+    try:
+        return cut_xml_subtrees(markup, omit_hidden=False, **rules).visible
+    except ValueError as error:
+        # Both chapter readers handle malformed XML through the tree parser.
+        raise ET.ParseError(str(error)) from error
+
+
 def get_literal_xhtml_markup(markup):
     """Quote internal references before ElementTree can expand them."""
     if '<!ENTITY' not in markup:
         return markup
-    try:
-        return cut_xml_subtrees(markup, omit_hidden=False, literal_entities=True).visible
-    except ValueError as error:
-        # Both chapter readers handle malformed XML through the tree parser.
-        raise ET.ParseError(str(error)) from error
+    return _get_projected_markup(markup, literal_entities=True)
 
 
 def is_head_body_chapter(root):
@@ -1097,9 +1069,12 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     for each segment call. A caller that omits either resolver argument also
     parses the package manifest once. That is O(spine) in production, where the
     builder passes both, and O(n^2) only for a test or other caller that asks
-    for every spine file without them. Every other media type gets its
-    hidden attributes stripped before the walk, so the text is narrated
-    exactly as ``origin/main`` narrated it. Well-formedness is guaranteed
+    for every spine file without them. Every other media type follows
+    text/html's own rules, shared with extraction and ``load_epub``: for
+    ``hidden`` (:func:`alexandria_alignment.is_html_hidden`, #3304), for CDATA
+    and prefixed names (``cut_xml_subtrees``'s ``empty_cdata``, #3299, and
+    ``plain_prefixes``) and for a title outside the head
+    (:func:`_is_skipped_title`, #3300). Well-formedness is guaranteed
     here: the document has already parsed as XML or this function raised. A
     declaration Expat cannot stream but the shared chapter decode can
     (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``, ``utf-7``, or UTF-16
@@ -1134,14 +1109,20 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # codec Expat cannot stream is decoded with the same rule extraction
         # uses, then parsed as UTF-8 (#2450); every other declaration keeps
         # parse_epub_xml's behavior.
-        if apply_hidden and (b'<!ENTITY' in raw or b'\0' in raw):
+        # The XML parser would expand an entity that XHTML extraction keeps
+        # literal. It would keep a CDATA section that text/html reads as a
+        # comment, and give a meaning to h:title, which has none there.
+        construct, rules = (
+            (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
+            else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
+        if b'\0' in raw or construct.search(raw.decode('latin-1')):
             markup = decode_epub_markup(raw, resource=path)
-            if '<!ENTITY' in markup:
+            if construct.search(markup):
                 refusal = get_epub_declaration_refusal(raw)
                 if refusal is not None:
                     raise refusal
                 raw = encode_epub_markup_as_utf8(
-                    get_literal_xhtml_markup(markup), preserve_declaration_limit=True)
+                    _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
         root = parse_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
@@ -1152,30 +1133,39 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     # The exporter publishes this same tree as case-sensitive XHTML. Normalize
     # HTML once, before checking IDs or selecting any segment or SMIL target.
     html = get_normalized_media_type(media_type) == 'text/html'
+    foreign = set()
     seen_ids = set()
     for element in root.iter():
+        is_foreign = element in foreign
+        if not apply_hidden:
+            name = _local(element.tag).lower()
+            foreign.update(child for child in element if is_html_foreign_element(
+                _local(child.tag).lower(), name, parent_is_foreign=is_foreign))
         if html and _namespace(element.tag) == XHTML_NS:
-            name = element.tag.translate(_ASCII_LOWER)
-            if name != element.tag:
-                element.tag = name
-            if any(not key.startswith('{') and key != key.translate(_ASCII_LOWER)
-                   for key in element.attrib):
+            tag = f'{{{XHTML_NS}}}{_get_html_name(_local(element.tag), is_foreign)}'
+            if tag != element.tag:
+                element.tag = tag
+            names = {key: key if key.startswith('{') else _get_html_name(key, is_foreign)
+                     for key in element.attrib}
+            if any(key != name for key, name in names.items()):
                 # HTML keeps the first attribute. Extraction uses the last
                 # id for TOC anchors and honors any true aria-hidden value.
                 attrs = {}
                 for key, value in element.items():
-                    folded = key if key.startswith('{') else key.translate(_ASCII_LOWER)
+                    folded = names[key]
                     if folded == 'aria-hidden' and is_aria_hidden(attrs):
                         continue
                     if folded not in attrs or folded in ('id', 'aria-hidden'):
                         attrs[folded] = value
                 element.attrib = attrs
-            # HTML extraction narrates hidden, but still honors aria-hidden.
-            element.attrib.pop('hidden', None)
-        elif not html and not apply_hidden:
-            for key in [key for key in element.attrib
-                        if key.rsplit(':', 1)[-1].rsplit('}', 1)[-1].lower() == 'hidden']:
-                del element.attrib[key]
+        if not apply_hidden:
+            # The published XHTML must hide what no reader narrates, and show
+            # the graphic whose hidden attribute text/html ignores.
+            for key in [key for key in element.attrib if key.lower() == 'hidden']:
+                if is_foreign:
+                    del element.attrib[key]
+                elif key != 'hidden':
+                    element.set('hidden', element.attrib.pop(key))
         element_ids = {element.get('id'),
                        element.get('{http://www.w3.org/XML/1998/namespace}id')}
         for element_id in element_ids - {None, ""}:
@@ -1200,9 +1190,9 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                                    "text": text, "element": root}], text
                 root = _get_loose_flow_root(root, excluded)
         # Give loose prose beside blocks its own target before assigning ids.
-        pending = [(root, excluded, False, False, False, False)]
+        pending = [(root, excluded, False, False, False)]
         while pending:
-            el, policy, in_head, skip_titles, outside_body, in_svg = pending.pop()
+            el, policy, in_head, skip_titles, in_svg = pending.pop()
             policy = _get_flow_exclusions(el, policy)
             is_head = _is_head_element(el.tag, policy)
             if (_is_hidden_element(el, policy)
@@ -1210,21 +1200,17 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 continue
             in_head = in_head or is_head
             el_tag = _flow_name(el.tag, policy)
-            outside_body, in_svg = _get_title_skip_state(el_tag, policy, outside_body, in_svg)
+            in_svg = in_svg or el_tag == 'svg'
             skip_titles = skip_titles or (
                 policy is _EXCLUDE_METADATA
                 and in_head
                 and el_tag == 'body')
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
-                    and _has_mixed_flow(
-                        el, policy, skip_titles=skip_titles,
-                        outside_body=outside_body, in_svg=in_svg)):
+                    and _has_mixed_flow(el, policy, skip_titles=skip_titles, in_svg=in_svg)):
                 projected = _get_loose_flow_root(
-                    el, policy, skip_titles=skip_titles,
-                    outside_body=outside_body, in_svg=in_svg)
+                    el, policy, skip_titles=skip_titles, in_svg=in_svg)
                 el.text, el[:] = projected.text, projected[:]
-            pending.extend(
-                (child, policy, in_head, skip_titles, outside_body, in_svg) for child in el)
+            pending.extend((child, policy, in_head, skip_titles, in_svg) for child in el)
         segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
@@ -1313,6 +1299,158 @@ def _describe_first_difference(source_words, chunk_words):
     if len(source_words) > len(chunk_words):
         return f"the spoken script ends before EPUB word {source_words[len(chunk_words)]!r}"
     return "the spoken script continues past the EPUB text"
+
+
+# XML has no such character, so a chapter's own text cannot hold this mark.
+_HIDDEN_MARK_RE = re.compile('\x01(\\d+)\x01')
+
+
+def _get_hidden_runs(read_chapter, path, media_type):
+    """Place the words of each hidden element among a chapter's visible words.
+
+    Returns (visible words, each segment's offset in them, [(offset, hidden
+    words)]). It reads its own copy of the chapter, because it marks the tree.
+    """
+    root, segments, _full = read_chapter(path, media_type=media_type)
+    excluded = _get_excluded_tags(media_type)
+    order = {id(segment["element"]): number for number, segment in enumerate(segments, 1)}
+    hidden, after, started = [], {}, 0
+    pending = [(root, excluded)]
+    while pending:
+        element, policy = pending.pop()
+        policy = _get_flow_exclusions(element, policy)
+        started = order.get(id(element), started)
+        if _is_hidden_element(element, policy):
+            for node in element.iter():
+                for key in [key for key in node.attrib if key.lower() in ('hidden', 'aria-hidden')]:
+                    del node.attrib[key]
+            tail, element.tail = element.tail, None
+            parent = ET.Element(f'{{{XHTML_NS}}}div')
+            parent.append(element)
+            words = get_spoken_words(_visible_text(parent, policy))
+            # Hide it again from the text around it, and mark its place there.
+            element.set('aria-hidden', 'true')
+            element.tail = f'\x01{len(hidden)}\x01{tail or ""}'
+            after.setdefault(started, []).append(len(hidden))
+            hidden.append(words)
+        elif _is_head_element(element.tag, policy) or not _is_excluded_tag(element.tag, policy):
+            pending.extend((child, policy) for child in reversed(list(element)))
+    visible, starts = [], []
+    runs = [(0, hidden[mark]) for mark in after.get(0, ())]
+    for number, segment in enumerate(segments, 1):
+        starts.append(len(visible))
+        pieces = _HIDDEN_MARK_RE.split(_visible_text(
+            segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
+            skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg"))))
+        parts = [get_spoken_words(piece) for piece in pieces[::2]]
+        marks = [int(mark) for mark in pieces[1::2]]
+        words = get_spoken_words(segment["text"])
+        if [word for part in parts for word in part] != words:
+            # The element stands inside a word. Put its words after this segment.
+            parts, marks = [words], []
+        for part, mark in zip_longest(parts, marks):
+            visible.extend(part)
+            if mark is not None:
+                runs.append((len(visible), hidden[mark]))
+        inside = set(marks)
+        runs.extend((len(visible), hidden[mark]) for mark in after.get(number, ()) if mark not in inside)
+    return visible, starts, runs
+
+
+def _find_hidden_words(visible, runs, position, spoken, at, ends):
+    """Find the script words at the first mismatch that the EPUB hides.
+
+    ``position`` in ``visible`` and ``at`` in ``spoken`` name one place, and
+    ``ends`` holds the end of each chunk in ``spoken``. Returns (start, end)
+    in ``spoken``, or None when hidden text does not explain the mismatch.
+    """
+    while position < len(visible) and at < len(spoken) and visible[position] == spoken[at]:
+        position += 1
+        at += 1
+    for offset, words in reversed(runs):
+        # Visible text can repeat the start of the hidden text before it, as
+        # after a hidden copy of a heading. The mismatch comes that much later.
+        repeated = position - offset
+        if not 0 <= repeated <= len(words):
+            continue
+        start, end = at - repeated, at - repeated + len(words)
+        if (start >= 0 and spoken[start:end] == words
+                and spoken[end:end + repeated] == visible[offset:position]):
+            return start, end
+        if repeated:
+            continue
+        # The user may have removed some of these chunks already. Look for
+        # the others in order, and require the visible text after them.
+        text = f" {' '.join(words + visible[position:])} "
+        hidden_end = len(' '.join(words)) + 1
+        cursor, end = 0, at
+        for chunk_end in ends[bisect_right(ends, at):]:
+            if chunk_end == end:
+                continue
+            part = f" {' '.join(spoken[end:chunk_end])} "
+            found = text.find(part, cursor)
+            if not 0 <= found < hidden_end:
+                break
+            cursor = found + len(part) - 1
+            if cursor > hidden_end:
+                end += text.count(' ', found, hidden_end)
+                break
+            end = chunk_end
+        if end > at and (position == len(visible) or spoken[end:end + 1] == [visible[position]]):
+            return at, end
+    return None
+
+
+def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries, chunk, matched_words):
+    """Say what helps when the script holds words that the EPUB hides.
+
+    ``chapters`` are the (path, media type) pairs of the last synchronized
+    chapter and of those read after it. The mismatch is at ``segment_index``
+    of the last pair, or at that chapter's end for None, ``matched_words``
+    into ``chunk``. Returns '' when hidden text does not explain it.
+    """
+    visible, starts, runs, offset = [], [], [], 0
+    try:
+        for path, media_type in chapters:
+            offset = len(visible)
+            words, starts, hidden = _get_hidden_runs(read_chapter, path, media_type)
+            visible.extend(words)
+            for place, hidden_words in hidden:
+                if runs and runs[-1][0] == offset + place:
+                    runs[-1][1].extend(hidden_words)
+                elif hidden_words:
+                    runs.append((offset + place, list(hidden_words)))
+    except RecursionError:
+        # Segmenting skips a hidden element, however deep it is nested.
+        return ""
+    if not runs:
+        return ""
+    position = len(visible) if segment_index is None else offset + starts[segment_index]
+    spoken, ends = [], []
+    for entry in script_entries:
+        spoken.extend(_get_script_words(entry["prepared_text"]))
+        ends.append(len(spoken))
+    found = _find_hidden_words(
+        visible, runs, position, spoken, (ends[chunk - 1] if chunk else 0) + matched_words, ends)
+    if found is None:
+        return ""
+    start, end = found
+    first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
+    if first == last:
+        chunks, those, whose = f"chunk {script_entries[first]['index'] + 1}", "that chunk", "its"
+    else:
+        chunks, those, whose = (f"chunks {script_entries[first]['index'] + 1} to "
+                                f"{script_entries[last]['index'] + 1}"), "those chunks", "their"
+    if start == (ends[first - 1] if first else 0) and end == ends[last]:
+        note = f"the words in audio {chunks}, so the export leaves them out. Delete {those}"
+    else:
+        words = spoken[start:end]
+        if len(words) > 12:
+            words = words[:6] + ['...'] + words[-6:]
+        note = (f"{' '.join(words)!r} in audio {chunks}, so the export leaves it out. "
+                f"Take it out of {those} and generate {whose} audio again")
+    return (f" The EPUB hides {note}. If an older version of the app imported this book, "
+            "you can also import it again and generate a new script.")
 
 
 def get_word_alignment_score(source_words, script_words):
@@ -1469,7 +1607,7 @@ def _get_structure_hint(elements):
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
-                        allow_joined_title=False, get_inserted_titles=None):
+                        allow_joined_title=False, get_inserted_titles=None, get_hidden_note=None):
     """Map each spine segment to a contiguous chunk range or fail closed.
 
     script_entries: [{index, prepared_text, start_frame, end_frame}]
@@ -1526,6 +1664,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     read-only input; the returned consumed set is the caller's to carry into
     the next spine document (Rule 17).
 
+    ``get_hidden_note`` takes a segment index, a chunk and the words already
+    matched in it. It returns what a refusal at that place adds when the EPUB
+    hides the script's words there (:func:`_describe_hidden_words`), or ''.
+
     Returns (mapping, end_cursor, consumed_normalizations), retaining each
     row's original segment_index.
     """
@@ -1566,6 +1708,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 row["open_group"] = True
             mapping.append(row)
 
+    def _get_note(index, chunk, matched_words=0):
+        return get_hidden_note(index, chunk, matched_words) if get_hidden_note is not None else ""
+
     def _match_chunks(target_words):
         combined = []
         for candidate in range(cursor, len(script_entries)):
@@ -1591,7 +1736,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             raise ValueError(
                 f"A script chunk continues past the end of the previous EPUB file, but the "
                 f"next file does not start with its remaining words (next file starts "
-                f"{first_text[:80]!r}).")
+                f"{first_text[:80]!r}).{_get_note(0, group_start, matched)}")
         consumed.update(used)
         _append_group(members, group_start, group_end, True, still_open,
                       spoken_overrides=carry_overrides)
@@ -1721,13 +1866,15 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     f"One script chunk spans multiple spine segments "
                     f"(first spine text {segment['text'][:80]!r} continues beyond one segment); "
                     f"supported mapping is one segment per contiguous chunk range "
-                    f"— re-split the chunk or re-align the script.{structure}")
+                    f"— re-split the chunk or re-align the script.{structure}"
+                    f"{_get_note(segment_index, cursor)}")
             hint = get_word_alignment_score(source_words, probe) if probe else 0.0
             raise ValueError(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(no exact contiguous normalized coverage; partial hint {hint:.2f}; "
                 f"{_describe_first_difference(source_words, probe)}, "
-                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}")
+                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}"
+                f"{_get_note(segment_index, cursor)}")
         chunk_indexes = list(range(cursor, end_candidate))
         row = {"fragment": segment["fragment"], "text": segment["text"],
                "segment_index": segment_index,
@@ -2349,8 +2496,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
             raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
 
 
-def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, outside_body=False,
-                   in_svg=False):
+def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False):
     """Flatten one segment element into text/open/close/atom events.
 
     Block or container descendants make the structure ambiguous for
@@ -2389,16 +2535,15 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, outsi
                 mark_empty_boundaries(child, depth + 1)
         labels.end_element(depth)
 
-    def walk(node, depth, in_ruby=False, outside_body=False, in_svg=False):
-        node_tag = _flow_name(node.tag, excluded)
-        outside_body, in_svg = _get_title_skip_state(node_tag, excluded, outside_body, in_svg)
+    def walk(node, depth, in_ruby=False, in_svg=False):
+        in_svg = in_svg or _flow_name(node.tag, excluded) == 'svg'
         if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
             labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:
             add_text(node.text, in_ruby)
         for child in node:
             tag = _flow_name(child.tag, excluded)
-            if (((skip_titles or outside_body) and _is_title_element(child.tag, excluded))
+            if (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                     or _is_excluded_tag(child.tag, excluded)
                     or not isinstance(child.tag, str)):
                 events.append(("atom", child))
@@ -2424,19 +2569,18 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, outsi
                 if ruby:
                     space, _ = labels.consume_ruby(
                         _collect_ruby_element(
-                            child, excluded, skip_titles=skip_titles,
-                            outside_body=outside_body, in_svg=in_svg))
+                            child, excluded, skip_titles=skip_titles, in_svg=in_svg))
                     if space:
                         events.append(("space", None))
                 events.append(("open", child))
-                walk(child, depth + 1, in_ruby or ruby, outside_body, in_svg)
+                walk(child, depth + 1, in_ruby or ruby, in_svg)
                 events.append(("close", child))
             if child.tail:
                 add_text(child.tail, in_ruby)
         if not in_ruby:
             labels.end_element(depth)
 
-    walk(element, 0, False, outside_body, in_svg)
+    walk(element, 0, False, in_svg)
     return events
 
 
@@ -2863,7 +3007,6 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         events = _inline_events(
             element, excluded,
             skip_titles=bool(segment.get("skip_titles")),
-            outside_body=bool(segment.get("outside_body")),
             in_svg=bool(segment.get("in_svg")))
         flat = "".join(value if kind == "text" else " "
                        for kind, value in events if kind in ("text", "break", "space"))
@@ -4268,6 +4411,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     cursor = 0
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
+    read_chapter = partial(get_xhtml_segments, retained_epub_bytes, declared_paths=declared_paths,
+                           package_path=opf_path, legacy_bodyless_root=aligned_rows is None)
+    recent_chapters = []  # the last synchronized one and those read after it
+
+    def get_hidden_note(segment_index, chunk, matched_words):
+        return _describe_hidden_words(read_chapter, recent_chapters, segment_index,
+                                      script_entries, chunk, matched_words)
+
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
     for spine_item in spine:
@@ -4339,10 +4490,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     "message": "Spine item declares no media type; it is not "
                                "narrated, as in text extraction."})
             continue
-        root, segments, _full = get_xhtml_segments(
-            retained_epub_bytes, spine_item["path"], media_type=mtype,
-            declared_paths=declared_paths, package_path=opf_path,
-            legacy_bodyless_root=aligned_rows is None)
+        root, segments, _full = read_chapter(spine_item["path"], media_type=mtype)
+        recent_chapters.append((spine_item["path"], mtype))
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -4357,9 +4506,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             allow_joined_title=aligned_rows is None,
             get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
                                          spine_item["path"], mtype, root, segments, get_targets)
-                                 if meta["toc"] else None))
+                                 if meta["toc"] else None),
+            get_hidden_note=get_hidden_note)
         if not mapping:
             continue
+        del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
                         for label in (_get_visible_label_text(segment, mtype),) if label), None)
@@ -4374,7 +4525,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 f"A script chunk continues from one EPUB file into the next (a chapter split "
                 f"across files, at {spine_item['path']!r}). Chunk-timed mode has no timing "
                 f"inside a chunk to split its audio between the files; build in Qwen mode, "
-                f"which times each file from aligned words.")
+                f"which times each file from aligned words."
+                f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
         xml_local = '{http://www.w3.org/XML/1998/namespace}id'
         existing_ids = set()
         for el in root.iter():
@@ -4464,10 +4616,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     if not smil_records:
         raise ValueError("No spine document could be synchronized; refusing to substitute a text-only EPUB.")
     if carry is not None:
-        raise ValueError("The book ends inside a script chunk that has more words than the EPUB text; failing closed.")
+        raise ValueError("The book ends inside a script chunk that has more words than the EPUB text; failing closed."
+                         f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
     if cursor != len(script_entries):
+        entry = script_entries[cursor]
         raise ValueError(
-            f"Script entries outside spine coverage ([0..{cursor-1}] mapped of {len(script_entries)}); failing closed.")
+            f"Script entries outside spine coverage ([0..{cursor-1}] mapped of {len(script_entries)}); "
+            f"failing closed. The first uncovered entry is audio chunk {entry['index'] + 1} in book order: "
+            f"{entry['prepared_text'][:80]!r}.{get_hidden_note(None, cursor, 0)}")
 
     repaired_navigation = {}
 

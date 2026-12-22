@@ -78,10 +78,11 @@ def rescore(paths):
         for clip_id, ref, hyp, backend, written_wer in got:
             ref_kana, hyp_kana = to_reading(ref or ""), to_reading(hyp or "")
             if ref_kana is None or hyp_kana is None:
+                from experiments.language_packages import get_install_hint
                 raise SystemExit(
                     "pykakasi is unavailable, so nothing here can be scored on "
                     "readings. Refusing rather than reporting a character "
-                    "score under a reading label.")
+                    "score under a reading label. " + get_install_hint("pykakasi"))
             # An empty reading means the reference held no kana at all after
             # conversion - punctuation or latin only. Scoring it would divide
             # by zero or reward silence; it is counted and excluded.

@@ -49,9 +49,8 @@ XML has no HTML integration points either: an unprefixed child of an
 explicitly namespaced SVG `foreignObject` or MathML `annotation-xml` stays in
 the SVG/MathML namespace, so its `hidden` is not applied.
 
-Every other media type (`text/html` and any other non-XHTML type), and malformed
-XHTML, gets no hidden handling. Its output or refusal is byte-identical to the
-code before this feature: hidden content is narrated whenever that code
+Malformed XHTML gets no hidden handling. Its output or refusal is byte-identical
+to the code before this feature: hidden content is narrated whenever that code
 narrated the document. That includes documents with bare
 boolean attributes (`<p hidden>` without a value), unclosed tags, and HTML-only
 entities such as `&nbsp;`, none of which are well-formed XML, so a quoted
@@ -59,19 +58,44 @@ entities such as `&nbsp;`, none of which are well-formed XML, so a quoted
 document that already had a `script`/`style`/`title` opening is rejected by the
 same strict parse as before, with the same error. This is a
 documented leak, chosen because dropping visible text is worse than narrating
-hidden text; it is never a visible drop. A well-formed `text/html` document
-therefore keeps HTML5 tree construction: a hidden table cell containing a
-`caption`, or a hidden paragraph containing a block element, narrates the text
-a browser renders, exactly as before. #2514 reviewed whether the `text/html`
-path could remove hidden markup too and kept this decision: XML containment is
-not browser containment there, so removal would need HTML5 tree construction,
-and the #2326 review already showed the visible-word loss that a partial model
-causes.
+hidden text; it is never a visible drop.
+
+Every other media type (`text/html` and any other non-XHTML type) follows HTML's
+own rule since #3304. Script extraction, read-aloud and `load_epub` share it:
+
+- A `hidden` attribute hides an HTML element and everything inside it. Its letter
+  case and its value don't matter, so `HIDDEN` and `hidden="until-found"` hide too. On
+  a `<head>` it hides nothing, because HTML5 moves everything a page shows out of it.
+- SVG and MathML elements have no `hidden` attribute, so theirs hides nothing. HTML
+  content inside `foreignObject`, `desc`, `mtext` and similar elements obeys it.
+- `hidden` on an element whose end tag is missing hides nothing. A browser hides
+  everything up to the end of the element around it, so one forgotten `</div>` would
+  silence the rest of the chapter. An extra sentence is better than a lost one, so this
+  differs from a browser on purpose. The tags don't show which of several open `div`
+  elements lacks its end tag. `hidden` then hides nothing on any `div` that can be the
+  one. HTML lets an author leave out some end tags, such as `</p>` and `</li>`. Such an
+  element still hides up to the place where HTML5 ends it, unless the element around it
+  lacks a required end tag.
+- HTML5 doesn't always nest elements the way the tags do. A hidden table cell ends at
+  a `caption`, a hidden paragraph ends at a block element, and a table moves other
+  content out of itself. A tag inside a graphic, a formula, or an `<object>` doesn't end
+  a paragraph outside it. Script extraction and `load_epub` stop hiding at such a tag and
+  read the rest of the hidden element. That can read a hidden word, but it keeps the
+  words that a browser shows. HTML5 also drops a table cell outside a table and a form
+  inside a form, and closes an obsolete tag such as `<keygen>` at once, so `hidden` on
+  these tags hides nothing. Several such mistakes in one hidden element can still lose a
+  word. Read-aloud follows the XML nesting instead. It refuses the export when its text
+  and the script differ.
+
+The report counts the hidden elements of these media types in the same `hidden_content`
+row. When all text of a book is hidden, `load_epub` refuses it with the same message as
+for XHTML.
+
 `omitted_elements` counts outermost hidden elements that can omit text; a
 hidden void element (`<br hidden>`, `<img hidden>`) is not counted because it
 omits no text. `content_policy` names `html_hidden_not_spoken` only when hidden
-omission actually applied to an included resource, so a hidden-free or
-non-XHTML import keeps the previous policy string unchanged.
+omission actually applied to an included resource, so a hidden-free import keeps
+the previous policy string unchanged.
 For a document the shared predicate accepts, `load_epub` decides hidden
 regions from the same raw-XML Expat walk the extraction pass uses, never from
 `ebooklib`'s HTML reserialization (which lowercases attribute names and applies
@@ -79,7 +103,7 @@ HTML implied-end rules). Extraction and `load_epub` therefore agree on which
 text is omitted; a hidden subtree is cut from the XML before the HTML parser
 runs, so text cannot be moved out of it. A hidden element is only a subtree:
 the walk cuts exactly its start tag through its matching end tag, wherever it
-sits - including a hidden `<body>`, whether it is the real document body or a
+sits, including a hidden `<body>`, whether it is the real document body or a
 `<body>` nested in `<template>`, `noscript` or `textarea`. `load_epub` then
 parses what remains visible around it, so a hidden `<body>` beside visible
 content keeps that visible content (the hidden body is not by itself "the

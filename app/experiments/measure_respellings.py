@@ -48,6 +48,7 @@ sys.path.insert(0, APP)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils import atomic_json_write  # noqa: E402
+from experiments.language_packages import get_install_hint  # noqa: E402
 from experiments.provenance import file_sha256  # noqa: E402
 
 # Kana -> an English reader's spelling. Deliberately blunt: the aim is to stop
@@ -343,7 +344,7 @@ def score_recovery(expected_kana, heard):
         raise RuntimeError(
             "cannot reduce text to readings (pykakasi unavailable); refusing "
             "to fall back to character scoring, which is the bug this "
-            "replaces. pip install pykakasi")
+            "replaces. " + get_install_hint("pykakasi"))
     return {
         # The headline: the whole word, unbroken, in order.
         # `bool(expected)` guards a Python trap - "" is a substring of every
@@ -366,7 +367,10 @@ def rows_for_terms(candidates, wanted, term_books, verdict):
     coverage scan's `term_to_books`. A term that does not romanise cleanly is
     refused rather than measured against a reading that is not a reading.
     """
-    import romkan2 as romkan
+    try:
+        import romkan2 as romkan
+    except ImportError as exc:
+        raise SystemExit(get_install_hint("romkan2")) from exc
     known = {c["term"].lower(): c for c in candidates}
     rows = []
     for term in sorted({t.lower() for t in wanted}):
@@ -431,6 +435,11 @@ def main():
     args = ap.parse_args()
     if args.offset < 0:
         ap.error("--offset must be nonnegative")
+    # The loop below records an error per term, so without this check a missing
+    # package would cost the whole GPU run before anyone saw it.
+    from experiments.asr_backends import to_reading
+    if to_reading("あ") is None:
+        sys.exit(get_install_hint("pykakasi"))
 
     with open(args.candidates, encoding="utf-8") as handle:
         candidates = json.load(handle)["candidates"]

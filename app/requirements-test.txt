@@ -1,8 +1,17 @@
 # CPU-only unit-test tools, in addition to app/requirements.txt.
 EbookLib==0.20
 beautifulsoup4==4.15.0
+# A beautifulsoup4 dependency, pinned at the release that fixes a published advisory.
+soupsieve==2.10
 # Property-based tests (app/tests/test_property_*.py). Not a runtime dependency.
 hypothesis==6.168.5
-uv==0.11.14
+uv==0.13.4
 httpx==0.28.1
 pyflakes==4.0.3
+# The Japanese scoring tests use these. Same pins as requirements-experiments.txt.
+pykakasi==2.3.0
+romkan2==0.1.1
+pyopenjtalk-plus==0.4.1.post11
+# pyopenjtalk-plus depends on these two.
+sudachipy==0.6.11
+sudachidict_core==20260723
