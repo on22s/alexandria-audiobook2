@@ -5653,7 +5653,8 @@
     , "tests.test_deepseek_ui_state.UiStateTests.test_reset_selects_default_identity_and_preserves_user_presets"
   ]
   , "test_deepseek_voice_ui": [
-    "tests.test_deepseek_voice_ui.VoiceUiTests.test_backup_probe_unknown_visible_and_retries"
+    "tests.test_deepseek_voice_ui.VoiceUiTests.test_apply_all_shows_only_the_cards_that_the_server_changed"
+    , "tests.test_deepseek_voice_ui.VoiceUiTests.test_backup_probe_unknown_visible_and_retries"
     , "tests.test_deepseek_voice_ui.VoiceUiTests.test_bulk_ack_preserves_newer_suggestion_edit_book"
     , "tests.test_deepseek_voice_ui.VoiceUiTests.test_bulk_cast_pending_failure_retry"
     , "tests.test_deepseek_voice_ui.VoiceUiTests.test_confirmed_delete_refresh_error"
@@ -17682,6 +17683,7 @@
     , "tests.test_replaced_voices_stay.StateTests.test_the_state_keeps_its_text_with_every_other_voice"
     , "tests.test_replaced_voices_stay.StateTests.test_the_text_of_the_state_comes_back_with_its_own_voice"
     , "tests.test_replaced_voices_stay.StateTests.test_use_on_a_described_voice_plays_that_voice"
+    , "tests.test_replaced_voices_stay.SuggestionTests.test_a_card_that_no_file_can_hold_is_named_in_apply_all_too"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_a_cast_is_checked_once_for_all_suggestions"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_a_cleared_voice_change_leaves_its_version_as_it_was_heard"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_a_damaged_cast_gets_no_suggestion"

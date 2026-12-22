@@ -8452,7 +8452,7 @@
                     cast: window._selectedCast || null, suggestions: pending,
                 });
                 if (!result) { return; }
-                (result.warnings || []).forEach(warning => showToast(warning, 'warning'));
+                (result.warnings || []).forEach(warning => showToast(warning, 'warning', 10000));
                 Object.entries(snapshots).forEach(([name, snapshot]) => {
                     if (!result.applied || result.applied.includes(name)) { snapshot.reconcile(); }
                 });

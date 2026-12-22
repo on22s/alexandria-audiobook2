@@ -4141,14 +4141,16 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     seed = str(character_voice_seed(character))
                     # Save the voice being replaced, as "Use" does (#3745). Those
                     # that play with its seed keep it (#3746).
+                    storable = True
                     try:
                         ensure_voice_config_storable(cfg)  # the saved copy keeps every field
                         damaged = not isinstance(cfg.get("candidates") or [], list)
                     except ValueError:
-                        damaged = True
+                        damaged, storable = True, False
                     if damaged:
                         file = os.path.basename(VOICE_CONFIG_PATH)
-                        if len(suggestions) > 1:  # one damaged card never stops the others
+                        # One damaged card never stops the others, unless the file can't be written with it.
+                        if storable and len(suggestions) > 1:
                             left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
                                             f"Restore {file} from a backup, then apply the suggestion again.")
                             continue

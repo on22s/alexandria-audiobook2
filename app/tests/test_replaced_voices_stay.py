@@ -182,6 +182,16 @@ class SuggestionTests(VoiceCase):
         self.assertIn('"ANNA"', *response.json()["warnings"])
         self.assertEqual(({**BASS, "candidates": 5}, "new"), (self.read_card(), self.read_card("NARRATOR")["adapter_id"]))
 
+    def test_a_card_that_no_file_can_hold_is_named_in_apply_all_too(self):
+        for extra in ({"character_style": "\ud800"}, {"seed": float("inf")}):
+            with self.subTest(extra=ascii(extra)):
+                self.open_book({"ANNA": BASS, "NARRATOR": BASS}, ["ANNA", "NARRATOR"])
+                self.config.write_text(json.dumps({"ANNA": BASS, "NARRATOR": {**BASS, **extra}}), encoding="utf-8")
+                before = self.config.read_bytes()
+                self.assert_refused(self.suggest(name=["ANNA", "NARRATOR"]), "error.voice.candidates_damaged",
+                                    character="NARRATOR", file="voice_config.json")
+                self.assertEqual(before, self.config.read_bytes())
+
     def test_a_damaged_cast_gets_no_suggestion(self):
         self.open_card(BASS)
         self.library.write_text('{"casts": {"series": {"members": [1]}}}', encoding="utf-8")
