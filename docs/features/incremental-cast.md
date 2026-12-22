@@ -45,8 +45,10 @@ continues. The task log has a line for each row that loses the alias, and the
 provenance lists it under `dropped_aliases`.
 Protected narration, UNKNOWN and group aliases are refused and reported. The builder
 discards a malformed reply, or a reply cut off at its token limit, and asks again. A
-window has three attempts. If all three fail, the build reads the other windows, saves
-a separate partial file and ends with an error. Other unfinished or unknown completion
+window has three attempts. If the last reply is malformed, the build reads the other
+windows, saves a separate partial file and ends with an error. If the last reply is cut
+off, the build stops at that window. It then saves a partial file only if it already
+refused an earlier window. Other unfinished or unknown completion
 reasons are refused in experimental mode even if the JSON parses. No repair of truncated JSON is attempted.
 
 Two characters can share a description such as "the guard". Sometimes only that
