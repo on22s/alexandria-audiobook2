@@ -19,6 +19,7 @@ import gc
 import math
 import unicodedata
 import uuid
+from itertools import takewhile
 from review_startup import get_safe_error, get_safe_file_name
 from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pronunciation_context,
                            get_occurrence_pronunciation_inputs, get_pronunciation_text_digest,
@@ -811,15 +812,72 @@ SENTENCE_CUT_LOOKAHEAD = 256
 # more the whole short sentence is kept so the next sentence can stay intact.
 MIN_SENTENCE_CHUNK_CHARS = 8
 
+# "Vale Bros." is a company name, like "Vale Corp." (#2685). The aligner has to
+# keep reading "Bros." as a plain word, or every Qwen-timed read-along would
+# need a new alignment. So only the chunk cutter reads it as a suffix that the
+# sentence splitter knows. Both spellings have four letters, so offsets stay.
+COMPANY_BROTHERS_RE = re.compile(r"\b(?:Bros|BROS)(?=\.)")
+AND_START_RE = re.compile(r"and\b", re.IGNORECASE)  # "&" is already spelled out here
 
-def get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations=True):
+
+def get_chunk_quotations(text, limit):
+    """Return the (start, end) range of each quotation in a chunk, marks included.
+
+    These are the speech detectors of the script chunker (#611) and of pass 1.
+    One chunk can be too short to show which marks its book uses for speech, so
+    all of them count here: paired marks, dash lines, and an opening mark that
+    never closes. A quotation longer than ``limit`` can be a told story, so the
+    quotations inside it count too.
+    """
+    from dialogue_spans import HORIZONTAL_SPACE, get_other_speech_spans, spoken_spans
+
+    def read(text):
+        ranges = []
+        for start, end in (*spoken_spans(text, "paired_quotes", strip_edges=False),
+                           *get_other_speech_spans(text, "paired_quotes")):
+            start -= 1  # the opening mark, or the space after a dash
+            while start > 0 and text[start] in HORIZONTAL_SPACE:
+                start -= 1
+            ranges.append((start, min(end + 1, len(text))))
+        if "'" in text:
+            from pass_quality import get_unambiguous_single_quoted_speech_spans
+            ranges += [(opener, closer + 1) for opener, _, _, closer
+                       in get_unambiguous_single_quoted_speech_spans(text)]
+        return ranges
+
+    ranges, done = read(text), 0
+    for start, end in sorted(ranges):
+        # A mark that never closes runs to the end of the text. Read that once.
+        if end - start > limit and start >= done:
+            ranges += [(start + 1 + first, start + 1 + last) for first, last in read(text[start + 1:end])]
+            done = end
+    return sorted(ranges)
+
+
+def is_company_name_continued(before, after):
+    """Does a name run on from one entry into the next: "Vale Bros." + "And Sons"?
+
+    The sentence splitter decides (Rule 15): it never ends a sentence between a
+    company suffix and "And" or "and" (#2546, #2685).
+    """
+    from qwen_align import split_sentences
+
+    if not (before.endswith(".") and AND_START_RE.match(after)):
+        return False
+    before = before[-SENTENCE_CUT_LOOKAHEAD:]
+    joined = COMPANY_BROTHERS_RE.sub("Corp", before + " " + after[:SENTENCE_CUT_LOOKAHEAD])
+    return len(before) not in {end for _start, end in split_sentences(joined, accept_ambiguous_starts=True)}
+
+
+def get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations=True, quotations=()):
     """Return the last sentence boundary cut at or before ``limit``, or None.
 
     Reuses the aligner's abbreviation-aware splitter (Rule 15) so chunk
     boundaries land between sentences instead of at the last space (#2465).
     ``accept_terminal_abbreviations=False`` reproduces the #2465 policy for a
     saved layout, before terminal clock marks and company suffixes were
-    accepted (#2495); new builds use the default.
+    accepted (#2495); new builds use the default. A sentence end inside one of
+    the ``quotations`` does not count (#2491).
     Only a bounded window (``limit`` plus SENTENCE_CUT_LOOKAHEAD) is scanned,
     so chunking a long entry costs the entry's length once across its pieces
     instead of rescanning the shrinking suffix for every piece.
@@ -843,7 +901,8 @@ def get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations=True):
         boundary = end
         while boundary < limit and boundary < len(text) and text[boundary].isspace():
             boundary += 1
-        cut = boundary
+        if not any(start < boundary < stop for start, stop in quotations):
+            cut = boundary
     return cut
 
 
@@ -877,12 +936,60 @@ def get_bounded_word_chunk_cut(text, limit):
     return cut
 
 
+def get_chunk_cut(text, limit, accept_terminal_abbreviations=True, quotations=()):
+    """Return where to cut a text that is longer than ``limit``.
+
+    A quotation that fits in one chunk stays whole (#2491): the cut goes to a
+    sentence end outside it, or else right before or after it. The exception
+    is a sentence that runs on in the next quotation (`"Go. Well," he said,
+    "that is all. Go."`). A sentence end inside a quotation then sounds better
+    than a cut in the middle of that sentence.
+    """
+    near = takewhile(lambda item: item[0] < limit + SENTENCE_CUT_LOOKAHEAD, quotations)
+    whole = [(start, end) for start, end in near if end - start <= limit]
+
+    def get_sentence_cut(quotations):
+        cut = get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations, quotations)
+        if cut is not None and cut < MIN_SENTENCE_CHUNK_CHARS <= limit:
+            # A tiny leading sentence earns its own chunk only when the next
+            # sentence or quotation can then stay intact. If that one is itself
+            # over the budget, the tiny piece buys nothing (#F5). At limits
+            # this small a sentence cut is already the best available piece.
+            if get_sentence_chunk_cut(text[cut:], limit, accept_terminal_abbreviations,
+                                      get_later_quotations(quotations, cut)) is None:
+                return None
+        return cut
+
+    cut = get_sentence_cut(whole)
+    if cut is not None:
+        return cut
+    inner_cut = get_sentence_cut(()) if whole else None
+    # When a single sentence exceeds the budget, keep the bounded word split as
+    # the last resort; punctuation and clause separators are not boundaries.
+    cut = inner_cut or get_bounded_word_chunk_cut(text, limit)
+    for start, end in whole:
+        if start < cut < end:
+            # Only spaces before the quotation can put `end` past the limit, and a take drops them.
+            edge = start if text[:start].strip() else end
+            speech = next((text[first:last] for first, last in quotations if first >= edge), "")
+            runs_on = next(filter(str.isalnum, speech), "").islower()
+            if not (inner_cut and runs_on):
+                return edge
+    return cut
+
+
+def get_later_quotations(quotations, cut):
+    """Return the quotations, or the rest of one, in the text after ``cut``."""
+    return [(max(0, start - cut), end - cut) for start, end in quotations if end > cut]
+
+
 def get_chunk_grouping_profiles(script_entries=None):
     """Ordered grouping parameters, current rules first.
 
     A stored ``chunks.json`` is reconstructed by the first profile that matches
     it. Delivery retry and scope partition share this order, so both recognise
-    a layout written before #2465 (``sentence_cuts`` False), a #2465 sentence
+    a layout written before quotations and `Bros.` names were kept together
+    (#2491, #2685), before #2465 (``sentence_cuts`` False), a #2465 sentence
     layout before terminal abbreviations were accepted (#2495), the CJK limits
     (#1353) or narration coalescing.
 
@@ -906,14 +1013,15 @@ def get_chunk_grouping_profiles(script_entries=None):
         if (all("spoken" not in entry for entry in entries)
                 or all(type(entry.get("spoken")) is bool for entry in entries)):
             coalesce_values = (True,)
-    for sentence_cuts, terminal_abbreviations in (
-            (True, True), (True, False), (False, True)):
+    for sentence_cuts, terminal_abbreviations, keep_together in (
+            (True, True, True), (True, True, False), (True, False, False), (False, True, False)):
         for cjk_limits in cjk_limits_values:
             for coalesce_unlocated in coalesce_values:
                 yield {"cjk_limits": cjk_limits,
                        "coalesce_unlocated": coalesce_unlocated,
                        "sentence_cuts": sentence_cuts,
-                       "terminal_abbreviations": terminal_abbreviations}
+                       "terminal_abbreviations": terminal_abbreviations,
+                       "keep_together": keep_together}
 
 
 def get_chunk_content_key(rows):
@@ -985,7 +1093,8 @@ def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
 def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
                       coalesce_unlocated=True, sentence_cuts=True,
-                      terminal_abbreviations=True, *, coalesce_scene_breaks=True):
+                      terminal_abbreviations=True, *, coalesce_scene_breaks=True,
+                      keep_together=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
@@ -995,8 +1104,10 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     word/punctuation cut saved before #2465. terminal_abbreviations=False
     reproduces the #2465 sentence cuts saved before clock marks and company
     suffixes were accepted (#2495). coalesce_scene_breaks=False retains
-    layouts saved before #2521. Rebuilds keep the current defaults (see
-    get_chunk_grouping_profiles for the recognition order).
+    layouts saved before #2521. keep_together=False reproduces the cuts inside
+    quotations and after `Bros.` saved before #2491 and #2685. Rebuilds keep
+    the current defaults (see get_chunk_grouping_profiles for the recognition
+    order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
@@ -1037,7 +1148,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                 and not _is_structural_text(current_text)
                 and not _is_structural_text(text)):
             combined = current_text + ("" if JOINS_WITHOUT_SPACE.match(text) else " ") + text
-            if len(combined) <= (get_chunk_char_limit(combined, max_chars) if cjk_limits else max_chars):
+            if (len(combined) <= (get_chunk_char_limit(combined, max_chars) if cjk_limits else max_chars)
+                    # The cut below then finds a sentence end outside the name.
+                    or keep_together and is_company_name_continued(current_text, text)):
                 current_text = combined
                 if include_source_indices:
                     current_indices = sorted(set(current_indices + entry["_source_entry_indices"]))
@@ -1066,35 +1179,21 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     for chunk in chunks:
         remaining = chunk["text"]
         limit = get_chunk_char_limit(chunk["text"], max_chars) if cjk_limits else max_chars
+        quotations, readable = [], remaining
+        if keep_together and len(remaining) > limit:
+            quotations = get_chunk_quotations(remaining, limit)
+            readable = COMPANY_BROTHERS_RE.sub("Corp", remaining)
         while len(remaining) > limit:
             if sentence_cuts:
-                cut = get_sentence_chunk_cut(
-                    remaining, limit,
-                    accept_terminal_abbreviations=terminal_abbreviations)
-                if (cut is not None and limit >= MIN_SENTENCE_CHUNK_CHARS
-                        and cut < MIN_SENTENCE_CHUNK_CHARS):
-                    # A tiny leading sentence earns its own chunk only when
-                    # the next sentence can then stay intact. If that sentence
-                    # is itself over the budget, the tiny piece buys nothing
-                    # and the bounded fallback with its minimum-size guard
-                    # applies (#F5). At limits this small a sentence cut is
-                    # already the best available piece.
-                    if get_sentence_chunk_cut(
-                            remaining[cut:], limit,
-                            accept_terminal_abbreviations=terminal_abbreviations) is None:
-                        cut = None
-                if cut is None:
-                    # A single sentence exceeds the budget. Keep the existing
-                    # bounded word split as the last resort; punctuation and
-                    # clause separators are not boundaries on their own.
-                    cut = get_bounded_word_chunk_cut(remaining, limit)
+                cut = get_chunk_cut(readable, limit, terminal_abbreviations, quotations)
             else:
                 cut = get_legacy_chunk_cut(remaining, limit)
             piece = {**chunk, "text": remaining[:cut]}
             piece.pop("pause_after", None)
             bounded.append(piece)
             chunk = {**chunk, "_chapter_start": False}
-            remaining = remaining[cut:]
+            remaining, readable = remaining[cut:], readable[cut:]
+            quotations = get_later_quotations(quotations, cut)
         bounded.append({**chunk, "text": remaining})
     normalized = []
     for chunk in bounded:

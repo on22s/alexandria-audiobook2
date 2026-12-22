@@ -1830,6 +1830,41 @@ class HtmlContextTests(unittest.TestCase):
                 stale = dict(chunks[0], source_entry_indices=[1], html_choices=[{"model": "html"}])
                 self.assertNotIn("html_choices", editor._get_editor_chunk_views([stale], "book")[0])
 
+    def test_editor_keeps_a_reading_on_a_line_cut_by_the_former_rules(self):
+        """A flagged line saved before #2491 can be cut inside a quotation."""
+        from editor_html_sources import get_active_html_choices, get_bound_html_rows, get_editor_html_choices
+        from project import group_into_chunks
+        text = ("He walked along the lane until the light went. " * 10
+                + '"I will not go back there. Not for them. Not for anyone in that house." He left.')
+        rows = [{"text": text, "speaker": "NARRATOR", "html_choice": {"model": "html", "role": "speech"}},
+                {"text": "Other.", "speaker": "MARA"}]
+        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+            atomic_json_write(rows, editor.SCRIPT_PATH)
+            layouts = get_active_html_choices(editor.SCRIPT_PATH)
+            for keep_together in (True, False):
+                for mapped in (True, False):
+                    chunks = group_into_chunks(rows, include_source_indices=mapped, keep_together=keep_together)
+                    with self.subTest(keep_together=keep_together, mapped=mapped):
+                        views = editor._get_editor_chunk_views(chunks, "book")
+                        self.assertEqual([True, True, False], ["html_choice" in view for view in views])
+                # Before a text edit, each row gets the entry that it came from.
+                bound = get_bound_html_rows(chunks, layouts, 0, "Edited.")
+                self.assertEqual([[0], [0], None], [row.get("source_entry_indices") for row in bound])
+                # A row that repeats a flagged part of either layout is not a reading of it.
+                repeated = get_bound_html_rows([*chunks, dict(chunks[1])], layouts, 0, "Edited.")
+                self.assertEqual([[0], [], None, []], [row.get("source_entry_indices") for row in repeated])
+                # Nor is a row that an edit turns into such a repeat. The other rows stay as they are.
+                plain = [{"text": "Other."}, {"text": "Plain."}, {}]
+                for new_text, pin in ((chunks[1]["text"], []), ("Edited.", None)):
+                    edited = get_bound_html_rows(plain, layouts, 1, new_text)
+                    self.assertEqual([None, pin, None], [row.get("source_entry_indices") for row in edited])
+            # One index is enough when both rules cut the flagged line alike, and none without such a line.
+            for row, count in ((dict(rows[0], text="Short."), 1), (rows[1], 0)):
+                atomic_json_write([row], editor.SCRIPT_PATH)
+                layouts = get_active_html_choices(editor.SCRIPT_PATH)
+                self.assertEqual(count, len(layouts))
+                self.assertEqual(count, len(get_editor_html_choices(group_into_chunks([row]), layouts)))
+
     def test_editor_keeps_picks_separate_on_repeated_lines(self):
         from project import group_into_chunks
         line = "<input disabled>"
