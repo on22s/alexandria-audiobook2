@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" alt="Alexandria Logo" width="200">
+  <img src="icon.png" alt="Alexandria 2 logo" width="200">
 </p>
 
 # Alexandria Audiobook2
