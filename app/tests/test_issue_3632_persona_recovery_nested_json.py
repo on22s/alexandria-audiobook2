@@ -99,7 +99,7 @@ class StoredVoiceJsonTests(unittest.TestCase):
         not_object = 'Persona output must be a JSON object'
         nested_object = not_object if sys.version_info < (3, 12) else (
             'persona description is required and must be a string')
-        for data, detail in zip(nested_documents(1100), (not_object, nested_object)):
+        for data, detail in zip(nested_documents(1100), (not_object, nested_object), strict=True):
             payload = dict(self.persona, persona_json=data.decode())
             self.assertEqual({'detail': detail}, self.check_read('persona/recover', payload, 422))
         journal = self.root / books.JOURNAL

@@ -217,14 +217,16 @@ class DeepMetadataTests(unittest.TestCase):
     def test_deep_preference_is_explicit_corruption(self):
         from readalong_export import get_readaloud_timing_preference
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "readalong_timing.json").write_text("[" * 100000 + "0" + "]" * 100000)
+            # Under the 16 KiB cap, so that the decoder refuses it and not the size check.
+            (Path(tmp) / "readalong_timing.json").write_text("[" * 2000 + "0" + "]" * 2000)
             with self.assertRaisesRegex(ValueError, "corrupt"):
                 get_readaloud_timing_preference(tmp)
 
     def test_deep_receipt_is_explicit_invalidity(self):
         from readalong_export import get_validated_epub_receipt
+        # Under the 16 KiB cap, as above.
         with self.assertRaises(ValueError):
-            get_validated_epub_receipt(b"[" * 100000 + b"0" + b"]" * 100000)
+            get_validated_epub_receipt(b"[" * 2000 + b"0" + b"]" * 2000)
 
     def test_deep_probe_is_unknown_not_ready(self):
         from types import SimpleNamespace

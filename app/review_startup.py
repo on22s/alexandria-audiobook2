@@ -1518,12 +1518,12 @@ def _get_frame_tokens(line):
     """Yield the tokens of one source line in the shape Python 3.10 gives them.
 
     Python 3.12 splits an f-string into parts, reports a line continuation as
-    an error, and rejects a line that holds a NUL.
+    an error, and rejects a line that holds a NUL or a lone surrogate.
     """
     depth = 0
     end = 0
     try:
-        for token in tokenize.generate_tokens(iter([line.replace('\0', '?')]).__next__):
+        for token in tokenize.generate_tokens(iter([re.sub('[\0\ud800-\udfff]', '?', line)]).__next__):
             end = token.end[1]
             if token.type in _JOINED_STRING_STARTS:
                 if not depth:

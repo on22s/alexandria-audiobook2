@@ -267,10 +267,20 @@ class DiagnosticLogs(unittest.TestCase):
                 ("x = ('Zq7 ' f'Dir/{n}.epub')", "x = ('' f'{n}.epub')"),
                 ("x = (f'Zq7 {k} ' 'Dir/a.epub')", "x = (f'' 'a.epub')"),
                 ("x = (f'Zq7 ' f'Dir/a.epub')", "x = (f'' f'a.epub')"),
+                ("x = (f'Zq7 {f\"{k}\"} ' 'Dir/a.epub')", "x = (f'' 'a.epub')"),
                 ("x = ('Zq7 ' rf'Dir\\{n}.epub')", "x = ('' rf'{n}.epub')"),
                 ("open(f'/srv/{u}/Zq7 Dir/{n}.epub', f'{m}')", "open(f'{n}.epub', f'{m}')"),
                 ("x = f'{a/b} /srv/Zq7 Dir/{n}.epub'", "x = f'{n}.epub'")]:
             with self.subTest(line=line):
+                self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
+
+    def test_frame_lines_that_python_312_cannot_tokenize_keep_their_code(self):
+        # A NUL, a lone surrogate and a line continuation. Columns must not shift.
+        for line, expected in [
+                ("x = a\0/b + '/srv/Zq7 Dir/a.epub'", "x = a\0/b + 'a.epub'"),
+                ("x = ('\ud800', '/srv/Zq7 Dir/a.epub')", "x = ('\ud800', 'a.epub')"),
+                ("open('/srv/Zq7 Dir/a.epub', \\", "open('a.epub', \\")]:
+            with self.subTest(line=ascii(line)):
                 self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
 
     def test_connection_errors_hide_host_fields_and_ports_but_keep_file_names(self):
