@@ -275,13 +275,15 @@ class DiagnosticLogs(unittest.TestCase):
                 self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
 
     def test_frame_lines_that_python_312_cannot_tokenize_keep_their_code(self):
-        # A NUL, a lone surrogate, a line continuation and an f-string with a
+        # A NUL, a lone surrogate, line continuations and an f-string with a
         # wrong bracket. Columns must not shift.
         for line, expected in [
                 ("x = a\0/b + '/srv/Zq7 Dir/a.epub'", "x = a\0/b + 'a.epub'"),
                 ("x = ('\ud800', '/srv/Zq7 Dir/a.epub')", "x = ('\ud800', 'a.epub')"),
                 ("open('/srv/Zq7 Dir/a.epub', \\", "open('a.epub', \\"),
-                ("x = '/srv/Zq7 Dir/a.epub' }f'{'a')", "x = 'a.epub' }f'{'a')")]:
+                ("x = '/srv/Zq7 Dir/a.epub' }f'{'a')", "x = 'a.epub' }f'{'a')"),
+                # Only a backslash alone is a continuation. Python 3.12 stops at the first one here.
+                ("\\it's{missing}'Zq7 '\\", "<redacted>")]:
             with self.subTest(line=ascii(line)):
                 self.assertEqual('    ' + expected, get_path_free_text('    ' + line, syntax_source=True, frame_source=True))
 

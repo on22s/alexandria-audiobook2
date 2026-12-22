@@ -1537,7 +1537,7 @@ def _get_frame_tokens(line):
             elif not depth:
                 yield token
     except tokenize.TokenError as error:
-        if line.endswith('\\') and end < len(line) and 'string' not in str(error.args[0]):
+        if line[end:].strip() == '\\' and line.endswith('\\') and 'string' not in str(error.args[0]):
             yield tokenize.TokenInfo(tokenize.ERRORTOKEN, '\\', (1, len(line) - 1), (1, len(line)), line)
         raise
 
