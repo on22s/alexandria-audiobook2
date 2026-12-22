@@ -481,6 +481,13 @@ class PersonaRunCaseTests(unittest.TestCase):
         after = get_voices_with_kept_names({"Pip.": TRAINED}, {"Pip.": "text", "Ann": CLONE}, ["PIP"])
         self.assertEqual(("text", CLONE, "Pip."), (after["Pip."], after["Ann"], after["PIP"]["alias_of"]))
 
+    def test_only_an_added_link_becomes_a_copy(self):
+        """jose shares the card of Jose and gets a copy, because JOSE is linked to José. Tom gets its own card back whole: its link leads to a name without a voice."""
+        tom = {**TRAINED, "narrator_strategy": "focus"}
+        before = {"José": TRAINED, "Jose": CLONE, "Tom": tom}
+        after = get_voices_with_kept_names(before, {**before, "JOSE": {"alias_of": "José"}, "Tom": {**tom, "alias_of": "Bob"}}, ["jose", "Tom"])
+        self.assertEqual((CLONE, tom), (after["jose"], after["Tom"]))
+
     def test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice(self):
         saved = self.check(("Narrator",), {"NARRATOR": TRAINED}, ["Narrator"], ["--speaker", "Narrator"], renamed={3: "narrator"})
         self.assertEqual({"alias_of": "NARRATOR", "seed": -1}, saved["narrator"])
@@ -544,6 +551,8 @@ class PersonaRunCaseTests(unittest.TestCase):
                 self.assertEqual((set(), set()), (get_faults(result), result["reset"]))
                 self.assertEqual(cards, {name: result["saved"][name] for name in cards})
         cards = {"TOM": CLONE, "Pip": {}}  # the run links TOM to Pip, and then makes no voice for Pip
+        self.assertEqual(cards, self.check((), cards, ["TOM", "Pip"], ["--alias-check"], ["preview"], links={"TOM": "Pip"}))
+        cards = {"TOM": CLONE}  # the same without a card for Pip
         self.assertEqual(cards, self.check((), cards, ["TOM", "Pip"], ["--alias-check"], ["preview"], links={"TOM": "Pip"}))
 
     def test_the_states_of_a_new_card_come_with_the_voice_that_the_name_has(self):
