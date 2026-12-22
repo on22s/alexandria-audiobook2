@@ -748,6 +748,26 @@ class TraceBoundaryTests(unittest.TestCase):
             self.assertEqual(["adapter_path:changed", "description:changed", "ref_audio:changed"],
                              vc._get_diff_keys(saved, card))
 
+    def test_tags_name_only_what_makes_another_voice(self):
+        """#3658: a rewritten seed or empty field is no reason to save a voice again."""
+        saved = {**fixtures.OLD, "candidate_id": "old", "adapter_id": "left-over"}
+        card = {**fixtures.OLD, "seed": "7", "default_style": "", "candidates": [saved], "active_candidate": "old"}
+        for changes, tags in (({}, []), ({"seed": "8"}, ["seed:changed"]),
+                              ({"ref_text": "Not yet."}, ["ref_text:changed"]),
+                              ({"character_style": ""}, ["character_style:changed"]),
+                              ({"ref_audio": saved["ref_audio"].replace("/", "\\")}, ["ref_audio:sep_only"])):
+            with self.subTest(changes):
+                before = {**card, **changes}
+                after = vc.get_entry_with_current_candidate(before)
+                event = vc.describe_candidate_transition("design_archive_previous", before, after)
+                self.assertEqual(("appended" if tags else "reused", tags), (event["action"], event["active_before_diff_keys"]))
+        del saved["seed"], card["seed"]
+        self.assertEqual(["ref_text:changed"], vc._get_diff_keys(saved, {**card, "seed": 8, "ref_text": "Not yet."}))
+        self.assertEqual(["seed:removed"], vc._get_diff_keys({**saved, "seed": 7}, card))
+        del card["character_style"]
+        self.assertEqual(["character_style:removed", "other_key:added"],
+                         vc._get_diff_keys(saved, {**card, "default_style": "Calm."}))
+
     def test_validation_limits_and_canonical_tags(self):
         event = vc.describe_candidate_transition("delete", {}, {})
         self.assertIs(True, vc._is_safe_event(dict(event, count_before=10**12)))
