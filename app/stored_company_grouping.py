@@ -26,9 +26,10 @@ def find_stored_chunk_grouping(script, chunks, matches):
         if not coalesce_breaks and not any(
                 project.has_scene_break(str(row.get('text') or '')) for row in script):
             break
-        for index, profile in enumerate(project.get_chunk_grouping_profiles(script)):
-            if profile['terminal_abbreviations'] is not True or not profile['sentence_cuts']:
-                break
+        profiles = [profile for profile in project.get_chunk_grouping_profiles(script)
+                    if profile['sentence_cuts'] and profile['terminal_abbreviations'] is True
+                    and not profile['keep_together']]
+        for index, profile in enumerate(profiles):
             profile = dict(profile, terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES)
             if not coalesce_breaks:
                 profile['coalesce_scene_breaks'] = False

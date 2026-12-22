@@ -14,3 +14,7 @@ def is_synthesis_storage_capable():
         return False
     supported = os.supports_dir_fd
     return all(getattr(os, name, None) in supported for name in _DIR_FD_PRIMITIVES)
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

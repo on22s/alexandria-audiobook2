@@ -48,3 +48,7 @@ def get_tts_backend_capabilities(mode):
 
 def get_tts_capability_modes():
     return {mode: get_tts_backend_capabilities(mode) for mode in _BACKENDS}
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

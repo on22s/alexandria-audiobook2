@@ -159,7 +159,3 @@ def get_live_callable_sha256(callables, *, code_files, bound_roles=(), class_rol
     encoder = _CallableDescriptor(code_files, bound_roles, class_roles, enum_roles)
     functions = {name: encoder.encode_callable(callback) for name, callback in sorted(callables.items())}
     return get_recovery_digest({'version': 1, 'functions': functions, 'state': encoder.encode_value(state)})
-
-
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()

@@ -431,3 +431,7 @@ class PCMProducer:
             except BaseException:
                 pass
         return False
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

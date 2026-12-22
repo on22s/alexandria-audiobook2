@@ -176,3 +176,7 @@ def ensure_speech_retry_budget(budget):
 
 def get_speech_retry_budget():
     return _BUDGET.get()
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

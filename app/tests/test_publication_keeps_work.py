@@ -1,5 +1,6 @@
 """Active script publication preserves only proven, unambiguous Editor work."""
 import contextlib
+from functools import partial
 import hashlib
 import io
 import json
@@ -12,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import generate_script as single
-from project import ProjectManager
+from project import ProjectManager, group_into_chunks
 import script_selection_binding as binding
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
@@ -30,7 +31,7 @@ def encode(entries):
 
 
 class PublicationTests(unittest.TestCase):
-    def seed(self, entries, *, audio=b'synthetic audio'):
+    def seed(self, entries, *, audio=b'synthetic audio', **layout):
         from pronunciation import get_occurrence_pronunciation_candidates
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -52,15 +53,18 @@ class PublicationTests(unittest.TestCase):
         self.voices = Path(self.manager.voice_config_path)
         self.voices.write_bytes(encode({name: dict(type='custom', voice='Ryan', seed=42)
                                         for name in ('Alice', 'Ben')}))
-        rows = self.manager.load_chunks()
-        self.assertEqual(len(entries), len(rows))
+        with patch('project.group_into_chunks', partial(group_into_chunks, **layout)):
+            rows = self.manager.load_chunks()
+        sources = [group['source_entry_indices'] for group in
+                   group_into_chunks(entries, include_source_indices=True, **layout)]
+        self.assertEqual(len(sources), len(rows))
         for i, row in enumerate(rows):
             text = row['text']
             anchor = get_occurrence_pronunciation_candidates(text, row['uid'], text, text.split()[0])['candidates'][0]
             rule = {k: v for k, v in anchor.items() if k not in ('before', 'after')}
             rule.update(id='rule', state='approved', replacement='Ahn')
             row.update(pause_after=500, voice_revision='voice', pronunciation_rules=[rule],
-                       source_entry_indices=[i], character_style='quiet', default_style='steady',
+                       source_entry_indices=sources[i], character_style='quiet', default_style='steady',
                        style_timeline=[])
         self.manager.save_chunks(rows)
         journal = self.manager._get_status_journal_locked()
@@ -136,6 +140,46 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(old, self.publish(mode, LINES))
                 for row in old:
                     self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
+
+    def test_a_line_cut_inside_a_quotation_keeps_its_cuts_and_its_audio(self):
+        """A book saved before #2491 has such cuts. New ones would drop the audio of both parts."""
+        quoted = ('He walked along the lane until the light went. ' * 10
+                  + '"I will not go back there. Not for them. Not for anyone in that house." He left.')
+        script = [dict(LINES[0], text=quoted), LINES[1], dict(LINES[0], text='Ann closed the gate.')]
+        for mode in ('app', 'review'):
+            for keep_together in (True, False):
+                for edited_in_editor in (False, True):
+                    with self.subTest(mode=mode, keep_together=keep_together, edited_in_editor=edited_in_editor):
+                        old = self.seed(script, keep_together=keep_together)
+                        self.assertEqual([[0], [0], [1], [2]], [row['source_entry_indices'] for row in old])
+                        self.assertEqual(keep_together, 'I will not go back there.' in old[1]['text'])
+                        if edited_in_editor:
+                            old[2]['text'] = 'The gardener watered every flower.'
+                            self.manager.save_chunks(old)
+                        new = self.publish(mode, [*script[:2], dict(script[2], text='Ann left the gate open.')])
+                        self.assertEqual(old[:2], new[:2])
+                        self.assertEqual(edited_in_editor, old[2] != new[2])
+                        self.assert_fresh(new[3], old)
+                        for row in old[:2]:
+                            self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
+
+    def test_a_book_that_both_layouts_explain_gets_todays_cuts(self):
+        """It has no cut inside a quotation, so a new line can follow today's rule at no loss."""
+        import publication_chunks
+        quoted = ('He walked along the lane until the light went. ' * 10
+                  + '"I will not go back there. Not for them. Not for anyone in that house." He left.')
+        old = self.seed(LINES)
+        with patch.object(publication_chunks, 'group_into_chunks', wraps=group_into_chunks) as grouping:
+            new = self.publish('app', [*LINES, dict(LINES[0], text=quoted)])
+        self.assertEqual(old, new[:2])
+        self.assertTrue(new[3]['text'].startswith('"I will not go back there. Not for them.'), new[3]['text'])
+        self.assertEqual(2, grouping.call_count)  # Saved and new script. A long novel takes seconds each time.
+
+    def test_an_unknown_symbol_in_a_new_line_is_reported(self):
+        self.seed(LINES)
+        with self.assertLogs('project', 'WARNING') as logs:
+            self.publish('app', [*LINES, dict(LINES[0], text='Ann pressed ⌘ twice.')])
+        self.assertIn("'⌘' x1 (first at entry 2)", '\n'.join(logs.output))
 
     def get_editor_review(self):
         from routers import editor

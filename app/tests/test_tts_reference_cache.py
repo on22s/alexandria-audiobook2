@@ -187,16 +187,18 @@ class TtsReferenceCacheTests(unittest.TestCase):
         self.assertEqual(0, self.engine._clone_prompt_cache.snapshot()['entries'])
         self.assertEqual(2, self.engine._clone_prompt_cache.snapshot()['bypasses'])
 
-    def test_loaded_code_map_includes_cache_and_is_stable_across_warm_hit_and_clear(self):
-        from synthesis_recovery_serving import _get_aa2_loaded_code
-        before = _get_aa2_loaded_code()
-        self.assertEqual(cache._LOADED_RECOVERY_CODE_SHA256, before['clone_reference_cache'])
+    def test_take_code_includes_the_cache_and_is_stable_across_warm_hit_and_clear(self):
+        import take_code_identity
+
+        def get_take_code():
+            return take_code_identity._read_take_code(take_code_identity._get_loaded_app_source).get_definitions()
+        before = get_take_code()
+        self.assertIn('clone_reference_cache.ReferenceLRU', before)
         self.engine._get_clone_prompt('A', self.voices)
-        self.assertEqual(before, _get_aa2_loaded_code())
         self.engine._get_clone_prompt('B', self.voices)
-        self.assertEqual(before, _get_aa2_loaded_code())
+        self.assertEqual(before, get_take_code())
         self.engine._clear_clone_reference_caches()
-        self.assertEqual(before, _get_aa2_loaded_code())
+        self.assertEqual(before, get_take_code())
 
     def test_both_retained_tiers_obey_actual_small_byte_and_count_budgets(self):
         self.engine._prepared_reference_cache = cache.ReferenceLRU(8, 60000)
