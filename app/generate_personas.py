@@ -14,7 +14,7 @@ import argparse
 import shutil
 import tempfile
 import hashlib
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -23,7 +23,13 @@ from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chu
                              ensure_run_request_params)
 
 from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
-from voice_candidates import get_entry_with_current_candidate
+from voice_candidates import (
+    describe_candidate_transition,
+    get_entry_with_current_candidate,
+    record_candidate_events,
+    record_candidate_transitions,
+    reserve_candidate_event_seqs,
+)
 from casting_catalog import get_persona_clone_entry
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
@@ -948,7 +954,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
     return True
 
 
-def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root, book_id=None, version_id=None):
+def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root,
+                            book_id=None, version_id=None, step=None, *, on_transition=None):
     """Design `speaker`'s voice, or one state version of it, from `ref_text`, one of
     the `lines` spoken there, keeping that voice's persona description (#1232, #1251).
     The voice it replaces and the new voice are both kept as saved candidates on
@@ -964,11 +971,24 @@ def design_from_chosen_line(voice_config, speaker, ref_text, lines, engine, root
     description = str(target.get("description") or "").strip()
     if not description:
         raise ValueError("Generate a persona for this character first; a chosen line reuses its description")
-    target = get_entry_with_current_candidate(target)  # the voice being replaced
+    previous = target
+    target = get_entry_with_current_candidate(previous)
+    pending = []
+    if on_transition is not None:
+        with suppress(Exception):
+            pending.append(describe_candidate_transition(
+                "design_archive_previous", previous, target, versioned=bool(version_id), step=step))
     # The preview saver writes one speaker's entry; hand it the target alone.
     designed = {speaker: target}
     if not _save_generated_preview(root, engine, designed, speaker, description, ref_text, book_id=book_id):
         raise RuntimeError(f"Voice design failed for {speaker}")
+    if on_transition is not None:
+        with suppress(Exception):
+            pending.append(describe_candidate_transition(
+                "design_save_new", target, designed[speaker], versioned=bool(version_id), step=step))
+        for event in pending:
+            with suppress(Exception):
+                on_transition(event)
     if version_id:
         entry["versions"][version_id] = designed[speaker]
     else:
@@ -1536,12 +1556,25 @@ def get_validated_voice_alias_map(voice_config):
         if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
 
 
-def save_generated_voice_config(path, generated, initial, roster, alias_proposals, book_snapshot=None):
+def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
+                                book_snapshot=None, *, pending_events=()):
     """Publish generated changes while preserving newer human edits."""
-    book_guard = ensure_book_state(os.path.dirname(path)) if book_snapshot is not None else nullcontext()
+    root = os.path.dirname(path)
+    pending_skips = []
+    committed_events = []
+    changed_cards = {}
+    changed_versions = []
+
+    def queue_skip(before, latest, versioned):
+        pending_skips.append((before if isinstance(before, dict) else {},
+                              latest if isinstance(latest, dict) else {},
+                              versioned))
+
+    seq_start = None
+    book_guard = ensure_book_state(root) if book_snapshot is not None else nullcontext()
     with book_guard, file_lock(path):
         if book_snapshot is not None:
-            require_book_snapshot_current(os.path.dirname(path), book_snapshot)
+            require_book_snapshot_current(root, book_snapshot)
         current = safe_load_json(path, default=None) if os.path.exists(path) else {}
         existing_aliases = get_validated_voice_alias_map(current)
         merged = copy.deepcopy(current)
@@ -1549,6 +1582,13 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         for speaker, value in generated.items():
             before = initial.get(speaker, missing)
             latest = current.get(speaker, missing)
+            if isinstance(value, dict) and not (isinstance(before, dict) and isinstance(latest, dict)):
+                # A removal, replacement or concurrent creation skips the entire generated card.
+                if before != latest:
+                    original = before if isinstance(before, dict) else {}
+                    for field in ("candidates", "active_candidate", "versions"):
+                        if value.get(field, missing) != original.get(field, missing):
+                            queue_skip(original, latest, field == "versions")
             if before is not missing and latest is missing:
                 continue  # A human removed this entry during generation.
             if isinstance(value, dict):
@@ -1557,7 +1597,13 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                         continue
                     merged[speaker] = {key: copy.deepcopy(item) for key, item in value.items()
                                        if key != "alias_of"}
+                    cand_committed = "candidates" in merged[speaker]
+                    active_committed = "active_candidate" in merged[speaker]
+                    if cand_committed or active_committed:
+                        changed_cards[speaker] = (cand_committed, active_committed)
                 elif isinstance(before, dict) and isinstance(latest, dict):
+                    candidates_committed = False
+                    active_committed = False
                     for field in set(before) | set(value):
                         if field == "alias_of" or (speaker in alias_proposals and field == "seed"):
                             continue
@@ -1568,8 +1614,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 old_version = previous.get(version_id, missing)
                                 if version != old_version and current_versions.get(version_id, missing) == old_version:
                                     merged[speaker].setdefault(field, {})[version_id] = copy.deepcopy(version)
+                                    changed_versions.append((speaker, version_id))
                                 elif version != old_version:
-                                    print(f"[skip] {speaker}/{version_id}: version changed during generation")
+                                    queue_skip(old_version, current_versions.get(version_id), True)
                             continue
                         old = before.get(field, missing)
                         new = value.get(field, missing)
@@ -1578,6 +1625,14 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 merged[speaker].pop(field, None)
                             else:
                                 merged[speaker][field] = copy.deepcopy(new)
+                            if field == "candidates":
+                                candidates_committed = True
+                            elif field == "active_candidate":
+                                active_committed = True
+                        elif new != old and field in ("candidates", "active_candidate", "versions"):
+                            queue_skip(before, latest, field == "versions")
+                    if candidates_committed or active_committed:
+                        changed_cards[speaker] = (candidates_committed, active_committed)
             elif latest == before and value != before:
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
@@ -1592,8 +1647,79 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             voice["alias_of"] = canonical
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
         get_validated_voice_alias_map(merged)
-        if merged != current or not os.path.exists(path):
+        written = merged != current or not os.path.exists(path)
+        if written:
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
+        if written and pending_events:
+            versioned_batch = any(event.get("versioned") for event in pending_events)
+            last = pending_events[-1]
+            if versioned_batch:
+                if changed_versions:
+                    committed_events = list(pending_events)
+                    if len(changed_versions) == 1 and last.get("stage") == "design_save_new":
+                        with suppress(Exception):
+                            speaker, version_id = changed_versions[0]
+                            raw_before = ((initial.get(speaker) or {}).get("versions") or {}).get(version_id)
+                            saved_card = merged[speaker]["versions"][version_id]
+                            if isinstance(saved_card, dict):
+                                archived_before = (get_entry_with_current_candidate(raw_before)
+                                                   if isinstance(raw_before, dict) else {})
+                                committed_events[-1] = describe_candidate_transition(
+                                    "design_save_new", archived_before, saved_card,
+                                    versioned=bool(last.get("versioned")), step=last.get("step"))
+            elif changed_cards:
+                if len(changed_cards) == 1:
+                    speaker, (candidates_committed, _active_committed) = next(iter(changed_cards.items()))
+                    if candidates_committed:
+                        committed_events = list(pending_events)
+                        if last.get("stage") == "design_save_new":
+                            with suppress(Exception):
+                                raw_before = initial.get(speaker)
+                                archived_before = (get_entry_with_current_candidate(raw_before)
+                                                   if isinstance(raw_before, dict) else {})
+                                committed_events[-1] = describe_candidate_transition(
+                                    "design_save_new", archived_before, merged[speaker],
+                                    versioned=bool(last.get("versioned")), step=last.get("step"))
+                    elif last.get("stage") == "design_save_new":
+                        with suppress(Exception):
+                            pre_write = current.get(speaker)
+                            before_card = pre_write if isinstance(pre_write, dict) else {}
+                            committed_events = [describe_candidate_transition(
+                                "design_save_new", before_card, merged[speaker],
+                                versioned=bool(last.get("versioned")), step=last.get("step"))]
+                else:
+                    committed_events = list(pending_events)
+        total_events = len(pending_skips) + len(committed_events)
+        if total_events:
+            seq_start = reserve_candidate_event_seqs(root, total_events)
+    if pending_skips and committed_events:
+        skip_events = []
+        for index, (before, latest, versioned) in enumerate(pending_skips):
+            with suppress(Exception):
+                skip_events.append(describe_candidate_transition(
+                    "save_merge_skip", before, latest, versioned=versioned,
+                    seq=None if seq_start is None else seq_start + index))
+        offset = len(pending_skips)
+        record_candidate_events(
+            root,
+            skip_events + [
+                {**event, "seq": None if seq_start is None else seq_start + offset + index}
+                for index, event in enumerate(committed_events)
+            ],
+        )
+    elif pending_skips:
+        record_candidate_transitions(
+            root,
+            [("save_merge_skip", before, latest, versioned, None,
+              None if seq_start is None else seq_start + index)
+             for index, (before, latest, versioned) in enumerate(pending_skips)],
+        )
+    elif committed_events:
+        record_candidate_events(
+            root,
+            [{**event, "seq": None if seq_start is None else seq_start + index}
+             for index, event in enumerate(committed_events)],
+        )
     return merged
 
 
@@ -1705,12 +1831,15 @@ def main():
         engine = TTSEngine({"tts": tts_cfg})
         # Each design is saved as it lands, so a cancel keeps every finished one (#1313).
         for number in range(1, args.design_count + 1):
+            pending_events = []
             designed = design_from_chosen_line(
                 voice_config, args.speaker, args.ref_text, lines,
                 engine, data_dir, book_id=book_snapshot["book_id"],
-                version_id=args.state_version or None)
+                version_id=args.state_version or None, step=f"{number}/{args.design_count}",
+                on_transition=pending_events.append)
             save_generated_voice_config(voice_config_path, designed, voice_config,
-                                        samples.keys(), {}, book_snapshot=book_snapshot)
+                                        samples.keys(), {}, book_snapshot=book_snapshot,
+                                        pending_events=pending_events)
             voice_config = designed
             print(f"Designed voice {number}/{args.design_count} for {args.speaker}", flush=True)
         print(f"Voice designed for {args.speaker} from the chosen line; any previous voice is kept as a saved candidate.")

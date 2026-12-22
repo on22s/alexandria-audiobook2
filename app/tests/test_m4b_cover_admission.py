@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import io
 import json
 from pathlib import Path
@@ -150,23 +151,44 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             original = Image.Image.load
             threads = []
             def decode(image, *args, **kwargs):
-                threads.append(threading.get_ident()); arrived.set()
-                if not release.wait(3): raise TimeoutError('decode not released')
+                threads.append(threading.get_ident())
+                arrived.set()
+                self.assertTrue(release.wait(6), 'decode not released')
+                self.assertTrue(release.is_set(), 'decode resumed before release')
                 return original(image, *args, **kwargs)
             payload = image_bytes('JPEG')
+
+            def loop_cpu_time():
+                if hasattr(time, 'CLOCK_THREAD_CPUTIME_ID'):
+                    return time.clock_gettime(time.CLOCK_THREAD_CPUTIME_ID)
+                return time.thread_time()
+
             async def run():
                 loop_id = threading.get_ident()
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+                    # Count only work on this thread, so scheduling delays don't use the CPU budget.
+                    started = loop_cpu_time()
                     task = asyncio.create_task(client.post('/api/m4b_cover', files={'file': ('cover.jpg', payload, 'image/jpeg')}))
-                    watchdog = threading.Timer(0.5, release.set); watchdog.start()
+                    watchdog = threading.Timer(5.0, release.set)
+                    watchdog.start()
                     try:
-                        self.assertTrue(await asyncio.to_thread(arrived.wait, 2))
+                        self.assertTrue(await asyncio.to_thread(arrived.wait, 5.0))
                         self.assertEqual(200, (await client.get('/ping')).status_code)
                         self.assertFalse(release.is_set())
                         self.assertFalse(task.done())
-                        self.assertTrue(all(value != loop_id for value in threads))
                     finally:
-                        release.set(); watchdog.cancel(); response = await task
+                        release.set()
+                        watchdog.cancel()
+                        watchdog.join()
+                        response = await task
+                    cpu_delta = loop_cpu_time() - started
+                    self.assertLess(cpu_delta, 0.4, 'cover upload blocked the event loop')
+                    self.assertTrue(threads)
+                    self.assertTrue(all(value != loop_id for value in threads))
                     self.assertEqual(200, response.status_code, response.text)
+            # Late in a full test shard one full garbage collection can use most of the CPU budget.
+            if gc.isenabled():
+                self.addCleanup(gc.enable)
+                gc.disable()
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())

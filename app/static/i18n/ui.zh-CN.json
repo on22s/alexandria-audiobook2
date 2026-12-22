@@ -1129,6 +1129,7 @@
   "editor.review.queue.binding-none": "书籍/修订证据尚未加载。",
   "editor.review.queue.binding-saved": "已保存的快照",
   "editor.review.queue.binding-stale": "过期或待编辑快照",
+  "editor.review.queue.busy": "请等待正在运行的任务完成，然后再试。",
   "editor.review.queue.changed": "审阅快照已更改或有待处理的编辑。请保存或丢弃编辑，然后刷新审阅。",
   "editor.review.queue.drafts": "比较录音前请保存或丢弃待处理的编辑。",
   "editor.review.queue.empty": "此视图中没有已保存的发现。这不能证明所有行都正确或已检查。",

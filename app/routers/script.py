@@ -53,13 +53,14 @@ from speech_policy import SCENE_BREAK_MARKER
 from alias_registry_apply import (alias_registry_admission, get_alias_reasons,
                                   get_nickname_book_key, save_alias_reasons)
 from diagnostics import redact_text
-from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request_owner_alive,
+from llm_provider import (MANUAL_DATA_DIR_ENV, SERVING_EFFORT_LEVELS, _REASONING_EFFORT_MESSAGES,
+                          manual_llm_dir, is_manual_request_owner_alive,
                           get_effective_authorization, read_manual_pending_locked)
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import (get_generation_checkpoint_artifacts,
                                            remove_generation_shard_checkpoint)
 from config_settings import load_app_config, get_llm_retry_delay_settings
-from generate_script import fix_mojibake, validate_generation_output_path
+from generate_script import fix_mojibake, get_display_finish_reason, validate_generation_output_path
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
 from llm_provider import get_run_fingerprint_identity
@@ -3874,7 +3875,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if not require_recovery:
                 if resumes_checkpoint:
                     _require_script_sizing(check_sizing(get_resume_sizing_settings(
-                        settings, saved_receipt, saved_checkpoint)))
+                        {**settings, "saved_layout": True}, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:
                     _require_script_sizing(check_sizing(settings))
             if saved_receipt is None and reads_recovery:
@@ -4555,6 +4556,31 @@ def get_recovery_quote_rules(record):
     return rules
 
 
+def get_recovery_error_message(record):
+    """Return only allowlisted provider diagnostic keys and safe values."""
+    if not isinstance(record, dict):
+        return {}
+    key = record.get("message_key")
+    if type(key) is not str or key not in _REASONING_EFFORT_MESSAGES:
+        return {}
+    values = {}
+    if key == "error.llm.effort_levels":
+        raw_values = record.get("message_values")
+        raw_levels = raw_values.get("levels") if isinstance(raw_values, dict) else None
+        if not isinstance(raw_levels, str):
+            return {}
+        levels = [part.strip() for part in raw_levels.split(",")]
+        if (len(levels) > len(SERVING_EFFORT_LEVELS)
+                or any(level not in SERVING_EFFORT_LEVELS for level in levels)):
+            return {}
+        values = {"levels": ", ".join(levels)}
+    return {
+        "message_key": key,
+        "message_values": values,
+        "error": _REASONING_EFFORT_MESSAGES[key].format(**values),
+    }
+
+
 def build_recovery_detail(checkpoint):
     """What the recovery panel shows for the failed chunk (issue #522 s23):
     where it failed, every attempt with its HTTP status and category, the
@@ -4568,14 +4594,15 @@ def build_recovery_detail(checkpoint):
             "attempt", "outcome", "error_category", "http_status", "error",
             "failure_codes", "finish_reason", "completion_tokens",
             "effective_max_tokens", "next_retry_seconds", "elapsed_seconds")}
+        # A provider can put arbitrary reply text in the finish reason on any step (#3386).
+        row["finish_reason"] = get_display_finish_reason(row["finish_reason"])
         if segment:
             # Provider exceptions can contain local paths. Keep the category and HTTP status.
             row["error"] = None
-            # A provider can put arbitrary reply text in the finish reason.
-            if row["finish_reason"] not in ("stop", "length", "tool_calls", "content_filter", "function_call"):
-                del row["finish_reason"]
             if rules := get_recovery_quote_rules(attempt):
                 row["quote_rules"] = rules
+        if error_message := get_recovery_error_message(attempt):
+            row.update(error_message)
         attempts.append(row)
     if segment:
         if rules := get_recovery_quote_rules(failed):
@@ -4634,7 +4661,10 @@ def build_recovery_detail(checkpoint):
         "last_error": {"category": last.get("error_category"),
                        "http_status": last.get("http_status"),
                        "outcome": last.get("outcome"),
-                       "error": last.get("error")},
+                       "error": last.get("error"),
+                       **({"message_key": last["message_key"],
+                           "message_values": last["message_values"]}
+                          if "message_key" in last else {})},
         "attempts": attempts,
         "prompt": {"system": sys_prompt, "user": user_prompt},
         "retry_profile": {
@@ -4659,7 +4689,7 @@ _IDENTITY_KEYS = frozenset({field.name for field in dataclasses.fields(LLMGenPar
     'chunks_attempted', 'chunks_total', 'digest', 'failover_model', 'failover_used', 'fingerprint',
     'first_person_narrator', 'instruct_context_chars', 'instruct_system', 'instruct_target_chars',
     'instruct_user', 'keep_scope', 'literal_source_preserving', 'llm_profile', 'model_binding',
-    'model_name', 'model_profile', 'options', 'overrides', 'params', 'pipeline',
+    'model_name', 'model_profile', 'native_cut_plan', 'options', 'overrides', 'params', 'pipeline',
     'prepared_text_sha256', 'primary_model', 'profile_context_length', 'profile_output_ceiling',
     'prompts', 'relocate_source_cuts', 'run_id', 'schema', 'secondary_endpoint', 'secondary_model',
     'segment_system', 'segment_user', 'settings', 'settings_sha256', 'sha256', 'source_path',
@@ -7711,29 +7741,35 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
     if settings.get("delivery_direction", "off") != "off":
         inputs["delivery_prompts"] = load_instruct_prompts(settings["delivery_direction"])
     chunk_size = settings.get("chunk_size", 0)
-    if ((chunk_size and len(text) > chunk_size) or is_three_pass_context_required(
-            chunk_size, settings.get("attribute_context_chars", 0),
-            settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
-            settings.get("instruct_context_chars", 0))):
+    # Even a single target can split or lose a rescue when context becomes known.
+    if (chunk_size or settings.get("reasoning_effort")
+            or is_three_pass_context_required(
+                chunk_size, settings.get("attribute_context_chars", 0),
+                settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
+                settings.get("instruct_context_chars", 0))):
         inputs["context_length"] = context_length
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False,
                                     allow_nan=False).encode("utf-8")).hexdigest()
 
 
 def get_script_sizing_settings(config):
-    """Size every pass with the prompts the worker selects from this config."""
-    from three_pass_generate import resolve_attribute_prompt
+    """Size every pass with the prompts and reasoning profile the worker selects."""
+    from three_pass_generate import _get_effective_reasoning_effort, resolve_attribute_prompt
     settings = resolve_three_pass_generation_settings(config)
+    llm = get_active_llm_config(config)
     # The worker's own resolver picks Pass 1 and Pass 3 (preset or delivery prompt).
-    params = get_three_pass_run_params(config, {}, generation_settings=settings)
+    params = get_three_pass_run_params(
+        config, {}, reasoning_effort=llm.get("reasoning_effort") or None, generation_settings=settings)
     prompts = {field: getattr(params, field) for field in (
         'segment_system_prompt', 'segment_user_prompt_template',
         'instruct_system_prompt', 'instruct_user_prompt_template')}
     variant, texts = resolve_attribute_prompt(config)
+    reasoning_effort = _get_effective_reasoning_effort(params) or None
     return {**settings, **{field: value for field, value in prompts.items() if value},
             'attribute_prompt_variant': variant,
             **({'attribute_prompt_texts': texts} if texts else {}),
-            **({'speaker_traits': True} if is_speaker_traits_prompt(texts) else {})}
+            **({'speaker_traits': True} if is_speaker_traits_prompt(texts) else {}),
+            **({'reasoning_effort': reasoning_effort} if reasoning_effort else {})}
 
 
 def get_cast_sizing_settings(settings, cast_path, cast_settings=None):
@@ -7770,12 +7806,23 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
         plan, checkpoint, digest = get_output_source_cut_plan(job["output_path"], text, True)
         settings = ({**settings, "relocate_source_cuts": plan} if checkpoint is None
                     else get_resume_sizing_settings(settings, None, checkpoint))
-    identity = get_batch_script_sizing_identity(text, settings, context_windows, context)
-    if digest is not None:
-        identity = (identity, job["output_path"], digest)
+
+    def get_sizing_identity(length):
+        key = get_batch_script_sizing_identity(text, settings, context_windows, length)
+        return (key, job["output_path"], digest) if digest is not None else key
+
+    identity = get_sizing_identity(context)
     receipt = (job.get("prepared_source") or {}).get("preflight")
-    if receipt and receipt["identity"] == identity:
-        return get_three_pass_preflight_capacity(receipt["report"], context, 1), identity
+    if receipt:
+        report = receipt["report"]
+        # One deterministic chunk has no model split or rescue to reconsider.
+        # An unconstrained forecast stays valid if every later request fits.
+        if receipt["identity"] == identity or (
+                not report["context_length"] and report["chunk_count"] == 1
+                and not report["segmentation"]["llm_chunks"]
+                and report["worst_predicted_tokens"] <= (context or 0)
+                and receipt["identity"] == get_sizing_identity(0)):
+            return get_three_pass_preflight_capacity(report, context, 1), identity
     report = build_three_pass_request_preflight(
         text, settings, context, 1, context_windows=context_windows,
         **({"check_source_cuts": True, "interrupted_checkpoint": checkpoint} if job.get("output_path") else {}))
@@ -7929,12 +7976,29 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+_batch_destination_lock = threading.Lock()
+
+
 @contextlib.contextmanager
 def ensure_batch_script_output(job, state):
     """Recheck collision policy while holding the library writer's claim."""
     candidate = job["output_path"]
     while True:
-        with file_lock(candidate):
+        # Save As takes the library journal before the output lock. Reserve
+        # this destination first so it cannot wait on us while the replacement
+        # child needs that journal to commit. Recheck the collision as usual.
+        with contextlib.ExitStack() as claim:
+            if job.get("collision_policy") == "replace":
+                # The task admission lock is nonblocking. Serialize entry only,
+                # so sibling workers can still generate different books together.
+                with _batch_destination_lock:
+                    claim.enter_context(ensure_saved_book_destination_available(candidate))
+            # Recover any interrupted saved-book journal before resolving
+            # collisions or starting generation, then release the journal so
+            # sibling workers and library operations stay unblocked.
+            with ensure_saved_book_state(DATA_DIR, Path(candidate).parent):
+                pass
+            claim.enter_context(file_lock(candidate))
             if state.get("cancel"):
                 yield None
                 return
@@ -8060,7 +8124,7 @@ def save_batch_bracket_choice(job):
     """Record a published batch book's admitted bracket choice in its .meta.json (#2987).
 
     Save As and the running snapshot write the same keys, and loading the book
-    restores them. Other keys of a replaced book's metadata are kept. A default
+    restores them. Replacements publish their own metadata in the child. A default
     choice on a book without metadata writes nothing. Damaged metadata raises
     ValueError (or RecursionError when nested too deeply) and is left as found.
     """
@@ -8131,8 +8195,8 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)
-    if rc == 0:
-        # The child published the script, so its metadata must name the choice it ran with.
+    if rc == 0 and not job.get("backup_output"):
+        # A replacement already committed its admitted choice with the script.
         try:
             save_batch_bracket_choice(job)
         except (OSError, ValueError, RecursionError) as error:

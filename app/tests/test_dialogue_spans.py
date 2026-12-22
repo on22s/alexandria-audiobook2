@@ -2529,6 +2529,411 @@ class UnclosedOpenerTest(_ScannerTestCase):
             self.assertEqual(expected, actual, f"text #{index}: {text!r}")
 
 
+class DialogueEvidenceTests(_ScannerTestCase):
+    def test_german_indefinites_do_not_name_a_reporting_speaker(self):
+        for clause in ("Niemand antwortete.", "Jemand rief.", "Keiner sagte.", "JEDER fragte.",
+                       "sagte Jemand.", "antwortete Niemand.", "erklärte Keiner.",
+                       "sagte Irgendjemand.", "sagte Irgendwer.", "sagte Jedes.",
+                       "Irgendjemand flüsterte.", "Jede erwiderte.", "Keines murmelte.",
+                       "Irgendwer meinte.", "antwortete Niemand — und ging."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Herr Niemand antwortete.", "Frau Keiner sagte.", "Dr. Jemand rief.",
+                       "antwortete Herr Niemand.", "antwortete Frau Niemand.", "fragte Dr. Jeder.",
+                       "Dr. Niemand-Stein antwortete.", "antwortete Dr. Niemand-Stein.",
+                       "antwortete Niemand-Stein.", "sagte Jemand-Lenz.", "erklärte Keiner-Wendt.",
+                       "antwortete Niemand\u2010Stein.", "antwortete Niemand\u2011Stein.",
+                       "antwortete Niemand\u2012Stein.", "antwortete Niemand\u2013Stein.",
+                       "antwortete Niemand\u2014Stein.", "antwortete Niemand\u2212Stein.",
+                       "sagte Jemand's.", "entgegnete Jemand’", "sagte Niemandʼs.", "sagte Niemands.",
+                       "Niemand-Stein antwortete.", "Jemand-Lenz sagte.", "Keiner-Wendt erklärte.",
+                       "Hans rief.", "Er sagte.", "Niemand antwortete. Rosa rief.",
+                       "Niemand said.", "dijo Rosa.", "он сказал."):
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        parts = ("Je dois retourner.", "Tu peux prendre la clé.", "Nous allons rentrer.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("antwortete Niemand-Stein ", "sagte Jemand-Lenz ", "erklärte Keiner-Wendt ",
+                     "antwortete Niemand\u2011Stein ", "Niemand-Stein antwortete ",
+                     "antwortete Herr Niemand "):
+            source = "En haut.\n\n" + lead + "« Avant.\n\n" + speech
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, len(result["narration_changes"]), lead)
+        for lead in ("antwortete Niemand ", "Niemand flüsterte "):
+            source = "En haut.\n\n" + lead + "« Avant.\n\n" + speech
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+
+    def test_german_titled_and_compound_surnames_remain_reporting_clauses(self):
+        for title in ("Dr.", "Prof.", "Hr.", "Fr.", "Frl.", "Mr.", "Mrs.", "Ms.",
+                      "St.", "Rev.", "Gen.", "Col.", "Lt.", "Capt.", "Sgt.", "Mag.",
+                      "Ing.", "Dipl.", "Mme.", "Mlle.", "Sra.", "Sr.", "Srta.",
+                      "Insp.", "Det.", "Sen.", "Msgr.", "Comdr.", "M.",
+                      "Prof. Dr.", "Fr. Prof. Dr.", "Herr Prof.", "Frau Dr.",
+                      "Dipl.-Ing.", "Dr. med.", "Dr. phil.", "Dr. jur.", "Dr. rer. nat."):
+            clause = f"{title} Jemand rief."
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Hr. Niemand antwortete.", "Prof. Dr. Jemand von Stein rief.",
+                       "Dr. Jemand von Stein rief.", "Und Prof. Jemand rief.",
+                       "Prof. Alle sagten.", "Pr\u00adof. Jemand rief.",
+                       "rief Prof. Jemand.", "antwortete Hr. Niemand.",
+                       "rief Jemand von Stein.", "rief Niemand\u00adStein.",
+                       "rief Niemand\u2060Stein.", "rief Niemand\u200bStein.",
+                       "rief Niemand\u0301.", "rief Jemand Müller.", "rief Niemand Stein.",
+                       "rief Niemand zu Berg.", "rief Niemand zum Berg.",
+                       "rief Niemand zur Linde.",
+                       "rief Jemand van Berg.", "rief Niemand van der Berg.",
+                       "rief Niemand van den Berg.", "rief Jemand van de Berg.",
+                       "rief Jemand von und zu Guttenberg.",
+                       "rief Jemand de Vries.", "rief Niemand de la Cruz.",
+                       "rief Jemand de los Santos.", "rief Jemand de las Casas.",
+                       "rief Jemand de le Roi.", "rief Jemand del Rio.",
+                       "rief Niemand della Rovere.", "rief Jemand da Silva.",
+                       "rief Niemand di Caprio.", "rief Jemand du Bois.",
+                       "rief Niemand des Champs.", "rief Jemand d'Artagnan.",
+                       "rief Jemand d’Artagnan.", "rief Alle von Stein.",
+                       "Jemand von Stein rief.", "Jemand Müller rief.",
+                       "Niemand zu Berg antwortete.", "Niemand\u00adStein rief.",
+                       "Niemand\u2060Stein rief.", "word " * 60 + "Prof. Jemand rief."):
+            self.assertTrue(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause in ("Alle sagten.", "sagten Alle.", "sagten alle.",
+                       "Nie\u00admand rief.", "rief Jemand.", "rief Jemand\u00ad.",
+                       "rief Niemand\u200b.", "sagte Niemand leise.",
+                       "antwortete jemand, der wartete.", "antwortete Jemand, der wartete.",
+                       "sagte Niemand ein Wort.", "rief Jemand im Dunkeln.",
+                       "rief Jemand von uns.", "rief Niemand zu spät.",
+                       "rief Jemand von.", "rief Jemand von der.",
+                       "rief Jemand von der straße.", "rief Jemand von einem Berg.",
+                       "rief Jemand der Alte.",
+                       "rief Jemand und Anna.", "rief Jemand (Stein).",
+                       "rief Jemand von (Stein).", "rief Jemand 123 Stein.",
+                       "Er wartete. Jemand rief.", "Er weiß, was er mag. Jemand rief.",
+                       "Miss. Jemand rief.", "Prof, Jemand rief.",
+                       "Prof: Jemand rief.", "Prof; Jemand rief.",
+                       "Prof? Jemand rief.", "Prof… Jemand rief.",
+                       "Prof. (Prof). Jemand rief.", "Prof.\nJemand rief.",
+                       "Prof. ... Jemand rief.", "Prof. Jemand. Niemand antwortete.",
+                       "med. Jemand rief.", "Dr. und med. Jemand rief.",
+                       "Dr. a b med. Jemand rief.", "Prof. Rief Jemand? Jemand sagte.",
+                       ". Jemand rief."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(clause), clause)
+        for clause, delimiter in (("Prof:", ":"), (".", "."), ("(Prof).", "."), ("Prof", ".")):
+            self.assertIs(dialogue_spans._is_reporting_title_clause(clause, delimiter), False, clause)
+        for rest in (".", " leise.", " von (Stein).", " von einem Berg.", " von.",
+                     "", " ", " von", " von der"):
+            self.assertIs(dialogue_spans._has_german_surname_continuation(rest), False, rest)
+        with self.assertRaises(TypeError):
+            dialogue_spans._is_reporting_title_clause("Prof.", ".", False)
+        with self.assertRaises(TypeError):
+            dialogue_spans._resolve_german_indefinite_clause("Jemand rief.", False)
+        with self.assertRaises(TypeError):
+            dialogue_spans._has_german_surname_continuation(" Stein", True)
+        parts = ("Je dois chercher le sac.", "Tu peux attendre ici.", "Nous allons repartir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("Prof. Jemand rief", "Hr. Niemand antwortete", "Prof. Dr. Jemand rief",
+                     "rief Jemand von Stein", "rief Niemand\u00adStein", "rief Jemand Müller",
+                     "rief Niemand zu Berg", "Jemand von Stein rief", "Niemand\u00adStein rief"):
+            for pad in ("", " "):
+                source = f"Intro.\n\n{lead} «{pad}Avant.\n\n{speech}"
+                result = self._map_rows(source, parts)
+                self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], (lead, pad))
+                self.assertEqual(0, result["ambiguous"], (lead, pad))
+        for lead in ("Jemand rief", "Niemand antwortete", "Alle sagten",
+                     "rief Jemand", "sagte Niemand leise"):
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+
+    def test_academic_qualifiers_stay_with_the_reporting_name(self):
+        for title in ("Dr. h.c.", "Dr. habil.", "Prof. Dr. rer. nat.", "Dr. Dr. h. c. mult.",
+                      "Dokt.", "Prof. Dr. J.", "Dr.-Ing.",
+                      "Dr. med. dent.", "Dr. iur.", "Dr. sc. hum.", "Dr. h.\u202fc."):
+            for tag in (f"{title} Jemand rief.", f"antwortete {title} Niemand."):
+                self.assertTrue(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertTrue(dialogue_spans._has_reporting_clause("Es war still. A. Jemand rief."))
+        for tag in ("Das war gut. Jemand rief.", "h.c. Niemand rief.", "Dr. h.c.\nJemand rief.",
+                    "Dr. habil. Er ging. Niemand rief.", "Dr. med. jemand rief.",
+                    "Dr. rief. Jemand rief.", "Dr. jemand. Niemand rief."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+
+    def test_compound_reporting_names_need_a_capitalized_head_in_both_orders(self):
+        for suffix in ("de l’Orme", "de l'Orme", "ter Horst", "ten Brink", "dell’Olio",
+                       "van der Waals", "van den Berg", "af Geijerstam", "dos Santos",
+                       "von und zu Stein", "van 't Hoff", "van ’t Hoff"):
+            for tag in (f"rief Jemand {suffix}.", f"Niemand {suffix} antwortete."):
+                self.assertTrue(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertTrue(dialogue_spans._has_reporting_clause("Jemand zur Lippe flüsterte."))
+        self.assertTrue(dialogue_spans._has_reporting_clause("rief Jemand ter Horst leise."))
+        self.assertTrue(dialogue_spans._has_reporting_clause("Jemand de la Vallée Poussin rief."))
+        self.assertFalse(dialogue_spans._has_reporting_clause("Jemand von Stein und dann rief."))
+        for suffix in ("von uns", "von dort", "aus dem Haus", "zu mir", "ter horst",
+                       "de l’orme", "de la", "im Dunkeln", "in Berlin", "der Alte"):
+            for tag in (f"rief Jemand {suffix}.", f"Niemand {suffix} antwortete."):
+                self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+
+    def test_german_articles_and_prepositional_phrases_stay_unresolved_after_indefinites(self):
+        parts = ("Je dois rendre le livre.", "Tu peux garder la lampe.", "Nous allons fermer la porte.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for suffix in ("von der Polizei", "von der Feuerwehr", "von der Post",
+                       "von der Straße", "von der Firma", "von der Leyen",
+                       "von dem Kind", "von dem Haus", "von dem Bussche",
+                       "von den Nachbarn", "vom Amt", "vom Stein",
+                       "den Namen", "den Arzt", "den Satz", "den ganzen Satz",
+                       "dem Kind", "der Lehrerin", "die Nummer", "das Wort", "das Neves",
+                       "aus der Stadt", "vor der Tür", "zu der Tür", "zu dem Haus",
+                       "zu den Leuten"):
+            for tag in (f"Jemand {suffix} rief", f"rief Jemand {suffix}",
+                        f"Niemand {suffix} rief", f"rief Niemand {suffix}"):
+                self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+                self.assertFalse(dialogue_spans._has_reporting_clause(tag + "."), tag)
+        for tag in ("jemand von Berg rief.", "rief jemand von Berg.",
+                    "Jemand von Stein und Anna rief.",
+                    "Jemand von Stein leise rief.", "Jemand von und zu rief."):
+            self.assertFalse(dialogue_spans._has_reporting_clause(tag), tag)
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "Jemand von der Polizei rief.", titled=False))
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "Jemand rief.", titled=False))
+        self.assertIsNone(dialogue_spans._resolve_german_indefinite_clause(
+            "rief Jemand den Namen.", titled=False))
+        for lead in ("Jemand von der Polizei rief", "rief Jemand den Namen",
+                     "Jemand von dem Kind rief", "Jemand von den Nachbarn rief",
+                     "Jemand vom Amt rief", "Jemand aus der Stadt rief",
+                     "rief Jemand dem Kind", "rief Jemand die Nummer",
+                     "rief Jemand das Wort"):
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+            self.assertEqual([], result["narration_changes"], lead)
+        for lead in ("Jemand von Berg rief", "rief Jemand von Berg",
+                     "Jemand zu Berg rief", "Jemand de l’Orme rief",
+                     "rief Jemand de l’Orme", "Jemand ter Horst rief",
+                     "Jemand van Berg rief", "Jemand van Den Berg rief",
+                     "Jemand de La Fontaine rief", "Jemand van de Berg rief",
+                     "Jemand van 't Veer rief", "Jemand von und zu Hohenberg rief",
+                     "Jemand de los Ríos rief", "Jemand Vega Morales rief",
+                     "Jemand Smith O’Connor rief", "Jemand d’Ávila rief",
+                     "Jemand D’Almeida rief", "Jemand del Toro rief"):
+            self.assertTrue(dialogue_spans._has_reporting_clause(lead + "."), lead)
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(0, result["ambiguous"], lead)
+            self.assertEqual(3, len(result["narration_changes"]), lead)
+
+    def test_subject_first_extended_indefinites_enforce_shared_predicate_checks(self):
+        parts = ("Je dois rendre le livre.", "Tu peux garder la lampe.", "Nous allons fermer la porte.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("Jemand von Berg rief den Arzt an",
+                     "Jemand von Berg rief an",
+                     "Jemand von Berg rief nach Hilfe",
+                     "Jemand von Stein rief den Namen",
+                     "Dr. Jemand rief den Arzt an",
+                     "Dr. med. Jemand rief den Arzt",
+                     "Dr. h.c. Jemand von Berg rief den Arzt an",
+                     "Jemand de l’Orme rief seinen Bruder an",
+                     "Jemand von Berg sagte kein Wort",
+                     "Jemand von Berg fragte nach dem Weg",
+                     "Jemand von Berg rief leise"):
+            self.assertFalse(dialogue_spans._has_reporting_clause(lead), lead)
+            self.assertFalse(dialogue_spans._has_reporting_clause(lead + "."), lead)
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+            self.assertEqual([], result["narration_changes"], lead)
+        for lead in ("Jemand von Berg rief", "Jemand de l’Orme flüsterte",
+                     "Jemand von und zu Hohenberg antwortete",
+                     "Dr. med. Jemand rief", "rief Jemand von Berg leise"):
+            self.assertTrue(dialogue_spans._has_reporting_clause(lead), lead)
+            self.assertTrue(dialogue_spans._has_reporting_clause(lead + "."), lead)
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(0, result["ambiguous"], lead)
+            self.assertEqual(3, len(result["narration_changes"]), lead)
+
+    def test_title_qualifiers_accept_case_and_unicode_variants_only(self):
+        parts = ("Je dois rendre le livre.", "Tu peux garder la lampe.", "Nous allons fermer la porte.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for title in ("Dr. Med.", "Dr. Phil.", "Dr. Jur.", "Dr. Rer. Nat.",
+                      "Dr. Habil.", "Dr. Mult.", "Prof. Dr. H.C.",
+                      "Dr. med. univ.", "Prof. Dr. rer. soc.",
+                      "Dr. med. É.", "Dr. med. E\u0301.", "Dr. med. J\u0301.",
+                      "Dr. h.\u2009c. mult.", "Dr. h.\u00a0c. mult.",
+                      "Dr. h.\u202fc. mult.", "Dr. ès sci.", "Dr. e\u0300s sci.",
+                      "Dr. med. M.-L.", "Dr. med. M.\u2010L.",
+                      "Dr. med.-dent.", "Dr. med.\u2010dent.", "Dr. med.\u2011dent."):
+            lead = f"{title} Jemand flüsterte"
+            self.assertTrue(dialogue_spans._has_reporting_clause(lead), lead)
+            self.assertTrue(dialogue_spans._has_reporting_clause(lead + "."), lead)
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(0, result["ambiguous"], lead)
+            self.assertEqual(3, len(result["narration_changes"]), lead)
+        for lead in ("Das war gut. Jemand rief", "Dr. Gut. Jemand rief",
+                     "Dr. und. Jemand rief", "Dr. etc. Jemand rief",
+                     "Dr. 1. Jemand rief", "Dr. ès. Jemand rief",
+                     "Dr. — Jemand rief", "Dr. h.c.\nJemand rief",
+                     "Dr.\nh.c. Jemand rief", "Dr. h.\nc. Jemand rief",
+                     "Dr. Med. Jemand rief den Arzt"):
+            self.assertFalse(dialogue_spans._has_reporting_clause(lead), lead)
+            self.assertFalse(dialogue_spans._has_reporting_clause(lead + "."), lead)
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA"] * 3, [r["speaker"] for r in result["entries"]], lead)
+            self.assertEqual(3, result["ambiguous"], lead)
+            self.assertEqual([], result["narration_changes"], lead)
+
+    def test_qualified_reporters_block_recovery_after_a_spaced_opener(self):
+        parts = ("Je dois rentrer.", "Tu peux rester ici.", "Nous allons partir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("Dr. h.c. Jemand rief", "Dr. habil. Niemand rief", "rief Jemand de l’Orme",
+                     "rief Niemand ter Horst", "Jemand van den Berg rief"):
+            source = f"Intro.\n\n{lead} « Avant.\n\n{speech}"
+            result = self._map_rows(source, parts)
+            self.assertEqual(["NARRATOR"] * 3, [row["speaker"] for row in result["entries"]], lead)
+            self.assertEqual(0, result["ambiguous"], lead)
+
+    def test_persian_join_control_preserves_the_printed_label_and_anchor(self):
+        name = "امیر\u200cعلی"
+        self.assertEqual([(9, name)], speaker_labels(name + " “سلام.”", 1, [name]))
+        self.assertEqual([], speaker_labels(name + " “سلام.”", 1, ["علی"]))
+        self.assertEqual([], speaker_labels("ا\u200c “سلام.”", 1, ["ا\u200c"]))
+        source = "\n".join(f"{name} “سلام{i}.”" for i in range(6))
+        rows = [dict(text=f"سلام{i}.", speaker=name if i else "MIRA") for i in range(6)]
+        mapped = apply_dialogue_map(rows, source)
+        self.assertEqual(1, len(mapped["speaker_changes"]))
+        for row in mapped["entries"]:
+            self.assertEqual(name, row["speaker"])
+            self.assertEqual(row["text"], source[slice(*row["source_span"])])
+
+    def _map_rows(self, source, parts):
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in parts]
+        result = apply_dialogue_map(rows, source + QuoteLineBreakRegionTests._ANCHORS)
+        self.assertEqual(len(parts), result["located"])
+        for row in result["entries"]:
+            self.assertEqual(row["text"], source[slice(*row["source_span"])])
+        return result
+
+    def test_french_unreopened_paragraphs_keep_the_voice(self):
+        parts = ("Vous pouvez ouvrir.", "Je vais tenir la porte.", "Nous devons partir.")
+        for left in " \xa0\u202f":
+            for right in " \xa0\u202f":
+                source = "«" + left + "\n\n".join(parts) + right + "»"
+                result = self._map_rows(source, parts)
+                self.assertEqual(3, result["ambiguous"])
+                self.assertEqual([], result["narration_changes"])
+        for subject, verbs in (("Je", "peux dois vais"), ("Tu", "peux dois vas"),
+                               ("Nous", "pouvons devons allons"), ("Vous", "pouvez devez allez")):
+            for verb in verbs.split():
+                self.assertTrue(dialogue_spans._is_plain_speech_row(f"{subject} {verb} rester."))
+        for row in ("Tu vaseline ici.", "Il peut partir.", "Tu vais partir.", "Vous pouvez.", "Je dois.", "Nous allons."):
+            self.assertFalse(dialogue_spans._is_plain_speech_row(row))
+        closed = f"« {parts[0]} »\n\n{parts[1]}\n\n« {parts[2]} »"
+        self.assertEqual(["ADA", "NARRATOR", "ADA"],
+                         [r["speaker"] for r in self._map_rows(closed, parts)["entries"]])
+
+    def test_spaced_repeated_opener_does_not_recover_a_partial_speech(self):
+        parts = ("Tu vas rester ici.", "Nous pouvons attendre.", "Vous devez sortir.")
+        speech = "« " + "\n\n".join(parts) + " »"
+        for lead in ("", " " * 600, "Nora dit : ", "Nora dit ", "Elle entra. Nora dit ", "Texte : ",
+                     "Nora se retourna. Elle répondit "):
+            for space in (" ", "\t", "\xa0", "\u202f"):
+                source = "Intro.\n\n" + lead + "«" + space + "Avant.\n\n" + speech
+                self.assertEqual(3, len(self._map_rows(source, parts)["narration_changes"]), lead)
+        self.assertIs(dialogue_spans._is_spaced_guillemet_opener("«Avant", 0), False)
+        self.assertIs(dialogue_spans._is_spaced_guillemet_opener("«\tAvant.", 0), True)
+        for lead in ("Note ", "Note" + " " * 600, "Nora dit" + " " * 513, "Note\n" + " " * 600):
+            source = lead + "« Avant.\n\n" + speech
+            self.assertEqual(3, self._map_rows(source, parts)["ambiguous"], lead)
+
+    def test_spaced_opener_separates_paragraph_indent_from_bounded_lead(self):
+        for lead, expected in (
+                ("   ", True), ("Note" * 80 + "\n\n   ", True),
+                ("Nora dit : " + " " * 510, True), ("Nora dit : " + " " * 511, False),
+                ("   X", False), ("Go:", True)):
+            source = lead + "« Avant."
+            with self.subTest(lead=lead):
+                self.assertIs(dialogue_spans._is_spaced_guillemet_opener(source, len(lead)), expected)
+
+    def test_repeat_opener_only_blocks_its_own_damaged_pair(self):
+        class PrintedText(str):
+            # Equal marks need not share an object.
+            def __getitem__(self, key):
+                return PrintedText(super().__getitem__(key))
+
+        def spans(source):
+            return list(dialogue_spans._get_unreopened_spans(source, set(), lambda *_: False))
+
+        for prefix, pair in (("“Lost.", "“”"), ("« Avant.", "«»"), ("6“…Lost.", "“”")):
+            source = PrintedText(prefix + "\n\n" + pair[0] + "First.\n\nLast." + pair[1])
+            self.assertEqual([], spans(source))
+            more = source + "\n\n“New.\n\nEnd.”"
+            self.assertEqual([(more.index("New."), len(more) - 1)], spans(more))
+        for prefix, pair in (("「Lost.", "“”"), ("“Lost.", "「」"), ('" Lost.', '""')):
+            source = prefix + "\n\n" + pair[0] + "First.\n\nLast." + pair[1]
+            self.assertEqual([(source.index("First."), len(source) - 1)], spans(source))
+
+    def test_dropped_g_progressive_keeps_its_voice_but_closing_quotes_stop_it(self):
+        for middle in ("We’re comin’ soon.", "I'm headin' home.", "You’re goin' outside.",
+                       "We’re settlin’ in.", "I’m goin’ home.", "You’re talkin’ fast.",
+                       "I’m waitin’ here.", "I’m runnin’ late.", "WE’RE COMIN’.",
+                       "I’M GOIN’ HOME.", "YOU’RE WAITIN’ HERE.", "we’re settlin’ in."):
+            parts = ("You can wait.", middle, "I will stay.")
+            result = self._map_rows("“" + "\n\n".join(parts) + "”", parts)
+            self.assertEqual(3, result["ambiguous"], middle)
+            self.assertEqual([], result["narration_changes"])
+        for bad in ("We’re comin’ soon: wait.", "I can wait’ here.", "We’re comin’soon.", "We’re comin’ soon.’",
+                    "‘We’re comin’ soon.’", "You’re callin’ [now].", "I can watch ‘you’.",
+                    "I’m thinkin’ ‘no’.", "I’m thinkin’ ’bout it.", "I’m thinkin’ twice’ today.",
+                    "I’m within’ reach.", "we’re within’ reach.", "you’re certain’ now.",
+                    "I’m certain’ of it.", "You’re Berlin’ bound.",
+                    "YOU’RE BERLIN’ BOUND.", "I’m cabin’ crazy.", "I’m captain’ now.",
+                    "I’m begin’ now.", "You’re again’ late.", "I’m maudlin’ tonight.",
+                    "I’m akin’ to him.", "I’m paladin’ class.", "I’m qxzpin’ now.",
+                    "I’m Comin’ soon.", "We’re COMIN’ soon.", "WE’RE Comin’ soon.", "WE’RE comin’ soon."):
+            source = f"“You can wait.\n\n{bad}\n\nI will stay.”"
+            self.assertEqual([], list(dialogue_spans._get_unreopened_spans(source, set(), lambda *_: False)), bad)
+        for row in ("I’m within’ reach.", "we’re within’ reach.", "you’re certain’ now.",
+                    "I’m certain’ of it.", "We’re in Berlin’ today.",
+                    "You’re Berlin’ bound.", "YOU’RE BERLIN’ BOUND.", "She’s in the cabin’ now.",
+                    "I’m cabin’ crazy.", "He’s the captain’ here.", "I’m captain’ now.",
+                    "We’ll begin’ soon.", "I’m begin’ now.", "Try again’ later.",
+                    "You’re again’ late.", "I’m maudlin’ tonight.", "I’m akin’ to him.",
+                    "I’m paladin’ class.", "I’m qxzpin’ now.", "I’m Comin’ soon.",
+                    "We’re COMIN’ soon.", "WE’RE Comin’ soon.", "WE’RE comin’ soon.",
+                    "She’s comin’ soon.", "He’s runnin’ late.", "They’re goin’ home.",
+                    "Nothin’ to see.", "’Bout time we left.", "We’re comin’ she said."):
+            self.assertFalse(dialogue_spans._is_plain_speech_row(row), row)
+        for middle in ("Wait’ near the door.", "‘We’re comin’ soon.’", "We’re comin’ soon.’",
+                       "We’re comin’soon.", "She’s comin’ soon.", "He’s runnin’ late.",
+                       "They’re goin’ home.", "Nothin’ to see.", "We’re home’ now.",
+                       "We’re comin’ [soon].", "We’re comin’ soon: wait.", "We’re comin’ she said.",
+                       "I’m within’ reach.", "we’re within’ reach.", "you’re certain’ now.",
+                       "I’m certain’ of it.", "We’re in Berlin’ today.",
+                       "You’re Berlin’ bound.", "YOU’RE BERLIN’ BOUND.", "She’s in the cabin’ now.",
+                       "He’s the captain’ here.", "We’ll begin’ soon.", "Try again’ later.",
+                       "You’re again’ late.", "I’m Comin’ soon.", "We’re COMIN’ soon.",
+                       "WE’RE Comin’ soon.", "I’m thinkin’ ‘no’.", "I’m thinkin’ ’bout it.",
+                       "’Bout time we left."):
+            parts = ("You can wait.", middle, "I will stay.")
+            result = self._map_rows("“" + "\n\n".join(parts) + "”", parts)
+            self.assertEqual("NARRATOR", result["entries"][-1]["speaker"], middle)
+        for middle in ("we’re within’ reach.", "you’re certain’ now."):
+            parts = ("You can wait.", middle, "I will stay.")
+            source = "“" + "\n\n".join(parts) + "”"
+            self.assertEqual([], list(dialogue_spans._get_unreopened_spans(source, set(), lambda *_: False)), middle)
+            result = self._map_rows(source, parts)
+            self.assertEqual(["ADA", "NARRATOR", "NARRATOR"],
+                             [row["speaker"] for row in result["entries"]], middle)
+            self.assertEqual(2, len(result["narration_changes"]), middle)
+            self.assertEqual(1, result["ambiguous"], middle)
+
+
 class MarkEntriesTest(_ScannerTestCase):
     SOURCE = ('Petra looked over. “Is there some problem, Subaru?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
@@ -7586,6 +7991,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 ("I\u0307pek said.", ("İpek",)),
                 ("answered the deckhand.", ("THE DECKHAND",)),
                 ("said the foreman.", ("THE FOREMAN",)),
+                ("said the crowd.", ("THE CROWD",)),
                 ("the pilot said.", ("PILOT",)), ("The pilot said.", ("THE PILOT",)),
                 ("answered a sailor.", ("SAILOR",)), ("replied an officer.", ("THE OFFICER",)),
                 ("said the old man.", ("THE OLD MAN",)),
@@ -7889,6 +8295,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         # Q1464-shaped flipped-parity ordinal reference still returns False (and kills B04).
         ord_src = 'Prefix No. 3" end'
         self.assertFalse(dialogue_spans.is_inch_mark(ord_src, ord_src.index('"'), '"', False))
+        for ordinal in ('No.\t3" end', 'No.       3" end'):
+            with self.subTest(ordinal=ordinal):
+                self.assertFalse(dialogue_spans.is_inch_mark(
+                    ordinal, ordinal.index('"'), '"', False))
         q1464_src = '"Unclosed earlier.\n\n"No. 1 is clear. No. 3"   I paused   "here is No. 2."'
         self.assertEqual(
             ['Unclosed earlier.\n\n"No. 1 is clear. No. 3', 'here is No. 2.'],
@@ -7905,6 +8315,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Mr. A'a said.", "Mr. A-a said.", "Mr. Smith-a-Jones said.",
                 "Mr. vale said.", "Mr. Is said.",
                 "Mr. PhDs said.", "Dr. MDs said.", "Mr. URLs said.",
+                "Mr. Valeʼs Note said.", "Mr. PhDs-Smith said.", "Mr. X\u0301s said.",
+                "Mr. X\u0903s said.", "Mr. X\u034fs said.", "Mr. A\u0903Ba said.",
+                "Mr. PhD\u034fs-Smith said.", "Mr. X\ufe00s said.",
+                "Mr. Ed-ABc said.", "Mr. VAlid said.", "Mr. AB-Smith said.", "Mr. Smith-PhDs said.",
                 "Mr. VALEs said.", "Mr. OKs said.", "Mr. ABCde said.",
                 "Mr. Sir Vale said.", "Miss Mr. Vale said.", "Mr. Mr. Vale said.",
                 "Dr. Dr. Vale said.", "Lady Capt. Vale said.",
@@ -7915,7 +8329,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 self._assert_keeps_main(tail, '"Steady!" she said.')
                 self._assert_keeps_main("they asked.", f'"West Pier!" {tail}')
 
-        self.assertFalse(dialogue_spans._is_capitalized_name(""))
+        self.assertIs(False, dialogue_spans._is_capitalized_name(""))
+        for bad_name in ("Vale-", "O''Brien", "X", "AB-Smith", "PhDs"):
+            with self.subTest(bad_name=bad_name):
+                self.assertIs(False, dialogue_spans._is_capitalized_name(bad_name))
         # Keep genuine titled shapes, mixed-case surnames, and valid stacked titles working.
         for tail in (
                 "Mr. O'Brien said.", "Mrs. Smith-Jones said.", "Msgr. Vale asked.",
@@ -7923,9 +8340,55 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 "Sra. Vale whispered.", "Hr. Vale shouted.",
                 "Mr. McDonald said.", "Mr. DeVries said.", "Mr. D'Arcy said.",
                 "Mr. Jo said.", "Mr. Ty said.",
+                "Prof. Dr. Vale said.", "Rev. Fr. Vale said.", "Rev. Mr. Vale said.",
+                "Rev. Msgr. Vale said.", "Lt. Comdr. Vale said.", "Mr. OʼBrien said.",
                 "Rev. Dr. Vale said.", "Lt. Col. Vale said.", "Det. Insp. Vale asked."):
             with self.subTest(f2_accept=tail):
                 self.assertEqual(len(tail), dialogue_spans._read_reply_attribution(tail, 0, len(tail)))
+
+        # Spy argument types for N1-N3 and ensure article stripping stays anchored (F25).
+        # Run before F3 so N1/N2 raise AssertionError instead of short-circuiting with errors.
+        real_merge_allowed = dialogue_spans.is_speaker_merge_allowed
+        seen_merge_args = []
+
+        def check_merge_args(first, second):
+            self.assertIsInstance(first, str)
+            self.assertIsInstance(second, str)
+            seen_merge_args.append((first, second))
+            return real_merge_allowed(first, second)
+
+        with patch.object(dialogue_spans, "is_speaker_merge_allowed", side_effect=check_merge_args):
+            self.assertEqual(
+                frozenset({"noor"}),
+                dialogue_spans._get_corroborated_names((123, "NOOR")),
+            )
+            self.assertEqual(
+                frozenset({"the crowd"}),
+                dialogue_spans._get_corroborated_names(("THE CROWD",)),
+            )
+            self.assertEqual(
+                frozenset({"anne-marie", "mira-the-guide"}),
+                dialogue_spans._get_corroborated_names(("ANNE-MARIE", "MIRA-THE-GUIDE")),
+            )
+            role_src = f'{self._REPLY_LEAD} said the crowd.\n\n"Steady!" she said.'
+            self.assertEqual(
+                ['Ah', 'Yes,', 'Wait by the sluice.\n\n"The “padlock', 'Steady!'],
+                [role_src[a:b] for a, b in dialogue_spans.spoken_spans(
+                    role_src, "paired_quotes", speaker_names=("THE CROWD",))],
+            )
+        self.assertEqual(
+            [
+                ("NOOR", "NOOR"),
+                ("THE CROWD", "THE CROWD"),
+                ("crowd", "crowd"),
+                ("ANNE-MARIE", "ANNE-MARIE"),
+                ("MIRA-THE-GUIDE", "MIRA-THE-GUIDE"),
+                ("THE CROWD", "THE CROWD"),
+                ("crowd", "crowd"),
+                ("crowd", "crowd"),
+            ],
+            seen_merge_args,
+        )
 
         # F3: article-prefixed reserved labels never enter corroborated_names,
         # and skipping invalid/reserved entries never stops processing later names.
@@ -7934,12 +8397,13 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             dialogue_spans._get_corroborated_names((
                 "THE NARRATOR", "THE UNKNOWN", "THE NARRATION", "THE NARRATIVE",
                 "A NARRATOR", "AN UNKNOWN",
+                "THE-NARRATOR", "A-NARRATOR", "AN-UNKNOWN",
             )),
         )
         self.assertEqual(
             frozenset({"the foreman", "noor"}),
             dialogue_spans._get_corroborated_names((
-                None, "", "   ", "NARRATOR", "THE NARRATOR", "THE FOREMAN", "NOOR",
+                None, "", "   ", "NARRATOR", "THE NARRATOR", "THE FOREMAN", 123, "NOOR",
             )),
         )
         for tail, names in (
@@ -7978,6 +8442,13 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             frozenset({"crowd", "everyone"}),
             dialogue_spans._get_corroborated_names(("CROWD", "EVERYONE")),
         )
+        self.assertEqual(frozenset({"the crowd"}), dialogue_spans._get_corroborated_names(("THE CROWD",)))
+        for label_src in ('  Alice “Hello.”', "\u00ad Alice “Hello.”"):
+            with self.subTest(label_src=label_src):
+                self.assertEqual(
+                    [(8, "Alice")],
+                    dialogue_spans.speaker_labels(label_src, minimum_repeats=1, speaker_names=["Alice"]),
+                )
         # B09: paired curly quotes inside the reply prevent mixed-reprise split.
         b09_src = '"The tide was rising.\n\n"I saw “reef" she said.\n\n"Step “back” now!" he said.'
         self.assertEqual(1, len(_spoken_texts(b09_src)))

@@ -46,7 +46,7 @@ from generate_script import (call_llm_for_entries, get_chunk_rejection_evidence,
                              ensure_run_request_params, validate_generation_output_path,
                              print_pronunciation_rule_losses)
 from dialogue_spans import PAIRED, apply_dialogue_map, is_inch_mark
-from bracket_roles import (MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
+from bracket_roles import (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, SYSTEM_SPEAKER, get_bracket_paragraphs,
                            get_bracket_role_rows, get_bracket_roles, is_bracket_system_row,
                            get_html_hint_prompt, get_model_system_prompt, get_model_system_rows,
                            is_model_system_allowed, is_model_system_row)
@@ -2668,6 +2668,10 @@ TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
 BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
 BINARY_TAIL_RANK_CUT_PLAN = 'binary_tail_event_phrase_rank_bounded_splits'
+CONTEXT_BINARY_AUTO_CUT_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+CONTEXT_BINARY_RANK_CUT_PLAN = 'context_binary_tail_event_phrase_rank_bounded_splits'
+NATIVE_CUT_PLAN_KEY = 'native_cut_plan'
+NATIVE_CONTEXT_CUT_PLAN = 'context_original_cuts'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2694,11 +2698,16 @@ ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = 'attached_qualifier_quote_roles_original_
 TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = 'timed_qualifier_quote_roles_original_cuts'
 MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
 REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
+PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
 NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
+_BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
+_CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
     MATRIX_REPORT_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2719,6 +2728,8 @@ _RANK_BOUNDARY_POLICIES = {
     TAIL_RANK_CUT_PLAN: 'event_phrase',
     BINARY_TAIL_AUTO_CUT_PLAN: 'event_phrase',
     BINARY_TAIL_RANK_CUT_PLAN: 'event_phrase',
+    CONTEXT_BINARY_AUTO_CUT_PLAN: 'event_phrase',
+    CONTEXT_BINARY_RANK_CUT_PLAN: 'event_phrase',
     CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
     SCOPED_QUOTE_CUT_PLAN: 'event_phrase',
     REFERENCE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2773,9 +2784,14 @@ def is_spec_literal_source_preserving(spec):
 
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
-        if spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS or "relocate_source_cuts" in spec:
+        if (spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS
+                or "relocate_source_cuts" in spec or NATIVE_CUT_PLAN_KEY in spec):
             raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
         return spec["auto_quote_policy"]
+    if spec and NATIVE_CUT_PLAN_KEY in spec:
+        if spec[NATIVE_CUT_PLAN_KEY] != NATIVE_CONTEXT_CUT_PLAN or "relocate_source_cuts" in spec:
+            raise ValueError("Saved generation checkpoint has an unknown or conflicting cut plan.")
+        return spec[NATIVE_CUT_PLAN_KEY]
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
@@ -2799,6 +2815,8 @@ def get_saved_cut_plan(plan, *, params=None):
 def get_saved_plan_fields(plan, *, params=None):
     if plan in NATIVE_QUOTE_PLANS:
         fields = {"auto_quote_policy": plan}
+    elif plan == NATIVE_CONTEXT_CUT_PLAN:
+        fields = {NATIVE_CUT_PLAN_KEY: plan}
     else:
         fields = {"relocate_source_cuts": get_saved_cut_plan(plan, params=params)} if plan else {}
     policy = get_segment_auto_quote_policy(params, plan) if params is not None else get_auto_quote_policy(plan)
@@ -2912,7 +2930,8 @@ def get_auto_quote_policy(plan):
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
     return plan is True or plan in (
-        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN,
+        CONTEXT_BINARY_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2940,17 +2959,27 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
     return get_source_cut_plan(identity), checkpoint, digest
 
 
+def get_fresh_native_cut_plan(chunk_size, params):
+    """Return the cut policy for a fresh native (unrelocated) run."""
+    if get_segment_auto_quote_policy(params):
+        return NATIVE_AUTO_QUOTE_PLAN
+    if params.context_length and params.segmentation != "quotes" and (
+            chunk_size <= 30000 or get_initial_reasoning_allowance(params)):
+        return NATIVE_CONTEXT_CUT_PLAN
+    return False
+
+
 def get_context_cut_plan(plan, chunk_size, params):
-    """Version only new large targets. Older receipts replay their original budget."""
-    if plan is True and chunk_size > 30000 and params.context_length:
-        return (BINARY_TAIL_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
-                else BINARY_TAIL_RANK_CUT_PLAN)
+    """Version fresh context-sized layouts. Saved plans retain their original cuts."""
+    if plan is True and params.context_length and (chunk_size > 30000 or params.segmentation != "quotes"):
+        return (CONTEXT_BINARY_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
+                else CONTEXT_BINARY_RANK_CUT_PLAN)
     return plan
 
 
 def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False,
                               count_unspaced_scripts=True, context_windows=None):
-    """Bound opt-in large Pass-1 targets with the same prompt/output budget.
+    """Bound Pass-1 targets with the same prompt/output budget.
 
     count_unspaced_scripts picks the Step 1 reply estimate: True for a new run,
     and get_layout_output_estimate(saved) when replaying a saved layout (#3433).
@@ -2964,15 +2993,23 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                             count_unspaced_scripts=True, context_windows=None):
     """Return (records, cached_forecast_or_None) for get_segment_chunk_records and planners."""
     relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
-    binary_search = relocate_source_cuts in (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN)
+    binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
+    context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
     count_tail = binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
-    if relocate_source_cuts in NATIVE_QUOTE_PLANS:
+    if context_sized_plan:
+        params = replace(params, reasoning_allowance=get_initial_reasoning_allowance(params))
+    if relocate_source_cuts in NATIVE_QUOTE_PLANS or relocate_source_cuts == NATIVE_CONTEXT_CUT_PLAN:
         relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
-    size_to_context = chunk_size > 30000 and params.context_length
+    # Old small-target plans (relocated or native) were issued without context
+    # sizing. Only versioned context-sized plans shrink <= 30,000 targets.
+    small_target = chunk_size <= 30000
+    size_to_context = params.context_length and (not small_target or context_sized_plan)
+    if small_target and size_to_context:
+        count_tail = True
     if not size_to_context and (not relocate or legacy):
         return split_into_chunk_records(source_text, max_size=chunk_size,
                                         relocate_source_cuts=relocate, legacy_spelling=legacy,
@@ -2981,7 +3018,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
 
-    def fits_context(text, analysis=None):
+    def fits_context(text, analysis=None, *, context_only=False):
         if not count_tail and (not relocate or legacy):
             # Preserve the historical large-target plan used by older receipts.
             system_prompt, user_template = load_segment_prompts()
@@ -2996,6 +3033,12 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
         user_prompt = get_segment_user_prompt(user_template.format(chunk=text), analysis if count_tail else None)
+        if context_only:
+            # Profile output overflow has its own refusal and suggested-size
+            # path. Keep the chosen target when only that ceiling is exceeded.
+            return does_request_fit_context(system_prompt, user_prompt,
+                                            replace(params, hard_max_tokens=params.context_length),
+                                            output_tokens, allow_retry_growth=True)
         return does_request_fit_context(system_prompt, user_prompt, params, output_tokens, allow_retry_growth=fresh)
 
     # Sealed layouts used the quote grammar of their issuing planner.
@@ -3004,12 +3047,12 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
 
-    def fits_pass_one(text, analysis):
+    def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles,
                                              model_system=is_model_system_allowed(params))
-        return regions is not None or fits_context(text, analysis)
+        return regions is not None or fits_context(text, analysis, context_only=context_only)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth, prior_analysis
@@ -3064,7 +3107,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
                                              mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles)
         for text, analysis in zip(chunks, analyses, strict=True):
-            if not fits_pass_one(text, analysis):
+            if not fits_pass_one(text, analysis, context_only=small_target):
                 return None
         return len(chunks)
 
@@ -3094,8 +3137,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         return result
 
     if binary_search and size_to_context:
-        check_rescue_limits = bool(params.context_length or params.max_input_tokens)
-        allowance = max(0, params.reasoning_allowance or 0)
         eval_cache = {}
 
         def eval_target(target):
@@ -3129,26 +3170,18 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
             def on_unresolved(index, chunk, analysis):
                 nonlocal rescue_ok, rescue_cov, step1_tot
-                if not fits_context(chunk, analysis):
+                if not fits_context(chunk, analysis, context_only=small_target):
                     return False
                 step1_tot += len(chunk)
                 segment_system, _ = get_segment_request_prompts(
                     params, chunk=chunk, quote_analysis=analysis if grounded else None)
-                completion = min(
-                    int(params.max_tokens),
-                    resolve_completion_ceiling(
-                        max(1, len(chunk.split())), params, source_text=chunk,
-                        count_unspaced_scripts=count_unspaced_scripts))
                 has_rescue = False
-                for rescue_user in _iter_planned_rescue_requests(
-                        chunks, index, segment_system, params, context_windows):
+                for user in _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows):
                     has_rescue = True
-                    if check_rescue_limits and rescue_ok:
-                        prompt_tokens = math.ceil((len(segment_system) + len(rescue_user)) / 3)
-                        if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
-                            rescue_ok = False
-                        elif params.context_length and prompt_tokens + completion + allowance + 512 > params.context_length:
-                            rescue_ok = False
+                    if rescue_ok and _get_rescue_request_budget(
+                            chunk, len(segment_system), user, params,
+                            saved_estimate=True, count_unspaced_scripts=count_unspaced_scripts) is None:
+                        rescue_ok = False
                 if has_rescue:
                     rescue_cov += len(chunk)
                 return True
@@ -3217,7 +3250,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             return get_pass2_ok(metrics) if check_pass2 else True
 
         top = eval_target(chunk_size)
-        if top['pass1_ok'] and top['rescue_ok'] and get_pass2_ok(top):
+        if top['pass1_ok'] and (small_target or (top['rescue_ok'] and get_pass2_ok(top))):
             return top['records'], cached_plan_meta(top)
 
         # Compute main's Pass-1 halving layout once so binary planning never
@@ -3339,6 +3372,75 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         if size <= 500:
             raise TokenBudgetError("Pass-1 source plus prompt/output does not fit; use a capable endpoint or reduce the prompt.")
         size = max(500, size // 2)
+
+
+def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records, checkpoint, *,
+                                       count_unspaced_scripts=True, context_windows=None):
+    """Refuse an unmarked checkpoint whose saved work does not fit the legacy cut plan.
+
+    A context-sized native checkpoint records `native_cut_plan` (or
+    `auto_quote_policy`) outside `settings_sha256`. If that marker is lost,
+    `get_source_cut_plan` falls back to the legacy unrelocated layout. Verify
+    that the saved prefix (and any saved Step 1 failure text) actually matches
+    the legacy chunks whenever a fresh native context layout would cut the text
+    differently, rather than silently skipping or duplicating source words.
+    """
+    fresh_native = (NATIVE_AUTO_QUOTE_PLAN if get_segment_auto_quote_policy(params, True)
+                    else get_fresh_native_cut_plan(chunk_size, params))
+    if not fresh_native:
+        return
+    failed = checkpoint.get("failed")
+    has_failed_segment = (checkpoint.get("stage") == "segment_failed"
+                          and isinstance(failed, dict)
+                          and failed.get("pass") == "segment")
+    diagnostic_segments = [
+        failure for failure in checkpoint.get("diagnostic_failures", [])
+        if failure.get("pass") == "segment"]
+    saved_failures = [*([failed] if has_failed_segment else ()), *diagnostic_segments]
+    count = checkpoint["chunks_done"]
+    segmented = checkpoint["segmented"]
+    resolutions = checkpoint.get("resolutions")
+    chunk_counts = checkpoint.get("segment_chunk_counts")
+    if diagnostic_segments:
+        resume = checkpoint.get("diagnostic_segment_resume") or {}
+        count = resume.get("chunks_done", 0)
+        segmented = segmented[:resume.get("segmented_entries", 0)]
+        resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
+        chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
+    if count == 0 and not saved_failures:
+        return
+    chunks = [record["text"] for record in records]
+    try:
+        fresh_records, _ = _get_segment_chunk_plan(
+            source_text, chunk_size, params, relocate_source_cuts=fresh_native,
+            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    except TokenBudgetError:
+        fresh_records = None
+    if fresh_records is not None and chunks == [record["text"] for record in fresh_records]:
+        return
+    for failure in saved_failures:
+        if "chunks_total" in failure and failure["chunks_total"] != len(chunks):
+            raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
+        if "source" in failure:
+            chunk_num = failure.get("chunk")
+            if (type(chunk_num) is not int or not (1 <= chunk_num <= len(chunks))
+                    or failure["source"] != chunks[chunk_num - 1]):
+                raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
+    if count == 0:
+        return
+    effective_resolutions = (["resumed"] * count if "resolutions" not in checkpoint
+                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
+    controls = vars(params)
+    if not is_completed_prefix_matching(
+            segmented, chunks, count,
+            auto_quote_roles=get_segment_auto_quote_policy(controls),
+            bracket_roles=controls.get("bracket_roles"),
+            model_system=is_model_system_allowed(controls),
+            segment_controls=controls,
+            quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+            resolutions=effective_resolutions,
+            segment_chunk_counts=chunk_counts):
+        raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
 
 
 def get_interrupted_checkpoint_cut(records, checkpoint, controls):
@@ -3644,6 +3746,11 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
         count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
         context_windows=context_windows)
     if interrupted_checkpoint is not None:
+        if not plan:
+            _verify_unmarked_checkpoint_layout(
+                source_text, chunk_size, params, records, interrupted_checkpoint,
+                count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
+                context_windows=context_windows)
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
         if cut:
             raise SourceCutError(cut['message'])
@@ -3736,6 +3843,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         delivery_direction=settings.get("delivery_direction", "off"),
         compact_system_prompt=settings.get("compact_system_prompt"),
         compact_user_prompt_template=settings.get("compact_user_prompt_template"),
+        reasoning_effort=settings.get("reasoning_effort"),
+        reasoning_allowance=settings.get("reasoning_allowance", 0),
         bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings))
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
@@ -3746,6 +3855,9 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                                         interrupted_checkpoint=interrupted_checkpoint,
                                         check_source_cuts=check_source_cuts,
                                         context_windows=context_windows))
+    layout_params = params
+    allowance = get_initial_reasoning_allowance(params, interrupted_checkpoint)
+    params = copy_run_params(params, reasoning_allowance=allowance)
 
     segmentation_report = {
         "mode": settings["segmentation"], "chunks": len(chunks),
@@ -3759,7 +3871,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
 
     def add_request(stage, system_prompt, user_prompt, completion_tokens):
         prompt_tokens = math.ceil((len(system_prompt) + len(user_prompt)) / 3)
-        completion_tokens = int(completion_tokens) + max(0, params.reasoning_allowance or 0)
+        completion_tokens = int(completion_tokens) + allowance
         total = prompt_tokens + completion_tokens + reserve
         if params.max_input_tokens and prompt_tokens > params.max_input_tokens:
             raise TokenBudgetError(f"{stage} prompt estimate ({prompt_tokens}) exceeds the input ceiling ({params.max_input_tokens}). Reduce the source/context target or adjust the profile input ceiling.")
@@ -3812,9 +3924,24 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # The ordinary request remains a possible fallback after rejected labels.
         add_request("segment", segment_system,
                     get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)
-        for rescue_user in _iter_planned_rescue_requests(
-                chunks, index, segment_system, params, context_windows):
-            add_request("segment_context_rescue", segment_system, rescue_user, completion)
+        requests.extend(_iter_planned_rescue_requests(
+            chunks, index, segment_system, params, context_windows, reserve=reserve))
+
+    # Historical cuts were admitted before reasoning affected the Pass 2
+    # and 3 forecasts. Check predicted entries on their original budget.
+    # Resumed context-sized layouts already passed fresh admission with their
+    # initial allowance; size predicted Pass 2 and 3 entries on that initial
+    # allowance so a learned checkpoint allowance alone does not make coarse
+    # pre-Pass-1 predictions refuse a valid resume. Report the full allowance
+    # above and let the worker size real entries.
+    plan = settings.get("relocate_source_cuts", True)
+    saved_layout = settings.get("saved_layout") or interrupted_checkpoint is not None
+    if saved_layout and plan is not True and plan not in _CONTEXT_SIZED_PLANS:
+        params = layout_params
+    elif interrupted_checkpoint is not None:
+        params = copy_run_params(
+            layout_params,
+            reasoning_allowance=get_initial_reasoning_allowance(layout_params))
 
     variant = settings.get("attribute_prompt_variant") or "default"
     texts = settings.get("attribute_prompt_texts")
@@ -3872,7 +3999,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         # the largest chunk size whose predicted output would fit, for the
         # refusal message; None when the current one already fits
         "suggested_chunk_size": (
-            get_accepted_chunk_size(source_text, settings, params, output_ceiling,
+            get_accepted_chunk_size(source_text, settings, layout_params, output_ceiling,
                                     [chunks[index] for index in unresolved_analyses],
                                     context_windows=context_windows)
             if largest_completion > output_ceiling else None),
@@ -3982,18 +4109,8 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
     the output still covers ONLY the target chunk. Captures a trigram-only
     near-miss into near_miss_sink like the normal segment path. Returns
     [{type,text}] or []."""
-    sys_prompt, _ = load_segment_prompts()
-    if params.segment_system_prompt:
-        sys_prompt = params.segment_system_prompt
-    elif params.system_prompt:
-        sys_prompt = params.system_prompt
-    sys_prompt = apply_segment_gate_controls(sys_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    if getattr(params, "literal_source_preserving", False):
-        from literal_prompts import get_literal_system_prompt
-        sys_prompt = get_literal_system_prompt(sys_prompt)
-    user_prompt = _CONTEXT_SEGMENT_USER.format(before=before or "(start of book)",
-                                               after=after or "(end of book)",
-                                               chunk=chunk)
+    sys_prompt, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
+    user_prompt = _get_rescue_user_prompt(chunk, before, after)
 
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
 
@@ -4037,39 +4154,66 @@ def _head_join(parts, limit):
     return "".join(acc)
 
 
-def _iter_planned_rescue_requests(chunks, index, segment_system, params, context_windows=None):
-    """Yield rescue user prompts for configured windows that _rescue_prompt_fits admits."""
+def _iter_rescue_contexts(chunks, index, context_windows):
     windows = get_context_rescue_windows(context_windows)
     max_window = max(windows)
-    chunk = chunks[index]
     before_all = _tail_join(chunks[:index], max_window)
     after_all = _head_join(chunks[index + 1:], max_window)
-    overhead_chars = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
     for window in windows:
-        before, after = before_all[-window:], after_all[:window]
-        if not _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
+        yield before_all[-window:], after_all[:window]
+
+
+def _get_rescue_user_prompt(chunk, before, after):
+    return _CONTEXT_SEGMENT_USER.format(before=before or "(start of book)",
+                                        after=after or "(end of book)", chunk=chunk)
+
+
+def _get_rescue_request_budget(chunk, system_chars, user_prompt, params, reserve=512, *,
+                               saved_estimate=False, count_unspaced_scripts=True):
+    """Return the preflight row for an admissible rescue window, or None."""
+    prompt = (system_chars + len(user_prompt) + 2) // 3
+    if params.max_input_tokens and prompt > params.max_input_tokens:
+        return None
+    visible = resolve_completion_ceiling(len(chunk.split()), params, source_text=chunk,
+                                         count_unspaced_scripts=count_unspaced_scripts)
+    allowance = max(0, params.reasoning_allowance or 0) if saved_estimate else get_initial_reasoning_allowance(params)
+    completion = min(int(params.max_tokens), visible) + allowance
+    total = prompt + completion + reserve
+    if params.context_length and total > params.context_length:
+        return None
+    return {"stage": "segment_context_rescue", "prompt_tokens": prompt,
+            "predicted_completion_tokens": completion, "predicted_total_tokens": total}
+
+
+def _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows=None):
+    """Score the same candidate windows as the original binary planner.
+
+    Changing this ranking changes chunk digests, even for saved work. It
+    never authorizes a request. Preflight and dispatch budget the real prompt.
+    """
+    chunk = chunks[index]
+    overhead = len(segment_system) + len(_CONTEXT_SEGMENT_USER)
+    for before, after in _iter_rescue_contexts(chunks, index, context_windows):
+        prompt = math.ceil((overhead + len(chunk) + len(before) + len(after)) / 3)
+        if params.max_input_tokens and prompt > params.max_input_tokens:
             continue
-        yield _CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
+        if prompt + math.ceil(len(chunk) / 3 * 1.5) + 64 <= params.context_length:
+            yield _CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
+
+
+def _iter_planned_rescue_requests(chunks, index, segment_system, params, context_windows=None, *, reserve=512):
+    chunk = chunks[index]
+    for before, after in _iter_rescue_contexts(chunks, index, context_windows):
+        user = _get_rescue_user_prompt(chunk, before, after)
+        budget = _get_rescue_request_budget(chunk, len(segment_system), user, params, reserve)
+        if budget is not None:
+            yield budget
 
 
 def _rescue_prompt_fits(chunk, before, after, overhead_chars, params):
-    """Estimate whether a context-rescue prompt for this window fits the model's
-    context, leaving room to emit the chunk. Uses the pipeline's chars//3 token
-    estimate. A profile input ceiling bounds the prompt on its own; with
-    neither limit known, returns True (keep prior behavior). Deliberately not
-    does_request_fit_context: that caps the room at max_tokens, which a large
-    chunk's echo exceeds, and would drop every window however ample the context."""
-    ctx_len = getattr(params, "context_length", None)
-    max_input = getattr(params, "max_input_tokens", None)
-    prompt_tokens = math.ceil((overhead_chars + len(chunk) + len(before) + len(after)) / 3)
-    if max_input and prompt_tokens > max_input:
-        return False
-    if not ctx_len:
-        return True
-    # Segment output reproduces the chunk text wrapped in JSON; reserve ~1.5x the
-    # chunk's token estimate plus a small structural margin as the output budget.
-    output_budget = math.ceil(len(chunk) / 3 * 1.5) + 64
-    return prompt_tokens + output_budget <= ctx_len
+    system_chars = overhead_chars - len(_CONTEXT_SEGMENT_USER)
+    user = _get_rescue_user_prompt(chunk, before, after)
+    return _get_rescue_request_budget(chunk, system_chars, user, params) is not None
 
 
 def rescue_chunk_with_context(client, model_name, chunks, index, params,
@@ -4085,25 +4229,14 @@ def rescue_chunk_with_context(client, model_name, chunks, index, params,
     windows = get_context_rescue_windows(windows)
     if max_retries is None:
         max_retries = _CONTEXT_RESCUE_MAX_RETRIES
-    max_window = max(windows)
-    before_all = _tail_join(chunks[:index], max_window)
-    after_all = _head_join(chunks[index + 1:], max_window)
     chunk = chunks[index]
-    sys_prompt, _ = load_segment_prompts()
-    if params.segment_system_prompt:
-        sys_prompt = params.segment_system_prompt
-    elif params.system_prompt:
-        sys_prompt = params.system_prompt
-    sys_prompt = apply_segment_gate_controls(sys_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    if getattr(params, "literal_source_preserving", False):
-        from literal_prompts import get_literal_system_prompt
-        sys_prompt = get_literal_system_prompt(sys_prompt)
-    overhead_chars = len(sys_prompt) + len(_CONTEXT_SEGMENT_USER)
+    contexts = _iter_rescue_contexts(chunks, index, windows)
     best_near_miss = []  # holds the single best [(entries, quality)] seen so far
-    for window in windows:
-        before, after = before_all[-window:], after_all[:window]
+    for window, (before, after) in zip(windows, contexts, strict=True):
         request_params = ensure_run_request_params(client, params)
-        if not _rescue_prompt_fits(chunks[index], before, after, overhead_chars, request_params):
+        sys_prompt, _ = get_segment_request_prompts(request_params, chunk=chunk, quote_analysis=quote_analysis)
+        overhead_chars = len(sys_prompt) + len(_CONTEXT_SEGMENT_USER)
+        if not _rescue_prompt_fits(chunk, before, after, overhead_chars, request_params):
             print(f"  context rescue {window}-char window skipped "
                   "(prompt would exceed context budget)")
             continue
@@ -4740,10 +4873,20 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     if run_spec_receipt:
         count_unspaced_scripts = get_layout_output_estimate(run_spec_receipt["spec"])
     plan = get_context_cut_plan(plan, chunk_size, params)
-    if plan is None and output_path and get_segment_auto_quote_policy(params):
-        plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
-        if saved is not None:
-            count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
+    if plan is None:
+        if output_path and get_segment_auto_quote_policy(params):
+            plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            if saved is not None:
+                count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
+        else:
+            fresh_native = get_fresh_native_cut_plan(chunk_size, params)
+            if fresh_native and output_path:
+                try:
+                    plan, _, _ = get_output_source_cut_plan(output_path, source_text, fresh_native)
+                except (OSError, ValueError):
+                    plan = fresh_native
+            elif fresh_native:
+                plan = fresh_native
     if (run_spec_receipt is not None and get_segment_auto_quote_policy(params, plan) is True
             and "auto_quote_parser" in run_spec_receipt["spec"]
             and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
@@ -4848,6 +4991,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
             state = None
+        elif run_spec_receipt is None and not plan:
+            try:
+                _verify_unmarked_checkpoint_layout(
+                    source_text, chunk_size, params, chunk_records, state,
+                    count_unspaced_scripts=count_unspaced_scripts,
+                    context_windows=context_windows)
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
     if on_run_start is not None:
         # The checkpoint and cut plan this run actually uses (#2729). Failures
         # an earlier attempt left in the checkpoint are retried, below.
@@ -5809,6 +5960,14 @@ def majority_vote(votes):
     return real[0], best / len(real)
 
 
+def _is_full_batch_outage(exhausted, batch_size):
+    return (batch_size > 0 and len(exhausted) == batch_size
+            and {
+                item[0] for item in exhausted
+                if isinstance(item, tuple) and len(item) == 2 and item[1] is not None
+            } == set(range(batch_size)))
+
+
 def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
                           votes=1, vote_temperature=0.3, **kwargs):
     """Attribute one batch, optionally by majority vote across seeded samples.
@@ -5836,6 +5995,8 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
     fallback = None
     fallback_exhausted = []
     outage_positions = set(range(len(frozen_batch)))
+    first_failure = None
+    first_exhausted = None
     for vote_number, seed in enumerate(vote_seeds(votes), 1):
         sampled = replace(params, seed=seed, temperature=vote_temperature,
                           attribute_temperature=vote_temperature)
@@ -5845,6 +6006,14 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
             result = attribute_batch(client, model_name, frozen_batch, sampled,
                                      roster, **sample_kwargs)
         except PassExhausted as exc:
+            if (_is_full_batch_outage(sample_exhausted, len(frozen_batch))
+                    and not ballots and fallback is None):
+                # Keep running until every vote confirms the outage or one
+                # vote rules it out with a reply or non-outage failure.
+                if first_failure is None:
+                    first_failure = exc
+                    first_exhausted = sample_exhausted
+                continue
             # Later votes never ran, so the caller cannot treat this
             # history as proof that every vote was offline.
             exc.votes_observed = vote_number
@@ -5853,6 +6022,10 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         # even when the first fallback supplies the rows we keep.
         outage_positions.intersection_update(
             item[0] for item in sample_exhausted if isinstance(item, tuple) and item[1] is not None)
+        if first_failure is not None:
+            # A later vote returned without raising, so not every vote disconnected.
+            first_failure.votes_observed = vote_number
+            raise first_failure
         if sample_exhausted:
             if fallback is None:
                 fallback_exhausted = sample_exhausted
@@ -5861,6 +6034,11 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
             continue
         if result and len(result) == len(frozen_batch):
             ballots.append(result)
+    if first_failure is not None:
+        if kwargs.get("exhaustion_sink") is not None:
+            kwargs["exhaustion_sink"].extend(first_exhausted)
+        first_failure.votes_observed = votes
+        raise first_failure
     if not ballots:
         if kwargs.get("exhaustion_sink") is not None:
             for item in fallback_exhausted:
@@ -6400,6 +6578,90 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
+def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
+                              params, strip_front_matter, source_normalizations, before_replace):
+    """Publish a saved book and its paired backups under the library journal.
+
+    The batch dispatcher holds the output file lock throughout generation.
+    Restore all siblings with the same timestamp. An absent marker means
+    remove that live companion when restoring the old script. Identity-bound
+    sound-design companions are backed up and removed so the replacement does
+    not inherit stale cues or fail book-identity validation on load.
+    """
+    from book_state_transaction import apply_book_state_locked, ensure_saved_book_state
+    from project_scope_files import MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES, capture_scope_file
+    from readalong_export import get_saved_script_normalization_metadata
+    from sound_design_registry import MAX_REGISTRY_BYTES, get_saved_sound_design_path
+    from sound_design_renditions import MAX_RENDITION_BYTES, get_saved_sound_renditions_path
+    from utils import get_timestamped_backup_path
+
+    script = Path(output_path)
+    root = script.parent
+    meta = script.with_suffix(".meta.json")
+    sound_design = Path(get_saved_sound_design_path(output_path))
+    sound_renditions = Path(get_saved_sound_renditions_path(output_path))
+    metadata = {"strip_front_matter": strip_front_matter}
+    if params.bracket_roles:
+        metadata[BRACKET_ROLES_KEY] = params.bracket_roles
+    if is_model_system_allowed(params):
+        metadata[MODEL_SYSTEM_KEY] = True
+    metadata.update(get_saved_script_normalization_metadata(source_normalizations, script_bytes))
+
+    companions = (
+        (meta, MAX_SCOPE_METADATA_BYTES, False),
+        (sound_design, MAX_REGISTRY_BYTES, True),
+        (sound_renditions, MAX_RENDITION_BYTES, True),
+    )
+
+    with ensure_saved_book_state(data_dir, root), file_lock(meta), \
+            file_lock(sound_design), file_lock(sound_renditions):
+        script_info, old_script = capture_scope_file(
+            root, script.name, limit=MAX_SCRIPT_BYTES, include_bytes=True)
+        if old_script is None:
+            raise ValueError("Saved script disappeared before batch replacement")
+        captured = [
+            (path, limit, remove_live, *capture_scope_file(root, path.name, limit=limit, include_bytes=True))
+            for path, limit, remove_live in companions
+        ]
+        backup = get_timestamped_backup_path(script.name)
+        suffix = backup[len(script.name):]
+        replacements = {
+            backup: old_script,
+            script.name: script_bytes,
+            meta.name: json.dumps(metadata, allow_nan=False).encode("utf-8"),
+            Path(three_pass_manifest_path(output_path)).name: manifest_bytes,
+        }
+        removals = []
+        backup_names = [backup]
+        for path, _limit, remove_live, _info, old_bytes in captured:
+            companion_backup = path.name + suffix
+            absent = companion_backup + ".absent"
+            backup_names.extend((companion_backup, absent))
+            replacements[companion_backup if old_bytes is not None else absent] = (
+                old_bytes if old_bytes is not None else b"")
+            if remove_live:
+                removals.append(path.name)
+
+        checked = False
+
+        def require_current_backup():
+            nonlocal checked
+            before_replace()
+            # On the first call staging has pinned all targets. Close the gap
+            # between reading the backup bytes and the journal's own checks.
+            if not checked:
+                if any(os.path.lexists(root / name) for name in backup_names):
+                    raise ValueError("Batch backup already exists")
+                if (capture_scope_file(root, script.name, limit=MAX_SCRIPT_BYTES)[0] != script_info
+                        or any(capture_scope_file(root, path.name, limit=limit)[0] != info
+                               for path, limit, _remove_live, info, _old_bytes in captured)):
+                    raise ValueError("Saved book changed before batch replacement")
+                checked = True
+
+        apply_book_state_locked(root, replacements, removals, before_replace=require_current_backup)
+    return backup
+
+
 @record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
@@ -6765,12 +7027,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"attribute_prompt_variant={attribute_prompt_variant}, "
           f"model={get_safe_model_name(model_name)}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
+    saved_checkpoint = None
     relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
     # The Step 1 estimate that plans this run's layout: the receipt's or saved
     # checkpoint's when one is replayed, else the new run's (#3433).
     count_unspaced = get_layout_output_estimate(admitted_receipt['spec']) if admitted_receipt else True
-    if not admitted_receipt and not relocate and get_segment_auto_quote_policy(params):
-        relocate = NATIVE_AUTO_QUOTE_PLAN
+    if not admitted_receipt and not relocate:
+        relocate = get_fresh_native_cut_plan(chunk_size, params)
     if admitted_receipt is None and (args.output or get_segment_auto_quote_policy(params)):
         try:
             relocate, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
@@ -6781,13 +7044,15 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                              f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
     elif admitted_receipt is None:
         # An app run admitted before receipts keeps main's cut plan here, but
-        # its layout and identity need the estimate its progress was planned
-        # with, or the checkpoint it resumes no longer matches (#3433).
+        # its layout and identity need the saved plan and estimate, or the
+        # checkpoint it resumes no longer matches (#3433, #3480).
         try:
-            _, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+            saved_plan, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
         except (OSError, ValueError):
             saved_checkpoint = None  # The worker's own checkpoint loader decides, as on main.
         if saved_checkpoint is not None:
+            if not args.relocate_source_cuts:
+                relocate = saved_plan
             count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
@@ -6817,6 +7082,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     })
     planning_settings = MappingProxyType({
         **generation_settings, **run_options,
+        'saved_layout': admitted_receipt is not None or saved_checkpoint is not None,
         'relocate_source_cuts': relocate, 'count_unspaced_scripts': count_unspaced,
     })
 
@@ -6874,6 +7140,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
     defer_publication = active_run_id is not None or chunks_path is not None or args.batch_backup_output
+    if args.batch_backup_output and chunks_path is None:
+        # Recover any interrupted saved-book journal before run_three_pass
+        # reads or rewrites the completion manifest, then release it before
+        # model calls begin.
+        from book_state_transaction import ensure_saved_book_state
+        with ensure_saved_book_state(data_dir, Path(output_path).parent):
+            pass
 
     def record_generation_run_info(resume, plan):
         from review_startup import record_run_info
@@ -6984,14 +7257,14 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                              before_replace=require_source_unchanged)
         print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
     else:
-        if args.batch_backup_output and os.path.exists(output_path):
-            backup = backup_file_with_timestamp(output_path)
-            print(f"Backed up existing script as '{os.path.basename(backup)}'.")
         # script_bytes above is the exact byte sequence the manifest is bound
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.
         if chunks_path is not None:
             from script_selection_binding import get_completed_three_pass_manifest, publish_active_cli_generation
+            if args.batch_backup_output and os.path.exists(output_path):
+                backup = backup_file_with_timestamp(output_path)
+                print(f"Backed up existing script as '{os.path.basename(backup)}'.")
             manifest_rel = os.path.basename(three_pass_manifest_path(output_path))
             manifest_bytes = json.dumps(
                 get_completed_three_pass_manifest(manifest, run_id, script_bytes),
@@ -7001,12 +7274,19 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 expected_token=cli_token, before_replace=require_source_unchanged,
                 extra_replacements={manifest_rel: manifest_bytes})
             print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
+        elif args.batch_backup_output:
+            # Batch recovery requires a complete manifest without an active-book receipt.
+            manifest["status"] = manifest["completion"]["status"] = "complete"
+            manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+            backup = publish_batch_replacement(
+                data_dir, output_path, script_bytes, manifest_bytes, params=params,
+                strip_front_matter=args.strip_front_matter,
+                source_normalizations=preprocessing["source_normalizations"],
+                before_replace=require_source_unchanged)
+            print(f"Backed up existing script as '{backup}'.")
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)
-            if args.batch_backup_output:
-                manifest["status"] = manifest["completion"]["status"] = "complete"
-                atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
     print(f"Wrote {len(entries)} entries to {get_safe_file_name(output_path)}")
 
 

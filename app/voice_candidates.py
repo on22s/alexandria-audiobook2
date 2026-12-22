@@ -5,12 +5,20 @@ candidates, and `active_candidate` names it. Designing, generating a persona
 and pressing "Use" all go through get_entry_with_current_candidate, so the voice
 being replaced is always recoverable from the list.
 """
+from contextlib import suppress
 import copy
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+import re
+import stat
+import tempfile
+import threading
 
-from tts import voice_is_set
+from persona_validation import DESIGN_COUNT_MAX
+from tts import get_ensemble_member_names, validate_ensemble_members, voice_category, voice_is_set
+from utils import file_lock
 
 # Fields that belong to the character, not to one voice: a saved candidate
 # never carries them, so using it later cannot rewind them.
@@ -31,35 +39,97 @@ CANDIDATE_METADATA = {"candidate_id", "saved_at", "favorite", "rank"}
 # A character's seed is assigned per speaker on purpose; a candidate saved
 # without one does not clear it.
 KEPT_WHEN_ABSENT = {"seed"}
+# Text boxes of a voice card. Saving the page writes "" for one the card never
+# had, and the renderer reads empty, null and missing alike. `voice` is not
+# here: only a missing preset name becomes Ryan.
+BLANK_WHEN_ABSENT = {"voice_presentation", "character_style", "default_style", "description",
+                     "ref_text", "ref_audio", "adapter_id", "adapter_path"}
+# Fields only one category of voice uses (tts.voice_category). A new voice leaves
+# those of the voice it replaces on the card, and saving the page drops them from
+# a character state.
+USED_BY_CATEGORY = {"voice": "custom", "ref_audio": "clone", "ref_text": "clone",
+                    "adapter_id": "lora", "adapter_path": "lora", "members": "ensemble"}
+# Voice fields a character state keeps whatever voice it uses.
+KEPT_BY_STATE = {"description", "gender"}
 
 
 def get_voice_fields(entry):
-    """The fields that make up the voice itself, for comparing two voices."""
+    """The fields that make up the voice itself, as they are stored."""
     return {key: value for key, value in entry.items()
             if key not in CANDIDATE_EXCLUDED and key not in CANDIDATE_METADATA}
 
 
-def is_same_voice(saved, voice):
-    """Whether `saved` holds the same voice as `voice`.
+def get_voice_identity(entry):
+    """The one form a voice is compared and hashed in (#3658).
 
-    A candidate saved without one of KEPT_WHEN_ABSENT does not carry it, so
-    that key is left out of the comparison; a key the candidate does have
-    (a saved seed, an adapter_path) still has to match."""
-    saved_voice = get_voice_fields(saved)
-    absent = KEPT_WHEN_ABSENT - set(saved_voice)
-    return saved_voice == {key: value for key, value in get_voice_fields(voice).items()
-                           if key not in absent}
+    Saving the Voices page rewrites every card: a number seed becomes text, an
+    empty box "", and ensemble members take the script's order. Forms the
+    renderer reads alike are one here. A seed int() refuses stays as written."""
+    fields = get_voice_fields(entry)
+    identity = {key: value for key, value in fields.items()
+                if key not in BLANK_WHEN_ABSENT or value not in (None, "")}
+    identity["type"] = fields.get("type") or "custom"
+    identity["seed"] = fields.get("seed", -1)
+    with suppress(TypeError, ValueError, OverflowError):
+        identity["seed"] = int(identity["seed"])
+    if "members" in fields:
+        identity["members"] = sorted(get_ensemble_member_names(fields))
+    return identity
+
+
+def get_refused_fields(voice):
+    """The fields in a form that "Use" refuses: a seed that is not a whole number,
+    and a member name that is not text.
+
+    get_validated_voice_changes in routers/voices.py has the same two rules, and a
+    test compares them. Its other rules are about values compared as written."""
+    refused = set()
+    if not re.fullmatch(r"-?\d+", str(voice.get("seed", -1))):
+        refused.add("seed")
+    try:
+        validate_ensemble_members(voice.get("members"))
+    except ValueError:
+        refused.add("members")
+    return refused
+
+
+def get_changed_voice_fields(saved, card):
+    """The fields that make the voice on `card` another one than the candidate `saved`.
+
+    An empty set means the same voice. A field is left out when the candidate was
+    saved without it (KEPT_WHEN_ABSENT), when the state on `card` keeps its own, or
+    when only `saved` has it and this category of voice does not use it. The other
+    way round it counts: the card may hold the only copy of that reference."""
+    old, new = get_voice_identity(saved), get_voice_identity(card)
+    category = voice_category(card)
+    ignored = KEPT_WHEN_ABSENT - saved.keys()
+    ignored |= {key for key, user in USED_BY_CATEGORY.items() if key not in new and category != user}
+    if card.get("persona_state"):
+        # A voice of category "design" is rendered from its description.
+        ignored |= KEPT_BY_STATE - ({"description"} if category == "design" else set())
+    changed = {key for key in (old.keys() | new.keys()) - ignored
+               if (key in old, old.get(key)) != (key in new, new.get(key))}
+    if not get_refused_fields(card):
+        # "Use" refuses such a copy, so it would leave no way back to this voice.
+        changed |= get_refused_fields(saved)
+    return changed
+
+
+def is_same_voice(saved, card):
+    """Whether the candidate `saved` holds the voice on `card`."""
+    return not get_changed_voice_fields(saved, card)
 
 
 def get_voice_candidate(entry):
     """-> the voice `entry` holds now as a saved candidate, or None when no voice is set.
 
     The id is a hash of the voice itself, so saving the same voice twice gives
-    the same id and never duplicates it."""
+    the same id and never duplicates it. The fields are stored as the card has them."""
     if not isinstance(entry, dict) or not voice_is_set(entry):
         return None
     snapshot = copy.deepcopy(get_voice_fields(entry))
-    identity = json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    identity = json.dumps([get_voice_identity(entry), bool(get_refused_fields(entry))],
+                          sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {**snapshot, "candidate_id": "design-" + hashlib.sha256(identity).hexdigest()[:12]}
 
 
@@ -80,9 +150,10 @@ def get_entry_with_current_candidate(entry, now=None):
     updated = copy.deepcopy(entry)
     candidates = [item for item in updated.get("candidates") or [] if isinstance(item, dict)]
     # Already saved means the same voice, under whatever id: an auto-suggested
-    # LoRA candidate is keyed by its adapter id, not by this hash.
-    voice = get_voice_fields(candidate)
-    saved = next((item for item in candidates if is_same_voice(item, voice)), None)
+    # LoRA candidate is keyed by its adapter id, not by this hash. A book from
+    # before #3658 can hold it twice; the copy the card names stays active.
+    saved = min((item for item in candidates if is_same_voice(item, entry)),
+                key=lambda item: item.get("candidate_id") != entry.get("active_candidate"), default=None)
     if saved is None:
         saved = {**candidate, "saved_at": get_saved_at(now)}
         candidates.append(saved)
@@ -108,3 +179,296 @@ def get_entry_using_candidate(entry, candidate, kept=()):
                     and key not in kept})
     updated["active_candidate"] = candidate["candidate_id"]
     return updated
+
+
+# Only these labels may cross the process boundary. Hash even plausible IDs:
+# the candidate API accepts user-supplied strings, including speaker names.
+_EVENT_FILE = "voice_candidate_events.jsonl"
+_SEQ_FILE = "voice_candidate_seq"
+_SEQ_HWM_FILE = "voice_candidate_seq.hwm"
+_RESERVED_WATERMARKS = {}
+_RESERVED_WATERMARKS_LOCK = threading.Lock()
+_EVENT_LIMIT = 50
+_EVENT_BYTES = 128 * 1024
+_SEQ_BYTES = 32
+_SEQ_LIMIT = 10**12
+_SEQ_LOCK_TIMEOUT = 0.05
+_EVENT_LOCK_TIMEOUT = 0.2
+_VOICE_TYPES = {"clone", "design", "custom", "lora", "external", "none", "unknown"}
+_STAGES = {"design_archive_previous", "design_save_new", "select_archive_previous",
+           "select_apply", "add", "delete", "save_merge_skip"}
+_ACTIONS = {"noop", "reused", "appended", "selected", "deleted", "skipped"}
+_PATH_KEYS = {"ref_audio", "adapter_path"}
+_DIFF_KEYS = _PATH_KEYS | {"type", "seed", "adapter_id", "adapter_generation_sha256",
+                           "ref_text", "description", "character_style", "gender",
+                           "language", "speaker", "other_key"}
+_DIFF_TAGS = {f"{key}:{change}" for key in _DIFF_KEYS for change in ("added", "removed", "changed")}
+_DIFF_TAGS.update(f"{key}:sep_only" for key in _PATH_KEYS)
+
+
+def _get_id_token(value):
+    if isinstance(value, str) and value:
+        return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return None
+
+
+def _get_diff_keys(saved, current):
+    old, new = get_voice_fields(saved), get_voice_fields(current)
+    tags = set()
+    for key in get_changed_voice_fields(saved, current):
+        if key not in old:
+            change = "added"
+        elif key not in new:
+            change = "removed"
+        elif (key in _PATH_KEYS and isinstance(old[key], str) and isinstance(new[key], str)
+              and old[key].replace("\\", "/") == new[key].replace("\\", "/")):
+            change = "sep_only"
+        else:
+            change = "changed"
+        tags.add(f"{key if key in _DIFF_KEYS else 'other_key'}:{change}")
+    return sorted(tags)
+
+
+def _get_duplicate_audio_pairs(candidates):
+    """Count unordered pairs of distinct candidate IDs sharing one audio reference."""
+    groups = {}
+    for item in candidates:
+        audio, identity, kind = item.get("ref_audio"), item.get("candidate_id"), item.get("type")
+        if (isinstance(audio, str) and audio and isinstance(identity, str) and identity
+                and (kind is None or isinstance(kind, str))):
+            groups.setdefault((kind, audio.replace("\\", "/")), set()).add(identity)
+    return sum(len(ids) * (len(ids) - 1) // 2 for ids in groups.values())
+
+
+def describe_candidate_transition(stage, before, after, *, versioned=False, step=None, now=None, seq=None):
+    """Describe an observed card change without running the save or selection again."""
+    previous = [c for c in before.get("candidates") or [] if isinstance(c, dict)]
+    current = [c for c in after.get("candidates") or [] if isinstance(c, dict)]
+    active = before.get("active_candidate")
+    saved = next((c for c in previous if active and c.get("candidate_id") == active), None)
+    action = {"select_apply": "selected", "delete": "deleted", "save_merge_skip": "skipped"}.get(stage)
+    if action is None:
+        if len(current) > len(previous):
+            action = "appended"
+        elif stage == "add" or voice_is_set(after):
+            action = "reused"
+        else:
+            action = "noop"
+    kind = after.get("type") or "none"
+    if kind == "builtin_lora":
+        kind = "lora"
+    return {
+        "seq": seq, "ts": get_saved_at(now), "stage": stage, "action": action,
+        "voice_type": kind if isinstance(kind, str) and kind in _VOICE_TYPES else "unknown", "versioned": versioned,
+        "step": step, "active_before": _get_id_token(active),
+        "active_after": _get_id_token(after.get("active_candidate")),
+        "count_before": len(previous), "count_after": len(current),
+        "active_before_in_list": saved is not None,
+        "active_before_diff_keys": _get_diff_keys(saved, after) if saved and action == "appended" else [],
+        "duplicate_audio_pairs": _get_duplicate_audio_pairs(current),
+    }
+
+
+def _is_safe_event(event):
+    """Accept only the closed wire schema, including when rereading a local file."""
+    counts = ("count_before", "count_after", "duplicate_audio_pairs")
+    ids = ("active_before", "active_after")
+    flags = ("versioned", "active_before_in_list")
+    if not isinstance(event, dict) or event.keys() != {
+            *counts, *ids, *flags, "seq", "ts", "stage", "action", "voice_type", "step",
+            "active_before_diff_keys"}:
+        return False
+    seq = event["seq"]
+    if seq is not None and not (type(seq) is int and 1 <= seq <= _SEQ_LIMIT):
+        return False
+    step = event["step"]
+    if step is not None:
+        if not isinstance(step, str) or not re.fullmatch(r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2}", step):
+            return False
+        index, total = map(int, step.split("/"))
+        if not index <= total <= DESIGN_COUNT_MAX:
+            return False
+    tags = event["active_before_diff_keys"]
+    return (isinstance(event["ts"], str)
+            and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z", event["ts"])
+            and event["stage"] in _STAGES and event["action"] in _ACTIONS
+            and event["voice_type"] in _VOICE_TYPES
+            and all(type(event[k]) is bool for k in flags)
+            and all(type(event[k]) is int and 0 <= event[k] <= _SEQ_LIMIT for k in counts)
+            and all(event[k] is None or re.fullmatch("[0-9a-f]{16}", event[k]) for k in ids)
+            and isinstance(tags, list) and len(tags) <= len(_DIFF_KEYS) + 2
+            and tags == sorted(set(tags)) and set(tags) <= _DIFF_TAGS)
+
+
+def _open_event_file(path, flags):
+    if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("Expected a regular file")
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+
+
+def _atomic_write_bytes(root, path, payload):
+    temp = tempfile.NamedTemporaryFile(dir=root, delete=False)
+    try:
+        with temp:
+            temp.write(payload)
+        os.replace(temp.name, path)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temp.name)
+
+
+def _get_ordered_events(events):
+    ordered = []
+    for event in events:
+        seq = event["seq"]
+        if seq is None:
+            ordered.append(event)
+            continue
+        pos = next((i for i, item in enumerate(ordered)
+                    if item["seq"] is not None and item["seq"] > seq), len(ordered))
+        ordered.insert(pos, event)
+    return ordered
+
+
+def _read_candidate_events(root):
+    """Read all valid events from a bounded atomic snapshot in file order."""
+    try:
+        with open(os.path.join(root, _EVENT_FILE), "rb", opener=_open_event_file) as stream:
+            data = stream.read(_EVENT_BYTES + 1)
+        if len(data) > _EVENT_BYTES:
+            return []
+        events = []
+        for line in data.splitlines():
+            try:
+                event = json.loads(line.decode("ascii"))
+                if _is_safe_event(event):
+                    events.append(event)
+            except (ValueError, TypeError, RecursionError):
+                continue
+        return events
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _read_seq_value(path):
+    with open(path, "rb", opener=_open_event_file) as stream:
+        raw = stream.read(_SEQ_BYTES + 1)
+    if len(raw) > _SEQ_BYTES:
+        return None
+    text = raw.decode("ascii").strip()
+    if not re.fullmatch(r"[0-9]+", text):
+        return None
+    return int(text)
+
+
+def reserve_candidate_event_seqs(root, count=1):
+    """Reserve `count` contiguous monotonic event sequence numbers, or None."""
+    if type(count) is not int or count < 1:
+        return None
+    with suppress(Exception):
+        seq_path = os.path.join(root, _SEQ_FILE)
+        hwm_path = os.path.join(root, _SEQ_HWM_FILE)
+        book_key = os.path.realpath(os.fspath(root))
+        with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
+                file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
+            if os.path.lexists(seq_path):
+                file_current = _read_seq_value(seq_path)
+                if file_current is None:
+                    return None
+            else:
+                file_current = 0
+            event_watermark = max(
+                (event["seq"] for event in _read_candidate_events(root)
+                 if event["seq"] is not None),
+                default=0,
+            )
+            hwm_exists = os.path.lexists(hwm_path)
+            hwm_value = None
+            if hwm_exists:
+                with suppress(OSError, ValueError):
+                    parsed_hwm = _read_seq_value(hwm_path)
+                    if parsed_hwm is not None and parsed_hwm <= _SEQ_LIMIT:
+                        hwm_value = parsed_hwm
+            with _RESERVED_WATERMARKS_LOCK:
+                mem_watermark = _RESERVED_WATERMARKS.get(book_key, 0)
+            current = max(file_current, event_watermark, hwm_value or 0, mem_watermark)
+            last = current + count
+            if last > _SEQ_LIMIT:
+                return None
+            payload = f"{last}\n".encode("ascii")
+            _atomic_write_bytes(root, seq_path, payload)
+            if not hwm_exists or hwm_value is not None:
+                with suppress(OSError):
+                    _atomic_write_bytes(root, hwm_path, payload)
+            with _RESERVED_WATERMARKS_LOCK:
+                _RESERVED_WATERMARKS[book_key] = max(_RESERVED_WATERMARKS.get(book_key, 0), last)
+            return current + 1
+    return None
+
+
+def get_candidate_events(root):
+    """Read a bounded atomic snapshot sorted by commit sequence."""
+    return _get_ordered_events(_read_candidate_events(root))[-_EVENT_LIMIT:]
+
+
+def _append_candidate_events(root, new_events):
+    if not new_events:
+        return
+    path = os.path.join(root, _EVENT_FILE)
+    with open(path + ".lock", "a+b", opener=_open_event_file) as lock, \
+            file_lock(path, timeout=_EVENT_LOCK_TIMEOUT, lock_handle=lock):
+        if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+            return
+        events = _get_ordered_events(_read_candidate_events(root) + list(new_events))[-_EVENT_LIMIT:]
+        payload = "".join(json.dumps(item) + "\n" for item in events).encode("ascii")
+        if len(payload) > _EVENT_BYTES:
+            return
+        _atomic_write_bytes(root, path, payload)
+
+
+def _format_candidate_event_line(event):
+    return ("[voice-candidate] seq={seq} stage={stage} action={action} type={voice_type} "
+            "versioned={versioned} step={step} active={active_before}->{active_after} "
+            "count={count_before}->{count_after} in_list={active_before_in_list} "
+            "diff_keys={diff} dup_audio={duplicate_audio_pairs}").format(
+                **event, diff=",".join(event["active_before_diff_keys"]) or "-")
+
+
+def record_candidate_events(root, events, *, logger=None, assign_seq=False):
+    """Emit live lines and persist a batch in one write without vetoing callers."""
+    with suppress(Exception):
+        validated = [event for event in events if _is_safe_event(event)]
+        if not validated:
+            return
+        if assign_seq:
+            unsequenced = [index for index, event in enumerate(validated) if event["seq"] is None]
+            if unsequenced:
+                first_seq = reserve_candidate_event_seqs(root, len(unsequenced))
+                if first_seq is not None:
+                    for offset, index in enumerate(unsequenced):
+                        validated[index] = {**validated[index], "seq": first_seq + offset}
+        for event in validated:
+            with suppress(Exception):
+                line = _format_candidate_event_line(event)
+                if logger is None:
+                    print(line, flush=True)
+                else:
+                    logger.info(line)
+        _append_candidate_events(root, validated)
+
+
+def record_candidate_transitions(root, transitions, *, logger=None, assign_seq=False):
+    """Describe transitions in memory, then emit and persist them as one batch."""
+    events = []
+    for stage, before, after, versioned, step, seq in transitions:
+        with suppress(Exception):
+            events.append(describe_candidate_transition(
+                stage, before, after, versioned=versioned, step=step, seq=seq))
+    record_candidate_events(root, events, logger=logger, assign_seq=assign_seq)
+
+
+def record_candidate_transition(root, stage, before, after, *, versioned=False, step=None, logger=None, seq=None):
+    """Neither observation nor either sink can veto a voice operation."""
+    record_candidate_transitions(
+        root, [(stage, before, after, versioned, step, seq)],
+        logger=logger, assign_seq=(seq is None))

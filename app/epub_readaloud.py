@@ -33,8 +33,8 @@ the container stays one segment so mixed
 ``lead <p/> tail`` never duplicates or drops nodes. Mapping requires
 exact normalized token coverage (NFKC + casefold + word tokens;
 case/punctuation intentionally ignored) over contiguous chunks — many
-chunks may form one segment, one chunk spanning multiple segments is
-refused explicitly rather than inventing sub-segment timing.
+chunks may form one segment. In chunk mode, several segments can
+share one highlight only when a single target covers the group.
 """
 import copy
 import datetime
@@ -118,6 +118,10 @@ _NOTIFIER = "AA2 read-aloud export (source-preserving; generated audio overlay, 
 _WORDS_RE = re.compile(r"\w+(?:['’]\w+)*", re.UNICODE)
 _CLOCK_RE = re.compile(r"(\d+):(\d{2}):(\d{2})(?:\.(\d{1,3}))?")
 _MODIFIED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
 
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
@@ -136,7 +140,7 @@ def _local(tag):
 
 
 def _flow_name(tag, excluded):
-    """HTMLParser folds names. Keep XML names and the retained tree intact."""
+    """HTMLParser folds names. XML names remain case-sensitive."""
     return get_foreign_tag_name(_local(tag), html=excluded is _EXCLUDE_METADATA)
 
 
@@ -1145,17 +1149,33 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         raise ValueError(f"Spine document is malformed: {path}") from error
     if _namespace(root.tag) != XHTML_NS:
         raise ValueError(f"Spine document is not in the XHTML namespace: {path}")
-    if not apply_hidden:
-        # The HTML hidden attribute applies only to strict XHTML. Keep
-        # aria-hidden for every downstream walker, including sentence spans.
-        for element in root.iter():
-            if not isinstance(element.tag, str):
-                continue
+    # The exporter publishes this same tree as case-sensitive XHTML. Normalize
+    # HTML once, before checking IDs or selecting any segment or SMIL target.
+    html = get_normalized_media_type(media_type) == 'text/html'
+    seen_ids = set()
+    for element in root.iter():
+        if html and _namespace(element.tag) == XHTML_NS:
+            name = element.tag.translate(_ASCII_LOWER)
+            if name != element.tag:
+                element.tag = name
+            if any(not key.startswith('{') and key != key.translate(_ASCII_LOWER)
+                   for key in element.attrib):
+                # HTML keeps the first attribute. Extraction uses the last
+                # id for TOC anchors and honors any true aria-hidden value.
+                attrs = {}
+                for key, value in element.items():
+                    folded = key if key.startswith('{') else key.translate(_ASCII_LOWER)
+                    if folded == 'aria-hidden' and is_aria_hidden(attrs):
+                        continue
+                    if folded not in attrs or folded in ('id', 'aria-hidden'):
+                        attrs[folded] = value
+                element.attrib = attrs
+            # HTML extraction narrates hidden, but still honors aria-hidden.
+            element.attrib.pop('hidden', None)
+        elif not html and not apply_hidden:
             for key in [key for key in element.attrib
                         if key.rsplit(':', 1)[-1].rsplit('}', 1)[-1].lower() == 'hidden']:
                 del element.attrib[key]
-    seen_ids = set()
-    for element in root.iter():
         element_ids = {element.get('id'),
                        element.get('{http://www.w3.org/XML/1998/namespace}id')}
         for element_id in element_ids - {None, ""}:
@@ -1430,6 +1450,22 @@ def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segmen
     return found
 
 
+_TABLE_PARTS = {'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption'}
+_LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
+_GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS
+
+
+def _get_structure_hint(elements):
+    # Even a case mismatch in XML should tell the reader what to split.
+    tags = {_local(el.tag).lower() for el in elements if _namespace(el.tag) == XHTML_NS}
+    hints = []
+    if tags & _TABLE_PARTS:
+        hints.append("Split the chunk between table cells.")
+    if tags & _LIST_PARTS:
+        hints.append("Split the chunk between list items.")
+    return " " + " ".join(hints) if hints else ""
+
+
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
@@ -1677,19 +1713,21 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 segment_index = members[-1][0]
                 cursor = group_end
                 continue
+            element = segment.get("element")
+            structure = _get_structure_hint(element.iter()) if element is not None else ""
             probe = [w for words in script_words[cursor:cursor + 3] for w in words]
             if len(probe) > len(source_words) and probe[:len(source_words)] == source_words:
                 raise ValueError(
                     f"One script chunk spans multiple spine segments "
                     f"(first spine text {segment['text'][:80]!r} continues beyond one segment); "
                     f"supported mapping is one segment per contiguous chunk range "
-                    f"— re-split the chunk or re-align the script.")
+                    f"— re-split the chunk or re-align the script.{structure}")
             hint = get_word_alignment_score(source_words, probe) if probe else 0.0
             raise ValueError(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(no exact contiguous normalized coverage; partial hint {hint:.2f}; "
                 f"{_describe_first_difference(source_words, probe)}, "
-                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order)")
+                f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}")
         chunk_indexes = list(range(cursor, end_candidate))
         row = {"fragment": segment["fragment"], "text": segment["text"],
                "segment_index": segment_index,
@@ -2595,7 +2633,11 @@ _SPAN_WRAP_PARENT_TAGS = {'body', 'div', 'section', 'article', 'main', 'header',
 
 
 def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTML_EXCLUDE):
-    """Collapse each chunk span group into one row on a new wrapper div.
+    """Collapse each chunk span group into one row on a single target.
+
+    Use a whole table or list part directly when it contains exactly the
+    group's blocks in order. A div around cells or items would be invalid,
+    and repeating the group's audio on each block would replay it.
 
     CPU (chunk-timed) mode only (#1844): the group's blocks are
     highlighted together for the group's real chunk frames; nothing
@@ -2612,13 +2654,28 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
     or the container cannot take a div.
     """
     parents = {child: parent for parent in root.iter() for child in parent}
-    # Only spoken blocks count as another chunk's text. A block with no
-    # spoken words (a "* * *" or "———" divider) never maps to a chunk, has
-    # no audio and no highlight of its own, so it may sit inside a wrapper.
+    # Ignore silent dividers, but a separately timed ornament must
+    # keep its own highlight.
     segment_elements = (
         {id(segment["element"]) for segment in segments if get_spoken_words(segment["text"])}
         if any(row.get("span_group") is not None for row in mapping) else set())
+    segment_elements.update(id(segments[row["segment_index"]]["element"])
+                            for row in mapping if row.get("wordless"))
     xml_id = "{http://www.w3.org/XML/1998/namespace}id"
+
+    group_number = 0
+
+    def _prepare_group_target(target):
+        nonlocal group_number
+        fragment = target.get("id") or target.get(xml_id)
+        if not fragment:
+            group_number += 1
+            while f"aa2-g-{group_number:04d}" in assigned:
+                group_number += 1
+            fragment = f"aa2-g-{group_number:04d}"
+            assigned.add(fragment)
+        target.set("id", fragment)
+        return fragment
 
     def _chain(el):
         chain = [el]
@@ -2685,6 +2742,16 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
                and len({id(chain[depth]) for chain in chains}) == 1):
             depth += 1
         parent = chains[0][depth - 1] if depth else None
+        combined = {"text": " ".join(member["text"] for member in group),
+                    "segment_index": row["segment_index"],
+                    "chunk_indexes": list(row["chunk_indexes"]),
+                    "start_frame": row["start_frame"], "end_frame": row["end_frame"],
+                    "span_group": row["span_group"]}
+        if (parent is not None and _namespace(parent.tag) == XHTML_NS
+                and _flow_name(parent.tag, excluded) in _GROUP_CONTAINER_TAGS
+                and [node for node in parent.iter() if id(node) in segment_elements] == elements):
+            out.append(dict(combined, fragment=_prepare_group_target(parent)))
+            continue
         tops = [chain[depth] for chain in chains]
         if parent is not None and tops[0] is not tops[-1]:
             first_top, last_top = tops[0], tops[-1]
@@ -2721,16 +2788,12 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
                     path += f" (holds {blocks} text blocks, {len(inside)} in this chunk)"
                 layout.append(path)
             where = _outline(parent) if parent is not None else "?"
+            structure = _get_structure_hint(node for chain in chains for node in chain)
             raise ValueError(
                 f"One script chunk spans multiple spine segments that cannot be grouped under one wrapper "
                 f"(first spine text {row['text'][:80]!r}): {reason}. Layout inside {where}: "
-                f"{' + '.join(layout)}. Re-split the chunk or use Qwen mode.")
-        n = 1
-        while f"aa2-g-{n:04d}" in assigned:
-            n += 1
-        wrapper_id = f"aa2-g-{n:04d}"
-        assigned.add(wrapper_id)
-        wrapper = ET.Element(f"{{{XHTML_NS}}}div", {"id": wrapper_id})
+                f"{' + '.join(layout)}.{structure} Re-split the chunk or use Qwen mode.")
+        wrapper = ET.Element(f"{{{XHTML_NS}}}div")
         first, last = positions[0], positions[-1]
         for child in children[first:last + 1]:
             parent.remove(child)
@@ -2738,11 +2801,7 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
             parents[child] = wrapper
         parent.insert(first, wrapper)
         parents[wrapper] = parent
-        out.append({"fragment": wrapper_id, "text": " ".join(member["text"] for member in group),
-                     "segment_index": row["segment_index"],
-                     "chunk_indexes": list(row["chunk_indexes"]),
-                     "start_frame": row["start_frame"], "end_frame": row["end_frame"],
-                     "span_group": row["span_group"]})
+        out.append(dict(combined, fragment=_prepare_group_target(wrapper)))
     return out
 
 
@@ -4389,12 +4448,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 row["fragment"] = frag
         # ElementTree drops the default namespace prefix on attributes
         # too. A qualified h:id would then collide with the SMIL target id.
-        if _get_excluded_tags(mtype) is _XHTML_EXCLUDE:
-            for el in root.iter():
-                for key in list(el.attrib):
-                    if key.startswith(f"{{{XHTML_NS}}}"):
-                        root.set("xmlns:aa2x", XHTML_NS)
-                        el.set("aa2x:" + _local(key), el.attrib.pop(key))
+        for el in root.iter():
+            for key in list(el.attrib):
+                if key.startswith(f"{{{XHTML_NS}}}"):
+                    root.set("xmlns:aa2x", XHTML_NS)
+                    el.set("aa2x:" + _local(key), el.attrib.pop(key))
         xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes

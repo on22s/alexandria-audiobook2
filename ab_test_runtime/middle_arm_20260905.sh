@@ -12,7 +12,7 @@
 # Only seed 20260905. A third arm answers a new question; a second seed adds
 # repeats to one already answered.
 #
-# Resumable: an existing gate artifact is skipped. Never write "rc=$?" after a
+# Resume only from verified selection gates. Never write "rc=$?" after a
 # command substitution - $(date) resets $? (see the repo lint).
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,44 +34,72 @@ export ALEXANDRIA_SIBLING_PYTHON="${ALEXANDRIA_SIBLING_PYTHON:-/home/fakemitch/p
 [ -x "$ALEXANDRIA_SIBLING_PYTHON" ] || { echo "no speechbrain interpreter" >&2; exit 1; }
 echo "interpreter: $PY"; echo "ecapa: $ALEXANDRIA_SIBLING_PYTHON"
 
+GATE_LINES=6
 EPOCHS=6; LR=1e-06; RANK=64; ALPHA=128; ACC=8
 
-mapfile -t ENTRIES <<< "$rows"
+mapfile -t ENTRIES < <(printf '%s' "$rows")
 echo "datasets: ${#ENTRIES[@]}"
 
+failures=0
 for entry in "${ENTRIES[@]}"; do
     IFS=$'\t' read -r dataset zip book <<< "$entry"
-    tag="$(printf '%s' "${dataset%.zip}" | tr -c 'A-Za-z0-9' '_' | cut -c1-60)_s${SEED}"
-    art="$R/ab_test_runtime/experiments/tight_gate__${tag}__middle.json"
-    [ -s "$art" ] && { echo "SKIP $tag"; continue; }
-    # The middle arm is only meaningful beside the two it sits between.
-    if [ ! -s "$R/ab_test_runtime/experiments/tight_gate__${tag}__tight.json" ]; then
-        echo "SKIP $tag - no tight arm to place a middle between yet"
+    plan=$("$PY" app/tight_selection.py plan "$dataset" "$ZIPS/_deduped/$zip" \
+        "$ZIPS/$book" "$SEED" "$GATE_LINES" middle)
+    prc=$?
+    if [ "$prc" -eq 2 ]; then
+        failures=$((failures + 1))
+        echo "SKIP $dataset - planner error" >&2
         continue
+    elif [ "$prc" -ne 0 ]; then
+        exit "$prc"
     fi
-    if [ ! -d "$WORK/$tag/middle" ]; then
+    read -r tag gate_tag build_action pending <<< "$plan"
+    [ -n "$pending" ] || { echo "SKIP $tag"; continue; }
+    art="$R/ab_test_runtime/experiments/tight_gate__${gate_tag}__middle.json"
+    if [ "$build_action" = "build" ]; then
+        "$PY" app/tight_selection.py prepare "$tag" "$ZIPS/_deduped/$zip" \
+            "$ZIPS/$book" "$SEED" middle
+        prep_rc=$?
+        if [ "$prep_rc" -eq 2 ]; then
+            failures=$((failures + 1))
+            echo "SKIP $dataset - prepare error" >&2
+            continue
+        elif [ "$prep_rc" -ne 0 ]; then
+            exit "$prep_rc"
+        fi
         "$PY" -u app/experiments/build_middle_arm.py \
             --trained-zip "$ZIPS/_deduped/$zip" --source-dir "$ZIPS/$book" \
             --embeddings "$EMB" --out "$WORK/$tag" --seed "$SEED" \
             > "/tmp/mid_${tag}_build.log" 2>&1
         brc=$?
         echo "BUILD $tag rc=$brc"
+        if [ "$brc" -ne 0 ]; then
+            failures=$((failures + 1))
+            continue
+        fi
     fi
     [ -d "$WORK/$tag/middle" ] || { echo "SKIP $tag - no middle arm"; continue; }
     out="$WORK/$tag/middle/adapter"
-    if [ ! -f "$out/adapter_model.safetensors" ]; then
+    "$PY" app/tight_selection.py train "$tag" middle \
+        "/tmp/mid_${tag}_train.log" -- \
         "$PY" -u app/train_lora.py --data_dir "$WORK/$tag/middle" \
-            --output_dir "$out" --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
-            --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC" \
-            > "/tmp/mid_${tag}_train.log" 2>&1
-        trc=$?; ts="$(date -Is)"
-        echo "[$ts] TRAIN $tag/middle rc=$trc"
-        [ -f "$out/adapter_model.safetensors" ] || { echo "  no adapter"; continue; }
+        --output_dir "$out" --epochs "$EPOCHS" --lr "$LR" --lora_r "$RANK" \
+        --lora_alpha "$ALPHA" --gradient_accumulation_steps "$ACC"
+    trc=$?
+    if [ "$trc" -eq 2 ] || [ "$trc" -eq 3 ]; then
+        failures=$((failures + 1))
+        continue
+    elif [ "$trc" -ne 0 ]; then
+        exit "$trc"
     fi
     "$PY" -u app/experiments/verify_adapter_identity.py --adapter "$out" \
-        --dataset "$WORK/$tag/middle" --lines 6 --out "$art" \
-        > "/tmp/mid_${tag}_gate.log" 2>&1
+        --dataset "$WORK/$tag/middle" --lines "$GATE_LINES" --out "$art" \
+        > "/tmp/mid_${gate_tag}_gate.log" 2>&1
     grc=$?; gs="$(date -Is)"
-    echo "[$gs] GATE  $tag/middle rc=$grc"
+    echo "[$gs] GATE  $gate_tag/middle rc=$grc"
 done
+if [ "$failures" -ne 0 ]; then
+    echo "FAILED ROWS: $failures" >&2
+    exit 1
+fi
 echo "ALL DONE"

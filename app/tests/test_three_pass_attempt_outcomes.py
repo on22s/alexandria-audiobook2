@@ -147,6 +147,8 @@ class ProviderSplitTests(unittest.TestCase):
                 (500, {'type': 'unsupported_parameter', 'param': 'seed', 'message': 'Rate limited'}),
                 (502, {'code': 'unsupported_parameter', 'param': 'seed',
                        'metadata': {'raw': '{"error":{"type":"rate_limit_error"}}'}}),
+                # The harness appends " private-marker" (or an outer message key
+                # on nested dicts), so these remain ambiguous and verify redaction.
                 (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
                 (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
                 (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
@@ -290,8 +292,10 @@ class ProviderSplitTests(unittest.TestCase):
                 (403, {'code': 'permission_denied'}, {'code': 'insufficient_permissions'}),
                 (401, {'code': 'invalid_api_key'}, {'type': 'session_expired'}),
                 (401, {'code': 'invalid_api_key'}, {'error': {'message': 'Another tenant holds the lease.'}}),
-                (401, {'code': 'invalid_api_key'}, {'message': 'Your access token expired'}),
-                (401, {'type': 'authentication_error'}, {'message': 'The bearer token is invalid'}),
+                (401, {'code': 'invalid_api_key', 'message': 'Your access token expired'},
+                 {'message': 'Your access token expired. Send one document per call.'}),
+                (401, {'type': 'authentication_error', 'message': 'The bearer token is invalid'},
+                 {'message': 'The bearer token is invalid. Try a smaller request.'}),
                 (404, {'code': 'model_not_found', 'message': 'Model amber-v2 does not exist.'},
                  {'message': 'Model amber-v2 does not exist. Warming up.'}),
                 (404, {'code': 'model_not_found', 'message': 'Model does not exist.'},
@@ -308,13 +312,8 @@ class ProviderSplitTests(unittest.TestCase):
             for permanent, error in ((False, {**control, **mixed}), (True, control)):
                 self._check_wire_refusal(status, json.dumps({'error': error}), permanent=permanent)
 
-        # #3365 pins and ambiguous responses must follow the normal split path.
+        # Ambiguous responses must follow the normal split path.
         for status, body in (
-                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
-                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
-                (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
-                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
-                (400, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
                 (401, {'message': 'Invalid API key'}),
                 (404, {'code': 'model_not_found'}),
                 (404, {'code': 'model_not_found', 'message': 'Model warming does not exist.'}),
@@ -323,6 +322,63 @@ class ProviderSplitTests(unittest.TestCase):
                 (500, {'code': 'model_not_found', 'message': 'Model does not exist.'}),
                 (500, {'message': 'reasoning_effort high is not supported.'}),
                 (500, {'message': 'reasoning_effort high is not supported. Engine is compiling.'})):
+            self._check_wire_refusal(status, json.dumps({'error': body}), permanent=False)
+
+    def test_explicit_credential_and_model_refusals_stop_without_split(self):
+        """#3365: credential tokens and model IDs with size-like words still stop."""
+        for status, body in (
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'authentication_error',
+                       'message': 'Your oauth token has expired. Ref 42.'}),
+                (401, {'code': 'invalid_api_key', 'message': 'Your access token expired'}),
+                (401, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
+                (403, {'code': 'permission_denied', 'type': 'permission_error',
+                       'message': 'Your API key has been revoked.'}),
+                (422, {'type': 'authentication_error', 'message': 'The bearer token is invalid'}),
+                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist.'}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist'}),
+                (400, {'code': 'model_not_found',
+                       'message': "The model 'max-window-token-limit-v2' does not exist."}),
+                (404, {'code': 'model_not_found', 'message': 'Model context-length-128k does not exist.'}),
+                (422, {'code': 'model_not_found', 'message': 'Model token_limit_max_length does not exist'}),
+                (500, {'code': 'invalid_api_key', 'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'invalid_request_error',
+                       'message': 'Your access token expired.'}),
+                (403, {'code': 'permission_denied', 'type': 'invalid_request_error',
+                       'message': 'Your API key has been revoked.'}),
+                (400, {'code': 'unsupported_parameter', 'param': 'reasoning_effort', 'message': ''})):
+            self._check_wire_refusal(status, json.dumps({'error': body}), permanent=True)
+
+        # Real size, transient, mixed, wrong-code, and empty non-401/403 controls still split.
+        for status, body in (
+                (400, {'code': 'context_length_exceeded', 'message': 'Maximum context length exceeded'}),
+                (502, {'code': 'context_length_exceeded', 'message': 'Maximum context length exceeded'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Maximum context length exceeded'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired. Send one document per call.'}),
+                (400, {'code': 'invalid_api_key', 'type': 'permission_error',
+                       'message': 'Your access token expired.'}),
+                (400, {'code': 'invalid_api_key', 'param': 'max_tokens',
+                       'message': 'Your access token expired.'}),
+                (404, {'code': 'invalid_api_key', 'message': 'Bad credential.'}),
+                (404, {'code': 'unsupported_parameter', 'param': 'seed'}),
+                (502, {'code': 'invalid_api_key', 'message': ''}),
+                (400, {'code': 'model_not_found', 'message': 'Model long-context-demo does not exist. Warming up.'}),
+                (400, {'code': 'model_not_found', 'message': 'Model endpoint does not exist.'}),
+                (502, {'error': {'code': 'invalid_api_key', 'message': 'This token expired.'}, 'message': 'outer'}),
+                (400, {'code': 'invalid_api_key', 'message': 'Your access token expired..'}),
+                (401, {'code': 'unsupported_parameter', 'param': 'seed', 'message': ''}),
+                (401, {'code': 'unsupported_parameter', 'param': 'seed', 'message': 'Seed is not supported.'}),
+                (401, {'code': 'unsupported_parameter', 'param': 'reasoning_effort', 'message': ''}),
+                (401, {'code': 'unsupported_parameter', 'param': 'reasoning_effort',
+                       'message': 'reasoning_effort high is not supported.'}),
+                (403, {'code': 'unsupported_parameter', 'param': 'seed', 'message': ''}),
+                (403, {'code': 'unsupported_parameter', 'param': 'seed', 'message': 'Seed is not supported.'}),
+                (403, {'code': 'unsupported_parameter', 'param': 'reasoning_effort', 'message': ''}),
+                (403, {'code': 'unsupported_parameter', 'param': 'reasoning_effort',
+                       'message': 'reasoning_effort high is not supported.'})):
             self._check_wire_refusal(status, json.dumps({'error': body}), permanent=False)
 
     def test_only_numeric_references_are_inert(self):
@@ -368,32 +424,118 @@ class ProviderSplitTests(unittest.TestCase):
     def test_unreadable_refusal_is_not_evidence_for_stopping(self):
         raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
         self._check_wire_refusal(502, raw, permanent=True, sdk_retries=1, app_retries=0)
-        for stage in ('read', 'json'):
+        for stage in ('stream_error', 'json'):
             with self.subTest(stage=stage):
-                self._check_wire_refusal(502, raw, permanent=False, retry=True, sdk_retries=1,
+                self._check_wire_refusal(502, raw if stage == 'stream_error' else b'{"error":',
+                                         permanent=False, retry=True, sdk_retries=1,
                                          app_retries=0, broken_stage=stage)
 
-    def test_unread_502_reaches_the_sdk_retry_without_a_body_read(self):
-        # Main closes an unread retryable 502 and retries. A slow error body
-        # must not delay that retry or use up its read timeout.
-        iterated = []
+    def test_slow_unread_502_reaches_the_sdk_retry_within_bound(self):
+        # Real HTTP/1.1 stalled 502 peeks synchronously with a bounded socket
+        # timeout (zero daemon threads, immediate server EOF on close) and
+        # arbitrary non-socket generator streams are never entered.
+        import socket
+        import threading
+        import time
 
-        class StalledBody(httpx2.SyncByteStream):
+        req_count = [0]
+        release_stall = threading.Event()
+        server_saw_eof = []
+        created_threads = []
+        real_thread = threading.Thread
+
+        def track_thread(*args, **kwargs):
+            thread = real_thread(*args, **kwargs)
+            created_threads.append(thread)
+            return thread
+
+        def stall_handler(conn, req_index, _body):
+            req_count[0] += 1
+            if req_index % 2 == 1:
+                conn.sendall(
+                    b'HTTP/1.1 502 Bad Gateway\r\n'
+                    b'Content-Type: application/json\r\n'
+                    b'Content-Length: 60\r\n\r\n'
+                )
+                conn.settimeout(0.05)
+                t0 = time.monotonic()
+                eof_at = None
+                while not release_stall.is_set() and time.monotonic() - t0 < 3.0:
+                    try:
+                        if conn.recv(1) == b'':
+                            eof_at = time.monotonic() - t0
+                            break
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        eof_at = time.monotonic() - t0
+                        break
+                server_saw_eof.append(eof_at)
+            else:
+                payload = json.dumps({'choices': [{'index': 0, 'finish_reason': 'stop',
+                    'message': {'role': 'assistant', 'content': '[{"type":"NARRATOR","text":"ok"}]'}}]}).encode()
+                conn.sendall(
+                    f'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                    f'Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n'.encode()
+                    + payload
+                )
+
+        srv, port, stop, server_threads = self._start_tcp_http_server(stall_handler)
+        try:
+            import llm_provider
+            elapsed_list = []
+            with patch('time.sleep'), \
+                    patch.object(threading, 'Thread', side_effect=track_thread), \
+                    OpenAI(api_key='fixture', max_retries=1, timeout=4.0,
+                           base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._should_stream_response_body = Mock(return_value=True)
+                for _ in range(3):
+                    started = time.monotonic()
+                    with llm_provider.apply_script_split_policy():
+                        llm_provider.begin_script_attempt()
+                        resp = client.chat.completions.create(
+                            model='fixture',
+                            messages=[{'role': 'user', 'content': 'hi'}],
+                        )
+                    elapsed_list.append(time.monotonic() - started)
+                    self.assertTrue(resp.choices)
+            # Only the server's accept/handler threads may be spawned — zero peek threads.
+            peek_threads = [t for t in created_threads if 'peek' in (t.name or '')]
+            self.assertEqual([], peek_threads)
+            # 1 accept thread + 1 handler thread per TCP connection (no extra client threads).
+            self.assertEqual(req_count[0], len([t for t in created_threads if t.name != 'accept']))
+            self.assertEqual(6, req_count[0])
+            self.assertTrue(all(elapsed < 1.0 for elapsed in elapsed_list), elapsed_list)
+            self.assertEqual(3, len(server_saw_eof))
+            self.assertTrue(all(eof is not None and eof < 1.0 for eof in server_saw_eof), server_saw_eof)
+        finally:
+            release_stall.set()
+            stop.set()
+            srv.close()
+            for t in server_threads:
+                t.join(2.0)
+
+        class QuickRelayBody(httpx2.SyncByteStream):
             def __iter__(self):
-                iterated.append(True)
-                yield b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+                raise AssertionError('arbitrary SyncByteStream must not be entered during peek')
+
+        class BlockingBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                raise AssertionError('arbitrary blocking SyncByteStream must not be entered')
 
         for phase in ('segment', 'attribute'):
-            with self.subTest(phase=phase):
-                iterated.clear()
-                calls, attempts = self._run_streamed_502(phase, None, None, body=StalledBody, once=True)
-                self.assertEqual([2, 2], calls)
-                self.assertEqual([], iterated)
-                self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+            for label, factory in (('quick', QuickRelayBody), ('blocking', BlockingBody)):
+                with self.subTest(phase=phase, body=label):
+                    started = time.monotonic()
+                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory, once=True)
+                    elapsed = time.monotonic() - started
+                    self.assertEqual([2, 2], calls)
+                    self.assertLess(elapsed, 1.0)
+                    self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
 
     def test_unread_502_close_failure_stays_an_app_failure(self):
-        # A close failure while the SDK discards the unread body is recorded,
-        # as on main, and the app (not a second SDK request) recovers.
+        # Arbitrary SyncByteStream generators are never entered during peek, so
+        # close() runs exactly once with no GeneratorExit or double-close.
         events = []
 
         class ClosingBody(httpx2.SyncByteStream):
@@ -415,6 +557,36 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(['api_error'], [a['outcome'] for a in attempts
                                                  if a['outcome'] != 'accepted'])
 
+        close_events = []
+
+        class OversizedCloseErrorStream(httpx2.SyncByteStream):
+            def __iter__(self):
+                try:
+                    yield b'A' * 5000
+                    yield b'B' * 5000
+                except BaseException as exc:
+                    close_events.append(f'iter_baseexc:{type(exc).__name__}')
+                    self.close()
+                    raise
+
+            def close(self):
+                close_events.append('close_called')
+                raise httpx2.CloseError('close boom on oversized')
+
+        import llm_provider
+        stderr_buf = io.StringIO()
+        with patch('time.sleep'), contextlib.redirect_stderr(stderr_buf), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1',
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(
+                           lambda req: httpx2.Response(502, stream=OversizedCloseErrorStream())))) as client:
+            client._should_stream_response_body = Mock(return_value=True)
+            with llm_provider.apply_script_split_policy():
+                llm_provider.begin_script_attempt()
+                with self.assertRaises(httpx2.CloseError):
+                    client.chat.completions.create(model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+        self.assertEqual(['close_called'], close_events)
+        self.assertEqual('', stderr_buf.getvalue())
+
     def test_declined_sdk_retry_keeps_the_body_read_error(self):
         # A failed refusal read must not replace the SDK's own body-read error.
         expected = {
@@ -432,18 +604,798 @@ class ProviderSplitTests(unittest.TestCase):
                     self.assertEqual(sizes, calls)
                     self.assertEqual(categories, [a['error_category'] for a in attempts
                                                   if a['outcome'] != 'accepted'])
-        # An unread exact seed refusal is not read before the SDK retry, as on
-        # main. The retried reply is the attempt's second wire request, so it
-        # cannot prove the first was a refusal and the app subdivides as main
-        # does. Buffered exact refusals still stop after one request.
+        # #3373: an unread exact seed refusal behind one SDK retry stops after
+        # the first request for both real HTTP/1.1 TCP streams and ByteStream.
         raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
         for phase in ('segment', 'attribute'):
-            with self.subTest(phase=phase, control='seed'):
-                calls, _ = self._run_streamed_502(phase, None, None, raw=raw)
-                self.assertEqual([2, 2, 2, 2, 1, 1], calls)
+            with self.subTest(phase=phase, control='seed_bytestream'):
+                calls, attempts = self._run_streamed_502(
+                    phase, None, None, body=lambda: httpx2.ByteStream(raw))
+                self.assertEqual([2], calls)
+                self.assertTrue(attempts[0].get('permanent'))
+                self.assertEqual('error.llm.unsupported_parameter', attempts[0].get('message_key'))
+            with self.subTest(phase=phase, control='seed_tcp'):
+                calls, attempts = self._run_tcp_streamed_502(phase, 502, [raw])
+                self.assertEqual([2], calls)
+                self.assertTrue(attempts[0].get('permanent'))
+                self.assertEqual('error.llm.unsupported_parameter', attempts[0].get('message_key'))
+
+    def test_streamed_refusal_bounded_peek_protections(self):
+        import gzip
+        import llm_provider
+
+        seed_raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        bom_seed_raw = b'\xef\xbb\xbf' + seed_raw
+        effort_raw = (b'{"error":{"code":"unsupported_parameter","param":"reasoning_effort",'
+                      b'"message":"reasoning_effort high is not supported."}}')
+        nested_auth_raw = b'{"error":{"error":{"code":"invalid_api_key","message":"This token expired."}}}'
+        relay_raw = b'{"error":{"code":"relay_unavailable","message":"The relay is saturated."}}'
+
+        for label, status, chunks, expected_key in (
+                ('effort_502', 502, [effort_raw], 'error.llm.unsupported_parameter'),
+                ('effort_500', 500, [effort_raw], 'error.llm.effort_unsupported'),
+                ('nested_auth_502', 502, [nested_auth_raw], 'error.llm.auth'),
+                ('multichunk_seed_502', 502, [seed_raw[:25], seed_raw[25:]], 'error.llm.unsupported_parameter'),
+                ('bom_split_seed_502', 502, [bom_seed_raw[:2], bom_seed_raw[2:15], bom_seed_raw[15:]],
+                 'error.llm.unsupported_parameter')):
+            for phase in ('segment', 'attribute'):
+                with self.subTest(case=label, phase=phase):
+                    calls, attempts = self._run_tcp_streamed_502(phase, status, chunks)
+                    self.assertEqual([2], calls)
+                    self.assertTrue(attempts[0].get('permanent'))
+                    self.assertEqual(expected_key, attempts[0].get('message_key'))
+
+        oversized = b' ' * 9000 + seed_raw
+        gzip_iterated = []
+
+        class GzipSeedBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                gzip_iterated.append(True)
+                yield gzip.compress(seed_raw)
+
+        bad_bodies = (
+            ('oversized_body', lambda: httpx2.ByteStream(oversized), {}),
+            ('oversized_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': '9000'}),
+            ('negative_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': '-1'}),
+            ('bad_cl', lambda: httpx2.ByteStream(seed_raw), {'content-length': 'abc'}),
+            ('gzip', GzipSeedBody, {'content-encoding': 'gzip'}),
+            ('retry_after', lambda: httpx2.ByteStream(seed_raw), {'retry-after': '1'}),
+            ('retry_after_ms', lambda: httpx2.ByteStream(seed_raw), {'retry-after-ms': '500'}),
+            ('invalid_json', lambda: httpx2.ByteStream(b'{bad'), {}),
+            ('duplicate_key', lambda: httpx2.ByteStream(
+                b'{"error":{"code":"unsupported_parameter","param":"max_tokens","param":"seed"}}'), {}),
+            ('deep_json', lambda: httpx2.ByteStream(
+                b'{"error":{"detail":' + b'[' * 1100 + b'{}' + b']' * 1100 + b'}}'), {}),
+            ('invalid_utf8', lambda: httpx2.ByteStream(
+                b'{"error":{"code":"unsupported_parameter","param":"seed","message":"\xff"}}'), {}),
+        )
+        for label, factory, headers in bad_bodies:
+            with self.subTest(case=label):
+                gzip_iterated.clear()
+                calls, attempts = self._run_streamed_502('segment', None, None, body=factory,
+                                                         headers=headers, once=True)
+                self.assertEqual([2, 2], calls)
+                self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+                if label == 'gzip':
+                    self.assertEqual([], gzip_iterated)
+
+        # Real TCP oversized chunked body is never misclassified as a refusal.
+        calls, attempts = self._run_tcp_streamed_502(
+            'segment', 502, [seed_raw, b' ' * 9000], once=True)
+        self.assertEqual([2, 2], calls)
+        self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+
+        # Mixed retry sequence (transient first, exact refusal second) still
+        # follows the retry-history rule rather than treating request 2 as request 1.
+        seq = iter([relay_raw, seed_raw, seed_raw])
+        calls, _ = self._run_streamed_502('segment', None, None, body=lambda: httpx2.ByteStream(next(seq)))
+        self.assertEqual([2, 2, 2, 1, 1], calls)
+
+        # Already-consumed 502 uses the buffered check; unread refusal closes the
+        # stream and keeps its exact body; unread non-refusal leaves _content unset
+        # and stays open so close() or read() releases the stream exactly once.
+        with llm_provider.apply_script_split_policy(), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1') as client:
+            consumed = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+            consumed.read()
+            self.assertFalse(client._should_retry(consumed))
+            unread_refusal = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+            self.assertIs(False, client._should_retry(unread_refusal))
+            self.assertTrue(unread_refusal.is_stream_consumed)
+            self.assertTrue(unread_refusal.is_closed)
+            self.assertEqual(seed_raw, unread_refusal.content)
+            unread_relay = httpx2.Response(502, stream=httpx2.ByteStream(relay_raw))
+            self.assertTrue(client._should_retry(unread_relay))
+            self.assertFalse(unread_relay.is_closed)
+            self.assertFalse(hasattr(unread_relay, '_content'))
+            self.assertEqual(relay_raw, unread_relay.read())
+            self.assertTrue(unread_relay.is_closed)
+
+    def test_streamed_refusal_boundary_and_header_guards(self):
+        """Pin header, size, stream-shape, replay, pool, timeout, and deadline guards."""
+        import socket
+        import time
+        import llm_provider
+        from openai._base_client import _RequestBodyReplay
+
+        seed_raw = b'{"error":{"code":"unsupported_parameter","param":"seed"}}'
+        exact_8192 = seed_raw + b' ' * (8192 - len(seed_raw))
+        over_8193 = seed_raw + b' ' * (8193 - len(seed_raw))
+
+        class NotSyncStream:
+            def __iter__(self):
+                yield seed_raw
+
+        class SubclassByteStream(httpx2.ByteStream):
+            pass
+
+        with llm_provider.apply_script_split_policy(), \
+                OpenAI(api_key='fixture', max_retries=1, base_url='http://provider.test/v1') as client:
+            self.assertIsNone(llm_provider.read_script_refusal(
+                SimpleNamespace(status_code=503, body=json.loads(seed_raw))))
+            closed_retry_after = httpx2.Response(502, headers={'retry-after': '1'}, content=seed_raw)
+            self.assertIsNone(llm_provider.read_script_refusal(closed_retry_after))
+
+            retry_true_headers = httpx2.Headers([(b'x-should-retry', b'true')])
+            unread_retry_true = httpx2.Response(502, headers=retry_true_headers, stream=httpx2.ByteStream(seed_raw))
+            self.assertIs(True, client._should_retry(unread_retry_true))
+            self.assertFalse(unread_retry_true.is_closed)
+            unread_retry_true.close()
+
+            unread_503 = httpx2.Response(503, stream=httpx2.ByteStream(seed_raw))
+            self.assertIs(True, client._should_retry(unread_503))
+            self.assertFalse(unread_503.is_closed)
+            unread_503.close()
+
+            for header, value in (('retry-after', '0'), ('retry-after-ms', '0')):
+                with self.subTest(zero_header=header):
+                    resp = httpx2.Response(502, headers={header: value}, stream=httpx2.ByteStream(seed_raw))
+                    self.assertIs(False, client._should_retry(resp))
+                    self.assertTrue(resp.is_stream_consumed)
+                    self.assertTrue(resp.is_closed)
+
+        # Stream-shape, content-encoding, content-length, and byte-cap boundaries.
+        consumed = httpx2.Response(502, stream=httpx2.ByteStream(seed_raw))
+        consumed.read()
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(consumed))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            SimpleNamespace(is_stream_consumed=False, stream=NotSyncStream(), headers={})))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, stream=SubclassByteStream(seed_raw))))
+
+        # Non-HTTP/1.1 httpcore-like wrapper is never peeked.
+        class NonH11CoreStream(httpx2.SyncByteStream):
+            def __iter__(self):
+                raise AssertionError('non-HTTP/1.1 pool stream must not be entered')
+
+        class FakeBoundStream(httpx2.SyncByteStream):
+            def __init__(self, inner):
+                self._httpcore_stream = inner
+
+            def __iter__(self):
+                yield from self._httpcore_stream
+
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, stream=FakeBoundStream(NonH11CoreStream()))))
+
+        identity_headers = httpx2.Headers([(b'content-encoding', b' IDENTITY ')])
+        self.assertEqual(seed_raw, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers=identity_headers, stream=httpx2.ByteStream(seed_raw))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-encoding': 'zstd'}, stream=httpx2.ByteStream(seed_raw))))
+        self.assertEqual(seed_raw, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': str(len(seed_raw))}, stream=httpx2.ByteStream(seed_raw))))
+        self.assertEqual(b'', llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '0'}, stream=httpx2.ByteStream(b''))))
+        self.assertEqual(exact_8192, llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '8192'}, stream=httpx2.ByteStream(exact_8192))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-length': '8193'}, stream=httpx2.ByteStream(over_8193))))
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, stream=httpx2.ByteStream(over_8193))))
+
+        # _PrefixReplayStream replays chunks then delegates remaining reads and single close.
+        import h11
+
+        def make_conn(raw_reads, *, req_read_timeout=None, initial_bytes=b'', their_state=None):
+            h11_conn = h11.Connection(h11.CLIENT)
+            h11_conn.send(h11.Request(method='POST', target='/v1/chat',
+                                      headers=[('host', 'x'), ('content-length', '2')]))
+            h11_conn.send(h11.Data(data=b'{}'))
+            h11_conn.send(h11.EndOfMessage())
+            if initial_bytes:
+                h11_conn.receive_data(initial_bytes)
+                h11_conn.next_event()  # consume Response header event
+            if their_state is not None:
+                h11_conn._cstate.states[h11.SERVER] = their_state
+
+            timeout_calls = []
+            read_calls = []
+            sock_box = SimpleNamespace(
+                _timeout=4.0,
+                gettimeout=lambda: sock_box._timeout,
+                settimeout=lambda value: (timeout_calls.append(value), setattr(sock_box, '_timeout', value)),
+            )
+            read_iter = iter(raw_reads)
+
+            def fake_read(_max_bytes, timeout=None):
+                read_calls.append(timeout)
+                item = next(read_iter, b'')
+                if isinstance(item, BaseException):
+                    raise item
+                return item
+
+            net = SimpleNamespace(
+                read=fake_read,
+                get_extra_info=lambda name: sock_box if name == 'socket' else None,
+            )
+            conn = SimpleNamespace(_h11_state=h11_conn, _network_stream=net, READ_NUM_BYTES=65536)
+            extensions = {} if req_read_timeout is None else {'timeout': {'read': req_read_timeout}}
+            http11_stream = SimpleNamespace(_request=SimpleNamespace(extensions=extensions))
+            return http11_stream, conn, sock_box, timeout_calls, read_calls
+
+        replay_events = []
+
+        class RemainingStream(httpx2.SyncByteStream):
+            elapsed = 'elapsed-marker'
+
+            def __iter__(self):
+                replay_events.append('iter_remaining')
+                yield b'tail'
+
+            def close(self):
+                replay_events.append('close')
+
+        replay = llm_provider._PrefixReplayStream(RemainingStream(), [b'head'], eof=False)
+        self.assertEqual('elapsed-marker', replay.elapsed)
+        self.assertEqual([b'head', b'tail'], list(replay))
+        replay.close()
+        self.assertEqual(['iter_remaining', 'close'], replay_events)
+
+        replay_events.clear()
+        replay_eof = llm_provider._PrefixReplayStream(RemainingStream(), [b'only'], eof=True)
+        self.assertEqual([b'only'], list(replay_eof))
+        replay_eof.close()
+        self.assertEqual(['close'], replay_events)
+
+        class PlainStream(httpx2.SyncByteStream):
+            def __iter__(self):
+                return iter(())
+
+        self.assertIsNone(llm_provider._PrefixReplayStream(PlainStream(), [], eof=True).elapsed)
+        with self.assertRaises(TypeError):
+            llm_provider._PrefixReplayStream(PlainStream(), [], True)
+
+        # Direct _iter_wrapped_streams cycle and termination guards.
+        import itertools
+        leaf = SimpleNamespace()
+        self.assertEqual([leaf], list(itertools.islice(llm_provider._iter_wrapped_streams(leaf), 5)))
+        cyc_a = SimpleNamespace()
+        cyc_b = SimpleNamespace(_stream=cyc_a)
+        cyc_a._stream = cyc_b
+        self.assertEqual([cyc_a, cyc_b], list(itertools.islice(llm_provider._iter_wrapped_streams(cyc_a), 5)))
+
+        # Direct _find_http11_stream and _find_in_memory_bytestream negative guards.
+        valid_h11 = make_conn([])[1]._h11_state
+        valid_net = SimpleNamespace(read=lambda _n, timeout=None: b'')
+        for label, bad_conn in (
+                ('no_h11', SimpleNamespace(_network_stream=valid_net, READ_NUM_BYTES=65536)),
+                ('no_read', SimpleNamespace(_h11_state=valid_h11, _network_stream=SimpleNamespace(), READ_NUM_BYTES=65536)),
+                ('no_read_num_bytes', SimpleNamespace(_h11_state=valid_h11, _network_stream=valid_net))):
+            with self.subTest(bad_http11_conn=label):
+                self.assertIsNone(llm_provider._find_http11_stream(SimpleNamespace(_connection=bad_conn)))
+        bad_bs = httpx2.ByteStream((b'x' for _ in ()))
+        self.assertIsNone(llm_provider._find_in_memory_bytestream(bad_bs))
+
+        # Direct unit check: _read_bounded_script_response_body wraps completed HTTP/1.1
+        # streams in _PrefixReplayStream(eof=True) without issuing another network read.
+        h_done, conn_done, _, _, done_reads = make_conn(
+            [AssertionError('must not read after EndOfMessage')],
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\n\r\n{}')
+
+        class DoneHttp11Stream(httpx2.SyncByteStream):
+            _connection = conn_done
+            _request = h_done._request
+
+            def __iter__(self):
+                raise AssertionError('must not re-enter completed HTTP/1.1 stream')
+
+        done_resp = httpx2.Response(502, stream=DoneHttp11Stream())
+        self.assertEqual(b'{}', llm_provider._read_bounded_script_response_body(done_resp))
+        self.assertEqual([], done_reads)
+        self.assertIsInstance(done_resp.stream, llm_provider._PrefixReplayStream)
+        self.assertTrue(done_resp.stream._eof)
+
+        # Non-SyncByteStream carrying HTTP/1.1 attributes is rejected before peeking.
+        h_fake, conn_fake, _, _, _ = make_conn(
+            [], initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\n\r\n{}')
+
+        class FakeNotSyncWithH11:
+            _connection = conn_fake
+            _request = h_fake._request
+
+            def __iter__(self):
+                raise AssertionError('non-SyncByteStream must not be entered')
+
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            SimpleNamespace(is_stream_consumed=False, stream=FakeNotSyncWithH11(), headers={})))
+
+        # content-encoding lexicographically below "identity" (e.g. gzip) is rejected on ByteStream.
+        self.assertIsNone(llm_provider._read_bounded_script_response_body(
+            httpx2.Response(502, headers={'content-encoding': 'gzip'}, stream=httpx2.ByteStream(seed_raw))))
+
+        # _read_bounded_script_response_body forwards http11_stream request timeout and
+        # leaves response.stream unwrapped when 0 bytes were read and EOF was not reached.
+        h_zero, conn_zero, _, _, zero_reads = make_conn(
+            [AssertionError('must not read with zero request read timeout')],
+            req_read_timeout=0.0,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+
+        class ZeroTimeoutHttp11Stream(httpx2.SyncByteStream):
+            _connection = conn_zero
+            _request = h_zero._request
+
+            def __iter__(self):
+                raise AssertionError('must not iterate unread stream')
+
+        zero_stream = ZeroTimeoutHttp11Stream()
+        zero_resp = httpx2.Response(502, stream=zero_stream)
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0):
+            self.assertIsNone(llm_provider._read_bounded_script_response_body(zero_resp))
+        self.assertEqual([], zero_reads)
+        self.assertIs(zero_resp.stream, zero_stream)
+
+        # Content-Length: 0 HTTP/1.1 stream (chunks=[], reached_eof=True) is still wrapped with eof=True.
+        h_empty, conn_empty, _, _, empty_reads = make_conn(
+            [AssertionError('must not read after Content-Length: 0')],
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n')
+
+        class EmptyHttp11Stream(httpx2.SyncByteStream):
+            _connection = conn_empty
+            _request = h_empty._request
+
+            def __iter__(self):
+                raise AssertionError('must not re-enter completed empty HTTP/1.1 stream')
+
+        empty_resp = httpx2.Response(502, stream=EmptyHttp11Stream())
+        self.assertEqual(b'', llm_provider._read_bounded_script_response_body(empty_resp))
+        self.assertEqual([], empty_reads)
+        self.assertIsInstance(empty_resp.stream, llm_provider._PrefixReplayStream)
+        self.assertTrue(empty_resp.stream._eof)
+
+        # Real TCP rewind()==False: lossless replay, closed response, zero leaked pool slots.
+        from openai import InternalServerError
+        oversized_9kb = b'{"error":{"message":"' + b'A' * 9000 + b'"}}'
+        small_nonrefusal = b'{"error":{"code":"relay_unavailable","message":"busy"}}'
+        for label, payload in (
+                ('oversized_9kb', oversized_9kb),
+                ('over_8193', over_8193),
+                ('small_nonrefusal', small_nonrefusal)):
+            def chunked_handler(conn, _idx, _body, payload=payload):
+                conn.sendall(
+                    b'HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n'
+                    b'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
+                )
+                for off in range(0, len(payload), 4096):
+                    part = payload[off:off + 4096]
+                    conn.sendall(f'{len(part):x}\r\n'.encode() + part + b'\r\n')
+                conn.sendall(b'0\r\n\r\n')
+
+            srv, port, stop, threads = self._start_tcp_http_server(chunked_handler)
+            try:
+                with self.subTest(rewind_false=label), patch('time.sleep'), \
+                        patch.object(_RequestBodyReplay, 'rewind', return_value=False), \
+                        OpenAI(api_key='fixture', max_retries=1, timeout=3.0,
+                               base_url=f'http://127.0.0.1:{port}/v1') as client:
+                    client._should_stream_response_body = Mock(return_value=True)
+                    with llm_provider.apply_script_split_policy():
+                        llm_provider.begin_script_attempt()
+                        with self.assertRaises(InternalServerError) as caught:
+                            client.chat.completions.create(
+                                model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+                    resp = caught.exception.response
+                    self.assertTrue(hasattr(resp, '_content'), 'non-refusal response body was not read')
+                    self.assertEqual(payload, resp.content)
+                    self.assertTrue(resp.is_closed)
+                    self.assertEqual(0, len(client._client._transport._pool._requests))
+                    self.assertGreaterEqual(resp.elapsed.total_seconds(), 0.0)
+            finally:
+                stop.set()
+                srv.close()
+                for t in threads:
+                    t.join(2.0)
+
+        # Real TCP exact_8192 chunked refusal stops at 1 request.
+        exact_reqs = [0]
+
+        def exact_handler(conn, _idx, _body):
+            exact_reqs[0] += 1
+            conn.sendall(
+                b'HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n'
+                b'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
+            )
+            for part in (exact_8192[:4096], exact_8192[4096:]):
+                conn.sendall(f'{len(part):x}\r\n'.encode() + part + b'\r\n')
+            conn.sendall(b'0\r\n\r\n')
+
+        srv, port, stop, threads = self._start_tcp_http_server(exact_handler)
+        try:
+            with patch('time.sleep'), \
+                    OpenAI(api_key='fixture', max_retries=1, timeout=3.0,
+                           base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._should_stream_response_body = Mock(return_value=True)
+                with llm_provider.apply_script_split_policy():
+                    llm_provider.begin_script_attempt()
+                    with self.assertRaises(InternalServerError) as caught:
+                        client.chat.completions.create(
+                            model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+                self.assertEqual(1, exact_reqs[0])
+                self.assertEqual(exact_8192, caught.exception.response.content)
+                self.assertTrue(caught.exception.response.is_closed)
+                self.assertEqual(0, len(client._client._transport._pool._requests))
+        finally:
+            stop.set()
+            srv.close()
+            for t in threads:
+                t.join(2.0)
+
+        # Real TCP slow-split 502 with rewind()==False preserves both chunks losslessly.
+        part1 = b'{"error":{"code":"relay_unavailable",'
+        part2 = b'"message":"The relay is saturated."}}'
+        full_body = part1 + part2
+
+        def slow_split_handler(conn, _idx, _body):
+            conn.sendall(
+                f'HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n'
+                f'Content-Length: {len(full_body)}\r\nConnection: close\r\n\r\n'.encode()
+            )
+            time.sleep(0.02)
+            conn.sendall(part1)
+            time.sleep(0.35)
+            conn.sendall(part2)
+
+        srv, port, stop, threads = self._start_tcp_http_server(slow_split_handler)
+        try:
+            with patch.object(_RequestBodyReplay, 'rewind', return_value=False), \
+                    OpenAI(api_key='fixture', max_retries=1, timeout=3.0,
+                           base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._should_stream_response_body = Mock(return_value=True)
+                with llm_provider.apply_script_split_policy():
+                    llm_provider.begin_script_attempt()
+                    with self.assertRaises(InternalServerError) as caught:
+                        client.chat.completions.create(
+                            model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+                resp = caught.exception.response
+                self.assertEqual(full_body, resp.content)
+                self.assertTrue(resp.is_closed)
+                self.assertEqual(0, len(client._client._transport._pool._requests))
+        finally:
+            stop.set()
+            srv.close()
+            for t in threads:
+                t.join(2.0)
+
+        # Real TCP Content-Length: 0 keep-alive 502 followed by 200 OK reuses pool cleanly.
+        ok_body = json.dumps({'choices': [{'index': 0, 'finish_reason': 'stop',
+            'message': {'role': 'assistant', 'content': 'ok'}}]}).encode()
+
+        def cl0_keepalive_handler(conn, _idx, _body):
+            conn.sendall(b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n')
+            # Drain second request on the same keep-alive connection.
+            if self._read_http_request(conn) is not None:
+                conn.sendall(
+                    f'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                    f'Content-Length: {len(ok_body)}\r\nConnection: keep-alive\r\n\r\n'.encode()
+                    + ok_body
+                )
+
+        srv, port, stop, threads = self._start_tcp_http_server(cl0_keepalive_handler)
+        try:
+            with patch('time.sleep'), \
+                    OpenAI(api_key='fixture', max_retries=1, timeout=3.0,
+                           base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._should_stream_response_body = Mock(return_value=True)
+                with llm_provider.apply_script_split_policy():
+                    llm_provider.begin_script_attempt()
+                    resp = client.chat.completions.create(
+                        model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+                self.assertEqual('ok', resp.choices[0].message.content)
+                self.assertEqual(0, len(client._client._transport._pool._requests))
+        finally:
+            stop.set()
+            srv.close()
+            for t in threads:
+                t.join(2.0)
+
+        # Real TCP truncated Content-Length and invalid chunk framing preserve RemoteProtocolError.
+        for label, wire in (
+                ('truncated_cl', b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{"err'),
+                ('bad_chunk', b'HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nZZZ\r\n')):
+            def bad_wire_handler(conn, _idx, _body, wire=wire):
+                conn.sendall(wire)
+
+            srv, port, stop, threads = self._start_tcp_http_server(bad_wire_handler)
+            try:
+                with self.subTest(bad_wire=label), patch('time.sleep'), \
+                        patch.object(_RequestBodyReplay, 'rewind', return_value=False), \
+                        OpenAI(api_key='fixture', max_retries=1, timeout=3.0,
+                               base_url=f'http://127.0.0.1:{port}/v1') as client:
+                    client._should_stream_response_body = Mock(return_value=True)
+                    with llm_provider.apply_script_split_policy():
+                        llm_provider.begin_script_attempt()
+                        with self.assertRaises(httpx2.RemoteProtocolError):
+                            client.chat.completions.create(
+                                model='fixture', messages=[{'role': 'user', 'content': 'hi'}])
+                    self.assertEqual(0, len(client._client._transport._pool._requests))
+            finally:
+                stop.set()
+                srv.close()
+                for t in threads:
+                    t.join(2.0)
+
+        # Direct unit checks for _peek_http11_body budget capping, timeout restore,
+        # deadline enforcement after a Data event, and SEND_RESPONSE EOF guard.
+        # Request read timeout shorter than 0.25 caps read budget and restores socket timeout.
+        h_stream, conn, sock_box, timeout_calls, read_calls = make_conn(
+            [socket.timeout('slow')], req_read_timeout=0.05,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        chunks, eof = llm_provider._peek_http11_body(h_stream, conn)
+        self.assertEqual(([], False), (chunks, eof))
+        self.assertEqual(1, len(read_calls))
+        self.assertAlmostEqual(0.05, read_calls[0], delta=0.02)
+        self.assertEqual([4.0], timeout_calls)
+        self.assertEqual(4.0, sock_box._timeout)
+
+        # Request read timeout == 0 avoids network read when h11 needs data (remaining == 0.0).
+        h_stream, conn, _, _, read_calls = make_conn(
+            [b'never'], req_read_timeout=0.0,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0):
+            self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([], read_calls)
+
+        # Clock reaching deadline right after a Data event stops before reading a
+        # second already-buffered Data chunk and returns eof=False.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [], req_read_timeout=0.25,
+            initial_bytes=(b'HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\n\r\n'
+                           b'5\r\nhello\r\n5\r\nworld\r\n'))
+        with patch.object(llm_provider.time, 'monotonic', side_effect=[10.0, 10.25]):
+            chunks, eof = llm_provider._peek_http11_body(h_stream, conn)
+        self.assertEqual(([b'hello'], False), (chunks, eof))
+        self.assertEqual([], read_calls)
+
+        # Empty read while their_state is SEND_RESPONSE stops without feeding EOF to h11.
+        h_stream, conn, _, _, read_calls = make_conn([], their_state=h11.SEND_RESPONSE)
+        self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual(1, len(read_calls))
+        self.assertEqual(h11.SEND_RESPONSE, conn._h11_state.their_state)
+
+        # Negative req_read_timeout is ignored so the default 0.25s budget still runs.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [socket.timeout('slow')], req_read_timeout=-0.5,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        with patch.object(llm_provider.time, 'monotonic', return_value=10.0):
+            self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([0.25], read_calls)
+
+        # If sock.gettimeout() fails with OSError, finally must not call sock.settimeout(None).
+        h_stream, conn, _, timeout_calls, read_calls = make_conn(
+            [socket.timeout('slow')], req_read_timeout=0.05,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        def fail_gettimeout():
+            raise OSError('no timeout')
+        bad_sock = SimpleNamespace(
+            gettimeout=fail_gettimeout,
+            settimeout=lambda value: timeout_calls.append(value),
+        )
+        conn._network_stream.get_extra_info = lambda name: bad_sock if name == 'socket' else None
+        self.assertEqual(([], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual(1, len(read_calls))
+        self.assertEqual([], timeout_calls)
+
+        # Exact 8193-byte HTTP/1.1 body exceeds _SCRIPT_REFUSAL_MAX_BYTES even in one Data event.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [AssertionError('must not read after oversize')],
+            initial_bytes=(f'HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(over_8193)}\r\n\r\n'.encode()
+                           + over_8193))
+        self.assertEqual(([over_8193], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([], read_calls)
+
+        # Clock strictly past deadline right after a Data event stops before the next chunk.
+        h_stream, conn, _, _, read_calls = make_conn(
+            [], req_read_timeout=0.25,
+            initial_bytes=(b'HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\n\r\n'
+                           b'5\r\nhello\r\n5\r\nworld\r\n'))
+        with patch.object(llm_provider.time, 'monotonic',
+                          side_effect=itertools.chain([10.0], itertools.repeat(10.30))):
+            self.assertEqual(([b'hello'], False), llm_provider._peek_http11_body(h_stream, conn))
+        self.assertEqual([], read_calls)
+
+        # h11.PAUSED is treated as EOF without issuing a network read.
+        h_paused, conn_paused, _, _, paused_reads = make_conn(
+            [AssertionError('must not read on PAUSED')])
+        conn_paused._h11_state = SimpleNamespace(next_event=lambda: h11.PAUSED)
+        self.assertEqual(([], True), llm_provider._peek_http11_body(h_paused, conn_paused))
+        self.assertEqual([], paused_reads)
+
+        # Any unexpected h11 event stops immediately with eof=False instead of looping.
+        ev_iter = iter([object()])
+        h_other, conn_other, _, _, other_reads = make_conn(
+            [AssertionError('must not read on unexpected event')])
+        def next_unexpected():
+            try:
+                return next(ev_iter)
+            except StopIteration:
+                raise AssertionError('looped past unexpected h11 event') from None
+        conn_other._h11_state = SimpleNamespace(next_event=next_unexpected)
+        self.assertEqual(([], False), llm_provider._peek_http11_body(h_other, conn_other))
+        self.assertEqual([], other_reads)
+
+        # Clock strictly past deadline on NEED_DATA avoids calling network_stream.read().
+        h_past, conn_past, _, _, past_reads = make_conn(
+            [AssertionError('must not read when remaining < 0')],
+            req_read_timeout=0.25,
+            initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 50\r\n\r\n')
+        with patch.object(llm_provider.time, 'monotonic', side_effect=[10.0, 10.30]):
+            self.assertEqual(([], False), llm_provider._peek_http11_body(h_past, conn_past))
+        self.assertEqual([], past_reads)
+
+        # Empty read while their_state is SEND_BODY feeds EOF to h11 so close-delimited body completes.
+        h_close, conn_close, _, _, close_reads = make_conn(
+            [b''], initial_bytes=b'HTTP/1.1 502 Bad Gateway\r\n\r\n{}')
+        self.assertEqual(([b'{}'], True), llm_provider._peek_http11_body(h_close, conn_close))
+        self.assertEqual(1, len(close_reads))
+
+        # Non-empty read while their_state is SEND_RESPONSE is still passed to receive_data().
+        received_send_resp = []
+        h_sr, conn_sr, _, _, sr_reads = make_conn([b'x'])
+        conn_sr._h11_state = SimpleNamespace(
+            their_state=h11.SEND_RESPONSE,
+            next_event=lambda: h11.PAUSED if received_send_resp else h11.NEED_DATA,
+            receive_data=lambda data: received_send_resp.append(data),
+        )
+        self.assertEqual(([], True), llm_provider._peek_http11_body(h_sr, conn_sr))
+        self.assertEqual(1, len(sr_reads))
+        self.assertEqual([b'x'], received_send_resp)
+
+    @staticmethod
+    def _read_http_request(conn):
+        conn.settimeout(3.0)
+        data = b''
+        while b'\r\n\r\n' not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            data += chunk
+        head, rest = data.split(b'\r\n\r\n', 1)
+        length = 0
+        for line in head.decode('latin-1').split('\r\n')[1:]:
+            if line.lower().startswith('content-length:'):
+                length = int(line.split(':', 1)[1].strip())
+        while len(rest) < length:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            rest += chunk
+        return rest
+
+    @classmethod
+    def _start_tcp_http_server(cls, handler):
+        import socket
+        import threading
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(32)
+        port = srv.getsockname()[1]
+        stop = threading.Event()
+        req_num = [0]
+        threads = []
+
+        def accept_loop():
+            srv.settimeout(0.2)
+            while not stop.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+                def run_conn(c=conn):
+                    try:
+                        body = cls._read_http_request(c)
+                        if body is None:
+                            return
+                        req_num[0] += 1
+                        handler(c, req_num[0], body)
+                    except OSError:
+                        pass
+                    finally:
+                        with contextlib.suppress(OSError):
+                            c.close()
+
+                t = threading.Thread(target=run_conn, name='handler', daemon=True)
+                threads.append(t)
+                t.start()
+
+        accept_thread = threading.Thread(target=accept_loop, name='accept', daemon=True)
+        threads.append(accept_thread)
+        accept_thread.start()
+        return srv, port, stop, threads
+
+    def _run_tcp_streamed_502(self, phase, status, chunks, *, once=False, app_retries=1):
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        calls = []
+        attempts = []
+
+        def handler(conn, _req_index, body):
+            messages = json.loads(body)['messages']
+            prompt = messages[-1]['content']
+            if phase == 'segment':
+                parts = [part for part in self.halves if part in prompt]
+                calls.append(len(parts))
+                reply = [{'type': 'NARRATOR', 'text': part} for part in parts]
+            else:
+                batch = _prompt_batch(prompt)
+                if 'instruct' in messages[0]['content'].lower():
+                    reply = [{'n': row['n'], 'instruct': 'Quiet.'} for row in batch]
+                else:
+                    calls.append(len(batch))
+                    reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
+                             for row in batch]
+            if calls[-1] == 2 and not (once and len(calls) > 1):
+                conn.sendall(
+                    f'HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\n'
+                    f'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n'.encode()
+                )
+                for chunk in chunks:
+                    conn.sendall(f'{len(chunk):x}\r\n'.encode() + chunk + b'\r\n')
+                conn.sendall(b'0\r\n\r\n')
+                return
+            payload = json.dumps({'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': json.dumps(reply)}}]}).encode()
+            conn.sendall(
+                f'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                f'Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n'.encode()
+                + payload
+            )
+
+        srv, port, stop, threads = self._start_tcp_http_server(handler)
+        try:
+            params = LLMGenParams(max_tokens=500, segmentation='llm' if phase == 'segment' else 'quotes',
+                                  structured_output='off', api_retry_limit=app_retries, temperature=0.2,
+                                  retry_initial_delay_seconds=0, retry_max_delay_seconds=0)
+            with patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                    OpenAI(api_key='fixture', max_retries=1, timeout=4.0,
+                           base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._should_stream_response_body = Mock(return_value=True)
+                if phase == 'segment':
+                    try:
+                        tp.segment_chunk_adaptively(client, 'fixture', self.source, params, attempt_sink=attempts)
+                    except tp.PassExhausted:
+                        pass
+                else:
+                    try:
+                        tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
+                                          on_exhaustion='keep', attribute_batch_size=2,
+                                          attribution_attempt_sink=attempts,
+                                          cast=_load_orchestration_fixture_cast(tuple(names.values())))
+                    except tp.PassExhausted:
+                        pass
+        finally:
+            stop.set()
+            srv.close()
+            for t in threads:
+                t.join(2.0)
+        return calls, attempts
 
     def _run_streamed_502(self, phase, header, failure, raw=None, body=None, once=False,
-                          app_retries=1):
+                          app_retries=1, status=502, headers=None):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         class ErrorBody(httpx2.SyncByteStream):
@@ -474,8 +1426,10 @@ class ProviderSplitTests(unittest.TestCase):
                     reply = [{'n': row['n'], 'speaker': names[row.get('head', row.get('text'))]}
                              for row in batch]
             if calls[-1] == 2 and not (once and len(calls) > 1):
-                headers = {} if header is None else {'x-should-retry': header}
-                return httpx2.Response(502, headers=headers, stream=(body or ErrorBody)())
+                req_headers = dict(headers or {})
+                if header is not None:
+                    req_headers['x-should-retry'] = header
+                return httpx2.Response(status, headers=req_headers, stream=(body or ErrorBody)())
             return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                 'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
 
@@ -528,9 +1482,13 @@ class ProviderSplitTests(unittest.TestCase):
                                  for row in batch]
                 if calls[-1] == 2 and (not retry or len(calls) == 1):
                     if broken_stage:
-                        response = httpx2.Response(status, stream=httpx2.ByteStream(raw))
-                        setattr(response, broken_stage, broken)
-                        return response
+                        if broken_stage == 'stream_error':
+                            class FailingStream(httpx2.SyncByteStream):
+                                def __iter__(self):
+                                    broken()
+                                    yield raw
+                            return httpx2.Response(status, stream=FailingStream())
+                        return httpx2.Response(status, stream=httpx2.ByteStream(raw))
                     return httpx2.Response(status, content=raw, headers={'content-type': 'application/json'})
                 return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
@@ -543,6 +1501,28 @@ class ProviderSplitTests(unittest.TestCase):
                            http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client, \
                     contextlib.redirect_stdout(io.StringIO()):
                 if broken_stage:
+                    if broken_stage == 'stream_error':
+                        import llm_provider
+                        real_peek = llm_provider._peek_http11_body
+
+                        def broken_peek(h_stream, conn, broken=broken, real_peek=real_peek):
+                            broken_h11 = SimpleNamespace(
+                                next_event=broken,
+                                their_state=conn._h11_state.their_state,
+                                receive_data=conn._h11_state.receive_data,
+                            )
+                            broken_conn = SimpleNamespace(
+                                _h11_state=broken_h11,
+                                _network_stream=conn._network_stream,
+                                READ_NUM_BYTES=conn.READ_NUM_BYTES,
+                            )
+                            return real_peek(h_stream, broken_conn)
+
+                        with patch.object(llm_provider, '_peek_http11_body', side_effect=broken_peek):
+                            tcp_calls, _ = self._run_tcp_streamed_502(phase, status, [raw], once=True)
+                        self.assertEqual([2, 2], tcp_calls)
+                        broken.assert_called()
+                        continue
                     # Expose the unconsumed error stream to the retry decision.
                     client._should_stream_response_body = Mock(return_value=True)
                 if phase == 'segment':
@@ -555,12 +1535,14 @@ class ProviderSplitTests(unittest.TestCase):
                         with self.assertRaises(tp.PassExhausted):
                             tp.run_three_pass(*args, **options)
                     else:
-                        rows = tp.run_three_pass(*args, **options)
+                        try:
+                            rows = tp.run_three_pass(*args, **options)
+                        except tp.PassExhausted as exc:
+                            self.fail(f'unexpected permanent stop: {exc}')
                         self.assertEqual(list(names.values()), [row['speaker'] for row in rows])
                 self.assertEqual([2] if permanent else ([2, 2] if retry else [2, 1, 1]), calls)
-                if broken_stage:
-                    # The retry decision leaves an unread stream to the SDK, as main does.
-                    broken.assert_not_called()
+                if broken_stage == 'stream_error':
+                    broken.assert_called()
 
     def test_diagnostic_resume_keeps_narration_instruction_after_context_outage(self):
         for south_failed in (False, True):
@@ -726,12 +1708,12 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual(len(failures) + 1, len(calls))
 
     def test_raised_vote_keeps_main_subdivision(self):
-        """A vote that raises leaves later votes unrun, so it cannot prove an outage."""
+        """A vote that receives a reply or non-outage failure still subdivides."""
         for policy in ('keep', 'fail'):
             for votes in (3, 5):
                 for position in range(votes):
                     for diagnostics in (False, True):
-                        for sibling in ('accepted', 'busy', 'malformed', 'offline'):
+                        for sibling in ('accepted', 'busy', 'malformed'):
                             with self.subTest(policy=policy, votes=votes, position=position,
                                               diagnostics=diagnostics, sibling=sibling):
                                 self._check_raised_vote(policy, votes, position, diagnostics, sibling)
@@ -775,8 +1757,10 @@ class ProviderSplitTests(unittest.TestCase):
             checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
             manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
         # Main's path: the window subdivides and each row gets every vote.
+        # When vote 0 disconnects, #3371 checks vote 1 before ruling out an outage.
         pairs = [call for call in calls if call[1] == 2 and call[0] != 'instruct']
-        self.assertEqual(seeds[:position + 1] if sibling == 'accepted' else seeds[:1],
+        expected_pairs = seeds[:2] if position == 0 else (seeds[:position + 1] if sibling == 'accepted' else seeds[:1])
+        self.assertEqual(expected_pairs,
                          list(dict.fromkeys(seed for seed, _ in pairs)))
         self.assertEqual(seeds * 2,
                          [seed for seed, size in calls if size == 1])
@@ -787,34 +1771,172 @@ class ProviderSplitTests(unittest.TestCase):
                          (manifest['status'], checkpoint['stage'], checkpoint.get('failed'),
                           checkpoint['diagnostic_failures']))
 
-    def test_voted_full_outage_still_subdivides_like_main(self):
-        """Pins main: a voted keep/fail window spends one split on a dead provider."""
+    def test_voted_full_outage_stops_without_subdividing(self):
+        """#3371: a voted keep/fail window stops after every vote disconnects."""
+        from tests.test_recovery_validation_matrix import _prompt_batch
+
+        for votes in (2, 3, 5):
+            seeds = tp.vote_seeds(votes)
+            for policy in ('keep', 'fail'):
+                for diagnostics in (False, True):
+                    for api_retry_limit in ((0, 1) if votes == 3 and policy == 'keep' and not diagnostics else (0,)):
+                        calls = []
+
+                        def respond(request, calls=calls):
+                            payload = json.loads(request.content)
+                            calls.append((payload.get('seed'), len(_prompt_batch(payload['messages'][-1]['content']))))
+                            raise httpx2.ConnectError('offline', request=request)
+
+                        with self.subTest(votes=votes, policy=policy, diagnostics=diagnostics,
+                                          api_retry_limit=api_retry_limit), \
+                                tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
+                                contextlib.redirect_stdout(io.StringIO()), \
+                                OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                            output = str(Path(tmp) / 'book.json')
+                            params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
+                                                  api_retry_limit=api_retry_limit,
+                                                  retry_initial_delay_seconds=0, retry_max_delay_seconds=0)
+                            if diagnostics:
+                                rows = tp.run_three_pass(
+                                    client, 'fixture', '"North." "South."', params, 6000,
+                                    on_exhaustion=policy, attribute_batch_size=2, attribution_votes=votes,
+                                    collect_all_failures=True, output_path=output,
+                                    cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+                                self.assertEqual([], rows)
+                                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                                manifest = json.loads(Path(tp.three_pass_manifest_path(output)).read_text())
+                                self.assertEqual('incomplete', manifest['status'])
+                                self.assertEqual([(0, 'api_error'), (1, 'api_error')],
+                                                 [(f['entry'], f['reason']) for f in checkpoint['diagnostic_failures']])
+                            else:
+                                expected_exc = RuntimeError if policy == 'keep' else tp.PassExhausted
+                                with self.assertRaisesRegex(expected_exc, 'attribute LLM unavailable'):
+                                    tp.run_three_pass(
+                                        client, 'fixture', '"North." "South."', params, 6000,
+                                        on_exhaustion=policy, attribute_batch_size=2, attribution_votes=votes,
+                                        output_path=output, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
+                                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
+                                self.assertEqual(('attribute_failed', [0, 1]),
+                                                 (checkpoint['stage'], checkpoint['failed']['indices']))
+                            expected = [(seed, 2) for seed in seeds for _ in range(api_retry_limit + 1)]
+                            self.assertEqual(expected, calls)
+
+    def test_voted_partial_outage_after_first_disconnect_still_subdivides(self):
         from tests.test_recovery_validation_matrix import _prompt_batch
 
         seeds = tp.vote_seeds(3)
-        for policy, expected in (('keep', [(seeds[0], 2)] + [(seed, 1) for seed in seeds]),
-                                 ('fail', [(seeds[0], 2), (seeds[0], 1)])):
+        names = {'North.': 'NELL', 'South.': 'OMAR'}
+        for pattern in (['offline', 'accepted', 'accepted'],
+                        ['offline', 'busy', 'offline'],
+                        ['offline', 'malformed', 'offline'],
+                        ['offline', 'offline', 'accepted']):
+            for policy in ('keep', 'fail'):
+                calls = []
+
+                def respond(request, calls=calls, pattern=pattern):
+                    payload = json.loads(request.content)
+                    batch = _prompt_batch(payload['messages'][-1]['content'])
+                    texts = [row.get('head', row.get('text')) for row in batch]
+                    if 'instruct' in payload['messages'][0]['content'].lower():
+                        calls.append(('instruct', len(texts)))
+                        content = json.dumps([{'n': row['n'], 'instruct': 'Even.'} for row in batch])
+                    else:
+                        seed = payload['seed']
+                        calls.append((seed, len(texts)))
+                        if len(texts) > 1:
+                            action = pattern[seeds.index(seed)]
+                            if action == 'offline':
+                                raise httpx2.ConnectError('offline', request=request)
+                            if action == 'busy':
+                                return httpx2.Response(400, json={'error': {'code': 'resource_busy'}})
+                            if action == 'malformed':
+                                content = 'No array.'
+                            else:
+                                content = json.dumps([{'n': row['n'], 'speaker': names[t]}
+                                                      for row, t in zip(batch, texts, strict=True)])
+                        else:
+                            content = json.dumps([{'n': row['n'], 'speaker': names[t]}
+                                                  for row, t in zip(batch, texts, strict=True)])
+                    return httpx2.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+                        'message': {'role': 'assistant', 'content': content}}]})
+
+                with self.subTest(pattern=pattern, policy=policy), patch('time.sleep'), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
+                               http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                    params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
+                                          api_retry_limit=0)
+                    rows = tp.run_three_pass(
+                        client, 'fixture', '"North." "South."', params, 6000,
+                        on_exhaustion=policy, attribute_batch_size=2, attribution_votes=3,
+                        cast=_load_orchestration_fixture_cast(tuple(names.values())))
+                    self.assertEqual(['NELL', 'OMAR'], [row['speaker'] for row in rows])
+                    self.assertEqual(seeds * 2, [seed for seed, size in calls if size == 1])
+                    stop_at = next(i for i, action in enumerate(pattern) if action != 'offline') + 1
+                    self.assertEqual(seeds[:stop_at],
+                                     list(dict.fromkeys(seed for seed, size in calls if size == 2 and seed != 'instruct')))
+
+        # Direct exhaustion_sink shape guards: partial or missing outage evidence stops immediately.
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        batch = [{'type': 'dialogue', 'text': 'North.'}, {'type': 'dialogue', 'text': 'South.'}]
+        outage = {'outcome': 'api_error', 'transport_failure': True}
+        for label, sinks, expect_calls, expect_observed, expect_sink in (
+                ('all_outage', [[(0, outage), (1, outage)]] * 3, 3, 3, [(0, outage), (1, outage)]),
+                ('missing_pos', [[(0, outage)]], 1, 1, []),
+                ('partial_none', [[(0, outage), (1, outage)], [(0, outage), (1, None)]], 2, 2, []),
+                ('extra_dup', [[(0, outage), (1, outage), (0, outage)]], 1, 1, [])):
             calls = []
+            sink = []
 
-            def respond(request, calls=calls):
-                payload = json.loads(request.content)
-                calls.append((payload.get('seed'), len(_prompt_batch(payload['messages'][-1]['content']))))
-                raise httpx2.ConnectError('offline', request=request)
+            def fake(*args, calls=calls, sinks=sinks, **kwargs):
+                idx = len(calls)
+                calls.append(args[3].seed)
+                kwargs['exhaustion_sink'].extend(sinks[min(idx, len(sinks) - 1)])
+                raise tp.PassExhausted('offline')
 
-            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
-                    contextlib.redirect_stdout(io.StringIO()), \
-                    OpenAI(api_key='fixture', max_retries=0, base_url='http://provider.test/v1',
-                           http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
-                output = str(Path(tmp) / 'book.json')
-                params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off',
-                                      api_retry_limit=0)
-                with self.assertRaises((RuntimeError, tp.PassExhausted)):
-                    tp.run_three_pass(client, 'fixture', '"North." "South."', params, 6000,
-                                      on_exhaustion=policy, attribute_batch_size=2, attribution_votes=3,
-                                      output_path=output, cast=_load_orchestration_fixture_cast(('NELL', 'OMAR')))
-                checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(output)).read_text())
-                self.assertEqual(expected, calls)
-                self.assertEqual(('attribute_failed', [0]), (checkpoint['stage'], checkpoint['failed']['indices']))
+            with self.subTest(direct=label), patch.object(tp, 'attribute_batch', fake), \
+                    self.assertRaises(tp.PassExhausted) as caught:
+                tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
+            self.assertEqual(expect_calls, len(calls))
+            self.assertEqual(expect_observed, caught.exception.votes_observed)
+            self.assertEqual(expect_sink, sink)
+
+        # Direct _is_full_batch_outage boundary checks (size 0, 1, >256, tuple arity).
+        self.assertFalse(tp._is_full_batch_outage([], 0))
+        self.assertTrue(tp._is_full_batch_outage([(0, outage)], 1))
+        self.assertTrue(tp._is_full_batch_outage([(i, outage) for i in range(300)], 300))
+        self.assertFalse(tp._is_full_batch_outage([(0, outage, 'extra'), (1, outage)], 2))
+        self.assertFalse(tp._is_full_batch_outage([(0,), (1, outage)], 2))
+
+        # First vote outage followed by a non-raising vote records the observed vote count.
+        calls = []
+        sink = []
+
+        def outage_then_reply(*args, **kwargs):
+            calls.append(args[3].seed)
+            if len(calls) == 1:
+                kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
+                raise tp.PassExhausted('offline')
+            return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'NELL'},
+                    {'type': 'dialogue', 'text': 'South.', 'speaker': 'OMAR'}]
+
+        with patch.object(tp, 'attribute_batch', outage_then_reply), \
+                self.assertRaises(tp.PassExhausted) as caught:
+            tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
+        self.assertEqual(2, len(calls))
+        self.assertEqual(2, caught.exception.votes_observed)
+        self.assertEqual([], sink)
+
+        # Full outage across all votes with no caller exhaustion_sink still raises cleanly.
+        def always_outage(*args, **kwargs):
+            kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
+            raise tp.PassExhausted('offline')
+
+        with patch.object(tp, 'attribute_batch', always_outage), \
+                self.assertRaises(tp.PassExhausted) as caught:
+            tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3)
+        self.assertEqual(3, caught.exception.votes_observed)
 
     def test_raised_vote_reports_how_many_votes_ran(self):
         """Only a failure on the last configured vote can cover every vote."""
@@ -836,6 +1958,30 @@ class ProviderSplitTests(unittest.TestCase):
                                              params, [], votes=votes, exhaustion_sink=[])
                 self.assertEqual(position + 1, caught.exception.votes_observed)
                 self.assertEqual(tp.vote_seeds(votes)[:position + 1], calls)
+
+    def test_full_outage_does_not_continue_after_prior_fallback(self):
+        """A fallback reply on vote 1 prevents vote 2's outage from deferring to vote 3."""
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off', api_retry_limit=0)
+        batch = [{'type': 'dialogue', 'text': 'North.'}, {'type': 'dialogue', 'text': 'South.'}]
+        outage = {'outcome': 'api_error', 'transport_failure': True}
+        calls = []
+        sink = []
+
+        def fallback_then_full_outage(*args, **kwargs):
+            calls.append(args[3].seed)
+            if len(calls) == 1:
+                kwargs['exhaustion_sink'].append((0, None))
+                return [{'type': 'dialogue', 'text': 'North.', 'speaker': 'UNKNOWN'},
+                        {'type': 'dialogue', 'text': 'South.', 'speaker': 'OMAR'}]
+            kwargs['exhaustion_sink'].extend([(0, outage), (1, outage)])
+            raise tp.PassExhausted('offline')
+
+        with patch.object(tp, 'attribute_batch', fallback_then_full_outage), \
+                self.assertRaises(tp.PassExhausted) as caught:
+            tp.attribute_batch_voted(None, 'fixture', batch, params, [], votes=3, exhaustion_sink=sink)
+        self.assertEqual(tp.vote_seeds(3)[:2], calls)
+        self.assertEqual(2, caught.exception.votes_observed)
+        self.assertEqual([], sink)
 
     def test_voted_fallback_requeues_only_unanimous_outages(self):
         for reply in ('malformed', 'busy'):
@@ -1010,13 +2156,20 @@ class ProviderSplitTests(unittest.TestCase):
                 self.assertEqual('segment_compact' if mode == 'compact' else 'segment', attempt['pass'])
                 self.assertEqual(status, attempt['http_status'])
                 self.assertEqual(sorted(attempt['failure_codes']), failed['failure_codes'])
-                if cause == 'error.llm.auth':
+                if cause.startswith('error.llm.'):
+                    import llm_provider
                     from routers.script import build_recovery_detail
                     detail = build_recovery_detail(checkpoint)
-                    self.assertEqual('error.llm.auth', attempt['message_key'])
-                    self.assertEqual({'category': 'auth', 'http_status': 401, 'outcome': 'api_error',
-                                      'error': None}, detail['last_error'])
-                    self.assertNotIn('error.llm.auth', json.dumps(detail))
+                    expected_error = llm_provider._REASONING_EFFORT_MESSAGES[cause]
+                    self.assertEqual(cause, attempt['message_key'])
+                    self.assertEqual({'category': attempt['error_category'], 'http_status': status,
+                                      'outcome': 'api_error', 'error': expected_error,
+                                      'message_key': cause, 'message_values': {}},
+                                     detail['last_error'])
+                    self.assertEqual(cause, detail['attempts'][0]['message_key'])
+                    self.assertEqual({}, detail['attempts'][0]['message_values'])
+                    self.assertEqual(expected_error, detail['attempts'][0]['error'])
+                    self.assertNotIn('Bad credential.', json.dumps(detail))
 
     def test_smaller_segments_still_recover_size_transient_and_mixed_failures(self):
         for failure in ('context', 'prompt_too_long', 'unfamiliar', 400, 413, 'budget', 429, 500, 'timeout', 'mixed'):
