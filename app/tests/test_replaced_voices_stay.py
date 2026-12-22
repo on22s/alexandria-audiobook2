@@ -175,6 +175,13 @@ class SuggestionTests(VoiceCase):
                 self.assert_refused(self.suggest(), "error.voice.candidates_damaged", character="ANNA", file="voice_config.json")
                 self.assertEqual(before, (self.config.read_bytes(), self.read_done_lines()))
 
+    def test_one_damaged_card_does_not_stop_the_others(self):
+        self.open_book({"ANNA": {**BASS, "candidates": 5}, "NARRATOR": BASS}, ["ANNA", "NARRATOR"])
+        response = self.suggest(name=["ANNA", "NARRATOR"])
+        self.assertEqual((200, ["NARRATOR"]), (response.status_code, response.json()["applied"]))
+        self.assertIn('"ANNA"', *response.json()["warnings"])
+        self.assertEqual(({**BASS, "candidates": 5}, "new"), (self.read_card(), self.read_card("NARRATOR")["adapter_id"]))
+
     def test_a_damaged_cast_gets_no_suggestion(self):
         self.open_card(BASS)
         self.library.write_text('{"casts": {"series": {"members": [1]}}}', encoding="utf-8")

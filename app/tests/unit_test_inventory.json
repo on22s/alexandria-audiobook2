@@ -3240,7 +3240,8 @@
     , "tests.test_cascade_input_identity.CascadeInputIdentityTests.test_matching_width_and_batch_phases_publish_the_bound_gold_rows"
   ]
   , "test_cast_apply_context_js": [
-    "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_stale_matches_and_old_panel_submission_are_refused"
+    "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_both_dialogs_say_that_saved_voices_stay"
+    , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_stale_matches_and_old_panel_submission_are_refused"
   ]
   , "test_cast_apply_keeps_voices": [
     "tests.test_cast_apply_keeps_voices.AliasTests.test_a_spelling_that_cannot_give_a_voice_loses_the_alias"
@@ -17690,6 +17691,7 @@
     , "tests.test_replaced_voices_stay.SuggestionTests.test_a_voice_with_damaged_parts_is_saved_as_it_is"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_every_card_that_keeps_another_voice_is_named"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_nothing_is_saved_when_no_voice_was_chosen"
+    , "tests.test_replaced_voices_stay.SuggestionTests.test_one_damaged_card_does_not_stop_the_others"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_the_cast_gets_the_saved_voice_too"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_the_other_saved_voices_and_versions_keep_their_seed"
     , "tests.test_replaced_voices_stay.SuggestionTests.test_the_same_voice_with_another_reason_is_no_second_voice"

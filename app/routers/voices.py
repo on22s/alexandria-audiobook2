@@ -4110,6 +4110,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
             applied = []
             blocked = []
             cleared = []
+            left_out = []
             def update(current_config):
                 voice_config = copy.deepcopy(current_config)
                 pools = (get_library_pool(lib)[0], get_library_pool(lib, cast_name)[0]) if cast_name else None
@@ -4147,6 +4148,10 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         damaged = True
                     if damaged:
                         file = os.path.basename(VOICE_CONFIG_PATH)
+                        if len(suggestions) > 1:  # one damaged card never stops the others
+                            left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
+                                            f"Restore {file} from a backup, then apply the suggestion again.")
+                            continue
                         raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
                                             f"Restore {file} from a backup, then apply the suggestion again.",
                                        key="error.voice.candidates_damaged", values={"character": character, "file": file})
@@ -4236,7 +4241,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                 atomic_json_write_pair(updated, path, lib, VOICE_LIBRARY_PATH)
 
             _apply_book_voice_update(update, publish=publish_pair if cast_name else None)
-    return {"applied": applied, "count": len(applied), "cleared_overrides": cleared,
+    return {"applied": applied, "count": len(applied), "cleared_overrides": cleared, "warnings": left_out,
             "cast": cast_name, "book_id": book_id,
             "adapter_usage": get_cast_adapter_usage(lib, cast_name, identities)}
 
