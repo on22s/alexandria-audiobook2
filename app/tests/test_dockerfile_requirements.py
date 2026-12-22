@@ -49,7 +49,8 @@ def get_dockerfile_steps(dockerfile, root, ignore_text):
             workdir /= rest.strip()
         elif instruction == "COPY":
             *sources, target = shlex.split(rest)
-            for source in (root / name for name in sources):
+            for source in (path for name in sources
+                           for path in (sorted(root.glob(name)) if "*" in name else [root / name])):
                 for path in get_context_files(source, root, rules):
                     inside = path.relative_to(source) if source.is_dir() else path.name
                     copied[workdir / target / inside if target.endswith("/") else workdir / target] = path
@@ -107,6 +108,14 @@ def get_missing_root_modules(dockerfile, root, ignore_text=""):
     return missing
 
 
+def get_missing_app_files(dockerfile, root, ignore_text=""):
+    """Return the app's modules, pages and prompt files that the image lacks."""
+    *_, (_, _, workdir, copied) = get_dockerfile_steps(dockerfile, root, ignore_text)
+    needed = (path.relative_to(root).as_posix() for pattern in (
+        "app/*.py", "app/routers/*.py", "app/*.txt", "app/static/**/*.*", "*_prompts.txt") for path in root.glob(pattern) if path.is_file())
+    return sorted(path for path in needed if workdir / path not in copied)
+
+
 class DockerfileRequirementTests(unittest.TestCase):
     def setUp(self):
         self.dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -140,6 +149,17 @@ class DockerfileRequirementTests(unittest.TestCase):
 
     def test_the_image_holds_every_root_module_that_its_code_uses(self):
         self.assertEqual({}, get_missing_root_modules(self.dockerfile, ROOT, self.ignore))
+
+    def test_the_image_holds_the_app_and_its_prompts(self):
+        self.assertEqual([], get_missing_app_files(self.dockerfile, ROOT, self.ignore))
+        for ignored in ("app/routers/system.py", "app/utils.py", "app/static/index.html", "persona_prompts.txt"):
+            with self.subTest(ignored=ignored):
+                self.assertEqual([ignored], get_missing_app_files(self.dockerfile, ROOT, f"{self.ignore}\n{ignored}"))
+
+    def test_a_wildcard_copy_is_understood(self):
+        text = self.dockerfile.replace("COPY alexandria_alignment.py", "COPY *.py")
+        self.assertNotEqual(text, self.dockerfile)
+        self.assertEqual({}, get_missing_root_modules(text, ROOT, self.ignore))
 
     def test_a_root_module_without_a_copy_is_reported(self):
         # Each name is left out of the COPY lines in turn. gpu_stats is used by the app itself,
