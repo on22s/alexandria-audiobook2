@@ -6,6 +6,7 @@ import json
 from unittest.mock import patch
 
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
+from core import AppError
 from routers import voices as voice_routes
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_voice_collisions as collisions
@@ -131,6 +132,17 @@ class SuggestionTests(VoiceCase):
                 before = self.config.read_bytes(), self.read_done_lines()
                 self.assert_refused(self.suggest(), "error.voice.candidates_damaged", character="ANNA", file="voice_config.json")
                 self.assertEqual(before, (self.config.read_bytes(), self.read_done_lines()))
+
+    def test_a_damaged_cast_gets_no_suggestion(self):
+        self.open_card(BASS)
+        self.library.write_text('{"casts": {"series": {"members": [1]}}}', encoding="utf-8")
+        before = self.config.read_bytes(), self.library.read_bytes()
+        self.assert_refused(self.suggest(cast="series"), "error.voice.cast_settings_damaged", cast="series")
+        self.assertEqual(before, (self.config.read_bytes(), self.library.read_bytes()))
+        with patch.object(voice_routes, "VOICE_LIBRARY_PATH", str(self.library)), self.assertRaises(AppError) as refused, \
+                patch.object(voice_routes, "_build_lora_candidates", return_value=[{"adapter_id": "new", "type": "lora", "name": "new"}]):
+            voice_routes._suggest_voices_impl(voice_routes.SuggestVoicesRequest(cast="series"))
+        self.assertEqual("error.voice.cast_settings_damaged", refused.exception.message_key)
 
     def test_the_cast_gets_the_saved_voice_too(self):
         self.write_library()

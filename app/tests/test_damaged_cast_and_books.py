@@ -149,6 +149,21 @@ class DamagedMemberTests(LibraryCase):
                 self.get_answer("DELETE", "/api/voice_library/casts/series")
                 self.assertEqual(["other"], [*self.read_library()["casts"]])
 
+    def test_nothing_is_written_to_a_damaged_cast(self):
+        self.write_book({"ANNA": BASS}, ["ANNA"])
+        voice = {"id": "v", "name": "Low", "book_id": "open", "preview": "low.wav"}
+        for cast in (5, {"members": [1]}, {"members": None}):
+            self.library.write_text(json.dumps({"casts": {"series": cast}}), encoding="utf-8")
+            before = self.library.read_bytes()
+            for method, path, body in (
+                    ("POST", "save", {"cast": "series", "characters": ["ANNA"]}),
+                    ("POST", "catalog_member", {"cast": "series", "name": "ANNA", "voice_id": "v"}),
+                    ("DELETE", "casts/series/members/anna", {})):
+                with self.subTest(cast, path=path), patch.object(voice_library, "get_catalog_voice", return_value=voice), \
+                        patch.object(voice_library, "get_voice_clone_config", return_value=BASS):
+                    self.assert_refused(self.send(method, f"/api/voice_library/{path}", **body), "error.voice.cast_settings_damaged", cast="series")
+                    self.assertEqual(before, self.library.read_bytes())
+
     def test_suggestions_work_beside_a_damaged_member(self):
         catalog = [{"adapter_id": item, "type": "lora", "name": item, "gender": "unknown", "age_group": "unknown", "description": ""}
                    for item in ("tenor", "bass")]

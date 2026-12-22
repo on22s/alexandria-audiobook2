@@ -358,6 +358,13 @@ def is_damaged_cast(cast) -> bool:
     return not (isinstance(cast, dict) and isinstance(cast.get("members", {}), dict))
 
 
+def require_readable_cast(lib: dict, cast_name: str) -> None:
+    """Refuse to use or change a cast without a readable set of members, and name it (#3743)."""
+    if is_damaged_cast(lib["casts"][cast_name]):
+        raise AppError(409, f'The saved cast "{cast_name}" is damaged. Delete it on the Voices tab, then create it again.',
+                       key="error.voice.cast_settings_damaged", values={"cast": cast_name})
+
+
 def get_library_pool(lib: dict, cast_name: Optional[str] = None) -> Tuple[dict, dict]:
     """-> (the members that can be read, {key: name} of the damaged ones) of a cast, or of the shared pool.
 

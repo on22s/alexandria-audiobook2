@@ -65,6 +65,7 @@ from core import (
     get_trait_assignment_metadata,
     process_state,
     project_manager,
+    require_readable_cast,
     run_process,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
@@ -3779,6 +3780,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     cast_name = (request.cast or "").strip() or None
     if cast_name and cast_name not in lib["casts"]:
         raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
+    if cast_name:
+        require_readable_cast(lib, cast_name)
     cast_pools = [get_library_pool(lib, cast_name)[0], get_library_pool(lib)[0]] if cast_name else []
     usage = get_cast_adapter_usage(lib, cast_name, identities)
 
@@ -4096,6 +4099,8 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
             lib = _load_voice_library(for_update=bool(cast_name))
             if cast_name and cast_name not in lib["casts"]:
                 raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
+            if cast_name:
+                require_readable_cast(lib, cast_name)
             applied = []
             blocked = []
             cleared = []

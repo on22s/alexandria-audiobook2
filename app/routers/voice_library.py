@@ -38,6 +38,7 @@ from core import (
     get_cast_storage_pool,
     get_library_pool,
     is_damaged_cast,
+    require_readable_cast,
     get_stored_member_key,
     get_member_labels,
     get_member_spelling_list,
@@ -655,9 +656,7 @@ def _get_cast_library(cast_name):
     lib = _load_voice_library()
     if cast_name not in lib["casts"]:
         raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
-    if is_damaged_cast(lib["casts"][cast_name]):
-        raise AppError(409, f'The saved cast "{cast_name}" is damaged. Delete it on the Voices tab, then create it again.',
-                       key="error.voice.cast_settings_damaged", values={"cast": cast_name})
+    require_readable_cast(lib, cast_name)
     return lib
 
 
@@ -821,6 +820,7 @@ def save_catalog_member(request: CatalogMemberRequest):
     def save(lib):
         if cast_name not in lib["casts"]:
             raise HTTPException(status_code=404, detail="Collection not found; create the cast first.")
+        require_readable_cast(lib, cast_name)
         try:
             lifecycle = get_voice_lifecycle(get_casting_marks(get_casting_marks_path(VOICE_LIBRARY_PATH)), request.voice_id)
         except CastingMarksCorrupt as error:
@@ -893,6 +893,7 @@ async def voice_library_delete_member(cast: str, key: str):
         else:
             if cast not in lib["casts"]:
                 raise HTTPException(status_code=404, detail=f"Cast '{cast}' not found.")
+            require_readable_cast(lib, cast)
             pool = lib["casts"][cast].setdefault("members", {})
         if key not in pool:
             raise HTTPException(status_code=404, detail=f"Member '{key}' not found.")
@@ -917,6 +918,7 @@ def _save_voice_library_sync(request):
         book_id = get_active_book_id()
         if cast_name not in lib["casts"]:
             raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found. Create it first.")
+        require_readable_cast(lib, cast_name)
         saved = {"cast": [], "shared": []}
         for char in request.characters:
             config = voice_config.get(char)
