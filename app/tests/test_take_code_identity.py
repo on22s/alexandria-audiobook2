@@ -11,6 +11,7 @@ from functools import lru_cache
 import importlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import textwrap
@@ -24,6 +25,8 @@ import take_code_identity as identity
 
 APP = Path(__file__).resolve().parent.parent
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+SHARED_CLASSES = ('project.ProjectManager.', 'tts.TTSEngine.')
+WEB_LIBRARIES = {'fastapi', 'pydantic', 'starlette'}
 
 
 def get_app_source(name):
@@ -52,18 +55,70 @@ def get_functions(name, tree):
                     yield f'{name}.{node.name}.{item.name}', item
 
 
+def get_import_time_code(name, tree):
+    """Yield (identity key, node) for what else an import runs. Methods and functions are above."""
+    for node in tree.body:
+        for item in node.body if isinstance(node, ast.ClassDef) else [node]:
+            if not isinstance(item, FUNCTIONS):
+                yield f'{name}.<import>', item
+
+
+def walk_import_time_code(node):
+    """Yield every node that runs at import, so not the body of a function."""
+    yield node
+    if isinstance(node, (*FUNCTIONS, ast.Lambda)):
+        parts = [*getattr(node, 'decorator_list', ()), *node.args.defaults, *filter(None, node.args.kw_defaults)]
+    else:
+        parts = ast.iter_child_nodes(node)
+    for part in parts:
+        yield from walk_import_time_code(part)
+
+
+def get_loaded_modules(tree):
+    """Yield (bound name, module, attribute or None) for each import, also through import_module()."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.asname or alias.name.partition('.')[0], alias.name, None
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                yield alias.asname or alias.name, node.module or '', alias.name
+        elif (isinstance(node, ast.Call) and ast.unparse(node.func).endswith(('import_module', '__import__'))
+                and node.args and isinstance(node.args[0], ast.Constant)):
+            yield None, node.args[0].value, None
+
+
+@lru_cache(maxsize=1)
+def get_running_app():
+    """Map each file that the running app can import to (name in the identity, tree). Scripts are not in it."""
+    files = {path.stem: path for folder in (APP.parent, APP) for path in folder.glob('*.py')}
+    files.update(('routers.' + path.stem, path) for path in (APP / 'routers').glob('*.py'))
+    found, queue = {}, ['app']
+    while queue:
+        module = queue.pop()
+        if module not in found:
+            found[module] = files[module].stem, ast.parse(files[module].read_bytes())
+            for _, target, attribute in get_loaded_modules(found[module][1]):
+                # `from . import x` and `from routers import x` both name a file in routers.
+                queue += {target, 'routers.' + target, f'routers.{attribute}'} & files.keys()
+    return found
+
+
 def get_assigned_names(node):
     targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else ()
     return [part.id for target in targets for part in ast.walk(target) if isinstance(part, ast.Name)]
 
 
 def get_changed_targets(node):
-    """Yield what a function assigns, deletes or changes in place, without any [index]."""
+    """Yield what code assigns, deletes or changes in place, without any [index]."""
     changing = {'add', 'append', 'appendleft', 'clear', 'discard', 'extend', 'insert', 'move_to_end', 'pop',
                 'popitem', 'remove', 'reset', 'set', 'setdefault', 'update'}
     module_names = {name for part in ast.walk(node) if isinstance(part, ast.Global) for name in part.names}
     for part in ast.walk(node):
-        if isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute) and part.func.attr in changing:
+        if isinstance(part, ast.Call) and ast.unparse(part.func) in ('setattr', 'delattr'):
+            name = part.args[1].value if isinstance(part.args[1], ast.Constant) else 'computed'
+            target, is_in_place = ast.Attribute(part.args[0], name, ast.Store()), False
+        elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute) and part.func.attr in changing:
             target, is_in_place = part.func.value, True
         elif isinstance(part, (ast.Name, ast.Attribute, ast.Subscript)) and not isinstance(part.ctx, ast.Load):
             target, is_in_place = part, isinstance(part, ast.Subscript)
@@ -73,6 +128,80 @@ def get_changed_targets(node):
             target = target.value
         if is_in_place or not isinstance(target, ast.Name) or target.id in module_names:
             yield target
+
+
+@lru_cache(maxsize=1)
+def get_shared_fields():
+    """The fields of the two objects that outlive a render."""
+    code = get_app_code()
+    fields = {part.attr for key, nodes in code.found.items() if key.startswith(SHARED_CLASSES)
+              for node in nodes for part in ast.walk(node)
+              if isinstance(part, ast.Attribute) and ast.unparse(part.value) == 'self'}
+    return fields - {key.rpartition('.')[2] for key in code.found}
+
+
+def get_state_writers(name, tree):
+    """Return the code outside the identity that writes a variable or a shared field that a render reads."""
+    code, fields, writers = get_app_code(), get_shared_fields(), set()
+    imports = list(get_loaded_modules(tree))
+    modules = {bound for bound, module, attribute in imports if attribute is None and code.modules.get(module)}
+    names = {bound for bound, module, attribute in imports if f'{module}.{attribute}' in code.found}
+    names |= {key.partition('.')[2] for key in code.found if key.startswith(name + '.')}
+    for key, node in (*get_functions(name, tree), *get_import_time_code(name, tree)):
+        if key in code.found or {key, key.rpartition('.')[0]} & code.boundaries:
+            continue
+        for target in get_changed_targets(node):
+            if isinstance(target, ast.Name):
+                is_shared = target.id in names
+            elif isinstance(target, ast.Attribute):
+                owner = ast.unparse(target.value)
+                is_shared = owner in modules | names or target.attr in fields and (
+                    owner != 'self' or key.startswith(SHARED_CLASSES))
+            else:
+                continue
+            if is_shared:
+                writers.add(key)
+    return writers
+
+
+def get_library(module):
+    """Return the name of the library that `module` is in, or None for app code."""
+    name = module.partition('.')[0]
+    is_app = not name or any((folder / name).is_dir() or (folder / (name + '.py')).is_file() for folder in (APP, APP.parent))
+    return None if is_app else name
+
+
+def get_library_changes(name, tree):
+    """Return "code: target" where code outside the identity writes to a library, or calls one at import."""
+    code, changes, imports = get_app_code(), set(), {}
+    for bound, module, attribute in get_loaded_modules(tree):
+        if get_library(module):
+            imports[bound] = get_library(module), attribute is None
+
+    def get_root(node):
+        while isinstance(node, (ast.Attribute, ast.Call, ast.Subscript)):
+            node = node.func if isinstance(node, ast.Call) else node.value
+        return imports.get(getattr(node, 'id', None), (None, False))
+
+    def get_label(node):
+        return re.sub(r'\(.*\)', '()', ast.unparse(node), flags=re.DOTALL)
+
+    for key, node in (*get_functions(name, tree), *get_import_time_code(name, tree)):
+        if key not in code.found:
+            for target in get_changed_targets(node):
+                library, is_module = get_root(target)
+                # os.remove() is a function of a module, not a change in place.
+                if library and not (is_module and isinstance(target, ast.Name)):
+                    changes.add(f'{key}: {get_label(target)}')
+    if code.modules.get(name):
+        return changes  # VALUE_CALLS reviews what a covered file calls.
+    for part in walk_import_time_code(tree):
+        called = [part.func] if isinstance(part, ast.Call) else [
+            item for item in getattr(part, 'decorator_list', ()) if not isinstance(item, ast.Call)]
+        # The web libraries describe routes and settings at import.
+        changes |= {f'{name}.<import>: {get_label(item)}()' for item in called
+                    if (library := get_root(item)[0]) and library not in sys.stdlib_module_names | WEB_LIBRARIES}
+    return changes
 
 
 class RealEditTests(unittest.TestCase):
@@ -109,6 +238,16 @@ class RealEditTests(unittest.TestCase):
         self.assertEqual(get_app_code().get_definitions(), self.read_edited(edit))
         self.assertIn('project.ProjectManager.merge_audio', changed)
 
+    def test_every_import_line_of_a_covered_file_counts(self):
+        """The old identity saw these lines too. Importing a module can change what a render uses."""
+        for name, line in (('tts', 'import soundfile as unused_library'), ('project', 'from project import unused_name'),
+                           ('utils', 'def never_called():\n    import tuning')):
+            def edit(module, tree):
+                if module == name:
+                    tree.body += ast.parse(line).body
+            with self.subTest(line):
+                self.assertNotEqual(get_app_code().get_definitions(), self.read_edited(edit))
+
     def test_every_covered_definition_counts(self):
         def edit(name, tree):
             for _, node in get_functions(name, tree):
@@ -121,7 +260,7 @@ class RealEditTests(unittest.TestCase):
             tree.body += ast.parse('if True:\n    changed = True').body
         edited = self.read_edited(edit)
         unchanged = [key for key, digest in get_app_code().get_definitions().items()
-                     if '.<import ' not in key and edited[key] == digest]
+                     if not key.endswith('.<import lines>') and edited[key] == digest]
         self.assertEqual([], unchanged)
 
     def test_an_audio_edit_in_the_loaded_code_changes_the_digest(self):
@@ -149,6 +288,7 @@ def read_app(files, boundaries=()):
     return identity._CodeWalk(files.get, frozenset(boundaries)).read(['app.Render.render'])
 
 
+EFFECT = 'import library\nlibrary.LEVEL = 1\n'
 HELPER = 'def helper():\n    return 1\n'
 HELPER_CLASS = 'class Helper:\n    def helper(self):\n        return 1\n'
 
@@ -217,6 +357,16 @@ class WalkRuleTests(unittest.TestCase):
         'an item that is set at import': {'app': get_app('pass', "TABLE = {}\nTABLE['level'] = 1")},
         'a block that runs in a child process': {
             'app': get_app('pass', HELPER + "if __name__ == '__main__':\n    helper()")},
+        'a constant that is bound inside an expression': {'app': get_app('return LEVEL', 'STEPS = (LEVEL := 1),')},
+        'a module that is imported for its effect': {'app': get_app('pass', 'import other'), 'other': EFFECT},
+        'a name that is imported for its effect': {
+            'app': get_app('pass', 'from other import DONE'), 'other': EFFECT + 'DONE = True\n'},
+        'an effect behind another import': {
+            'app': get_app('pass', 'import middle'), 'middle': 'import other', 'other': EFFECT},
+        'an effect import inside another statement': {
+            'app': get_app('pass', 'try:\n    import other\nexcept ImportError:\n    pass'), 'other': EFFECT},
+        'an effect import in a function that no render uses': {
+            'app': get_app('pass', 'def start():\n    import other'), 'other': EFFECT},
         'import-time code of a module that is used': {
             'app': get_app('LEVEL', 'from other import LEVEL'), 'other': 'LEVEL = 0\nif True:\n    OTHER = 1'},
     }
@@ -269,8 +419,28 @@ class WalkRuleTests(unittest.TestCase):
         self.assertNotEqual(read('first'), read('second'))
         # Libraries are not read, so only the import itself can show the change.
         self.assertNotEqual(read('library'), read('library.other'))
-        dotted = read_app({'app': get_app('library.part.run()', 'import library.part')}).get_definitions()
-        self.assertIn('app.<import library>', dotted)
+
+    def test_every_import_line_counts_wherever_it_stands(self):
+        """What an import runs cannot always be read, so the line itself counts."""
+        places = {'at the top': '%s', 'in a try': 'try:\n    %s\nexcept ImportError:\n    pass', 'in an if': 'if value:\n    %s',
+                  'in a with': 'with value:\n    %s', 'in an unused class': 'class Unused:\n    %s',
+                  'in an unused function': 'def start():\n    %s'}
+        for place, code in places.items():
+            for line in ('import library', 'import library.part', 'from library import run', 'import tuning',
+                         'from tuning import LEVEL', 'import other; print(other)'):
+                files = {'tuning': 'LEVEL = 0', 'other': 'LEVEL = 0'}
+                with self.subTest(place, line=line):
+                    self.assertNotEqual(read_app({**files, 'app': get_app('pass', code % 'pass')}).get_definitions(),
+                                        read_app({**files, 'app': get_app('pass', code % line)}).get_definitions())
+        # Reading more names from a module, in another order or under another name, is a new line too.
+        lines = 'from library import run', 'from library import run, stop', 'from library import run as start'
+        self.assertEqual(3, len({str(read_app({'app': get_app('pass', line)}).get_definitions()) for line in lines}))
+
+    def test_a_module_that_is_used_is_not_followed_for_its_effect(self):
+        """Its line counts. Whoever adds an effect to it has to pass ReviewTests."""
+        files = {'app': get_app('pass', 'import other\ndef unused():\n    return other.LEVEL'), 'other': EFFECT + 'LEVEL = 0'}
+        self.assertFalse(self.is_counted(files))
+        self.assertNotIn('other', read_app(files).modules)
 
     def test_a_used_boundary_is_recorded_once_it_stops_something(self):
         for boundary, app in (
@@ -323,7 +493,10 @@ class LogLineTests(unittest.TestCase):
 
     def test_lines_that_can_do_more_are_kept(self):
         for line in ('print(change(value))', 'print(value.pop())', 'print(level := 2)', "print('Rendered', file=value)",
-                     "print('Rendered', end=change(value))", 'print((yield value))', 'print(await value)',
+                     'print(*value)', 'print([row for row in value])', 'print({row for row in value})',
+                     'print({row: 1 for row in value})', 'print(str(row for row in value))', "print('Rendered', **value)",
+                     'print(2 in value)', 'print(2 not in value)', "logger.info('Rendered %s', *value)",
+                     "print('Rendered', end=change(value))", 'print((yield value))', 'print((yield from value))', 'print(await value)',
                      "value.info('Rendered')", 'logger.addHandler(value)', "logging.basicConfig(level='INFO')",
                      'logging.getLogger(__name__).addHandler(value)',
                      'logger.info(change(value))', "level = print('Rendered')", "[print('Rendered')]"):
@@ -581,35 +754,93 @@ class ReviewTests(unittest.TestCase):
         self.assertIn('re.compile', calls)
         self.assertEqual([], sorted(calls - self.VALUE_CALLS))
 
+    # The same for libraries, as "code: what it changes".
+    LIBRARY_CHANGES = {
+        'Adds a folder of this repository to the places that Python imports from': (
+            'alexandria_alignment._ensure_head_body_decision: sys.path', 'alexandria_run_manifest.run_phase_with_lock: sys.path',
+            'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
+            'repair_voice_config.<import>: sys.path', 'training_preflight.<import>: sys.path',
+            'voice_reference.<import>: sys.path'),
+        'Changes how a crash is printed': (
+            'review_script.<import>: _startup_sys.excepthook', 'review_startup.install_path_free_excepthook: sys.excepthook'),
+        'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
+        'Edits an XML element: one is named like the library, the others are new': (
+            'epub_readaloud._apply_span_group_wrappers: copy.tail', 'epub_readaloud._apply_span_group_wrappers: copy.text',
+            'epub_readaloud._prepare_fallback_toc_list: ET.SubElement().text',
+            'epub_readaloud._repair_recovered_nav_links: ET.SubElement().text',
+            'epub_readaloud.build_epub_readaloud: ET.SubElement().text'),
+        'Starts the web server, after every import': ('app.<import>: uvicorn.run()',),
+    }
+    # Importing these changes no other library.
+    LIBRARIES = WEB_LIBRARIES | {
+        'PIL', 'aiofiles', 'argostranslate', 'av', 'bs4', 'ebooklib', 'gradio_client', 'h11', 'httpcore2', 'httpx2',
+        'huggingface_hub', 'keyring', 'librosa', 'llama_cpp', 'lxml', 'numpy', 'openai', 'peft', 'psutil', 'pydub',
+        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
+        'uvicorn', 'voice_profiler'}
+
     def test_state_that_a_render_reads_has_no_unreviewed_writer(self):
-        """Look at module variables, and at the fields of the two objects that outlive a render."""
-        code = get_app_code()
-        shared_classes = ('project.ProjectManager.', 'tts.TTSEngine.')
-        fields = {part.attr for key, nodes in code.found.items() if key.startswith(shared_classes)
-                  for node in nodes for part in ast.walk(node)
-                  if isinstance(part, ast.Attribute) and ast.unparse(part.value) == 'self'}
-        fields -= {key.rpartition('.')[2] for key in code.found}
+        fields = get_shared_fields()
         self.assertLessEqual({'engine', '_local_custom_model', '_sub_batch_max_items'}, fields)
-        writers = set()
-        for path in (*APP.glob('*.py'), *(APP / 'routers').glob('*.py')):
-            tree = ast.parse(path.read_bytes())
-            covered_modules = {bound for node in ast.walk(tree) if isinstance(node, ast.Import)
-                               for bound, module, _ in identity._get_imports(node) if code.modules.get(module)}
-            for key, node in get_functions(path.stem, tree):
-                if key in code.found or {key, key.rpartition('.')[0]} & code.boundaries:
-                    continue
-                for target in get_changed_targets(node):
-                    if isinstance(target, ast.Name):
-                        is_shared = f'{path.stem}.{target.id}' in code.found
-                    elif isinstance(target, ast.Attribute):
-                        owner = ast.unparse(target.value)
-                        is_shared = owner in covered_modules or target.attr in fields and (
-                            owner != 'self' or key.startswith(shared_classes))
-                    else:
-                        continue
-                    if is_shared:
-                        writers.add(key)
+        paths = (*APP.glob('*.py'), *(APP / 'routers').glob('*.py'))
+        writers = set().union(*(get_state_writers(path.stem, ast.parse(path.read_bytes())) for path in paths),
+                              *(get_state_writers(*module) for module in get_running_app().values()))
         self.assertEqual(sorted(name for names in self.STATE_WRITERS.values() for name in names), sorted(writers))
+
+    def test_every_way_to_write_state_is_seen(self):
+        write = 'audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT = 9.0'
+        lines = (write, "setattr(audio_validation, 'MAXIMUM_SECONDS_PER_SPEECH_UNIT', 9.0)", 'setattr(audio_validation, name, 9.0)',
+                 "delattr(audio_validation, 'MAXIMUM_SECONDS_PER_SPEECH_UNIT')", 'del audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
+                 'speech_policy.SPOKEN_SYMBOLS.clear()', "TABLE['&'] = 'x'", 'TABLE.update(value)', 'TTSEngine.level = 9.0',
+                 "setattr(value, 'engine', None)")
+        places = {'%s': 'tuning.<import>', 'if value:\n    %s': 'tuning.<import>', 'class Tuning:\n    %s': 'tuning.<import>',
+                  'def start():\n    %s': 'tuning.start', 'class Tuning:\n    def start(self):\n        %s': 'tuning.Tuning.start'}
+        imports = 'import audio_validation, speech_policy\nfrom speech_policy import SPOKEN_SYMBOLS as TABLE\nfrom tts import TTSEngine\n'
+        for place, key in places.items():
+            for line in lines:
+                with self.subTest(line, key=key):
+                    self.assertEqual({key}, get_state_writers('tuning', ast.parse(imports + place % line)))
+        self.assertEqual({'tuning.start'}, get_state_writers('tuning', ast.parse(
+            'def start():\n    import audio_validation\n    ' + write)))
+        for line in ('level = audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT', 'level = 9.0', 'table = dict(TABLE)',
+                     "setattr(value, 'level', 9.0)"):
+            with self.subTest(line):
+                self.assertEqual(set(), get_state_writers('tuning', ast.parse(imports + line)))
+
+    def test_the_running_app_changes_no_library_without_a_review(self):
+        """A changed library function, such as soundfile.write, would change every take without a trace."""
+        changes = set().union(*(get_library_changes(*module) for module in get_running_app().values()))
+        self.assertEqual(sorted(name for names in self.LIBRARY_CHANGES.values() for name in names), sorted(changes))
+
+    def test_every_library_that_the_running_app_can_import_is_reviewed(self):
+        """Some libraries change another one when they are imported, for example to make it faster."""
+        found = {library for _, tree in get_running_app().values() for _, module, _ in get_loaded_modules(tree)
+                 if (library := get_library(module)) and library not in sys.stdlib_module_names}
+        self.assertEqual(sorted(self.LIBRARIES), sorted(found))
+
+    def test_every_way_to_change_a_library_is_seen(self):
+        for line, change in (
+                ('import soundfile\nsoundfile.write = quiet', 'soundfile.write'),
+                ('import soundfile as sf\nsf.write = quiet', 'sf.write'),
+                ("import soundfile\nsetattr(soundfile, 'write', quiet)", 'soundfile.write'),
+                ('import soundfile\nsetattr(soundfile, name, quiet)', 'soundfile.computed'),
+                ('from soundfile import SoundFile\nSoundFile.write = quiet', 'SoundFile.write'),
+                ('import torch\ntorch.backends.cudnn.benchmark = True', 'torch.backends.cudnn.benchmark'),
+                ("import os\nos.environ['LEVEL'] = '1'", 'os.environ'),
+                ("from os import environ\nenviron.update(LEVEL='1')", 'environ'),
+                ('import torch\ntorch.set_num_threads(1)', 'torch.set_num_threads()'),
+                ('import torch\nDONE = torch.manual_seed(1)', 'torch.manual_seed()'),
+                ('from peft import register\n@register\ndef run():\n    pass', 'register()'),
+                ("from peft import register\n@register('x')\ndef run():\n    pass", 'register()'),
+                ('from peft import get_level\ndef run(level=get_level()):\n    pass', 'get_level()')):
+            with self.subTest(line):
+                self.assertEqual({'tuning.<import>: ' + change}, get_library_changes('tuning', ast.parse(line)))
+        body = 'def start():\n    import soundfile\n    soundfile.write = quiet'
+        self.assertEqual({'tuning.start: soundfile.write'}, get_library_changes('tuning', ast.parse(body)))
+        for line in ('import soundfile\nWRITE = soundfile.write', 'import os\nos.remove(value)', 'import re\nWORD = re.compile(value)',
+                     'from pydantic import Field\nLEVEL = Field(1)', 'import torch\ndef run():\n    torch.zeros(1)',
+                     'import tts\ntts.level = 1'):
+            with self.subTest(line):
+                self.assertEqual(set(), get_library_changes('tuning', ast.parse(line)))
 
 
 @lru_cache(maxsize=None)

@@ -8,13 +8,15 @@ This module finds that code instead of listing it by hand:
    name can mean several definitions, all of them count.
 3. Stop only at _BOUNDARIES. Each group there says why it cannot change audio.
 4. Hash what was found, without comments, docstrings, log lines and positions.
+5. Hash every import line of the files that hold it, used or not. Importing a
+   module runs its code, which can change a value or a library for the render.
 
 New code therefore counts as soon as the render path uses it, and an edit
 anywhere else keeps older takes restorable. Values are not hashed here: the take
 receipt binds the text, voice, settings, seed, model, libraries and device.
 
 tests/test_take_code_identity.py covers what this reading cannot see: names
-computed at run time, state written by other code, and what a render executes.
+computed at run time, what other code writes or loads, and what a render executes.
 """
 import ast
 from collections import Counter, defaultdict
@@ -183,11 +185,18 @@ def _get_bound_names(node):
         return [node.name]
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return []
+    if any(isinstance(part, ast.NamedExpr) for part in ast.walk(node)):
+        return None  # `:=` binds one more name.
     targets = (node.targets if isinstance(node, ast.Assign)
                else [node.target] if isinstance(node, ast.AnnAssign) else [node])
     names = [item for target in targets
              for item in (target.elts if isinstance(target, (ast.List, ast.Tuple)) else [target])]
     return [item.id for item in names] if all(isinstance(item, ast.Name) for item in names) else None
+
+
+# A log line with one of these can use up an iterator, bind a name or wait.
+_LOG_SIDE_EFFECTS = (ast.Await, ast.DictComp, ast.GeneratorExp, ast.In, ast.ListComp, ast.NamedExpr, ast.NotIn,
+                     ast.SetComp, ast.Starred, ast.Yield, ast.YieldFrom)
 
 
 class _LogRemover(ast.NodeTransformer):
@@ -231,10 +240,11 @@ class _LogRemover(ast.NodeTransformer):
                 self.has_logging and isinstance(writer, ast.Attribute) and writer.attr in _LOG_LEVELS
                 and self._is_new_logger(writer.value)):
             return False
-        if any(item.arg == 'file' and ast.unparse(item.value) not in ('sys.stderr', 'sys.stdout') for item in keywords):
+        if any(item.arg is None or item.arg == 'file' and ast.unparse(item.value) not in ('sys.stderr', 'sys.stdout')
+               for item in keywords):
             return False
         parts = [part for value in (*node.value.args, *keywords) for part in ast.walk(value)]
-        return not any(isinstance(part, (ast.Await, ast.NamedExpr, ast.Yield, ast.YieldFrom))
+        return not any(isinstance(part, _LOG_SIDE_EFFECTS)
                        or isinstance(part, ast.Call) and ast.unparse(part.func) not in self.calls for part in parts)
 
     def generic_visit(self, node):
@@ -261,6 +271,12 @@ class _AppModule:
         self.imports = defaultdict(set)
         self.import_time = []
         self.import_time_names = set()
+        self.import_lines = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        imports = list(_get_imports(tree))
+        # Nothing here uses these modules, so they are imported for the code that they run.
+        self.unused_modules = sorted({module for _, module, _ in imports}
+                                     - {module for name, module, _ in imports if name in names})
         for node in _LogRemover(tree).visit(tree).body:
             names = _get_bound_names(node)
             if names is None:
@@ -322,7 +338,6 @@ class _CodeWalk:
         self.found = {}                  # definition -> its statements
         self.queue = []
         self.followed = {}               # module.name -> app modules it can be, or None if undefined
-        self.used_imports = set()
         self.attributes = set()
         self.owners = defaultdict(set)   # method name -> the classes that define it
 
@@ -344,6 +359,8 @@ class _CodeWalk:
             self.modules[name] = None if source is None else _AppModule(source)
             if source is not None:
                 self._add(name + '.<import>', self.modules[name].import_time)
+                for module in self.modules[name].unused_modules:
+                    self.get_module(module)
                 for owner, methods in self.modules[name].methods.items():
                     if name + '.' + owner in self.boundaries:
                         self.used_boundaries.add(name + '.' + owner)
@@ -405,17 +422,14 @@ class _CodeWalk:
                         self._add_method(module, name, method)
         if name not in source.imports:
             return set() if known else None
-        self.used_imports.add((module, name))
         return set().union(*(self.follow_import(*target) for target in source.imports[name]))
 
     def get_definitions(self):
-        """Map every definition found, and every import that one uses, to a digest."""
-        result = {key: hashlib.sha256('\n'.join(map(ast.dump, nodes)).encode('utf-8', 'surrogatepass')).hexdigest()
-                  for key, nodes in self.found.items()}
-        for module, name in self.used_imports:
-            targets = sorted(map(list, self.modules[module].imports[name]), key=str)
-            result[f'{module}.<import {name}>'] = get_recovery_digest(targets)
-        return result
+        """Map every definition found, and the import lines of every file that holds one, to a digest."""
+        nodes = {**self.found, **{name + '.<import lines>': module.import_lines
+                                  for name, module in self.modules.items() if module is not None}}
+        return {key: hashlib.sha256('\n'.join(map(ast.dump, found)).encode('utf-8', 'surrogatepass')).hexdigest()
+                for key, found in nodes.items()}
 
 
 def _get_loaded_app_source(name):
