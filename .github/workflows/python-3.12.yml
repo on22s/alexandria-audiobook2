@@ -1,7 +1,9 @@
 name: Python 3.12 tests
 
-# The same jobs as tests.yml on Python 3.12. A pull request runs them only when
+# The Linux jobs of tests.yml on Python 3.12. A pull request runs them only when
 # it touches what an interpreter change depends on; main always runs them.
+# The Windows jobs wait for #3812: Windows file identities differ on 3.12.
+# Remove linux_only with that fix, before the app moves to 3.12.
 on:
   pull_request:
     paths:
@@ -32,3 +34,4 @@ jobs:
     uses: ./.github/workflows/tests.yml
     with:
       python_version: "3.12"
+      linux_only: true
