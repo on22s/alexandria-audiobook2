@@ -44,6 +44,8 @@ DASHES = [
     ("──Wait!──\nHe left.", "—Wait!— He left."),
     ("── Wait. ──\nHe left.", "— Wait. — He left."),
     ("──Wait──, he said.\nHe left.", "—Wait—, he said. He left."),
+    ("──Wait──.\nHe left.", "—Wait—. He left."),
+    ("Emma said ──wait──\nHe left.", "Emma said —wait— He left."),
     ("“──Wait──”\nHe left.", "“—Wait—” He left."),
     ("─ Insomma ─ disse lui ridendo ─\nHe left.", "— Insomma — disse lui ridendo — He left."),
     ("―No ―dijo él ―;\nHe left.", "—No —dijo él —; He left."),
@@ -152,7 +154,7 @@ DIVIDERS = [
     ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left. heart", "heart She stayed."]),
     ("He left.\n――☆――\nShe stayed.", ["He left.", "star", "She stayed."]),
     ("He left.\n☆─☆\nShe stayed.", ["He left. star", "star She stayed."]),
-    ("He left.\n☆・☆ ─\nShe stayed.", ["He left. star・star", "She stayed."]),
+    ("He left.\n☆・☆ ─\nShe stayed.", ["He left. star ・ star", "She stayed."]),
     ("He left.\n― 3 ―\nShe stayed.", ["He left.", "3", "She stayed."]),
     ("He left.\n────The Gate────\nShe stayed.", ["He left.", "The Gate", "She stayed."]),
     ("彼は去った。\n――第三章――\n彼女は残った。", ["彼は去った。", "第三章", "彼女は残った。"]),
@@ -161,7 +163,7 @@ DIVIDERS = [
         ("―3―", "3"), ("─ ─ 3 ─ ─", "3"), ("──Prologue──", "Prologue"), ("─fin─", "fin"), ("──Chapter 3──", "Chapter 3"),
         ("──Chapter 3: The Gate──", "Chapter 3: The Gate"), ("──Chapter 3, The Gate──", "Chapter 3, The Gate"),
         ("──Part Two: The Gate──", "Part Two: The Gate"), ("── Rome, Italy ──", "Rome, Italy"),
-        ("────Rome, Italy────", "Rome, Italy"), ("*──Prologue──*", "Prologue"), ("_──Prologue──_", "Prologue"),
+        ("───Rome, Italy───", "Rome, Italy"), ("*──Prologue──*", "Prologue"), ("_──Prologue──_", "Prologue"),
         ("~──Prologue──~", "Prologue"), ("――数日後――", "数日後"),
         ("――第三章、帰還――", "第三章、帰還"))],
     ("He left.\n[──Chapter 3──]\nShe stayed.", ["He left. [", "Chapter 3", "] She stayed."]),
@@ -282,12 +284,14 @@ class SignContextTests(unittest.TestCase):
             self.assertEqual([(take, None)], get_takes(text))
         self.assertFalse(project.is_keyword_chapter_heading("-" * 1500 + "x"))
         self.assertLess(time.perf_counter() - started, 4)
+        self.assertEqual("a ■ x", get_scene_break_text("a \n  *  x"))
 
     def test_a_chapter_keyword_between_dashes_is_a_heading(self):
         for text in ("Chapter 1", "- Chapter 1 -", "—第三章—", "~~ Chapter 1 ~~", "【— Prologue —】", "—\nChapter 1\n—"):
             self.assertTrue(project.is_keyword_chapter_heading(text), text)
         for text in ("— Chapter 1", "- -Chapter 1 -", "—Chapter 1\nHe left—", "x- Chapter 1 -", "—", "- -", ""):
             self.assertFalse(project.is_keyword_chapter_heading(text), text)
+        self.assertEqual("The Gate —", project.get_heading_core("The Gate —"))
 
 
 class SavedBreakLayoutTests(unittest.TestCase):
