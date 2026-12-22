@@ -61,8 +61,7 @@ class DamagedMemberTests(LibraryCase):
                     library = self.get_answer("GET", "/api/voice_library")
                     other, series = library["casts"]
                     rows = series["members"] if pool == "cast" else library["shared"]
-                    damaged, = (row for row in rows if row.get("damaged"))
-                    self.assertEqual({"key": "anna", "name": name, "type": "damaged", "damaged": True}, damaged)
+                    self.assertEqual([{"key": "anna", "name": name, "type": "damaged", "damaged": True}], [row for row in rows if row.get("damaged")])
                     self.assertEqual(2 if pool == "cast" else 1, series["member_count"])
                     self.assertEqual(other["members"], [row for row in series["members"] if "damaged" not in row])
                     self.assertEqual({"tenor": {"character_count": 1, "total_lines": 4, "characters": ["Ben"]}}, series["adapter_usage"])

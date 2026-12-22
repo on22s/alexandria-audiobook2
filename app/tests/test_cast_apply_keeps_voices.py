@@ -902,11 +902,12 @@ class NarratorTests(ApplyCase):
         for names in self.get_names_after_cast({"versions": {"man": self.MAN}}, {"candidates": [theirs]}):
             self.assertEqual(theirs, names["man"])
             self.assertEqual("bass", names["man (2)"]["adapter_id"])
-        for seed in ({"seed": -1}, {}):  # without one, it plays with the seed of the cast's card
-            with self.subTest("the same voice", **seed):
-                same = saved("man", {**self.MAN, **seed})
-                for names in self.get_names_after_cast({"versions": {"man": self.MAN}}, {"seed": -1, "candidates": [same]}):
-                    self.assertEqual({"man"}, {name for name in names if "man" in name})
+        # Theirs without a seed plays with the 7 on the card of the cast.
+        for mine, stored, expected in ((-1, {"seed": -1}, {"man"}), (7, {"seed": 7}, {"man"}), (7, {}, {"man"}), (9, {}, {"man", "man (2)"})):
+            with self.subTest("the same voice", mine=mine, stored=stored):
+                same = saved("man", {**self.MAN, **stored})
+                for names in self.get_names_after_cast({"versions": {"man": {**self.MAN, "seed": mine}}}, {"seed": 7, "candidates": [same]}):
+                    self.assertEqual(expected, {name for name in names if "man" in name})
 
     def test_use_brings_the_version_of_the_narrator_selection_back(self):
         self.write_library(narrator={**TENOR, "seed": 9, "narrator_strategy": "gender", "versions": {"f": self.OLD}})
