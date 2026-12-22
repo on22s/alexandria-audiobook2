@@ -3831,9 +3831,16 @@ GROUP_MENTION_CASTS = {
         [[("NORA", [WOMAN, "MRS. SMITH"])], [("MRS. SMITH", []), (WOMAN, [])]], {"NORA": ["MRS. SMITH"], WOMAN: []}),
     "a later reply lists both, but one is not in its window": (
         [[("NORA", ["THE LEADER OF THE CHORUS"])], [("NORA", []), ("THE LEADER OF THE CHORUS", [])]], {"NORA": []}),
+    "a middle reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])], [("TOM", [])]],
+                                  {"NORA": [], WOMAN: [], "TOM": []}),
     "an earlier row": ([[(WOMAN, [])], [("NORA", [WOMAN])]], {WOMAN: [], "NORA": []}),
     # A later window doesn't know about the alias, so the label or the name gets a row of its own.
-    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
+    # Two scenes can use one label for two people. No reply says that Clara is Nora.
+    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN]}),
+    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: ["TOM"]}),
+    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: ["TOM"]}),
+    "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [MAN], "IVO": []}),
+    "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
     "a later row for the name": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", ["DORA"])]],
                                  {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
     "a later row for the first name": ([[(MOTHER, ["CLARA", "MRS. SMITH"])], [("CLARA", ["DORA"])]],
@@ -3998,6 +4005,10 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
                 ([[(MAN, ["TOM", "IVO"])], [("TOM", ["IVO"])]], {"TOM": ["IVO", MAN]}, [])):
             with self.subTest(windows=windows):
                 self.assertEqual((saved, dropped), self.build_windows(windows)[2:])
+
+    def test_a_label_that_is_not_in_the_book_stays_out(self):
+        cast, *_ = cast_list._finalize_whole_book_cast([{"name": "NORA", "aliases": [WOMAN]}], "Nora spoke.")
+        self.assertEqual([{"name": "NORA", "aliases": []}], cast)
 
     def test_the_last_step_changes_only_what_it_returns(self):
         cast = [{"name": "NORA", "aliases": ["MRS. SMITH"]}, {"name": WOMAN, "aliases": []}]
