@@ -457,3 +457,7 @@ def write_combined_pcm(segments, speakers, path, pause_ms, same_speaker_pause_ms
         ensure_audio_export_active(cancel_check)
         os.replace(staged, destination)
     return {'sample_width': layout[2], 'frame_rate': layout[1], 'channels': layout[0], 'frames': frames}
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

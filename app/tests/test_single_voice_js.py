@@ -639,7 +639,7 @@ assert.strictEqual(cards.length,2,'parser must find both rerendered cards');
 assert.strictEqual(cards.find(function(c){return c.dataset.voice==='BOB'}).querySelector('.voice-select').value,'Serena');
 document.querySelectorAll=function(selector){return selector==='.voice-card'?cards:[];};
 context.__collected=vm.runInContext('collectVoiceConfig()',context);
-assert.strictEqual(context.__collected.BOB.voice,'Serena','collector must read the rerendered DOM, not stale Ryan');
+assert.strictEqual({...BOB.config,...context.__collected.BOB}.voice,'Serena','collector must read the rerendered DOM, not stale Ryan');
 vm.runInContext('enqueueVoiceDraft(__collected)',context);
 await vm.runInContext('flushVoiceSaves()',context);
 assert.strictEqual(writes.length,2);

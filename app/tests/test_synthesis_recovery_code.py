@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 
 import synthesis_recovery_code as code
 from synthesis_recovery_identity import RecoveryIdentityUnavailable
@@ -179,6 +180,32 @@ print(json.dumps({'module': module_sha, 'callable': callable_sha}, sort_keys=Tru
             self.assertEqual(results[0], results[1])
             self.assertEqual(results[0], results[2])
             self.assertTrue(all(len(value) == 64 for value in results[0].values()))
+
+    def test_structural_code_hash_reads_no_deprecated_code_attribute(self):
+        # co_lnotab warns on Python 3.12 and later. With warnings as errors, loading any module that
+        # records its own identity would stop.
+        from loaded_module_code import get_loaded_code_identity
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            digest, _size = get_loaded_code_identity(compile('x = 1\ny = 2\n', 'fixture.py', 'exec'))
+        self.assertEqual(64, len(digest))
+        # The line table still counts, so a moved line is other code.
+        moved, _size = get_loaded_code_identity(compile('x = 1\n\ny = 2\n', 'fixture.py', 'exec'))
+        self.assertNotEqual(digest, moved)
+
+    def test_structural_code_hash_accepts_a_constant_slice(self):
+        # Python 3.14 stores x[1:3] with one slice constant; earlier versions build it at run time.
+        from loaded_module_code import get_loaded_code_identity
+
+        def digest(*consts):
+            return get_loaded_code_identity(fixture_function.__code__.replace(co_consts=consts))[0]
+        parts = [(1, 3, None), (2, 3, None), (1, 4, None), (1, 3, 2), (None, 3, None), (1, None, 3)]
+        digests = [digest(slice(*part)) for part in parts]
+        self.assertEqual(len(parts), len(set(digests)))
+        self.assertEqual(digests[0], digest(slice(1, 3)))
+        self.assertNotIn(digest((1, 3, None)), digests)            # a tuple is another constant
+        self.assertNotEqual(digest(slice(1, 3), 5), digest(1, slice(3, None, 5)))
+        get_loaded_code_identity(compile('def cut(x):\n return x[1:3]\n', 'fixture.py', 'exec'))
 
     def test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import(self):
         from loaded_module_code import get_loaded_code_identity, LoadedCodeIdentityUnavailable

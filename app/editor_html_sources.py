@@ -8,16 +8,29 @@ from utils import safe_load_json
 
 @lru_cache(maxsize=1)
 def _get_script_html_choices(path, version):
-    """Index flagged occurrences once per script revision, not on every poll."""
+    """Index flagged occurrences once per script revision, not on every poll.
+
+    Returns one index per chunk layout: today's, then the one of a book saved
+    before #2491. An empty list means that the script has no flagged entry.
+    """
     script = safe_load_json(path, [])
     if not any(isinstance(row, dict) and row.get("html_choice") for row in script):
-        return {}
+        return []
     if not all(isinstance(row, dict) for row in script):
-        return {}
+        return []
+    layouts = []
+    for keep_together in (True, False):
+        choices = _get_layout_html_choices(script, keep_together)
+        if choices and choices not in layouts:
+            layouts.append(choices)
+    return layouts
+
+
+def _get_layout_html_choices(script, keep_together):
     # Grouping strips angle brackets and can verbalize symbols. Reuse its
     # source indices instead of guessing how the Editor text was spelled.
     choices = {}
-    for group in group_into_chunks(script, include_source_indices=True):
+    for group in group_into_chunks(script, include_source_indices=True, keep_together=keep_together):
         indices = tuple(group["source_entry_indices"])
         flags = []
         for index in indices:
@@ -42,13 +55,16 @@ def get_active_html_choices(script_path):
     try:
         version = get_chunk_state_file_version(script_path)
     except ValueError:
-        return {}
-    return _get_script_html_choices(script_path, version) if version else {}
+        return []
+    return _get_script_html_choices(script_path, version) if version else []
 
 
-def get_editor_html_choices(chunks, choices):
-    if not choices:
-        return {}
+def get_editor_html_choices(chunks, layouts):
+    """Match the rows with the layout that they come from: the one that explains most rows."""
+    return max((_get_matching_html_choices(chunks, choices) for choices in layouts), key=len, default={})
+
+
+def _get_matching_html_choices(chunks, choices):
     positions = {}
     for index, chunk in enumerate(chunks):
         text = chunk.get("text")
@@ -72,19 +88,20 @@ def get_editor_html_choices(chunks, choices):
     return result
 
 
-def get_bound_html_rows(chunks, choices, index, new_text):
+def get_bound_html_rows(chunks, layouts, index, new_text):
     """Return rows with the original occurrences pinned, leaving the input untouched."""
-    if not choices:
+    if not layouts:
         return chunks
-    matches = get_editor_html_choices(chunks, choices)
+    matches = get_editor_html_choices(chunks, layouts)
+    flagged = set().union(*layouts)
     bound = list(chunks)
     for i, chunk in enumerate(chunks):
         if "source_entry_indices" in chunk:
             continue
         if i in matches:
             indices = list(matches[i][0])
-        elif (isinstance(chunk.get("text"), str) and chunk["text"] in choices
-              or (i == index and new_text in choices)):
+        elif (isinstance(chunk.get("text"), str) and chunk["text"] in flagged
+              or (i == index and new_text in flagged)):
             # Never infer a reading if the counts happen to match again later.
             indices = []
         else:

@@ -1,9 +1,10 @@
 """One voice stays one saved candidate when the Voices page saves between designs (#3658).
 
-The page saves every card before it asks for a design, and that save rewrites
-them: a number seed becomes text, an empty box "", and a character state loses
-the fields left over from an earlier type of voice. These tests run the real page
-code, the real routes and the real persona program. All names and lines are synthetic.
+The page saves every card before it asks for a design. A card that was edited is
+rewritten: a number seed becomes text, an empty box "", and a character state loses
+the fields left over from an earlier type of voice. A card that nobody edited stays
+as it is (#3674). These tests run the real page code, the real routes and the real
+persona program. All names and lines are synthetic.
 """
 import copy
 import json
@@ -26,7 +27,7 @@ from voice_candidates import get_candidate_events
 TESTS = Path(__file__).resolve().parent
 LINES = ["Bring the second lantern before the wind rises.", "The tide is late again tonight.",
          "Leave the gate open for the carter."]
-MODELS = [{"id": "warm_tenor", "name": "Warm tenor"},  # a trained adapter's row has no path
+MODELS = [{"id": "warm_tenor", "name": "Warm tenor"}, {"id": "dark_alto", "name": "Dark alto"},  # trained rows have no path
           {"id": "builtin_alto", "name": "Alto", "gender": "female", "builtin": True, "downloaded": True,
            "adapter_path": "builtin_lora/builtin_alto"}]
 SUGGESTED = {"type": "builtin_lora", "adapter_id": "builtin_alto", "adapter_path": "builtin_lora/builtin_alto",
@@ -37,6 +38,7 @@ DESIGNED = get_persona_clone_entry("designed_voices/persona/a/preview.wav", LINE
 class VoicesPageCase(unittest.TestCase):
     """A book in a temporary folder and the buttons of the Voices page."""
     speaker, version = "ALICE", None
+    rewrites = True  # the page sends its own form of every card
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -50,9 +52,9 @@ class VoicesPageCase(unittest.TestCase):
             patcher = patch.object(voices, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        app = FastAPI()
-        app.include_router(voices.router)
-        self.client = TestClient(app)
+        self.app = FastAPI()
+        self.app.include_router(voices.router)
+        self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
 
     def open_book(self, voice_config, speakers=()):
@@ -64,16 +66,20 @@ class VoicesPageCase(unittest.TestCase):
         entry = json.loads((self.root / "voice_config.json").read_text())[speaker or self.speaker]
         return entry["versions"][self.version] if self.version else entry
 
-    def save_page(self, edits=None):
-        """The save the design button sends first; `edits` are typed on the page before it."""
+    def save_page(self, *steps):
+        """The saves of one open page. Each step is what is typed before that save, and no step is
+        one save like the design button's. `rewrites`: every type was switched and set back first."""
         snapshot = self.client.get("/api/voice_config/snapshot").json()
         page = subprocess.run(["node", str(TESTS / "voice_card_page_save_fixture.js"),
                                str(TESTS.parent / "static/js/app-core.js")],
-                              input=json.dumps({"voices": snapshot["voices"], "models": MODELS, "edits": edits or {}}),
+                              input=json.dumps({"voices": snapshot["voices"], "models": MODELS, "steps": steps or [{}],
+                                                "switched": self.rewrites}),
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(0, page.returncode, page.stderr)
-        self.request("post", "/api/voice_config/save", json={
-            "voices": json.loads(page.stdout), "revision": snapshot["revision"], "book_token": snapshot["book_token"]})
+        revision = snapshot["revision"]
+        for payload in json.loads(page.stdout):
+            revision = self.request("post", "/api/voice_config/save", json={
+                "voices": payload, "revision": revision, "book_token": snapshot["book_token"]})["revision"]
 
     def request(self, method, url, **options):
         response = getattr(self.client, method)(url, **options)
@@ -115,7 +121,7 @@ class DesignAfterPageSaveTests(VoicesPageCase):
         self.assert_each_voice_once(card, 1)
         for count, line in ((2, LINES[1]), (3, LINES[2])):
             self.save_page()
-            self.assertIs(str, type(self.get_card()["seed"]))  # the page did rewrite the card
+            self.assertIs(str if self.rewrites else int, type(self.get_card()["seed"]))
             earlier = card["candidates"]
             card = self.design(line)
             self.assert_each_voice_once(card, count)
@@ -197,14 +203,14 @@ class StateAfterPageSaveTests(VoicesPageCase):
         self.assert_each_voice_once(card, 2)
         for number, count, total in ((2, 1, 3), (3, 2, 5)):
             self.save_page()
-            self.assertIs(str, type(self.get_card()["seed"]))  # the page did rewrite the state
+            self.assertIs(str if self.rewrites else int, type(self.get_card()["seed"]))
             others = self.get_others()
             card = self.design(f"This is adult line number {number}.", count)
             self.assert_each_voice_once(card, total)
             self.assertEqual(others, self.get_others())
 
     def test_designing_over_suggested_voices(self):
-        """The state keeps its own description and gender, and the page save drops the adapter
+        """The state keeps its own description and gender, and a rewrite drops the adapter
         fields the designed voice still carries. Neither makes another voice."""
         self.candidate_request("", candidate_id="builtin_alto", config=SUGGESTED)
         card = self.use("builtin_alto")
@@ -214,7 +220,7 @@ class StateAfterPageSaveTests(VoicesPageCase):
         self.assert_each_voice_once(card, 3)
         self.assertIn("adapter_id", card)
         self.save_page()
-        self.assertNotIn("adapter_id", self.get_card())
+        self.assertEqual(not self.rewrites, "adapter_id" in self.get_card())
         self.assert_each_voice_once(self.design("This is adult line number 2."), 4)
         self.assert_each_voice_once(self.use("builtin_alto"), 4)
         self.save_page()
@@ -227,6 +233,14 @@ class StateAfterPageSaveTests(VoicesPageCase):
         self.assertEqual("9", card["candidates"][2]["seed"])
         self.assertEqual(card["candidates"][1]["ref_audio"], card["candidates"][2]["ref_audio"])
         self.assertEqual(4, len(card["candidates"]))
+
+
+class DesignAfterUntouchedSaveTests(DesignAfterPageSaveTests):
+    rewrites = False
+
+
+class StateAfterUntouchedSaveTests(StateAfterPageSaveTests):
+    rewrites = False
 
 
 class EveryKindOfVoiceTests(VoicesPageCase):

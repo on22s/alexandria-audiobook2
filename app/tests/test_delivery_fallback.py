@@ -319,6 +319,25 @@ class DeliveryFallbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
             get_delivery_retry_chunks(before, before, edited)
 
+    def test_a_layout_cut_inside_a_quotation_survives_delivery_retry(self):
+        # #2491 and #2685: a book saved before them has cuts inside quotations
+        # and company names. The retry keeps those cuts, uids and audio.
+        from delivery_review import get_delivery_retry_chunks
+        from project import group_into_chunks
+        fill = "He walked along the lane until the light went. "
+        before = [dict(speaker="NARRATOR", text=text, instruct="Neutral.", instruct_unchecked=True) for text in (
+            fill * 10 + '"I will not go back there. Not for them. Not for anyone in that house." He left.',
+            fill * 9 + "The sign over the door of the shop said Vale Bros.", "And Sons, in gold letters. " + fill)]
+        saved = group_into_chunks(before, include_source_indices=True, keep_together=False)
+        self.assertNotEqual(saved, group_into_chunks(before, include_source_indices=True))
+        stored = [dict(row, id=i, uid=f"former-{i}", status="done", audio_path=f"voicelines/former-{i}.wav")
+                  for i, row in enumerate(saved)]
+        self.assertEqual(stored, get_delivery_retry_chunks(before, before, stored))
+        edited = copy.deepcopy(stored)
+        edited[0]["text"] = "Editor correction."
+        with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
+            get_delivery_retry_chunks(before, before, edited)
+
     def test_source_mapping_retains_native_speech_splits_and_default_output(self):
         from project import group_into_chunks
         entries = [dict(self.rows[0], instruct="Neutral."),

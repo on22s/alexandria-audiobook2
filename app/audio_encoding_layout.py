@@ -20,3 +20,7 @@ def get_audio_encoding_layout(format_name, frame_rate, channels):
         'frame_rate': min(_SAMPLE_RATES[format_name], key=lambda rate: abs(rate - frame_rate)),
         'channels': min(channels, 2) if format_name == 'mp3' else channels,
     }
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
