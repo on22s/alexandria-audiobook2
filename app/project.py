@@ -75,7 +75,6 @@ from tts import (
     ExportCancelled,
     ensure_audio_export_active,
     combine_audio_with_pauses,
-    compute_timeline,
     iter_timeline,
     get_trim_bounds_ms,
     get_pause_duration_ms,
