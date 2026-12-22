@@ -24706,12 +24706,20 @@
     , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_each_design_adds_one_voice_and_the_trace_says_so"
     , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_several_voices_per_press"
     , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_using_saved_voices_in_turn"
+    , "tests.test_voice_candidate_page_save.DesignAfterUntouchedSaveTests.test_a_book_that_already_holds_a_voice_twice"
+    , "tests.test_voice_candidate_page_save.DesignAfterUntouchedSaveTests.test_an_edit_made_on_the_page_is_another_voice"
+    , "tests.test_voice_candidate_page_save.DesignAfterUntouchedSaveTests.test_each_design_adds_one_voice_and_the_trace_says_so"
+    , "tests.test_voice_candidate_page_save.DesignAfterUntouchedSaveTests.test_several_voices_per_press"
+    , "tests.test_voice_candidate_page_save.DesignAfterUntouchedSaveTests.test_using_saved_voices_in_turn"
     , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_a_page_save_does_not_make_another_voice"
     , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_a_page_save_that_changes_the_sound_keeps_both_voices"
     , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_the_user_can_go_back_to_a_voice_whose_first_copy_is_refused"
     , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_a_seed_typed_on_the_page_is_another_voice"
     , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_designing_over_suggested_voices"
     , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_each_design_adds_one_voice_to_its_own_state"
+    , "tests.test_voice_candidate_page_save.StateAfterUntouchedSaveTests.test_a_seed_typed_on_the_page_is_another_voice"
+    , "tests.test_voice_candidate_page_save.StateAfterUntouchedSaveTests.test_designing_over_suggested_voices"
+    , "tests.test_voice_candidate_page_save.StateAfterUntouchedSaveTests.test_each_design_adds_one_voice_to_its_own_state"
   ]
   , "test_voice_candidate_trace": [
     "tests.test_voice_candidate_trace.RouteTraceTests.test_busy_seq_lock_fails_open_without_retrying_on_flush"
@@ -25052,6 +25060,20 @@
     , "tests.test_voice_navigation_reuse_js.VoiceNavigationReuseJsTests.test_save_narrator_strategy_ack_old_load_never_publishes_new_revision"
     , "tests.test_voice_navigation_reuse_js.VoiceNavigationReuseJsTests.test_snapshot_resolution_microtask_ack_never_labels_old_rows"
     , "tests.test_voice_navigation_reuse_js.VoiceNavigationReuseJsTests.test_waiter_secondary_pending_stale_after_write_falls_through_to_fresh"
+  ]
+  , "test_voice_page_unedited_save": [
+    "tests.test_voice_page_unedited_save.EditedVoiceTests.test_a_value_that_cannot_be_rendered_or_shown_is_still_repaired"
+    , "tests.test_voice_page_unedited_save.EditedVoiceTests.test_an_edit_of_each_compared_field_resets_that_character"
+    , "tests.test_voice_page_unedited_save.EditedVoiceTests.test_an_edit_that_was_saved_and_taken_back_is_saved_again"
+    , "tests.test_voice_page_unedited_save.NewDesignTests.test_a_page_closed_during_the_run_resets_them_when_it_opens_again"
+    , "tests.test_voice_page_unedited_save.NewDesignTests.test_a_page_opened_during_the_run"
+    , "tests.test_voice_page_unedited_save.NewDesignTests.test_a_run_that_changes_no_voice_saves_nothing"
+    , "tests.test_voice_page_unedited_save.NewDesignTests.test_an_open_page_resets_old_lines_once_per_design"
+    , "tests.test_voice_page_unedited_save.NewDesignTests.test_voices_of_another_book_or_a_damaged_record_reset_nothing"
+    , "tests.test_voice_page_unedited_save.UneditedVoiceTests.test_a_design_of_another_character_keeps_finished_audio"
+    , "tests.test_voice_page_unedited_save.UneditedVoiceTests.test_no_stored_form_loses_its_audio"
+    , "tests.test_voice_page_unedited_save.UneditedVoiceTests.test_persona_text_is_saved_and_is_not_a_voice"
+    , "tests.test_voice_page_unedited_save.UneditedVoiceTests.test_states_keep_their_audio"
   ]
   , "test_voice_panel_restore_js": [
     "tests.test_voice_panel_restore_js.VoicePanelRestoreJsTests.test_preserves_completed_panels_and_rejects_pending_or_other_books"

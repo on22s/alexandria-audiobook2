@@ -72,7 +72,7 @@ const context = {
         }
     },
     _startPolling: (key, fetch, options) => { poll = {key, fetch, ...options}; },
-    currentBookFilename:'fixture', showPresetEditor:async()=>({name:'teen'}), showToast(...args) {announcements.push(args);}, loadVoices: async () => {}, copyToClipboard: async text => {copied = text;},
+    currentBookFilename:'fixture', showPresetEditor:async()=>({name:'teen'}), showToast(...args) {announcements.push(args);}, loadVoices: async () => {}, rememberVoicesBeforePersona() {}, copyToClipboard: async text => {copied = text;},
     getPersonaContextLines: () => 8, voicesScopeIsNew: () => true,
     keepCurrentVoicesIfAsked: async () => true,
     scriptBatchPoller: null,

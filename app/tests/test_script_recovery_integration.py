@@ -577,7 +577,8 @@ console.log('RESULT '+JSON.stringify({expected:{personaObservers:1,duplicates:0}
  observed:{requests:[...effects.requests],events:[...effects.events],polls:[...effects.polls],
   notifications:[...effects.notifications],releases:[...effects.releases]},failures:[]}));
 '''
-        script = (HARNESS.replace("pollPersonaStatus:()=>effects.polls.push(['persona','persona']),", "")
+        script = (HARNESS.replace("pollPersonaStatus:()=>effects.polls.push(['persona','persona']),",
+                                  "rememberVoicesBeforePersona:()=>{},")
                   + "\nvm.runInContext(core.slice(core.indexOf('        async function pollPersonaStatus('), core.indexOf('        // --- Voices Tab ---')), context);\n"
                   + '\n(async()=>{\n' + scenario + '\n})().catch(e=>{console.error(e);process.exitCode=1;});\n')
         captured = []
