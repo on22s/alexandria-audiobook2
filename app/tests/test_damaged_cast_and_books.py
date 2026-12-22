@@ -86,6 +86,18 @@ class DamagedMemberTests(LibraryCase):
         self.assertEqual([], self.get_answer("POST", "/api/voice_library/match", name="series")["warnings"])
         self.assertEqual([None, None], [row.get("damaged") for row in self.get_answer("GET", "/api/voice_library")["casts"][1]["members"]])
 
+    def test_a_guard_of_another_book_is_no_match(self):
+        """GUARD is another person in each book, so only the choice for many books offers every guard."""
+        self.write_book({}, ["GUARD"])
+        self.save_book("one", {}, ["GUARD"])
+        book_id = json.loads((self.root / "state.json").read_text(encoding="utf-8"))["active_book_id"]
+        for book, found in ((book_id, ("guard", "cast")), ("another", None)):
+            with self.subTest(book):
+                self.write_pools({"guard": {**HEALTHY, "name": "Guard", "known_as": [], "generic": True, "book_id": book}})
+                self.assertEqual({"GUARD": found}, self.get_matches(self.get_answer("POST", "/api/voice_library/match", name="series")))
+                many = self.get_answer("POST", "/api/voice_library/match_bulk", name="series", script_names=["one"])
+                self.assertEqual({"GUARD": ("guard", "cast")}, self.get_matches(many))
+
     def test_the_shared_voice_does_not_stand_in_for_a_damaged_one(self):
         """The cast has its own narrator. When that one is damaged, the user chooses."""
         self.write_book({}, ["NARRATOR"])

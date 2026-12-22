@@ -108,7 +108,7 @@ class SuggestionTests(VoiceCase):
         self.assertEqual((409, before), (self.suggest().status_code, self.config.read_bytes()))
         after = self.apply_over(card, clear_overrides=True)
         self.assertEqual((5, None), (after["versions"]["old"]["seed"], after.get("version_timeline")))
-        self.assertEqual(["bass"], [item["adapter_id"] for item in after["candidates"]])
+        self.assertEqual(["bass"], [item["adapter_id"] for item in after.get("candidates", [])])
 
     def test_a_narrator_version_that_plays_without_the_card_gets_no_seed(self):
         man = {**ALTO, "gender": "male"}

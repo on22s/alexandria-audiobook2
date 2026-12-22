@@ -5200,6 +5200,7 @@
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_no_usable_book_is_an_error_that_names_them"
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_the_other_books_match"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_damaged_cast_does_not_hide_the_others"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_guard_of_another_book_is_no_match"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_healthy_library_has_no_warning"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_save_over_a_damaged_voice_repairs_the_member"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_save_over_an_unreadable_member_is_refused_by_name"
