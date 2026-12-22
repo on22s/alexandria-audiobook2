@@ -805,8 +805,9 @@ class NarratorTests(ApplyCase):
                     self.assertEqual((selection, member["versions"]), (card["narrator_strategy"], card["versions"]))
                     self.assertEqual(self.get_narration(member), self.get_narration(card))
                     self.assertEqual([None, own["version_timeline"][2]], card["version_timeline"])
-                    self.assertEqual([("old.wav", None), (None, "tenor")], [
-                        (item.get("ref_audio"), item.get("adapter_id")) for item in card.get("candidates", [])])
+                    # Both are in the list, although they sound the same, because the note names both.
+                    self.assertEqual([("old", "old.wav"), ("man", "old.wav"), ("tenor", None)], [
+                        (item.get("adapter_id") or item["candidate_id"], item.get("ref_audio")) for item in card.get("candidates", [])])
                     self.assertEqual([
                         f'The narrator selection "{label}" chooses among the saved versions of "NARRATOR". So that it chooses from '
                         'the cast\'s, these versions of the book are now saved candidates: "man", "old". The voice changes that '
@@ -840,7 +841,7 @@ class NarratorTests(ApplyCase):
                     self.assertEqual([own, *({key: value for key, value in voice.items() if key != "age_group"} for voice in expected)],
                                      without_date(card["candidates"])[:-1])
         # "Use" gives a saved voice without a seed the one on the card, so it is not the voice that the book played.
-        pool = {"candidates": [saved("bass", {key: value for key, value in over.items() if key not in ("seed", "age_group")})]}
+        pool = {"candidates": [saved("man", {key: value for key, value in over.items() if key not in ("seed", "age_group")})]}
         for seed, count in ((7, 4), (5, 3), (None, 3)):
             for where, _, card in self.apply_to_narrator({**own, **pool, "versions": {"man": {
                     **self.MAN, **({} if seed is None else {"seed": seed})}}}, {**member, "seed": 5}):
@@ -867,6 +868,44 @@ class NarratorTests(ApplyCase):
         with collisions.api_client(voice_routes.router) as client:
             for name in ("man (2)", "Ältere Frau?"):
                 self.assertEqual(200, client.post(f"/api/voices/NARRATOR/candidates/{quote(name, safe='')}/select", json={}).status_code)
+
+    def get_names_after_cast(self, own, member):
+        """-> for each route, the saved voices of the narrator by id, after a cast that selects by gender."""
+        own, member = ({**ERIC, "narrator_strategy": "gender", "seed": 5, **own},
+                       {**TENOR, "narrator_strategy": "gender", "versions": {"f": self.OLD}, **member})
+        return [{item["candidate_id"]: item for item in card["candidates"]} for _, _, card in self.apply_to_narrator(own, member)]
+
+    def test_each_version_that_leaves_the_card_is_in_the_list_under_its_name(self):
+        """Also when the list has the same voice already, because the note names every one of them."""
+        twin = {**self.MAN, "seed": 7}
+        for label, own, expected in (
+                ("the voice in use", {**twin, "versions": {"man": twin}}, {"man"}),
+                ("a dated copy", {"versions": {"man": twin}, "candidates": [saved("design-1", twin)]}, {"man"}),
+                ("two versions", {"versions": {"man": twin, "deep": twin}}, {"man", "deep"}),
+                ("a named copy", {"versions": {"man": twin}, "candidates": [saved("man", twin)]}, {"man"}),
+                ("signs", {"versions": {"(whisper)": RYAN, "…": BASS, " a?b#c%": twin}}, {"(whisper)", "…", " a?b#c%"})):
+            for names in self.get_names_after_cast(own, {}):
+                with self.subTest(label):
+                    self.assertEqual(expected, {name for name in names if not name.startswith("design-")})
+                    self.assertEqual({"bass"}, {names[name].get("adapter_id") for name in expected & {"man", "deep", " a?b#c%"}})
+        with collisions.api_client(voice_routes.router) as client:
+            for name in ("(whisper)", "…", " a?b#c%"):
+                self.assertEqual(200, client.post(f"/api/voices/NARRATOR/candidates/{quote(name, safe='')}/select", json={}).status_code)
+
+    def test_a_name_that_an_address_changes_is_not_an_id(self):
+        for names in self.get_names_after_cast({"versions": {".": RYAN, "..": BASS, "a/b": self.MAN, "a\\b": lora("cello")}}, {}):
+            self.assertEqual(4, len([name for name, item in names.items() if item.get("adapter_id") != "tenor"]))
+            self.assertEqual(set(), {name for name in names if not name.startswith("design-")})
+
+    def test_a_version_does_not_take_the_name_of_a_saved_voice_of_the_cast(self):
+        theirs = saved("man", lora("cello", seed=3))
+        for names in self.get_names_after_cast({"versions": {"man": self.MAN}}, {"candidates": [theirs]}):
+            self.assertEqual(theirs, names["man"])
+            self.assertEqual("bass", names["man (2)"]["adapter_id"])
+        with self.subTest("the same voice"):
+            same = saved("man", {**self.MAN, "seed": -1})
+            for names in self.get_names_after_cast({"versions": {"man": self.MAN}}, {"candidates": [same]}):
+                self.assertEqual({"man"}, {name for name in names if "man" in name})
 
     def test_use_brings_the_version_of_the_narrator_selection_back(self):
         self.write_library(narrator={**TENOR, "seed": 9, "narrator_strategy": "gender", "versions": {"f": self.OLD}})

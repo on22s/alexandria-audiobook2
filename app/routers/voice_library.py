@@ -45,7 +45,7 @@ from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
 from tts import (NARRATOR_SPELLINGS, VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias,
                  get_voice_config_for_version, resolve_narrator_voice_config, voice_is_set)
-from voice_candidates import get_entry_with_current_candidate, get_refused_fields, is_same_voice
+from voice_candidates import get_entry_with_current_candidate, get_refused_fields, get_voice_candidate, is_same_voice
 from voice_collisions import get_person_key, is_one_voice, require_one_cast_voice_per_person
 from voice_config_store import (InvalidVoiceConfigError, VoiceConfigReadError, ensure_voice_config_storable,
                                 read_voice_config)
@@ -417,12 +417,13 @@ def _get_card_with_seeds(char, card, new_seed, new_selection):
                          for key, value in (card.get("versions") or {}).items()}}
 
 
-def _get_saved_voices(char, card, saved, moved_versions):
+def _get_saved_voices(char, card, saved, moved_versions, cast_card):
     """-> the saved voices `saved` of a card, with the voice in use and each moved version among them (#3673).
 
     A version joins them as this book played it: over the card in a voice change, and alone when
     the narrator selection chose it. One that nothing used joins as a voice change would play it.
-    It keeps its name, because the list shows the id of a saved voice that has no date."""
+    It keeps its name, because the list shows the id of a saved voice that has no date. A saved
+    voice of the cast can have the same name, and then both stay."""
     voices, in_changes = [(None, card)] if _has_voice_to_save(card) else [], _get_versions_in_changes(card)
     for version_id in moved_versions:
         chosen = _is_chosen_by_narration(char, card, version_id)
@@ -430,16 +431,20 @@ def _get_saved_voices(char, card, saved, moved_versions):
             voices.append((version_id, get_voice_config_for_version(card, version_id)))
         if chosen:
             voices.append((version_id, {"type": "custom", **card["versions"][version_id]}))
+    theirs = [{"seed": _get_seed(cast_card), **item} for item in cast_card.get("candidates") or []]
     for name, voice in voices:
         # "Use" gives a saved voice without a seed the one on the card.
         heard = [{"seed": _get_seed(card), **item} for item in saved]
         voice = {**voice, "seed": _get_seed(voice), "candidates": heard}
-        new = get_entry_with_current_candidate(voice, any_preset=True)["candidates"][len(saved):]
-        if new and name and re.fullmatch(r"\w[^/\\]*", name):  # "Use" sends the id as a part of the address
-            taken = {item["candidate_id"] for item in saved}
-            free = next(key for key in itertools.chain([name], (f"{name[:70]} ({n})" for n in itertools.count(2))) if key not in taken)
-            new = [{**{key: value for key, value in new[0].items() if key != "saved_at"}, "candidate_id": free}]
-        saved = saved + new
+        if name is None or name in {".", ".."} or re.search(r"[/\\]", name):  # "Use" sends the id as a part of the address
+            saved = saved + get_entry_with_current_candidate(voice, any_preset=True)["candidates"][len(saved):]
+            continue
+        for free in itertools.chain([name], (f"{name[:70]} ({n})" for n in itertools.count(2))):
+            has_name = next((item for item in heard + theirs if item["candidate_id"] == free), None)
+            if has_name is None:
+                saved = saved + [{**get_voice_candidate(voice, any_preset=True), "candidate_id": free}]
+            if has_name is None or is_same_voice(has_name, voice):
+                break
     return saved
 
 
@@ -661,7 +666,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
                 cfg[field] = current[field]
             elif cfg.get(field) in ("reviewed", "approved", "rejected") or (field in current and field not in cfg):
                 cfg[field] = default
-        saved = _get_saved_voices(char, old, current.get("candidates") or [], moved)
+        saved = _get_saved_voices(char, old, current.get("candidates") or [], moved, cfg)
         if saved:
             # The book's saved voices stay (#3673).
             cfg = get_entry_with_current_candidate(_add_cast_candidates(cfg, saved), any_preset=_has_voice_to_save(cfg))
