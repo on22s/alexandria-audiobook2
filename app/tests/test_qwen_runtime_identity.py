@@ -75,9 +75,10 @@ class IdentityCaptureTests(unittest.TestCase):
         # PYTHONPATH shadow must not be observable).
         alternate = self._alternate_python()
         site_root = Path(alternate).parent.parent
+        version = "python%d.%d" % sys.version_info[:2]
         candidates = [site_root / "Lib" / "site-packages",
-                      site_root / "lib" / "python3.10" / "site-packages",
-                      site_root / "lib64" / "python3.10" / "site-packages",
+                      site_root / "lib" / version / "site-packages",
+                      site_root / "lib64" / version / "site-packages",
                       site_root / "lib" / "site-packages"]
         site = next((c for c in candidates if c.exists()), candidates[0])
         site.mkdir(parents=True, exist_ok=True)

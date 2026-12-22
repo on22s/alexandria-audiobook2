@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" alt="Alexandria のロゴ" width="200">
+  <img src="icon.png" alt="Alexandria 2 のロゴ" width="200">
 </p>
 
 # Alexandria Audiobook2
@@ -20,9 +20,11 @@ Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上�
 - 結合 MP3、章別ファイル、章付き M4B、Audacity パッケージ、EPUB リード・アロング形式で書き出し可能。
 - 英語・中国語・日本語・スペイン語の README と UI ローカライズに加え、10 言語の TTS に対応。
 
+https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
+
 | 台本生成 | キャラクターの声とシリーズキャスト |
 | :---: | :---: |
-| <img width="100%" src="docs/screenshots/script.png" alt="アップロード、別名統合、レビュー設定を表示する Script タブ"> | <img width="100%" src="docs/screenshots/voices.png" alt="ペルソナ生成、LoRA 提案、シリーズキャストを表示する Voices タブ"> |
+| <img width="100%" src="docs/screenshots/script.png" alt="原文プレビュー、別名統合、レビュー設定を表示する Script タブ"> | <img width="100%" src="docs/screenshots/voices.png" alt="話者ごとの声とキャラクタースタイルを表示する Voices タブ"> |
 
 ## はじめに
 
@@ -345,7 +347,7 @@ export ALEXANDRIA_ALLOWED_ORIGINS=https://audiobooks.example.com
 
 ## 貢献
 
-PR の宛先は `on22s/alexandria-audiobook2` の `main` です。コミット前に `./ready.sh` を実行します。これは派生ファイルを再生成してリリース検証を行い、新規チェックアウトの Git hooks も設定します。派生ファイルの競合は手作業で統合せず、`.gitattributes` と post-merge hook の再生成経路に従います。測定値と解釈は別々に記述し、GOALS / RECIPES を変更する前に `CLAUDE.md` の規則 19–26 を確認してください。構成と全 API は [英語 README](README.md#project-structure)にあります。
+PR の宛先は `on22s/alexandria-audiobook2` の `main` です。コミット前に `./ready.sh` を実行します。これは派生ファイルを再生成してリリース検証を行い、新規チェックアウトの Git hooks も設定します。派生ファイルの競合は手作業で統合せず、`.gitattributes` と post-merge hook の再生成経路に従います。測定値と解釈は別々に記述し、GOALS / RECIPES を変更する前に `CLAUDE.md` の規則 19–26 を確認してください。AI エージェントも PR を送れます。[AI エージェント向けの手順（英語）](.github/CONTRIBUTING.md#directions-for-ai-agents)に従ってください。構成と全 API は [英語 README](README.md#project-structure)にあります。
 
 ## 謝辞
 

@@ -1298,10 +1298,15 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
         self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan, "ZARA": eric}))
         self.assertEqual("JOSÉ", personas.get_exact_alias_proposal("JOSE", {"JOSÉ": ryan}))
 
-        # Exact-key / main-key positive controls stay intact.
+        # A shared fold with one voice is served by it, so there is nothing to choose (#3413).
+        self.assertEqual("JOSE", personas.get_exact_alias_proposal("JOSÉ", {"Jose": ryan, "JOSE": ryan}))
+        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSE", {"JOSE": ryan, "Jose": ryan}))
+
+        # Neither of two different voices is linked to the other, and each keeps its own entry.
         both = {"JOSE": ryan, "Jose": eric}
         self.assertEqual("JOSE", personas.get_exact_alias_match("JOSE", both))
-        self.assertEqual("Jose", personas.get_exact_alias_proposal("JOSE", both))
+        self.assertIsNone(personas.get_exact_alias_proposal("JOSE", both))
+        self.assertIsNone(personas.get_exact_alias_proposal("Jose", both))
         self.assertEqual("JOSE", tts.get_voice_config_key("JOSE", both))
 
         # Direct guard branch coverage.
@@ -1316,8 +1321,16 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
             "JOSÉ", "JOSE", {"JOSÉ": ryan, "JOSE": eric}))
         self.assertTrue(personas.is_fold_only_claim_on_configured_name(
             "JOSÉ", "JOSE", {"josé": ryan}))
-        self.assertTrue(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", both))
+        # Two spellings of one person are not a second person. Another name with the same letters is.
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", both))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "ANNÁ BELL", "ANNA BELL", {"ANNA BELL": ryan, "ANN ABELL": ryan}))
+        self.assertTrue(personas.is_fold_only_claim_on_configured_name(
+            "ANN ÁBELL", "ANN ABELL", {"ANN ABELL": ryan, "ANNA BELL": ryan}))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "Jose", {"Jose": ryan}))
+        # The only saved name with these letters still serves the speaker, whatever its punctuation.
+        self.assertFalse(personas.is_fold_only_claim_on_configured_name(
+            "MRS HÁRVILLE", "Mrs. Harville", {"Mrs. Harville": ryan}))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", {"ANNA": ryan}))
 
 

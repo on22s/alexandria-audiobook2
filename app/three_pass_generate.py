@@ -2087,6 +2087,23 @@ def get_step1_quote_resolutions(chunks, controls, count=None):
     return [resolution for _, resolution, _ in get_step1_quote_decisions(chunks, controls, count=count)]
 
 
+def get_missing_resolutions(quote_resolutions):
+    """-> per completed chunk, the resolution to use when the checkpoint saved none (#3645).
+
+    `quote_resolutions` is `get_step1_quote_resolutions`' answer: a chunk the
+    quote marks settle has that resolution, which the resume check requires."""
+    return [resolution or "resumed" for resolution in quote_resolutions]
+
+
+def is_missing_resolutions(checkpoint):
+    """True when a run from before run receipts saved no Step 1 labels (#3645).
+
+    Only an absent key counts: a saved value is checked as it is, even an
+    empty one. A run with a receipt always saves its labels, so there an
+    absent key is damage."""
+    return "resolutions" not in checkpoint and CHECKPOINT_DIGEST not in checkpoint
+
+
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
                           *, title_context, auto_quote_roles):
     if mode == "llm":
@@ -2782,20 +2799,36 @@ def is_spec_literal_source_preserving(spec):
     return bool((spec.get("options") or {}).get("literal_source_preserving", False))
 
 
+class UnreadableCutPlanError(ValueError):
+    """A saved run names a cut plan this build does not know, or two at once."""
+
+
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
         if (spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS
                 or "relocate_source_cuts" in spec or NATIVE_CUT_PLAN_KEY in spec):
-            raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
+            raise UnreadableCutPlanError("Saved generation checkpoint has an unknown or conflicting quote policy.")
         return spec["auto_quote_policy"]
     if spec and NATIVE_CUT_PLAN_KEY in spec:
         if spec[NATIVE_CUT_PLAN_KEY] != NATIVE_CONTEXT_CUT_PLAN or "relocate_source_cuts" in spec:
-            raise ValueError("Saved generation checkpoint has an unknown or conflicting cut plan.")
+            raise UnreadableCutPlanError("Saved generation checkpoint has an unknown or conflicting cut plan.")
         return spec[NATIVE_CUT_PLAN_KEY]
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
     return value if value in _SAVED_CUT_PLANS else False
+
+
+def get_checkpoint_cut_plan(identity):
+    """-> the cut plan a saved checkpoint names, for every route that may resume it (#3646).
+
+    A plan this build cannot read raises: read as "no plan", it would look
+    like another job, and that job would start over the saved work."""
+    stored = identity.get('relocate_source_cuts')
+    if not (stored is None or isinstance(stored, bool)
+            or stored in _SAVED_CUT_PLANS):
+        raise UnreadableCutPlanError('Saved generation checkpoint has an unknown cut plan.')
+    return get_source_cut_plan(identity)
 
 
 def is_verified_split_plan(plan):
@@ -2934,6 +2967,47 @@ def get_auto_quote_policy(plan):
         CONTEXT_BINARY_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
+def _is_sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def get_start_over_advice(output_path):
+    """-> what a refusal says after its reason: the work is safe, and how to begin again on purpose.
+
+    Start over replaces only the app's active book, so no other output is sent
+    there. That book needs it: once the file of a run with a receipt is gone,
+    Generate and Retry refuse."""
+    data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    app = "use Start over in the app. From the command line, " if is_active_script_output(
+        data_dir, str(output_path)) else ""
+    return (f"It was preserved. To begin again, {app}move or delete "
+            f"{get_safe_file_name(three_pass_checkpoint_path(output_path))}, next to the output file, and run again.")
+
+
+def validate_checkpoint_fingerprint(identity, output_path):
+    """Refuse a saved identity that no build writes (#3645, #3646).
+
+    Another job may write over the saved work only after this passes: a
+    damaged identity, or a cut plan or size estimate this build does not know,
+    may still belong to this book."""
+    try:
+        if isinstance(identity, dict):
+            get_checkpoint_cut_plan(identity)
+            get_layout_output_estimate(identity)
+        if not (isinstance(identity, dict) and identity.get("pipeline") == "three_pass"
+                and _is_sha256(identity.get("source_sha256"))
+                # The first build saved its chunk size and no settings hash.
+                and (_is_sha256(identity.get("settings_sha256")) or (
+                    "settings_sha256" not in identity and type(identity.get("chunk_size")) is int))
+                and "model_name" in identity and isinstance(identity["model_name"], (str, type(None)))
+                and isinstance(identity.get("model_binding", {}), dict)
+                and isinstance(identity.get("auto_quote_parser", ""), str)
+                and not any(value is None for key, value in identity.items() if key != "model_name")):
+            raise ValueError("Saved generation checkpoint has an invalid fingerprint.")
+    except ValueError as error:
+        raise type(error)(f"{error} {get_start_over_advice(output_path)}") from error
+
+
 def get_output_source_cut_plan(output_path, source_text, default_plan):
     """Resolve the native output's cut policy against the worker-prepared source."""
     from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
@@ -2945,18 +3019,15 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
         raise ValueError("Saved progress belongs to an admitted run spec; it was preserved.")
     identity = checkpoint.get('fingerprint')
     if (not isinstance(identity, dict) or identity.get('pipeline') != 'three_pass'
-            or any(not isinstance(identity.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', identity[key])
-                   for key in ('source_sha256', 'settings_sha256'))):
-        raise ValueError('Saved generation checkpoint has an invalid fingerprint.')
+            or any(not _is_sha256(identity.get(key)) for key in ('source_sha256', 'settings_sha256'))):
+        raise ValueError('Saved generation checkpoint has an invalid fingerprint. '
+                         + get_start_over_advice(output_path))
     if identity['source_sha256'] != hashlib.sha256(source_text.encode('utf-8')).hexdigest():
         return default_plan, None, None
-    stored = identity.get('relocate_source_cuts')
-    if not (stored is None or isinstance(stored, bool)
-            or stored in _SAVED_CUT_PLANS):
-        raise ValueError('Saved generation checkpoint has an unknown cut plan.')
-    get_layout_output_estimate(identity)
+    validate_checkpoint_fingerprint(identity, output_path)
+    plan = get_checkpoint_cut_plan(identity)
     validate_three_pass_checkpoint(checkpoint)
-    return get_source_cut_plan(identity), checkpoint, digest
+    return plan, checkpoint, digest
 
 
 def get_fresh_native_cut_plan(chunk_size, params):
@@ -3428,16 +3499,17 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
                 raise ValueError("Saved checkpoint does not match this cut plan; saved progress was preserved.")
     if count == 0:
         return
-    effective_resolutions = (["resumed"] * count if "resolutions" not in checkpoint
-                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
     controls = vars(params)
+    quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
+    effective_resolutions = (get_missing_resolutions(quote_resolutions) if is_missing_resolutions(checkpoint)
+                             else resolutions[:count] if isinstance(resolutions, list) else resolutions)
     if not is_completed_prefix_matching(
             segmented, chunks, count,
             auto_quote_roles=get_segment_auto_quote_policy(controls),
             bracket_roles=controls.get("bracket_roles"),
             model_system=is_model_system_allowed(controls),
             segment_controls=controls,
-            quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+            quote_resolutions=quote_resolutions,
             resolutions=effective_resolutions,
             segment_chunk_counts=chunk_counts):
         raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
@@ -3461,11 +3533,14 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     if cut:
         chunks = [r['text'] for r in records]
+        quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
+        if is_missing_resolutions(checkpoint):
+            resolutions = get_missing_resolutions(quote_resolutions)
         if not is_completed_prefix_matching(
                 segmented, chunks, count,
                 auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
                 model_system=is_model_system_allowed(controls), segment_controls=controls,
-                quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+                quote_resolutions=quote_resolutions,
                 resolutions=resolutions, segment_chunk_counts=chunk_counts):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
@@ -4679,6 +4754,12 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                         "Saved progress was written with a different pass-2 keep scope; "
                         "it was preserved. Use Start over to begin again.")
                 else:
+                    source = identity.get("source_sha256") if isinstance(identity, dict) else None
+                    if not _is_sha256(source) or source == fingerprint.get("source_sha256"):
+                        # Another job starts over from here and writes over this
+                        # file. Unless the file names another book, it must be
+                        # one this build can read (#3645, #3646).
+                        validate_checkpoint_fingerprint(identity, output_path)
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:
@@ -4875,7 +4956,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     plan = get_context_cut_plan(plan, chunk_size, params)
     if plan is None:
         if output_path and get_segment_auto_quote_policy(params):
-            plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            try:
+                plan, saved, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+            except UnreadableCutPlanError as error:
+                raise RuntimeError(str(error)) from error
             if saved is not None:
                 count_unspaced_scripts = get_layout_output_estimate(saved['fingerprint'])
         else:
@@ -5045,7 +5129,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # eventual outcome instead of emitting two manifest rows for one chunk.
     resolutions = resolutions[:chunks_done]
     if len(resolutions) < chunks_done:
-        resolutions.extend(["resumed"] * (chunks_done - len(resolutions)))
+        # The next resume checks the labels saved here (#3645).
+        resolutions.extend(get_missing_resolutions(
+            get_step1_quote_resolutions(chunks, params, chunks_done))[len(resolutions):])
     elapsed_s = dict(state.get("elapsed_s", {})) if state else {}
     diagnostic_failures = list(state.get("diagnostic_failures", [])) if state else []
     if state:
@@ -7126,6 +7212,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 info = get_preflight_sample_info(label, index, sample_out,
                                                  sample_plan, entries=sample_entries)
             except (RuntimeError, PassExhausted) as exc:
+                print(f"Preflight failed: {get_path_free_text(exc)}")
                 info = get_preflight_sample_info(label, index, sample_out,
                                                  sample_plan, error=str(exc))
             summary["samples"].append(info)

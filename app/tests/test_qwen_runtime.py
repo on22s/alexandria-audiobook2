@@ -189,7 +189,9 @@ class CapabilityTests(unittest.TestCase):
             "Metadata-Version: 2.1\nName: qwen-asr\nVersion: 0.0.6\n", encoding="utf-8")
         (site / "nagisa").mkdir()
         (site / "nagisa" / "__init__.py").write_text("", encoding="utf-8")
-        source = "import sys; sys.platform = %r\n" % platform + qr._PROBE_SOURCE
+        # Import the standard library first: it must not see the pretended platform.
+        source = ("import importlib.metadata, sys; sys.platform = %r\n" % platform
+                  + qr._PROBE_SOURCE)
         env = dict(os.environ, PYTHONPATH=str(site), PYTHONIOENCODING="utf-8")
         completed = subprocess.run([sys.executable, "-c", source], env=env,
                                    capture_output=True, timeout=60)

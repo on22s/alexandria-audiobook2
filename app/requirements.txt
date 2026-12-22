@@ -14,6 +14,10 @@ requests==2.34.2
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
 httpx2>=2.12.0,<3
+# llm_provider reads a reply's raw bytes from the two libraries under httpx2, so it
+# imports them itself. httpx2 pins the exact httpcore2 it needs.
+httpcore2>=2.12.0,<3
+h11>=0.16
 # qwen-tts pulls in gradio unpinned, and each gradio release pins one exact
 # gradio_client. Pin both, as the pair gradio declares, so neither drifts (#2710).
 # gradio 6.18.0+ needs huggingface-hub>=1.2, which transformers==4.57.3 refuses.
@@ -57,31 +61,6 @@ aiofiles==24.1.0
 # runs in the Voice Lab "rocm_python" interpreter env - install it there too
 # (it is optional: the preparer skips tagging with a warning when missing).
 mutagen==1.47.0
-# Kanji -> kana readings, for scoring Japanese ASR on sound rather than script.
-# Optional: only app/experiments/asr_backends.py --score-readings uses it, and
-# that flag refuses to run without it rather than silently reporting a
-# character score. Measured 2026-08-16: CER 28.7% as written, 9.9% on readings
-# for identical audio and identical model output.
-pykakasi==2.3.0
-# Expected pitch from text, for languages where pitch carries lexical meaning.
-# Optional: only app/experiments/expected_prosody.py uses them, and it reports
-# "not installed" rather than guessing. Japanese pitch accent (箸 vs 橋) and
-# Chinese tone are invisible to CER - the characters transcribed back are the
-# same - so these are the only way to check them without a native listener.
-# pyopenjtalk downloads its ~23 MB OpenJTalk dictionary on first use.
-pypinyin==0.55.0
-pyopenjtalk==0.4.1
-# Discovery only, for app/experiments/discover_foreign_terms.py: finding
-# Latinized Japanese vocabulary that needs a pronunciation entry. The test is
-# membership in a Japanese dictionary AND absence from an English one, because
-# `same` is サメ (shark) and `made` is まで - both real Japanese, both English.
-# SudachiDict is Apache-2.0 (JMdict is CC BY-SA, which share-alikes a shipped
-# app). Nothing at generation time imports these.
-sudachipy==0.6.11
-sudachidict_core==20260723
-# The original romkan setup imports imp, removed in Python 3.12.
-romkan2==0.1.1
-pyspellchecker==0.9.0
 # Dependency parse for Auto quote roles (#2625): a role decided before Pass 2
 # stands only when the hand-written rules and this parse pick the same matrix
 # report verb. Without it, every such line is left to Pass 2.

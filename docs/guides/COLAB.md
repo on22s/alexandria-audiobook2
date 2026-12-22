@@ -52,8 +52,9 @@ package and its traceback**, above the final pip summary. A later missing-module
 error can be a consequence of an incomplete installation; installing only that
 one module may leave other requirements missing.
 
-Current requirements use `romkan2` instead of legacy `romkan==0.2.1`, whose setup
-imports `imp` removed in newer Python. The app also uses Python 3.13-compatible
+Current requirements no longer include `romkan`. If the failed package is
+`romkan==0.2.1`, your copy is old: its setup imports `imp`, which newer Python
+removed. The app also uses Python 3.13-compatible
 configuration annotations. Reopen the notebook from main when using an older
 saved copy; updating the checkout alone does not update code cells already
 loaded in your browser. Do not continue running old cells against a new checkout.

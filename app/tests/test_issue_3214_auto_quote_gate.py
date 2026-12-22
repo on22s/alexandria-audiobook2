@@ -982,6 +982,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             options = dict(segment_controls=self.params, quote_resolutions=labels[:done],
                            resolutions=[label or "clean" for label in labels[:done]],
                            segment_chunk_counts=list(map(len, batches[:done])))
+            # The route gives a save without labels the answer of the same save with labels (#3645).
+            recovered = done <= target or (accepted if counted is None else counted)
             for mode, controls, verdict in (("exact", {}, exact), ("counted", options, counted)):
                 expected = done <= target or (accepted if verdict is None else verdict)
                 with self.subTest(path=mode, done=done, chunks=chunks, rows=saved, system=system):
@@ -996,9 +998,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                         cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=not controls)
                     except HTTPException as exc:
                         self.assertEqual(exc.status_code, 409)
-                        self.assertFalse(expected)
+                        self.assertFalse(recovered)
                     else:
-                        self.assertTrue(expected)
+                        self.assertTrue(recovered)
                         self.assertEqual(cut, pq.get_checkpoint_segment_cut(
                             records, done, "segment", quoted_must_be_spoken=True, unquoted_must_be_narrator=True))
 
@@ -1473,13 +1475,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved, chunks, done, auto_quote_roles=True, model_system=self.params.model_system,
                     **options), accepted)
             with self.subTest(router=True, legacy=legacy, rows=saved):
+                # The route gives a save without labels the answer of the same save with labels (#3645).
                 try:
                     cut = script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=legacy)
                 except HTTPException as error:
                     self.assertEqual(error.status_code, 409)
-                    self.assertFalse(accepted)
+                    self.assertFalse(counted)
                 else:
-                    self.assertTrue(accepted)
+                    self.assertTrue(counted)
                     self.assertIsNone(cut)
 
     def assert_worker_prefix(self, chunks, replies, *, system, retry=None, exact=True):
@@ -1685,7 +1688,9 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertEqual(saved, batches)
         self.assert_worker_recovery(chunks, saved, resolutions)
 
-    def assert_legacy_prefix(self, chunks, rows, accepted, system):
+    def assert_legacy_prefix(self, chunks, rows, accepted, system, *, gated=False):
+        # `gated`: the rows differ from the source as far as the Step 1 gate allows, so the route
+        # recovers them with or without saved labels (#3645).
         from fastapi import HTTPException
         from routers import script
 
@@ -1702,9 +1707,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 script._get_verified_checkpoint_cut(checkpoint, records, spec, legacy=True)
             except HTTPException as exc:
                 self.assertEqual(exc.status_code, 409)
-                self.assertFalse(accepted)
+                self.assertFalse(accepted or gated)
             else:
-                self.assertTrue(accepted)
+                self.assertTrue(accepted or gated)
 
     def test_legacy_join_beside_a_split_pause_keeps_ordinary_alignment(self):
         # R51. Main compares these chunks as words, so an older save may join
@@ -1739,8 +1744,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 text = rows[index]["text"]
                 variants += [
                     ([*rows[:index], {"type": "NARRATOR", "text": text}, *rows[index + 1:]], False),
+                    # Two dots for the ellipsis: the gate allows them on the half that opens the pause.
                     ([*rows[:index], spoken(text.replace("…", "..").translate(str.maketrans("?!", "!?"))),
-                      *rows[index + 1:]], False),
+                      *rows[index + 1:]], "gated" if index == trail else False),
                     ([*rows[:index], spoken(text.strip("…—?!") or "‘"), *rows[index + 1:]], False),
                     ([*rows[:index], *rows[index + 1:]], False)]
             for saved, accepted in variants:
@@ -1748,9 +1754,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                 joined = [*saved[:at], dict(saved[at], text=saved[at]["text"] + " " + saved[at + 1]["text"]),
                           *saved[at + 2:]]
                 for system in (False, True):
-                    self.assert_legacy_prefix(chunks, saved, accepted is True or (accepted and not system), system)
+                    self.assert_legacy_prefix(chunks, saved, accepted is True or (accepted == "off" and not system),
+                                              system, gated=accepted == "gated" and system)
                     # The model path never offered this join, on main or here.
-                    self.assert_legacy_prefix(chunks, joined, bool(accepted) and not system, system)
+                    self.assert_legacy_prefix(chunks, joined, accepted in (True, "off") and not system, system)
 
     def test_retained_single_pause_keeps_the_dash_beside_a_second_pause(self):
         pair = [{"type": "SPOKEN", "text": text} for text in ("“–...”", "‘…—’")]
@@ -5145,7 +5152,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # (`test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading`).
         # fix10 shape A (deliberate hand-back): with the pause in the chunk's last paragraph and a next chunk
         # with no paragraph end, speech may cross that chunk, so the elided word keeps main's reading: the
-        # pause spoken is live, counted and verified only, and the pause narrated passes as on main.
+        # exact match alone refuses the pause spoken, and the pause narrated passes as on main.
         for lead in ("They played rock ‘n’ roll.", "They played rock ‘n roll.", "Give ‘em room.", "At five o’clock it rang."):
             for pause, later in itertools.product(("‘…?’", "‘—…’", "‘⋯’"), ("", "\n\nThen she came back.")):
                 chunk = f"{lead} She turned. {pause} He left.{later}"
@@ -5157,7 +5164,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                         chunks, after = [chunk, "The watch continued."], [narrated("The watch continued.")]
                         spoken = [*narrated(f"{lead} She turned."), {"type": "SPOKEN", "text": pause[1:-1]},
                                   *narrated("He left.")]
-                        for rows, expected in ((spoken, "10101"), ([*spoken[:1], *narrated(pause), *spoken[2:]], "11111"),
+                        for rows, expected in ((spoken, "10111"), ([*spoken[:1], *narrated(pause), *spoken[2:]], "11111"),
                                                (narrated(chunk), "11111")):
                             self.assertEqual(self.get_recovery_bits(chunks, [rows, *after], 0, system), expected)
 
@@ -5549,6 +5556,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def get_recovery_bits(self, chunks, batches, target, system):
         # -> "1"/"0" per path for the whole reply: live, exact, counted, legacy and verified recovery.
+        # Legacy recovery reads no saved labels, and verified recovery reads them. Both give one answer (#3645).
         from fastapi import HTTPException
         from routers import script
 
@@ -5592,7 +5600,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             for target in range(len(chunks) - 1):
                 for system in (False, True):
                     with self.subTest(chunks=chunks, target=target, system=system):
-                        self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), "10101")
+                        self.assertEqual(self.get_recovery_bits(chunks, batches, target, system), "10111")
 
     def test_speech_opened_by_or_around_an_elided_looking_word_keeps_the_main_reading(self):
         # #3322 (score6 L1, L2): `‘em` or `‘n` that opens real speech (a stammer, a hesitation, Portuguese,
@@ -5601,8 +5609,8 @@ class AutoQuoteGateTests(unittest.TestCase):
         # other single kind, a prime, a footnote digit), past a cut, reopened in the next paragraph or
         # missing. Each speech kind and pause spelling. Every reply keeps main's verdict, measured on main
         # for the pause spoken, the pause narrated, the whole line narrated and the outer speech spoken:
-        # A accepted on every path, C live, counted and verified only, R refused.
-        codes = {"A": "11111", "C": "10101", "R": "00000"}
+        # A accepted on every path, C on every path but the exact match, R refused.
+        codes = {"A": "11111", "C": "10111", "R": "00000"}
         later = "again.’ He nodded."
         rows = []
         for o, c, other in (("‘", "’", "'"), ("'", "'", "’")):
@@ -5654,12 +5662,12 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_split_pause_after_an_elided_word_keeps_the_main_reading(self):
         # #3322 known limit (To file): a pause cut at the chunk's end has its closer in the next chunk, and
         # that mark counts as one the speech may close on, so main decides. Verdicts measured on main:
-        # C live, counted and verified only; A accepted on every path.
+        # C accepted on every path but the exact match; A accepted on every path.
         for lead in ("Give ‘em room.", "They played rock ‘n’ roll."):
             for half, rest in (("…", "?"), ("...", "!")):
                 chunks = [f"{lead} She turned. ‘{half}", f"{rest}’ He left."]
                 after = [spoken(rest), *narrated("He left.")]
-                for rows, expected in (([*narrated(f"{lead} She turned."), spoken(half)], "10101"),
+                for rows, expected in (([*narrated(f"{lead} She turned."), spoken(half)], "10111"),
                                        (narrated(chunks[0]), "11111")):
                     for system in (False, True):
                         with self.subTest(chunks=chunks, rows=rows, system=system):
@@ -5720,7 +5728,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # #3322 score8 R1: `‘em`/`‘n` that opens speech (dialect, a stammer, Portuguese) running past the
         # cut, its curly closer k characters into the next chunk, also past one quote's reach (the 495-
         # character edge on each side). The outer speech, the pause spoken and the whole line narrated keep
-        # main's verdict: live, counted and verified only. Score8 L3 adds a lone U+2029 inside the chunk
+        # main's verdict: every path but the exact match. Score8 L3 adds a lone U+2029 inside the chunk
         # between another opener and `give ‘em`.
         filler = ("we waited by the gate, and then we waited by the road, and the light went down over the hills "
                   "while the dogs barked at nothing at all, ") * 8
@@ -5750,7 +5758,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             after.append([spoken(chunks[-1].rsplit(".’", 1)[0] + "."), *narrated("He nodded.")])
             for rows, system in itertools.product((outer, paused, narrated(chunks[0])), (False, True)):
                 with self.subTest(chunks=chunks, rows=rows, system=system):
-                    self.assertEqual(self.get_recovery_bits(chunks, [rows, *after], 0, system), "10101")
+                    self.assertEqual(self.get_recovery_bits(chunks, [rows, *after], 0, system), "10111")
 
     def test_elision_decision_names_each_ambiguous_pairing(self):
         # #3322: one decision per chunk. Only the mark's own word is evidence: `em` or `n` in lower case

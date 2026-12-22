@@ -31,10 +31,10 @@ REPRO_CHAPTER = (
     '<body><p>Alpha. Bare tail.</p></body></html>')
 
 
-def _make_epub(documents, links):
-    """EPUB 3 with ``documents`` {name: xhtml} in spine order and nav ``links``."""
+def _make_epub(documents, links, *, media_type='application/xhtml+xml'):
+    """EPUB 3 with ``documents`` {name: markup} in spine order and nav ``links``."""
     buffer = io.BytesIO()
-    items = ''.join(f'<item id="c{n}" href="{name}" media-type="application/xhtml+xml"/>'
+    items = ''.join(f'<item id="c{n}" href="{name}" media-type="{media_type}"/>'
                     for n, name in enumerate(documents))
     itemrefs = ''.join(f'<itemref idref="c{n}"/>' for n in range(len(documents)))
     nav_links = ''.join(f'<li><a href="{href}">{label}</a></li>' for href, label in links)

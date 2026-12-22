@@ -141,7 +141,7 @@ time.sleep(60)
                 modes.append({'format':'mp3','registered_files':identities})
             cases={
                 'oversize':json.dumps({'module':'builtins','type':'ValueError','args':['x'*65537]}),
-                'deep':'{"module":"builtins","type":"ValueError","args":'+'['*2000+'"nested"'+']'*2000+'}',
+                'deep':'{"module":"builtins","type":"ValueError","args":'+'['*30000+'"nested"'+']'*30000+'}',
                 'duplicate':'{"module":"builtins","module":"builtins","type":"ValueError","args":["bad"]}',
                 'nonfinite':'{"module":"builtins","type":"ValueError","args":[NaN]}',
                 'positive-overflow':'{"module":"builtins","type":"ValueError","args":[1e9999]}',

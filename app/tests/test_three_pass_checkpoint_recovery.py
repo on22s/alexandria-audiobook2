@@ -220,8 +220,13 @@ class CheckpointShapeTests(unittest.TestCase):
                     tp._load_three_pass_checkpoint(output, {'settings':'wanted'})
                 self.assertNotIn(str(path.parent), str(caught.exception))
                 self.assertEqual(raw, path.read_text())
-            path.write_text(json.dumps({'fingerprint':{'settings':'different'}, 'segmented':-1}))
+            path.write_text(json.dumps({'fingerprint':{'source_sha256':'f' * 64}, 'segmented':-1}))
             self.assertIsNone(tp._load_three_pass_checkpoint(output, {'settings':'wanted'}))
+            # A fingerprint that names no book is damage, not another book's.
+            raw = json.dumps({'fingerprint':{'settings':'different'}, 'segmented':-1}); path.write_text(raw)
+            with self.assertRaisesRegex(RuntimeError, 'has an invalid fingerprint'):
+                tp._load_three_pass_checkpoint(output, {'settings':'wanted'})
+            self.assertEqual(raw, path.read_text())
 
     def test_valid_legacy_and_pending_entry_shapes_still_load(self):
         with tempfile.TemporaryDirectory() as tmp:
