@@ -8,3 +8,10 @@ hypothesis==6.168.5
 uv==0.13.4
 httpx==0.28.1
 pyflakes==4.0.3
+# The Japanese scoring tests use these. Same pins as requirements-experiments.txt.
+pykakasi==2.3.0
+romkan2==0.1.1
+pyopenjtalk-plus==0.4.1.post11
+# pyopenjtalk-plus depends on these two.
+sudachipy==0.6.11
+sudachidict_core==20260723

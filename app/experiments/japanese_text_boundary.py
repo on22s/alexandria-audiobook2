@@ -8,6 +8,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from experiments.language_packages import get_install_hint  # noqa: E402
 from experiments.provenance import provenance  # noqa: E402
 
 from asr_backends import (build_alignment_probe, run_silero_whisper_cpp,
@@ -18,7 +19,8 @@ def get_text_cost(reference, hypothesis):
     ref = to_reading(reference)
     hyp = to_reading(hypothesis)
     if ref is None or hyp is None:
-        raise RuntimeError("pykakasi is required for Japanese reading alignment")
+        raise RuntimeError("pykakasi is required for Japanese reading alignment. "
+                           + get_install_hint("pykakasi"))
     return word_error_rate(" ".join(ref), " ".join(hyp), char_level=True)
 
 
@@ -60,6 +62,7 @@ def main():
     parser.add_argument("--binary", default=os.path.join(REPO, "whisper.cpp/build/bin/whisper-cli"))
     args = parser.parse_args()
     build = json.load(open(args.build, encoding="utf-8"))
+    get_text_cost("あ", "あ")  # stops here without pykakasi, before the speech recognition
     probe = os.path.join(REPO, "ab_test_runtime/asr_bench/ja_text_boundary.wav")
     wav, truth = build_alignment_probe(build["test"], probe)
     _text, windows = run_silero_whisper_cpp(wav, args.model, args.binary, language="ja")
