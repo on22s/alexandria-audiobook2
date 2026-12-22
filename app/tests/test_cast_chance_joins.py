@@ -15,7 +15,7 @@ from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
 
 YARD = "A MAN IN THE YARD"
-SHARED = "more than one character claims it"
+SHARED = "the two names share this description"
 JOINED = "only a description joins the two names"
 
 
@@ -78,7 +78,8 @@ class ChanceJoinTests(unittest.TestCase):
         """The prompt asks for the roster's name of a known person. So a guest who gets a second name later stays one."""
         text = write_passage(["Hawley", "Griffin", "Miss Vane"], ["the guest"])
         for windows in ([[("THE GUEST", [])], [("THE GUEST", ["HAWLEY"])], [("THE GUEST", ["GRIFFIN"])]],
-                        [[("THE GUEST", ["HAWLEY"])], [("MISS VANE", [])], [("THE GUEST", ["GRIFFIN"])]]):
+                        [[("THE GUEST", ["HAWLEY"])], [("MISS VANE", [])], [("THE GUEST", ["GRIFFIN"])]],
+                        [[("THE GUEST", ["HAWLEY"])], [("The  guest.", ["GRIFFIN"])]]):
             with self.subTest(windows=windows):
                 cast, dropped, prompts = self.build([*windows, []], text)
                 self.assertEqual((["HAWLEY", "GRIFFIN"], []), (cast["THE GUEST"], dropped))
@@ -92,9 +93,26 @@ class ChanceJoinTests(unittest.TestCase):
         windows = [[("TOM", [YARD])], [(YARD, ["HARRY"])], [("HARRY", ["HAL"])], [("TOM", ["TOMMY"])]]
         cast, _, prompts = self.build(windows, text)
         self.assertEqual({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL"]}, cast)
+        self.assertIn("Cast window 3/4", self.log.getvalue())
+        self.assertIn("3 established people", self.log.getvalue().split("Cast window 3/4", 1)[1].splitlines()[0])
         for prompt, roster in zip(prompts[1:], ({"TOM": [YARD]}, {"TOM": [], YARD: [], "HARRY": []},
                                                 {"TOM": [], YARD: [], "HARRY": ["HAL"]}), strict=True):
             self.assertIn(json.dumps([{"name": name, "aliases": aliases} for name, aliases in roster.items()]), prompt)
+
+    def test_a_later_reply_that_lists_both_men_keeps_the_aliases_of_each(self):
+        text = write_passage(["Tom", "Harry", "Hal", "Tommy"], ["a man in the yard"])
+        apart = {"TOM": [], YARD: [], "HARRY": ["HAL"]}
+        first = [[("TOM", [YARD])], [(YARD, ["HARRY", "HAL"])]]
+        for later in ([[("TOM", []), ("HARRY", [])]], [[("TOM", []), ("HARRY", ["HAL"])]], [[("HARRY", ["HAL"]), (YARD, []), ("TOM", [])]],
+                      [[("TOM", []), ("HARRY", [])], [("HARRY", ["HAL"])]]):
+            with self.subTest(later=later):
+                self.assert_cast(apart, first + later, text)
+        self.assert_cast(apart, [*first[:1], [(YARD, ["HARRY"])], [("HARRY", ["HAL"])], [("TOM", []), ("HARRY", [])]], text)
+        self.assert_cast({**apart, "TOM": ["TOMMY"]}, [*first, [("TOM", ["TOMMY"]), ("HARRY", [])]], text)
+
+    def test_a_later_reply_still_separates_an_alias_that_the_roster_shows(self):
+        text = write_passage(["Tom", "Harry"])
+        self.assert_cast({"TOM": [], "HARRY": []}, [[("TOM", ["HARRY"])], [("TOM", []), ("HARRY", [])]], text)
 
     def test_names_join_rows_in_every_order_that_main_accepts(self):
         text = write_passage(["Anna", "Annchen", "Frau Keller"], ["the old woman"])
@@ -132,6 +150,10 @@ class ChanceJoinTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual([], self.assert_cast({label: ["TOM", "HARRY"]}, [[(label, ["TOM"]), (label, ["HARRY"])]], text))
 
+    def test_a_row_with_one_clear_name_stays(self):
+        text = write_passage(["Tom"], ["the Colonel", "a man in the yard"])
+        self.assertEqual([], self.assert_cast({"THE COLONEL": [YARD, "TOM"]}, [[("THE COLONEL", [YARD])], [(YARD, ["TOM"])]], text))
+
     def test_only_a_clear_name_becomes_a_person(self):
         text = write_passage(["Tom", "Harry"], ["the old man", "I", "the guest", "and The Guest", "and The Guest", "the baker"])
         for other in ("I", "THE GUEST", "THE BAKER"):
@@ -151,10 +173,13 @@ class ChanceJoinTests(unittest.TestCase):
         text = write_passage(["Mr. Barlow", "Tom Barlow", "Mr. Ladd"], ["the old man"])
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM BARLOW"])]
         self.assertEqual([], self.assert_cast({"THE OLD MAN": ["MR. BARLOW", "TOM BARLOW"]}, [rows], text))
+        rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM LEE BARLOW"])]
+        for order in (rows, rows[::-1]):
+            joined = {"THE OLD MAN": [alias for _, aliases in order for alias in aliases]}
+            self.assertEqual([], self.assert_cast(joined, [order], text + " Now Tom Lee Barlow spoke."))
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["MR. LADD"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "MR. LADD": []}, [rows], text)
-        rows = [("THE OLD MAN", ["MR. BARLOW"]), ("MR. BARLOW", ["THE FAT BAKER"]),
-                ("THE OLD MAN", ["MR. LADD"]), ("MR. LADD", ["THE THIN BAKER"])]
+        rows = [("THE OLD MAN", ["MR. BARLOW", "THE FAT BAKER"]), ("THE OLD MAN", ["MR. LADD", "THE THIN BAKER"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": ["THE FAT BAKER"], "MR. LADD": ["THE THIN BAKER"]},
                          [rows], text + " So the fat baker and the thin baker sat.")
 
@@ -181,6 +206,10 @@ class ChanceJoinTests(unittest.TestCase):
         self.build([[(YARD, ["TOM"]), (YARD, ["HARRY"])]], write_passage(["Tom", "Harry"], ["a man in the yard"]))
         self.assertIn(f"Moved HARRY from {YARD}: {JOINED}.", self.log.getvalue())
         self.assertNotIn("Dropped", self.log.getvalue())
+        text = write_passage(["Tom", "Harry"], ["a man in the yard"])
+        self.build([[("TOM", [YARD])], [(YARD, ["HARRY"])], [("TOM", [])]], text)
+        self.assertIn(f"Moved {YARD} from TOM: {SHARED}.", self.log.getvalue())
+        self.assertNotIn("Dropped", self.log.getvalue())
 
     def test_a_two_word_description_at_the_start_of_a_sentence_joins_nobody(self):
         text = "Now Tom spoke. Now Harry spoke. The guest spoke. The guest sat."
@@ -202,6 +231,14 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({"THE OLD MAN": [], "HARRY": [crowd], "THE GUARD": [], "TOM": []},
                          [[("THE OLD MAN", ["HARRY", "THE GUARD"])], [("THE GUARD", ["TOM", "THE OLD MAN"])],
                           [("HARRY", [crowd])]], text)
+
+    def test_a_later_reply_with_a_group_mention_as_the_roster_name_is_about_the_same_person(self):
+        crowd, tall = "A MAN IN THE CROWD", "THE TALL MAN"
+        text = write_passage(["Hawley", "Griffin"], [crowd.lower(), tall.lower()])
+        for first in ([], [[(crowd, [tall])]]):
+            with self.subTest(first=first):
+                self.assert_cast({crowd: [tall, "HAWLEY", "GRIFFIN"]},
+                                 [*first, [(crowd, [tall, "HAWLEY"])], [(crowd, [tall, "GRIFFIN"])]], text)
 
     def test_german_nouns_have_capitals_and_german_names_can_start_small(self):
         novel = write_novel(capitals=True)

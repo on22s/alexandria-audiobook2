@@ -85,6 +85,7 @@ _AMBIGUOUS_ROW_OWNER_REASON = (
 _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
 _SEPARATE_SPEAKER_REASON = "narration, UNKNOWN and groups stay separate speakers"
 _DESCRIPTION_JOIN_REASON = "only a description joins the two names"
+_SHARED_DESCRIPTION_REASON = "the two names share this description"
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -1053,7 +1054,7 @@ def get_cast_without_chance_joins(cast, dropped, replies, text):
             else:
                 moved[home] = {"name": label, "aliases": []}
             dropped.append((label, row["name"],
-                            "more than one character claims it" if is_shared else _DESCRIPTION_JOIN_REASON))
+                            _SHARED_DESCRIPTION_REASON if is_shared else _DESCRIPTION_JOIN_REASON))
         result += [kept, *moved.values()]
     return result, dropped
 
@@ -1714,9 +1715,18 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             continue
         replies.append(contribution)
         # The prompt asks for the roster's name of a person it already has. So such a row is about that person (#3720).
-        shown = {get_speaker_identity_key(row["name"]): row["aliases"] for row in roster}
+        # A roster name such as A MAN IN THE CROWD shows no aliases, because the build holds them back until the end.
+        shown = {get_speaker_identity_key(row["name"]): [
+            *row["aliases"], *(alias for alias, name, reason in dropped if name == row["name"] and is_group_mention(name)
+                               and reason == _SEPARATE_SPEAKER_REASON)] for row in roster}
         evidence.append([{**row, "aliases": [*row["aliases"], *shown.get(get_speaker_identity_key(row["name"]), ())]}
                          for row in contribution])
+        # The cast still has the wrong join. So a row that only the roster has adds to the cast row that has its label.
+        # Otherwise the merge takes the row for a dispute, and the person loses aliases. The last step separates them.
+        owners = {get_speaker_identity_key(alias): row["name"] for row in cast for alias in row["aliases"]}
+        contribution = [{**row, "name": owners[key], "aliases": [row["name"], *row["aliases"]]}
+                        if (key := get_speaker_identity_key(row["name"])) in shown and key in owners else row
+                        for row in contribution]
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             contribution, part, prior_keys=prior_keys, contested=contested)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
@@ -2033,7 +2043,7 @@ def main(argv=None):
         print(f"Dropped {len(private_dropped)} unattested cast alias(es).")
     for alias, name, reason in dropped:
         if not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
-            verb = "Moved" if reason == _DESCRIPTION_JOIN_REASON else "Dropped alias"
+            verb = "Moved" if reason in (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON) else "Dropped alias"
             _print_safe(f"{verb} {alias} from {name}: {reason}.")
     _print_safe(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0
