@@ -220,7 +220,7 @@ class LauncherRepairMenuTests(unittest.TestCase):
         steps = json.loads(subprocess.check_output(
             ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(ROOT / 'install.js')], text=True))
         builds = {step['params']['message'].split()[-1]: step['params'] for step in steps
-                  if 'tools/build_whisper.py' in str(step['params'].get('message', ''))}
+                  if 'tools/build_whisper.py' in str(step.get('params', {}).get('message', ''))}
         # Pinokio ends the script at these two texts unless a step says otherwise.
         self.assertEqual([{'event': '/error:/i', 'break': False}, {'event': '/errno /i', 'break': False}], builds.pop('hip').get('on'))
         self.assertEqual({name: {'venv': 'app/env', 'message': 'python tools/build_whisper.py ' + name}

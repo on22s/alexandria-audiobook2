@@ -42,6 +42,18 @@ const install_packages = (venv, errorsStop) => ({
   }
 })
 
+// python_environment.js answers with the next part of the plan. If "again" is
+// set, the installation goes back and makes another environment.
+const follow_plan = [{
+  method: "local.set",
+  params: Object.fromEntries(["venv", "python", "torch", "older", "fallback", "again"].map(name => [name, `{{input.${name}}}`]))
+}, {
+  when: "{{local.again}}",
+  method: "jump",
+  params: { id: "make-environment" }
+}]
+const plan = { venv: "{{local.venv}}", python: "{{local.python}}", fallback: "{{local.fallback}}" }
+
 module.exports = {
   requires: {
     bundle: "ai"
@@ -64,33 +76,29 @@ module.exports = {
     // is complete. The steps up to "activate" write to the folder chosen here.
     uri: "python_environment.js",
     method: "select"
-  }, {
-    method: "local.set",
-    params: { venv: "{{input.venv}}", fallback: "{{input.fallback}}" }
-  }, {
+  }, ...follow_plan, {
     // The app's code is already the new version. Its current environment gets
     // the packages for that code first, because the move can stop at any time.
-    when: "{{local.fallback}}",
+    when: "{{local.venv !== 'env' && exists('app/env')}}",
     ...install_packages("env", false)
   }, {
     // Keep the Python beside the app. uv's own folder is part of Pinokio's
     // cache, and the reset button for that cache would delete it.
+    id: "make-environment",
     when: "{{!exists('app/' + local.venv)}}",
     method: "shell.run",
     params: {
       path: "app",
-      env: { UV_PYTHON_INSTALL_DIR: "../.python" },
-      message: "uv venv --python 3.12 --relocatable {{local.venv}}",
+      // Without "only-managed", uv takes a Python of the system instead.
+      env: { UV_PYTHON_INSTALL_DIR: "../.python", UV_PYTHON_PREFERENCE: "only-managed" },
+      message: "uv venv --python {{local.python}} --relocatable {{local.venv}}",
       on: handle_errors("{{!local.fallback}}")
     }
   }, {
     uri: "python_environment.js",
     method: "confirm",
-    params: { venv: "{{local.venv}}", fallback: "{{local.fallback}}" }
-  }, {
-    method: "local.set",
-    params: { venv: "{{input.venv}}", fallback: "{{input.fallback}}" }
-  }, {
+    params: plan
+  }, ...follow_plan, {
     // Install the platform-correct torch FIRST so transitive deps below
     // (peft, qwen-tts) see it already satisfied and don't pull a CUDA build.
     method: "script.start",
@@ -98,7 +106,8 @@ module.exports = {
       uri: "torch.js",
       params: {
         path: "app",
-        venv: "{{local.venv}}"
+        venv: "{{local.venv}}",
+        torch: "{{local.torch}}"
       }
     }
   }, install_packages("{{local.venv}}", "{{!local.fallback}}"), {
@@ -110,17 +119,19 @@ module.exports = {
   }, {
     uri: "python_environment.js",
     method: "activate",
-    params: { venv: "{{local.venv}}" }
-  }, {
+    params: plan
+  }, ...follow_plan, {
     // The preparer has a separate ML environment so adding pyannote cannot
-    // replace Voice Lab's known-working torch/ROCm stack.
+    // replace Voice Lab's known-working torch/ROCm stack. It keeps Python 3.10,
+    // because its numpy has no build for 3.14.
     when: "{{platform === 'linux' && gpu === 'amd'}}",
     method: "script.start",
     params: {
       uri: "torch.js",
       params: {
         path: ".",
-        venv: "preparer_env"
+        venv: "preparer_env",
+        torch: "{{local.older}}"
       }
     }
   }, {

@@ -753,8 +753,6 @@
  "test_judge_reason_log": 7.6,
  "test_label_graphify_opencode": 0.1,
  "test_language_resume_guards": 48.9,
- "test_launcher_attention_pins": 0.9,
- "test_launcher_attention_python": 0.4,
  "test_launcher_lifecycle": 1.9,
  "test_launcher_llama_assets": 3.3,
  "test_launcher_reset_recovery": 7.7,

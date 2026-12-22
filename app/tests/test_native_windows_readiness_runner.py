@@ -419,7 +419,7 @@ class PortabilityDependencyEncodingTests(unittest.TestCase):
              patch.object(Path, 'write_text', autospec=True) as write:
             exec(compile(script, '<workflow dependency selection>', 'exec'), {})
         output = write.call_args.args[1].splitlines()
-        self.assertIn('numpy==2.2.6', output)
+        self.assertTrue(any(line.startswith('numpy==2.2.6') for line in output))
         self.assertTrue(any(line.startswith('peft==') for line in output))
         self.assertFalse(any(line.startswith('torch') for line in output))
 
