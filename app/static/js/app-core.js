@@ -9399,7 +9399,7 @@
                 // re-send the pre-ACK value (including drafts captured
                 // while the strategy POST was in flight) and silently
                 // revert the acknowledged strategy.
-                for (const key of ['type', 'voice', 'character_style', 'default_style', 'seed', 'ref_audio', 'ref_text', 'adapter_id', 'adapter_path', 'description', 'members', 'alias_of', 'ready', 'narrator_strategy']) {
+                for (const key of [...getVoiceFormKeys('design'), 'alias_of', 'ready', 'narrator_strategy']) {
                     delete preserved[key];
                 }
                 config[name] = { ...preserved, ...config[name], seed: String(card.querySelector('.voice-seed')?.value ?? metadata.seed ?? config[name].seed).trim() || "-1" };
@@ -9418,6 +9418,19 @@
                   if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
                       delete config[name].adapter_generation_sha256;
                   } }
+                // A voice that nobody edited stays as it is saved. The page writes some values in another
+                // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
+                // (#3674). After an edit the page's values count until the next redraw, because an edit
+                // that was saved and then undone has to be saved again.
+                if (!card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name])) {
+                    for (const key of getVoiceFormKeys(type)) {
+                        delete config[name][key];
+                        // A save replaces a whole state version, so that one carries its saved values.
+                        if (card.dataset.version) { config[name][key] = metadata[key]; }
+                    }
+                } else {
+                    card.dataset.voiceEdited = '1';
+                }
             });
             const merged = Object.create(null);
             cards.forEach(card => {
@@ -9428,7 +9441,7 @@
                 if (!card.dataset.version) { return; }
                 const name = card.dataset.voice;
                 const fields = config[getVoiceCardKey(card)];
-                fields.description = getVoiceCardDescription(card);
+                fields.description ??= getVoiceCardDescription(card);
                 delete fields.alias_of;
                 const metadata = getVoiceCardMetadata(card);
                 // Pending cards must not become generated voices merely by rendering.
@@ -9438,6 +9451,28 @@
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
             return merged;
+        }
+
+        // The fields that make a card's voice. Only Voice Design speaks its description.
+        function getVoiceFormKeys(type) {
+            return ['type', 'voice', 'character_style', 'default_style', 'seed', 'ref_audio', 'ref_text',
+                'adapter_id', 'adapter_path', 'members', ...(type === 'design' ? ['description'] : [])];
+        }
+
+        // Does the card show the voice that is saved? The page shows no value as '' (no seed as -1), a
+        // number as text, two lines as one, a preset's old default_style as its style, and ensemble
+        // members in script order. A saved value that cannot be rendered or shown (an empty seed or
+        // adapter path, no preset name, a member who left the book) is not the one on the card.
+        function isSavedVoiceShown(saved, shown) {
+            const getText = value => String(value ?? '').replace(/[\r\n]/g, '');
+            const getMembers = value => JSON.stringify([...new Set(value)].sort());
+            const voice = {...saved, type: saved.type || 'custom'};
+            if (voice.type === 'custom') { voice.character_style ||= voice.default_style; }
+            return getVoiceFormKeys(shown.type).filter(key => key in shown).every(key => {
+                if (key === 'seed') { return String(voice.seed === undefined ? -1 : voice.seed) === shown.seed; }
+                if (key === 'members') { return Array.isArray(voice.members) && getMembers(voice.members) === getMembers(shown.members); }
+                return getText(voice[key]) === getText(shown[key]);
+            });
         }
 
         function onVoiceReadyChange(box) {

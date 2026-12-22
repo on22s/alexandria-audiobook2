@@ -160,6 +160,9 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
     def test_blank_seed_form_normalizes_before_guarded_save(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             client, path, targets = self.fixture(directory, stack)
+            config = json.loads(path.read_text())
+            config['ARTHUR']['versions'][targets[0]['version_id']]['seed'] = 7
+            path.write_text(json.dumps(config))
             snapshot = client.get('/api/voice_config/snapshot').json()
             tests = Path(__file__).parent
             result = subprocess.run(['node', str(tests / 'state_persona_style_roundtrip_fixture.js'),

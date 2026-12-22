@@ -800,8 +800,8 @@ class ReviewTests(unittest.TestCase):
         'Adds a folder of this repository to the places that Python imports from': (
             'alexandria_alignment._ensure_head_body_decision: sys.path', 'alexandria_run_manifest.run_phase_with_lock: sys.path',
             'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
-            'repair_voice_config.<import>: sys.path', 'training_preflight.<import>: sys.path',
-            'voice_reference.<import>: sys.path'),
+            'repair_voice_config.<import>: sys.path', 'repair_voice_config.main: sys.path',
+            'training_preflight.<import>: sys.path', 'voice_reference.<import>: sys.path'),
         'Changes how a crash is printed': (
             'review_script.<import>: _startup_sys.excepthook', 'review_startup.install_path_free_excepthook: sys.excepthook'),
         'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
