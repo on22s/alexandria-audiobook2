@@ -252,7 +252,8 @@ class CompareWordListTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.jsonl, self.output = str(self.root / 'book.jsonl'), str(self.root / 'out.jsonl')
+        # A terminal must not get the control character in this name.
+        self.jsonl, self.output = str(self.root / 'book\u202e.jsonl'), str(self.root / 'out.jsonl')
         Path(self.jsonl).write_text(''.join(json.dumps({'text': text}) + '\n' for text in self.ENTRIES))
         self.source = self.root / 'book.epub'
         self.source.write_bytes(b'the same file in every session')
@@ -284,6 +285,8 @@ class CompareWordListTests(unittest.TestCase):
         self.assertIn('would resume at the wrong word', str(message))
         self.assertIn(f'all saved decisions ({decided}) are kept', message)
         self.assertIn('--reset', message)
+        self.assertIn('book\\u202e_', message)
+        self.assertNotIn('\u202e', message)
         self.assertNotIn('Resuming', printed)
         self.assertEqual(before, self.get_files(), 'the saved session must not change')
 
@@ -387,6 +390,7 @@ class CompareWordListTests(unittest.TestCase):
         one = compare.get_word_list_identity(['a b', 'c'])
         self.assertEqual({'word_count', 'words_sha256'}, set(one))
         self.assertNotEqual(one, compare.get_word_list_identity(['a', 'b c']))
+        self.assertNotEqual(one, compare.get_word_list_identity(['c', 'a b']))
         self.assertEqual(one, compare.get_word_list_identity(['a b', 'c']))
         # A stray half of a character pair in the text must not stop the tool.
         self.assertEqual(1, compare.get_word_list_identity(['\ud800'])['word_count'])

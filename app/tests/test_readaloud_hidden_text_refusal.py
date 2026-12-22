@@ -6,7 +6,9 @@ chunks and says what helps. Synthetic text only.
 """
 import re
 import unittest
+from unittest import mock
 
+import epub_readaloud
 from epub_readaloud import build_epub_readaloud
 from tests.test_epub_readaloud_title_prefix import (
     XHTML_NS, _aligned_rows, _build, _chapter, _make_epub, _script_entries)
@@ -92,6 +94,9 @@ HIDDEN_TEXT_ROWS = [
      ['One.', 'Secret', 'Two.'], _whole(2)),
     ('a hidden reading', ['<p>One.</p><p hidden=""><ruby>字<rt>じ</rt></ruby></p><p>Two.</p>'],
      ['One.', 'じ', 'Two.'], _whole(2)),
+    ('a title of another vocabulary', [
+        '<p>One.</p><p hidden=""><x:title xmlns:x="urn:x">Secret</x:title> words.</p><p>Two.</p>'],
+     ['One.', 'Secret words.', 'Two.'], _whole(2)),
     ('a chunk that starts with it', ['<p>One.</p><p hidden="">Secret.</p><p>Two.</p>'],
      ['One.', 'Secret. Two.'], _part('secret', 2)),
     ('a chunk that ends with it', ['<p>One.</p><p hidden="">Secret.</p><p>Two.</p>'],
@@ -102,6 +107,11 @@ HIDDEN_TEXT_ROWS = [
      ['One secret two.', 'Three.'], _part('secret', 1)),
     ('the second phrase of two', ['<p>One <b hidden="">secret</b> two <i hidden="">words</i> three.</p>'],
      ['One two words three.'], _part('words', 1)),
+    ('a phrase before another element', ['<p>One <b hidden="">secret</b><i>two</i>.</p><p>Three.</p>'],
+     ['One secret two.', 'Three.'], _part('secret', 1)),
+    ('beside a title of another vocabulary', [
+        '<p>One <x:title xmlns:x="urn:x">old</x:title> <b hidden="">secret</b> two.</p>'],
+     ['One old secret two.'], _part('secret', 1)),
     ('beside a word with a hidden letter', ['<p>Al<b hidden="">x</b>pha one.</p><p hidden="">Secret.</p><p>Two.</p>'],
      ['Alpha one. Secret. Two.'], _part('secret', 1)),
     ('two mixed chunks', [SIX], ['One. Secret words', 'of six more here. Two.'],
@@ -113,6 +123,9 @@ HIDDEN_TEXT_ROWS = [
     ('a copy of the next words', ['<h1 hidden="">Part One</h1><p>Part One</p><p>Two.</p>'],
      ['Part One', 'Part One', 'Two.'], _whole(1)),
     ('a copy of the last words', ['<p>Part One</p><h1 hidden="">Part One</h1><p>Two.</p>'],
+     ['Part One', 'Part One', 'Two.'], _whole(2)),
+    ('a copy on both sides, where the nearest is named',
+     ['<h1 hidden="">Part One</h1><p>Part One</p><h1 hidden="">Part One</h1><p>Two.</p>'],
      ['Part One', 'Part One', 'Two.'], _whole(2)),
     ('text that starts like the next words', ['<p>One.</p><p hidden="">Two secrets.</p><p>Two.</p>'],
      ['One.', 'Two secrets.', 'Two.'], _whole(2)),
@@ -139,6 +152,11 @@ HIDDEN_TEXT_ROWS = [
     ('the end of the book in a mixed chunk', ['<p>One.</p><p>Two.</p><p hidden="">Secret.</p>'],
      ['One.', 'Two. Secret.'], _part('secret', 2)),
     # A user who removed only some of the chunks still needs the rest named.
+    ('its first chunk alone', [f'<p>Zero.</p>{SIX}'], ['Zero.', 'One.', 'Secret words', 'Two.'], _whole(3)),
+    ('its first words in a later mixed chunk', [f'<p>Zero.</p>{SIX}'], ['Zero.', 'One. Secret words', 'Two.'],
+     _part('secret words', 2)),
+    ('its first chunk at the end of the book', ['<p>One.</p><p hidden="">Secret words of six more here.</p>'],
+     ['One.', 'Secret words'], _whole(2)),
     ('its second chunk alone', [SIX], ['One.', 'of six more here.', 'Two.'], _whole(2)),
     ('its outer chunks', [SIX], ['One.', 'Secret words', 'more here.', 'Two.'], _whole(2, 3)),
     ('its first words in a mixed chunk', [SIX], ['One. Secret words', 'Two.'], _part('secret words', 1)),
@@ -147,21 +165,33 @@ HIDDEN_TEXT_ROWS = [
      ['One.', 'b.', '***', 'C d.', 'Two.'], _whole(2, 4)),
     ('its last words in a mixed chunk', [SIX], ['One.', 'more here. Two.'], _part('more here', 2)),
 ]
+# These need the rules of HTML, which the readers use for every media type but XHTML's own.
+HTML_ROWS = [
+    ('attributes in capitals', ['<p>One.</p><p HIDDEN="">Secret.</p><p ARIA-HIDDEN="true">Words.</p><p>Two.</p>'],
+     ['One.', 'Secret.', 'Words.', 'Two.'], _whole(2, 3)),
+    ('beside a silent label', [
+        f'<html xmlns="{XHTML_NS}"><head><title>T</title><body><p>One <svg><title>no</title></svg>'
+        '<b hidden="">secret</b> two.</p></body></head></html>'], ['One secret two.'], _part('secret', 1)),
+    ('beside the label of a graphic', [
+        '<svg><foreignObject><p>One <title>old</title> <b hidden="">secret</b> two.</p></foreignObject></svg>'],
+     ['One old secret two.'], _part('secret', 1)),
+]
 
 
 class HiddenTextRefusalTests(unittest.TestCase):
     def test_a_refusal_for_hidden_text_names_the_chunks_and_the_advice_works(self):
-        for what, chapters, chunks, note in HIDDEN_TEXT_ROWS:
-            for media_type in MEDIA_TYPES:
-                raw = _book(chapters, media_type)
-                for qwen in (False, True):
-                    with self.subTest(what, media_type=media_type, qwen=qwen):
-                        refusal = _get_refusal(raw, chunks, qwen=qwen)
-                        self.assertIsNotNone(refusal, 'the export must still refuse')
-                        self.assertEqual(note, _split_note(refusal)[1], refusal)
-                        # A chunk-timed export cannot split a chunk between files.
-                        left = _follow(note, chunks)
-                        self.assertIsNone(_get_refusal(raw, left, qwen=True), left)
+        rows = [(row, media_type) for row in HIDDEN_TEXT_ROWS for media_type in MEDIA_TYPES]
+        rows += [(row, media_type) for row in HTML_ROWS for media_type in ('text/html', 'application/other-html')]
+        for (what, chapters, chunks, note), media_type in rows:
+            raw = _book(chapters, media_type)
+            for qwen in (False, True):
+                with self.subTest(what, media_type=media_type, qwen=qwen):
+                    refusal = _get_refusal(raw, chunks, qwen=qwen)
+                    self.assertIsNotNone(refusal, 'the export must still refuse')
+                    self.assertEqual(note, _split_note(refusal)[1], refusal)
+                    # A chunk-timed export cannot split a chunk between files.
+                    left = _follow(note, chunks)
+                    self.assertIsNone(_get_refusal(raw, left, qwen=True), left)
 
     def test_a_refusal_for_other_words_has_no_note(self):
         secret = '<p>One.</p><p hidden="">Secret.</p><p>Two.</p>'
@@ -182,6 +212,16 @@ class HiddenTextRefusalTests(unittest.TestCase):
                  ['One.', 'Other.', 'Two.']),
                 ('a hidden script', '<p>One.</p><script hidden="">secret</script><p>Two.</p>',
                  ['One.', 'Secret.', 'Two.']),
+                ('hidden inside a script', '<p>One.</p><script><b hidden="">secret</b></script><p>Two.</p>',
+                 ['One.', 'Secret.', 'Two.']),
+                ('hidden words after the next ones', '<p>One <b hidden="">secret</b> two.</p><p>Three.</p>',
+                 ['One two secret.', 'Three.']),
+                ('another word before hidden text', '<p>One two.</p><p hidden="">Secret.</p><p>Three.</p>',
+                 ['One too.', 'Secret.', 'Three.']),
+                # Longer repeats than the hidden text itself would make the search quadratic.
+                ('a hidden word that the text repeats twice', '<p hidden="">Ha.</p><p>Ha.</p><p>Ha.</p><p>Two.</p>',
+                 ['Ha.', 'Ha.', 'Ha.', 'Two.']),
+                ('another last chunk', '<p>One.</p><p hidden="">Secret.</p>', ['One.', 'Other.']),
                 ('hidden text nested too deep to read', f'<p>One.</p><div hidden="">{deep}</div><p>Two.</p>',
                  ['One.', 'Secret.', 'Two.']),
                 ('a wholly hidden book', '<p hidden="">Secret.</p>', ['Secret.'])):
@@ -237,6 +277,15 @@ class HiddenTextRefusalTests(unittest.TestCase):
         self.assertEqual('', note)
         self.assertEqual(_part('secret', 1), _split_note(_get_refusal(raw, ['One. Secret. Two.'], qwen=True))[1])
 
+    def test_a_refusal_reads_again_only_the_chapters_around_the_mismatch(self):
+        chapters = ['<p>One.</p>', '<p>Two.</p>', '<p>Three.</p>', '<p hidden="">Secret.</p>', '<p>Four.</p>']
+        raw = _book(chapters, 'text/html')
+        with mock.patch.object(epub_readaloud, 'get_xhtml_segments',
+                               wraps=epub_readaloud.get_xhtml_segments) as read:
+            refusal = _get_refusal(raw, ['One.', 'Two.', 'Three.', 'Secret.', 'Four.'], qwen=True)
+        self.assertEqual(_whole(4), _split_note(refusal)[1])
+        self.assertEqual([1, 2, 3, 4, 5, 3, 4, 5], [int(re.search(r'ch(\d)', call.args[1])[1]) for call in read.mock_calls])
+
     def test_the_note_quotes_both_ends_of_a_long_text(self):
         words = [f'word{letter}' for letter in 'abcdefghijklm']
         for size, quoted in ((12, ' '.join(words[:12])),
@@ -248,15 +297,17 @@ class HiddenTextRefusalTests(unittest.TestCase):
 
     def test_the_note_counts_chunks_as_the_script_does(self):
         # Rows without audio are not exported, so positions and row numbers differ.
-        chunks = ['One.', 'Secret words', 'of six more here.', 'Two.']
-        entries = _script_entries(chunks)
-        for entry, index in zip(entries, (3, 5, 8, 9)):
-            entry['index'] = index
-        with self.assertRaises(ValueError) as caught:
-            build_epub_readaloud(
-                retained_epub_bytes=_book([SIX], 'text/html'), audio_bytes=b'\xff\xfbmp3',
-                audio_filename='audiobook.mp3', script_entries=entries, aligned_rows=_aligned_rows(chunks))
-        self.assertEqual(_whole(6, 9), _split_note(str(caught.exception))[1])
+        for chunks, numbers, note in (
+                (['One.', 'Secret words', 'of six more here.', 'Two.'], (3, 5, 8, 9), _whole(6, 9)),
+                (['One.', 'Secret words of six more here.', 'Two.'], (3, 5, 8), _whole(6))):
+            entries = _script_entries(chunks)
+            for entry, index in zip(entries, numbers):
+                entry['index'] = index
+            with self.subTest(note=note), self.assertRaises(ValueError) as caught:
+                build_epub_readaloud(
+                    retained_epub_bytes=_book([SIX], 'text/html'), audio_bytes=b'\xff\xfbmp3',
+                    audio_filename='audiobook.mp3', script_entries=entries, aligned_rows=_aligned_rows(chunks))
+            self.assertEqual(note, _split_note(str(caught.exception))[1])
 
 
 if __name__ == '__main__':

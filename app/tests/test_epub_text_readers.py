@@ -196,13 +196,26 @@ class TextReaderTests(unittest.TestCase):
                             word for name in ('title', 'script', 'style', 'svg', 'math', 'rt')
                             for element in tree.findall(f'.//{{*}}p//{{*}}{name}') for word in element.itertext()
                         } | {word for element in tree.findall('.//*[@hidden]') for word in element.itertext()})
+            # A ruby and its parts need their plain names.
+            for body, expected in (('A <h:ruby>base<rt>read</rt></h:ruby> end.', 'A baseread end.'),
+                                   ('A <ruby>base<h:rp>(</h:rp></ruby> end.', 'A base( end.')):
+                with self.subTest(media=media, body=body):
+                    self.check_builds(*self.check_readers(f'<p{space}>{body}</p>', [expected], media))
         # UTF-16 bytes hold no literal "<h:title".
         page = f'<html xmlns="{reader.XHTML_NS}"{space}><body><p>A <h:title>label</h:title> end.</p></body></html>'
         wide = make_epub('', raw_document=page.encode('utf-16'), media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
         self.assertEqual('Zq\n\nA label end.', extract_epub_text('test.epub', archive_bytes=wide))
         self.check_builds(wide, ['A label end.'])
+        # Read-along has no other rule for these names, so <h:p> still ends a paragraph.
+        raw = make_epub(f'<div{space}><h:p>One.</h:p><h:p>Two <h:title>three.</h:title></h:p></div>', media_type=HTML)
+        self.assertEqual(['One.', 'Two three.'],
+                         [segment['text'] for segment in reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
         # XHTML has namespaces, so <h:title> stays a title there. An SVG prefix still draws a graphic.
         self.check_readers(f'<p{space}>A <h:title>no</h:title>end.</p>', ['A end.'])
+        declared = make_epub('', raw_document=(
+            f'<!DOCTYPE html [<!ENTITY z "z">]><html xmlns="{reader.XHTML_NS}"{space}><body><p>A <h:title>no</h:title>'
+            '<h:ruby>base<h:rt>read</h:rt></h:ruby> end.</p></body></html>'))
+        self.assertEqual('A base end.', reader.get_xhtml_segments(declared, 'OEBPS/ch1.xhtml')[2])
         raw, parts = self.check_readers(
             f'<p>See <s:svg xmlns:s="{SVG}"><s:title>chart</s:title></s:svg> end.</p>', ['See chart end.'], HTML)
         for _, tree in self.check_builds(raw, parts):
@@ -218,9 +231,11 @@ class TextReaderTests(unittest.TestCase):
         # the export refuses.
         for body, printed, drawn in (
                 ('See <s:svg><s:text hidden="">one</s:text></s:svg> end.', 'See end.', 'See one end.'),
+                ('See <m:math><m:mi hidden="">one</m:mi></m:math> end.', 'See end.', 'See one end.'),
                 ('See <s:title>one</s:title> end.', 'See one end.', 'See end.')):
             with self.subTest(body=body):
-                raw = make_epub(f'<p xmlns:s="{SVG}">{body}</p>', media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
+                raw = make_epub(f'<p xmlns:s="{SVG}" xmlns:m="http://www.w3.org/1998/Math/MathML">{body}</p>',
+                                media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
                 self.assertEqual(f'Zq {printed}', ' '.join(extract_epub_text('test.epub', archive_bytes=raw).split()))
                 self.assertEqual(printed, ' '.join(_load_bytes(raw).split()))
                 self.assertEqual(drawn, reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])

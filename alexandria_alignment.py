@@ -1487,8 +1487,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         **_RULES,
         'rb': (RUBY_PARTS, {'ruby'}),
         'rtc': (RUBY_PARTS, {'ruby'}),
-        'rt': (RUBY_PARTS - {'rtc'}, {'ruby', 'rtc'}),
-        'rp': (RUBY_PARTS - {'rtc'}, {'ruby', 'rtc'}),
+        'rt': (RUBY_PARTS - {'rtc'}, {'ruby'}),
+        'rp': (RUBY_PARTS - {'rtc'}, {'ruby'}),
     }
     # HTML lets an author leave out the end tags of these.
     _OPTIONAL_ENDS = _TABLE | set(_HTML_RULES) | {'html', 'head', 'body', 'p'}

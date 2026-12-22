@@ -365,6 +365,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 ('<ruby><rb>One <rp>(<rt>x<rp>)<rb>two <rp>(<rt>y<rp>)</ruby>end.', 'One two end.'),
                 ('<ruby><rb>One <rb>two <rtc><rt>x<rt>y<rtc>three </ruby>end.', 'One two three end.'),
                 ('<ruby><rb>漢<rt>かん<rb>字<rt>じ</ruby>', 'かんじ'),
+                ('<RUBY><RB>漢<RT>かん<RB>字<RT>じ</RUBY>', 'かんじ'),
                 ('<ruby><rb>One <rt>x<rb>two </rb></rt></rb></ruby>end.', 'One two end.'),
                 ('<ruby><rb aria-hidden="true">Skip<rb>Keep</ruby>', 'Keep'),
                 ('<ruby><rb>One <rtc aria-hidden="true">Skip<rb>two</ruby>', 'One two'),
