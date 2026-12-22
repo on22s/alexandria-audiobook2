@@ -29,6 +29,7 @@ import unicodedata
 
 from speaker_identity import (get_normalized_speaker_label,
                               get_speaker_identity_key,
+                              is_group_mention,
                               remove_silent_word_characters)
 from utils import atomic_json_write, file_lock
 
@@ -81,6 +82,7 @@ _AMBIGUOUS_ROW_OWNER_REASON = (
     "row names an alias disputed in this window; clarify which character owns its aliases"
 )
 _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
+_SEPARATE_SPEAKER_REASON = "narration, UNKNOWN and groups stay separate speakers"
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -716,9 +718,15 @@ def _get_mapping_rows_refusal_reason(rows, source_text, prior_set, prior_persons
     return None
 
 
+def _is_build_alias_allowed(alias, name):
+    """is_cast_alias_allowed for a cast that is still being built. A label that mentions a group merges with nobody
+    here, even if it names one person: counting or disputing it can make a reply fail (#3576)."""
+    from three_pass_generate import is_cast_alias_allowed
+    return is_cast_alias_allowed(alias, name) and not is_group_mention(alias) and not is_group_mention(name)
+
+
 def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_only=False):
     """Count claims by resolved person, optionally filtering forbidden alias pairs."""
-    from three_pass_generate import is_cast_alias_allowed
     claimants = {key: {owner} for key, owner in prior_owners.items()}
     for owner, owner_key, aliases, *raw_owners in owner_aliases:
         raw_owner = next(iter(raw_owners), owner)
@@ -728,8 +736,8 @@ def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_o
             if not key or key == owner_key or key in contested:
                 continue
             if allowed_only and not (
-                    is_cast_alias_allowed(alias, owner)
-                    and is_cast_alias_allowed(alias, raw_owner)):
+                    _is_build_alias_allowed(alias, owner)
+                    and _is_build_alias_allowed(alias, raw_owner)):
                 continue
             claimants.setdefault(key, set()).add(owner)
     return claimants
@@ -777,12 +785,11 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     recorded; a row may promote an alias as its new name (with no aliases) only
     when exactly one distinct alias key is attested, is not a pronoun or
     protected/group label, and no other identity, earlier window or contest claims
-    that alias. Group-label filtering delegates to the shared
-    ``is_cast_alias_allowed`` / ``is_group_speaker_label`` rule, so a plural
-    noun outside that list (for example ``THE GUARDS``) may still be promoted
+    that alias. Group-label filtering delegates to
+    ``_is_build_alias_allowed``, so a plural noun without a group word
+    (for example ``THE GUARDS``) may still be promoted
     when it is the sole uncontested attested alias.
     """
-    from three_pass_generate import is_cast_alias_allowed
     prior_set = set(prior_keys)
     contested_set = set(contested)
     normalized_rows = []
@@ -810,7 +817,7 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
                 continue
             aliases.append((alias, alias_key))
             claims.setdefault(alias_key, set()).add(claimant)
-            if (not name_ok and is_cast_alias_allowed(alias, "CHARACTER")
+            if (not name_ok and _is_build_alias_allowed(alias, "CHARACTER")
                     and (alias_key in prior_set or get_cast_label_attestation(alias, source_text))):
                 refused_good.setdefault(claimant, {}).setdefault(alias_key, alias)
         normalized_rows.append((item, name, claimant, aliases))
@@ -890,7 +897,7 @@ def get_cast_without_refused_aliases(cast):
             if not alias_key or alias_key == item_key or alias_key in kept_keys:
                 continue
             if not is_cast_alias_allowed(alias, item["name"]):
-                reason = "narration, UNKNOWN and groups stay separate speakers"
+                reason = _SEPARATE_SPEAKER_REASON
             elif alias_key in name_keys and name_keys[alias_key] != item["name"]:
                 reason = "it is another character's name"
             elif len(owners.get(alias_key, ())) > 1:
@@ -902,6 +909,68 @@ def get_cast_without_refused_aliases(cast):
             dropped.append((alias, item["name"], reason))
         kept_cast.append({**item, "aliases": kept})
     return kept_cast, dropped
+
+
+def get_cast_with_held_aliases(cast, dropped, replies=()):
+    """(cast, dropped) after the finished cast takes back the aliases that only a group mention kept out (#3576).
+
+    The build treats A MAN IN THE CROWD as a group, because one more alias or claim can make a reply fail. Nothing can
+    fail here, so the alias joins its character. If the two have a row each, the row named by a group mention moves into
+    the other one. The build gives such a row no aliases, so every character and alias in ``cast`` stays.
+    Any doubt keeps the two apart: another character claims one of them, one reply lists both as characters, either row
+    has a group or plural label, both rows have ordinary names, or no reply row names an ordinary name of each side:
+    two scenes can call two people A MAN IN THE CROWD. ``replies`` has the rows of each reply.
+    """
+    from three_pass_generate import is_cast_alias_allowed
+
+    def is_closed(label):
+        return _is_cast_group_or_plural_label(label) or not is_cast_alias_allowed(label, "CHARACTER")
+
+    def is_ordinary_row(key):
+        return key in rows and not is_group_mention(rows[key][0])
+
+    def get_claimants(label_key):
+        return {owner_of.get(name_key, name_key) for name_key in claims.get(label_key, ())}
+
+    def get_ordinary_keys(labels):
+        return {get_speaker_identity_key(label) for label in labels if not is_group_mention(label)}
+
+    def is_joined(alias, name):
+        keys = {get_speaker_identity_key(alias), get_speaker_identity_key(name)}
+        return not joined.isdisjoint(keys) and len({owner_of.get(key) for key in keys}) == 1
+
+    # A row is the list of its labels, with the name first.
+    rows = {get_speaker_identity_key(row["name"]): [row["name"], *row["aliases"]] for row in cast}
+    owner_of = {get_speaker_identity_key(label): key for key, labels in rows.items() for label in labels}
+    closed = {key for key, labels in rows.items() if any(map(is_closed, labels))}
+    claims = {get_speaker_identity_key(alias): {key} for key, (_, *aliases) in rows.items() for alias in aliases}
+    for alias, name, reason in dropped:
+        if not _is_private_dropped_alias_reason(reason):
+            claims.setdefault(get_speaker_identity_key(alias), set()).add(get_speaker_identity_key(name))
+    listed = [{get_speaker_identity_key(row["name"]) for row in reply} for reply in replies]
+    named_together = [get_ordinary_keys([row["name"], *row["aliases"]]) for reply in replies for row in reply]
+    joined = set()
+    for alias, name, reason in dropped:
+        if reason != _SEPARATE_SPEAKER_REASON or is_closed(alias):
+            continue
+        key, stays = get_speaker_identity_key(alias), owner_of[get_speaker_identity_key(name)]
+        moves, is_disputed = owner_of.get(key, key), get_claimants(key) != {stays}
+        if is_ordinary_row(moves):
+            stays, moves = moves, stays
+        pair = {stays, moves}
+        if (is_disputed or len(pair) == 1 or closed & pair or get_claimants(moves) - pair or is_ordinary_row(moves)
+                or any(pair <= {owner_of.get(label, label) for label in names} for names in listed)):
+            continue
+        labels = rows.get(moves, [alias])
+        ours, theirs = get_ordinary_keys(rows[stays]), get_ordinary_keys(labels)
+        if ours and theirs and not any(ours & names and theirs & names for names in named_together):
+            continue
+        rows.pop(moves, None)
+        rows[stays] += labels
+        joined.update(map(get_speaker_identity_key, labels))
+        owner_of.update((get_speaker_identity_key(label), stays) for label in labels)
+    return ([{"name": name, "aliases": aliases} for name, *aliases in rows.values()],
+            [(alias, name, reason) for alias, name, reason in dropped if not is_joined(alias, name)])
 
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
@@ -1321,12 +1390,15 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                 dropped.append((alias, name, "contested in an earlier window"))
                 continue
             if not is_cast_alias_allowed(alias, "CHARACTER"):
-                dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
+                dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))
                 continue
             if (alias_key in canonical_by_key
                     and canonical_by_key[alias_key] != name
                     and alias_key not in disputed_prior_keys):
                 dropped.append((alias, name, "it is another character's name"))
+                continue
+            if not _is_build_alias_allowed(alias, "CHARACTER"):
+                dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))     # get_cast_with_held_aliases may add it.
                 continue
             if alias_key in contested_claims:
                 newly_contested.add(alias_key)
@@ -1346,8 +1418,8 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
         if aliases and too_many:
             group_refused = True
         for alias in aliases:
-            if not is_cast_alias_allowed(alias, name):
-                dropped.append((alias, name, "narration, UNKNOWN and groups stay separate speakers"))
+            if not _is_build_alias_allowed(alias, name):
+                dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))
             elif too_many:
                 dropped.append((alias, name, _GROUP_MERGE_DROPPED_REASON))
             else:
@@ -1386,7 +1458,7 @@ def _finalize_whole_book_cast(cast, text):
     for alias, owner, reason in unattested_aliases:
         if reason == "not attested in source text":
             if not is_cast_alias_allowed(alias, owner):
-                dropped.append((alias, owner, "narration, UNKNOWN and groups stay separate speakers"))
+                dropped.append((alias, owner, _SEPARATE_SPEAKER_REASON))
                 continue
             if len(unattested_owners.get(get_speaker_identity_key(alias), ())) > 1:
                 dropped.append((alias, owner, "more than one character claims it"))
@@ -1394,6 +1466,7 @@ def _finalize_whole_book_cast(cast, text):
         dropped.append((alias, owner, reason))
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
+    final_cast, dropped = get_cast_with_held_aliases(final_cast, dropped, [cast])
     return final_cast, dropped, private_unattested, refused_names
 
 
@@ -1423,7 +1496,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                                     get_suspect_prompt_tokens_message, get_usage_count)
     from cast_list_settings import get_cast_list_settings
     get_cast_list_settings({}, incremental=True, source_chars=source_chars, max_tokens=max_tokens)
-    cast, windows, dropped = [], [], []
+    cast, windows, dropped, replies = [], [], [], []
     contested = frozenset()
     contested_labels = {}
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -1489,6 +1562,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if terminal:
                 break
             continue
+        replies.append(contribution)
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             contribution, part, prior_keys=prior_keys, contested=contested)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
@@ -1535,6 +1609,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                            if suspect else {})})
     if contested_out is not None:
         contested_out.update(contested_labels)
+    cast, dropped = get_cast_with_held_aliases(cast, dropped, replies)
     return cast, windows, dropped
 
 
