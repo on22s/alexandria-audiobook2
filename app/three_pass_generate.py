@@ -2095,6 +2095,15 @@ def get_missing_resolutions(quote_resolutions):
     return [resolution or "resumed" for resolution in quote_resolutions]
 
 
+def is_missing_resolutions(checkpoint):
+    """True when a run from before run receipts saved no Step 1 labels (#3645).
+
+    Only an absent key counts: a saved value is checked as it is, even an
+    empty one. A run with a receipt always saves its labels, so there an
+    absent key is damage."""
+    return "resolutions" not in checkpoint and CHECKPOINT_DIGEST not in checkpoint
+
+
 def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
                           *, title_context, auto_quote_roles):
     if mode == "llm":
@@ -3451,7 +3460,7 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
         return
     controls = vars(params)
     quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
-    effective_resolutions = (get_missing_resolutions(quote_resolutions) if "resolutions" not in checkpoint
+    effective_resolutions = (get_missing_resolutions(quote_resolutions) if is_missing_resolutions(checkpoint)
                              else resolutions[:count] if isinstance(resolutions, list) else resolutions)
     if not is_completed_prefix_matching(
             segmented, chunks, count,
@@ -3483,11 +3492,14 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     if cut:
         chunks = [r['text'] for r in records]
+        quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
+        if is_missing_resolutions(checkpoint):
+            resolutions = get_missing_resolutions(quote_resolutions)
         if not is_completed_prefix_matching(
                 segmented, chunks, count,
                 auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
                 model_system=is_model_system_allowed(controls), segment_controls=controls,
-                quote_resolutions=get_step1_quote_resolutions(chunks, controls, count),
+                quote_resolutions=quote_resolutions,
                 resolutions=resolutions, segment_chunk_counts=chunk_counts):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut

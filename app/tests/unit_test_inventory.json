@@ -11230,6 +11230,20 @@
     , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_default_output_command_line_refuses_and_names_the_file"
     , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_worker_of_a_run_admitted_before_receipts_refuses"
   ]
+  , "test_issue_3645_recovery_routes": [
+    "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_boundary_that_splits_a_destination_is_still_named"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_failure_in_a_later_step_recovers_too"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_failure_on_the_first_chunk_recovers_too"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_pasted_split_and_skip_complete_the_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_run_with_a_receipt_still_refuses_missing_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_second_press_after_an_early_stop_resumes"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_damage_gets_the_same_answer_with_and_without_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_retry_and_generate_resume_at_the_failed_chunk"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_saved_labels_that_are_wrong_keep_refusing"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_the_manifest_must_still_agree_with_what_is_known"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_the_page_shows_the_failed_chunk"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_wrong_labels_refuse_when_the_manifest_repeats_them"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
