@@ -107,54 +107,70 @@ def is_split_person(voices, name):
 
 
 def get_split_people(voices, speakers, selected):
-    """-> [(speaker without a voice or None, saved names with different voices)].
+    """-> [(spellings the script uses, saved names)] for each selected person with two voices.
 
     `speakers` are the script's speakers and `selected` the ones the work covers. A saved
     name the script does not use counts only when the script also uses a spelling without
     a voice, because the app would then have to choose one for it.
+
+    After them come the people who get a second voice when the user opens the Voices tab to
+    settle the first ones: the tab saves a voice for every spelling without one.
     """
-    speakers = dict.fromkeys(name for name in speakers if isinstance(name, str))
-    selected = dict.fromkeys(get_person_key(name) for name in selected if isinstance(name, str))
-    saved_by_person, unsaved_by_person = {}, {}
-    for spelling in voices:
-        saved_by_person.setdefault(get_person_key(spelling), []).append(spelling)
-    for spelling in speakers:
-        if spelling not in voices:
-            unsaved_by_person.setdefault(get_person_key(spelling), []).append(spelling)
-    split = []
-    for person in filter(None, selected):
-        saved = saved_by_person.get(person, [])
-        used = [spelling for spelling in saved if spelling in speakers]
-        unsaved = unsaved_by_person.get(person, [])
-        if not is_one_voice(voices, used):
-            split.append((None, used))
-        elif unsaved and not is_one_voice(voices, saved):
-            split.append((unsaved[0], saved))
-    return split
+    spellings_by_person, saved_by_person = {}, {}
+    for spelling in dict.fromkeys(name for name in speakers if isinstance(name, str)):
+        spellings_by_person.setdefault(get_person_key(spelling), []).append(spelling)
+    for name in voices:
+        saved_by_person.setdefault(get_person_key(name), []).append(name)
+    people = dict.fromkeys(get_person_key(name) for name in selected if isinstance(name, str))
+    split, split_next = [], []
+    for person in filter(None, people):
+        spellings, saved = spellings_by_person.get(person, []), saved_by_person.get(person, [])
+        with_voice = [name for name in saved if name in spellings]
+        if len(with_voice) == len(spellings):
+            saved = with_voice
+        if not is_one_voice(voices, saved):
+            split.append((spellings, saved))
+        elif 0 < len(with_voice) < len(spellings):
+            split_next.append((spellings, saved))
+    return split + split_next if split else []
 
 
-def require_one_voice_per_person(voices, speakers, selected, *, cast=False):
-    """Refuse when a selected person has two voices, and name the entries to merge.
+def require_one_voice_per_person(voices, speakers, selected):
+    """Refuse when a selected person has two voices, and name the spellings to settle.
 
-    A cast only saves voices, so a spelling that still has none does not stop it.
+    The Voices tab shows only the script's speakers and saves a voice for each one. With
+    several spellings, a choice for one would leave the others different, so the message names
+    them all. A saved name without a card only explains why a single new spelling needs a voice.
     """
     split = get_split_people(voices, speakers, selected)
-    people = "; ".join(get_member_spelling_list(names) for speaker, names in split if speaker is None)
-    if people and cast:
-        raise AppError(409, "Names that differ only by capital letters or accents are one person, "
-                            f"but this cast would give them different voices: {people}. "
-                            "Choose the same cast voice for every spelling. If a spelling has saved voice "
-                            "changes, clear them on the Voices tab. Then apply the cast again.",
-                       key="error.voice.cast_splits_person", values={"people": people})
-    if people:
-        raise AppError(409, "Names that differ only by capital letters or accents are one person, "
-                            f"but these have different saved voices: {people}. "
-                            "On the Voices tab, choose the same voice for every spelling, or keep one "
-                            'spelling and set "Alias of" on the others to it. If a spelling has saved '
-                            "voice changes, clear them too. Then try again.",
-                       key="error.voice.person_voices_differ", values={"people": people})
-    if split and not cast:
-        speaker, members = (get_member_spelling_list(names) for names in ([split[0][0]], split[0][1]))
+    if len(split) == 1 and len(split[0][0]) == 1:  # one new spelling: any voice settles it
+        speaker, members = map(get_member_spelling_list, split[0])
         raise AppError(409, f"{speaker} has no saved voice, and its other spellings have different voices: "
                             f"{members}. Choose a voice for this speaker on the Voices tab, then try again.",
                        key="error.voice.spelling_needs_voice", values={"speaker": speaker, "members": members})
+    if split:
+        people = "; ".join(get_member_spelling_list(spellings if len(spellings) > 1 else saved + spellings)
+                           for spellings, saved in split)
+        raise AppError(409, "Names that differ only by capital letters or accents are one person, "
+                            f"but these do not have the same saved voice: {people}. "
+                            'On the Voices tab, keep one spelling and set its "Alias of" to None. On the others, '
+                            'set "Alias of" to that spelling and clear their saved voice changes. Or choose the '
+                            'same voice for every spelling, set "Alias of" to None, and clear all their saved '
+                            "voice changes. Then try again.",
+                       key="error.voice.person_voices_differ", values={"people": people})
+
+
+def require_one_cast_voice_per_person(cast_voices, speakers):
+    """Refuse a cast that itself gives two voices to one person in the script.
+
+    `cast_voices` holds only what the cast gives. An alias, a voice change or a spelling
+    that the cast leaves out belongs to the book, and audio refuses it by name.
+    """
+    given = [name for name in cast_voices if name in speakers]
+    split = get_split_people(cast_voices, given, given)
+    if split:
+        people = "; ".join(get_member_spelling_list(names) for names, _saved in split)
+        raise AppError(409, "Names that differ only by capital letters or accents are one person, "
+                            f"but this cast would give them different voices: {people}. "
+                            "Choose the same cast voice for every spelling, then apply the cast again.",
+                       key="error.voice.cast_splits_person", values={"people": people})

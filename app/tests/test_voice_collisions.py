@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -24,7 +25,7 @@ import core
 from core import AppError, handle_app_error
 import generate_personas as personas
 from project import ProjectManager
-from routers import editor, pronunciation_panel, voice_library, voices as voice_routes
+from routers import editor, pronunciation_panel, scripts_library, voice_library, voices as voice_routes
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests.test_delivery_clips import NEUTRAL, SHOUT, WHISPER, alice, bind_clips, line
 from tests.test_state_personas import state_script
@@ -197,6 +198,32 @@ class SameVoiceTests(unittest.TestCase):
                 self.assertFalse(is_one_voice(later, ["Jose", "JOSE"]))
 
 
+class MessageTests(unittest.TestCase):
+    def test_labels_that_name_nobody_are_not_one_person(self):
+        from voice_collisions import get_split_people
+        labels = {"": RYAN, "\u200b": ERIC}
+        self.assertEqual([], get_split_people(labels, labels, labels))
+
+    def test_every_step_uses_the_words_on_the_screen(self):
+        def bare(label):
+            return re.split(r"[(（]", label)[0].strip(" -:：").casefold()
+        for locale in ("en", "es-419", "ja", "zh-CN"):
+            catalog = json.loads((Path(core.__file__).parent / f"static/i18n/ui.{locale}.json").read_text(encoding="utf-8"))
+            tab = catalog["shell.nav.voices"].split(". ", 1)[1].casefold()
+            cast_voice = re.sub(r" (for|para) |[の的]", "", catalog["voice.cast.target-aria"].replace("{character}", ""), count=1)
+            alias, none, changes = (bare(catalog[key]) for key in (
+                "voice.card.alias-label", "voice.card.alias-none", "voice.card.voice-changes.many"))
+            for key, words in ((VOICES_DIFFER, (tab, alias, none, changes)), (CHOOSE_ONE, (tab,)),
+                               (CAST_SPLITS, (bare(cast_voice),))):
+                for word in words:
+                    with self.subTest(locale=locale, key=key, word=word):
+                        self.assertIn(word, catalog[key].casefold())
+            # The cast alone decides whether it applies, so its message asks for nothing on that tab.
+            for word in (alias, changes):
+                with self.subTest(locale=locale, key=CAST_SPLITS, word=word):
+                    self.assertNotIn(word, catalog[CAST_SPLITS].casefold())
+
+
 class PersonaScriptTests(unittest.TestCase):
     def run_script(self, voices, speakers, *argv, llm_aliases=None):
         """Run the real `main()` -> its exit code, output, started engines, designs and saved voices."""
@@ -273,7 +300,7 @@ class PersonaScriptTests(unittest.TestCase):
         voices = {**PAIR, "JOSÉ": clone("a.wav"), "Ana": RYAN, "ANA": ERIC, "NARRATOR": RYAN, "Narrator": ERIC}
         result = self.run_script(voices, ["NARRATOR", "Jose", "JOSÉ", "JOSE", "Ana", "ANA", "Narrator"])
         self.assert_refused(result, VOICES_DIFFER,
-                            people='"NARRATOR", "Narrator"; "Jose", "JOSE", "JOSÉ"; "Ana", "ANA"')
+                            people='"NARRATOR", "Narrator"; "Jose", "JOSÉ", "JOSE"; "Ana", "ANA"')
 
     def test_a_third_spelling_takes_the_one_voice_the_person_has(self):
         for argv in ((), ("--new-only",), ("--alias-check",), ("--speaker", "JOSÉ")):
@@ -354,6 +381,7 @@ class PersonaScriptTests(unittest.TestCase):
 
 class RouteCase(unittest.TestCase):
     """A private book folder and task registry for one route test."""
+    ROUTES = (("/api/generate_batch", True), ("/api/generate_batch_fast", True), ("/api/chunks/{}/generate", False))
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="aa2-collision-")
@@ -388,6 +416,72 @@ class RouteCase(unittest.TestCase):
         self.script.write_text(json.dumps(script_rows(speakers)), encoding="utf-8")
         self.config.write_text(voices if isinstance(voices, str) else json.dumps(voices), encoding="utf-8")
         return self.config.read_bytes()
+
+    def open_book(self, voices, speakers):
+        self.write_book(voices, speakers)
+        manager = ProjectManager(str(self.root))
+        manager.save_chunks([{"id": i, "uid": f"u{i}", "speaker": speaker, "text": f"Yes, I know {i}.",
+                              "instruct": "", "status": "pending"} for i, speaker in enumerate(speakers)])
+        self.scheduled = []
+
+        def register(_tasks, name, claim, _task, *_args):
+            self.scheduled.append(name)
+            editor.release_gpu_task_claim(name, claim, pending_only=True)
+        self.replace(editor, project_manager=manager, load_app_config=lambda *_args, **_kwargs: {},
+                     register_claimed_background_task=register)
+        self.replace(pronunciation_panel, project_manager=manager)
+        return manager
+
+    def start(self, indices):
+        """Post to every audio start -> [(route, response, whether it was scheduled)]."""
+        results = []
+        with api_client(editor.router) as client:
+            for route, is_batch in self.ROUTES:
+                self.scheduled.clear()
+                response = client.post(route.format(indices[0]), json={"indices": indices} if is_batch else None)
+                results.append((route, response, bool(self.scheduled)))
+        return results
+
+    def assert_audio_refused(self, indices, key, **values):
+        for route, response, scheduled in self.start(indices):
+            with self.subTest(route=route):
+                self.assert_refused(response, key, **values)
+                self.assertFalse(scheduled)
+        self.assertEqual({}, core._task_claims)
+
+    def assert_audio_starts(self, indices):
+        for route, response, scheduled in self.start(indices):
+            with self.subTest(route=route):
+                self.assertEqual((200, True), (response.status_code, scheduled), response.text)
+
+    def save_cards(self, cards):
+        """Save cards of the Voices tab. A card for a new spelling starts with the page's default voice."""
+        with api_client(voice_routes.router) as client:
+            page = client.get("/api/voice_config/snapshot").json()
+            new = {row["name"]: custom("Aiden", seed="-1", alias_of=None) for row in page["voices"] if not row["config"]}
+            response = client.post("/api/voice_config/save", json={
+                "revision": page["revision"], "book_token": page["book_token"],
+                "voices": {**new, **{name: {**new.get(name, {}), **card} for name, card in cards.items()}}})
+        self.assertEqual(200, response.status_code, response.text)
+
+    def clear_voice_changes(self, *names):
+        """The Clear button of each card's Voice changes panel."""
+        with api_client(voice_routes.router) as client:
+            for name in names:
+                panel = client.get(f"/api/voices/{name}/state_timeline").json()
+                response = client.delete(f"/api/voices/{name}/version_timeline", params={
+                    "expected_timeline_revision": panel["timeline_revision"]})
+                self.assertEqual(200, response.status_code, response.text)
+
+    def keep_spelling(self, kept, *others):
+        """The first choice of the audio message."""
+        self.save_cards({kept: {"alias_of": None}, **{name: {"alias_of": kept} for name in others}})
+        self.clear_voice_changes(*others)
+
+    def choose_same_voice(self, *names):
+        """The second choice of the audio message."""
+        self.save_cards({name: custom("Dylan", seed="-1", alias_of=None) for name in names})
+        self.clear_voice_changes(*names)
 
     def assert_refused(self, response, key, **values):
         self.assertEqual(409, response.status_code, response.text)
@@ -541,6 +635,21 @@ class CastTests(RouteCase):
         atomic_json_write({"shared": {}, "favorites": [], "casts": {"series": {"members": {
             key: {"name": key, "config": value} for key, value in members.items()}}}}, str(self.library))
 
+    def save_book(self, name, voices, speakers):
+        atomic_json_write(script_rows(speakers), str(self.books / f"{name}.json"))
+        path = self.books / f"{name}.voice_config.json"
+        atomic_json_write(voices, str(path))
+        return path.read_bytes()
+
+    def load_book(self, name):
+        self.replace(scripts_library, DATA_DIR=str(self.root), SCRIPT_PATH=str(self.script),
+                     VOICE_CONFIG_PATH=str(self.config), SCRIPTS_DIR=str(self.books),
+                     CHUNKS_PATH=str(self.root / "chunks.json"), AUDIOBOOK_PATH=str(self.root / "audiobook.mp3"),
+                     M4B_PATH=str(self.root / "audiobook.m4b"))
+        with api_client(scripts_library.router) as client:
+            response = client.post("/api/scripts/load", json={"name": name})
+        self.assertEqual(200, response.status_code, response.text)
+
     def apply(self, mapping, books=None):
         with api_client(voice_library.router) as client:
             if books is not None:
@@ -552,29 +661,56 @@ class CastTests(RouteCase):
 
     def test_a_cast_cannot_give_one_person_two_voices(self):
         self.write_library(hero=RYAN, other=ERIC)
+        pair, two = ["Jose", "JOSE"], {"Jose": "hero", "JOSE": "other"}
         for label, voices, speakers, mapping, people in (
                 ("two members", {}, ["JOSÉ", "JOSE"], {"JOSÉ": "hero", "JOSE": "other"}, '"JOSÉ", "JOSE"'),
                 ("the second person of the cast", {}, ["ANNA", "JOSÉ", "JOSE"],
                  {"ANNA": "hero", "JOSÉ": "hero", "JOSE": "other"}, '"JOSÉ", "JOSE"'),
-                ("one name keeps its voice", SAME, ["Jose", "JOSE"], {"Jose": "hero"}, '"Jose", "JOSE"')):
+                ("two people", {}, [*pair, "Ana", "ANA"], {**two, "Ana": "other", "ANA": "hero"},
+                 '"Jose", "JOSE"; "Ana", "ANA"'),
+                # The book would hide the second voice, but the cast still gives it.
+                ("the names share a voice by alias", {"Jose": ERIC, "JOSE": {**ERIC, "alias_of": "Jose"}}, pair, two,
+                 '"Jose", "JOSE"')):
             with self.subTest(label):
                 before = self.write_book(voices, speakers)
-                self.assert_refused(self.apply(mapping), CAST_SPLITS, people=people)
+                response = self.apply(mapping)
+                self.assert_refused(response, CAST_SPLITS, people=people)
+                self.assertTrue(response.json()["detail"].endswith(
+                    f"{people}. Choose the same cast voice for every spelling, then apply the cast again."))
                 self.assertEqual(before, self.config.read_bytes())
+                self.assertEqual(200, self.apply(dict.fromkeys(mapping, "hero")).status_code)
 
-    def test_one_member_settles_the_pair_once_the_voice_changes_are_cleared(self):
-        # A cast keeps the voices made for a character's later ages.
-        self.write_library(hero=lora("tenor"))
+    def test_what_a_cast_leaves_behind_is_refused_when_audio_starts(self):
+        # The cast did not decide these, so it applies. Audio and personas then name the pair before any work.
         aged = {**RYAN, "versions": {"old": {**clone("old.wav"), "persona_state": {"n": 2}}},
                 "version_timeline": [{"from_index": 1, "version_id": "old"}]}
-        both = {"Jose": "hero", "JOSE": "hero"}
-        before = self.write_book({"Jose": aged, "JOSE": RYAN}, ["Jose", "JOSE", "Jose"])
-        response = self.apply(both)
-        self.assert_refused(response, CAST_SPLITS, people='"Jose", "JOSE"')
-        self.assertIn("voice changes, clear them on the Voices tab", response.json()["detail"])
-        self.assertEqual(before, self.config.read_bytes())
-        self.write_book({"Jose": {**aged, "version_timeline": []}, "JOSE": RYAN}, ["Jose", "JOSE", "Jose"])
-        self.assertEqual(200, self.apply(both).status_code)
+        both, one = {"Jose": "hero", "JOSE": "hero"}, {"Jose": "hero"}
+        self.write_library(hero=lora("tenor"))
+        for label, voices, mapping, settle in (
+                ("an alias", {"Jose": {**RYAN, "alias_of": "PEPE"}, "JOSE": RYAN, "PEPE": RYAN}, both,
+                 lambda: self.keep_spelling("JOSE", "Jose")),
+                ("an age voice", {"Jose": aged, "JOSE": RYAN, "PEPE": RYAN}, both,
+                 lambda: self.keep_spelling("Jose", "JOSE")),
+                ("a spelling the cast leaves out", {**SAME, "PEPE": RYAN}, one,
+                 lambda: self.choose_same_voice("Jose", "JOSE"))):
+            for saved_book in (False, True):
+                with self.subTest(label, saved_book=saved_book):
+                    speakers = ["Jose", "JOSE", "PEPE", "Jose"]
+                    if saved_book:
+                        self.open_book({"PEPE": RYAN}, ["PEPE"])
+                        self.save_book("later", voices, speakers)
+                        self.assertEqual(list(mapping), self.apply(mapping, ["later"]).json()["results"][0]["applied"])
+                        self.load_book("later")
+                    else:
+                        self.open_book(voices, speakers)
+                        self.assertEqual(list(mapping), self.apply(mapping).json()["applied"])
+                    self.assertEqual("lora", json.loads(self.config.read_text(encoding="utf-8"))["Jose"]["type"])
+                    self.assert_audio_refused([0, 1, 2, 3], VOICES_DIFFER, people='"Jose", "JOSE"')
+                    with api_client(voice_routes.router) as client:
+                        self.assert_refused(client.post("/api/generate_personas", json={}), VOICES_DIFFER,
+                                            people='"Jose", "JOSE"')
+                    settle()
+                    self.assert_audio_starts([0, 1, 2, 3])
 
     def test_a_cast_that_fits_is_applied_as_before(self):
         self.write_library(hero=RYAN, other=ERIC, guest=clone("h.wav"))
@@ -582,6 +718,8 @@ class CastTests(RouteCase):
         for label, voices, speakers, mapping in (
                 ("both names take one member", PAIR, ["Jose", "JOSE"], {"Jose": "hero", "JOSE": "hero"}),
                 ("one name settles the pair", PAIR, ["Jose", "JOSE"], {"Jose": "other"}),
+                ("one name keeps its voice", SAME, ["Jose", "JOSE"], {"Jose": "hero"}),
+                ("two members, but the script uses one name", {}, ["Jose"], {"Jose": "hero", "JOSE": "other"}),
                 ("the other name follows by alias", aliased, ["Jose", "JOSE"], {"JOSE": "guest"}),
                 ("the alias is kept", aliased, ["Jose", "JOSE"], {"Jose": "guest"}),
                 ("another character", {**PAIR, "ANNA": RYAN}, ["Jose", "JOSE", "ANNA"], {"ANNA": "guest"}),
@@ -599,13 +737,13 @@ class CastTests(RouteCase):
                 self.assertEqual(set(voices) | set(mapping), set(saved))
 
     def test_many_books_refuse_only_the_book_that_would_split(self):
-        self.write_library(hero=RYAN)
+        self.write_library(hero=RYAN, other=ERIC)
         self.write_book({}, ["ANNA"])
-        for name, voices, speakers in (("one", SAME, ["Jose", "JOSE"]), ("two", {}, ["Jose"])):
-            atomic_json_write(script_rows(speakers), str(self.books / f"{name}.json"))
-            atomic_json_write(voices, str(self.books / f"{name}.voice_config.json"))
-        before = (self.books / "one.voice_config.json").read_bytes()
-        response = self.apply({"Jose": "hero"}, ["one", "two"])
+        split = {"Jose": "hero", "JOSE": "other"}
+        # The alias is not the cast's, so it neither hides the two members nor stops the second try.
+        before = self.save_book("one", {**SAME, "Jose": {**ERIC, "alias_of": "PEPE"}, "PEPE": ERIC}, ["Jose", "JOSE", "PEPE"])
+        self.save_book("two", {}, ["Jose"])
+        response = self.apply(split, ["one", "two"])
         self.assertEqual(200, response.status_code, response.text)
         refused, applied = response.json()["results"]
         self.assertEqual(before, (self.books / "one.voice_config.json").read_bytes())
@@ -614,61 +752,36 @@ class CastTests(RouteCase):
                           "status_code": 409, "message_key": CAST_SPLITS, "message_values": values}, refused)
         self.assertEqual(["Jose"], applied["applied"])
         # One refused book is not a storage failure, so it never becomes the whole request's error.
-        response = self.apply({"Jose": "hero"}, ["one"])
+        response = self.apply(split, ["one"])
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual([refused], response.json()["results"])
+        # One member for every spelling, as the message says, applies in both books.
+        response = self.apply({"Jose": "hero", "JOSE": "hero"}, ["one", "two"])
+        self.assertEqual([["Jose", "JOSE"], ["Jose"]], [row["applied"] for row in response.json()["results"]])
 
 
 class AudioStartTests(RouteCase):
-    ROUTES = (("/api/generate_batch", True), ("/api/generate_batch_fast", True), ("/api/chunks/{}/generate", False))
-
-    def open_book(self, voices, speakers):
-        self.write_book(voices, speakers)
-        manager = ProjectManager(str(self.root))
-        manager.save_chunks([{"id": i, "uid": f"u{i}", "speaker": speaker, "text": f"Yes, I know {i}.",
-                              "instruct": "", "status": "pending"} for i, speaker in enumerate(speakers)])
-        self.scheduled = []
-
-        def register(_tasks, name, claim, _task, *_args):
-            self.scheduled.append(name)
-            editor.release_gpu_task_claim(name, claim, pending_only=True)
-        self.replace(editor, project_manager=manager, load_app_config=lambda *_args, **_kwargs: {},
-                     register_claimed_background_task=register)
-        self.replace(pronunciation_panel, project_manager=manager)
-        return manager
-
-    def start(self, indices):
-        """Post to every audio start -> [(route, response, whether it was scheduled)]."""
-        results = []
-        with api_client(editor.router) as client:
-            for route, is_batch in self.ROUTES:
-                self.scheduled.clear()
-                response = client.post(route.format(indices[0]), json={"indices": indices} if is_batch else None)
-                results.append((route, response, bool(self.scheduled)))
-        return results
-
     def test_no_line_of_a_split_person_is_scheduled(self):
-        differ, choose = (VOICES_DIFFER, {"people": '"Jose", "JOSE"'}), \
-            (CHOOSE_ONE, {"speaker": '"JOSÉ"', "members": '"Jose", "JOSE"'})
+        def differ(people='"Jose", "JOSE"'):
+            return VOICES_DIFFER, {"people": people}
         for label, voices, speakers, indices, (key, values) in (
-                ("the whole book", PAIR, ["Jose", "JOSE"], [0, 1], differ),
-                ("one line", PAIR, ["ANNA", "Jose", "JOSE"], [2], differ),
+                ("the whole book", PAIR, ["Jose", "JOSE"], [0, 1], differ()),
+                ("one line", PAIR, ["ANNA", "Jose", "JOSE"], [2], differ()),
                 ("the voices part later in the book", {"Jose": ERIC, "JOSE": changed_at(ERIC, 1, "Ryan")},
-                 ["Jose", "JOSE"], [0], differ),
+                 ["Jose", "JOSE"], [0], differ()),
                 # The Editor can still give a later line to either spelling.
                 ("the voices part after the last line", {"Jose": ERIC, "JOSE": changed_at(ERIC, 5, "Ryan")},
-                 ["Jose", "JOSE"], [0], differ),
-                ("a spelling without a voice", PAIR, ["JOSÉ"], [0], choose),
-                ("two spellings without a voice", PAIR, ["JOSÉ", "josé"], [1], choose),
-                ("the unused entry is one of the two", PAIR, ["JOSÉ", "Jose"], [1], choose),
-                ("two people each have such a spelling", {**PAIR, "Ana": RYAN, "ANA": ERIC}, ["JOSÉ", "ANÁ"],
-                 [0, 1], choose)):
-            self.open_book(voices, speakers)
-            for route, response, scheduled in self.start(indices):
-                with self.subTest(label, route=route):
-                    self.assert_refused(response, key, **values)
-                    self.assertFalse(scheduled)
-            self.assertEqual({}, core._task_claims)
+                 ["Jose", "JOSE"], [0], differ()),
+                ("a spelling without a voice", PAIR, ["JOSÉ"], [0],
+                 (CHOOSE_ONE, {"speaker": '"JOSÉ"', "members": '"Jose", "JOSE"'})),
+                # A voice for one of them would leave the other one, so the message names both. The Voices tab
+                # has no card for a saved spelling that the script does not use, so the message leaves it out.
+                ("two spellings without a voice", PAIR, ["JOSÉ", "josé"], [1], differ('"JOSÉ", "josé"')),
+                ("the unused entry is one of the two", PAIR, ["JOSÉ", "Jose"], [1], differ('"JOSÉ", "Jose"')),
+                ("a third spelling has no voice", PAIR, ["Jose", "JOSE", "JOSÉ"], [0], differ('"Jose", "JOSE", "JOSÉ"'))):
+            with self.subTest(label):
+                self.open_book(voices, speakers)
+                self.assert_audio_refused(indices, key, **values)
 
     def test_every_selected_line_counts(self):
         self.open_book({**PAIR, "ANNA": RYAN}, ["ANNA", "Jose", "JOSE"])
@@ -677,19 +790,69 @@ class AudioStartTests(RouteCase):
                 self.assert_refused(response, VOICES_DIFFER, people='"Jose", "JOSE"')
                 self.assertFalse(scheduled)
 
-    def test_an_alias_settles_the_pair_once_the_voice_changes_are_cleared(self):
+    def test_every_choice_that_a_message_offers_is_enough(self):
+        self.assertEqual(
+            "Names that differ only by capital letters or accents are one person, but these do not have the same saved "
+            'voice: X. On the Voices tab, keep one spelling and set its "Alias of" to None. On the others, set "Alias of" '
+            "to that spelling and clear their saved voice changes. Or choose the same voice for every spelling, set "
+            '"Alias of" to None, and clear all their saved voice changes. Then try again.', english(VOICES_DIFFER, people="X"))
         # A saved version can hold its own empty `alias_of`, which the renderer puts over the alias.
-        aged = {**ERIC, "alias_of": "Jose", "versions": {"teen": {**ERIC, "alias_of": None}},
-                "version_timeline": [{"from_index": 2, "version_id": "teen"}]}
-        self.open_book({"Jose": RYAN, "JOSE": aged}, ["Jose", "JOSE", "JOSE"])
-        for route, response, _scheduled in self.start([1]):
-            with self.subTest(route=route):
-                self.assert_refused(response, VOICES_DIFFER, people='"Jose", "JOSE"')
-                self.assertIn("voice changes, clear them", response.json()["detail"])
-        self.open_book({"Jose": RYAN, "JOSE": {**aged, "version_timeline": []}}, ["Jose", "JOSE", "JOSE"])
-        for route, response, scheduled in self.start([1]):
-            with self.subTest(route=route):
-                self.assertTrue(scheduled, response.text)
+        def aged(entry, alias):
+            return {**changed_at(entry, 2, "Serena"), "alias_of": alias,
+                    "versions": {"older": {**custom("Serena"), "alias_of": None}}}
+        people = {"PEPE": RYAN, "ANNA": ERIC}
+        for label, voices, speakers in (
+                # Any voice for the one new spelling is enough, so it gets the short message.
+                ("one new spelling", PAIR, ["JOSÉ"]),
+                ("two voices", PAIR, ["Jose", "JOSE"]),
+                ("an alias of someone else", {**SAME, "Jose": {**ERIC, "alias_of": "PEPE"}}, ["Jose", "JOSE"]),
+                ("a later voice", {"Jose": aged(ERIC, None), "JOSE": ERIC}, ["Jose", "JOSE"]),
+                # Without the first step, the save would refuse these as a loop.
+                ("an alias of the other spelling", {"Jose": aged(ERIC, "JOSE"), "JOSE": ERIC}, ["Jose", "JOSE"]),
+                ("an alias that leads back", {"Jose": {**ERIC, "alias_of": "PEPE"}, "JOSE": ERIC,
+                                              "PEPE": aged(RYAN, "JOSE")}, ["Jose", "JOSE"]),
+                ("a new spelling beside one voice in use", PAIR, ["Jose", "JOSÉ"]),
+                ("two new spellings", PAIR, ["JOSÉ", "josé"]),
+                ("a new spelling beside two voices in use", PAIR, ["Jose", "JOSE", "JOSÉ"])):
+            rows, last = [*speakers, *speakers, "PEPE", "ANNA"], 2 * len(speakers) + 1
+            message = VOICES_DIFFER if len(speakers) > 1 else CHOOSE_ONE
+            choices = [("same voice", self.choose_same_voice, speakers)]
+            choices += [(f"keep {kept}", self.keep_spelling, [kept, *(name for name in speakers if name != kept)])
+                        for kept in speakers]
+            for choice, settle, names in choices:
+                with self.subTest(label, choice=choice):
+                    self.open_book({**people, **voices}, rows)
+                    self.assertEqual({message}, {response.json()["message_key"] for _route, response, _ in self.start([0])})
+                    changes = [voices.get(name, {}).get("version_timeline", []) for name in speakers]
+                    settle(*names)
+                    self.assert_audio_starts(list(range(last + 1)))
+                    # The spelling that is kept also keeps its later voices.
+                    saved = json.loads(self.config.read_text(encoding="utf-8"))
+                    self.assertEqual([before if choice == f"keep {name}" else [] for name, before in zip(speakers, changes, strict=True)],
+                                     [saved[name].get("version_timeline") or [] for name in speakers])
+
+    def test_one_message_is_enough_for_several_people(self):
+        voices = {**PAIR, "Ana": RYAN, "ANA": ERIC, "Eve": RYAN}
+        for groups, people in (
+                # One voice for `JOSÉ` would settle only the first of these two people. The saved spellings have
+                # no card, but without them the message would not say why `JOSÉ` alone needs a voice.
+                ([["JOSÉ"], ["ANÁ"]], '"Jose", "JOSE", "JOSÉ"; "Ana", "ANA", "ANÁ"'),
+                # Eve has one voice, but the Voices tab saves another one for `EVÉ` as soon as it opens.
+                ([["Eve", "EVÉ"], ["Jose", "JOSE"]], '"Jose", "JOSE"; "Eve", "EVÉ"'),
+                ([["JOSÉ"], ["Eve", "EVÉ", "EVE"]], '"Jose", "JOSE", "JOSÉ"; "Eve", "EVÉ", "EVE"'),
+                # Without a line of `Eve`, the voice that `EVÉ` gets is her only one.
+                ([["Jose", "JOSE"], ["EVÉ", "EVE"]], '"Jose", "JOSE"')):
+            speakers = [name for group in groups for name in group]
+            lines = list(range(len(speakers)))
+            for steps in ([(self.choose_same_voice, speakers)], [(self.keep_spelling, group) for group in groups]):
+                self.open_book(voices, speakers)
+                for route, response, scheduled in self.start(lines)[:2]:
+                    with self.subTest(route=route, speakers=speakers):
+                        self.assert_refused(response, VOICES_DIFFER, people=people)
+                        self.assertFalse(scheduled)
+                for settle, names in steps:
+                    settle(*names)
+                self.assert_audio_starts(lines)
 
     def test_other_books_start_as_before(self):
         # A run reports damage on the lines it stops, so the start does not guess what a damaged entry sounds like.
@@ -707,6 +870,7 @@ class AudioStartTests(RouteCase):
                 ("different last names", {"JOSÉ GARCIA": RYAN, "JOSE LOPEZ": ERIC}, ["JOSÉ GARCIA", "JOSE LOPEZ"], [0, 1]),
                 ("the other spelling has no line", PAIR, ["Jose"], [0]),
                 ("one saved spelling", {"JOSÉ": ERIC}, ["JOSE"], [0]),
+                ("one of two spellings in use is saved", {"JOSÉ": ERIC}, ["JOSE", "JOSÉ"], [0, 1]),
                 ("other characters have no voice", PAIR, ["Jose", "ANNA", "ZOE"], [0]),
                 ("the names alias each other", {"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}},
                  ["Jose", "JOSE"], [0, 1]),
