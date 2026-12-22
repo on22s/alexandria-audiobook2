@@ -22540,6 +22540,7 @@
     , "tests.test_take_code_identity.RealEditTests.test_every_covered_definition_counts"
     , "tests.test_take_code_identity.RealEditTests.test_every_import_line_of_a_covered_file_counts"
     , "tests.test_take_code_identity.RealEditTests.test_functions_outside_the_identity_do_not_count"
+    , "tests.test_take_code_identity.RenderTraceTests.test_a_render_with_the_replaced_file_calls_of_windows_runs_only_covered_code"
     , "tests.test_take_code_identity.RenderTraceTests.test_renders_run_only_covered_code"
     , "tests.test_take_code_identity.RenderTraceTests.test_the_trace_reports_code_that_the_identity_misses"
     , "tests.test_take_code_identity.ReviewTests.test_every_boundary_still_stops_something"

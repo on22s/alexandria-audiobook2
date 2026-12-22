@@ -74,15 +74,23 @@ def get_windows_stat(info, *, opened, id_high=NTFS):
                        fields)
 
 
+def get_stat_with_own_numbers(info):
+    """The values of this system in the form that the rule reads, so that every other reader agrees with it."""
+    fields = {name: getattr(info, name) for name in dir(info) if name.startswith('st_')}
+    return WindowsStat(tuple(info), {**fields, 'st_birthtime': info.st_ctime, 'st_birthtime_ns': info.st_ctime_ns})
+
+
 class SimulatedWindows:
     """Give ``os`` the three calls of Python 3.12 on Windows, then load the rule."""
-    def __init__(self, *, id_high=NTFS, with_rule=True):
-        self.id_high, self.with_rule = id_high, with_rule
+    def __init__(self, *, id_high=NTFS, with_rule=True, with_own_numbers=False):
+        self.id_high, self.with_rule, self.with_own_numbers = id_high, with_rule, with_own_numbers
 
     def __enter__(self):
         def get_call(name):
             def call(*args, **kwargs):
                 info = PLAIN[name](*args, **kwargs)
+                if self.with_own_numbers:
+                    return get_stat_with_own_numbers(info)
                 opened = name == 'fstat' or type(args[0]) is int
                 return get_windows_stat(info, opened=opened, id_high=self.id_high)
             return call
