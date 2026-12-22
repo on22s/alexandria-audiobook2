@@ -241,7 +241,7 @@ def run_book(book):
                 "reset": get_reset_lines(), "reset_before_edit": reset_before_edit, "previews": calls[0],
                 "written": written, "after_edit": after_edit, "edited": edited, "deleted": deleted, "shown": shown,  # names with a card of the run when the user saved, which no later save looks at
                 "made": {meta["preview"]: meta["speaker"] for meta in metas}, "unchecked": any(warn in line for line in printed),
-                "linked": set(re.findall(r"alias detected: (.*?) -> ", "\n".join(printed))), "printed": "\n".join(printed),
+                "linked": dict(re.findall(r"alias detected: (.*?) -> (.*)", "\n".join(printed))), "printed": "\n".join(printed),
                 "skips": sum(text.count("save_merge_skip") for text in events)}
 
 
@@ -288,9 +288,9 @@ def is_on_purpose(result, row, index, after):
     if makers & reached and (any(path in sound for path in result["made"] for sound in after)
                              or any("version_timeline" in str(user.get(card)) for card in reached)):  # a state inherits what it lacks from the new voice
         return True
-    for card in result["linked"] & reached:
+    for card in result["linked"].keys() & reached:
         target = get_chain(saved, card)[-1]
-        if members or target in makers or after == get_sound(user, {**row, "speaker": target}, index):
+        if members or target in makers and target == get_chain(saved, result["linked"][card])[-1] or after == get_sound(user, {**row, "speaker": target}, index):
             return True
     states = [target["version_id"] for target in get_persona_state_targets(result["book"]["script"]).get(name, [])]
     card = user.get(name)
@@ -397,11 +397,29 @@ class PersonaRunCaseTests(unittest.TestCase):
                 (("Narrator",), {"narrator": TRAINED}, ("NARRATOR", "Narrator"), ["--speaker", "Narrator"], ["works"]),
                 ((), {"JOSÉ": TRAINED}, ("José", "Jose", "JOSE"), ["--speaker", "José"], ["works"]),
                 (("Jose",), {"José": TRAINED, "GUARD": {"alias_of": "Jose"}}, ("Jose", "JOSE"), ["--speaker", "Jose"], ["works"]),  # Jose is closer to JOSE
+                (("José",), {"JOSE": TRAINED, "GUARD": {"alias_of": "José"}}, ("José", "JOSÉ"), ["--speaker", "José"], ["works"]),  # José is closer to JOSÉ
                 ((), {"PIP": {"alias_of": "TOM", "seed": -1}, "TOM": TRAINED}, three[1:], ["--speaker", "Pip"], ["works"]),
                 ((), {"PIP": {"alias": "TOM"}, "TOM": TRAINED}, three[1:], [], ["preview"]),
+                ((), {"PIP": {"narrator_strategy": "global"}}, ("Pip", "Pip."), [], ["preview"]),  # PIP speaks with the preset
                 ((), {"PIP": {"type": "ensemble", "members": ["TOM"]}, "TOM": TRAINED}, three[1:], [], ["preview"])):
             with self.subTest(cards=cards, speakers=speakers, arguments=arguments, outcomes=outcomes):
                 self.check(new, cards, speakers, arguments, outcomes)
+
+    def test_a_link_leads_to_the_name_that_the_run_printed(self):
+        """The run makes a voice for PIP, and links Pip to Pip. The two targets are spellings of one name."""
+        for card, new, linked in (("Pip.", "PIP", "Pip"), ("Mr. Smith", "MR. SMITH", "Mr Smith")):
+            for arguments in ([], ["--new-only"], ["--advanced"]):
+                with self.subTest(card=card, arguments=arguments):
+                    saved = self.check((new,), {card: TRAINED}, [linked, new], arguments)
+                    self.assertEqual(card, saved[linked]["alias_of"])
+        for outcome, kind in (("works", "clone"), ("preview", "design")):  # pip has a card of its own
+            with self.subTest(outcome=outcome):
+                saved = self.check(("Pip",), {"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), outcomes=[outcome])
+                self.assertEqual(("Pip.", kind), (saved["pip"]["alias_of"], saved["Pip"]["type"]))
+        for target in ({}, "text"):  # the run links Mr Smith to a card without a voice, and makes one for MR. SMITH
+            with self.subTest(target=target):
+                saved = self.check(("MR. SMITH",), {"Mr Smith": TRAINED, "Mr. Smith": target}, ("Mr Smith", "MR. SMITH"))
+                self.assertEqual(TRAINED, saved["Mr Smith"])
 
     def test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice(self):
         saved = self.check(("Narrator",), {"NARRATOR": TRAINED}, ["Narrator"], ["--speaker", "Narrator"], renamed={3: "narrator"})
@@ -427,7 +445,7 @@ class PersonaRunCaseTests(unittest.TestCase):
 
     def test_a_link_that_the_run_added_is_not_taken_for_a_change_of_the_user(self):
         result = run_book(make_case({"José": TRAINED}, ["JOSE", "Jose"], ["--advanced"], states=True))  # the first state of Jose links JOSE to José
-        self.assertEqual((set(), {"JOSE", "Jose"}), (get_faults(result), result["linked"]))
+        self.assertEqual((set(), {"JOSE", "Jose"}), (get_faults(result), set(result["linked"])))
         self.assertNotIn("changed during generation", result["printed"])
 
     def test_a_failed_preview_keeps_the_voice_of_a_card_without_a_type(self):
@@ -459,7 +477,6 @@ class PersonaRunCaseTests(unittest.TestCase):
 
     def test_the_text_of_a_failed_preview_is_not_the_voice_of_another_name(self):
         for cards, speakers, arguments in (
-                ({"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), []),  # the run links pip to Pip
                 ({"NARRATOR": {"alias_of": "TOM", "seed": -1}, "Narrator": TRAINED}, ("Narrator", "TOM"), []),
                 ({"NARRATOR": {"alias_of": "TOM", "seed": -1}, "Narrator": TRAINED}, ("Narrator", "TOM"), ["--advanced"])):
             with self.subTest(cards=cards, arguments=arguments):

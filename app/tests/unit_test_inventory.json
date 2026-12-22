@@ -14528,6 +14528,7 @@
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_damaged_card_of_another_spelling_does_not_stop_a_run"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_failed_preview_keeps_the_voice_of_a_card_without_a_type"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice"
+    , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_leads_to_the_name_that_the_run_printed"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_names_the_card_that_the_name_shared"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_of_one_narrator_spelling_that_leads_nowhere_hides_no_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_that_an_earlier_save_of_the_run_added_gives_way_to_the_states_of_the_name"

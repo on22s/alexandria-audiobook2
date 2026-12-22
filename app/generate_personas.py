@@ -33,7 +33,7 @@ from voice_candidates import (
     reserve_candidate_event_seqs,
 )
 from casting_catalog import get_persona_clone_entry
-from replaced_voice_lines import (get_speaking_card, get_voices_with_kept_names, lock_book_lines,
+from replaced_voice_lines import (get_speaking_card, get_speaking_name, get_voices_with_kept_names, lock_book_lines,
                                   reset_replaced_voice_lines_locked)
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
@@ -1638,7 +1638,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             before = initial.get(speaker, missing)
             latest = (saved if before is missing else current).get(speaker, missing)
             speaking = get_speaking_card(speaker, voices)
-            if speaker in failed and (speaking or isinstance(latest, dict) and voice_is_set(latest)):
+            if speaker in failed and (get_speaking_name(speaker, voices) or isinstance(latest, dict) and voice_is_set(latest)):
                 if latest is missing or voice_is_set(latest):
                     continue
                 # A preset without a persona gets the text of the one that was written for it.
@@ -1712,8 +1712,11 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             proposals[speaker] = canonical
         accepted = get_safe_alias_proposals([proposals], list(roster) + list(merged), existing_aliases)
         for speaker, canonical in accepted.items():
+            target = proposals[speaker]  # the name that the run printed. `canonical` can be another spelling of it
+            speaking = get_speaking_name(target, merged)
+            is_target = speaking == target or target in merged and not speaking and get_speaking_name(speaker, voices)
             voice = merged.setdefault(speaker, {})
-            voice["alias_of"] = canonical
+            voice["alias_of"] = target if is_target else canonical
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
         texts = [name for name in failed if merged.get(name) != current.get(name)]
         merged = get_voices_with_kept_names(voices, merged, dict.fromkeys([*roster, *lines.get_speakers()]), texts)
