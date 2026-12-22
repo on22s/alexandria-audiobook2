@@ -2967,6 +2967,47 @@ def get_auto_quote_policy(plan):
         CONTEXT_BINARY_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
+def _is_sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def get_start_over_advice(output_path):
+    """-> what a refusal says after its reason: the work is safe, and how to begin again on purpose.
+
+    Start over replaces only the app's active book, so no other output is sent
+    there. That book needs it: once the file of a run with a receipt is gone,
+    Generate and Retry refuse."""
+    data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    app = "use Start over in the app. From the command line, " if is_active_script_output(
+        data_dir, str(output_path)) else ""
+    return (f"It was preserved. To begin again, {app}move or delete "
+            f"{get_safe_file_name(three_pass_checkpoint_path(output_path))}, next to the output file, and run again.")
+
+
+def validate_checkpoint_fingerprint(identity, output_path):
+    """Refuse a saved identity that no build writes (#3645, #3646).
+
+    Another job may write over the saved work only after this passes: a
+    damaged identity, or a cut plan or size estimate this build does not know,
+    may still belong to this book."""
+    try:
+        if isinstance(identity, dict):
+            get_checkpoint_cut_plan(identity)
+            get_layout_output_estimate(identity)
+        if not (isinstance(identity, dict) and identity.get("pipeline") == "three_pass"
+                and _is_sha256(identity.get("source_sha256"))
+                # The first build saved its chunk size and no settings hash.
+                and (_is_sha256(identity.get("settings_sha256")) or (
+                    "settings_sha256" not in identity and type(identity.get("chunk_size")) is int))
+                and "model_name" in identity and isinstance(identity["model_name"], (str, type(None)))
+                and isinstance(identity.get("model_binding", {}), dict)
+                and isinstance(identity.get("auto_quote_parser", ""), str)
+                and not any(value is None for key, value in identity.items() if key != "model_name")):
+            raise ValueError("Saved generation checkpoint has an invalid fingerprint.")
+    except ValueError as error:
+        raise type(error)(f"{error} {get_start_over_advice(output_path)}") from error
+
+
 def get_output_source_cut_plan(output_path, source_text, default_plan):
     """Resolve the native output's cut policy against the worker-prepared source."""
     from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
@@ -2978,13 +3019,13 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
         raise ValueError("Saved progress belongs to an admitted run spec; it was preserved.")
     identity = checkpoint.get('fingerprint')
     if (not isinstance(identity, dict) or identity.get('pipeline') != 'three_pass'
-            or any(not isinstance(identity.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', identity[key])
-                   for key in ('source_sha256', 'settings_sha256'))):
-        raise ValueError('Saved generation checkpoint has an invalid fingerprint.')
+            or any(not _is_sha256(identity.get(key)) for key in ('source_sha256', 'settings_sha256'))):
+        raise ValueError('Saved generation checkpoint has an invalid fingerprint. '
+                         + get_start_over_advice(output_path))
     if identity['source_sha256'] != hashlib.sha256(source_text.encode('utf-8')).hexdigest():
         return default_plan, None, None
+    validate_checkpoint_fingerprint(identity, output_path)
     plan = get_checkpoint_cut_plan(identity)
-    get_layout_output_estimate(identity)
     validate_three_pass_checkpoint(checkpoint)
     return plan, checkpoint, digest
 
@@ -4713,11 +4754,12 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                         "Saved progress was written with a different pass-2 keep scope; "
                         "it was preserved. Use Start over to begin again.")
                 else:
-                    if (isinstance(identity, dict)
-                            and identity.get("source_sha256") == fingerprint.get("source_sha256")):
-                        # Another job for this source may start over, but not on
-                        # a cut plan this build cannot read (#3646).
-                        get_checkpoint_cut_plan(identity)
+                    source = identity.get("source_sha256") if isinstance(identity, dict) else None
+                    if not _is_sha256(source) or source == fingerprint.get("source_sha256"):
+                        # Another job starts over from here and writes over this
+                        # file. Unless the file names another book, it must be
+                        # one this build can read (#3645, #3646).
+                        validate_checkpoint_fingerprint(identity, output_path)
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:
@@ -7170,6 +7212,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 info = get_preflight_sample_info(label, index, sample_out,
                                                  sample_plan, entries=sample_entries)
             except (RuntimeError, PassExhausted) as exc:
+                print(f"Preflight failed: {get_path_free_text(exc)}")
                 info = get_preflight_sample_info(label, index, sample_out,
                                                  sample_plan, error=str(exc))
             summary["samples"].append(info)

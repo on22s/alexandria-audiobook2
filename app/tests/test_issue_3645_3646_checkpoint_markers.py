@@ -62,7 +62,11 @@ UNREADABLE = {
 # Routes that share a reader with a fully tested one get one plan of each kind.
 ONE_OF_EACH = ("unknown", "beside a relocated plan", "unknown quote policy", "unknown relocated plan")
 PLAN_KEYS = ("native_cut_plan", "auto_quote_policy", "relocate_source_cuts")
-PLAN_REFUSAL = r"Saved generation checkpoint has an unknown (or conflicting )?(cut plan|quote policy)\.$"
+UNREADABLE_PLAN = r"Saved generation checkpoint has an unknown (or conflicting )?(cut plan|quote policy)\."
+# Every route adds which file it is and how to begin again.
+PLAN_REFUSAL = UNREADABLE_PLAN + (
+    r" It was preserved\. To begin again, (use Start over in the app\. From the command line, )?move or delete "
+    r"\S+\.threepass_checkpoint\.json, next to the output file, and run again\.$")
 LAYOUT_REFUSAL = r"^Saved segmentation does not match this cut plan; saved progress was preserved\.$"
 
 Run = namedtuple("Run", "state sent error before after text")
@@ -166,7 +170,8 @@ class SavedRunTestCase(unittest.TestCase):
                                   on_run_start=lambda state, _plan: states.append(state), **kwargs)
             except _Stop:
                 pass
-            except (RuntimeError, ValueError, AttributeError) as refusal:
+            except (RuntimeError, ValueError, AttributeError, TypeError, LookupError) as refusal:
+                # A crash is kept as well: the caller checks the type.
                 error = refusal
         return Run(next(iter(states), None), sent, error, before, self.get_bytes(output), log.getvalue())
 
@@ -320,7 +325,6 @@ class UnreadableCutPlanTests(SavedRunTestCase):
             "quote policy": ({"auto_quote_policy": tp.TIME_NATIVE_QUOTE_PLAN}, tp.TIME_NATIVE_QUOTE_PLAN),
             "whole layout": ({"relocate_source_cuts": True}, tp.LEGACY_CUT_PLAN),
             "relocate False": ({"relocate_source_cuts": False}, False),
-            "relocate null": ({"relocate_source_cuts": None}, False),
             "named": ({"relocate_source_cuts": tp.EXECUTION_CUT_PLAN}, tp.EXECUTION_CUT_PLAN),
         }
         other_job = dict(saved["fingerprint"], settings_sha256="0" * 64)
@@ -339,12 +343,20 @@ class UnreadableCutPlanTests(SavedRunTestCase):
             with self.subTest(unreadable=label):
                 marked = _get_marked(saved, marker)
                 self.save(marked)
-                with self.assertRaisesRegex(tp.UnreadableCutPlanError, "^" + PLAN_REFUSAL):
+                with self.assertRaisesRegex(tp.UnreadableCutPlanError, "^" + UNREADABLE_PLAN + "$"):
                     tp.get_checkpoint_cut_plan(marked["fingerprint"])
                 with self.assertRaisesRegex(tp.UnreadableCutPlanError, "^" + PLAN_REFUSAL):
                     tp.get_output_source_cut_plan(str(self.output), GATES, None)
                 with self.assertRaisesRegex(RuntimeError, "^Invalid three-pass checkpoint .*: " + PLAN_REFUSAL):
                     tp._load_three_pass_checkpoint(str(self.output), other_job, 6)
+        # The plan question reads a null relocation as "no plan", but no build saves a null, so it is damage.
+        marked = _get_marked(saved, {"relocate_source_cuts": None})
+        self.save(marked)
+        self.assertIs(False, tp.get_checkpoint_cut_plan(marked["fingerprint"]))
+        with self.assertRaisesRegex(ValueError, "^Saved generation checkpoint has an invalid fingerprint"):
+            tp.get_output_source_cut_plan(str(self.output), GATES, None)
+        with self.assertRaisesRegex(RuntimeError, "^Invalid three-pass checkpoint .* invalid fingerprint"):
+            tp._load_three_pass_checkpoint(str(self.output), other_job, 6)
 
     def test_progress_in_delta_shards_is_kept_too(self):
         real = tp.get_saved_plan_fields
@@ -375,6 +387,8 @@ class UnreadableCutPlanTests(SavedRunTestCase):
         self.save(saved)
         self.assert_started_over(self.run_direct(GATES, _get_params(temperature=0.9)))
         fingerprint = saved["fingerprint"]
+        # These four started over. Damage may be this book's work, so it refuses now;
+        # test_issue_3646_unreadable_fingerprints.py has every shape and route.
         for label, change in (
                 ("unknown estimate", {"fingerprint": {**fingerprint, tp.OUTPUT_ESTIMATE_KEY: "unspaced_v9"}}),
                 ("no fingerprint", {"fingerprint": None}),
@@ -383,7 +397,7 @@ class UnreadableCutPlanTests(SavedRunTestCase):
                     **_get_without(fingerprint, "source_sha256"), "native_cut_plan": "future_v9"}})):
             with self.subTest(label=label):
                 self.save({**saved, **change})
-                self.assert_started_over(self.run_direct(GATES, params))
+                self.assert_direct_refusal(self.run_direct(GATES, params), "^Invalid three-pass checkpoint book")
         self.save(_get_marked(saved, {}))
         self.assert_direct_refusal(self.run_direct(GATES, params), LAYOUT_REFUSAL)
         self.save("{corrupt")

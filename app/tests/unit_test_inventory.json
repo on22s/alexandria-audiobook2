@@ -11244,6 +11244,18 @@
     , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_the_page_shows_the_failed_chunk"
     , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_wrong_labels_refuse_when_the_manifest_repeats_them"
   ]
+  , "test_issue_3646_unreadable_fingerprints": [
+    "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_batch_book_is_named_before_the_batch_starts"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_direct_run_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_save_that_matches_is_never_questioned"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_another_job_still_starts_over"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_every_reader_gives_the_same_verdict"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_start_over_is_offered_for_the_apps_own_book_only"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_command_line_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_way_out_in_the_message_works"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_worker_of_an_app_run_refuses_and_start_over_works"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_work_held_in_delta_shards_is_kept_too"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
