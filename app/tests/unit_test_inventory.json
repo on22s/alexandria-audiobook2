@@ -25946,6 +25946,7 @@
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_failure_clears_stale_marker_and_does_not_claim_success"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_help_timeout_preserves_pending_and_rejects_old_success"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_missing_cmake_package_and_unknown_backend_do_not_claim_success"
+    , "tests.test_whisper_install_recovery.BuildWhisperTests.test_only_the_amd_program_must_find_every_function_at_its_start"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_other_backends_keep_their_exact_configure_command"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_success_needs_verified_assets_configure_build_and_executable"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_empty_legacy_files_offer_repair"

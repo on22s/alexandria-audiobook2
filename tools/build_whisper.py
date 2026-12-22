@@ -33,6 +33,7 @@ def build(backend, root=ROOT, marker=MARKER):
         raise ValueError('Unknown Whisper build backend')
     # A retry may reuse a build directory configured for a different backend.
     selected = ['-DGGML_HIP=OFF', '-DGGML_CUDA=OFF', '-DGGML_METAL=OFF', *flags[backend]]
+    probe_options = {}
     if backend == 'hip':
         result = run_owned_capture(['rocminfo'], timeout=30, text=True)
         result.check_returncode()
@@ -45,6 +46,9 @@ def build(backend, root=ROOT, marker=MARKER):
         # failed try leaves one behind, so these replace what it stored.
         linker_flags = os.environ.get('LDFLAGS', '') + ' -Wl,--allow-shlib-undefined'
         selected += [f'-DCMAKE_{kind}_LINKER_FLAGS={linker_flags.strip()}' for kind in ('EXE', 'SHARED', 'MODULE')]
+        # The flag also lets through a library of ours that lacks a function. Only a
+        # start that looks up every function at once reports that.
+        probe_options['env'] = {**os.environ, 'LD_BIND_NOW': '1'}
     run_build_command([str(cmake), '-S', str(source), '-B', str(build_dir), *selected], cwd=root)
     run_build_command([str(cmake), '--build', str(build_dir), '--config', 'Release', '-j', '4'], cwd=root)
     paths = [build_dir / 'bin' / 'whisper-cli', build_dir / 'bin' / 'Release' / 'whisper-cli.exe',
@@ -53,7 +57,7 @@ def build(backend, root=ROOT, marker=MARKER):
     if binary is None:
         raise RuntimeError('Whisper build completed without an executable whisper-cli.')
     subprocess.run([str(binary), '--help'], cwd=str(root), check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, **probe_options)
     marker.write_text('Whisper build verified\n', encoding='utf-8')
     (marker.parent / '.whisper-install-pending').unlink(missing_ok=True)
 

@@ -75,6 +75,23 @@ class BuildWhisperTests(unittest.TestCase):
             with self.subTest(backend=backend):
                 self.assertEqual(off + own, self.get_configure_flags(backend, '-L/conda/lib'))
 
+    def test_only_the_amd_program_must_find_every_function_at_its_start(self):
+        binary = self.root / ('whisper.cpp/build/bin/Release/whisper-cli.exe' if os.name == 'nt' else 'whisper.cpp/build/bin/whisper-cli')
+        binary.parent.mkdir(parents=True)
+        binary.write_text('stub')
+        binary.chmod(0o700)
+        rocminfo = subprocess.CompletedProcess(['rocminfo'], 0, 'Name: gfx1201\n', '')
+        for backend in ('hip', 'cpu', 'metal', 'cuda'):
+            with self.subTest(backend=backend), patch.object(build_whisper, 'run_build_command'), \
+                    patch.object(build_whisper, 'run_owned_capture', return_value=rocminfo), \
+                    patch.object(build_whisper.subprocess, 'run') as probe:
+                build_whisper.build(backend, self.root, self.marker)
+                options = {'cwd': str(self.root), 'check': True, 'stdout': subprocess.DEVNULL,
+                           'stderr': subprocess.DEVNULL, 'timeout': 15}
+                if backend == 'hip':
+                    options['env'] = {**os.environ, 'LD_BIND_NOW': '1'}
+                probe.assert_called_once_with([str(binary), '--help'], **options)
+
     def test_corrupt_executable_does_not_clear_pending_state(self):
         binary = self.root / ('whisper.cpp/build/bin/Release/whisper-cli.exe' if os.name == 'nt' else 'whisper.cpp/build/bin/whisper-cli')
         binary.parent.mkdir(parents=True)
