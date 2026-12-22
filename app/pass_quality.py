@@ -4354,6 +4354,11 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True):
     return found
 
 
+def is_turn_after_pause(analysis):
+    """True when the chunk holds a single-quoted turn that a cut pause leads into. A split of the chunk needs to know."""
+    return bool((analysis.get("chunk_quote_context") or {}).get("single_turns"))
+
+
 def _get_chunk_turns(turns, offset, size):
     """-> the turns that touch the chunk at `offset`, counted from its start."""
     found = []
@@ -6666,8 +6671,12 @@ def _get_checkpoint_word_end(rows, cursor, source, model_system):
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
-                              unverified_parent=False, previous_tail=""):
-    """Carry quote evidence across admitted cuts and adaptive splits."""
+                              unverified_parent=False, previous_tail="", after_pause=False):
+    """Carry quote evidence across admitted cuts and adaptive splits.
+
+    `after_pause` says that a pause cut by a chunk edge leads into the quotation that is open where the chunks start.
+    Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before (#3368).
+    """
     html = None
     if bracket_roles and bracket_roles.get("angle", "narration") != "narration":
         from bracket_html import get_html_lines
@@ -6686,7 +6695,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         if auto_quote_roles is True:
             if before and _LEADING_PAUSE_HALF.match(chunk) and _TRAILING_PAUSE_HALF.search(before):
                 cut_prefix, _ = _get_pause_across_cut(before, chunk)
-            if cut_prefix or depth == 1 and outer_opener in _SINGLE_QUOTE_OPEN_CLOSE:
+            after_pause = bool(cut_prefix or after_pause and depth == 1 and outer_opener in _SINGLE_QUOTE_OPEN_CLOSE)
+            chunk_turns = ()
+            if after_pause:
                 if turns is None:
                     turns = _get_single_turns(
                         chunks, before=previous_tail, complete=not allow_open_end,
@@ -8980,7 +8991,7 @@ def _get_system_masked_analysis(source, positions, analysis, context, auto_quote
     """-> the chunk's quote analysis with the marks at `positions` hidden."""
     masked = _get_system_masked_source(source, positions)
     # A hidden mark can move the end of a single-quoted turn. Search the masked text again.
-    result = _analyze_chunk_quotes(masked, {**context, "single_turns": None}, auto_quote_roles,
+    result = _analyze_chunk_quotes(masked, {**context, "single_turns": None if context.get("single_turns") else ()}, auto_quote_roles,
                                    analysis.get("html_lines"), analysis.get("html_roles"))
     if "lexical_title_context" in analysis:
         result = classify_lexical_quote_regions(masked, result, title_context=analysis["lexical_title_context"])

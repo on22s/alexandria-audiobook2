@@ -3930,7 +3930,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("“Look!” Dara said.", ("+Look!", "-Dara said."), ("+Look!", "+Dara said.")))),
         ):
             analyses = pq.iter_chunk_quote_analyses(
-                [half for half, *_ in halves], initial_depth=1, initial_outer_opener="‘", previous_tail=before)
+                [half for half, *_ in halves], initial_depth=1, initial_outer_opener="‘", previous_tail=before,
+                after_pause=True)
             for (half, right, wrong), analysis in zip(halves, analyses, strict=True):
                 for rows, passed in ((right, True), (wrong, False)):
                     with self.subTest(before=before, half=half, rows=rows):
@@ -3940,9 +3941,78 @@ class AutoQuoteGateTests(unittest.TestCase):
         for open_end, sure in ((True, False), (False, True)):
             second = list(pq.iter_chunk_quote_analyses(
                 ["By the old gate.", "Wait for the guards’ lamp and for the boys’!"], initial_depth=1,
-                initial_outer_opener="‘", allow_open_end=open_end))[1]
+                initial_outer_opener="‘", allow_open_end=open_end, after_pause=True))[1]
             with self.subTest(open_end=open_end):
                 self.assertEqual(sure, second["chunk_quote_context"]["single_turns"][0][3])
+
+    def test_a_story_that_no_cut_pause_leads_into_is_read_as_before(self):
+        # A character speaks for several paragraphs, and a chunk edge stands between two of them. Nothing here is a pause.
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        first = "‘She said, “Stay here.” “Put the boys’ lamp down.”"
+        for middle, last, settled, passes in (
+            ("‘The feast was over.", "‘Then the door shut.’ He looked up.", "quote_presegmented_continuation", True),
+            ("‘The witches’ feast was over.", "‘Then the door shut.’ He looked up.", None, True),
+            # The marks of the inner quotations do not settle this chunk. The narrator would get the whole story.
+            ("‘I opened the door for the others.\n\n‘“Look there,” she said. “It is gone.”\n\n‘“Yes,” said I. “I see.”",
+             "‘Is it gone?’ He looked up.", None, False),
+        ):
+            # A turn after a cut pause that has ended does not change what comes later.
+            for lead in ([], ["He stopped. «…", "—» Mara left."]):
+                chunks = [*lead, first, middle, last]
+                for system in (False, True):
+                    self.params.model_system = system
+                    with self.subTest(middle=middle, lead=lead, system=system):
+                        analysis = list(pq.iter_chunk_quote_analyses(chunks))[len(lead) + 1]
+                        decision = worker.get_step1_quote_decisions(chunks, self.params)[len(lead) + 1]
+                        self.assertEqual(None if system else settled, decision[1])
+                        paragraphs = middle.split("\n\n")
+                        for mark, passed in (("+", passes), ("-", False)):
+                            self.assertIs(passed, worker.validate_segment_for_params(
+                                middle, read_reply(*(mark + text for text in paragraphs)), self.params, analysis)["passed"])
+
+    def test_narration_after_a_misread_inner_quotation_is_read_as_before(self):
+        # The dropped letter in the first line leaves a turn open in the reading, although the speech ends there.
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        chunk = "Mara opened the gate. ‘Good morning,’ she said."
+        chunks = ["‘He says, “Tom stole it.” I said, “I knew him sin’ he came.” That was it.’", chunk]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        for speech in ("+Good morning,", "+‘Good morning,’"):
+            with self.subTest(speech=speech):
+                self.assertTrue(worker.validate_segment_for_params(
+                    chunk, read_reply("-Mara opened the gate.", speech, "-she said."), self.params, analysis)["passed"])
+
+    def test_a_system_row_in_a_story_that_no_cut_pause_leads_into_is_read_as_before(self):
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        self.params.model_system = True
+        speech = "‘The witches’ feast was over."
+        # The gate hides the unpaired mark of the second notice and reads the chunk again.
+        for notice in ("[Skill “Dash” acquired.]", "[Skill “Dash]"):
+            chunk = f"{speech}\n\n{notice}"
+            chunks = ["‘She said, “Stay here.” “Put the boys’ lamp down.”", chunk, "‘Then the door shut.’ He looked up."]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+            for mark, passed in (("+", True), ("-", False)):
+                with self.subTest(notice=notice, mark=mark):
+                    self.assertIs(passed, worker.validate_segment_for_params(
+                        chunk, read_reply(mark + speech, "*" + notice), self.params, analysis)["passed"])
+
+    def test_a_split_chunk_tells_its_halves_whether_a_cut_pause_leads_into_the_turn(self):
+        from unittest.mock import patch
+
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        long_turn = "Wait for me by the old gate. " * 16
+        chunk = f"{long_turn.strip()}\n\n‘{long_turn.strip()}’ Idris nodded."
+        for before, after_pause in ((list(REOPENED_TURN), True),
+                                    (["‘She said, “Stay here.” “Put the boys’ lamp down.”"], False)):
+            chunks = [*before, chunk]
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[-1]
+            client = Mock()
+            client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content="[]"), finish_reason="stop")], usage=None)
+            with (self.subTest(after_pause=after_pause),
+                  patch.object(worker, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as split):
+                self.assertEqual(1, analysis["initial_depth"])
+                worker.segment_chunk_adaptively(client, "mock", chunk, self.params, quote_analysis=analysis)
+                self.assertIs(after_pause, split.call_args_list[0].kwargs["after_pause"])
 
     def test_system_marks_that_no_search_settles_cost_one_search_for_each_check(self):
         from unittest.mock import patch
