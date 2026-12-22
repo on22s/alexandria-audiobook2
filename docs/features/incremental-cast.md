@@ -46,12 +46,22 @@ reply aborts; a reply cut off at its token limit is discarded and retried up to
 three times. Other unfinished or unknown completion reasons are refused in experimental
 mode even if the JSON parses. No repair of truncated JSON is attempted.
 
+Two characters can share a description such as "the guard". Sometimes only that
+description joins a new name to a character who is already in the roster. The builder
+then asks the model one short question: are the two names one person? The question
+contains short passages from the book. If the answer is two people, each name gets
+its own row. If the answer is one person, the names stay in one row. They also stay
+in one row if the model gives no clear answer or if the request fails, and the build
+continues. One build asks at most 20 questions. A question uses the same reply budget
+and the same three attempts as a window. The task log shows each question and its
+answer. The window record in the provenance lists them under `questions`.
+
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the
 same windows, budgets, validation and paste panel. Cancel stops the task. Any
 failure, conflicting ownership, empty final result or changed source preserves the
 previous complete cast. There is no window checkpoint or partial-cast resume;
-retry starts discovery from the beginning.
+retry starts discovery from the beginning and asks its questions again.
 
 Only a nonempty validated final cast is atomically published under the source-byte
 hash. Its provenance records raw/prepared hashes, preprocessing, all window ranges,
@@ -63,7 +73,8 @@ usage; they do not send a model request or change the roster. Their request hash
 completion reason are null. New builds record `empty_window_policy: skip-whitespace-v1`. Source identity
 is checked before preparation and again under the final publication lock. Incremental
 completion reasons are recorded per window; there is no single top-level response.
-Usage totals cover accepted window responses only, excluding discarded attempts. A
+Usage totals cover accepted window responses only, excluding discarded attempts and
+questions about names. Each question records its own usage. A
 missing usage field stays unknown rather than being counted as zero.
 Configured profile limits check the full prompt, including the roster, before each
 experimental window. If limits are undeclared, the provider can still reject a
