@@ -59,7 +59,7 @@ from alexandria_alignment import (
     cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
-    HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
+    HTML_PROJECTION_RE, HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
@@ -998,6 +998,9 @@ def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCL
     return segments, False
 
 
+_ENTITY_DECLARATION_RE = re.compile('<!ENTITY')
+
+
 def _get_projected_markup(markup, **rules):
     try:
         return cut_xml_subtrees(markup, omit_hidden=False, **rules).visible
@@ -1067,8 +1070,9 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     for every spine file without them. Every other media type follows
     text/html's own rules, shared with extraction and ``load_epub``: for
     ``hidden`` (:func:`alexandria_alignment.is_html_hidden`, #3304), for CDATA
-    (``cut_xml_subtrees``'s ``empty_cdata``, #3299) and for a title outside
-    the head (:func:`_is_skipped_title`, #3300). Well-formedness is guaranteed
+    and prefixed names (``cut_xml_subtrees``'s ``empty_cdata``, #3299, and
+    ``plain_prefixes``) and for a title outside the head
+    (:func:`_is_skipped_title`, #3300). Well-formedness is guaranteed
     here: the document has already parsed as XML or this function raised. A
     declaration Expat cannot stream but the shared chapter decode can
     (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``, ``utf-7``, or UTF-16
@@ -1104,12 +1108,14 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # uses, then parsed as UTF-8 (#2450); every other declaration keeps
         # parse_epub_xml's behavior.
         # The XML parser would expand an entity that XHTML extraction keeps
-        # literal, and keep a CDATA section that text/html reads as a comment.
-        construct, rules = (('<!ENTITY', {'literal_entities': True}) if apply_hidden
-                            else ('<![CDATA[', {'empty_cdata': True}))
-        if construct.encode() in raw or b'\0' in raw:
+        # literal. It would keep a CDATA section that text/html reads as a
+        # comment, and give a meaning to h:title, which has none there.
+        construct, rules = (
+            (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
+            else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
+        if b'\0' in raw or construct.search(raw.decode('latin-1')):
             markup = decode_epub_markup(raw, resource=path)
-            if construct in markup:
+            if construct.search(markup):
                 refusal = get_epub_declaration_refusal(raw)
                 if refusal is not None:
                     raise refusal

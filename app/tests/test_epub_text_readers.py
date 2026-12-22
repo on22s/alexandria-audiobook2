@@ -172,6 +172,45 @@ class TextReaderTests(unittest.TestCase):
             '<h:title>no</h:title> <h:em>two</h:em>.</p>', ['One two.'])
         self.check_builds(raw, parts)
 
+    def test_html_prefixed_names_are_unknown_elements(self):
+        # text/html has no namespaces. An HTML parser shows the text of <h:title> and
+        # <dc:title>, and hides <h:svg hidden=""> as it hides any other element.
+        space = f' xmlns:h="{reader.XHTML_NS}" xmlns:dc="http://purl.org/dc/elements/1.1/"'
+        for media in (HTML, OTHER_HTML):
+            for body, expected in (
+                    ('A <h:title>label</h:title> end.', 'A label end.'),
+                    ('A <dc:title>label</dc:title> end.', 'A label end.'),
+                    ('A <h:TITLE class="a">label</h:TITLE\n> end.', 'A label end.'),
+                    ('A <h:title/><h:script />end.', 'A end.'),
+                    ('A <h:script>code</h:script> <dc:style>more</dc:style> end.', 'A code more end.'),
+                    ('A <h:svg hidden="">no</h:svg><dc:math hidden="">no</dc:math>end.', 'A end.'),
+                    ('A <h:svg><h:title>label</h:title></h:svg> end.', 'A label end.'),
+                    ('A <h:ruby>base<h:rp>(</h:rp><h:rt>read</h:rt><h:rp>)</h:rp></h:ruby> end.', 'A base(read) end.'),
+                    # Without a prefix the same names keep their rules.
+                    ('A <title>no</title><script>no</script><h:b>label</h:b> <h:title>end.</h:title>', 'A label end.')):
+                with self.subTest(media=media, body=body):
+                    raw, parts = self.check_readers(f'<p{space}>{body}</p>', [expected], media)
+                    for _, tree in self.check_builds(raw, parts):
+                        self.assertFalse(tree.findall('.//{*}aa2-foreign'))
+                        self.assertEqual({'no'} if 'no<' in body else set(), {
+                            word for name in ('title', 'script', 'style', 'svg', 'math', 'rt')
+                            for element in tree.findall(f'.//{{*}}p//{{*}}{name}') for word in element.itertext()
+                        } | {word for element in tree.findall('.//*[@hidden]') for word in element.itertext()})
+        # UTF-16 bytes hold no literal "<h:title".
+        page = f'<html xmlns="{reader.XHTML_NS}"{space}><body><p>A <h:title>label</h:title> end.</p></body></html>'
+        wide = make_epub('', raw_document=page.encode('utf-16'), media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
+        self.assertEqual('Zq\n\nA label end.', extract_epub_text('test.epub', archive_bytes=wide))
+        self.check_builds(wide, ['A label end.'])
+        # XHTML has namespaces, so <h:title> stays a title there. An SVG prefix still draws a graphic.
+        self.check_readers(f'<p{space}>A <h:title>no</h:title>end.</p>', ['A end.'])
+        raw, parts = self.check_readers(
+            f'<p>See <s:svg xmlns:s="{SVG}"><s:title>chart</s:title></s:svg> end.</p>', ['See chart end.'], HTML)
+        for _, tree in self.check_builds(raw, parts):
+            self.assertEqual('chart', tree.findtext(f'.//{{{SVG}}}svg/{{{SVG}}}title'))
+        # An undeclared prefix is still malformed XML.
+        with self.assertRaisesRegex(ValueError, 'malformed'):
+            reader.get_xhtml_segments(make_epub('<p>A <x:title>label</x:title></p>', media_type=HTML), 'OEBPS/ch1.xhtml')
+
     def test_html_cdata_is_text_only_in_a_graphic_or_formula(self):
         # #3299: HTML5 reads any other CDATA section as a comment.
         for media in (HTML, OTHER_HTML):

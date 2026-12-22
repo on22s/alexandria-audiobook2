@@ -3806,10 +3806,18 @@ class XmlSubtreeCut(NamedTuple):
 
 _NONSPOKEN_TAGS = frozenset({'script', 'style'})
 _HTML_CDATA_KEPT = HTML_FOREIGN_ROOTS | HTML_SKIPPED_TAGS | HTML_RCDATA_TAGS
+_FOREIGN_NAMESPACES = (_SVG_NS, 'http://www.w3.org/1998/Math/MathML')
+# Read-aloud has a rule of its own for each of these names.
+_HTML_RULED_NAMES = (HTML_FOREIGN_ROOTS | HTML_SKIPPED_TAGS
+                     | {_RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG})
+# What an XML parser reads differently from a text/html one: a CDATA section,
+# and such a name with a prefix. No two matches overlap.
+HTML_PROJECTION_RE = re.compile(
+    r'<!\[CDATA\[|<[^\s<>/:!?="\']+:(?:%s)[\s/>]' % '|'.join(sorted(_HTML_RULED_NAMES)), re.I)
 
 
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
-                     omit_processing_instructions=False, empty_cdata=False,
+                     omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
                      keep_subtree_at=None, relocate_element=None):
@@ -3833,6 +3841,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     * ``empty_cdata`` - read CDATA as text/html does (#3299). It is text in a
       graphic or formula, and raw text in :data:`_HTML_CDATA_KEPT`'s other
       elements. Anywhere else it is a comment, so omit it.
+    * ``plain_prefixes`` - text/html has no namespaces, so ``h:title`` is an
+      unknown element there, and its text is prose. Rename it when its local
+      name is one of :data:`_HTML_RULED_NAMES`. An SVG or MathML prefix stays:
+      the published chapter is XML and shows that graphic.
     * ``doctype_hazard(name, system_id, public_id, has_internal_subset)`` -
       when it returns True, extraction discards the whole non-spoken prolog
       at the root element, because Expat does not report the DOCTYPE's
@@ -4137,6 +4149,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                 # A bare foreign script/style would switch HTMLParser to raw
                 # text. Keep the attributes and give both tokenizers a neutral name.
                 replacement = b'aa2-foreign'
+            elif (plain_prefixes and prefix and local in _HTML_RULED_NAMES
+                    and namespace and namespace not in _FOREIGN_NAMESPACES):
+                # The HTML standard's way to write a colon in an XML name.
+                replacement = name.replace(':', 'U00003A').encode('utf-8')
             if replacement is not None:
                 if not _xml_start_tag_end(data, start)[1]:
                     renamed_ends[len(ns_stack)] = replacement

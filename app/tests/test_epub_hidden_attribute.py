@@ -5083,9 +5083,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         rows = {
             'CDATA inside a prefixed paragraph': (self._narrated_doc(
                 body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), xhtml_readers),
+            # A prefix means nothing in text/html, so every reader shows this text.
             'XHTML script with a prefix': (self._narrated_doc(
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'script in a foreign default namespace': (self._narrated_doc(
                 body='<m xmlns="urn:other"><script>表紙</script></m>'), xhtml_readers),
             'style in a foreign default namespace': (self._narrated_doc(
@@ -5193,7 +5194,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 {'text/html extraction', 'text/html load_epub'}),
             'prefixed ruby': (self._narrated_doc(
                 body='<p>A <x:ruby xmlns:x="urn:x">Kan<x:rt>表紙</x:rt></x:ruby>'
-                     ' b.</p>'), every_html),
+                     ' b.</p>'), every_html | html_read_aloud),
             'RUBY and RT in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'),
                 xhtml_readers),
@@ -5201,7 +5202,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
-                every_html | {'application/xhtml+xml read-aloud'}),
+                every_html | read_aloud),
             'RUBY and RP in capitals': (self._narrated_doc(
                 body='<p>A <RUBY>Kan<RP>(表紙)</RP><RT>kan</RT></RUBY> b.</p>'),
                 xhtml_readers),
