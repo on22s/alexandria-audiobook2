@@ -40,11 +40,14 @@ policies are not automatically rewritten to certify old outputs against changed 
 
 A reply may contribute an empty list. Exact established names or aliases add to
 that same canonical identity. New names remain separate; there is no fuzzy identity
-merge. Contradictory alias ownership stops the build and reports the conflict.
-Protected narration, UNKNOWN and group aliases are refused and reported. A malformed
-reply aborts; a reply cut off at its token limit is discarded and retried up to
-three times. Other unfinished or unknown completion reasons are refused in experimental
-mode even if the JSON parses. No repair of truncated JSON is attempted.
+merge. If two characters claim one alias, the builder drops that alias and the build
+continues. The task log has a line for each row that loses the alias, and the
+provenance lists it under `dropped_aliases`.
+Protected narration, UNKNOWN and group aliases are refused and reported. The builder
+discards a malformed reply, or a reply cut off at its token limit, and asks again. A
+window has three attempts. If all three fail, the build reads the other windows, saves
+a separate partial file and ends with an error. Other unfinished or unknown completion
+reasons are refused in experimental mode even if the JSON parses. No repair of truncated JSON is attempted.
 
 Two characters can share a description such as "the guard". Sometimes only that
 description joins a new name to a character who is already in the roster. The builder
@@ -52,14 +55,22 @@ then asks the model one short question: are the two names one person? The questi
 contains short passages from the book. If the answer is two people, each name gets
 its own row. If the answer is one person, the names stay in one row. They also stay
 in one row if the model gives no clear answer or if the request fails, and the build
-continues. One build asks at most 20 questions. A question uses the same reply budget
-and the same three attempts as a window. The task log shows each question and its
+continues.
+
+After the answer "two people", more than one character has the description. A later
+part can give the same description to another new name. The builder then compares that
+name with each of these characters, one question at a time, until an answer is "one
+person". A question never joins two characters that an earlier answer separated.
+
+One build asks at most 20 questions. After that, a new name joins a character who
+shares its description, and the task log says that no questions are left. A question
+uses the same reply budget and the same three attempts as a window. The task log shows each question and its
 answer. The window record in the provenance lists them under `questions`.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the
 same windows, budgets, validation and paste panel. Cancel stops the task. Any
-failure, conflicting ownership, empty final result or changed source preserves the
+failure, empty final result or changed source preserves the
 previous complete cast. There is no window checkpoint or partial-cast resume;
 retry starts discovery from the beginning and asks its questions again.
 
