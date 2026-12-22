@@ -392,6 +392,8 @@ class LeftoverMarkTests(unittest.TestCase):
         self.assertTrue(first.endswith("until the light went. "), first)
         # They may fill the take to the last character.
         self.assertEqual(["he left ", "A — — — — —!"], self.get_checked_cuts("he left A — — — — —!", 12))
+        # Without spaces, one letter goes with the mark.
+        self.assertEqual(["他很晚才回到家", "里。现在下雨"], self.get_checked_cuts("他很晚才回到家里。现在下雨", 24))
 
     def test_a_stop_after_a_space_ends_the_sentence_before_it(self):
         fill = "Il suivit le chemin , puis il s’arrêta ! Où allait-il ? « Je ne sais pas . » "
