@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -401,6 +402,11 @@ class PersonaSaveTests(FinishedBookCase):
         with hold_lines(self.root), patch.object(ProjectManager, "_get_saved_chunk_rows_locked", side_effect=OSError(errno.EIO, "broken disk")):
             self.assertIn(UNCHECKED, self.save_run())
         self.assertEqual(self.voice, self.get_card())
+
+    def test_a_run_on_a_book_without_audio_makes_no_audio_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            generate_personas.save_generated_voice_config(os.path.join(folder, "voice_config.json"), {"Pip": DESIGNED}, {}, ["Pip"], {})
+            self.assertEqual((True, False), tuple(os.path.exists(os.path.join(folder, name)) for name in ("voice_config.json", "voicelines")))
 
     def test_a_name_that_only_the_editor_knows_keeps_its_voice_when_the_lines_are_busy(self):
         for name, spoil in BLOCKED_LINES.items():

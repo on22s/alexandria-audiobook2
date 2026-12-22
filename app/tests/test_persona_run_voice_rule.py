@@ -549,6 +549,13 @@ class PersonaRunCaseTests(unittest.TestCase):
         result = run_book(make_case({"GUARD": {"alias_of": "Pip"}}, ["PIP", "Pip"], ["--advanced"], ["works", "works", "preview"], states="PIP"))
         self.assertEqual((set(), "design"), (get_faults(result), result["saved"].get("Pip", {}).get("type")))  # its text, and not the new voice of PIP
 
+    def test_only_the_first_state_becomes_the_voice_and_only_without_an_own_one(self):
+        saved = run_book(make_case({}, ["Pip"], ["--advanced"], ["preview", "works"], states=True))["saved"]
+        self.assertEqual(({"versions"}, 1), (set(saved["Pip"]), len(saved["Pip"]["versions"])))
+        own = {**TRAINED, "alias": "TOM"}  # an old link leads to a card without a chosen voice, and the voice of Pip is still the user's
+        saved = run_book(make_case({"Pip": own, "TOM": {"gender": "male"}}, ["Pip"], ["--advanced"], states=True))["saved"]["Pip"]
+        self.assertEqual((own, 2), ({field: value for field, value in saved.items() if field != "versions"}, len(saved["versions"])))
+
     def test_a_link_of_one_narrator_spelling_that_leads_nowhere_hides_no_voice(self):
         for link in ("NARRATOR", "TOM"):
             for card in (TRAINED, {"gender": "male"}):
