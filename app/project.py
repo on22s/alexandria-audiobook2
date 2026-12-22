@@ -818,6 +818,22 @@ MIN_SENTENCE_CHUNK_CHARS = 8
 # sentence splitter knows. Both spellings have four letters, so offsets stay.
 COMPANY_BROTHERS_RE = re.compile(r"\b(?:Bros|BROS)(?=\.)")
 AND_START_RE = re.compile(r"and\b", re.IGNORECASE)  # "&" is already spelled out here
+I_START_RE = re.compile(r"[\W_]*I(?![^\W_])")
+COMMA_END_RE = re.compile(r""",[”’»"'_]*\s*$""")
+
+# Marks that a cut may not tear from the text before them (see get_marks_end).
+WIDE_STOP_MARKS = "。．，、；：！？"
+STOP_MARKS = ".,;:!?…" + WIDE_STOP_MARKS
+CLOSING_MARKS = r"”’»)\]}）」』】》"
+# Right after the text, a stop or a closing mark. `"` and German `“` can open too, unless the word ends there.
+ATTACHED_MARKS_RE = re.compile(rf"""(?<=\S)(?:[{STOP_MARKS}{CLOSING_MARKS}]|["'“‘«](?!\S))+""")
+# After a space, as in French "Va !" or ". . .and", but not the dots of "...and" or ".5". A wide mark never opens a text.
+SPACED_MARKS_RE = re.compile(rf"""(?:\s*[{STOP_MARKS}][{CLOSING_MARKS}"'“‘«]*)+(?:(?!\S)|(?<=\.\s\.\s\.))
+                                 |(?:\s*[{WIDE_STOP_MARKS}][{CLOSING_MARKS}]*)+""", re.VERBOSE)
+ELLIPSIS_RE = re.compile(r"\s*(?:…+|\.\.+)")
+FINISHED_SENTENCE_RE = re.compile(rf"""[.!?…。！？][{CLOSING_MARKS}"'“‘«]*\s*$""")
+# "él—. Mañana": a dash right after a word closes a reporting tag, and its stop follows.
+TAG_END_RE = re.compile(rf"(?:(?<=\S)[—–])?[{STOP_MARKS}]+\s*")
 
 
 def get_chunk_quotations(text, limit):
@@ -838,6 +854,8 @@ def get_chunk_quotations(text, limit):
             start -= 1  # the opening mark, or the space after a dash
             while start > 0 and text[start] in HORIZONTAL_SPACE:
                 start -= 1
+            tag_end = TAG_END_RE.match(text, start)
+            start = tag_end.end() if tag_end else start
             ranges.append((start, min(end + 1, len(text))))
         if "'" in text:
             from pass_quality import get_unambiguous_single_quoted_speech_spans
@@ -936,20 +954,73 @@ def get_bounded_word_chunk_cut(text, limit):
     return cut
 
 
-def get_chunk_cut(text, limit, accept_terminal_abbreviations=True, quotations=()):
+def get_marks_end(text, cut):
+    """Return the end of the marks after ``cut`` that belong to the text before it, or ``cut``."""
+    attached = ATTACHED_MARKS_RE.match(text, cut)
+    if attached:
+        return attached.end()
+    spaced = SPACED_MARKS_RE.match(text, cut)
+    # "He left. … She stayed." An ellipsis after a finished sentence opens the next one.
+    if spaced and not (ELLIPSIS_RE.fullmatch(spaced[0]) and FINISHED_SENTENCE_RE.search(text[:cut])):
+        return spaced.end()
+    return cut
+
+
+def get_spoken_chunk_cut(text, limit, accept_terminal_abbreviations, quotations):
+    """Return a cut that leaves no stop to the next take and no take without a letter.
+
+    The voice model turns a lone "." or "—" into a stray sound. So the marks
+    after the cut join the text before it. When they do not fit, or when only
+    marks would be left, the cut moves back, so that the last words go with
+    them. A run of marks as long as a take cannot be helped.
+    """
+    budget = limit
+    while True:
+        cut = get_chunk_cut(text, budget, accept_terminal_abbreviations, quotations)
+        end = get_marks_end(text, cut)
+        rest = text[end:end + limit]
+        if end <= max(cut, limit) and not is_nonverbal_text(rest):
+            return end
+        end += len(rest) if is_nonverbal_text(rest) else 0
+        # Up to the last letter before those marks. Spaces before a quotation can put the cut past the budget.
+        budget = next((place for place in range(min(cut, budget) - 1, -1, -1) if text[place].isalnum()), 0)
+        if end - budget > limit or is_nonverbal_text(text[:budget]):
+            return cut
+
+
+def is_next_quotation_run_on(text, quotations, edge):
+    """Does the first quotation from ``edge`` on continue the sentence of the one before it?"""
+    before = (0, 0)
+    for start, end in quotations:
+        if start >= edge:
+            if next(filter(str.isalnum, text[start:end]), "").islower():
+                return True
+            # `"If I had asked," he said, "I would know."` "I" is always a capital, so the two commas decide.
+            return bool(I_START_RE.match(text, start, end) and COMMA_END_RE.search(text[slice(*before)])
+                        and COMMA_END_RE.search(text[before[1]:start]))
+        before = start, end
+    return False
+
+
+def get_chunk_cut(text, limit, accept_terminal_abbreviations=True, quotations=None):
     """Return where to cut a text that is longer than ``limit``.
 
     A quotation that fits in one chunk stays whole (#2491): the cut goes to a
     sentence end outside it, or else right before or after it. The exception
     is a sentence that runs on in the next quotation (`"Go. Well," he said,
     "that is all. Go."`). A sentence end inside a quotation then sounds better
-    than a cut in the middle of that sentence.
+    than a cut in the middle of that sentence. ``quotations=None`` reproduces
+    the cuts saved before those rules.
     """
+    is_former = quotations is None
+    quotations = quotations or ()
     near = takewhile(lambda item: item[0] < limit + SENTENCE_CUT_LOOKAHEAD, quotations)
     whole = [(start, end) for start, end in near if end - start <= limit]
 
     def get_sentence_cut(quotations):
         cut = get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations, quotations)
+        if cut is not None and not is_former and is_nonverbal_text(text[:cut]):
+            return None
         if cut is not None and cut < MIN_SENTENCE_CHUNK_CHARS <= limit:
             # A tiny leading sentence earns its own chunk only when the next
             # sentence or quotation can then stay intact. If that one is itself
@@ -969,11 +1040,10 @@ def get_chunk_cut(text, limit, accept_terminal_abbreviations=True, quotations=()
     cut = inner_cut or get_bounded_word_chunk_cut(text, limit)
     for start, end in whole:
         if start < cut < end:
-            # Only spaces before the quotation can put `end` past the limit, and a take drops them.
-            edge = start if text[:start].strip() else end
-            speech = next((text[first:last] for first, last in quotations if first >= edge), "")
-            runs_on = next(filter(str.isalnum, speech), "").islower()
-            if not (inner_cut and runs_on):
+            edge = end if is_nonverbal_text(text[:start]) else start
+            if edge > limit and text[:start].strip():
+                break  # Only spaces before the quotation may pass the limit, because a take drops them.
+            if not (inner_cut and is_next_quotation_run_on(text, quotations, edge)):
                 return edge
     return cut
 
@@ -1105,8 +1175,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     reproduces the #2465 sentence cuts saved before clock marks and company
     suffixes were accepted (#2495). coalesce_scene_breaks=False retains
     layouts saved before #2521. keep_together=False reproduces the cuts inside
-    quotations and after `Bros.` saved before #2491 and #2685. Rebuilds keep
-    the current defaults (see get_chunk_grouping_profiles for the recognition
+    quotations and after `Bros.` saved before #2491 and #2685, and the chunks
+    that start with a leftover stop or hold no letter. Rebuilds keep the
+    current defaults (see get_chunk_grouping_profiles for the recognition
     order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
@@ -1179,13 +1250,15 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     for chunk in chunks:
         remaining = chunk["text"]
         limit = get_chunk_char_limit(chunk["text"], max_chars) if cjk_limits else max_chars
-        quotations, readable = [], remaining
-        if keep_together and len(remaining) > limit:
+        quotations, readable = None, remaining
+        if sentence_cuts and keep_together and len(remaining) > limit:
             quotations = get_chunk_quotations(remaining, limit)
             readable = COMPANY_BROTHERS_RE.sub("Corp", remaining)
         while len(remaining) > limit:
-            if sentence_cuts:
-                cut = get_chunk_cut(readable, limit, terminal_abbreviations, quotations)
+            if quotations is not None:
+                cut = get_spoken_chunk_cut(readable, limit, terminal_abbreviations, quotations)
+            elif sentence_cuts:
+                cut = get_chunk_cut(readable, limit, terminal_abbreviations)
             else:
                 cut = get_legacy_chunk_cut(remaining, limit)
             piece = {**chunk, "text": remaining[:cut]}
@@ -1193,7 +1266,7 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
             bounded.append(piece)
             chunk = {**chunk, "_chapter_start": False}
             remaining, readable = remaining[cut:], readable[cut:]
-            quotations = get_later_quotations(quotations, cut)
+            quotations = quotations and get_later_quotations(quotations, cut)
         bounded.append({**chunk, "text": remaining})
     normalized = []
     for chunk in bounded:

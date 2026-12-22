@@ -232,6 +232,21 @@ class ChunkQuotationTests(unittest.TestCase):
             with self.subTest(marks=opening + closing, side="no sentence end inside"):
                 self.assertEqual([first, rest], get_cuts(first + rest + FILL * 11)[:2])
 
+    def test_i_continues_the_sentence_only_between_two_commas(self):
+        """`I` is always a capital, so it does not show if `"If I had asked," he said, "I would know."` is one sentence."""
+        speech = "“{0} should have been there. " + FILL * 9
+        rest = "Go now, and do not come back.” " + FILL.strip()
+        for before, tag, word, runs_on in (
+                ("If I had asked,", "he said, ", "I", True), ("If I had asked,", "he said, ", "_I_", True),
+                ("If I had asked,", "he said, ", "I’d say you", True), ("If I had asked,", "he said, ", "It", False),
+                ("If I had asked,", "he said; ", "I", False), ("If I had asked—", "he said, ", "I", False)):
+            with self.subTest(before=before, tag=tag, word=word):
+                first, second = f"“{before}” {tag}", speech.format(word)
+                self.assertEqual(first + second if runs_on else first, get_cuts(first + second + rest)[0])
+        # An introduction is not the first half of a sentence.
+        first, second = "She put down the cup and said, ", speech.format("I")
+        self.assertEqual(first, get_cuts(first + second + rest)[0])
+
     def test_a_silent_reply_does_not_continue_the_sentence_before_it(self):
         first = f"“{SPEECH_458[:-1]},”"
         rest = "she said, walking slowly along the wall by the river, “…” and then she went home."
@@ -312,6 +327,131 @@ class ChunkQuotationTests(unittest.TestCase):
             with patch.object(dialogue_spans, "spoken_spans", wraps=dialogue_spans.spoken_spans) as reader:
                 get_cuts(long_text, FILL)
             self.assertEqual(times, reader.call_count)
+
+
+class LeftoverMarkTests(unittest.TestCase):
+    """The voice model turns a take that is only "." or "—" into a stray sound, and so it does a stop at the start."""
+
+    def get_checked_cuts(self, text, limit=MAX_CHUNK_CHARS):
+        cuts = get_cuts(text, limit=limit)
+        self.assertEqual("".join(text.split()), "".join("".join(cuts).split()))
+        self.assertLessEqual(max(len(cut.strip()) for cut in cuts), get_chunk_char_limit(text, limit))
+        self.assertFalse([cut for cut in cuts if not get_letters(cut)])
+        return cuts
+
+    @staticmethod
+    def get_text(language, size, end):
+        """Return ``size`` characters of narration."""
+        fill = LANGUAGES[language][0]
+        text = (fill * (size // len(fill) + 1))[:size - len(end)]
+        return text[:-1] + ("嗯" if language in ("zh", "ja") else "x") + end
+
+    def test_a_stop_after_the_closing_dash_of_a_tag_ends_that_take(self):
+        for stop in (".", ",", ";", ":", "...", "!", "?", "…", "?!", "!…"):
+            for dash in "—–":
+                with self.subTest(dash + stop):
+                    takes = [f"{dash}No {dash}dijo él{dash}{stop} ", "Mañana iré a verte. Adiós."]
+                    self.assertEqual(takes, self.get_checked_cuts("".join(takes), 30))
+        # A dash after a space opens speech.
+        takes = ["—Hola —dijo él— ", "—…No sé si vendrá. Adiós."]
+        self.assertEqual(takes, self.get_checked_cuts("".join(takes), 25))
+
+    def test_a_stop_after_a_quotation_stays_with_it(self):
+        for language, marks in MARKS.items():
+            limit, is_wide = get_chunk_char_limit(LANGUAGES[language][0]), language in ("zh", "ja")
+            for opening, closing in marks:
+                for stop in "。，！…" if is_wide else (".", ",", "!", "…", "..."):
+                    for size in range(limit - 4, limit + 1):
+                        text = opening + self.get_text(language, size - 2, "！" if is_wide else "!") + closing + stop
+                        with self.subTest(language=language, marks=opening + closing, stop=stop, size=size):
+                            self.assertTrue(self.get_checked_cuts(text)[-1].endswith(closing + stop))
+                            cuts = self.get_checked_cuts(text + ("" if is_wide else " ") + LANGUAGES[language][0] * 3)
+                            self.assertFalse([cut for cut in cuts[1:] if cut.lstrip().startswith((closing, stop))])
+
+    def test_marks_alone_are_never_a_take(self):
+        for language, (fill, _speech) in LANGUAGES.items():
+            limit, space = get_chunk_char_limit(fill), " " if fill.endswith(" ") else ""
+            end = "." if space else "。"
+            for mark in ("—", "…", "...", "–", "— …", "!"):
+                full = self.get_text(language, limit, end)
+                quotations = f"“{full[2:]}”"
+                for name, text in (("after", f"{full} {mark}"), ("glued", full + mark), ("before", f"{mark} {full}"),
+                                   ("between", f"{full}{space}{mark}{space}{full}"),
+                                   ("before a quotation", f"{mark} {quotations} {fill}"),
+                                   ("between quotations", f"{quotations} {mark} {quotations}"),
+                                   ("without a sentence end", f"{full[:-1]}{full[-2]} {mark}")):
+                    with self.subTest(language=language, mark=mark, place=name):
+                        self.assertGreater(len(self.get_checked_cuts(text)), 1)
+
+    def test_the_last_words_go_with_a_mark_that_does_not_fit(self):
+        marks = " — — — —"
+        fits = self.get_text("en", MAX_CHUNK_CHARS - len(marks), "that evening.") + marks
+        self.assertEqual([fits], self.get_checked_cuts(fits))
+        first, rest = self.get_checked_cuts("x" + fits)
+        self.assertTrue(rest.endswith("that evening." + marks), rest)
+        self.assertTrue(first.endswith("until the light went. "), first)
+        # They may fill the take to the last character.
+        self.assertEqual(["he left ", "A — — — — —!"], self.get_checked_cuts("he left A — — — — —!", 12))
+
+    def test_a_stop_after_a_space_ends_the_sentence_before_it(self):
+        fill = "Il suivit le chemin , puis il s’arrêta ! Où allait-il ? « Je ne sais pas . » "
+        for text in (fill * 20, "He waited all the time . . .and she did not mind . . . " * 30, "他沿着小路一直走 ，然後回家 。他很累 ．" * 30,
+                     ("他沿着小路一直走" * 12 + " ，然後回家") * 6):
+            for start in range(75):
+                cuts = self.get_checked_cuts("x" * start + " " + text)
+                with self.subTest(text=text[:12], start=start):
+                    self.assertFalse([cut for cut in cuts[1:] if cut.lstrip()[0] in ".,!?。，．»"])
+
+    def test_marks_after_a_quotation_and_a_space_stay_with_it(self):
+        for limit, *takes in ((19, "“I left her ", "there” … ", "he went home."), (20, "“I left her there.” ", "… He went home."),
+                              (21, "“I left her ", "there.” ?!? ", "He went home alone."),
+                              (21, "« Où est-elle » ?!", "Il ne sait pas."), (21, "« Où est-elle » ! ?", "Il ne sait pas.")):
+            with self.subTest(takes):
+                text = " ".join(map(str.strip, takes))
+                self.assertEqual([*map(str.strip, takes)], [cut.strip() for cut in self.get_checked_cuts(text, limit)])
+
+    def test_a_mark_right_after_the_last_letter_that_fits_stays_with_it(self):
+        full = "x" * MAX_CHUNK_CHARS
+        for mark in "”’»)]}）」』】》。．，、；：！？.,;:!?…\"'“‘«":
+            with self.subTest(mark):
+                self.assertFalse([cut for cut in self.get_checked_cuts(f"{full}{mark} and then she left.") if cut.startswith(mark)])
+        for mark in "\"'“‘«(":
+            with self.subTest(mark, side="opens"):
+                self.assertEqual([full, f"{mark}and then she left."], self.get_checked_cuts(f"{full}{mark}and then she left."))
+
+    def test_an_ellipsis_in_an_unfinished_sentence_stays_with_the_text_before_it(self):
+        for start in range(50):
+            with self.subTest(start=start):
+                cuts = self.get_checked_cuts("x" * start + " " + "and we waited by the gate … and she went on " * 30)
+                self.assertFalse([cut for cut in cuts if cut.startswith("…")])
+
+    def test_marks_that_open_a_sentence_stay_with_it(self):
+        for text in ("Siguió el camino. … No sé si vendrá. ", "Siguió el camino. ...Y entonces se fue. ",
+                     "Siguió el camino. ... Y entonces se fue. ", "The gap was small. .5 inches is not much. ",
+                     "He left. (She stayed.) ", "Se fue. ¿Y ella? "):
+            for start in range(45):
+                with self.subTest(text=text, start=start):
+                    book = "x" * start + " " + text * 30
+                    self.assertEqual(get_cuts(book, keep_together=False), self.get_checked_cuts(book))
+
+    def test_spaces_before_a_full_length_quotation_do_not_repeat_the_same_cut(self):
+        quotation = f"“{self.get_text('en', MAX_CHUNK_CHARS - 2, '!')}”"
+        for spaces in range(0, 20):
+            text = " " * spaces + quotation + "."
+            with self.subTest(spaces=spaces):
+                cut = project.get_spoken_chunk_cut(text, MAX_CHUNK_CHARS, True, [(spaces, len(text) - 1)])
+                self.assertTrue(text[:cut].endswith("until the light went. "))
+
+    def test_a_run_of_marks_as_long_as_a_take_is_still_cut(self):
+        for text in ("word " + "—" * 1200, "." * 700 + " word", "word" + "." * 900 + " and more",
+                     "—" * 200 + "I" + "—" * 320):
+            with self.subTest(text=text[:6]):
+                cuts = get_cuts(text)
+                self.assertEqual(get_cuts(text, keep_together=False), cuts)
+                self.assertLessEqual(max(map(len, cuts)), MAX_CHUNK_CHARS)
+        # One letter goes with as many marks as fit.
+        lone = "I" + "!" * (MAX_CHUNK_CHARS - 1)
+        self.assertEqual([FILL * 3, lone], get_cuts(FILL * 3 + lone))
 
 
 class CompanyNameTests(unittest.TestCase):
@@ -405,6 +545,10 @@ class SavedChunkLayoutTests(unittest.TestCase):
         self.assertEqual(LEAD_432 + "The sign said Vale Bros.", old[2])
         self.assertTrue(old[3].startswith("And Sons, in gold letters. "))
         self.assertNotEqual(old, get_cuts(*self.SCRIPT))
+        # Those cuts could also leave a mark alone.
+        full = ("and we waited by the gate " * 20)[:MAX_CHUNK_CHARS - 5] + "went."
+        self.assertEqual([full, "—"], get_cuts(full + " —", keep_together=False))
+        self.assertEqual(["… ", full], get_cuts("… " + full, keep_together=False))
 
     def test_the_former_layout_is_recognised_right_after_the_current_one(self):
         for keep_together in (True, False):
