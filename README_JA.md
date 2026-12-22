@@ -20,9 +20,11 @@ Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上�
 - 結合 MP3、章別ファイル、章付き M4B、Audacity パッケージ、EPUB リード・アロング形式で書き出し可能。
 - 英語・中国語・日本語・スペイン語の README と UI ローカライズに加え、10 言語の TTS に対応。
 
+https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
+
 | 台本生成 | キャラクターの声とシリーズキャスト |
 | :---: | :---: |
-| <img width="100%" src="docs/screenshots/script.png" alt="アップロード、別名統合、レビュー設定を表示する Script タブ"> | <img width="100%" src="docs/screenshots/voices.png" alt="ペルソナ生成、LoRA 提案、シリーズキャストを表示する Voices タブ"> |
+| <img width="100%" src="docs/screenshots/script.png" alt="原文プレビュー、別名統合、レビュー設定を表示する Script タブ"> | <img width="100%" src="docs/screenshots/voices.png" alt="話者ごとの声とキャラクタースタイルを表示する Voices タブ"> |
 
 ## はじめに
 
