@@ -437,6 +437,7 @@ class SingleChunkTaskReportingTests(unittest.TestCase):
         for entry in state.values():entry['running'] = False
         manager = Mock()
         manager.load_chunks.return_value = [{'text':'Generate this.'}]
+        manager.get_voice_config_for_update.return_value = {}
         manager.generate_chunk_audio.side_effect = RuntimeError('chunk store unavailable')
         api = FastAPI();api.include_router(editor.router);api.include_router(script.router)
         with patch.object(core,'process_state',state), \

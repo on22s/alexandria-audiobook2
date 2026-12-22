@@ -14,6 +14,10 @@ requests==2.34.2
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
 httpx2>=2.12.0,<3
+# llm_provider reads a reply's raw bytes from the two libraries under httpx2, so it
+# imports them itself. httpx2 pins the exact httpcore2 it needs.
+httpcore2>=2.12.0,<3
+h11>=0.16
 # qwen-tts pulls in gradio unpinned, and each gradio release pins one exact
 # gradio_client. Pin both, as the pair gradio declares, so neither drifts (#2710).
 # gradio 6.18.0+ needs huggingface-hub>=1.2, which transformers==4.57.3 refuses.
@@ -96,6 +100,13 @@ anyio>=4.14.2
 msgpack>=1.2.1
 multidict>=6.9.1
 fsspec>=2026.6.0
+# These three matter to an existing app/env: a rerun of the installer keeps an
+# old transitive version unless a floor rules it out. certifi before 2026.10.18
+# trusts a CA with compromised keys, and brotli before 1.2.1 can write out of
+# bounds while requests decodes a compressed reply.
+certifi>=2026.10.18
+brotli>=1.2.1
+setuptools>=84.1.0
 
 # Audiobookshelf delivery (issue #1727) stores its API key in the OS credential
 # store via keyring. The module imports it lazily and fails closed (explicit

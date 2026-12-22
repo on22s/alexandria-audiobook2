@@ -44,6 +44,7 @@ from speaker_identity import (get_alias_name_set, get_alias_resolution_index,
                               get_resolved_speaker_merge_map,
                               get_safe_alias_proposals, get_speaker_identity_key,
                               get_validated_alias_graph, resolve_speaker_label)
+from voice_collisions import get_person_key, is_split_person
 import generate_personas
 import tts
 
@@ -410,6 +411,16 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
          "josé": {"type": "custom", "voice": "Eric", "seed": -1}},
         ("JOSE",),
     ))
+    @example(config=(
+        {"Jose": {"type": "custom", "voice": "Ryan", "seed": -1},
+         "JOSE": {"type": "custom", "voice": "Eric", "seed": -1}},
+        ("Jose",),
+    ))
+    @example(config=(
+        {"Jose": {"type": "custom", "voice": "Ryan", "seed": -1},
+         "JOSE": {"type": "custom", "voice": "Ryan", "seed": -1}},
+        ("JOSÉ",),
+    ))
     @given(config=voice_configs())
     def test_voice_lookup_matches_main_or_follows_an_intended_fold(self, config):
         voices, speakers = config
@@ -425,6 +436,21 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             head_voice = tts.get_resolved_speaker(speaker, head_config)
             main_voice = main_ref.main_tts_resolved(speaker, main["config"])
             if head_voice == main_voice:
+                continue
+            if (get_person_key(head_voice) == get_person_key(main_voice)
+                    and is_split_person(voices, head_voice)):
+                # #3413: main linked one of a person's two voices to the other.
+                # Head links neither, so the speaker keeps its saved answer.
+                self.assertEqual(tts.get_resolved_speaker(speaker, voices), head_voice,
+                                 (voices, speakers, speaker))
+                continue
+            if speaker in resolved:
+                # #3413: a spelling without an entry takes its person's one voice.
+                # Main could not reach it, because more than one entry holds it.
+                self.assertNotIn(speaker, voices, (voices, speakers, speaker))
+                self.assertEqual(get_person_key(speaker), get_person_key(resolved[speaker]),
+                                 (voices, speakers, speaker))
+                self.assertEqual(speaker, main_voice, (voices, speakers, speaker))
                 continue
             # #2497: the render lookup now resolves a script spelling to the
             # stored key main's own identity already grouped with it (main's
