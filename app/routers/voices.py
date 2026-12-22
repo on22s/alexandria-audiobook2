@@ -4133,7 +4133,12 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     seed = str(character_voice_seed(character))
                     # Save the voice being replaced, as "Use" does (#3745). Those
                     # that play with its seed keep it (#3746).
-                    if not isinstance(cfg.get("candidates") or [], list):
+                    try:
+                        ensure_voice_config_storable(cfg)  # the saved copy keeps every field
+                        damaged = not isinstance(cfg.get("candidates") or [], list)
+                    except ValueError:
+                        damaged = True
+                    if damaged:
                         file = os.path.basename(VOICE_CONFIG_PATH)
                         raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
                                             f"Restore {file} from a backup, then apply the suggestion again.",

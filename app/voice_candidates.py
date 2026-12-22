@@ -55,6 +55,11 @@ BLANK_WHEN_ABSENT = {"voice_presentation", "character_style", "default_style", "
 # a character state.
 USED_BY_CATEGORY = {"voice": "custom", "ref_audio": "clone", "ref_text": "clone",
                     "adapter_id": "lora", "adapter_path": "lora", "members": "ensemble"}
+# What a voice suggestion wrote down about its choice. It is saved with the voice, but it is no part
+# of the sound, so the same voice with another reason is no second voice.
+SUGGESTION_NOTES = {"persona_voice_audit", "character_gender", "character_age_group", "voice_gender", "voice_age_group",
+                    "trait_evidence", "local_trait_evidence", "llm_trait_evidence", "gender_confidence", "age_confidence",
+                    "gender_fallback", "existing_trait_mismatch"}
 # Voice fields a character state keeps whatever voice it uses.
 KEPT_BY_STATE = {"description", "gender"}
 
@@ -73,7 +78,7 @@ def get_voice_identity(entry):
     renderer reads alike are one here. A seed int() refuses stays as written."""
     fields = get_voice_fields(entry)
     identity = {key: value for key, value in fields.items()
-                if key not in BLANK_WHEN_ABSENT or value not in (None, "")}
+                if key not in SUGGESTION_NOTES and (key not in BLANK_WHEN_ABSENT or value not in (None, ""))}
     identity["type"] = fields.get("type") or "custom"
     identity["seed"] = fields.get("seed", -1)
     with suppress(TypeError, ValueError, OverflowError):

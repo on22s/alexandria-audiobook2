@@ -21,6 +21,10 @@ DAMAGED = {"text": ("x", "anna"), "nothing": (None, "anna"), "a list": ([], "ann
            "known as true": ({**HEALTHY, "name": "Anna", "known_as": True}, "Anna"),
            "an adapter that is a number": ({**HEALTHY, "name": "Anna", "config": lora(5)}, "Anna"),
            "an adapter that is a path": ({**HEALTHY, "name": "Anna", "config": lora("../x")}, "Anna"),
+           "an adapter that is a list": ({**HEALTHY, "name": "Anna", "config": lora([])}, "Anna"),
+           "half a character in the name": ({**HEALTHY, "name": "An\ud800"}, "An?"),
+           "half a character in the voice": ({**HEALTHY, "name": "Anna", "config": {**TENOR, "ref_text": "\ud800"}}, "Anna"),
+           "a line count without an end": ({**HEALTHY, "name": "Anna", "line_count": float("inf")}, "Anna"),
            "assignments that are a list": ({**HEALTHY, "name": "Anna", "assignments": [1]}, "Anna")}
 SCRIPT_DAMAGED = "error.voice.cast_script_damaged"
 
@@ -47,7 +51,7 @@ class LibraryCase(ApplyCase):
 
 
 class DamagedMemberTests(LibraryCase):
-    WARNING = ('These saved voices are damaged, so they were left out: "{name}". Remove them from the cast on the Voices tab, '
+    WARNING = ('These saved voices are damaged, so they were left out: "{name}". Remove them on the Voices tab, '
                "then save them again.")
 
     def test_the_healthy_members_load_and_match(self):
@@ -83,7 +87,9 @@ class DamagedMemberTests(LibraryCase):
         self.write_book({}, ["BEN"])
         self.write_pools({"ben": {**HEALTHY, "known_as": None, "assignments": None}, "cleo": {"name": "Cleo", "config": None}})
         self.assertEqual([], self.get_answer("POST", "/api/voice_library/match", name="series")["warnings"])
-        self.assertEqual([None, None], [row.get("damaged") for row in self.get_answer("GET", "/api/voice_library")["casts"][1]["members"]])
+        casts = self.get_answer("GET", "/api/voice_library")["casts"]
+        self.assertEqual([None, None], [row.get("damaged") for row in casts[1]["members"]])
+        self.assertEqual([False, False], ["damaged" in cast for cast in casts])
 
     def test_a_guard_of_another_book_is_no_match(self):
         """GUARD is another person in each book, so only the choice for many books offers every guard."""

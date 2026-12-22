@@ -339,9 +339,12 @@ def _is_readable_member(member) -> bool:
     config = member.get("config") or {}
     if not isinstance(config, dict):
         return False
+    from voice_config_store import ensure_voice_config_storable
     from voice_manifest import validate_adapter_name
     try:
-        validate_adapter_name(config.get("adapter_id") or "none")
+        ensure_voice_config_storable(member)  # an answer cannot carry what a file cannot
+        if config.get("adapter_id") not in (None, ""):
+            validate_adapter_name(config["adapter_id"])
     except ValueError:
         return False
     return True
@@ -350,7 +353,7 @@ def _is_readable_member(member) -> bool:
 def get_library_member_name(key: str, member) -> str:
     """The name that the user sees for a library member, also for a damaged one."""
     name = member.get("name") if isinstance(member, dict) else None
-    return name if name and isinstance(name, str) else key
+    return (name if name and isinstance(name, str) else key).encode("utf-8", "replace").decode("utf-8")
 
 
 def is_damaged_cast(cast) -> bool:

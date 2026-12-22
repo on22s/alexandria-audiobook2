@@ -6,7 +6,7 @@ import json
 from unittest.mock import patch
 
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
-from core import AppError
+from core import AppError, get_trait_assignment_metadata
 from routers import voices as voice_routes
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_voice_collisions as collisions
@@ -15,6 +15,7 @@ from tests.test_state_personas import state_script
 from tests.test_voice_collisions import clone, custom, lora
 from tts import get_chunk_voice_inputs, get_voice_config_for_version, voice_config_for_chunk
 from utils import atomic_json_write, character_voice_seed
+from voice_candidates import SUGGESTION_NOTES
 
 ALTO, NEW_SEED = lora("alto"), str(character_voice_seed("ANNA"))
 FROM_LINE_2 = [{"from_index": 1, "version_id": "old"}]
@@ -35,13 +36,15 @@ class VoiceCase(collisions.CastCase):
         with collisions.api_client(voice_routes.router) as client:
             return client.post(path, json=body)
 
-    def suggest(self, adapter="new", name="ANNA", **extra):
+    def suggest(self, adapter="new", name="ANNA", notes=None, **extra):
         catalog = [{"adapter_id": item, "type": "lora", "name": item} for item in ("new", "tenor")]
-        suggestion = {"adapter_id": adapter, "book_id": "open", "character_style": "calm", "reason": "It fits."}
+        suggestion = {"adapter_id": adapter, "book_id": "open", "character_style": "calm", "reason": "It fits.", **(notes or {})}
         with patch.object(voice_routes, "_build_lora_candidates", return_value=catalog), \
                 patch.object(voice_routes, "get_active_book_id", return_value="open"), \
                 patch.object(voice_routes, "VOICE_LIBRARY_PATH", str(self.library)), \
                 patch.object(voice_routes, "_script_line_counts", return_value={"ANNA": 3, "NARRATOR": 3}):
+            if isinstance(name, list):
+                return self.send("/api/suggest_voices/apply_bulk", suggestions=dict.fromkeys(name, suggestion), **extra)
             return self.send("/api/suggest_voices/apply", character=name, suggestion=suggestion, **extra)
 
     def use(self, candidate_id, name="ANNA", **extra):
@@ -91,6 +94,18 @@ class SuggestionTests(VoiceCase):
         after = self.apply_over({**BASS, "seed": 5, "active_candidate": "mine", "candidates": [saved("mine", {**BASS, "seed": 5})]})
         self.assertEqual(["mine"], [item["candidate_id"] for item in after["candidates"]])
 
+    def test_the_same_voice_with_another_reason_is_no_second_voice(self):
+        """Each run of the suggestions words its reasons in another way."""
+        self.assertLessEqual(get_trait_assignment_metadata({}).keys(), SUGGESTION_NOTES)
+        self.open_card({**BASS, "seed": 5, "candidates": None})
+        sizes = []
+        for number in range(4):
+            self.assertEqual(200, self.suggest(notes={
+                "reason": f"Reason {number}.", "trait_evidence": f"Line {number}.",
+                "gender_confidence": ("high", "low")[number % 2]}).status_code)
+            sizes.append(len(self.read_card()["candidates"]))
+        self.assertEqual([1, 2, 2, 2], sizes)
+
     def test_nothing_is_saved_when_no_voice_was_chosen(self):
         for card in ({}, {**ERIC, "seed": 5}):
             with self.subTest(card):
@@ -99,8 +114,8 @@ class SuggestionTests(VoiceCase):
     def test_the_other_saved_voices_and_versions_keep_their_seed(self):
         after = self.apply_over({**BASS, "seed": 5, "versions": {"old": ALTO, "own": {**ALTO, "seed": 8}},
                                  "candidates": [saved("tenor", TENOR), saved("cello", lora("cello", seed=3))]})
-        self.assertEqual({"old": 5, "own": 8}, {key: item["seed"] for key, item in after["versions"].items()})
-        self.assertEqual([5, 3, 5], [item["seed"] for item in after["candidates"]])
+        self.assertEqual({"old": 5, "own": 8}, {key: item.get("seed") for key, item in after["versions"].items()})
+        self.assertEqual([5, 3, 5], [item.get("seed") for item in after["candidates"]])
 
     def test_a_cleared_voice_change_leaves_its_version_as_it_was_heard(self):
         card = {**BASS, "seed": 5, "versions": {"old": ALTO}, "version_timeline": FROM_LINE_2}
@@ -108,8 +123,14 @@ class SuggestionTests(VoiceCase):
         before = self.config.read_bytes()
         self.assertEqual((409, before), (self.suggest().status_code, self.config.read_bytes()))
         after = self.apply_over(card, clear_overrides=True)
-        self.assertEqual((5, None), (after["versions"]["old"]["seed"], after.get("version_timeline")))
+        self.assertEqual((5, None), (after["versions"]["old"].get("seed"), after.get("version_timeline")))
         self.assertEqual(["bass"], [item["adapter_id"] for item in after.get("candidates", [])])
+
+    def test_every_card_that_keeps_another_voice_is_named(self):
+        self.open_book({name: {**BASS, "versions": {"old": ALTO}, "version_timeline": FROM_LINE_2} for name in ("ANNA", "NARRATOR")},
+                       ["ANNA", "NARRATOR"])
+        response = self.suggest(name=["ANNA", "NARRATOR"])
+        self.assertEqual((409, ["ANNA", "NARRATOR"]), (response.status_code, [row["character"] for row in response.json()["detail"]["overrides"]]))
 
     def test_a_narrator_version_that_plays_without_the_card_gets_no_seed(self):
         man = {**ALTO, "gender": "male"}
@@ -126,9 +147,11 @@ class SuggestionTests(VoiceCase):
                     key: value for key, value in self.apply_over(card)["candidates"][-1].items() if key not in ("candidate_id", "saved_at")})
 
     def test_a_voice_that_cannot_be_saved_is_not_replaced(self):
-        for damaged in (5, {"one": BASS}, "text", True):
+        for damaged in (*({"candidates": value} for value in (5, {"one": BASS}, "text", True)),
+                        {"character_style": "\ud800"}, {"seed": float("inf")}, {"candidates": [{**ALTO, "ref_text": "\ud800"}]}):
             with self.subTest(damaged):
-                self.open_card({**BASS, "candidates": damaged})
+                self.open_card(BASS)
+                self.config.write_text(json.dumps({"ANNA": {**BASS, **damaged}}), encoding="utf-8")
                 before = self.config.read_bytes(), self.read_done_lines()
                 self.assert_refused(self.suggest(), "error.voice.candidates_damaged", character="ANNA", file="voice_config.json")
                 self.assertEqual(before, (self.config.read_bytes(), self.read_done_lines()))

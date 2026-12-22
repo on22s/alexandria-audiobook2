@@ -181,7 +181,7 @@ def _get_damaged_member_warnings(lib, cast_name):
     """Name the saved voices that a matching leaves out because they are damaged (#3743)."""
     names = [*get_library_pool(lib, cast_name)[1].values(), *get_library_pool(lib)[1].values()]
     return [f"These saved voices are damaged, so they were left out: {get_member_spelling_list(names)}. "
-            "Remove them from the cast on the Voices tab, then save them again."] if names else []
+            "Remove them on the Voices tab, then save them again."] if names else []
 
 
 def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
