@@ -1,6 +1,7 @@
 """Audio diagnostics must identify the operation without quoting submitted material."""
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from unittest.mock import Mock, patch
 import project
 import tts
 from tests import test_chapter_export, test_chunk_generation_identity, test_speech_retry_integration
+from validation_reporting import get_log_safe_value
 
 
 TEXT = "HiddenPhrase from a synthetic line."
@@ -72,6 +74,35 @@ class AudioLogPrivacyTests(unittest.TestCase):
                 self.capture("Chunk 1 failed"):
             result = manager.generate_chunks_parallel([1], max_workers=1)
         self.assertEqual([(1, "Voice file unreadable " + TEXT)], result["failed"])
+
+    def test_a_failed_chunk_prints_the_kind_of_failure(self):
+        """The saved error keeps the whole text. The console gets a safe reason (#2969)."""
+        manager = test_chunk_generation_identity.ChunkGenerationIdentityTests().get_manager(self.root)
+        manager.update_chunk(0, {"text": TEXT, "speaker": SPEAKER})
+        manager.engine = self.engine
+        custom = {"type": "custom", "voice": "Ryan"}
+        for voice, error, kind in (
+                (custom, TimeoutError(TEXT), "timeout "),
+                (custom, FileNotFoundError(self.output), "missing_asset "),
+                (custom, self.error, ""),
+                ({"type": "lora"}, None, "missing_configuration ")):
+            with self.subTest(kind=kind or "unknown"):
+                Path(manager.voice_config_path).write_text(json.dumps({SPEAKER: voice}))
+                model = SimpleNamespace(generate_custom_voice=Mock(side_effect=error))
+                output = io.StringIO()
+                with patch.object(self.engine, "_init_local_custom", return_value=model), redirect_stdout(output):
+                    [(index, message)] = manager.generate_chunks_parallel([0], max_workers=1)["failed"]
+                self.assertEqual(message, manager.load_chunks()[index]["error"])
+                self.assertIn(f"Chunk 0 failed: {kind}{get_log_safe_value(message, allow_label=False)}",
+                              output.getvalue().splitlines())
+                self.check_log(output.getvalue())
+
+        # A name alone is private too. A fixed message is not, so the console shows it as it is.
+        for reason, shown in ((SPEAKER, get_log_safe_value(SPEAKER, allow_label=False)),
+                              (project.GENERATION_INPUTS_CHANGED, project.GENERATION_INPUTS_CHANGED)):
+            with patch.object(manager, "_generate_captured_chunk_audio", return_value=(False, reason)), \
+                    self.capture("Chunk 0 failed: " + shown):
+                manager.generate_chunks_parallel([0], max_workers=1)
 
     def test_batch_publication_and_decode_keep_names_even_on_file_errors(self):
         manager = project.ProjectManager(str(self.root))

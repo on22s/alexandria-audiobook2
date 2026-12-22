@@ -33,7 +33,6 @@
   "app/profiling_benchmark.py: 'json' imported but unused": 1,
   "app/project.py: 'export_staging.MARKER' imported but unused": 1,
   "app/project.py: 'export_staging.OWNER_LOCK' imported but unused": 1,
-  "app/project.py: 'tts.compute_timeline' imported but unused": 1,
   "app/prompt_loader.py: 'os' imported but unused": 1,
   "app/qwen_runtime.py: 'sys' imported but unused": 1,
   "app/readalong_sidecar.py: 'audio_pcm_producer.get_audio_duration_ms' imported but unused": 1,

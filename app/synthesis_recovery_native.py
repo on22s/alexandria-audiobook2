@@ -186,7 +186,7 @@ def _capture_context_bindings(callbacks, torch):
     return roles, sorted(state, key=lambda item: (item['role'], str(item['mode'])))
 
 
-def _get_native_custom_code_sha256(*, extra_callables=None, extra_code_files=(), bound_roles=(), state=None):
+def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), state=None):
     """Bind the finite supported Python path and caller's captured live state."""
     _ensure_supported_native_versions()
     import torch
@@ -228,7 +228,7 @@ def _get_native_custom_code_sha256(*, extra_callables=None, extra_code_files=(),
     }
     tokenizer_base = modules['transformers.tokenization_utils_base']
     return get_live_callable_sha256(callbacks,
-        code_files=[module.__file__ for module in modules.values()] + list(extra_code_files),
+        code_files=[module.__file__ for module in modules.values()],
         bound_roles=list(bound_roles) + context_roles,
         class_roles=class_roles,
         enum_roles=[(getattr(tokenizer_base, name), 'transformers.' + name)
@@ -237,11 +237,11 @@ def _get_native_custom_code_sha256(*, extra_callables=None, extra_code_files=(),
                'processor': processor_state, 'contexts': context_state, 'serving': state})
 
 
-def get_native_custom_code_sha256(*, extra_callables=None, extra_code_files=(), bound_roles=(), state=None):
+def get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), state=None):
     """Unknown optional package layouts refuse identity without blocking synthesis."""
     try:
         return _get_native_custom_code_sha256(extra_callables=extra_callables,
-            extra_code_files=extra_code_files, bound_roles=bound_roles, state=state)
+            bound_roles=bound_roles, state=state)
     except (ImportError, AttributeError, KeyError) as error:
         raise RecoveryIdentityUnavailable('unavailable_native_code_contract') from error
 
@@ -364,7 +364,3 @@ def get_native_recovery_load_observation(model):
             'asset_sha256': capture.asset_sha256,
             'loader_code_sha256': capture.loader_code_sha256,
             'options_sha256': capture.options_sha256}
-
-
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()

@@ -167,7 +167,7 @@ def build_nickname_groups(per_script=12):
 
 
 NICKNAME_GROUPS = build_nickname_groups()
-COMPANY_SUFFIXES = ("Co.", "Inc.", "Ltd.", "Corp.")  # "Bros." is a known leftover: #2658
+COMPANY_SUFFIXES = ("Co.", "Inc.", "Ltd.", "Corp.", "Bros.")
 
 
 def load_generator():
@@ -302,7 +302,8 @@ class CompanyJunctionTests(unittest.TestCase):
                                          mode)
         ends = [end for _start, end in qwen_align.split_sentences(
             source, accept_ambiguous_starts=True)]
-        self.assertNotIn(len(prior + left), ends)
+        if suffix != "Bros.":  # The chunk cutter knows this one, the aligner does not (#2685).
+            self.assertNotIn(len(prior + left), ends)
         # The earlier sentence end takes the cut, or the bounded word cut when
         # the window has none. TTS text reads "&" as "and".
         cut = len(prior) if mode == "stop" else source.rindex(" ", 0, 500) + 1

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" alt="Alexandria Logo" width="200">
+  <img src="icon.png" alt="Alexandria 2 logo" width="200">
 </p>
 
 # Alexandria Audiobook2
@@ -20,9 +20,11 @@ Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需�
 - 支持导出合并 MP3、分章音频、带章节 M4B、Audacity 工程包以及 EPUB 跟读版。
 - 提供中、英、日、西四语 README 与界面本地化，支持 10 种 TTS 语言。
 
+https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
+
 | 脚本生成 | 角色音色与系列演员表 |
 | :---: | :---: |
-| <img width="100%" src="docs/screenshots/script.png" alt="Script 标签页：文件上传、别名合并与复核选项"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices 标签页：人设生成、LoRA 推荐与系列演员表"> |
+| <img width="100%" src="docs/screenshots/script.png" alt="Script 标签页：原文预览、别名合并与复核选项"> | <img width="100%" src="docs/screenshots/voices.png" alt="Voices 标签页：为每个说话人选择音色与角色风格"> |
 
 [Alexandria](https://github.com/Finrandojin/alexandria-audiobook) 的研究分支：把一本书变成多角色配音的有声书，并且**对每一个选择都做测量**——哪个模型、哪种提示词能在标注好的金标数据上正确判断“这句话是谁说的”，合成的声音离真人朗读有多近，日语的音高重音在合成后是否还在。胜出的设置就是默认值——`michel2_full` 归属提示词在 2026-09-19 最后一个基座确认后成为产品默认，其他变体仍可在 Setup 页选择。数字、失败和配方都在仓库里，而不是在博客里。
 
@@ -442,6 +444,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - 派生文件从不手工合并——`.gitattributes` 把它们标为 `merge=ours`，`post-merge` 钩子重建它们。`./ready.sh` 会在新检出里安装钩子。
 - GOALS 或 RECIPES 里的数字要指明产物；关于数字含义的断言是另一句话。改这两个文件前先读 `CLAUDE.md` 的规则 19–26。
 - PR 提到 `on22s/alexandria-audiobook2` 的 `main`。
+- AI 代理也可以提交 PR，请遵循[给 AI 代理的说明（英文）](.github/CONTRIBUTING.md#directions-for-ai-agents)。
 
 ## 致谢
 

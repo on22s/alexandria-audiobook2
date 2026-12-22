@@ -567,12 +567,23 @@
                 if (!Object.keys(mapping).length) { showToast(t('casting.saved.choose-mapping', 'Choose at least one mapping.'), 'info'); return; }
                 apply.disabled = true;
                 try {
-                    if (!await showConfirm(formatUiSafetyText('safety.casting.replace_voices', 'Replace voices for the selected characters in the active book?'),
+                    if (!await showConfirm(formatUiSafetyText('safety.casting.replace_voices', 'Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a persona or any typed text.'),
                         {title: t('casting.saved.apply-title', 'Apply saved cast?'), actionLabel: t('casting.saved.apply', 'Apply reviewed mappings')})) { return; }
                     if (!current()) { return; }
                     const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token});
-                    if (current()) { panel.replaceChildren(node('p', result.count === 1 ? t('casting.saved.applied.one', 'Applied {count} voice.', {count: result.count}) : t('casting.saved.applied.many', 'Applied {count} voices.', {count: result.count}))); }
-                    for (const warning of result.warnings || []) { showToast(warning, 'warning'); }
+                    const warnings = result.warnings || [];
+                    // The notes stay in the panel, as on the Voices tab. A toast closes before they can be read.
+                    const getNote = warning => {
+                        const note = node('div', warning, 'alert alert-warning py-1 px-2 small mt-1 mb-0');
+                        note.setAttribute('role', 'status');
+                        return note;
+                    };
+                    if (current()) {
+                        panel.replaceChildren(node('p', result.count === 1 ? t('casting.saved.applied.one', 'Applied {count} voice.', {count: result.count}) : t('casting.saved.applied.many', 'Applied {count} voices.', {count: result.count})),
+                            ...warnings.map(getNote));
+                    } else {
+                        for (const warning of warnings) { showToast(warning, 'warning', 10000); }
+                    }
                     if (current() && typeof loadVoices === 'function') { await loadVoices(); }
                 } catch (error) { showActionError(t('casting.saved.apply-action', 'Apply collection'), error); }
                 finally { apply.disabled = false; }
