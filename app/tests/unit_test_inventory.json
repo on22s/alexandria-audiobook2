@@ -6504,6 +6504,14 @@
     "tests.test_distill_training_resume.DistillTrainingResumeTest.test_disabled_resume_starts_without_a_checkpoint"
     , "tests.test_distill_training_resume.DistillTrainingResumeTest.test_resume_preserves_training_state_rng_and_sample_order"
   ]
+  , "test_dockerfile_requirements": [
+    "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_late_or_missing_copy_is_reported"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_wildcard_copy_is_understood"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
+  ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
     , "tests.test_docx_admission.DocxAdmissionTests.test_ordinary_text_is_not_docx"
@@ -11222,6 +11230,51 @@
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_second_script_reads_handle_replacement_after_initial_validation"
     , "tests.test_issue_3632_persona_recovery_nested_json.StoredVoiceJsonTests.test_suggestions_refuse_deep_scripts_before_applying_any_voice"
   ]
+  , "test_issue_3645_3646_checkpoint_markers": [
+    "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_a_context_sized_checkpoint_that_lost_its_plan_still_refuses"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_a_direct_run_resumes_at_the_next_chunk"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_a_missing_label_is_the_one_the_quote_marks_settle"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_a_missing_label_never_changes_what_the_content_check_says"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_batch_and_the_app_resume"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_both_command_line_forms_resume"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_failed_diagnostic_and_later_stages_resume"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_saved_labels_that_disagree_still_refuse"
+    , "tests.test_issue_3645_3646_checkpoint_markers.MissingLabelTests.test_the_resumed_run_can_be_stopped_and_resumed_again"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_a_direct_run_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_an_explicit_output_still_refuses"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_another_book_starts_over_whatever_plan_it_saved"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_every_route_asks_the_same_question_about_a_saved_plan"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_other_saved_runs_behave_as_before"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_progress_in_delta_shards_is_kept_too"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_default_output_command_line_refuses_and_names_the_file"
+    , "tests.test_issue_3645_3646_checkpoint_markers.UnreadableCutPlanTests.test_the_worker_of_a_run_admitted_before_receipts_refuses"
+  ]
+  , "test_issue_3645_recovery_routes": [
+    "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_boundary_that_splits_a_destination_is_still_named"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_failure_in_a_later_step_recovers_too"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_failure_on_the_first_chunk_recovers_too"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_pasted_split_and_skip_complete_the_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_run_with_a_receipt_still_refuses_missing_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_a_second_press_after_an_early_stop_resumes"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_damage_gets_the_same_answer_with_and_without_labels"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_retry_and_generate_resume_at_the_failed_chunk"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_saved_labels_that_are_wrong_keep_refusing"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_the_manifest_must_still_agree_with_what_is_known"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_the_page_shows_the_failed_chunk"
+    , "tests.test_issue_3645_recovery_routes.RecoveryWithoutLabelsTests.test_wrong_labels_refuse_when_the_manifest_repeats_them"
+  ]
+  , "test_issue_3646_unreadable_fingerprints": [
+    "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_batch_book_is_named_before_the_batch_starts"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_direct_run_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_a_save_that_matches_is_never_questioned"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_another_job_still_starts_over"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_every_reader_gives_the_same_verdict"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_start_over_is_offered_for_the_apps_own_book_only"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_command_line_refuses_and_keeps_every_byte"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_way_out_in_the_message_works"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_worker_of_an_app_run_refuses_and_start_over_works"
+    , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_work_held_in_delta_shards_is_kept_too"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
@@ -12289,7 +12342,9 @@
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_fold_map_kelvin_dotless_and_numeric_edges"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_fold_table_is_built_lazily_and_empty_tokens_skip_folding"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_frame_comment_concatenation_and_nul"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_frame_f_strings_are_cleaned_as_one_literal"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_frame_lines_that_do_not_tokenize"
+    , "tests.test_log_privacy_followups.DiagnosticLogs.test_frame_lines_that_python_312_cannot_tokenize_keep_their_code"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_host_at_the_end_of_a_clause"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_host_port_repeats_do_not_defeat_port_guard"
     , "tests.test_log_privacy_followups.DiagnosticLogs.test_ignorecase_fold_table_agrees_with_re_ignorecase"
