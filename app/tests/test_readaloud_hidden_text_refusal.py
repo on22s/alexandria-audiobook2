@@ -301,7 +301,7 @@ class HiddenTextRefusalTests(unittest.TestCase):
                 (['One.', 'Secret words', 'of six more here.', 'Two.'], (3, 5, 8, 9), _whole(6, 9)),
                 (['One.', 'Secret words of six more here.', 'Two.'], (3, 5, 8), _whole(6))):
             entries = _script_entries(chunks)
-            for entry, index in zip(entries, numbers):
+            for entry, index in zip(entries, numbers, strict=True):
                 entry['index'] = index
             with self.subTest(note=note), self.assertRaises(ValueError) as caught:
                 build_epub_readaloud(
