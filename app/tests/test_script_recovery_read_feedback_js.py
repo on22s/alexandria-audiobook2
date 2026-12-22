@@ -73,6 +73,7 @@ load('window.selectExistingScriptUpload =', 'window.openRetainedDocxDetails =');
 load('function scriptRecoveryContextMatches(', 'async function refreshScriptRecovery()');
 load('async function refreshScriptRecovery()', 'function renderStartOverRequired(');
 load('function renderStartOverRequired(', '// Failed-request recovery panel');
+load('const SCRIPT_LLM_ERROR_MESSAGES =', '// --- Setup Tab ---');
 load('function renderScriptRecovery(detail)', 'async function onCopyRecoveryPrompt()');
 load('async function onCopyRecoveryPrompt()', 'function renderRecoveryFindings(');
 load('function renderRecoveryFindings(', 'async function onInjectRecoverySegmentation(');

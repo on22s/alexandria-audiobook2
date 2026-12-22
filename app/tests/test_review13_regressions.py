@@ -91,6 +91,7 @@ function load(start, end) {
 }
 load('function escapeHtml(', 'function getInlineStringArgument(');
 load('function isLocalVoiceLoadObsolete(', 'function setFieldFeedback(');
+load('const SCRIPT_LLM_ERROR_MESSAGES =', '// --- Setup Tab ---');
 load('function scriptRecoveryContextMatches(', 'async function onCopyRecoveryPrompt()');
 load('window.retryScriptGeneration = async', '// --- Script Batch Mode ---');
 (async () => {

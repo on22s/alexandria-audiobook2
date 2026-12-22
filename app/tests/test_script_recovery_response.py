@@ -61,6 +61,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const core=fs.readFileSync(process.argv[1],'utf8'),panel={style:{},innerHTML:''};
 const ctx={window:{},document:{getElementById:()=>panel},isScriptRetryBusy:()=>false};vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),ctx.formatUiSafetyText=ctx.formatUiSafetyText||((key,english,values=Object())=>ctx.t(key,english,values)),ctx.tSafety=ctx.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',ctx.t(key,english,values)],['secondary',null]]));
 vm.runInContext(core.slice(core.indexOf('function escapeHtml('),core.indexOf('// Parse a numeric input')),ctx);
+vm.runInContext(core.slice(core.indexOf('const SCRIPT_LLM_ERROR_MESSAGES ='),core.indexOf('// --- Setup Tab ---')),ctx);
 vm.runInContext(core.slice(core.indexOf('function renderScriptRecovery('),core.indexOf('async function onCopyRecoveryPrompt(')),ctx);
 for(const pass of ['segment','attribute','instruct']){
  const detail={failed_pass:pass,source:'<script>unsafe()</script>日本語',failed_chunk:2,chunks_total:4,chunks_done:1,batch_entries:[{}],batch_indices:[8],last_error:{category:'transport',http_status:503,error:'<img onerror=unsafe()>'},attempts:[{attempt:1,http_status:503,error:'<bad>'}],retry_profile:{api_retry_limit:0,retry_initial_delay_seconds:2,retry_multiplier:2,retry_jitter:0.1}};
@@ -77,6 +78,181 @@ ctx.renderScriptRecovery(null);assert.strictEqual(panel.innerHTML,'');assert.str
 """
         source = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_recovery_panel_and_task_log_translate_allowlisted_llm_errors_and_redact_raw_data(self):
+        import llm_provider
+        static = Path(__file__).resolve().parent.parent / 'static'
+        code = r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const staticDir=process.argv[1];
+const core=fs.readFileSync(path.join(staticDir,'js','app-core.js'),'utf8');
+const i18n=fs.readFileSync(path.join(staticDir,'js','app-i18n.js'),'utf8');
+const catalogs={};
+for(const loc of ['en','es-419','ja','zh-CN']){
+ const raw=JSON.parse(fs.readFileSync(path.join(staticDir,'i18n',`ui.${loc}.json`),'utf8'));
+ const messages={};for(const [k,v] of Object.entries(raw)){if(k!=='_meta'){messages[k]=v;}}
+ catalogs[loc]={meta:raw._meta||{},messages};
+}
+const secretBody='SYNTHETIC_SECRET_PROVIDER_BODY';
+const xss='<img src=x onerror=alert(1)>';
+function makeEnv(locale,override=null){
+ const panel={style:{},innerHTML:''};
+ const logEl={style:{},scrollHeight:80,clientHeight:80,_text:'',_scrollTop:0,
+  get innerText(){return this._text;},set innerText(v){this._text=v;},
+  get scrollTop(){return this._scrollTop;},set scrollTop(v){this._scrollTop=v;},
+  appendChild(node){this._text+=node.textContent;}};
+ const ctx={window:{},console,document:{getElementById:id=>id==='script-recovery-panel'?panel:logEl,createTextNode:text=>({textContent:text})},isScriptRetryBusy:()=>false};
+ ctx.window=ctx;vm.createContext(ctx);vm.runInContext(i18n,ctx);
+ for(const loc of ['es-419','ja','zh-CN']){vm.runInContext(`uiCatalogs.set(${JSON.stringify(loc)},${JSON.stringify((override&&override[loc])||catalogs[loc])});`,ctx);}
+ vm.runInContext(`uiLocale=${JSON.stringify(locale)};`,ctx);
+ const slice=(a,b)=>{const i=core.indexOf(a),j=core.indexOf(b,i);assert(i>=0&&j>i,'missing '+a);return core.slice(i,j);};
+ vm.runInContext(slice('function escapeHtml(','// Parse a numeric input'),ctx);
+ vm.runInContext(slice('function formatServerValues(','function getBracketRoleLabels('),ctx);
+ vm.runInContext(slice('function getTaskLogUpdate(','// --- Setup Tab ---'),ctx);
+ vm.runInContext(slice('function renderScriptRecovery(','async function onCopyRecoveryPrompt('),ctx);
+ return {ctx,panel,logEl};
+}
+const cases=[
+ ['error.llm.auth',{},'auth'],
+ ['error.llm.not_found',{},'not_found'],
+ ['error.llm.unsupported_parameter',{},'api_error'],
+ ['error.llm.effort_unsupported',{},'reasoning_effort'],
+ ['error.llm.thinking_disabled',{},'reasoning_effort'],
+ ['error.llm.effort_levels',{levels:'low, high'},'reasoning_effort'],
+];
+// Single-source parity with llm_provider constants (passed via argv[2]).
+const pySpec=JSON.parse(process.argv[2]);
+const envEn=makeEnv('en');
+const jsMessages=JSON.parse(JSON.stringify(vm.runInContext('({...SCRIPT_LLM_ERROR_MESSAGES,[SCRIPT_LLM_EFFORT_LEVELS_KEY]:SCRIPT_LLM_EFFORT_LEVELS_ENGLISH})',envEn.ctx)));
+assert.deepStrictEqual(jsMessages,pySpec.messages);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(vm.runInContext('SCRIPT_EFFORT_LEVELS',envEn.ctx))),pySpec.effort_levels);
+for(const loc of ['en','es-419','ja','zh-CN','qps-ploc']){
+ const {ctx,panel,logEl}=makeEnv(loc);const renderLog=ctx.createTaskLogRenderer(logEl);let runId=0;
+ for(const [key,vals,cat] of cases){
+  const expected=loc==='qps-ploc'?null:catalogs[loc].messages[key].replace('{levels}',vals.levels||'');
+  ctx.renderScriptRecovery({failed_pass:'segment',failed_chunk:1,chunks_total:2,chunks_done:0,source:'Synthetic.',failure_codes:[cat],
+   last_error:{category:cat,http_status:400,outcome:'api_error',error:secretBody,message_key:key,message_values:vals},
+   attempts:[{attempt:1,outcome:'api_error',error_category:cat,http_status:400,error:secretBody,message_key:key,message_values:vals}],
+   retry_profile:{api_retry_limit:0,retry_initial_delay_seconds:1,retry_multiplier:2,retry_jitter:0}});
+  const html=panel.innerHTML;
+  assert(html.includes('data-recovery-cause'),loc+' '+key+' missing cause banner');
+  assert(!html.includes(secretBody),loc+' '+key+' leaked provider body');
+  assert(!html.includes(key),loc+' '+key+' leaked raw key');
+  if(expected!==null){
+   assert(html.includes(expected),loc+' '+key+' missing translated panel text');
+   const lastPrefix=catalogs[loc].messages['script.recovery.last-error'].split('{category}')[0];
+   const lastLine=html.split(lastPrefix)[1].split('</div>')[0];
+   assert(lastLine.includes(expected),loc+' '+key+' last error missing translation');
+   assert(!lastLine.startsWith(cat+' '),loc+' '+key+' left raw category');
+   const expectedHttp=catalogs[loc].messages['script.recovery.http'].replace('{status}','400');
+   assert(lastLine.includes(expectedHttp),loc+' '+key+' lost HTTP status');
+   assert(!lastLine.includes(' — '),loc+' '+key+' duplicated cause after em dash');
+  }
+  renderLog({run_id:'r'+(++runId),running:false,logs:[`Error: pass 1 (segment) failed on chunk 1/2: ${cat} (${key}) (HTTP 400 Bad Request)`]});
+  assert(!logEl.innerText.includes(key),loc+' '+key+' leaked raw key in task log');
+  const logKey=key==='error.llm.effort_levels'?'error.llm.effort_unsupported':key;
+  if(loc==='qps-ploc'){assert(logEl.innerText.includes('['),loc+' '+key+' pseudo log');}
+  else{assert(logEl.innerText.includes(catalogs[loc].messages[logKey]),loc+' '+key+' missing translated log');}
+ }
+ // Appended log line (same prefix path) also translates instead of printing raw key.
+ renderLog({run_id:'append',running:true,logs:['Starting step 1']});
+ renderLog({run_id:'append',running:false,logs:['Starting step 1','Error: pass 1 (segment) failed on chunk 1/2: auth (error.llm.auth) (HTTP 401 Unauthorized)']});
+ assert(!logEl.innerText.includes('error.llm.auth'),loc+' appended raw key in task log');
+ if(loc==='qps-ploc'){assert(logEl.innerText.includes('['),loc+' appended pseudo log');}
+ else{assert(logEl.innerText.includes(catalogs[loc].messages['error.llm.auth']),loc+' appended missing translated log');}
+}
+// Partial locale falls back cleanly to English, including interpolated effort_levels.
+{
+ const {ctx,panel,logEl}=makeEnv('es-419',{'es-419':{meta:{},messages:{}}});
+ const english=catalogs.en.messages['error.llm.auth'];
+ ctx.renderScriptRecovery({failed_pass:'segment',failed_chunk:1,chunks_total:2,chunks_done:0,source:'Synthetic.',failure_codes:['auth'],
+  last_error:{category:'auth',http_status:401,outcome:'api_error',error:secretBody,message_key:'error.llm.auth',message_values:{}},attempts:[],retry_profile:{api_retry_limit:0,retry_initial_delay_seconds:1,retry_multiplier:2,retry_jitter:0}});
+ assert(panel.innerHTML.includes(english)&&!panel.innerHTML.includes(secretBody)&&!panel.innerHTML.includes('error.llm.auth'));
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high'}),
+  catalogs.en.messages['error.llm.effort_levels'].replace('{levels}','low, high'));
+ ctx.createTaskLogRenderer(logEl)({run_id:'fallback',running:false,logs:['Error: pass 1 (segment) failed on chunk 1/1: auth (error.llm.auth) (HTTP 401 Unauthorized)']});
+ assert(logEl.innerText.includes(english)&&!logEl.innerText.includes('error.llm.auth'));
+}
+// Negative controls: unallowlisted keys, malformed/XSS effort levels, extra values.
+{
+ const {ctx,panel,logEl}=makeEnv('es-419');
+ ctx.renderScriptRecovery({failed_pass:'segment',failed_chunk:1,chunks_total:2,chunks_done:0,source:'Synthetic.',failure_codes:['api_error'],
+  last_error:{category:'api_error',http_status:400,outcome:'api_error',error:null,message_key:'error.llm.local_optimize_failed',message_values:{category:'auth'}},
+  attempts:[{attempt:1,outcome:'api_error',error_category:'api_error',http_status:400,error:null,message_key:'error.llm.effort_levels',message_values:{levels:xss}}],
+  retry_profile:{api_retry_limit:0,retry_initial_delay_seconds:1,retry_multiplier:2,retry_jitter:0}});
+ assert(!panel.innerHTML.includes('data-recovery-cause'));
+ assert(!panel.innerHTML.includes(xss));
+ assert(!panel.innerHTML.includes('error.llm.local_optimize_failed'));
+ assert(!panel.innerHTML.includes('error.llm.effort_levels'));
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:''}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, , high'}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high, '}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:Array(9).fill('low').join(', ')}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:['low']}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high',extra:secretBody}),
+  catalogs['es-419'].messages['error.llm.effort_levels'].replace('{levels}','low, high'));
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.auth',{extra:secretBody}),catalogs['es-419'].messages['error.llm.auth']);
+ assert.strictEqual(ctx.formatScriptLlmError(['error.llm.auth'],{}),null);
+ assert.strictEqual(ctx.formatScriptLlmError('constructor',{}),null);
+ assert.strictEqual(ctx.formatScriptLlmError(null,{}),null);
+ assert.strictEqual(ctx.formatTaskLogLine('Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.evil_provider)'),'Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.evil_provider)');
+ assert.strictEqual(ctx.formatTaskLogLine('Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.local_optimize_failed)'),'Error: pass 1 (segment) failed on chunk 1/1: api_error (error.llm.local_optimize_failed)');
+ // Positive error-line patterns rewrite allowlisted parenthesized tokens.
+ assert.strictEqual(ctx.formatTaskLogLine('  Error: (error.llm.not_found)'),`  Error: (${catalogs['es-419'].messages['error.llm.not_found']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('[ERROR] (error.llm.unsupported_parameter)'),`[ERROR] (${catalogs['es-419'].messages['error.llm.unsupported_parameter']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('RuntimeError: (error.llm.effort_levels)'),`RuntimeError: (${catalogs['es-419'].messages['error.llm.effort_unsupported']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('APIError: (error.llm.thinking_disabled)'),`APIError: (${catalogs['es-419'].messages['error.llm.thinking_disabled']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('pass 1 (segment) failed on chunk 1/5: auth (error.llm.auth) (HTTP 401 Unauthorized)'),`pass 1 (segment) failed on chunk 1/5: auth (${catalogs['es-419'].messages['error.llm.auth']}) (HTTP 401 Unauthorized)`);
+ assert.strictEqual(ctx.formatTaskLogLine('(error.llm.effort_unsupported)'),`(${catalogs['es-419'].messages['error.llm.effort_unsupported']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('Error: first (error.llm.auth) and second (error.llm.not_found)'),`Error: first (${catalogs['es-419'].messages['error.llm.auth']}) and second (${catalogs['es-419'].messages['error.llm.not_found']})`);
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)'),`[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (${catalogs['es-419'].messages['error.llm.auth']}) (HTTP 401 Unauthorized)`);
+ assert.strictEqual(ctx.formatTaskLogLine('[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)'),`[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (${catalogs['es-419'].messages['error.llm.effort_unsupported']}) (HTTP 400 Bad Request)`);
+ assert.strictEqual(ctx.formatTaskLogLine('[1] (error.llm.auth)'),`[1] (${catalogs['es-419'].messages['error.llm.auth']})`);
+ // Non-error lines and malformed tokens stay untouched.
+ assert.strictEqual(ctx.formatTaskLogLine('Loading book: my_novel_(error.llm.auth).epub'),'Loading book: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Loading book: my_novel_(error.llm.auth).epub'),'[1] Loading book: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Saved file: report_(error.llm.not_found).txt'),'[1] Saved file: report_(error.llm.not_found).txt');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] Note: Error: my_novel_(error.llm.auth).epub'),'[1] Note: Error: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('[1] first (error.llm.auth) and second (error.llm.not_found)'),'[1] first (error.llm.auth) and second (error.llm.not_found)');
+ assert.strictEqual(ctx.formatTaskLogLine('Saved file: report_(error.llm.not_found).txt'),'Saved file: report_(error.llm.not_found).txt');
+ assert.strictEqual(ctx.formatTaskLogLine('Info: ignoring literal (error.llm.auth) token'),'Info: ignoring literal (error.llm.auth) token');
+ assert.strictEqual(ctx.formatTaskLogLine('Note: Error: my_novel_(error.llm.auth).epub'),'Note: Error: my_novel_(error.llm.auth).epub');
+ assert.strictEqual(ctx.formatTaskLogLine('first (error.llm.auth) and second (error.llm.not_found)'),'first (error.llm.auth) and second (error.llm.not_found)');
+ assert.strictEqual(ctx.formatTaskLogLine('Error: (error.llm.AUTH)'),'Error: (error.llm.AUTH)');
+ assert.strictEqual(ctx.formatTaskLogLine('Error: ( error.llm.auth )'),'Error: ( error.llm.auth )');
+ assert.strictEqual(ctx.formatTaskLogLine(''),'');
+ assert.strictEqual(ctx.formatTaskLogLine(null),null);
+ ctx.createTaskLogRenderer(logEl)({run_id:'neg',running:false,logs:[`Error: pass 1 (segment) failed on chunk 1/1: auth (error.llm.auth) ${xss}`]});
+ assert(logEl.innerText.includes(catalogs['es-419'].messages['error.llm.auth']));
+ ctx.createTaskLogRenderer(logEl)({run_id:'batch',running:true,logs:[
+  '[1] Loading book: my_novel_(error.llm.auth).epub',
+  '[1] Error: pass 1 (segment) failed on chunk 1/5: api_error, auth (error.llm.auth) (HTTP 401 Unauthorized)',
+  '[12] Error: pass 1 (segment) failed on chunk 3/10: reasoning_effort (error.llm.effort_levels) (HTTP 400 Bad Request)',
+ ]});
+ const batchLines=logEl.innerText.split('\n');
+ assert.strictEqual(batchLines[0],'[1] Loading book: my_novel_(error.llm.auth).epub');
+ assert(batchLines[1].includes(catalogs['es-419'].messages['error.llm.auth'])&&!batchLines[1].includes('(error.llm.auth)'));
+ assert(batchLines[2].includes(catalogs['es-419'].messages['error.llm.effort_unsupported'])&&!batchLines[2].includes('(error.llm.effort_levels)'));
+ assert.strictEqual(ctx.getUiCatalogMisses().length,0);
+}
+// Fallback when formatServerValues is absent (minimal slices).
+{
+ const {ctx}=makeEnv('en');
+ delete ctx.formatServerValues;
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.auth'),catalogs.en.messages['error.llm.auth']);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high'}),catalogs.en.messages['error.llm.effort_levels'].replace('{levels}','low, high'));
+ delete ctx.t;
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.auth'),catalogs.en.messages['error.llm.auth']);
+ assert.strictEqual(ctx.formatScriptLlmError('error.llm.effort_levels',{levels:'low, high'}),catalogs.en.messages['error.llm.effort_levels'].replace('{levels}','low, high'));
+}
+"""
+        py_spec = json.dumps({
+            'messages': llm_provider._REASONING_EFFORT_MESSAGES,
+            'effort_levels': list(llm_provider.SERVING_EFFORT_LEVELS),
+        })
+        result = subprocess.run(['node', '-e', code, str(static), py_spec], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_optional_detail_matches_dedicated_endpoint_for_failed_passes(self):
