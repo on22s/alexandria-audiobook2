@@ -45,7 +45,7 @@ class RecoveryServingTests(unittest.TestCase):
         request = tts.CloneRequest('/private/reference.wav', 'Synthetic reference.', 42)
         def project(**kwargs):
             return get_recovery_digest(kwargs['state']) if kwargs else 'b'*64
-        with patch.object(engine, '_init_local_clone', loader), patch.object(tts, '_RAW_CLONE_METHODS', expected), patch.object(serving, '_ensure_class', side_effect=lambda value, *args: value), patch.object(serving, 'get_native_custom_code_sha256', side_effect=project), patch.object(serving, '_get_runtime_build', return_value={'fixture': 'cpu'}), patch.object(serving, '_get_aa2_loaded_code', return_value={}), patch('voice_manifest.get_adapter_asset_snapshot', return_value=(request.ref_audio_path, b'first reference')) as snapshot, patch.object(serving, 'capture_native_custom_serving_identity', side_effect=AssertionError('wrong dispatch')):
+        with patch.object(engine, '_init_local_clone', loader), patch.object(tts, '_RAW_CLONE_METHODS', expected), patch.object(serving, '_ensure_class', side_effect=lambda value, *args: value), patch.object(serving, 'get_native_custom_code_sha256', side_effect=project), patch.object(serving, '_get_runtime_build', return_value={'fixture': 'cpu'}), patch.object(serving, 'get_take_code_sha256', return_value='e'*64) as take_code, patch('voice_manifest.get_adapter_asset_snapshot', return_value=(request.ref_audio_path, b'first reference')) as snapshot, patch.object(serving, 'capture_native_custom_serving_identity', side_effect=AssertionError('wrong dispatch')):
             identity = serving.capture_native_serving_identity(engine, request)
             with serving.ensure_native_recovery_serving(engine, identity):
                 serving.ensure_native_recovery_serving_current(engine, request)
@@ -61,6 +61,15 @@ class RecoveryServingTests(unittest.TestCase):
                 with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
                     serving.ensure_native_recovery_serving_current(engine, request)
                 engine._max_new_tokens -= 1
+                take_code.return_value = 'f'*64
+                with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
+                    serving.ensure_native_recovery_serving_current(engine, request)
+                take_code.return_value = 'e'*64
+                serving._get_runtime_build.return_value = {'fixture': 'other'}
+                with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
+                    serving.ensure_native_recovery_serving_current(engine, request)
+                serving._get_runtime_build.return_value = {'fixture': 'cpu'}
+                serving.ensure_native_recovery_serving_current(engine, request)
                 del wrapper._aa2_recovery_loaded_model
                 with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'clone_model_loaded_without_identity'):
                     serving.capture_native_serving_identity(engine, request)
@@ -123,13 +132,16 @@ class RecoveryServingTests(unittest.TestCase):
             return get_recovery_digest(kwargs['state']) if kwargs else 'b'*64
         # The fake loader/class/runtime isolate the real LoRA projection and
         # dispatch/serving guard; no native provider or merge is executed.
-        with patch.object(engine, '_ensure_local_lora_generation', loader), patch.object(tts, '_RAW_LORA_METHODS', expected), patch.object(serving, '_ensure_class', side_effect=lambda value, *args: value), patch.object(serving, 'get_native_custom_code_sha256', side_effect=project), patch.object(serving, '_get_runtime_build', return_value={'fixture': 'cpu'}), patch.object(serving, '_get_aa2_loaded_code', return_value={}), patch.object(serving, 'get_native_lora_merge_sha256', return_value=first) as merge, patch.object(serving, 'capture_native_custom_serving_identity', side_effect=AssertionError('wrong dispatch')):
+        with patch.object(engine, '_ensure_local_lora_generation', loader), patch.object(tts, '_RAW_LORA_METHODS', expected), patch.object(serving, '_ensure_class', side_effect=lambda value, *args: value), patch.object(serving, 'get_native_custom_code_sha256', side_effect=project), patch.object(serving, '_get_runtime_build', return_value={'fixture': 'cpu'}), patch.object(serving, 'get_take_code_sha256', return_value='e'*64) as take_code, patch.object(serving, 'get_native_lora_merge_sha256', return_value=first) as merge, patch.object(serving, 'capture_native_custom_serving_identity', side_effect=AssertionError('wrong dispatch')):
             identity = serving.capture_native_lora_serving_identity(engine, request)
             wrapper._aa2_recovery_lora_unmerged = True
             with self.assertRaisesRegex(RecoveryIdentityUnavailable,
                                         "unqualified_unmerged_lora_serving"):
                 serving.capture_native_lora_serving_identity(engine, request)
             del wrapper._aa2_recovery_lora_unmerged
+            with patch.object(engine, 'generate_voice', lambda *args: True):
+                with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_engine_method'):
+                    serving.capture_native_lora_serving_identity(engine, request)
             with serving.ensure_native_recovery_serving(engine, identity):
                 serving.ensure_native_recovery_serving_current(engine, request)
                 merge.return_value = 'e'*64
@@ -142,41 +154,74 @@ class RecoveryServingTests(unittest.TestCase):
                 self.assertNotEqual(identity.sha256, changed.sha256)
                 merge.return_value = first
                 wrapper._aa2_recovery_lora_merge_sha256 = first
+                take_code.return_value = 'f'*64
+                with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
+                    serving.ensure_native_recovery_serving_current(engine, request)
+                take_code.return_value = 'e'*64
+                serving._get_runtime_build.return_value = {'fixture': 'other'}
+                with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
+                    serving.ensure_native_recovery_serving_current(engine, request)
+                serving._get_runtime_build.return_value = {'fixture': 'cpu'}
+                serving.ensure_native_recovery_serving_current(engine, request)
                 engine._max_new_tokens += 1
                 with self.assertRaises(serving.SynthesisRecoveryDependencyChanged):
                     serving.ensure_native_recovery_serving_current(engine, request)
 
-    def test_speech_policy_loaded_code_is_bound_and_missing_certificate_refuses_recovery(self):
-        import speech_policy
-        from synthesis_recovery_identity import get_recovery_digest
-        first = serving._get_aa2_loaded_code()
-        digest = speech_policy._LOADED_RECOVERY_CODE_SHA256
-        self.assertEqual(64, len(digest))
-        self.assertEqual(digest, first['speech_policy'])
-        from pathlib import Path
-        source_path = Path(speech_policy.__file__)
-        source = source_path.read_text(encoding="utf-8")
-        changed = source.replace(
-            "has_trailing_punctuation(text, '.!?。！？')",
-            "has_trailing_punctuation(text, '.!?。！？…')", 1)
-        self.assertNotEqual(source, changed)
-        versions = []
-        for code in (source, changed):
-            namespace = {'__name__': 'speech_policy_identity_fixture'}
-            exec(compile(code, str(source_path), 'exec'), namespace)
-            versions.append(namespace)
-        self.assertFalse(versions[0]['is_sentence_terminated']('Wait…'))
-        self.assertTrue(versions[1]['is_sentence_terminated']('Wait…'))
-        self.assertNotEqual(versions[0]['_LOADED_RECOVERY_CODE_SHA256'],
-                            versions[1]['_LOADED_RECOVERY_CODE_SHA256'])
-        with patch.object(speech_policy, '_LOADED_RECOVERY_CODE_SHA256',
-                          versions[1]['_LOADED_RECOVERY_CODE_SHA256']):
-            second = serving._get_aa2_loaded_code()
-        self.assertNotEqual(get_recovery_digest(first), get_recovery_digest(second))
-        with patch.object(speech_policy, '_LOADED_RECOVERY_CODE_SHA256', None):
-            with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'missing_loaded_aa2_code'):
-                serving._get_aa2_loaded_code()
-        self.assertEqual(first, serving._get_aa2_loaded_code())
+    def test_custom_capture_binds_the_take_code_and_only_library_callables(self):
+        import torch
+        from unittest.mock import Mock
+        from synthesis_recovery_native import NativeRecoveryLoadedModel
+        config = SimpleNamespace(to_dict=dict)
+        class Decoder:
+            def chunked_decode(self):
+                raise AssertionError('identity inspection must not decode')
+        decoder = Decoder()
+        decoder.config = config
+        decode = decoder.chunked_decode
+        decoder.chunked_decode = tts.get_memory_bounded_codec_decode(decode)
+        codec = SimpleNamespace(model=SimpleNamespace(decoder=decoder, config=config))
+        predictor = SimpleNamespace(model=object(), config=config)
+        root = SimpleNamespace(talker=SimpleNamespace(model=object(), code_predictor=predictor, config=config),
+            speech_tokenizer=codec, config=config, tts_model_type='custom_voice',
+            tokenizer_type='qwen3_tts_tokenizer_12hz', dtype=torch.float32, device=torch.device('cpu'))
+        tokenizer = SimpleNamespace(padding_side='left', truncation_side='right', model_max_length=1, special_tokens_map={})
+        model = SimpleNamespace(model=root, processor=SimpleNamespace(tokenizer=tokenizer), device=root.device,
+            generate_defaults={}, _merge_generate_kwargs=lambda **kwargs: kwargs,
+            _aa2_recovery_loaded_model=NativeRecoveryLoadedModel('a'*64, 'b'*64, 'c'*64))
+        engine = tts.TTSEngine({'tts': {'mode': 'local', 'compile_codec': False}})
+        request = tts.CustomVoiceRequest('Ryan', 42, 'neutral')
+        # Fake provider classes isolate what the capture passes on; nothing renders.
+        with patch.multiple(serving, _ensure_class=lambda value, *names: value,
+                            _get_native_method=lambda value, name: (value, name),
+                            _capture_serving_modules=Mock(return_value={}),
+                            _get_generation_state=Mock(return_value={}),
+                            _get_runtime_build=Mock(return_value={'fixture': 'cpu'}),
+                            _get_processor_call_kwargs=Mock(return_value={}),
+                            get_native_tokenizer_semantic_sha256=Mock(return_value='d'*64),
+                            get_take_code_sha256=Mock(return_value='e'*64)), \
+                patch.object(serving, 'get_native_custom_code_sha256', return_value='b'*64) as project:
+            identity = serving._capture_loaded_serving(engine, request, model)
+            captured = project.call_args.kwargs
+            self.assertEqual(('b'*64, 'a'*64, 'b'*64),
+                             (identity.sha256, identity.asset_sha256, identity.loader_code_sha256))
+            self.assertEqual('e'*64, captured['state'].get('take_code_sha256'))
+            self.assertEqual({'fixture': 'cpu'}, captured['state'].get('runtime'))
+            self.assertEqual(decode, captured['extra_callables'].get('actual.decoder.chunked_decode'))
+            # The methods that the loaded model runs, which can differ from those of its class.
+            for role, value, name in (('wrapper', model, 'generate_custom_voice'), ('model', root, 'generate'),
+                                      ('talker', root.talker, 'generate'), ('decoder', decoder, 'forward')):
+                self.assertEqual((value, name), captured['extra_callables'].get(f'actual.{role}.{name}'))
+            self.assertNotIn(engine, [value for value, _ in captured['bound_roles']])
+            with patch.object(engine, 'generate_voice', lambda *args: True):
+                with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_engine_method'):
+                    serving._capture_loaded_serving(engine, request, model)
+            serving.get_take_code_sha256.side_effect = RecoveryIdentityUnavailable('unproven_loaded_app_code')
+            with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'unproven_loaded_app_code'):
+                serving._capture_loaded_serving(engine, request, model)
+            serving.get_take_code_sha256.side_effect = None
+            decoder.chunked_decode = decode
+            with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'unknown_codec_recovery_wrapper'):
+                serving._capture_loaded_serving(engine, request, model)
 
     def test_processor_identity_binds_effective_call_policy(self):
         marker = object()
@@ -293,16 +338,14 @@ class RecoveryServingTests(unittest.TestCase):
 
     def test_actual_engine_method_and_module_function_overrides_are_unqualified(self):
         engine = tts.TTSEngine.__new__(tts.TTSEngine)
-        callbacks, files = {}, []
-        serving._capture_engine_methods(engine, callbacks, files)
-        self.assertTrue(callbacks)
+        serving.ensure_native_engine(engine)
         engine.generate_voice = lambda *args: True
         with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_engine_method'):
-            serving._capture_engine_methods(engine, {}, [])
+            serving.ensure_native_engine(engine)
         del engine.generate_voice
         with patch.object(tts, 'anchored_instruct', lambda *args: 'changed'):
             with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_engine_function'):
-                serving._capture_engine_methods(engine, {}, [])
+                serving.ensure_native_engine(engine)
 
     def test_new_loader_release_and_allocation_policy_overrides_are_unqualified(self):
         import gpu_stats
@@ -312,14 +355,14 @@ class RecoveryServingTests(unittest.TestCase):
                      '_release_local_model_families', '_release_local_model_family', '_clear_gpu_cache'):
             with self.subTest(method=name), patch.object(engine, name, lambda *args: None):
                 with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_engine_method'):
-                    serving._capture_engine_methods(engine, {}, [])
+                    serving.ensure_native_engine(engine)
         changed = dict(engine._LOCAL_MODEL_IDS, custom='changed/model')
         for target, name, value in [(engine, '_LOCAL_MODEL_IDS', changed),
                 (device_utils, 'is_allocation_failure', lambda error: False),
                 (gpu_stats, 'OOM_MARKERS', ('changed',))]:
             with self.subTest(field=name), patch.object(target, name, value):
                 with self.assertRaisesRegex(RecoveryIdentityUnavailable, 'overridden_model_load_policy'):
-                    serving._capture_engine_methods(engine, {}, [])
+                    serving.ensure_native_engine(engine)
 
     def test_unsupported_generation_modes_are_refused_and_config_paths_do_not_define_semantics(self):
         data = {'_name_or_path': '/private/loader', '_original_object_hash': 5678,
