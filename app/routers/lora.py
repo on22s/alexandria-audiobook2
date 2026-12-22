@@ -965,7 +965,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         # Check if training produced an adapter
         if os.path.isdir(output_dir) and os.path.exists(os.path.join(output_dir, "training_meta.json")):
             try:
-                with open(os.path.join(output_dir, "training_meta.json"), "r") as f:
+                with open(os.path.join(output_dir, "training_meta.json"), "r", encoding="utf-8") as f:
                     meta = json.load(f)
 
                 with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):

@@ -18,7 +18,7 @@ from dataset_metadata import get_training_reference_path, get_training_reference
 
 def _load_jsonl_entries(raw: bytes, label: str) -> list[dict]:
     try:
-        lines = raw.decode("utf-8").splitlines()
+        lines = [line.decode("utf-8") for line in raw.splitlines()]
         entries = [json.loads(line) for line in lines if line.strip()]
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{label} metadata must be valid UTF-8 JSONL") from exc

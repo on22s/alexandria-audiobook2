@@ -26,6 +26,7 @@ from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_ar
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
+from review_startup import WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text, worker_environment
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 
 # Setup logging
@@ -37,7 +38,7 @@ logger = logging.getLogger("alexandria_batch")
 logger.setLevel(logging.DEBUG)
 
 # File handler (detailed)
-fh = logging.FileHandler(log_file)
+fh = logging.FileHandler(log_file, encoding="utf-8")
 fh.setLevel(logging.DEBUG)
 file_format = logging.Formatter('[%(asctime)s] [%(levelname)s] [%(name)s:%(lineno)d] %(message)s')
 fh.setFormatter(file_format)
@@ -242,7 +243,7 @@ def get_audio_duration_seconds(path):
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-            capture_output=True, text=True, timeout=10, check=True)
+            capture_output=True, encoding="utf-8", errors="replace", timeout=10, check=True)
         duration = float(result.stdout.strip())
         if not math.isfinite(duration) or duration <= 0:
             raise ValueError("invalid container duration")
@@ -707,7 +708,10 @@ class BatchProcessor:
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,  # Merge stderr into stdout for ordering
-                text=True,
+                # The preparer writes what this reads. ffmpeg, which it starts, writes UTF-8 too.
+                env=worker_environment(None),
+                encoding=WORKER_STDIO_ENCODING,
+                errors="replace",
                 bufsize=1,  # Line-buffered
                 start_new_session=(os.name == "posix"),
                 creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
@@ -993,6 +997,7 @@ class BatchProcessor:
         logger.info("=" * 70)
 
 def main():
+    ensure_stdout_prints_all_text()
     parser = argparse.ArgumentParser(
         description="Alexandria Batch Processor - Process multiple audiobooks sequentially"
     )

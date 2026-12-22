@@ -47,7 +47,7 @@ class GracefulRefusalTests(unittest.TestCase):
         with patch.object(ownership.subprocess, 'run') as taskkill:
             ownership.terminate_windows_process_tree(process, force=True, timeout=.2)
         taskkill.assert_called_once_with(['taskkill', '/PID', '123', '/T', '/F'],
-            check=True, capture_output=True, text=True, timeout=.2)
+            check=True, capture_output=True, encoding='oem', errors='replace', timeout=.2)
 
     def taskkill_refusal(self):
         api = JobApiFixture()

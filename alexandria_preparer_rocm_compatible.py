@@ -155,7 +155,7 @@ def ensure_preparer_logging():
     log_file = os.path.join(log_dir, f"alexandria_preparer_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log")
     handlers = []
     try:
-        fh = logging.FileHandler(log_file)
+        fh = logging.FileHandler(log_file, encoding="utf-8")
         handlers.append(fh)
         fh.setLevel(logging.DEBUG)
         fh.setFormatter(logging.Formatter('[%(asctime)s] [%(levelname)s] [%(name)s:%(lineno)d] %(message)s'))
@@ -780,7 +780,7 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
         ]
         started = time.monotonic()
         result = subprocess.run(
-            command, capture_output=True, text=True,
+            command, capture_output=True, encoding="utf-8", errors="replace",
             timeout=max(3600, math.ceil(audio_duration * 2)),
             check=False)
         elapsed = time.monotonic() - started
@@ -3886,7 +3886,7 @@ def main():
                 raise RunStateError('Requested diarization artifact is incomplete or stale')
             if diarization_verified:
                 logger.info(f"▶ Loading diarization results from {diarization_path}...")
-                with open(diarization_path, "r") as f:
+                with open(diarization_path, "r", encoding="utf-8") as f:
                     speaker_segments = json.load(f)
                 if speaker_segments and not INTERVALTREE_AVAILABLE:
                     logger.error("✗ 'intervaltree' package required for speaker diarization assignment. Install with: pip install intervaltree")

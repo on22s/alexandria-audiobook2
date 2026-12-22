@@ -177,8 +177,9 @@ class WindowsSubprocessJob:
                     if remaining <= 0:
                         raise OSError('Windows job termination request timed out')
                     try:
-                        subprocess.run(['taskkill', '/PID', str(pid)], check=True,
-                                       capture_output=True, text=True, timeout=remaining)
+                        # taskkill writes in the console code page, not the ANSI one (#3818).
+                        subprocess.run(['taskkill', '/PID', str(pid)], check=True, capture_output=True,
+                                       encoding='oem', errors='replace', timeout=remaining)
                     except subprocess.CalledProcessError as error:
                         raise WindowsGracefulTerminationRefused(pid, error.returncode, error.stderr) from error
                     except subprocess.TimeoutExpired as error:

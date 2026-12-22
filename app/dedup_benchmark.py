@@ -31,7 +31,7 @@ def _hash_dataset_content(path):
     digest = hashlib.sha256()
     with zipfile.ZipFile(path) as archive:
         metadata = archive.read("metadata.jsonl")
-        entries = [json.loads(line) for line in metadata.decode("utf-8").splitlines()
+        entries = [json.loads(line.decode("utf-8")) for line in metadata.splitlines()
                    if line.strip()]
         digest.update(metadata)
         for entry in entries:
@@ -73,7 +73,7 @@ def execute_fixture(fixture, python_executable, analysis_script):
     if hashlib.sha256(metadata_raw).hexdigest() != fixture["metadata_sha256"]:
         raise ValueError("dedup metadata hash changed")
     entries = get_dedup_selected_entries(
-        [json.loads(line) for line in metadata_raw.decode("utf-8").splitlines() if line.strip()],
+        [json.loads(line.decode("utf-8")) for line in metadata_raw.splitlines() if line.strip()],
         fixture["samples_per_volume"])
     validate_dedup_audio_hash_coverage(entries, fixture["audio_sha256"])
     audio_paths = {name: get_dedup_audio_path(source_dir, name)
