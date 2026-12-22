@@ -242,6 +242,156 @@ compare.main()
         self.assertEqual({'0','1'},set(self.load()['decisions']))
 
 
+class CompareWordListTests(unittest.TestCase):
+    """Saved positions are word numbers, so a session belongs to one word list."""
+    OLD = 'Alpha one two. Secret note of six words here. Beta three four. Gamma five six.'
+    NEW = 'Alpha one two. Beta three four. Gamma five six.'
+    ENTRIES = ('Alpha one two.', 'Beta three four.', 'Gamma five six.')
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.jsonl, self.output = str(self.root / 'book.jsonl'), str(self.root / 'out.jsonl')
+        Path(self.jsonl).write_text(''.join(json.dumps({'text': text}) + '\n' for text in self.ENTRIES))
+        self.source = self.root / 'book.epub'
+        self.source.write_bytes(b'the same file in every session')
+
+    def run_main(self, words, choices, *options):
+        """Run the tool on a source that reads as ``words``; return its exit message and its output."""
+        argv = ['compare', '--jsonl', self.jsonl, '--source', str(self.source), '--output', self.output,
+                '--no-auto-anchor', '--review-all', *options]
+        printed, message = io.StringIO(), None
+        with patch.object(sys, 'argv', argv), patch.object(compare, 'load_source', return_value=words), \
+             patch('builtins.input', side_effect=choices), contextlib.redirect_stdout(printed):
+            try:
+                compare.main()
+            except SystemExit as error:
+                message = error.code
+            except RuntimeError as error:
+                message = str(error)
+        return message, printed.getvalue()
+
+    def get_files(self):
+        return {path.name: path.read_bytes() for path in self.root.iterdir()}
+
+    def get_checkpoint(self):
+        return json.loads(compare.checkpoint_path(self.jsonl).read_text(encoding='utf-8'))
+
+    def assert_refused(self, words, decided=1):
+        before = self.get_files()
+        message, printed = self.run_main(words, [])
+        self.assertIn('would resume at the wrong word', str(message))
+        self.assertIn(f'all saved decisions ({decided}) are kept', message)
+        self.assertIn('--reset', message)
+        self.assertNotIn('Resuming', printed)
+        self.assertEqual(before, self.get_files(), 'the saved session must not change')
+
+    def test_a_session_does_not_resume_in_another_word_list(self):
+        self.assertEqual(0, self.run_main(self.OLD, ['k', 'q'])[0])
+        self.assertEqual({'0'}, set(self.get_checkpoint()['decisions']))
+        self.assert_refused(self.NEW)
+        # One other word moves nothing, but it is not the text the user reviewed.
+        self.assert_refused(self.OLD.replace('Gamma', 'Delta'))
+        # The version that saved the session still finishes it.
+        message, printed = self.run_main(self.OLD, ['k', 'k'])
+        self.assertIsNone(message)
+        self.assertIn('Resuming checkpoint: 1 entries', printed)
+        self.assertNotIn('cannot be checked', printed)
+        self.assertEqual([{'text': text} for text in self.ENTRIES], compare.load_jsonl(self.output))
+
+    def test_an_interrupted_session_keeps_its_word_list(self):
+        # The decision is only in the journal, which belongs to the first snapshot.
+        self.assertEqual('killed', self.run_main(self.OLD, ['k', RuntimeError('killed')])[0])
+        self.assertEqual({}, self.get_checkpoint()['decisions'])
+        self.assertTrue(compare.checkpoint_journal_path(self.jsonl).exists())
+        self.assert_refused(self.NEW)
+
+    def test_every_snapshot_records_the_word_list(self):
+        words = compare.get_source_word_lists(self.OLD)[1]
+        expected = compare.get_word_list_identity(words)
+        self.assertEqual(15, expected['word_count'])
+        saved = []
+        real = compare.save_checkpoint
+
+        def save(*args, **kwargs):
+            generation = real(*args, **kwargs)
+            saved.append(self.get_checkpoint()['source_words'])
+            return generation
+
+        with patch.object(compare, 'save_checkpoint', side_effect=save):
+            # Start, undo and quit, then start and finish with a skipped entry.
+            self.run_main(self.OLD, ['k', 'k', 'u', 'q'])
+            self.run_main(self.OLD, ['k', 's'])
+        self.assertEqual([expected] * 5, saved)
+
+    def test_automatic_saves_record_the_word_list(self):
+        # Rows before the anchor are kept and saved before the review starts,
+        # and a long run of automatic approvals is saved on the way.
+        names = ('Amber', 'Birch', 'Cedar', 'Delta', 'Ember', 'Fjord', 'Grove', 'Heath', 'Inlet', 'Jetty')
+        rows = [f'{first} met {second} and {third} near the old stone bridge at noon.'
+                for first in names for second in names[:5] for third in names[5:9]]
+        self.assertEqual(200, len(rows))
+        Path(self.jsonl).write_text(''.join(
+            json.dumps({'text': text}) + '\n' for text in ['Produced by nobody.'] + rows))
+        saved, real = [], compare.save_checkpoint
+
+        def save(*args, **kwargs):
+            generation = real(*args, **kwargs)
+            checkpoint = self.get_checkpoint()
+            saved.append((len(checkpoint['decisions']), checkpoint['source_words']['word_count']))
+            return generation
+
+        argv = ['compare', '--jsonl', self.jsonl, '--source', str(self.source), '--output', self.output]
+        with patch.object(sys, 'argv', argv), \
+             patch.object(compare, 'load_source', return_value=' '.join(rows)), \
+             patch.object(compare, 'save_checkpoint', side_effect=save), \
+             patch('builtins.input', side_effect=AssertionError('nothing to ask')), \
+             contextlib.redirect_stdout(io.StringIO()):
+            compare.main()
+        words = 200 * 12
+        self.assertEqual([(1, words), (1, words), (201, words), (201, words)], saved)
+
+    def test_a_targeted_reset_keeps_the_word_list(self):
+        self.run_main(self.OLD, ['k', 'k', 'q'])
+        self.assertEqual(0, self.run_main(self.NEW, [], '--reset-entry', '1')[0])
+        self.assertEqual({'0'}, set(self.get_checkpoint()['decisions']))
+        self.assert_refused(self.NEW)
+
+    def test_an_older_session_without_a_word_list_opens(self):
+        self.run_main(self.OLD, ['k', 'q'])
+        path = compare.checkpoint_path(self.jsonl)
+        for older in ('missing', None):
+            saved = self.get_checkpoint()
+            del saved['source_words']
+            if older is None:
+                saved['source_words'] = None
+            path.write_text(json.dumps(saved), encoding='utf-8')
+            with self.subTest(older=older):
+                message, printed = self.run_main(self.NEW, ['q'])
+                self.assertEqual(0, message)
+                self.assertIn('Resuming checkpoint: 1 entries', printed)
+                self.assertIn('its position cannot be checked', printed)
+                self.assertEqual({'0'}, set(self.get_checkpoint()['decisions']))
+        # From here on it is bound to the list it was opened with.
+        self.assert_refused(self.OLD)
+
+    def test_a_session_without_decisions_starts_in_the_new_word_list(self):
+        self.run_main(self.OLD, ['q'])
+        message, printed = self.run_main(self.NEW, ['q'])
+        self.assertEqual(0, message)
+        self.assertNotIn('Resuming', printed)
+        self.assertNotIn('cannot be checked', printed)
+
+    def test_the_identity_of_a_word_list_separates_words(self):
+        one = compare.get_word_list_identity(['a b', 'c'])
+        self.assertEqual({'word_count', 'words_sha256'}, set(one))
+        self.assertNotEqual(one, compare.get_word_list_identity(['a', 'b c']))
+        self.assertEqual(one, compare.get_word_list_identity(['a b', 'c']))
+        # A stray half of a character pair in the text must not stop the tool.
+        self.assertEqual(1, compare.get_word_list_identity(['\ud800'])['word_count'])
+
+
 class CompareReviewLogPublicationTests(unittest.TestCase):
     def test_failed_rewrite_preserves_original_and_retry_removes_only_targets(self):
         real_open = open
