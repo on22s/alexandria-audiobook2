@@ -8,6 +8,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from experiments.language_packages import get_install_hint  # noqa: E402
 from experiments.provenance import provenance  # noqa: E402
 
 from asr_backends import (build_alignment_probe, run_silero_whisper_cpp,
@@ -18,7 +19,8 @@ def get_text_cost(reference, hypothesis):
     ref = to_reading(reference)
     hyp = to_reading(hypothesis)
     if ref is None or hyp is None:
-        raise RuntimeError("pykakasi is required for Japanese reading alignment")
+        raise RuntimeError("pykakasi is required for Japanese reading alignment. "
+                           + get_install_hint("pykakasi"))
     return word_error_rate(" ".join(ref), " ".join(hyp), char_level=True)
 
 

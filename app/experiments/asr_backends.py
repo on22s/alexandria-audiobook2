@@ -693,9 +693,11 @@ def main():
                 if args.score_readings:
                     ref_kana, hyp_kana = to_reading(row["text"]), to_reading(text)
                     if ref_kana is None:
+                        from experiments.language_packages import get_install_hint
                         sys.exit("--score-readings needs pykakasi; install it "
                                  "rather than have this quietly report a "
-                                 "character score under a reading label")
+                                 "character score under a reading label. "
+                                 + get_install_hint("pykakasi"))
                     rw = word_error_rate(" ".join(ref_kana), " ".join(hyp_kana))
                     if rw is not None:
                         reading_wers.append(rw)

@@ -53,6 +53,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.language_packages import get_install_hint, get_openjtalk_versions  # noqa: E402
 
 # Tone 5 is pypinyin's neutral tone; it carries no contour of its own and must
 # not be scored as if it did.
@@ -125,7 +126,7 @@ def describe(text, language):
     if language == "ja":
         phrases = japanese_accent(text)
         if phrases is None:
-            return {"error": "pyopenjtalk not installed"}
+            return {"error": get_install_hint("pyopenjtalk-plus")}
         return {"accent_phrases": phrases,
                 "phrase_count": len(phrases),
                 "accented": sum(1 for p in phrases if p["accent"]),
@@ -133,7 +134,7 @@ def describe(text, language):
     if language == "zh":
         tones = chinese_tones(text)
         if tones is None:
-            return {"error": "pypinyin not installed"}
+            return {"error": get_install_hint("pypinyin")}
         contoured = [t for _s, t in tones if t != NEUTRAL_TONE]
         return {"syllables": len(tones),
                 "tone_sequence": "".join(t for _s, t in tones),
@@ -180,6 +181,8 @@ def main():
         print(f"     {summary}")
     document = {"source": os.path.relpath(args.generated, REPO),
                 "language": language, "lines": len(results), "results": results}
+    if language == "ja":
+        document["openjtalk"] = get_openjtalk_versions()
     try:
         from experiments.provenance import provenance
         document["provenance"] = provenance(__file__, args)

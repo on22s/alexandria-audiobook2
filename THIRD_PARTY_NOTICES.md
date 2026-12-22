@@ -406,7 +406,8 @@ by the scripts named, none is redistributed.
 | `torchaudio.pipelines.MMS_FA` (Meta MMS forced aligner) | **CC-BY-NC 4.0** | `aligned_japanese_accent.py` — mora alignment for goal 2.9. Evaluation only; no shipped feature calls it. |
 | `jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn` | Apache-2.0 | `contextual_tone_model.py` — Mandarin syllable alignment for 2.9 |
 | `speechbrain/spkrec-ecapa-voxceleb` | Apache-2.0 | every ECAPA speaker-similarity number (`_ecapa_batch.py`, `voice_reference.py`) — this one is also used by the shipped drift check |
-| [pyopenjtalk](https://github.com/r9y9/pyopenjtalk) / OpenJTalk | MIT / modified BSD | Japanese accent labels (`expected_prosody.py`, `aligned_japanese_accent.py`) |
+| [pyopenjtalk-plus](https://github.com/tsukumijima/pyopenjtalk-plus) / OpenJTalk | MIT / modified BSD | Japanese accent labels (`expected_prosody.py`, `aligned_japanese_accent.py`). Results before 2026-12-22 used [pyopenjtalk](https://github.com/r9y9/pyopenjtalk) 0.4.1, same licences. |
+| [pykakasi](https://codeberg.org/miurahr/pykakasi) | GPL-3.0-or-later | Kanji to kana readings (`asr_backends.py --score-readings`). For experiments and tests; the app does not install it. |
 | [pypinyin](https://github.com/mozillazg/python-pinyin) | MIT | Mandarin tone per syllable (`expected_prosody.py`, `contextual_tone_model.py`) |
 | [SudachiPy](https://github.com/WorksApplications/SudachiPy) + SudachiDict | Apache-2.0 (chosen over JMdict's CC BY-SA, whose share-alike reaches a shipped app) | Japanese tokenisation for the Latinized-word discovery behind goal 5.5 (#325) |
 | [Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B), Qwen3 / Qwen3.6 / Qwen3.8 | Apache-2.0 | attribution bases; adapters for the Qwen models are published, trained as recorded in RECIPES |

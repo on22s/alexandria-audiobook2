@@ -146,7 +146,11 @@ def main(argv=None):
     parser.add_argument("--voices", default="Ryan,Vivian")
     parser.add_argument("--seed", type=int, default=1234)
     args = parser.parse_args(argv)
+    from experiments.asr_backends import to_reading
     from experiments.generation import render
+    if to_reading("あ") is None:
+        from experiments.language_packages import get_install_hint
+        raise SystemExit("Japanese clips are scored on kana readings. " + get_install_hint("pykakasi"))
 
     config = get_config(args.config)
     with open(args.rates, encoding="utf-8") as handle:

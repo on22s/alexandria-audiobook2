@@ -21,6 +21,38 @@ silero-vad==6.2.1
 beautifulsoup4==4.15.0
 EbookLib==0.20
 
+# Japanese and Chinese language tools. app/experiments/language_packages.py tells
+# a person how to install the one that is missing. requirements-test.txt repeats
+# the pins that the unit tests need; test_experiment_language_packages.py keeps
+# the two files equal.
+#
+# Kanji -> kana readings, for scoring Japanese ASR on sound rather than script
+# (asr_backends.py --score-readings). Measured 2026-08-16: CER 28.7% as written,
+# 9.9% on readings for identical audio and identical model output.
+pykakasi==2.3.0
+# Expected pitch from text, for languages where pitch carries lexical meaning
+# (expected_prosody.py, aligned_japanese_accent.py, contextual_tone_model.py).
+# Japanese pitch accent (箸 vs 橋) and Chinese tone are invisible to CER - the
+# characters transcribed back are the same - so these are the only way to check
+# them without a native listener.
+pypinyin==0.55.0
+# The maintained fork of pyopenjtalk. It has ready-made builds; pyopenjtalk 0.4.1
+# has none. Both install a module named pyopenjtalk, so uninstall the old one
+# first. Results written before 2026-12-22 come from pyopenjtalk 0.4.1 and do not
+# repeat with this one (GOALS.md 2.9): never put the two in one comparison.
+pyopenjtalk-plus==0.4.1.post11
+# Discovery only, for discover_foreign_terms.py: finding Latinized Japanese
+# vocabulary that needs a pronunciation entry. The test is membership in a
+# Japanese dictionary AND absence from an English one, because `same` is サメ
+# (shark) and `made` is まで - both real Japanese, both English. SudachiDict is
+# Apache-2.0 (JMdict is CC BY-SA, which share-alikes a shipped app).
+# pyopenjtalk-plus also reads this dictionary to choose between readings.
+sudachipy==0.6.11
+sudachidict_core==20260723
+# The original romkan setup imports imp, removed in Python 3.12.
+romkan2==0.1.1
+pyspellchecker==0.9.0
+
 # Security floors for packages that only the ones above pull in: aiohttp comes
 # from datasets, hydra-core from funasr, soupsieve from beautifulsoup4.
 aiohttp>=3.14.4

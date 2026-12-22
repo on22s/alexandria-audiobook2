@@ -8,11 +8,15 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.language_packages import get_install_hint  # noqa: E402
 from experiments.provenance import provenance  # noqa: E402
 
 
 def get_tones(text):
-    from pypinyin import Style, pinyin
+    try:
+        from pypinyin import Style, pinyin
+    except ImportError as exc:
+        raise SystemExit(get_install_hint("pypinyin")) from exc
     return [int(item[0][-1]) if item[0][-1].isdigit() else 5
             for item in pinyin(text, style=Style.TONE3, neutral_tone_with_five=True)]
 

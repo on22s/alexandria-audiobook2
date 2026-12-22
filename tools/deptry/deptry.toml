@@ -67,6 +67,8 @@ praat-parselmouth = "parselmouth"
 # read this mapping from package metadata. (scikit-learn needs no entry:
 # librosa from requirements.txt installs it.)
 beautifulsoup4 = "bs4"
+pyopenjtalk-plus = "pyopenjtalk"
+pyspellchecker = "spellchecker"
 
 [tool.deptry.per_rule_ignores]
 DEP001 = [

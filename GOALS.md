@@ -2584,6 +2584,16 @@ ordering the reference-based f0 correlation gave (0.742 / 0.717). On these
 The Chinese half keeps its own contextual baseline above; this does not
 replace it. No target is set from a first run.
 
+**The accent package changed on 2026-12-22.** Every Japanese accent number
+above comes from `pyopenjtalk` 0.4.1. The experiments now use
+`pyopenjtalk-plus` 0.4.1.post11, which has ready-made builds. It is closer to
+hand-made labels: on 3,838 JSUT lines its accent phrases score F1 0.705
+against 0.570. It also gives other accents than before. Only 24 of the 150
+Kokoro lines keep the accent phrases stored in
+`aligned_japanese_accent__n150.json`. Do not compare a new score with the
+table above: run all three arms again. New artifacts name the package in
+their `openjtalk` field.
+
 **No target yet, deliberately.** The aligned Japanese and contextual Mandarin
 measurements above exist. A listener-calibrated quality threshold does not.
 The next task is fluent Japanese/Chinese assessment of the existing listening
