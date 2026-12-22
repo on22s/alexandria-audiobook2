@@ -9,7 +9,10 @@ import copy
 import errno
 import io
 import json
+import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
@@ -18,18 +21,97 @@ from unittest.mock import patch
 import numpy
 import soundfile
 
+from audio_generation_owner import AudioGenerationCancelled
 import book_state_transaction
 import generate_personas
 import repair_voice_config
 import replaced_voice_lines
 from project import ProjectManager
 from routers import voices
-from tests.test_voice_candidate_page_save import DESIGNED, LINES
+from tests.test_voice_candidate_page_save import DESIGNED, LINES, SUGGESTED
 from tests.test_voice_design_text_range import run_main, state_book
 from tests.test_voice_page_unedited_save import DESIGNER, PRESET, TRAINED, FinishedBookCase
+from tts import VOICE_RENDER_IDENTITY_FIELDS
+from utils import file_lock
 import voice_config_store
 
 NEW = {"description": "Low, slow voice.", "ref_text": LINES[2]}
+DESCRIBED = {"type": "design", "description": "Bright, quick voice.", "seed": 7}
+CROWD = {"type": "ensemble", "members": ["ONE", "TWO"], "seed": 7}
+MEMBERS = {"ONE": PRESET, "TWO": {**PRESET, "voice": "Serena"}, "THREE": {**PRESET, "voice": "Serena", "seed": -1}}
+STORM = {"version_timeline": [{"from_index": 0, "version_id": "storm"}]}
+UNCHECKED = "Render the lines of every changed voice again."
+
+# Two cards that sound the same. A program may put either in place of the other.
+SAME_SOUND = {
+    "seed as text, blank boxes": (DESIGNED, {**DESIGNED, "seed": str(DESIGNED["seed"]), "default_style": "", "voice": ""}),
+    "no seed": (DESIGNER, {**DESIGNER, "seed": "-1"}),
+    "empty preset": (PRESET, {}),
+    "null boxes": (PRESET, {**PRESET, "character_style": None, "default_style": None, "ref_audio": None, "members": None}),
+    "persona text of a clone": (DESIGNED, {**DESIGNED, "description": "Low, slow voice."}),
+    "fields of an earlier voice": (DESIGNED, {**DESIGNED, "voice": "Aiden", "adapter_id": "a", "adapter_path": "lora_models/a", "members": ["ONE"]}),
+    "a clip on a preset": (PRESET, {**PRESET, "ref_audio": "designed_voices/fern.wav", "ref_text": LINES[1]}),
+    "a clip on an adapter": (TRAINED, {**TRAINED, "ref_audio": "designed_voices/fern.wav", "ref_text": LINES[1], "voice": "Aiden"}),
+    "a clip on a described voice": (DESCRIBED, {**DESCRIBED, "ref_audio": "designed_voices/fern.wav", "ref_text": LINES[1]}),
+    "both types of adapter": (TRAINED, {**TRAINED, "type": "builtin_lora"}),
+    "another label of one adapter": (TRAINED, {**TRAINED, "adapter_id": "Warm tenor"}),
+    "order of an ensemble": (CROWD, {**CROWD, "members": ["TWO", "ONE"]}),
+    "another member with the same voice": (CROWD, {**CROWD, "members": ["ONE", "THREE"]}),
+    "a state for every line": ({**PRESET, "versions": {"storm": DESIGNED}, **STORM}, DESIGNED),
+}
+SPLIT = {"another label of one adapter", "another member with the same voice"}  # the app never merges these by itself
+# Every field that the renderer reads -> two cards that differ in it.
+NEW_SOUND = {
+    "type": ({"type": "custom"}, {"type": "design"}),
+    "voice": (PRESET, {**PRESET, "voice": "Serena"}),
+    "character_style": (PRESET, {**PRESET, "character_style": "Hushed"}),
+    "default_style": (PRESET, {**PRESET, "default_style": "Hushed"}),
+    "seed": (DESIGNED, {**DESIGNED, "seed": 7}),
+    "ref_audio": (DESIGNED, {**DESIGNED, "ref_audio": "designed_voices/fern.wav"}),
+    "ref_text": (DESIGNED, {**DESIGNED, "ref_text": LINES[1]}),
+    "description": (DESCRIBED, {**DESCRIBED, "description": "Low, slow voice."}),
+    "adapter_id": ({"type": "lora", "adapter_id": "warm_tenor"}, {"type": "lora", "adapter_id": "dark_alto"}),
+    "adapter_path": (TRAINED, {**TRAINED, "adapter_path": "lora_models/dark_alto"}),
+    "adapter_generation_sha256": ({**TRAINED, "adapter_generation_sha256": "a" * 64}, {**TRAINED, "adapter_generation_sha256": "b" * 64}),
+    "members": (CROWD, {**CROWD, "members": ["ONE"]}),
+}
+
+
+@contextlib.contextmanager
+def hold_lines(root):
+    """Another program holds the lines. This one waits for a moment instead of ten seconds."""
+    def wait_briefly(path):
+        return file_lock(path, timeout=0.05)
+    with file_lock(str(root / "chunks.json")), patch.object(replaced_voice_lines, "file_lock", wait_briefly):
+        yield "TimeoutError"
+
+
+def replace_lock(error, make):
+    @contextlib.contextmanager
+    def replaced(root):
+        lock = root / "chunks.json.lock"
+        lock.unlink(missing_ok=True)
+        make(lock)
+        try:
+            yield error
+        finally:
+            lock.rmdir() if lock.is_dir() else lock.unlink()
+    return replaced
+
+
+@contextlib.contextmanager
+def damage_history(root):
+    (root / ".take_history_policy.json").write_text("{broken")
+    try:
+        yield "ValueError"
+    finally:
+        (root / ".take_history_policy.json").unlink()
+
+
+# Each way that the lines cannot be locked -> what the warning names.
+BLOCKED_LINES = {"busy": hold_lines, "damaged history settings": damage_history, "the lock is a folder": replace_lock("IsADirectoryError", Path.mkdir),
+                 "the lock links to itself": replace_lock("OSError", lambda lock: lock.symlink_to(lock)),
+                 "the lock links to nothing": replace_lock("FileNotFoundError", lambda lock: lock.symlink_to(lock.parent / "gone" / "lock"))}
 
 
 class PersonaRunTests(FinishedBookCase):
@@ -64,21 +146,74 @@ class PersonaRunTests(FinishedBookCase):
                 rows = json.loads((self.root / "chunks.json").read_text())
                 self.assertEqual(reset, {row["text"].split()[2] for row in rows if row["status"] == "pending"})
 
-    def test_a_failed_preview_resets_the_lines_only_if_it_changes_the_voice(self):
-        for card in (DESIGNED, DESIGNER, PRESET, TRAINED, None):
+    def fail_preview(self, card, external, arguments=()):
+        """A run for ALICE that gets NEW from the model and then no preview. -> her card, or None."""
+        self.open_finished_book({"ALICE": card or PRESET, "BOB": PRESET})
+        cards = {"BOB": PRESET} if card is None else {"ALICE": card, "BOB": PRESET}
+        (self.root / "voice_config.json").write_text(json.dumps(cards))
+        with patch.object(self.engine, "generate_voice_design", side_effect=RuntimeError("no preview")), \
+                patch("external_tts_design.is_external_design_engine", return_value=external), \
+                patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
+                self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
+            run_main(str(self.root), ["--speaker", "ALICE", *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
+        return self.get_card()
+
+    def test_a_failed_preview_leaves_an_existing_voice_alone(self):
+        state = {**DESIGNED, **NEW, "age_group": "adult"}
+        recover = ["--recovered-speaker", "ALICE"]
+        cards = (DESIGNED, DESIGNER, TRAINED, SUGGESTED, DESCRIBED, {"type": "ensemble", "members": ["BOB"]}, {"voice": "Serena", **NEW},
+                 {**PRESET, "description": "Soft alto."}, {**DESIGNED, "versions": {"adult": state}, "active_version": "teen"})
+        for arguments in ([], ["--advanced"], ["--age-group", "adult"], ["--advanced", "--age-group", "adult"],
+                          recover, ["--advanced", *recover], [*recover, "--age-group", "adult"],
+                          ["--advanced", *recover, "--age-group", "adult"]):
+            for card in cards:
+                if arguments[-2:] == ["--age-group", "adult"] and recover[0] in arguments and "versions" not in card:
+                    continue  # there is no such state to recover
+                if recover[0] in arguments and not {"description", "ref_text"} <= card.keys():
+                    continue  # nor a persona
+                for external in (True, False):
+                    with self.subTest(arguments=arguments, card=card, external=external):
+                        self.assertEqual(card, self.fail_preview(card, external, arguments))
+                        self.assertEqual(set(), self.get_reset_speakers())
+
+    def test_a_failed_preview_gives_a_preset_its_text_and_no_other_voice(self):
+        for card in (PRESET, {"voice": "Serena"}, {"character_style": "Hushed"}, {"seed": 7}):
             for external in (True, False):
-                with self.subTest(card=card, external=external):
-                    self.open_finished_book({"ALICE": card or PRESET, "BOB": PRESET})
-                    if card is None:
-                        (self.root / "voice_config.json").write_text(json.dumps({"BOB": PRESET}))
-                    with patch.object(self.engine, "generate_voice_design", side_effect=RuntimeError("no preview")), \
-                            patch("external_tts_design.is_external_design_engine", return_value=external), \
-                            self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
-                        run_main(str(self.root), ["--speaker", "ALICE"], engine=self.engine, reply=lambda *_, **__: NEW)
-                    saved = self.get_card()
-                    self.assertEqual((NEW, (card or {}).get("type") if external else "design"),
-                                     ({key: saved[key] for key in NEW}, saved.get("type")))
-                    self.assertEqual(set() if external else {"ALICE"}, self.get_reset_speakers())
+                for arguments in ([], ["--advanced"]):
+                    with self.subTest(card=card, external=external, arguments=arguments):
+                        saved = self.fail_preview(card, external, arguments)
+                        self.assertEqual(bool(arguments), saved.pop("persona_ref", "").startswith("persona_refs/"))
+                        self.assertEqual({**card, **NEW, "persona_status": "generated"}, saved)
+                        self.assertEqual(set(), self.get_reset_speakers())
+
+    def test_a_failed_preview_gives_a_character_without_a_voice_the_text(self):
+        for external, voice, reset in ((True, {}, set()), (False, {"type": "design"}, {"ALICE"})):
+            with self.subTest(external=external):
+                self.assertEqual({**voice, **NEW, "persona_status": "generated"}, self.fail_preview(None, external))
+                self.assertEqual(reset, self.get_reset_speakers())
+
+    def test_a_recovered_persona_gets_its_age_group_with_its_voice(self):
+        card = {**DESIGNED, "versions": {"adult": {**DESIGNED, **NEW, "age_group": "adult"}}, "active_version": "teen"}
+        for arguments in ([], ["--advanced"]):
+            with self.subTest(arguments=arguments):
+                self.open_finished_book({"ALICE": card, "BOB": PRESET})
+                run_main(str(self.root), [*arguments, "--speaker", "ALICE", "--recovered-speaker", "ALICE", "--age-group", "adult"], engine=self.engine)
+                saved = self.get_card()
+                self.assertEqual(("adult", "adult", NEW), (saved["active_version"], saved["age_group"], {key: saved[key] for key in NEW}))
+                self.assertNotEqual(DESIGNED["ref_audio"], saved["ref_audio"])
+                self.assertEqual({"ALICE"}, self.get_reset_speakers())
+                run_main(str(self.root), [*arguments, "--speaker", "ALICE"], engine=self.engine, reply=lambda *_, **__: NEW)
+                self.assertEqual((saved["versions"], "adult"), (self.get_card()["versions"], self.get_card()["active_version"]))
+
+    def test_a_spelling_that_joins_another_card_keeps_the_lines_that_sound_the_same(self):
+        for name, (card, other), reset in (
+                *((name, pair, set()) for name, pair in SAME_SOUND.items() if name not in SPLIT),
+                *((field, NEW_SOUND[field], {"Pip"}) for field in ("seed", "character_style", "default_style", "ref_text", "adapter_generation_sha256"))):
+            with self.subTest(name=name):
+                self.open_finished_book({"Pip": card, "PIP": other, **MEMBERS})
+                run_main(str(self.root), ["--speaker", "Pip"], engine=self.engine, reply=lambda *_, **__: NEW)
+                self.assertEqual("PIP", self.get_card("Pip").get("alias_of"))
+                self.assertEqual(reset, self.get_reset_speakers())
 
 
 class PersonaSaveTests(FinishedBookCase):
@@ -88,18 +223,59 @@ class PersonaSaveTests(FinishedBookCase):
         self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
         self.lines = self.root / "chunks.json"
 
-    def save_run(self, started_with=None, **options):
+    def save_run(self, started_with=None, voice=None, **options):
         """-> what the run printed. Its new voice is ALICE's."""
         path = self.root / "voice_config.json"
         cards = started_with or json.loads(path.read_text())
-        self.voice = {**DESIGNED, "ref_audio": "designed_voices/persona/new/preview.wav"}
+        self.voice = voice or {**DESIGNED, "ref_audio": "designed_voices/persona/new/preview.wav"}
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             generate_personas.save_generated_voice_config(
                 str(path), {"ALICE": self.voice}, copy.deepcopy(cards), list(cards), {}, **options)
         return printed.getvalue()
 
+    def test_only_a_voice_that_sounds_different_resets_lines(self):
+        self.assertEqual(set(VOICE_RENDER_IDENTITY_FIELDS), set(NEW_SOUND))
+        for name, pair, reset in (*((name, pair, set()) for name, pair in SAME_SOUND.items()),
+                                  *((name, pair, {"ALICE"}) for name, pair in NEW_SOUND.items())):
+            for card, voice in (pair, pair[::-1]):
+                if not voice:
+                    continue
+                with self.subTest(name=name, voice=voice):
+                    self.open_finished_book({"ALICE": card, **MEMBERS})
+                    self.save_run(voice=voice)
+                    self.assertEqual((voice, reset), (self.get_card(), self.get_reset_speakers()))
+
+    def test_a_new_voice_resets_the_ensembles_it_speaks_in(self):
+        self.open_finished_book({"ALICE": PRESET, "CROWD": {**CROWD, "members": ["ALICE", "TWO"]}, "TWO": PRESET})
+        self.save_run()
+        self.assertEqual({"ALICE", "CROWD"}, self.get_reset_speakers())
+
+    def test_a_card_that_changes_between_two_lines_resets_only_the_lines_that_sound_different(self):
+        card = {**PRESET, "versions": {"storm": DESIGNED}, "version_timeline": [{"from_index": 1, "version_id": "storm"}]}
+        (self.root / "voice_config.json").write_text(json.dumps({"ALICE": card}))
+        self.lines.write_text(json.dumps([{"speaker": "ALICE", "text": line} for line in LINES]))
+        self.finish_lines()
+        self.save_run(voice={**DESIGNED, "versions": {}, "version_timeline": []})
+        self.assertEqual(["pending", "done", "done"], [row["status"] for row in json.loads(self.lines.read_text())])
+
+    def test_an_adapter_that_was_renamed_is_one_voice(self):
+        models = self.root / "lora_models"
+        (models / "warm_tenor").mkdir(parents=True)
+        (models / "manifest.json").write_text("[]")
+        (models / "adapter_id_aliases.json").write_text(json.dumps({"version": 1, "aliases": {"first_try": "warm_tenor"}}))
+        old, new = ({"type": "lora", "adapter_id": name, "adapter_path": str(models / name)} for name in ("first_try", "warm_tenor"))
+        for error, reset in ((None, set()), (TimeoutError("busy"), {"ALICE"}), (ValueError("recovery is required"), {"ALICE"})):
+            with self.subTest(error=error):
+                self.open_finished_book({"ALICE": old, "BOB": old})
+                resolve = replaced_voice_lines.get_resolved_adapter_path
+                with patch.object(replaced_voice_lines, "get_resolved_adapter_path", side_effect=error or resolve):
+                    self.save_run(voice=new)
+                self.assertEqual((new, reset), (self.get_card(), self.get_reset_speakers()))
+
     def test_it_says_how_many_lines_were_reset(self):
-        self.assertIn("lines have a new voice. Render them again.", self.save_run())
+        self.lines.write_text(json.dumps([{"speaker": name, "text": line} for name in ("ALICE", "BOB") for line in LINES]))
+        self.finish_lines()
+        self.assertEqual("3 lines have a new voice. Render them again.\n", self.save_run())
         self.assertEqual({"ALICE"}, self.get_reset_speakers())
         self.finish_lines()
         self.assertEqual("", self.save_run())  # the same voice again
@@ -124,8 +300,43 @@ class PersonaSaveTests(FinishedBookCase):
                 self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
         self.lines.write_text(good)
         with patch.object(ProjectManager, "_get_saved_chunk_rows_locked", side_effect=PermissionError("denied")):
-            self.assertIn("WARNING: The rendered lines could not be checked", self.save_run())
+            self.assertEqual(f"WARNING: The rendered lines could not be checked: PermissionError (denied). {UNCHECKED}\n", self.save_run())
         self.assertEqual((self.voice, good), (self.get_card(), self.lines.read_text()))
+
+    def test_lines_that_keep_their_voice_are_not_written(self):
+        """The reader that repairs a line list adds what is missing, or sets a damaged list aside for a new one."""
+        rows = [{key: value for key, value in row.items() if key != "uid"} for row in json.loads(self.lines.read_text())]
+        self.lines.write_text(json.dumps(rows))
+        with patch.object(ProjectManager, "_read_chunks", side_effect=AssertionError("the reader that repairs")):
+            self.assertEqual("", self.save_run(voice={**DESIGNED, "description": "Low, slow voice."}))
+            self.assertEqual((self.voice, rows), (self.get_card(), json.loads(self.lines.read_text())))
+            self.save_run()
+        self.assertEqual({"ALICE"}, self.get_reset_speakers())
+
+    def test_lines_that_cannot_be_locked_do_not_lose_the_run(self):
+        for name, spoil in BLOCKED_LINES.items():
+            with self.subTest(name=name):
+                self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
+                before = self.lines.read_bytes()
+                with spoil(self.root) as reason:
+                    self.assertRegex(self.save_run(), rf"^WARNING: The rendered lines could not be checked: {reason}.*\. {UNCHECKED}\n$")
+                    self.assertEqual("", self.save_run())  # nothing to save and nothing to warn about
+                self.assertEqual((self.voice, before), (self.get_card(), self.lines.read_bytes()))
+
+    def test_a_cancel_or_an_unknown_failure_stops_the_save(self):
+        before = self.lines.read_bytes()
+        for error in (KeyboardInterrupt(), AudioGenerationCancelled("stopped"), RuntimeError("unknown")):
+            for owner, name in ((replaced_voice_lines, "admit_take_history_edit"), (replaced_voice_lines, "file_lock"),
+                                (ProjectManager, "_get_saved_chunk_rows_locked"), (ProjectManager, "_save_chunks_locked")):
+                with self.subTest(error=error, name=name), patch.object(owner, name, side_effect=error), self.assertRaises(type(error)):
+                    self.save_run()
+                self.assertEqual((DESIGNED, before), (self.get_card(), self.lines.read_bytes()))
+
+    def test_text_that_cannot_be_stored_stops_the_save_before_a_line_is_reset(self):
+        before = self.lines.read_bytes()
+        with self.assertRaises(UnicodeEncodeError):
+            self.save_run(voice={**DESIGNED, "ref_audio": "new.wav", "ref_text": "Half an emoji: \ud83d"})
+        self.assertEqual((DESIGNED, before), (self.get_card(), self.lines.read_bytes()))
 
     def test_a_missing_audio_file_does_not_lose_the_run(self):
         """The history of takes reads the audio of every line that is reset."""
@@ -213,11 +424,13 @@ class PersonaSaveTests(FinishedBookCase):
 
 
 class RepairToolTests(FinishedBookCase):
-    def repair(self, name="voice_config.json"):
+    def repair(self, name="voice_config.json", *options):
+        """-> what the tool printed."""
         arguments = ["repair_voice_config.py", "--config", str(self.root / name), "--aliases", str(self.root / "none.json"),
-                     "--script", str(self.root / "chunks.json"), "--apply"]
-        with patch.object(sys, "argv", arguments), contextlib.redirect_stdout(io.StringIO()):
+                     "--script", str(self.root / "chunks.json"), *(options or ["--apply"])]
+        with patch.object(sys, "argv", arguments), contextlib.redirect_stdout(io.StringIO()) as printed:
             repair_voice_config.main()
+        return printed.getvalue()
 
     def test_a_merge_resets_the_lines_of_the_losing_spelling(self):
         cards = {"Alice": PRESET, "ALICE": DESIGNED, "BOB": PRESET}
@@ -246,11 +459,68 @@ class RepairToolTests(FinishedBookCase):
         self.assertEqual({"allow_nonatomic_fallback": False}, save.call_args.kwargs)
 
     def test_the_voices_of_a_saved_book_do_not_touch_the_open_one(self):
+        for name in ("Harbour.voice_config.json", "zebra.voice_config.json"):  # sorted before and after the open book
+            with self.subTest(name=name):
+                self.open_finished_book({"Alice": PRESET, "ALICE": DESIGNED})
+                (self.root / name).write_text(json.dumps({"Alice": PRESET, "ALICE": DESIGNED}))
+                self.repair(name)
+                saved = json.loads((self.root / name).read_text())
+                self.assertEqual((DESIGNED["ref_audio"], set()), (saved["Alice"]["ref_audio"], self.get_reset_speakers()))
+
+    def test_a_merge_keeps_the_lines_that_sound_the_same(self):
+        """The tool compares the cards as they are stored, so it also merges two forms of one voice."""
+        merged = set()
+        for name, (card, other), reset in (*((name, pair, set()) for name, pair in SAME_SOUND.items()),
+                                           *((name, pair, {"Alice", "ALICE"}) for name, pair in NEW_SOUND.items())):
+            with self.subTest(name=name):
+                cards = {"Alice": card, "ALICE": other, "Al": PRESET, **MEMBERS}
+                self.open_finished_book(cards)
+                self.repair("voice_config.json", "--apply", "--force-ambiguous")
+                changed = {speaker for speaker in cards if self.get_card(speaker) != cards[speaker]}
+                self.assertEqual(changed & reset, self.get_reset_speakers())
+                merged |= {name} if changed else set()
+        self.assertLess({"seed as text, blank boxes", "no seed", "null boxes", "a clip on a preset", "another label of one adapter",
+                         "another member with the same voice", "type", "voice", "character_style", "seed", "ref_audio", "members"}, merged)
+
+    def test_lines_that_cannot_be_locked_do_not_stop_the_repair(self):
+        for name, spoil in BLOCKED_LINES.items():
+            with self.subTest(name=name):
+                self.open_finished_book({"Alice": PRESET, "ALICE": DESIGNED})
+                before = (self.root / "chunks.json").read_bytes()
+                with spoil(self.root) as reason:
+                    printed = self.repair()
+                self.assertRegex(printed, rf"\nWARNING: The rendered lines could not be checked: {reason}.*\. {UNCHECKED}\n")
+                self.assertIn("merged 1 lines onto their character's main voice", printed)
+                self.assertEqual((DESIGNED["ref_audio"], before), (self.get_card("Alice")["ref_audio"], (self.root / "chunks.json").read_bytes()))
+
+    def test_text_that_cannot_be_stored_stops_the_repair_before_a_line_is_reset(self):
+        self.open_finished_book({"Alice": PRESET, "ALICE": DESIGNED, "BOB": {**PRESET, "description": "Half an emoji: \ud83d"}})
+        with self.assertRaises(ValueError):
+            self.repair()
+        self.assertEqual((PRESET, set()), (self.get_card("Alice"), self.get_reset_speakers()))
+
+    def test_a_python_without_the_packages_of_the_app(self):
+        """Such a Python can report, and repair a saved book, which has no lines. It stops before it changes the open book."""
         self.open_finished_book({"Alice": PRESET, "ALICE": DESIGNED})
         (self.root / "Harbour.voice_config.json").write_text(json.dumps({"Alice": PRESET, "ALICE": DESIGNED}))
-        self.repair("Harbour.voice_config.json")
-        saved = json.loads((self.root / "Harbour.voice_config.json").read_text())
-        self.assertEqual((DESIGNED["ref_audio"], set()), (saved["Alice"]["ref_audio"], self.get_reset_speakers()))
+        blocked = "import sys, runpy; sys.modules.update(dict.fromkeys(('numpy', 'soundfile', 'torch'))); sys.argv = sys.argv[1:]; " \
+                  "runpy.run_path(sys.argv[0], run_name='__main__')"
+
+        def run(name, *options):
+            return subprocess.run([sys.executable, "-c", blocked, repair_voice_config.__file__, "--config", str(self.root / name),
+                                   "--aliases", str(self.root / "none.json"), "--script", str(self.root / "chunks.json"), *options],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+        before = {path.name: path.read_bytes() for path in self.root.iterdir() if path.is_file()}
+        report, refused = run("voice_config.json"), run("voice_config.json", "--apply")
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.root.iterdir() if path.is_file()})
+        self.assertEqual((0, "", 1), (report.returncode, report.stderr, refused.returncode))
+        self.assertIn("Report only.", report.stdout)
+        python = re.escape(os.path.join(repair_voice_config.REPO, "app", "env"))
+        self.assertRegex(refused.stderr, rf"^Nothing was changed\. --apply needs the app's Python: {python}\S+python\S* \(.*\)\n$")
+        saved = run("Harbour.voice_config.json", "--apply")
+        self.assertEqual((0, ""), (saved.returncode, saved.stderr))
+        self.assertEqual(DESIGNED["ref_audio"], json.loads((self.root / "Harbour.voice_config.json").read_text())["Alice"]["ref_audio"])
 
 
 if __name__ == "__main__":

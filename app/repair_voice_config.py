@@ -352,17 +352,23 @@ def main():
             updated = apply_merges(current, splits, args.force_ambiguous)
         return updated
 
-    from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
-
-    def save_and_reset_lines(updated, path):
-        merged = updated["characters"] if isinstance(updated.get("characters"), dict) else updated
-        reset_replaced_voice_lines_locked(manager, config, merged)
-        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
-
     # Only the open book has rendered lines. A saved book's voices are in <name>.voice_config.json.
     folder, name = os.path.split(os.path.abspath(args.config))
     is_open_book = name == "voice_config.json"
-    with lock_book_lines(folder) if is_open_book else contextlib.nullcontext() as manager:
+    if is_open_book:
+        try:
+            from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
+        except ImportError as error:  # the rest of this program needs no package
+            sys.path.append(REPO)
+            from app_venv import get_app_python
+            sys.exit(f"Nothing was changed. --apply needs the app's Python: {get_app_python(REPO)} ({error})")
+
+    def save_and_reset_lines(updated, path):
+        merged = updated["characters"] if isinstance(updated.get("characters"), dict) else updated
+        reset_replaced_voice_lines_locked(lines, config, merged)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+
+    with lock_book_lines(folder) if is_open_book else contextlib.nullcontext() as lines:
         updated = apply_voice_config_update(args.config, apply_reported_merges,
                                             expected=raw, backup_path=backup,
                                             publish=save_and_reset_lines if is_open_book else None)

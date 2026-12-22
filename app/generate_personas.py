@@ -22,8 +22,9 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
+from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
 from voice_candidates import (
+    USED_BY_CATEGORY,
     describe_candidate_transition,
     get_entry_with_current_candidate,
     record_candidate_events,
@@ -896,20 +897,23 @@ def _generate_persona_preview_wav(root, engine, description, ref_text):
     return wav_path
 
 
-def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None):
+def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None, *, recovered=None):
+    """Give a character a new voice. `recovered` is the card the voice goes on, if not the saved one.
+
+    A failed preview makes no new voice, so a character that has one keeps its card (#3674)."""
     try:
         wav_path = _generate_persona_preview_wav(root, engine, description, ref_text)
     except Exception as e:
         from external_tts_design import is_external_design_engine
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
-        voice_entry = voice_config.get(speaker, {})
-        if is_external_design_engine(engine):
-            fallback = {"description": description, "ref_text": ref_text, "persona_status": "generated"}
-        else:
-            fallback = {"type": "design", "description": description, "ref_text": ref_text,
-                        "persona_status": "generated"}
-        voice_entry.update(fallback)
-        voice_config[speaker] = voice_entry
+        card = voice_config.get(speaker, {})
+        # A card without a type speaks as a preset if it has a field that a preset uses.
+        speaks = any(card.get(field) not in (None, "") for field in VOICE_RENDER_IDENTITY_FIELDS
+                     if USED_BY_CATEGORY.get(field, "custom") == "custom")
+        if not (speaks and voice_is_set(card)):
+            fallback = {} if speaks or is_external_design_engine(engine) else {"type": "design"}
+            voice_config[speaker] = {**card, **fallback, "description": description, "ref_text": ref_text,
+                                     "persona_status": "generated"}
         return False
 
     # Persona previews belong to a book, not to the permanent Designer manifest.
@@ -930,7 +934,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         _atomic_json_write({"book_id": book_id, "speaker": speaker,
                             "description": description, "ref_text": ref_text,
                             "preview": relative_path}, os.path.join(preview_dir, "meta.json"), allow_nonatomic_fallback=False)
-        voice_entry = copy.deepcopy(voice_config.get(speaker, {}))
+        voice_entry = copy.deepcopy(recovered or voice_config.get(speaker, {}))
         # The casting library builds the same entry for a persona voice (#1532).
         voice_entry.update(get_persona_clone_entry(relative_path, ref_text, description, speaker))
         # The new voice is saved as a candidate too, so replacing it later
@@ -1296,14 +1300,17 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         print(f"Warning: Empty compiled description for {speaker}, skipping")
         return False
 
-    voice_entry = voice_config.get(speaker, {})
-    voice_entry["persona_ref"] = os.path.relpath(_character_ref_path(ref_dir, speaker), root).replace('\\', '/')
+    previous = voice_config.get(speaker, {})
+    voice_entry = {**previous, "persona_ref":
+                   os.path.relpath(_character_ref_path(ref_dir, speaker), root).replace('\\', '/')}
     voice_config[speaker] = voice_entry
     save_preview = preview_saver if preview_saver is not None else _save_generated_preview
     if book_id is None:
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text)
     else:
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text, book_id=book_id)
+    if not saved and previous and voice_config[speaker] is voice_entry:
+        voice_config[speaker] = previous  # The reference describes a voice that was not made.
     return saved
 
 
@@ -1334,10 +1341,10 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     if recovered_speaker in selected_speakers and isinstance(voice_config.get(recovered_speaker), dict):
         try:
             recovered = get_recovered_persona(voice_config[recovered_speaker], getattr(args, "age_group", ""))
-            voice_config[recovered_speaker] = recovered
             print(f"Using recovered persona for {recovered_speaker}; skipping discovery and compilation.")
             if not _save_generated_preview(root, engine, voice_config, recovered_speaker,
-                                           recovered["description"], recovered["ref_text"], book_id=book_id):
+                                           recovered["description"], recovered["ref_text"], book_id=book_id,
+                                           recovered=recovered):
                 failures.append(recovered_speaker)
         except Exception as error:
             print(f"Recovered persona failed for {recovered_speaker}: {type(error).__name__}")
@@ -2065,7 +2072,6 @@ def main():
                          isinstance(voice_config.get(speaker), dict))
             if recovered:
                 parsed = get_recovered_persona(voice_config[speaker], args.age_group)
-                voice_config[speaker] = parsed
                 print(f"Using recovered persona for {speaker}; skipping the LLM request.")
             else:
                 params = _persona_params(messages[0]["content"], lm_status.get("context_length"),
@@ -2113,7 +2119,8 @@ def main():
 
             # Generate and save voice preview
             if not _save_generated_preview(data_dir, engine, voice_config, speaker, description, ref_text,
-                                           book_id=book_snapshot["book_id"]):
+                                           book_id=book_snapshot["book_id"],
+                                           recovered=parsed if recovered else None):
                 failures.append(speaker)
                 continue
             if args.age_group.strip() and isinstance(voice_config.get(speaker), dict):
