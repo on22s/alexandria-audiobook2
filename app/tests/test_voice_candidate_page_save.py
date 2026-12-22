@@ -234,12 +234,14 @@ class EveryKindOfVoiceTests(VoicesPageCase):
 
     def use_other_voice_after_page_save(self, voices_by_speaker):
         """Every card holds its voice and one more, all already saved. -> the lists after the page
-        save, when another voice is used and the voice it replaces is saved again."""
+        save, when another voice is used and the voice it replaces is saved again. A voice without
+        a seed then gets the random one that it played with (#3746): the page saves that as "-1"."""
         saved = {name: [{**voice, "candidate_id": "own", "saved_at": "2026-12-20T10:00:00Z", "favorite": True}, self.OTHER]
                  for name, voice in voices_by_speaker.items()}
         self.open_book({name: {**copy.deepcopy(voice), "candidates": saved[name], "active_candidate": "own"}
                         for name, voice in voices_by_speaker.items()}, voices_by_speaker)
         self.save_page()
+        saved = {name: [{"seed": "-1", **voice} for voice in voices] for name, voices in saved.items()}
         return saved, {name: self.use("other", name)["candidates"] for name in voices_by_speaker}
 
     def test_a_page_save_does_not_make_another_voice(self):

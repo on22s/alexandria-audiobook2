@@ -278,7 +278,7 @@ class SameVoiceTests(unittest.TestCase):
 
     def test_a_state_keeps_its_own_description_and_gender(self):
         self.assertEqual(voice_candidates.KEPT_BY_STATE,  # what "Use" leaves alone and a voice can carry
-                         set(voice_candidates.get_voice_fields(dict.fromkeys(voices_module._get_candidate_kept_fields("v1")))))
+                         set(voice_candidates.get_voice_fields(dict.fromkeys(voices_module._get_candidate_kept_fields("v1", OLD, self.LORA)))))
         own = {"description": "Teen voice.", "gender": "male"}
         state = {"persona_state": {"version_id": "state_1"}, "age_group": "teen"}
         for voice in (self.LORA, OLD, self.CUSTOM, {**self.LORA, "description": "Warm.", "gender": "female"}):

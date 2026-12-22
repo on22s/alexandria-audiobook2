@@ -103,8 +103,13 @@ from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_
 from voice_collisions import get_timed_voices, require_one_voice_per_person
 from voice_candidates import (
     CANDIDATE_CONTROL,
+    get_card_with_seeds,
     get_entry_using_candidate,
     get_entry_with_current_candidate,
+    get_narrator_selection,
+    get_played_seed,
+    get_version_seed,
+    has_voice_to_save,
     record_candidate_transitions,
     reserve_candidate_event_seqs,
 )
@@ -652,11 +657,13 @@ def get_validated_voice_target(entry, speaker, version_id, book_token):
     return version
 
 
-def _mutate_voice_target(speaker, mutator, version_id=None, book_token=None, *, publish=None):
-    """Apply a card action to exactly one book-bound voice version."""
+def _mutate_voice_target(speaker, mutator, version_id=None, book_token=None, *, publish=None, with_card=False):
+    """Apply a card action to exactly one book-bound voice version.
+
+    `with_card` also gives the mutator the whole card, which it only reads."""
     def apply(entry):
         target = get_validated_voice_target(entry, speaker, version_id, book_token) if version_id else entry
-        mutator(target)
+        mutator(target, entry) if with_card else mutator(target)
     entry, _revision = _mutate_book_voice_entry(speaker, apply, book_token, publish=publish)
     return entry["versions"][version_id] if version_id else entry
 
@@ -980,10 +987,16 @@ async def select_voice_version(speaker: str, version_id: str, request: VoiceBook
             "config": entry, "revision": revision}
 
 
-def _get_candidate_kept_fields(version_id):
-    """Fields a candidate never replaces: a state version keeps its own identity."""
-    return ({"persona_state", "description", "age_group", "gender", "versions", "version_timeline"}
-            if version_id else set())
+def _get_candidate_kept_fields(version_id, entry, candidate):
+    """Fields a candidate never replaces: a state version keeps its own identity.
+
+    A described voice is its description, so that comes with it, and the text it
+    replaces comes back with the voice that had it (#3680)."""
+    if not version_id:
+        return set()
+    kept = {"persona_state", "age_group", "gender", "versions", "version_timeline"}
+    is_described = "design" in (voice_category(entry), voice_category(candidate))
+    return kept if is_described and candidate.get("description") else kept | {"description"}
 
 
 def _validate_candidate_use(speaker, entry, selected):
@@ -1002,9 +1015,9 @@ def _mutate_candidate(speaker, mutator, version_id, book_token):
     transitions = []
     seq_start = [None]
 
-    def apply(entry):
+    def apply(entry, card):
         before = dict(entry)
-        stage, archived = mutator(entry)
+        stage, archived = mutator(entry, card)
         if archived is not None:
             transitions.append(("select_archive_previous", before, archived))
             before = archived
@@ -1014,7 +1027,7 @@ def _mutate_candidate(speaker, mutator, version_id, book_token):
         atomic_json_write(updated, path, allow_nonatomic_fallback=False)
         seq_start[0] = reserve_candidate_event_seqs(root, len(transitions))
 
-    result = _mutate_voice_target(speaker, apply, version_id, book_token, publish=publish)
+    result = _mutate_voice_target(speaker, apply, version_id, book_token, publish=publish, with_card=True)
     record_candidate_transitions(
         root,
         [(stage, before, after, bool(version_id), None,
@@ -1033,10 +1046,10 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
     if control:
         raise HTTPException(status_code=422, detail=(
             "A voice candidate holds a voice only; remove the character fields: " + ", ".join(control)))
-    def add(entry):
+    def add(entry, _card):
         candidate = {**request.config, "candidate_id": request.candidate_id}
         _validate_candidate_use(speaker, entry, get_entry_using_candidate(
-            entry, candidate, _get_candidate_kept_fields(request.version_id)))
+            entry, candidate, _get_candidate_kept_fields(request.version_id, entry, candidate)))
         candidates = [c for c in entry.get("candidates", [])
                       if isinstance(c, dict) and c.get("candidate_id") != request.candidate_id]
         candidates.append(candidate)
@@ -1049,19 +1062,23 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
 @router.post("/api/voices/{speaker}/candidates/{candidate_id}/select", responses=_VOICE_RESPONSES)
 async def select_voice_candidate(speaker: str, candidate_id: str, request: VoiceTargetScope = VoiceTargetScope()):
     await asyncio.to_thread(_require_script_speaker, speaker)
-    def select(entry):
+    def select(entry, card):
         candidate = next((c for c in entry.get("candidates", [])
                           if isinstance(c, dict) and c.get("candidate_id") == candidate_id), None)
         if candidate is None:
             raise HTTPException(status_code=404, detail="Voice candidate not found")
         # Save the voice being replaced first, so "Use" can never lose it -
-        # including voices made before every voice was saved (#1297).
-        entry["candidates"] = get_entry_with_current_candidate(entry).get(
+        # including voices made before every voice was saved (#1297). The voices
+        # that play with the seed in use keep it when the new voice has its own.
+        seed = get_version_seed(speaker, card, request.version_id) if request.version_id else get_played_seed(entry)
+        entry["candidates"] = get_entry_with_current_candidate(entry, any_preset=has_voice_to_save(entry)).get(
             "candidates", entry.get("candidates", []))
+        entry.update(get_card_with_seeds(
+            speaker, entry, candidate.get("seed", seed), get_narrator_selection(speaker, entry), seed))
         # The card takes exactly the candidate's voice (no fields left over from
         # the previous one); a state version keeps its own identity fields.
         archived = dict(entry)
-        selected = get_entry_using_candidate(entry, candidate, _get_candidate_kept_fields(request.version_id))
+        selected = get_entry_using_candidate(entry, candidate, _get_candidate_kept_fields(request.version_id, entry, candidate))
         _validate_candidate_use(speaker, entry, selected)
         entry.clear()
         entry.update(selected)
@@ -1075,7 +1092,7 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
 @router.delete("/api/voices/{speaker}/candidates/{candidate_id}", responses=_VOICE_RESPONSES)
 async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Optional[str] = None, book_token: Optional[str] = None):
     await asyncio.to_thread(_require_script_speaker, speaker)
-    def remove(entry):
+    def remove(entry, _card):
         candidates = entry.get("candidates") or []
         if not any(isinstance(c, dict) and c.get("candidate_id") == candidate_id for c in candidates):
             raise HTTPException(status_code=404, detail="Voice candidate not found")
@@ -4103,10 +4120,21 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     style = (suggestion.get("character_style") or "").strip()[:500]
                     cfg = dict(voice_config.get(character) or {})
                     override = get_masking_voice_overrides(character, cfg)
+                    if override and not clear_overrides:
+                        blocked.append(override)
+                        continue
+                    # Stable per character, so a voice is one draw for the
+                    # whole book rather than a fresh draw per line.
+                    seed = str(character_voice_seed(character))
+                    # Save the voice being replaced, as "Use" does (#3745). Those
+                    # that play with its seed keep it (#3746).
+                    if not isinstance(cfg.get("candidates") or [], list):
+                        raise HTTPException(status_code=409, detail=(
+                            f"The saved voices of '{character}' are damaged, so no voice was changed. "
+                            "Restore voice_config.json from a backup, then apply the suggestion again."))
+                    cfg = get_card_with_seeds(character, get_entry_with_current_candidate(
+                        cfg, any_preset=has_voice_to_save(cfg)), seed, "global")
                     if override:
-                        if not clear_overrides:
-                            blocked.append(override)
-                            continue
                         # Confirmed: make the suggestion effective. Saved
                         # versions stay as history; only what selects
                         # another voice is cleared (the one shared verdict
@@ -4133,9 +4161,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         "adapter_path": (f"builtin_lora/{adapter_id}" if candidate["type"] == "builtin_lora"
                                          else f"lora_models/{adapter_id}"),
                         "character_style": style,
-                        # Stable per character, so a voice is one draw for the
-                        # whole book rather than a fresh draw per line.
-                        "seed": str(character_voice_seed(character)),
+                        "seed": seed,
                         **get_trait_assignment_metadata(suggestion),
                     })
                     cfg["persona_voice_audit"] = {
