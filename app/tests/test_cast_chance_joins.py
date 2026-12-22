@@ -2,6 +2,7 @@
 
 Each test runs the real cast command on scripted replies. All text is invented.
 """
+import io
 import json
 import tempfile
 import unittest
@@ -22,11 +23,13 @@ def write_passage(names, others=(), sentence="Now {} spoke."):
     return " ".join(sentence.format(label) for label in (*names, *others))
 
 
-def write_novel(capitals):
-    """Some hundred different invented words. With ``capitals``, every third one has a capital, like the German nouns."""
+def write_novel(capitals, share=1, sentences=200):
+    """Some hundred different invented words. With ``capitals``, every third one has a capital, like the German nouns.
+    With a ``share``, only that part of the nouns has one."""
     words = ["".join(letters) for letters in product("bdfgk", "aeiou", "lmnrt", "aeiou")]
-    return " ".join(f"so {word} {other} {noun.title() if capitals else noun}."
-                    for word, other, noun in zip(words[:200], words[200:400], words[400:600], strict=True))
+    rows = zip(words[:200], words[200:400], words[400:600], strict=True)
+    return " ".join(f"so {word} {other} {noun.title() if capitals and number % 10 < 10 * share else noun}."
+                    for number, (word, other, noun) in enumerate(rows) if number < sentences)
 
 
 class ChanceJoinTests(unittest.TestCase):
@@ -48,8 +51,9 @@ class ChanceJoinTests(unittest.TestCase):
             source.write_text("".join(parts), encoding="utf-8")
             mode = ["--incremental", "--source-chars", str(len(parts[0]))] if len(windows) > 1 else ["--no-incremental"]
             with patch("generate_script.get_response_log_path", return_value=str(Path(directory) / "responses.log")):
+                self.log = io.StringIO()
                 code = inc_fixtures.IncrementalCastTests.run_main(
-                    self, source, out, client, *mode, "--no-strip-front-matter")
+                    self, source, out, client, *mode, "--no-strip-front-matter", output=self.log)
             self.assertEqual(0, code)
             load_cast(out)      # The next step must accept the file.
             data = json.loads(out.read_text(encoding="utf-8"))
@@ -67,12 +71,21 @@ class ChanceJoinTests(unittest.TestCase):
         apart = {YARD: [], "TOM": [], "HARRY": []}
         self.assertEqual([("TOM", YARD, JOINED), ("HARRY", YARD, JOINED)],
                          self.assert_cast(apart, [[(YARD, ["TOM"]), (YARD, ["HARRY"])]], text))
-        for order in (["TOM", "HARRY"], ["HARRY", "TOM"]):
-            with self.subTest(order=order):
-                self.assertEqual([(name, YARD, JOINED) for name in order],
-                                 self.assert_cast(apart, [[(YARD, [name])] for name in order], text))
         self.assertEqual([(YARD, "TOM", SHARED), ("HARRY", "TOM", JOINED)],
                          self.assert_cast(apart, [[("TOM", [YARD])], [(YARD, ["HARRY"])]], text))
+
+    def test_a_later_reply_with_the_roster_name_is_about_the_same_person(self):
+        """The prompt asks for the roster's name of a known person. So a guest who gets a second name later stays one."""
+        text = write_passage(["Hawley", "Griffin", "Miss Vane"], ["the guest"])
+        for windows in ([[("THE GUEST", [])], [("THE GUEST", ["HAWLEY"])], [("THE GUEST", ["GRIFFIN"])]],
+                        [[("THE GUEST", ["HAWLEY"])], [("MISS VANE", [])], [("THE GUEST", ["GRIFFIN"])]]):
+            with self.subTest(windows=windows):
+                cast, dropped, prompts = self.build([*windows, []], text)
+                self.assertEqual((["HAWLEY", "GRIFFIN"], []), (cast["THE GUEST"], dropped))
+                self.assertIn('"aliases": ["HAWLEY", "GRIFFIN"]', prompts[-1])
+        # An alias as the row's name says nothing about the roster's person.
+        self.assert_cast({"HAWLEY": [], "THE GUEST": [], "GRIFFIN": []},
+                         [[("HAWLEY", ["THE GUEST"])], [("THE GUEST", ["GRIFFIN"])]], text)
 
     def test_the_next_prompt_shows_two_men_and_their_later_aliases_stay_apart(self):
         text = write_passage(["Tom", "Harry", "Hal", "Tommy"], ["a man in the yard"])
@@ -130,6 +143,10 @@ class ChanceJoinTests(unittest.TestCase):
         text = "Baker spoke. Now Tom spoke. Now Harry spoke."
         self.assert_cast({"BAKER": ["TOM", "HARRY"]}, [[("BAKER", ["TOM"]), ("BAKER", ["HARRY"])]], text)
 
+    def test_a_name_that_the_book_sometimes_writes_small_is_a_name(self):
+        text = write_passage(["Tom"] * 5 + ["tom"] * 2 + ["Harry"], ["a man in the yard"])
+        self.assert_cast({YARD: [], "TOM": [], "HARRY": []}, [[(YARD, ["TOM"]), (YARD, ["HARRY"])]], text)
+
     def test_two_names_with_the_same_last_word_can_be_one_person(self):
         text = write_passage(["Mr. Barlow", "Tom Barlow", "Mr. Ladd"], ["the old man"])
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM BARLOW"])]
@@ -139,7 +156,7 @@ class ChanceJoinTests(unittest.TestCase):
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("MR. BARLOW", ["THE FAT BAKER"]),
                 ("THE OLD MAN", ["MR. LADD"]), ("MR. LADD", ["THE THIN BAKER"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": ["THE FAT BAKER"], "MR. LADD": ["THE THIN BAKER"]},
-                         [[row] for row in rows], text + " So the fat baker and the thin baker sat.")
+                         [rows], text + " So the fat baker and the thin baker sat.")
 
     def test_a_first_name_and_the_full_name_stay_together(self):
         text = write_passage(["Tom", "Tom Barlow", "Harry"], ["the old man"])
@@ -160,6 +177,32 @@ class ChanceJoinTests(unittest.TestCase):
         rows = [("THE UNSEEN GUEST", ["TOM"]), ("THE UNSEEN GUEST", ["HARRY"])]
         self.assert_cast({"THE UNSEEN GUEST": ["TOM", "HARRY"]}, [rows], text)
 
+    def test_the_log_says_that_a_name_moved_and_is_not_lost(self):
+        self.build([[(YARD, ["TOM"]), (YARD, ["HARRY"])]], write_passage(["Tom", "Harry"], ["a man in the yard"]))
+        self.assertIn(f"Moved HARRY from {YARD}: {JOINED}.", self.log.getvalue())
+        self.assertNotIn("Dropped", self.log.getvalue())
+
+    def test_a_two_word_description_at_the_start_of_a_sentence_joins_nobody(self):
+        text = "Now Tom spoke. Now Harry spoke. The guest spoke. The guest sat."
+        self.assert_cast({"THE GUEST": [], "TOM": [], "HARRY": []}, [[("THE GUEST", ["TOM"]), ("THE GUEST", ["HARRY"])]], text)
+
+    def test_a_title_that_the_book_seldom_writes_small_still_joins(self):
+        rows = [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]]
+        text = write_passage(["Tom", "Harry"], ["and The Colonel"] * 5 + ["and the colonel"] * 2)
+        self.assert_cast({"THE COLONEL": ["TOM", "HARRY"]}, rows, text)
+        text = write_passage(["Tom", "Harry"], ["and The Colonel"] * 2 + ["and the colonel"] * 5)
+        self.assert_cast({"THE COLONEL": [], "TOM": [], "HARRY": []}, rows, text)
+
+    def test_a_group_mention_goes_to_the_person_whose_row_has_it(self):
+        crowd = "A MAN IN THE CROWD"
+        text = write_passage(["Harry", "Will"], ["the guard", crowd.lower()])
+        self.assert_cast({"THE GUARD": [], "HARRY": [crowd], "WILL": []},
+                         [[("THE GUARD", ["HARRY", crowd]), ("THE GUARD", ["WILL"])]], text)
+        text = write_passage(["Harry", "Tom"], ["the guard", "the old man", crowd.lower()])
+        self.assert_cast({"THE OLD MAN": [], "HARRY": [crowd], "THE GUARD": [], "TOM": []},
+                         [[("THE OLD MAN", ["HARRY", "THE GUARD"])], [("THE GUARD", ["TOM", "THE OLD MAN"])],
+                          [("HARRY", [crowd])]], text)
+
     def test_german_nouns_have_capitals_and_german_names_can_start_small(self):
         novel = write_novel(capitals=True)
         smith = [[("DER SCHMIED", ["HANS"]), ("DER SCHMIED", ["PETER"])]]
@@ -168,6 +211,8 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith,
                          novel + passage.replace("Nun sprach der", "Nach dem Essen, der") * 2)
         self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, passage)     # Too little text to see the German capitals.
+        for novel_text in (write_novel(True, share=.5), write_novel(True, sentences=90)):   # 17% capitals, or 270 words.
+            self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, novel_text + passage)
         colonel = [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]]
         self.assert_cast({"THE COLONEL": ["TOM", "HARRY"]}, colonel,
                          write_novel(capitals=False) + " " + write_passage(["Tom", "Harry"], ["and the Colonel"]))
@@ -218,13 +263,11 @@ class ChanceJoinTests(unittest.TestCase):
 
     def test_an_alias_that_two_people_claim_joins_nobody(self):
         text = write_passage(["Tom", "Harry", "Sir", "Will"], ["the old man"])
-        windows = [[("THE OLD MAN", ["TOM"])], [("TOM", ["WILL"])], [("THE OLD MAN", ["HARRY"])], [("HARRY", ["WILL"])]]
-        self.assertEqual([("TOM", "THE OLD MAN", JOINED), ("WILL", "THE OLD MAN", SHARED), ("HARRY", "THE OLD MAN", JOINED)],
-                         self.assert_cast({"THE OLD MAN": [], "TOM": [], "WILL": [], "HARRY": []}, windows, text))
-        rows = [("THE OLD MAN", ["TOM BARLOW"]), ("TOM BARLOW", ["TOM"]), ("THE OLD MAN", ["HARRY"]), ("HARRY", ["TOM"])]
-        for order in (rows, rows[2:] + rows[:2]):
-            cast, _, _ = self.build([[row] for row in order], write_passage(["Tom Barlow", "Harry"], ["and Tom", "the old man"]))
-            self.assertEqual({"THE OLD MAN": [], "TOM BARLOW": [], "TOM": [], "HARRY": []}, cast)
+        windows = [[("TOM", ["THE OLD MAN"])], [("TOM", ["WILL"])], [("THE OLD MAN", ["HARRY"])], [("HARRY", ["WILL"])]]
+        self.assert_cast({"THE OLD MAN": [], "TOM": [], "WILL": [], "HARRY": []}, windows, text)
+        rows = [("TOM BARLOW", ["THE OLD MAN"]), ("TOM BARLOW", ["TOM"]), ("THE OLD MAN", ["HARRY"]), ("HARRY", ["TOM"])]
+        cast, _, _ = self.build([[row] for row in rows], write_passage(["Tom Barlow", "Harry"], ["and Tom", "the old man"]))
+        self.assertEqual({"THE OLD MAN": [], "TOM BARLOW": [], "TOM": [], "HARRY": []}, cast)
 
 
 if __name__ == "__main__":

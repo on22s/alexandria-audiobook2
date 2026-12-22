@@ -1613,8 +1613,8 @@ def _finalize_whole_book_cast(cast, text):
         dropped.append((alias, owner, reason))
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
-    final_cast, dropped = get_cast_without_chance_joins(final_cast, dropped, [cast], text)
     final_cast, dropped = get_cast_with_held_aliases(final_cast, dropped, [cast])
+    final_cast, dropped = get_cast_without_chance_joins(final_cast, dropped, [cast], text)
     return final_cast, dropped, private_unattested, refused_names
 
 
@@ -1644,7 +1644,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                                     get_suspect_prompt_tokens_message, get_usage_count)
     from cast_list_settings import get_cast_list_settings
     get_cast_list_settings({}, incremental=True, source_chars=source_chars, max_tokens=max_tokens)
-    cast, windows, dropped, replies = [], [], [], []
+    cast, windows, dropped, replies, evidence = [], [], [], [], []
     contested = frozenset()
     contested_labels = {}
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -1662,7 +1662,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0}})
             continue
         # If the prompt shows a wrong join, the model can repeat it. A later reply must not become proof of it.
-        roster, _ = get_cast_without_chance_joins(cast, [], replies, text)
+        roster, _ = get_cast_without_chance_joins(cast, [], evidence, text)
         prompt = build_incremental_prompt(part, roster, instruction=instruction)
         messages = [{"role": "user", "content": prompt}]
         report(f"Cast window {len(windows) + 1}/{count}: source {start}:{end}; "
@@ -1713,6 +1713,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 break
             continue
         replies.append(contribution)
+        # The prompt asks for the roster's name of a person it already has. So such a row is about that person (#3720).
+        shown = {get_speaker_identity_key(row["name"]): row["aliases"] for row in roster}
+        evidence.append([{**row, "aliases": [*row["aliases"], *shown.get(get_speaker_identity_key(row["name"]), ())]}
+                         for row in contribution])
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             contribution, part, prior_keys=prior_keys, contested=contested)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
@@ -1759,8 +1763,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                            if suspect else {})})
     if contested_out is not None:
         contested_out.update(contested_labels)
-    cast, dropped = get_cast_without_chance_joins(cast, dropped, replies, text)
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies)
+    cast, dropped = get_cast_without_chance_joins(cast, dropped, evidence, text)
     return cast, windows, dropped
 
 
@@ -2029,7 +2033,8 @@ def main(argv=None):
         print(f"Dropped {len(private_dropped)} unattested cast alias(es).")
     for alias, name, reason in dropped:
         if not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
-            _print_safe(f"Dropped alias {alias} from {name}: {reason}.")
+            verb = "Moved" if reason == _DESCRIPTION_JOIN_REASON else "Dropped alias"
+            _print_safe(f"{verb} {alias} from {name}: {reason}.")
     _print_safe(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0
 
