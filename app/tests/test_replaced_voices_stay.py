@@ -117,10 +117,11 @@ class SuggestionTests(VoiceCase):
         self.assertEqual(man, self.read_card("NARRATOR")["versions"]["man"])
 
     def test_a_voice_with_damaged_parts_is_saved_as_it_is(self):
-        for damaged in ({"description": ["Low."]}, {"character_style": 5}, {"candidates": [5, {**TENOR, "candidate_id": [None]}]}):
+        for damaged in ({"description": ["Low."]}, {"description": ["Low."], "character_style": ""}, {"character_style": 5},
+                        {"versions": "x"}, {"versions": [5]}, {"candidates": [5, {**TENOR, "candidate_id": [None]}]}):
             with self.subTest(damaged):
                 card = {**ERIC, "seed": 5, "character_style": "soft", **damaged}
-                self.assertEqual({key: value for key, value in card.items() if key != "candidates"}, {
+                self.assertEqual({key: value for key, value in card.items() if key not in ("candidates", "versions")}, {
                     key: value for key, value in self.apply_over(card)["candidates"][-1].items() if key not in ("candidate_id", "saved_at")})
 
     def test_a_voice_that_cannot_be_saved_is_not_replaced(self):
@@ -191,7 +192,7 @@ class UseTests(VoiceCase):
     def test_damaged_parts_of_a_card_do_not_stop_use(self):
         """A route that worked with them before still works, and it leaves them as they are."""
         for damaged in ({"version_timeline": [None, 5, {"from_index": "x", "version_id": "old"}]},
-                        {"versions": {"old": 5, "new": None}}, {"seed": "loud"}):
+                        {"version_timeline": "x"}, {"version_timeline": {"a": 5}}, {"versions": {"old": 5, "new": None}}, {"seed": "loud"}):
             with self.subTest(damaged):
                 card = {**BASS, "seed": 5, "candidates": [self.TENOR_7, 5], **damaged}
                 self.config.write_text(json.dumps({"ANNA": card}), encoding="utf-8")
@@ -252,7 +253,7 @@ class StateTests(VoiceCase):
                 ("an adapter without a text over a described voice", get_design("A teen voice."), TENOR)):
             with self.subTest(label):
                 scope = self.open_state({**own, "candidates": [saved("chosen", chosen)]})
-                self.assertEqual("A teen voice.", self.use_on_state("chosen", scope)["description"])
+                self.assertEqual("A teen voice.", self.use_on_state("chosen", scope).get("description"))
 
     def test_adding_a_described_voice_to_a_state_checks_its_own_text(self):
         scope = self.open_state(self.LOW)
