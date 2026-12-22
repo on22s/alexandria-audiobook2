@@ -32,10 +32,13 @@ from fastapi import BackgroundTasks
 import numpy as np
 import soundfile as sf
 
-import alexandria_preparer_rocm_compatible as preparer
+from benchmark_execution import BENCHMARK_STATE
 import benchmark_fixtures
-import core
+import benchmark_runner
+import core  # Its imports put the repository root on sys.path, which the preparer needs.
+import alexandria_preparer_rocm_compatible as preparer
 import dedup_benchmark
+import export_benchmark
 import lmstudio_settings
 from routers import lora
 import subprocess_ownership as ownership
@@ -75,6 +78,8 @@ def get_child_report():
     environment = {**os.environ, CHILD_MARK: '1', 'LC_ALL': 'C',
                    'PYTHONUTF8': '0', 'PYTHONCOERCECLOCALE': '0'}
     environment.pop('PYTHONIOENCODING', None)
+    # The unit job and the Windows job set no PYTHONPATH, and the preparer is in the repository root.
+    environment['PYTHONPATH'] = os.pathsep.join((str(APP), str(ROOT)))
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder, 'report.json')
         code = 'import sys; from tests import test_legacy_text_encoding as t; t.run_legacy_classes(sys.argv[1])'
@@ -581,6 +586,37 @@ class TaskkillTests(TextFolderCase):
                         ownership.terminate_windows_process_tree(101, force=True)
                 kept = getattr(raised.exception.__cause__, 'stderr', None) or ''
                 self.assertTrue(kept.startswith(reason), ascii(kept))
+
+
+@in_legacy_child
+class BenchmarkTests(TextFolderCase):
+    def test_the_m4b_benchmark_reads_a_chapter_title(self):
+        media = {'streams': [{'codec_name': 'aac'}], 'format': {'duration': '1.0'},
+                 'chapters': [{'start_time': '0', 'end_time': '1', 'tags': {'title': SENTENCE}}]}
+        fixture = {'chunks': [], 'audio_sha256': {}, 'per_chunk_chapters': False}
+
+        def merge(manager, **_options):
+            Path(manager.root_dir, 'audiobook.m4b').write_bytes(b'book')
+            return True, ''
+        self.patch(export_benchmark.ProjectManager, 'merge_m4b', merge)
+        with answer_commands(lambda _command: (json.dumps(media, ensure_ascii=False).encode('utf-8'), b'', 0)):
+            try:
+                result = export_benchmark.execute_payload(
+                    {'stage': 'm4b_export', 'fixture': fixture, 'source_root': str(self.root)})
+            except UnicodeDecodeError as error:
+                self.fail(f'The benchmark stopped: {error}')
+        self.assertEqual(('passed', SENTENCE), (result['status'], result['media']['chapters'][0]['tags']['title']))
+
+    def test_a_login_banner_does_not_stop_a_remote_benchmark(self):
+        folder = '/tmp/alexandria-dedup.abcdefghij'
+        token = BENCHMARK_STATE.set({'cancel': False})  # A benchmark that the app started.
+        self.addCleanup(BENCHMARK_STATE.reset, token)
+        with answer_commands(lambda _command: (f'\u2554\u2550\u2557\n{folder}\n'.encode('utf-8'), UNREADABLE, 0)):
+            try:
+                created = benchmark_runner.create_remote_benchmark_dataset_directory('box', 'dedup')
+            except UnicodeDecodeError as error:
+                self.fail(f'The benchmark stopped: {error}')
+        self.assertEqual(folder, created)
 
 
 DEDUP_STAND_IN = '''
