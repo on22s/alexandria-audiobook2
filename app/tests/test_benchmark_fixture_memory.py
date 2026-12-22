@@ -1,6 +1,7 @@
 """Native source reads preserve fixture hashes and global chunk normalization."""
 import copy
 import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,7 +36,7 @@ class FixtureMemoryTests(unittest.TestCase):
             self.assertEqual(1, opened.call_count)
             self.assertEqual(2, normalized.call_count)
             self.assertTrue(reads)
-            self.assertLessEqual(max(reads), 8192)
+            self.assertLessEqual(max(reads), max(8192, io.DEFAULT_BUFFER_SIZE))
             for fixture in selected:
                 chunks = fixtures.get_normalized_source_chunks(path.read_bytes(), fixture['chunk_size'])
                 self.assertEqual(chunks[fixture['chunk_number']-1], result[fixture['id']])

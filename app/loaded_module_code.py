@@ -75,6 +75,11 @@ def get_loaded_code_identity(code):
                     members.append(member.digest())
                 for member in sorted(members):
                     write(sink, b'member', member)
+        elif kind is slice:
+            # Python 3.14 keeps a constant slice such as x[1:3] as one constant.
+            write(sink, b'slice')
+            for item in (value.start, value.stop, value.step):
+                visit(item, sink, depth + 1)
         elif kind is CodeType:
             write(sink, b'code-v1')
             # Each position has a fixed meaning; missing newer-Python fields

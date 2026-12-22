@@ -91,7 +91,7 @@ cards[1].fields['.ref-audio'].value = 'edited-teen.wav';
 cards[1].fields['.persona-description'].value = 'edited teen persona';
 cards[1].fields['.voice-seed'].value = '0';
 const collected = context.collectVoiceConfig()[name];
-assert.equal(collected.ref_audio, 'base.wav');
+assert(!('ref_audio' in collected), 'a voice that nobody edited is left out, so the save keeps it');
 assert.equal(collected.versions.state_0.ref_audio, 'edited-teen.wav');
 assert.equal(collected.versions.state_0.description, 'edited teen persona');
 assert.equal(collected.versions.state_0.seed, '0');

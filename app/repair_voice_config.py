@@ -29,10 +29,11 @@ WHAT THIS DOES NOT DO. It does not stop the duplicates being recreated.
 the annotator emitted, so a later persona run can reintroduce the split. Fixing
 that means canonicalising at write time and is a separate change.
 """
-import argparse, collections, copy, json, os, sys, time
+import argparse, collections, contextlib, copy, json, os, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from utils import atomic_json_write
 from voice_config_store import apply_voice_config_update
 
 DEFAULT_CONFIG = os.path.join(REPO, "voice_config.json")
@@ -351,8 +352,26 @@ def main():
             updated = apply_merges(current, splits, args.force_ambiguous)
         return updated
 
-    updated = apply_voice_config_update(args.config, apply_reported_merges,
-                                        expected=raw, backup_path=backup)
+    # Only the open book has rendered lines. A saved book's voices are in <name>.voice_config.json.
+    folder, name = os.path.split(os.path.abspath(args.config))
+    is_open_book = name == "voice_config.json"
+    if is_open_book:
+        try:
+            from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
+        except ImportError as error:  # the rest of this program needs no package
+            sys.path.append(REPO)
+            from app_venv import get_app_python
+            sys.exit(f"Nothing was changed. --apply needs the app's Python: {get_app_python(REPO)} ({error})")
+
+    def save_and_reset_lines(updated, path):
+        merged = updated["characters"] if isinstance(updated.get("characters"), dict) else updated
+        reset_replaced_voice_lines_locked(lines, config, merged)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+
+    with lock_book_lines(folder) if is_open_book else contextlib.nullcontext() as lines:
+        updated = apply_voice_config_update(args.config, apply_reported_merges,
+                                            expected=raw, backup_path=backup,
+                                            publish=save_and_reset_lines if is_open_book else None)
     saved_config = updated["characters"] if isinstance(updated.get("characters"), dict) else updated
     merged_lines = sum(line_counts.get(key, 0) for key in config
                        if voice_signature(entry_of(config, key)) !=
