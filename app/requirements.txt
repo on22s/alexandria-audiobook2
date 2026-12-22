@@ -96,6 +96,13 @@ anyio>=4.14.2
 msgpack>=1.2.1
 multidict>=6.9.1
 fsspec>=2026.6.0
+# These three matter to an existing app/env: a rerun of the installer keeps an
+# old transitive version unless a floor rules it out. certifi before 2026.10.18
+# trusts a CA with compromised keys, and brotli before 1.2.1 can write out of
+# bounds while requests decodes a compressed reply.
+certifi>=2026.10.18
+brotli>=1.2.1
+setuptools>=84.1.0
 
 # Audiobookshelf delivery (issue #1727) stores its API key in the OS credential
 # store via keyring. The module imports it lazily and fails closed (explicit
