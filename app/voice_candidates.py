@@ -120,12 +120,13 @@ def is_same_voice(saved, card):
     return not get_changed_voice_fields(saved, card)
 
 
-def get_voice_candidate(entry):
+def get_voice_candidate(entry, *, any_preset=False):
     """-> the voice `entry` holds now as a saved candidate, or None when no voice is set.
 
+    A bare preset counts as no voice (`voice_is_set`), unless `any_preset` is true.
     The id is a hash of the voice itself, so saving the same voice twice gives
     the same id and never duplicates it. The fields are stored as the card has them."""
-    if not isinstance(entry, dict) or not voice_is_set(entry):
+    if not isinstance(entry, dict) or not (any_preset or voice_is_set(entry)):
         return None
     snapshot = copy.deepcopy(get_voice_fields(entry))
     identity = json.dumps([get_voice_identity(entry), bool(get_refused_fields(entry))],
@@ -138,13 +139,13 @@ def get_saved_at(now=None):
     return (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def get_entry_with_current_candidate(entry, now=None):
+def get_entry_with_current_candidate(entry, now=None, *, any_preset=False):
     """-> a copy of `entry` whose current voice is among its candidates and active.
 
     A voice already saved keeps its place and its saved_at time (the list is in
     saving order); a newly saved one records when (#1298). An entry with no
     voice comes back unchanged."""
-    candidate = get_voice_candidate(entry)
+    candidate = get_voice_candidate(entry, any_preset=any_preset)
     if candidate is None:
         return copy.deepcopy(entry)
     updated = copy.deepcopy(entry)
@@ -155,7 +156,10 @@ def get_entry_with_current_candidate(entry, now=None):
     saved = min((item for item in candidates if is_same_voice(item, entry)),
                 key=lambda item: item.get("candidate_id") != entry.get("active_candidate"), default=None)
     if saved is None:
-        saved = {**candidate, "saved_at": get_saved_at(now)}
+        # A cast writes the seed of the card into a saved voice (#3673), so another voice can have this id.
+        taken, name = {item.get("candidate_id") for item in candidates}, candidate["candidate_id"]
+        free = next(new for new in (name, *(f"{name}-{n}" for n in range(2, len(taken) + 3))) if new not in taken)
+        saved = {**candidate, "candidate_id": free, "saved_at": get_saved_at(now)}
         candidates.append(saved)
     updated["candidates"] = candidates
     updated["active_candidate"] = saved["candidate_id"]
