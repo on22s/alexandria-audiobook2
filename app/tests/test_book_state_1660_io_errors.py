@@ -209,6 +209,8 @@ class UnreadablePathTests(unittest.TestCase):
         books._validate_stream_target(row, target, None, budget)    # nothing there: accepted
         self.assertEqual(target, books._get_path(self.root, row['path']))
         target.write_bytes(b'book')
+        with self.assertRaisesRegex(ValueError, 'changed during stream staging'):
+            books._validate_stream_target(row, target, None, budget)    # something appeared: refused
         with self.deny(target.parent):
             with self.assertRaisesRegex(ValueError, 'could not be read') as caught:
                 books._validate_stream_target(row, target, None, budget)
@@ -225,7 +227,9 @@ class UnreadablePathTests(unittest.TestCase):
                 link = self.root / name
                 link.symlink_to(self.root / destination)
                 with self.assertRaisesRegex(ValueError, 'changed during stream staging'):
-                    books._validate_stream_target({'path': name, 'existed': existed}, link, None,
+                    # With its own version, so the version check cannot refuse it first.
+                    books._validate_stream_target({'path': name, 'existed': existed}, link,
+                                                  books._book_target_version(link),
                                                   books._BookScanBudget(1024, 8, None))
                 with self.assertRaisesRegex(ValueError, 'Unsafe book artifact path'):
                     books._get_path(self.root, name)
@@ -240,6 +244,17 @@ class UnreadablePathTests(unittest.TestCase):
         for name in files:
             with self.subTest(name), self.deny(self.root / name), self.assertRaises(PermissionError):
                 books.get_book_snapshot(self.root, allow_missing_script=True)
+
+    @unittest.skipIf(os.name == 'nt', 'needs a symlink')
+    def test_a_broken_link_or_a_file_as_parent_is_still_missing(self):
+        (self.root / 'file').write_bytes(b'book')
+        self.assertIsNone(books._get_book_path_info(self.root / 'file' / 'under'))
+        for name in ('state.json', 'annotated_script.json', 'voice_config.json'):
+            (self.root / name).symlink_to(self.root / 'none')
+        empty = books.get_book_snapshot(self.root, allow_missing_script=True)
+        self.assertEqual((None, {}, 'active_book'), (empty['script_bytes'], empty['voices'], empty['book_id']))
+        with self.assertRaises(FileNotFoundError):
+            books.get_book_snapshot(self.root)
 
     @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0,
                      'needs folder permissions that apply to this user')

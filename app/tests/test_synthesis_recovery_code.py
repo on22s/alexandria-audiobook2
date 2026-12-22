@@ -204,6 +204,7 @@ print(json.dumps({'module': module_sha, 'callable': callable_sha}, sort_keys=Tru
         self.assertEqual(len(parts), len(set(digests)))
         self.assertEqual(digests[0], digest(slice(1, 3)))
         self.assertNotIn(digest((1, 3, None)), digests)            # a tuple is another constant
+        self.assertNotEqual(digest(slice(1, 3), 5), digest(1, slice(3, None, 5)))
         get_loaded_code_identity(compile('def cut(x):\n return x[1:3]\n', 'fixture.py', 'exec'))
 
     def test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import(self):
