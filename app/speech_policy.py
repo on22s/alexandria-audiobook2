@@ -241,7 +241,12 @@ _CONTEXT_CHARS = 64
 _SPEECH_MARKS = STOP_MARKS + "\"'“”‘’«»„‚‹›「」『』"
 _COMMA_RE = re.compile("[,;!?…，、；。！？]")
 _NUMBER_RE = re.compile(r"\d|第[一二三四五六七八九十百千]")
+# "3.", "III." and "Chapter 3." are titles. "Not I." is speech.
+_NUMBERED_TITLE_RE = re.compile(r"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{2,}|第\w+)|[IVXLC])[.。]")
+_EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
 _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
+# "*Emma", "_“Emma”_" and "(*Emma*)" are italics, but "~*~Emma~*~" is set off.
+_ITALIC_TEXT_RE = re.compile(r"""["'“‘«„¿¡(\[「『….—─]*[^\W_]""")
 
 
 def _is_dash_run(run):
@@ -261,10 +266,23 @@ def _get_title_dashes(line):
     first, last = runs[0], runs[-1]
     around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
     if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
-            or FINISHED_SENTENCE_RE.search(title)):
+            or FINISHED_SENTENCE_RE.search(title) and not _NUMBERED_TITLE_RE.fullmatch(title.strip())):
         return ()
     is_set_off = all(space or len(run[2]) > 2 for run, space in ((first, first[3]), (last, last[1])))
     if (_DASH_RE.search(title) or not is_set_off and _COMMA_RE.search(title)) and not _NUMBER_RE.search(title):
+        return ()
+    return first.start(2), last.start(2)
+
+
+def _get_title_signs(line):
+    """Return where the two runs of other signs around a title start, or nothing: "[◆ The Gate ◆]", "~*~ 3 ~*~"."""
+    runs = [run for run in _SIGN_RUN_RE.finditer(line) if not _is_dash_run(run)]
+    if len(runs) < 2:
+        return ()
+    first, last = runs[0], runs[-1]
+    around = line[:first.start(2)] + line[last.end(2):]
+    if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
+            or first[2][-1] in "*_" and _ITALIC_TEXT_RE.match(line, first.end(2))):
         return ()
     return first.start(2), last.start(2)
 
@@ -275,30 +293,33 @@ def _has_opener(line, marks, end):
     return start >= 0 and bool(_OPENED_TEXT_RE.match(line, start + len(marks)))
 
 
-def _get_sign_reading(line, run, title_dashes):
+def _get_sign_reading(line, run, title_signs):
     """Return what to write for a run of signs in a line with words, or None when it is a divider.
 
     A sign is no divider when a stop or a closing mark after it belongs to the
     text before it (#3793). Otherwise it depends on the sign:
 
-    - Books write a dash with one or two drawn signs. The runs around a title
-      are dividers, and so is a longer row that stands free at a line edge or
-      after a finished sentence.
+    - The runs around a title are dividers.
+    - Books write a dash with one or two drawn signs. A longer row is a divider
+      when it stands free at a line edge or after a finished sentence.
     - Stars and underscores that touch text open or close italics, or point to
       a note (#3794). Free ones divide unless the sentence runs on after them.
     - Every other sign divides, unless it stands inside a word or a name.
     """
+    if run.start(2) in title_signs:
+        return None
     space, signs, gap = run.groups()
     is_dash, is_mark = _is_dash_run(run), signs[0] in "*_"
     before = line[max(0, run.start() - _CONTEXT_CHARS):run.start()].rstrip("*_")  # "_He left!_" ends a sentence
     after = line[run.end(3):run.end(3) + _CONTEXT_CHARS]
+    if not is_dash and _EMOJI_PAIR_RE.match(before[-1:] + after[:1]):
+        return None  # Without the sign, "★·★" is a row of emoji, and the voice loses both stars.
     is_free_before, is_free_after = bool(space or not before), bool(gap or not after)
     is_joined = get_marks_end(before + gap + after, len(before)) > len(before)
     is_between = not before or not after or bool(FINISHED_SENTENCE_RE.search(before))
     is_row = len("".join(signs.split())) > 2
     if is_dash:
-        is_divider = (run.start(2) in title_dashes
-                      or is_row and is_free_before and is_free_after and is_between and not is_joined)
+        is_divider = is_row and is_free_before and is_free_after and is_between and not is_joined
     elif is_mark:
         # "He left.***" closes nothing. "_**" and "**He said *stop!***" close marks that opened at different places.
         is_closing = (not is_row or "*" in signs and "_" in signs
@@ -326,15 +347,16 @@ def get_inline_sign_text(text):
     """
     lines = []
     for line in text.splitlines(keepends=True):
-        if any(map(str.isalnum, line)):
-            title_dashes = _get_title_dashes(line)
+        letters = [char for char in line if char.isalnum()]
+        if any(char not in "ﾞﾟ" for char in letters):  # "*:･ﾟ✧" holds no word
+            title_signs = _get_title_dashes(line) + _get_title_signs(line)
 
-            def get_text(run, line=line, title_dashes=title_dashes):
-                reading = _get_sign_reading(line, run, title_dashes)
+            def get_text(run, line=line, title_signs=title_signs):
+                reading = _get_sign_reading(line, run, title_signs)
                 return run[0] if reading is None else reading
 
             line = _SIGN_RUN_RE.sub(get_text, line)
-        elif _SCENE_BREAK_RE.search(line) and not any(map(get_spoken_symbol, line)):
+        elif _SCENE_BREAK_RE.search(line) and not letters and not any(map(get_spoken_symbol, line)):
             line = "".join(char for char in line if char in SPEECH_BREAKS or char.isspace())
         lines.append(line)
     return "".join(lines)

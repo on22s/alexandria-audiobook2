@@ -236,6 +236,29 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
                                  get_takes(f"He left.\n{line}\nShe stayed."), line)
 
+    def test_a_title_between_signs_and_other_marks_keeps_its_pauses(self):
+        for frame in ("[◆ {} ◆]", "【◆{}◆】", "(■ {} ■)", "~*~ {} ~*~", "~*~{}~*~", "-*- {} -*-", "[* {} *]", "☆·{}·☆", "=◇= {} =◇="):
+            for title in ("Chapter 3", "The Gate", "第三章", "Who Am I?"):
+                with self.subTest(frame=frame, title=title):
+                    pauses = [pause for _, pause in get_takes(f"He left.\n{frame.format(title)}\nShe stayed.")]
+                    self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
+        for text in ("(*“Emma”*)", "“●●さんと●●”", "(He pressed ■)", "_‘Emma’_", "～*Emma*～", "*…sigh…*"):
+            with self.subTest(text=text):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left. {text} She stayed.")])
+        self.assertEqual([None], [pause for _, pause in get_takes("He left.\n(*“Emma”*)\n*…sigh…*\nShe stayed.")])
+
+    def test_a_numbered_title_with_a_stop_keeps_its_pauses(self):
+        for title in ("3.", "III.", "I.", "Chapter 3.", "CHAPTER III.", "第三章。", "Глава 3."):
+            for frame in ("──{}──", "― {} ―"):
+                takes = get_takes(f"He left.\n{frame.format(title)}\nShe stayed.")
+                self.assertEqual(["He left.", title, "She stayed."], [take for take, _ in takes])
+        for speech in ("Not I.", "Stop.", "He was 3."):
+            self.assertEqual(1, len(get_takes(f"He left.\n──{speech}──\nShe stayed.")), speech)
+
+    def test_stars_and_halfwidth_marks_are_read_as_before(self):
+        for text in ("He was a ★·★·★ hero.", "He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed."):
+            self.assertEqual(get_takes(text, contextual_breaks=False), get_takes(text), text)
+
     def test_nested_marks_leave_no_pause_in_any_order(self):
         for depth in (1, 2, 3):
             for marks in itertools.product(("*", "**", "_", "__"), repeat=depth):
