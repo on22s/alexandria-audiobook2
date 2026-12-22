@@ -22,6 +22,11 @@ on:
 permissions:
   contents: read
 
+# A newer push covers the older one, so only the newest run on a branch goes on.
+concurrency:
+  group: python-3.12-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python-3-12:
     uses: ./.github/workflows/tests.yml

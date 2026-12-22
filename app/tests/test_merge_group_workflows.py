@@ -39,10 +39,16 @@ class MergeGroupWorkflowTests(unittest.TestCase):
 
     def test_python_3_12_runs_the_same_jobs_with_its_own_python(self):
         workflows = ROOT / '.github/workflows'
-        versions = re.findall(r'(?m)^\s+python-version: (.+)$', (workflows / 'tests.yml').read_text(encoding='utf-8'))
+        tests = (workflows / 'tests.yml').read_text(encoding='utf-8')
+        versions = re.findall(r'(?m)^\s+python-version: (.+)$', tests)
         self.assertEqual({"${{ inputs.python_version || '3.10' }}"}, set(versions))
+        self.assertIn('python_version:\n        type: string\n        default: "3.10"\n', tests)
         caller = (workflows / 'python-3.12.yml').read_text(encoding='utf-8')
-        self.assertRegex(caller, r'uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"')
+        # The job name keeps these checks apart from the required ones, and main always runs them.
+        self.assertRegex(caller, r'\n  python-3-12:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"')
+        self.assertIn('\n  push:\n    branches: [main]\n', caller)
+        self.assertIn('\npermissions:\n  contents: read\n', caller)
+        self.assertRegex(caller, r'\nconcurrency:\n  group: python-3\.12-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true\n')
         # A renamed file would leave its pattern behind, and the run would stop without a message.
         watched = re.findall(r'(?m)^      - (\S+)$', caller)
         self.assertIn('app/take_code_identity.py', watched)
