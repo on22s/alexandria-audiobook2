@@ -68,9 +68,18 @@ own rule since #3304. Script extraction, read-aloud and `load_epub` share it:
   a `<head>` it hides nothing, because HTML5 moves everything a page shows out of it.
 - SVG and MathML elements have no `hidden` attribute, so theirs hides nothing. HTML
   content inside `foreignObject`, `desc`, `mtext` and similar elements obeys it.
+- `hidden` on an element whose end tag is missing hides nothing. A browser hides
+  everything up to the end of the element around it, so one forgotten `</div>` would
+  silence the rest of the chapter. An extra sentence is better than a lost one, so this
+  differs from a browser on purpose. The tags don't show which of several open `div`
+  elements lacks its end tag. `hidden` then hides nothing on any `div` that can be the
+  one. HTML lets an author leave out some end tags, such as `</p>` and `</li>`. Such an
+  element still hides up to the place where HTML5 ends it, unless the element around it
+  lacks a required end tag.
 - HTML5 doesn't always nest elements the way the tags do. A hidden table cell ends at
   a `caption`, a hidden paragraph ends at a block element, and a table moves other
-  content out of itself. Script extraction and `load_epub` stop hiding at such a tag and
+  content out of itself. A tag inside a graphic, a formula, or an `<object>` doesn't end
+  a paragraph outside it. Script extraction and `load_epub` stop hiding at such a tag and
   read the rest of the hidden element. That can read a hidden word, but it keeps the
   words that a browser shows. HTML5 also drops a table cell outside a table and a form
   inside a form, and closes an obsolete tag such as `<keygen>` at once, so `hidden` on
@@ -78,7 +87,8 @@ own rule since #3304. Script extraction, read-aloud and `load_epub` share it:
   word. Read-aloud follows the XML nesting instead. It refuses the export when its text
   and the script differ.
 
-The report has no row for hidden text in these media types.
+The report has no row for hidden text in these media types. When all text of a book is
+hidden, `load_epub` refuses it with the same message as for XHTML.
 
 `omitted_elements` counts outermost hidden elements that can omit text; a
 hidden void element (`<br hidden>`, `<img hidden>`) is not counted because it

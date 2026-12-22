@@ -133,7 +133,9 @@ snapshot separately guards the original TXT identity.
   `<P>` is no paragraph (#3298). Only `BR`, `SCRIPT`, `STYLE` and `TITLE` keep their
   meaning in any case. In `text/html`, a CDATA section is a comment unless it is
   inside `svg` or `math` (#3299), a `<title>` is read only as the label of a graphic
-  outside the head (#3300), and `hidden` hides an HTML element (#3304). The exported
+  outside the head (#3300), and `hidden` hides an HTML element (#3304), but not one that
+  lacks its end tag (see `epub-extraction-report.md`). HTML has no namespace prefixes, so
+  `<h:title>` is an unknown element there and its text is read. The exported
   chapter is XHTML, so it gets the letter case that HTML5 gives SVG and MathML names,
   such as `viewBox` (#3655).
 - A TOC title that script extraction inserted (the chapter body has no
