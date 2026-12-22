@@ -128,6 +128,7 @@ class DockerfileRequirementTests(unittest.TestCase):
             (requirements + install + constraints, "", lost),
             ("WORKDIR /alexandria\n" + install, "", ["/alexandria/app/requirements.txt"]),
             (both, "", []),
+            (both, "app/", ["/alexandria/app/requirements.txt"]),
             (both, "app/constraints-*.txt", lost),
             (both, "**/constraints-fastapi.txt", lost),
             (both, "constraints-fastapi.txt", []),
@@ -151,6 +152,11 @@ class DockerfileRequirementTests(unittest.TestCase):
                     self.dockerfile.replace(f" {name}.py", ""), ROOT, self.ignore)))
                 self.assertEqual([name], list(get_missing_root_modules(
                     self.dockerfile, ROOT, f"{self.ignore}\n{name}.py")))
+        # Only the preparer uses llm_enricher, so its absence has to show while the preparer is absent too.
+        both = self.dockerfile.replace(" alexandria_preparer_rocm_compatible.py", "").replace(" llm_enricher.py", "")
+        self.assertEqual({"alexandria_preparer_rocm_compatible": "app/core.py",
+                          "llm_enricher": "alexandria_preparer_rocm_compatible.py"},
+                         get_missing_root_modules(both, ROOT, self.ignore))
 
 
 if __name__ == "__main__":
