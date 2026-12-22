@@ -50,6 +50,7 @@ DASHES = [
     ("He left. ────She stayed.", "He left. —She stayed."),
     ("Il partit. ─── ! Elle resta.", "Il partit. — ! Elle resta."),
     ("Prince ─── is not at home.", "Prince — is not at home."),
+    ("I ─── went home.", "I — went home."),
     ("Prince ─── Andrew is not at home.", "Prince — Andrew is not at home."),
     ("He stopped──\nThen he left.", "He stopped— Then he left."),
     ("Es war─eine Lampe. „Nein──“, sagte sie.", "Es war—eine Lampe. „Nein—“, sagte sie."),
@@ -82,6 +83,7 @@ SILENT_MARKS = [
     ("“How kind of you,” * she said.", "“How kind of you,” she said."),
     ("On page thirty,* he stopped.", "On page thirty, he stopped."),
     ("The man from *** was old.", "The man from was old."),
+    ("He said * “and then” softly.", "He said “and then” softly."),
     ("She sang “Home,”*** Emma said.", "She sang “Home,” Emma said."),
     ("Il cria « Viens » * ! Elle partit.", "Il cria « Viens » ! Elle partit."),
     # A sign before a stop or a closing mark, #3793.
@@ -113,6 +115,7 @@ DIVIDERS = [
     ("He left. ──────\nShe stayed.", ["He left.", "She stayed."]),
     ("The Gate ──────\nShe stayed.", ["The Gate", "She stayed."]),
     ("He left.*** She stayed.*** He slept.", ["He left.", "She stayed.", "He slept."]),
+    ("She left.*** He stayed.*** Emma slept.", ["She left.", "He stayed.", "Emma slept."]),
     ("He left. *** and then she slept.", ["He left.", "and then she slept."]),
     ("He left🐉🐉\nShe stayed.", ["He left", "She stayed."]),
     ("He left. ■She stayed.", ["He left.", "She stayed."]),
@@ -158,6 +161,12 @@ class SignContextTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual([(text, None)], get_takes(text))
                 self.assertEqual(text, get_scene_break_text(text))
+
+    def test_todays_rule_is_the_default(self):
+        row = entry("It was─a lamp. He slept.")
+        parts, _ = project.split_on_unspeakable(row, EXPLICIT_SILENCE_MS)
+        for rows in (parts, project.get_speakable_entries([row])):
+            self.assertEqual(["It was—a lamp. He slept."], [part["text"] for part in rows])
 
     def test_the_text_for_the_voice_model_agrees_with_the_takes(self):
         """The render, the read-along and the preflight prepare text on their own."""
@@ -303,12 +312,13 @@ class SavedBreakLayoutTests(unittest.TestCase):
 
     def test_a_persona_state_is_found_in_the_former_takes(self):
         script = [{"speaker": "ANN", "instruct": "", "text": "I was─here. He read □. I left."},
-                  entry("He slept."), {"speaker": "ANN", "instruct": "", "text": "I am old."}]
+                  {"speaker": "ABE", "instruct": "", "text": "He slept."}, {"speaker": "ANN", "instruct": "", "text": "I am old."}]
         for contextual, expected in ((True, {0: 0, 2: 2}), (False, {0: 0, 2: 4})):
             rows = self.get_rows(script, contextual_breaks=contextual)
             self.assertEqual(expected, get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
-            rows[0]["text"] = "Edited."
-            self.assertEqual({}, get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
+            for edited in ("Edited.", "You were here."):
+                rows[0]["text"] = edited
+                self.assertEqual({}, get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
 
     def test_read_along_marks_fit_the_former_and_todays_takes(self):
         texts = ["It was─a lamp in the hall.", "He read _Emma!_ and left. The last word □. Then he slept.", "She stayed."]
