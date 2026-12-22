@@ -65,6 +65,17 @@ module.exports = {
       ]
     }
   }, {
+    // librosa saves its compiled functions at their first use, and two processes
+    // that do this together can leave files that crash every later voice
+    // analysis (#3685). So one process does it here, before anything else uses
+    // the environment. A rerun checks the files and makes broken ones again.
+    // It comes before llama_cpp.js, whose build can stop this script.
+    method: "shell.run",
+    params: {
+      venv: "app/env",
+      message: "python tools/prepare_librosa_cache.py"
+    }
+  }, {
     method: "script.start",
     params: {
       uri: "llama_cpp.js",
@@ -102,6 +113,13 @@ module.exports = {
         "uv pip install -r requirements-preparer.txt",
         "uv pip install -r requirements-diarization.txt"
       ]
+    }
+  }, {
+    when: "{{platform === 'linux' && gpu === 'amd'}}",
+    method: "shell.run",
+    params: {
+      venv: "preparer_env",
+      message: "python tools/prepare_librosa_cache.py"
     }
   }, {
     when: "{{platform === 'linux' && gpu === 'amd'}}",
