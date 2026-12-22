@@ -244,5 +244,5 @@ def enable_rocm_optimizations():
         pass
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

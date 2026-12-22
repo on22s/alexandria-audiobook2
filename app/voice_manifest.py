@@ -292,3 +292,7 @@ def is_adapter_named(entry):
         return False
     return not (isinstance(adapter_id, str) and re.fullmatch(
         re.escape(str(dataset_id)) + r'_[0-9]{10}', adapter_id))
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

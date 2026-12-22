@@ -400,3 +400,7 @@ def get_book_date_order_status(data_dir=None):
 
 def get_book_date_order(data_dir=None):
     return get_book_date_order_status(data_dir)["order"]
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
