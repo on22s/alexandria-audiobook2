@@ -26,6 +26,7 @@ import utils
 import windows_export_staging_directory as staging
 import windows_file_identity as rule
 from audio_take_history import _version
+from tests.test_support import app_python_files
 
 ROOT = Path(__file__).resolve().parents[2]
 VOLUME = 0x9AFC1C6E9AFC0D21                      # An NTFS serial; its low half is the short number.
@@ -294,7 +295,7 @@ class SourceTree:
                                ('.', ''), ('tools/voice_lab', '')):
             for path in sorted((ROOT / folder).glob('*.py')):
                 self.files.setdefault(prefix + path.stem, path)
-        for path in sorted((ROOT / 'tools').rglob('*.py')):
+        for path in app_python_files(ROOT / 'tools'):
             if path not in self.files.values():
                 self.files[path.relative_to(ROOT).as_posix()] = path
 
