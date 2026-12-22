@@ -2,20 +2,23 @@ FROM pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime
 
 WORKDIR /alexandria
 
-# Install system dependencies for audio processing
+# Install system dependencies for audio processing. g++ and make compile
+# pyopenjtalk, which PyPI offers only as source.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
+    apt-get install -y --no-install-recommends ffmpeg g++ libsndfile1 make && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
-COPY app/requirements.txt /alexandria/app/requirements.txt
+COPY app/requirements.txt app/constraints-fastapi.txt /alexandria/app/
 RUN pip install --no-cache-dir -r app/requirements.txt && \
     pip install --no-cache-dir qwen-tts==0.1.1
 
 # Copy application code
 COPY app/ /alexandria/app/
 COPY default_prompts.txt review_prompts.txt persona_prompts.txt /alexandria/
-COPY gpu_stats.py alexandria_alignment.py alexandria_preparer_rocm_compatible.py llm_enricher.py /alexandria/
+COPY alexandria_alignment.py alexandria_file_lock.py alexandria_preparer_rocm_compatible.py \
+     alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py gpu_stats.py llm_enricher.py \
+     /alexandria/
 COPY tools/voice_lab/ /alexandria/tools/voice_lab/
 COPY icon.png /alexandria/
 COPY builtin_lora/ /alexandria/builtin_lora/

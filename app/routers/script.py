@@ -90,6 +90,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
                                   get_layout_output_estimate, get_output_estimate_fields,
+                                  get_missing_resolutions, is_missing_resolutions,
                                   get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
                                   get_segment_auto_quote_policy, get_inert_parser_fields,
@@ -5080,13 +5081,15 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
             expected=len(admitted_records), found=chunks_done)
     segment_controls = get_spec_segment_controls(spec)
     chunk_texts = [record['text'] for record in admitted_records]
+    quote_resolutions = get_step1_quote_resolutions(chunk_texts, segment_controls, chunks_done)
     if not _completed_prefix_matches(
             checkpoint.get('segmented'), chunk_texts,
             chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec),
             bracket_roles=spec["params"].get("bracket_roles"), model_system=is_model_system_allowed(spec["params"]),
             segment_controls=segment_controls,
-            quote_resolutions=get_step1_quote_resolutions(chunk_texts, segment_controls, chunks_done),
-            resolutions=checkpoint.get('resolutions'),
+            quote_resolutions=quote_resolutions,
+            resolutions=(get_missing_resolutions(quote_resolutions) if is_missing_resolutions(checkpoint)
+                         else checkpoint.get('resolutions')),
             segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
@@ -5803,11 +5806,19 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                                           found=progress['chunks_completed'])
             chunks = manifest.get('chunks')
             resolutions = checkpoint.get('resolutions') or []
+            is_unlabelled = is_missing_resolutions(checkpoint)
+            if is_unlabelled:
+                # The quote marks still settle some labels; None marks a label
+                # that nothing left can prove (#3645).
+                resolutions = get_step1_quote_resolutions(
+                    admitted_chunks, get_spec_segment_controls(spec), checkpoint['chunks_done'])
+                resolutions += ['fail'] if expected_pass == 'segment' else []
             if isinstance(chunks, list):
-                if len(chunks) != len(resolutions) or any(
+                if not isinstance(resolutions, list) or len(chunks) != len(resolutions) or any(
                         not isinstance(row, dict) or (
                             row.get('resolution') != value
-                            and row.get('resolution') != 'pending')
+                            and row.get('resolution') != 'pending'
+                            and not (is_unlabelled and value is None))
                         for row, value in zip(chunks, resolutions)):
                     _refuse_recovery_identity(field='manifest.chunks')
     return fingerprint, chunk_count, retry_only, admitted_records, source_cut, spec
@@ -6213,6 +6224,11 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
         fingerprint, chunk_count, _, admitted_records, source_cut, spec = ensure_recovery_identity_pair(
             checkpoint, manifest, get_recovery_state())
         ensure_recovery_selection_unchanged(admission_selection)
+        if admitted_records and is_missing_resolutions(checkpoint):
+            # The next check reads a label for every completed chunk (#3645).
+            checkpoint["resolutions"] = get_missing_resolutions(get_step1_quote_resolutions(
+                [record["text"] for record in admitted_records], get_spec_segment_controls(spec),
+                checkpoint["chunks_done"]))
         failed = checkpoint["failed"]
         if source_cut is not None and failed.get("pass") != "segment":
             return {"accepted": False, "report": {"passed": False, "findings": [source_cut]}}

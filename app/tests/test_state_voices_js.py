@@ -51,6 +51,16 @@ class VoiceStatesJsTests(unittest.TestCase):
         return self.run_js("console.log(JSON.stringify(context.renderVoiceStateRows(payload.suggestion)));",
                            {"suggestion": data})
 
+    def test_saved_changes_can_be_cleared_when_the_script_has_no_states(self):
+        # A new script can lose its age labels while the saved changes still apply (#3413).
+        point = {"from_index": 4, "version_id": "older"}
+        for applied, clearable in (([point], True), ([], False), (None, False)):
+            with self.subTest(applied=applied):
+                html = self.render({"states": [], "applied": applied})
+                self.assertIn("No detected change in age or gender", html)
+                self.assertEqual(clearable, 'onclick="clearVoiceStates(this)"' in html)
+                self.assertNotIn("applyVoiceStates", html)
+
     def test_voice_change_names_identify_speaker_state_and_location(self):
         from html.parser import HTMLParser
         class Controls(HTMLParser):

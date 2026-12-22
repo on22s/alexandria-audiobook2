@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import unittest
 
@@ -30,12 +31,26 @@ vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require
 a=s.indexOf('function getSavedAdapterOption(');vm.runInContext(s.slice(a,s.indexOf('function showVoiceTypeOptions(',a)),c);
 a=s.indexOf('function getVoiceReviewButtonsMarkup(');vm.runInContext(s.slice(a,s.indexOf('function createVoiceCard(',a)),c);
 a=s.indexOf('function createVoiceCard(');vm.runInContext(s.slice(a,s.indexOf('// Suggest members',a)),c);
-console.log(JSON.stringify(c.createVoiceCard({name:JSON.parse(process.argv[2]),config:{type:'clone',ref_audio:'clip.wav',voice:'Ryan'},traits:{states:[{},{}]}},4)));'''
-        result = subprocess.run(['node', '-e', script, str(SOURCE), json.dumps(name)], text=True, capture_output=True,
-                                encoding='utf-8', errors='replace', timeout=15)
+const card=voice=>c.createVoiceCard({name:JSON.parse(process.argv[2]),...voice,config:{type:'clone',ref_audio:'clip.wav',voice:'Ryan',...voice.config}},4);
+console.log(JSON.stringify(JSON.parse(process.argv[3]).map(card)));'''
+        two, point = {'states': [{}, {}]}, {'from_index': 4, 'version_id': 'older'}
+        # The panel is the only place that clears saved changes, so it shows without detected states too (#3413).
+        cards = [({'traits': two}, 1), ({'traits': {'states': [{}, {}, {}]}, 'config': {'version_timeline': [point]}}, 2),
+                 ({'traits': None, 'config': {'version_timeline': [point]}}, 1),
+                 ({'traits': {'states': [{}]}, 'config': {'version_timeline': [point, point]}}, 2),
+                 ({'traits': {'states': [{}]}}, 0), ({'traits': None, 'config': {'version_timeline': []}}, 0),
+                 ({'config': {'version_timeline': 'damaged'}}, 0), ({'config': None}, 0),
+                 ({'traits': None, 'version_id': 'state-2', 'persona_states': [{}, {}]}, 0)]
+        result = subprocess.run(['node', '-e', script, str(SOURCE), json.dumps(name), json.dumps([card for card, _ in cards])],
+                                text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = json.loads(result.stdout)
+        for (card, count), html in zip(cards, rendered, strict=True):
+            with self.subTest(card=card):
+                self.assertEqual(int(count > 0), html.count('onclick="openVoiceStates(this)"'))
+                self.assertEqual([str(count)] if count else [], re.findall(r'Voice changes \((\d+) changes?\)', html))
         parser = Controls()
-        parser.feed(json.loads(result.stdout))
+        parser.feed(rendered[0])
         for tag, attrs in parser.controls:
             if tag in ('input', 'select'):
                 self.assertTrue(attrs.get('aria-label'), attrs)
