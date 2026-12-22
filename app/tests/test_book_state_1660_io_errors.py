@@ -1,7 +1,9 @@
 """#1660 (b): an artifact or journal that cannot be read is the module's
 refusal (ValueError, original error as the cause), as the byte digest and
 _move already report it; "not supported" stays an OSError."""
+import contextlib
 import errno
+import hashlib
 import json
 import os
 import tempfile
@@ -164,6 +166,108 @@ class BookIoErrorCoverageTests(unittest.TestCase):
                     self.assertRaises(OSError) as caught:
                 books._is_book_workspace_present(workspace)
             self.assertEqual(code, caught.exception.errno)
+
+
+class UnreadablePathTests(unittest.TestCase):
+    """exists() and is_symlink() answer False for an unreadable path from Python 3.14 on (#3804).
+
+    Earlier versions raise, which is what refused the operation. The fixture gives the 3.14
+    answers on every version, so these tests fail on any version if a check goes back to them."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+
+    def deny(self, denied):
+        def is_denied(path):
+            return path == denied or denied in path.parents
+
+        def denying(name):
+            original = getattr(Path, name)
+
+            def read(path, *args, **kwargs):
+                if is_denied(path):
+                    raise PermissionError(errno.EACCES, 'fixture', str(path))
+                return original(path, *args, **kwargs)
+            return read
+
+        def answer(name):
+            original = getattr(Path, name)
+            return lambda path, *args, **kwargs: not is_denied(path) and original(path, *args, **kwargs)
+        stack = contextlib.ExitStack()
+        for name, replacement in (('exists', answer('exists')), ('is_symlink', answer('is_symlink')),
+                                  ('stat', denying('stat')), ('lstat', denying('lstat'))):
+            stack.enter_context(patch.object(Path, name, replacement))
+        return stack
+
+    def test_an_unreadable_target_is_not_a_missing_target(self):
+        target = self.root / 'scripts' / 'Demo.json'
+        target.parent.mkdir()
+        row = {'path': 'scripts/Demo.json', 'existed': False}
+        budget = books._BookScanBudget(1024, 8, None)
+        books._validate_stream_target(row, target, None, budget)    # nothing there: accepted
+        self.assertEqual(target, books._get_path(self.root, row['path']))
+        target.write_bytes(b'book')
+        with self.deny(target.parent):
+            with self.assertRaisesRegex(ValueError, 'could not be read') as caught:
+                books._validate_stream_target(row, target, None, budget)
+            self.assertIsInstance(caught.exception.__cause__, PermissionError)
+            with self.assertRaises(PermissionError):
+                books._get_path(self.root, row['path'])
+
+    @unittest.skipIf(os.name == 'nt', 'needs a symlink')
+    def test_a_link_is_still_refused_as_a_target(self):
+        (self.root / 'real').write_bytes(b'book')
+        for existed, destination in ((True, 'real'), (False, 'missing')):
+            with self.subTest(destination):
+                name = 'link-to-' + destination
+                link = self.root / name
+                link.symlink_to(self.root / destination)
+                with self.assertRaisesRegex(ValueError, 'changed during stream staging'):
+                    books._validate_stream_target({'path': name, 'existed': existed}, link, None,
+                                                  books._BookScanBudget(1024, 8, None))
+                with self.assertRaisesRegex(ValueError, 'Unsafe book artifact path'):
+                    books._get_path(self.root, name)
+
+    def test_a_snapshot_never_reads_an_unreadable_file_as_an_empty_one(self):
+        files = {'state.json': b'{"active_book_id":"book"}', 'annotated_script.json': b'[]',
+                 'voice_config.json': b'{"ALICE":{}}'}
+        empty = books.get_book_snapshot(self.root, allow_missing_script=True)
+        self.assertIsNone(empty['script_sha256'])                  # really missing: allowed
+        for name, content in files.items():
+            (self.root / name).write_bytes(content)
+        for name in files:
+            with self.subTest(name), self.deny(self.root / name), self.assertRaises(PermissionError):
+                books.get_book_snapshot(self.root, allow_missing_script=True)
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0,
+                     'needs folder permissions that apply to this user')
+    def test_recovery_keeps_its_record_when_the_target_folder_is_unreadable(self):
+        content = b'book'
+        target = self.root / 'scripts' / 'Demo.json'
+        target.parent.mkdir()
+        target.write_bytes(content)
+        version = books._book_target_version(target)
+        workspace = self.root / '.book-switch-fixture'
+        workspace.mkdir()
+        info = workspace.lstat()
+        books._save_journal(self.root, {
+            'version': 2, 'phase': 'publishing', 'workspace': workspace.name,
+            'workspace_identity': [info.st_dev, info.st_ino],
+            'stream_limits': {'bytes': 1000, 'entries': 10},
+            'entries': [{'path': 'scripts/Demo.json', 'existed': False, 'old_sha256': None,
+                         'new_sha256': hashlib.sha256(content).hexdigest(),
+                         'new_file_identity': list(version[:2])}]})
+        journal = (self.root / books.JOURNAL).read_bytes()
+        self.addCleanup(target.parent.chmod, 0o755)
+        target.parent.chmod(0)
+        with self.assertRaises((ValueError, PermissionError)):
+            books.recover_book_state_locked(self.root)
+        target.parent.chmod(0o755)
+        self.assertEqual(journal, (self.root / books.JOURNAL).read_bytes())
+        self.assertTrue(workspace.is_dir())
+        self.assertEqual(content, target.read_bytes())
 
 
 if __name__ == '__main__':

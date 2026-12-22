@@ -53,7 +53,7 @@ class SoundAuditionTests(unittest.TestCase):
             raw[-1] ^= 1
             path.write_bytes(raw)
         with patch.object(audition,'write_producer_wav',side_effect=mutate):
-            with self.assertRaisesRegex(ValueError,'PCM changed'):
+            with self.assertRaisesRegex(ValueError,'PCM (changed|was replaced)'):
                 audition.read_sound_candidate_audition(self.root,stage.name,revision,0,10)
 
     def test_cancellation_preserves_candidate(self):

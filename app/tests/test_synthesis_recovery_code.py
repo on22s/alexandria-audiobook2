@@ -193,6 +193,19 @@ print(json.dumps({'module': module_sha, 'callable': callable_sha}, sort_keys=Tru
         moved, _size = get_loaded_code_identity(compile('x = 1\n\ny = 2\n', 'fixture.py', 'exec'))
         self.assertNotEqual(digest, moved)
 
+    def test_structural_code_hash_accepts_a_constant_slice(self):
+        # Python 3.14 stores x[1:3] with one slice constant; earlier versions build it at run time.
+        from loaded_module_code import get_loaded_code_identity
+
+        def digest(*consts):
+            return get_loaded_code_identity(fixture_function.__code__.replace(co_consts=consts))[0]
+        parts = [(1, 3, None), (2, 3, None), (1, 4, None), (1, 3, 2), (None, 3, None), (1, None, 3)]
+        digests = [digest(slice(*part)) for part in parts]
+        self.assertEqual(len(parts), len(set(digests)))
+        self.assertEqual(digests[0], digest(slice(1, 3)))
+        self.assertNotIn(digest((1, 3, None)), digests)            # a tuple is another constant
+        get_loaded_code_identity(compile('def cut(x):\n return x[1:3]\n', 'fixture.py', 'exec'))
+
     def test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import(self):
         from loaded_module_code import get_loaded_code_identity, LoadedCodeIdentityUnavailable
         import loaded_module_code as loaded
