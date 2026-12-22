@@ -2,9 +2,13 @@ import contextlib
 import copy
 import io
 import json
+import re
+import time
 import unicodedata
 import unittest
 
+import speaker_identity
+from english_noun_heads import HUMAN_ROLE_NOUNS
 from speaker_identity import (build_speaker_consistency_report,
                               get_alias_identity_review_rows,
                               get_resolved_speaker_merge_map,
@@ -2488,6 +2492,193 @@ class RespellingAliasChainTests(unittest.TestCase):
                 for name in ("jose", "JOSE", "Jose"):
                     self.assertEqual("JOSE", resolve_alias_source(name, registry))
                     self.assertEqual("MARA", _resolve_alias_canonical(name, registry, index))
+
+
+def is_group_before_3576(name):
+    """The group rule as it stood before #3576. It counted every mention of a group as a group."""
+    n = (name or "").upper()
+    return bool("/" in n or "&" in n or "+" in n or re.search(r"\bAND\b", n) or re.search(
+        r"\b(DUAL|CHORUS|TWINS|CROWD|GROUP|UNISON|BOTH|EVERYONE|TOGETHER|VOICES)\b", n))
+
+
+# Labels that mention a group but name one person. Each was a group before #3576.
+ONE_PERSON_LABELS = (
+    # The two labels in the issue, then other case and spacing.
+    "THE MOTHER OF THE TWINS", "A MAN IN THE CROWD", "a man in the crowd", " THE  MOTHER\tOF THE\u00a0TWINS\n",
+    # No article.
+    "MAN IN CROWD", "MOTHER OF TWINS", "LEADER OF GROUP", "OLD MAN IN CROWD",
+    # One describing word. MYSTERIOUS and HOMELESS end in S but aren't plural.
+    "THE OLD MAN IN THE CROWD", "THE RED-HAIRED GIRL IN THE CROWD", "THE POLICE OFFICER IN THE CROWD",
+    "THE FAMILY DOCTOR OF THE GROUP", "THE MYSTERIOUS WOMAN IN THE CROWD", "THE HOMELESS MAN IN THE CROWD",
+    "THE SWEET-TEMPERED WOMAN IN THE CROWD",
+    # ONE is one person, and a number inside a longer word doesn't count people.
+    "ONE MAN IN THE CROWD", "THE TWO-FACED MAN IN THE CROWD", "THE TWENTY-FIRST SPEAKER OF THE GROUP",
+    # Two person nouns in a row, where the first describes the second.
+    "A FELLOW MEMBER OF THE GROUP", "THE ELDER BROTHER OF THE TWINS",
+    # An owner.
+    "THE TWINS' MOTHER", "THE TWINS\u2019 MOTHER", "THE TWINS' OLD NURSE", "THE LITTLE TWINS' MOTHER",
+    "THE BAKER TWINS' MOTHER", "THE CROWD'S LEADER", "THE CROWD\u2019S LEADER", "THE CHORUS'S CONDUCTOR",
+    "THE CHORUS' CONDUCTOR", "THE KING'S BROTHER IN THE CROWD", "MR. PIPES' SON IN THE CROWD",
+    # A title and a name.
+    "DR. GREY OF THE GROUP", "MISS KING IN THE CHORUS",
+    # Longer objects.
+    "A SINGER IN THE CHORUS", "THE MOTHER OF THE TWINS IN THE CROWD", "THE MOTHER OF THE KING IN THE CROWD",
+    "THE MOTHER OF THE OLD KING IN THE CROWD", "THE FATHER OF THE BRIDE IN THE CROWD",
+    "THE TEACHER OF THE BOYS IN THE CROWD", "THE DAUGHTER OF THE LORD MAYOR IN THE CROWD",
+)
+
+# Labels that keep the group answer, by reason.
+KEPT_GROUP_LABELS = {
+    "the head is a group or a plural": (
+        "THE CROWD", "TWINS", "THE SEARCH GROUP", "THE MEN IN THE CROWD", "THE WOMEN IN THE CROWD",
+        "THE CHILDREN IN THE CROWD", "THE PEOPLE IN THE CROWD", "THE BOYS IN THE CROWD", "THE GUARD IN THE CROWD",
+        "THE ROYAL GUARD IN THE CROWD", "LADY SINGERS IN THE CROWD", "THE SOPRANOS IN THE CHORUS",
+        "THE TWINS' PARENTS"),
+    "the head is not a known person noun": (
+        "THE REST OF THE CROWD", "HALF OF THE CROWD", "THE MAJORITY OF THE CROWD", "A LOT OF PEOPLE IN THE CROWD",
+        "EVERYBODY IN THE CROWD", "THE TOWNSPEOPLE IN THE CROWD", "THE ARMY IN THE CROWD", "THE VOICE OF THE CROWD",
+        "THE HEAD OF THE GROUP", "ONE OF THE TWINS", "THE FAMILY NAMED KING IN THE CROWD", "IN THE CROWD"),
+    "the group word is in the head": (
+        "THE CROWD MAN", "THE CHORUS LEADER", "THE GROUP LEADER'S WIFE", "THE TWINS MOTHER", "A CROWD-PLEASING SINGER",
+        "MR. CROWD"),
+    "it counts people": (
+        "EVERY MEMBER OF THE GROUP", "EACH OF THE TWINS", "MANY A MAN IN THE CROWD", "2 MAN IN THE CROWD",
+        "THE MOTHER OF EVERY MAN IN THE CROWD", "TWELVE SOLDIER IN THE CROWD", "A DOZEN MAN IN THE CROWD",
+        "TWENTY-ONE MAN IN THE CROWD", "THE FORTY-TWO SPEAKER OF THE GROUP", "MULTIPLE PERSON IN THE CROWD",
+        "WHICHEVER MEMBER OF THE GROUP"),
+    "two people stand together": (
+        "THE MOTHER FATHER OF THE TWINS", "THE HUSBAND WIFE OF THE GROUP", "THE KING QUEEN IN THE CROWD",
+        "THE BROTHER ELDER OF THE TWINS", "THE LORD LADY IN THE CROWD", "THE LADY LORD IN THE CROWD",
+        "THE ELDER MOTHER FATHER IN THE CROWD"),
+    "people speak together": (
+        "THE BOY IN CHORUS", "THE KING IN FULL CHORUS", "THE MOTHER OF THE TWINS IN UNISON", "EVERYONE'S FRIEND",
+        "THE FRIEND OF EVERYONE", "A MAN IN THE CROWD TOGETHER", "THE SINGER OF BOTH TWINS"),
+    "another speaker may follow": (
+        "THE SINGER WITH THE CHORUS", "THE KING JOINED BY THE CROWD", "MAN WOMAN IN CROWD",
+        "THE LEADER OF THE GROUP TOGETHER WITH THE TWINS", "THE KING IN THE CROWD THE QUEEN IN THE CROWD",
+        "THE GUARDS WATCHING THE KING IN THE CROWD", "A MAN IN THE CROWD OTHERS"),
+    "a mark separates or tags the speakers": (
+        "THE MOTHER AND FATHER OF THE TWINS", "THE MOTHER/FATHER OF THE TWINS", "A MAN & WOMAN IN THE CROWD",
+        "A MAN + WOMAN IN THE CROWD", "A MAN IN THE CROWD, A WOMAN IN THE CROWD", "A MAN; A WOMAN IN THE CROWD",
+        "A MAN - A WOMAN IN THE CROWD", "THE MOTHER OF THE TWINS (DUAL)", "THE MAN IN BLACK (CROWD)",
+        "THE MAN IN BLACK (GROUP)", "THE MAN IN BLACK (TWINS)", "THE MAN (CROWD)", "THE MAN IN (THE CROWD)"),
+    "a plural word is in the head": (
+        "THE LORDS MAYOR IN THE CROWD", "THE BROTHERS BAKER IN THE CROWD", "CHILDREN TEACHER IN THE CROWD",
+        "WOMEN DOCTOR IN THE CROWD", "PEOPLE OFFICER IN THE CROWD", "MR. MEN IN THE CROWD",
+        "SOLDIERS KING'S BROTHER IN THE CROWD"),
+    "the object has no article": (
+        "MAN UPON MAN IN THE CROWD", "THE KING IN ADDITION TO THE TWINS", "THE MAN IN BLACK GROUP"),
+    "two names or titles": ("MR. SMITH FAMILY IN THE CROWD", "MR. MRS. SMITH IN THE CROWD"),
+    "a title has no name": ("MR. IN THE CROWD", "MISS OF THE GROUP"),
+    "a character outside plain words": (
+        "THE M\u00c9RE MOTHER OF THE TWINS", "THE \u041cAN IN THE CROWD", "THE MAN\u200b IN THE CROWD",
+        "THE 'TWINS' MOTHER", "- MAN IN THE CROWD"),
+    "the group can be named after a person": (
+        "THE MAN IN THE MOON GROUP", "THE CHILD OF THE SUN CROWD", "THE MAN OF THE PEOPLE GROUP",
+        "THE LEADER OF THE SEARCH GROUP", "THE MOTHER OF THE BOY TWINS", "A SINGER IN THE BACH CHORUS",
+        "THE MAN IN THE CROWD GROUP"),
+    "one person, but more words than the rule reads": (
+        "A TALL THIN MAN IN THE CROWD", "THE TWINS' MOTHER'S FRIEND", "THE LEADER OF THE LITTLE SEARCH GROUP",
+        "THE MOTHER OF THE KING'S TWINS", "THE MOTHER OF THE KING'S SON IN THE CROWD", "THE DR. GREY OF THE GROUP",
+        "THE WIFE OF MR. SMITH IN THE CROWD", "THE BROTHER OF THE MISS IN THE CROWD", "THE LEADER OF THE IN CROWD",
+        "THE MAN FROM THE BIG OLD HOUSE IN THE CROWD"),
+}
+
+
+class OnePersonGroupMentionTests(unittest.TestCase):
+    """A label that only mentions a group names one person. Any doubt keeps the group answer (#3576)."""
+
+    def assert_one_person(self, label):
+        with self.subTest(one_person=label):
+            self.assertTrue(is_group_before_3576(label))
+            self.assertFalse(is_group_speaker_label(label))
+            self.assertTrue(is_speaker_merge_allowed(label, "NORA"))
+            self.assertTrue(is_speaker_merge_allowed("NORA", label))
+
+    def assert_group(self, label):
+        with self.subTest(group=label):
+            self.assertTrue(is_group_before_3576(label))
+            self.assertTrue(is_group_speaker_label(label))
+            self.assertFalse(is_speaker_merge_allowed(label, "NORA"))
+            self.assertFalse(is_speaker_merge_allowed("NORA", label))
+
+    def test_one_person_who_is_near_a_group_keeps_aliases(self):
+        for label in ONE_PERSON_LABELS:
+            self.assert_one_person(label)
+
+    def test_every_doubtful_label_stays_a_group(self):
+        for reason, labels in KEPT_GROUP_LABELS.items():
+            with self.subTest(reason=reason):
+                for label in labels:
+                    self.assert_group(label)
+
+    def test_a_group_mention_is_any_label_with_a_group_word(self):
+        for label in (*ONE_PERSON_LABELS, "THE CROWD", "the twins", "NORA (CHORUS)"):
+            self.assertIs(True, speaker_identity.is_group_mention(label), label)
+        for label in ("NORA", "NORA AND IVO", "THE GUARDS", "A MAN INTHECROWD", "", None):
+            self.assertIs(False, speaker_identity.is_group_mention(label), label)
+
+    def test_group_labels_stay_out_of_saved_aliases(self):
+        self.assertEqual({"A MAN IN THE CROWD": "TOM"}, get_saveable_alias_graph({"A MAN IN THE CROWD": "TOM"}))
+        self.assertEqual({"TOM": "THE MOTHER OF THE TWINS"},
+                         get_resolved_speaker_merge_map({"TOM": "THE MOTHER OF THE TWINS"}))
+        for label in ("THE CROWD", "THE REST OF THE CROWD", "THE MAN IN BLACK (CROWD)"):
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    get_saveable_alias_graph({label: "TOM"})
+                self.assertEqual({}, get_resolved_speaker_merge_map({"TOM": label}))
+
+    def test_each_added_noun_counts_only_in_the_singular(self):
+        nouns = """
+            agent banker baron bartender boss captain chairman coach coachman colonel conductor director doctor driver
+            duchess duke elder engineer fellow footman founder genius gentleman governor guide heckler heiress hero
+            hostess jester king lad lady landlady landlord leader lieutenant lord manager master member minister
+            newcomer official owner peasant person photographer pickpocket president prince princess prisoner queen
+            reporter schoolmaster scout secretary soloist speaker spokesman superintendent tinker
+            """.split()
+        plurals = {
+            "boss": "bosses", "chairman": "chairmen", "coach": "coaches", "coachman": "coachmen",
+            "duchess": "duchesses", "footman": "footmen", "genius": "geniuses", "gentleman": "gentlemen",
+            "heiress": "heiresses", "hero": "heroes", "hostess": "hostesses", "lady": "ladies",
+            "landlady": "landladies", "princess": "princesses", "secretary": "secretaries", "spokesman": "spokesmen",
+        }
+        for noun in nouns:
+            self.assert_one_person(f"THE {noun.upper()} IN THE CROWD")
+            self.assert_group(f"THE {plurals.get(noun, noun + 's').upper()} IN THE CROWD")
+        self.assertEqual(set(nouns), speaker_identity._EXTRA_PERSON_NOUNS)
+        self.assertEqual(set(), HUMAN_ROLE_NOUNS.intersection(nouns))
+
+    def test_shared_role_nouns_count_except_plurals_and_guard(self):
+        kept = {"children", "guard", "men", "people", "women"}
+        self.assertLess(kept, HUMAN_ROLE_NOUNS)
+        for noun in sorted(HUMAN_ROLE_NOUNS):
+            check = self.assert_group if noun in kept else self.assert_one_person
+            check(f"THE {noun.upper()} IN THE CROWD")
+
+    def test_each_small_word_has_its_own_effect(self):
+        for word in ("EVERY EACH ANY NO EITHER NEITHER ALL SOME SEVERAL MANY FEW MOST THESE THOSE WHICHEVER WHATEVER "
+                     "MULTIPLE VARIOUS NUMEROUS SUNDRY COUPLE ZERO TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN "
+                     "TWELVE THIRTEEN FOURTEEN FIFTEEN SIXTEEN SEVENTEEN EIGHTEEN NINETEEN TWENTY THIRTY FORTY FIFTY "
+                     "SIXTY SEVENTY EIGHTY NINETY DOZEN HUNDRED THOUSAND MILLION BILLION TRILLION QUADRILLION "
+                     "QUINTILLION SEXTILLION SEPTILLION OCTILLION NONILLION DECILLION").split():
+            self.assert_group(f"{word} MAN IN THE CROWD")
+        for word in "DUAL UNISON BOTH EVERYONE TOGETHER VOICES".split():
+            self.assert_group(f"THE MAN OF THE {word} IN THE CROWD")
+        for word in "THE A AN THIS THAT MY YOUR HIS HER OUR THEIR".split():
+            self.assert_one_person(f"{word} OLD MAN IN {word} CROWD")
+        for word in ("OF IN FROM ON AT FOR TO WITHOUT INTO ONTO UPON OVER UNDER NEAR BEHIND BESIDE ABOUT AROUND "
+                     "BETWEEN THROUGH").split():
+            self.assert_one_person(f"A MAN {word} THE CROWD")
+        for title in "MR MR. MRS MRS. MS MS. MISS DR DR. SIR".split():
+            self.assert_one_person(f"{title} VALE IN THE CROWD")
+
+    def test_a_very_long_label_is_checked_in_one_pass(self):
+        started = time.perf_counter()
+        long_label = "THE MOTHER" + " OF THE OLD KING IN THE CROWD" * 20_000
+        self.assertFalse(is_group_speaker_label(long_label))
+        self.assertTrue(is_group_speaker_label(long_label + " SPOKE"))
+        self.assertTrue(is_group_speaker_label("THE " + "MAN-IN-" * 20_000 + "MAN IN THE CROWD, WAITING"))
+        self.assertLess(time.perf_counter() - started, 20)
 
 
 if __name__ == "__main__":

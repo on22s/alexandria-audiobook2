@@ -3,7 +3,7 @@ if __name__ == '__main__':
     install_path_free_excepthook()
 
 import os
-from core import llm_timeout_seconds
+from core import AppError, get_member_spelling_list, llm_timeout_seconds
 import sys
 import json
 import copy
@@ -49,6 +49,8 @@ from speaker_identity import (get_case_folded, is_speaker_merge_allowed, resolve
                               get_main_speaker_identity_key, get_speaker_identity_key)
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
+from voice_collisions import (get_person_key, get_saved_spellings, is_split_person,
+                              get_timed_voices, require_one_voice_per_person)
 
 
 HONORIFIC_RE = re.compile(r'^(mr|mrs|ms|miss|dr|prof|sir|lady|lord)\.?\s+')
@@ -105,11 +107,11 @@ def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
     the sibling's voice (#2464 A1). Main's pre-#2378 key tells the two shapes
     apart: it matches case/punctuation variants, so those aliases stay
     exactly main's, and it cannot match an accent-only sibling, which is the
-    shape this guard refuses. A fold shared by more than one stored key also
-    stays unresolved (#3413), matching `tts.get_voice_config_key`, so no
-    separately configured voice is chosen for another. A speaker with no
-    configured entry and a unique fold sibling keeps the disclosed #2378 fold
-    fallback and is still served by the sibling.
+    shape this guard refuses. A fold that also reaches another person, such as
+    ANN ABELL beside ANNA BELL, stays unresolved, so no separately configured
+    voice is chosen for another. A speaker with no configured entry keeps the
+    disclosed #2378 fold fallback and is still served by the saved spelling of
+    the same person. `is_split_person` answers for a person with two voices (#3413).
     """
     speaker_key = get_main_speaker_identity_key(speaker)
     if not speaker_key or speaker_key == get_main_speaker_identity_key(candidate):
@@ -120,8 +122,8 @@ def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
     if any(get_main_speaker_identity_key(name) == speaker_key
            for name in voice_config):
         return True
-    return sum(1 for name in voice_config
-               if get_speaker_identity_key(name) == folded_key) > 1
+    shared = [name for name in voice_config if get_speaker_identity_key(name) == folded_key]
+    return len(shared) > 1 and any(get_person_key(name) != get_person_key(speaker) for name in shared)
 
 
 def get_exact_alias_proposal(speaker, voice_config):
@@ -129,12 +131,12 @@ def get_exact_alias_proposal(speaker, voice_config):
 
     This is the one answer the persona path and the differential share: the
     exact-name heuristic, minus the accent-only claim on a spelling the config
-    already carries (#2464 A1).
+    already carries (#2464 A1) and minus a person with two saved voices (#3413).
     """
     heuristic_alias = get_exact_alias_match(
         speaker, [name for name in voice_config if name != speaker])
-    if heuristic_alias and is_fold_only_claim_on_configured_name(
-            speaker, heuristic_alias, voice_config):
+    if heuristic_alias and (is_split_person(voice_config, heuristic_alias)
+                            or is_fold_only_claim_on_configured_name(speaker, heuristic_alias, voice_config)):
         return None
     return heuristic_alias
 
@@ -1460,6 +1462,26 @@ def get_pending_state_targets(script, speaker, voice, new_only=False, version_id
     return targets
 
 
+def get_selected_speakers(script, voice_config, options, state_targets):
+    """The script's speakers that a run with these options covers, in script order.
+
+    `options` is the run's arguments or the request that starts it, so the route can
+    refuse the same people before the run exists (#3413). `state_targets` is empty
+    unless the run is advanced.
+    """
+    selected = list(dict.fromkeys(filter(None, map(_entry_speaker, script))))
+    if options.new_only:
+        selected = [s for s in selected if not voice_is_set(voice_config.get(s))
+                    or get_pending_state_targets(script, s, voice_config.get(s), True, state_targets=state_targets)]
+    requested = get_requested_speakers(options)
+    if requested is not None:
+        # A provided selector scopes the run even when it filtered down to
+        # nothing: an all-invalid request does no work rather than widening
+        # back to the whole cast (#2464 A3).
+        selected = [s for s in selected if s in requested]
+    return selected
+
+
 def get_initialized_state_base_voice(voice, state):
     """Initialize an unset base without importing state candidate bookkeeping."""
     return {**voice, **{key: copy.deepcopy(value) for key, value in state.items()
@@ -1796,19 +1818,15 @@ def main():
     original_aliases = get_validated_voice_alias_map(voice_config)
     initial_voice_config = copy.deepcopy(voice_config)
 
-    selected_speakers = list(samples.keys())
-    if args.new_only:
-        selected_speakers = [s for s in selected_speakers if not voice_is_set(voice_config.get(s))
-                             or (args.advanced and get_pending_state_targets(script, s, voice_config.get(s), True, state_targets=state_targets))]
-    if requested is not None:
-        # A provided selector scopes the run even when it filtered down to
-        # nothing: an all-invalid request does no work rather than widening
-        # back to the whole cast (#2464 A3).
-        selected_speakers = [s for s in selected_speakers if s in requested]
-
+    selected_speakers = get_selected_speakers(script, voice_config, args, state_targets)
     if not selected_speakers:
         print("No speakers to process.")
         return
+    try:
+        require_one_voice_per_person(get_timed_voices(voice_config, data_dir), samples, selected_speakers)
+    except AppError as refusal:
+        print(refusal.detail)
+        sys.exit(1)
 
     if args.advanced:
         selected_speakers = get_unique_speakers(
@@ -1902,6 +1920,9 @@ def main():
             print(f"Exact-name alias detected: {speaker} -> {heuristic_alias}")
             resolved_aliases[speaker] = heuristic_alias
         else:
+            if is_split_person(voice_config, speaker):
+                print(f"[skip] {speaker} is not linked to another spelling of the name, because the saved "
+                      f"voices differ: {get_member_spelling_list(get_saved_spellings(voice_config, speaker))}")
             remaining_speakers.append(speaker)
 
     # Step 2: One-shot batch alias resolution for the remaining speakers (if alias-check is enabled)
@@ -1940,16 +1961,17 @@ def main():
                 # LLM identified this as an alias!
                 all_possible = list(voice_config.keys()) + remaining_speakers
                 canonical_target = get_exact_alias_match(resolved_name, all_possible)
-                if (canonical_target and canonical_target != speaker
-                        and not is_fold_only_claim_on_configured_name(
-                            speaker, canonical_target, voice_config)):
-                    print(f"Batch LLM alias detected: {speaker} -> {canonical_target}")
-                    resolved_aliases[speaker] = canonical_target
-                elif canonical_target and canonical_target != speaker:
+                if not canonical_target or canonical_target == speaker:
+                    print(f"Batch LLM mapped '{speaker}' to {get_log_safe_value(resolved_name)} but couldn't resolve canonical spelling. Treating as new.")
+                elif is_split_person(voice_config, canonical_target):
+                    print(f"[skip] {speaker} is not linked to {canonical_target}, because the saved voices "
+                          f"differ: {get_member_spelling_list(get_saved_spellings(voice_config, canonical_target))}")
+                elif is_fold_only_claim_on_configured_name(speaker, canonical_target, voice_config):
                     print(f"[skip] {speaker} keeps its configured voice instead of "
                           f"folding onto {canonical_target}")
                 else:
-                    print(f"Batch LLM mapped '{speaker}' to {get_log_safe_value(resolved_name)} but couldn't resolve canonical spelling. Treating as new.")
+                    print(f"Batch LLM alias detected: {speaker} -> {canonical_target}")
+                    resolved_aliases[speaker] = canonical_target
 
     raw_aliases = dict(resolved_aliases)
     resolved_aliases = get_safe_alias_proposals(
