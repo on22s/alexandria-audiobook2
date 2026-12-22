@@ -11685,10 +11685,14 @@
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_shutdown_failure_prevents_reset_deletions_and_update_pull_or_install"
   ]
   , "test_launcher_llama_assets": [
-    "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_fresh_app_install_provisions_the_same_backend_setup_as_preparer"
+    "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_amd_build_appends_the_linker_flag_to_the_flags_of_the_environment"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_amd_build_is_imported_and_only_a_broken_package_is_removed"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_fresh_app_install_provisions_the_same_backend_setup_as_preparer"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_model_value_is_an_argument_in_the_documented_structured_command"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_normal_install_without_sibling_passes_and_missing_prerequisites_still_abort"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_other_backends_keep_their_exact_command_and_environment"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_selected_build_commands_reach_uv_with_backend_and_constraints_in_native_bash"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_the_terminal_echo_of_the_amd_command_is_not_taken_for_its_result"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_whisper_pins_are_shared_and_checked_before_any_build_or_success_notice"
     , "tests.test_launcher_llama_assets.WhisperAssetVerificationTests.test_empty_truncated_and_tail_corrupted_model_bytes_are_rejected_and_preserved"
     , "tests.test_launcher_llama_assets.WhisperAssetVerificationTests.test_git_fsmonitor_timeout_stops_hook_without_accepting_unverified_assets"
@@ -25937,10 +25941,12 @@
     , "tests.test_whisper_download_stream.WhisperDownloadStreamTests.test_success_does_not_claim_model_parameter_measurement"
   ]
   , "test_whisper_install_recovery": [
-    "tests.test_whisper_install_recovery.BuildWhisperTests.test_corrupt_executable_does_not_clear_pending_state"
+    "tests.test_whisper_install_recovery.BuildWhisperTests.test_amd_build_appends_the_linker_flag_for_every_kind_of_target"
+    , "tests.test_whisper_install_recovery.BuildWhisperTests.test_corrupt_executable_does_not_clear_pending_state"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_failure_clears_stale_marker_and_does_not_claim_success"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_help_timeout_preserves_pending_and_rejects_old_success"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_missing_cmake_package_and_unknown_backend_do_not_claim_success"
+    , "tests.test_whisper_install_recovery.BuildWhisperTests.test_other_backends_keep_their_exact_configure_command"
     , "tests.test_whisper_install_recovery.BuildWhisperTests.test_success_needs_verified_assets_configure_build_and_executable"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_empty_legacy_files_offer_repair"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_existing_complete_install_keeps_start_default"
@@ -25948,6 +25954,7 @@
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_no_environment_offers_install"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_non_executable_legacy_binary_offers_repair"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_one_backend_is_selected_on_supported_platforms"
+    , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_only_the_amd_build_goes_on_to_the_failure_notice"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_partial_install_offers_repair_and_retains_start"
   ]
   , "test_windows_book_move": [

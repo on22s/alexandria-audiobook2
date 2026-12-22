@@ -40,6 +40,11 @@ def build(backend, root=ROOT, marker=MARKER):
         if not target:
             raise RuntimeError('Could not determine an AMD GPU target from rocminfo.')
         selected.append('-DAMDGPU_TARGETS=' + target.group(1))
+        # ld from Pinokio's conda does not find the libraries behind the system's
+        # ROCm (#3805). CMake reads LDFLAGS only for a new build directory, and a
+        # failed try leaves one behind, so these replace what it stored.
+        linker_flags = os.environ.get('LDFLAGS', '') + ' -Wl,--allow-shlib-undefined'
+        selected += [f'-DCMAKE_{kind}_LINKER_FLAGS={linker_flags.strip()}' for kind in ('EXE', 'SHARED', 'MODULE')]
     run_build_command([str(cmake), '-S', str(source), '-B', str(build_dir), *selected], cwd=root)
     run_build_command([str(cmake), '--build', str(build_dir), '--config', 'Release', '-j', '4'], cwd=root)
     paths = [build_dir / 'bin' / 'whisper-cli', build_dir / 'bin' / 'Release' / 'whisper-cli.exe',

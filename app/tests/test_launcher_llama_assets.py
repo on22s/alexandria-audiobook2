@@ -31,7 +31,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
         self.assertEqual('preparer_env',prep['params']['params']['venv']);self.assertIn("gpu === 'amd'",prep['when'])
         child=get_descriptor(ROOT/'llama_cpp.js')
         for platform,gpu in (('linux','amd'),('linux','nvidia'),('win32','nvidia'),('darwin','apple'),('linux','cpu'),('win32','amd')):
-            script="""const d=require(process.argv[1]);const platform=process.argv[2],gpu=process.argv[3];const out=d.run.filter(s=>!s.when||eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
+            script="""const d=require(process.argv[1]);const platform=process.argv[2],gpu=process.argv[3],input={};const out=d.run.filter(s=>!s.when||eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
             run=subprocess.run(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],capture_output=True,text=True,check=True)
             active=json.loads(run.stdout);self.assertEqual(1,len(active),(platform,gpu))
             self.assertIn('llama-cpp-python[server]==0.3.23',active[0]['params']['message'])
@@ -76,19 +76,89 @@ class LauncherLlamaAssetTests(unittest.TestCase):
         for platform,gpu,flag in (('linux','amd','HIP'),('linux','nvidia','CUDA'),('darwin','apple','METAL'),('linux','cpu',None)):
             with self.subTest(platform=platform,gpu=gpu),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);binary=root/'bin';binary.mkdir()
-                uv=binary/'uv';write_bash_fixture(uv,'#!'+sys.executable+'\nimport json,os,sys;print(json.dumps({"args":sys.argv[1:],"cmake":os.environ.get("CMAKE_ARGS"),"uv_constraint":os.environ.get("UV_CONSTRAINT"),"pip_constraint":os.environ.get("PIP_CONSTRAINT")}))\n')
+                uv=binary/'uv';write_bash_fixture(uv,'#!'+sys.executable+'\nimport json,os,sys;print(json.dumps({"args":sys.argv[1:],"cmake":os.environ.get("CMAKE_ARGS"),"ldflags":os.environ.get("LDFLAGS"),"uv_constraint":os.environ.get("UV_CONSTRAINT"),"pip_constraint":os.environ.get("PIP_CONSTRAINT")}))\n')
                 rocminfo=binary/'rocminfo';write_bash_fixture(rocminfo,'#!/bin/sh\nprintf "Name: gfx1201\\nName: gfx1100\\n"\n')
                 script="const d=require(process.argv[1]),platform=process.argv[2],gpu=process.argv[3];process.stdout.write(JSON.stringify(d.run.find(s=>eval(s.when.slice(2,-2))).params));"
                 selected=json.loads(subprocess.check_output(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],text=True))
                 env=dict(os.environ,PATH=str(binary)+os.pathsep+os.environ['PATH'])
                 env.update({k:v.replace('{{args.constraints}}','retained-constraints.txt') for k,v in selected['env'].items()})
                 result=run_bash_fixture(['-c',selected['message']],cwd=root,env=env,capture_output=True,text=True,check=True)
-                captured=json.loads(result.stdout)
+                captured=json.loads(result.stdout.splitlines()[0])
                 self.assertEqual(['pip','install','llama-cpp-python[server]==0.3.23','--no-binary','llama-cpp-python'],captured['args'])
                 self.assertEqual('retained-constraints.txt',captured['uv_constraint']);self.assertEqual(captured['uv_constraint'],captured['pip_constraint'])
                 if flag:self.assertIn('GGML_'+flag+'=ON',captured['cmake'])
                 else:self.assertEqual('-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',captured['cmake'])
                 if flag=='HIP':self.assertIn('AMDGPU_TARGETS=gfx1201',captured['cmake']);self.assertNotIn('gfx1100',captured['cmake'])
+
+    # What users without an AMD card get, word for word (#3805 must not change it).
+    COMMAND='uv pip install llama-cpp-python[server]==0.3.23 --no-binary llama-cpp-python'
+    OTHER_BACKENDS={('linux','nvidia'):'-DGGML_CUDA=ON',('win32','nvidia'):'-DGGML_CUDA=ON',('darwin','apple'):'-DGGML_METAL=ON',
+                    ('linux','cpu'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',('win32','amd'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF'}
+
+    # Pinokio 8.4.1's rules for "when", "next" and "on" (kernel/api/index.js, kernel/shells.js).
+    RUN_CHILD="""const d=require(process.argv[1]),[,,platform,gpu,printed]=process.argv;const args={path:'app',venv:'env',constraints:'c.txt'};
+const regex=e=>{const m=/^\\/(.+)\\/([a-z]*)$/s.exec(e);return new RegExp(m[1],m[2]+'g')};const ran=[],notices=[];let i=0,input=null,stopped=false;
+while(i!==null&&i<d.run.length){const s=d.run[i];let next=i+1<d.run.length?i+1:null;
+ if('when' in s&&!eval(s.when.slice(2,-2))){i=next;input=null;continue}
+ if('next' in s)next=s.next;
+ if(s.method==='shell.run'){ran.push(s.params);let on=(s.params.on||[]).concat([{event:'/error:/i',break:true},{event:'/errno /i',break:true}]),text=printed;
+  for(const h of on)if(h.break===false)text=text.replaceAll(regex(h.event),'');
+  if(on.some(h=>h.break===true&&regex(h.event).test(text))){stopped=true;break}
+  const seen=on.filter(h=>!('break' in h)).map(h=>[...printed.matchAll(regex(h.event))][0]).filter(Boolean);input={event:seen[0]}}
+ else if(s.method==='notify')notices.push(s.params.html.replace(/{{(.*?)}}/g,(_,c)=>eval(c)));
+ i=next}
+process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
+
+    def run_child(self,platform,gpu,printed=''):
+        # "node -e script a b" puts "a" at argv[1], so the script file comes first.
+        return json.loads(subprocess.check_output(['node','-e',self.RUN_CHILD,str(ROOT/'llama_cpp.js'),platform,gpu,printed],text=True))
+
+    def run_amd_command(self,ldflags=None,build=0,load=0):
+        """Run the AMD command in Bash with stand-ins for uv, rocminfo and the environment's Python."""
+        command=self.run_child('linux','amd')['ran'][0]['message']
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);calls=root/'calls'
+            write_bash_fixture(root/'uv','#!/bin/bash\necho "uv $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$2" != install ] || { [ "$BUILD" = 0 ] || echo "collect2: error: ld returned 1 exit status [Errno 2]"; exit "$BUILD"; }\n')
+            write_bash_fixture(root/'python','#!/bin/bash\necho "python $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$LOAD" = 0 ] || echo "RuntimeError: Failed to load shared library"\nexit "$LOAD"\n')
+            write_bash_fixture(root/'rocminfo','#!/bin/sh\nprintf "Name: gfx1201\\n"\n')
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],CALLS=str(calls),BUILD=str(build),LOAD=str(load))
+            env.pop('LDFLAGS',None)
+            if ldflags is not None:env['LDFLAGS']=ldflags
+            result=run_bash_fixture(['-c',command],cwd=root,env=env,capture_output=True,text=True,check=True)
+            return calls.read_text().splitlines(),result.stdout
+
+    def test_other_backends_keep_their_exact_command_and_environment(self):
+        for (platform,gpu),cmake in self.OTHER_BACKENDS.items():
+            with self.subTest(platform=platform,gpu=gpu):
+                result=self.run_child(platform,gpu,'llama_cpp result: 1')
+                self.assertEqual([{'path':'{{args.path}}','venv':'{{args.venv}}','message':self.COMMAND,'env':{
+                    'UV_CONSTRAINT':'{{args.constraints}}','PIP_CONSTRAINT':'{{args.constraints}}','CMAKE_ARGS':cmake}}],result['ran'])
+                self.assertEqual([],result['notices'])
+
+    def test_amd_build_appends_the_linker_flag_to_the_flags_of_the_environment(self):
+        flag='-Wl,--allow-shlib-undefined'
+        for ldflags,expected in ((None,[flag]),('',[flag]),('-Wl,-O2 -L/conda/lib',['-Wl,-O2','-L/conda/lib',flag])):
+            with self.subTest(ldflags=ldflags):
+                calls,_=self.run_amd_command(ldflags)
+                command,_,used=calls[0].partition(' | ')
+                self.assertEqual(self.COMMAND,command)
+                self.assertEqual(expected,used.split())
+
+    def test_amd_build_is_imported_and_only_a_broken_package_is_removed(self):
+        load='python -c import llama_cpp';remove='uv pip uninstall llama-cpp-python'
+        for build,imported,after_build in ((0,0,[load]),(0,1,[load,remove]),(1,0,[])):
+            with self.subTest(build=build,load=imported):
+                calls,printed=self.run_amd_command(build=build,load=imported)
+                self.assertEqual([self.COMMAND]+after_build,[call.partition(' | ')[0] for call in calls])
+                result=self.run_child('linux','amd',printed)
+                self.assertFalse(result['stopped'],'the notice must come after a failure')
+                failed=bool(build or imported)
+                self.assertEqual(int(failed),len(result['notices']))
+                if failed:self.assertIn('did not build or did not load in env.',result['notices'][0])
+
+    def test_the_terminal_echo_of_the_amd_command_is_not_taken_for_its_result(self):
+        command=self.run_child('linux','amd')['ran'][0]['message']
+        self.assertEqual([],self.run_child('linux','amd',command)['notices'])
 
 
 class WhisperAssetVerificationTests(unittest.TestCase):

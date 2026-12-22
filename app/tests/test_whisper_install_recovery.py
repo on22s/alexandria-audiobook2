@@ -47,6 +47,34 @@ class BuildWhisperTests(unittest.TestCase):
         self.assertEqual([str(binary), '--help'], probe.call_args.args[0])
         self.assertTrue(self.marker.exists())
 
+    def get_configure_flags(self, backend, ldflags=None):
+        """Return what the configure command gets after the two folders."""
+        rocminfo = subprocess.CompletedProcess(['rocminfo'], 0, '  Name:                    gfx1201\n', '')
+        with patch.object(build_whisper, 'run_build_command') as run, patch.dict(os.environ), \
+                patch.object(build_whisper, 'run_owned_capture', return_value=rocminfo):
+            os.environ.pop('LDFLAGS', None)
+            if ldflags is not None:
+                os.environ['LDFLAGS'] = ldflags
+            with self.assertRaisesRegex(RuntimeError, 'without an executable'):
+                build_whisper.build(backend, self.root, self.marker)
+        return run.call_args_list[0].args[0][5:]
+
+    def test_amd_build_appends_the_linker_flag_for_every_kind_of_target(self):
+        flag = '-Wl,--allow-shlib-undefined'
+        for ldflags, expected in ((None, flag), ('', flag), ('-Wl,-O2 -L/conda/lib', '-Wl,-O2 -L/conda/lib ' + flag)):
+            with self.subTest(ldflags=ldflags):
+                # -D also replaces what a failed try stored in the build folder; LDFLAGS does not.
+                self.assertEqual(['-DGGML_HIP=OFF', '-DGGML_CUDA=OFF', '-DGGML_METAL=OFF', '-DGGML_HIP=ON',
+                                  '-DAMDGPU_TARGETS=gfx1201', '-DCMAKE_EXE_LINKER_FLAGS=' + expected,
+                                  '-DCMAKE_SHARED_LINKER_FLAGS=' + expected, '-DCMAKE_MODULE_LINKER_FLAGS=' + expected],
+                                 self.get_configure_flags('hip', ldflags))
+
+    def test_other_backends_keep_their_exact_configure_command(self):
+        off = ['-DGGML_HIP=OFF', '-DGGML_CUDA=OFF', '-DGGML_METAL=OFF']
+        for backend, own in (('cpu', []), ('metal', ['-DGGML_METAL=ON']), ('cuda', ['-DGGML_CUDA=ON'])):
+            with self.subTest(backend=backend):
+                self.assertEqual(off + own, self.get_configure_flags(backend, '-L/conda/lib'))
+
     def test_corrupt_executable_does_not_clear_pending_state(self):
         binary = self.root / ('whisper.cpp/build/bin/Release/whisper-cli.exe' if os.name == 'nt' else 'whisper.cpp/build/bin/whisper-cli')
         binary.parent.mkdir(parents=True)
@@ -162,6 +190,16 @@ class LauncherRepairMenuTests(unittest.TestCase):
             with self.subTest(platform=platform, gpu=gpu):
                 selected = json.loads(subprocess.check_output(['node', '-e', script, str(ROOT/'install.js'), platform, gpu], text=True))
                 self.assertEqual([f'python tools/build_whisper.py {backend}'], selected)
+
+    def test_only_the_amd_build_goes_on_to_the_failure_notice(self):
+        steps = json.loads(subprocess.check_output(
+            ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(ROOT / 'install.js')], text=True))
+        builds = {step['params']['message'].split()[-1]: step['params'] for step in steps
+                  if 'tools/build_whisper.py' in str(step['params'].get('message', ''))}
+        # Pinokio ends the script at these two texts unless a step says otherwise.
+        self.assertEqual([{'event': '/error:/i', 'break': False}, {'event': '/errno /i', 'break': False}], builds.pop('hip').get('on'))
+        self.assertEqual({name: {'venv': 'app/env', 'message': 'python tools/build_whisper.py ' + name}
+                          for name in ('cuda', 'metal', 'cpu')}, builds)
 
 
 if __name__ == '__main__':
