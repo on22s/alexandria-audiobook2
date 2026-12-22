@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import io
 import json
 from pathlib import Path
@@ -185,5 +186,9 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                     self.assertTrue(threads)
                     self.assertTrue(all(value != loop_id for value in threads))
                     self.assertEqual(200, response.status_code, response.text)
+            # Late in a full test shard one full garbage collection can use most of the CPU budget.
+            if gc.isenabled():
+                self.addCleanup(gc.enable)
+                gc.disable()
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
