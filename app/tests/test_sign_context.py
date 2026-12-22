@@ -14,7 +14,7 @@ from epub_readaloud import get_spoken_words, map_spine_to_chunks
 from project import EXPLICIT_SILENCE_MS, ProjectManager, group_into_chunks
 from scene_breaks import is_scene_break_ornament
 from speaker_traits import get_persona_state_chunk_indices
-from speech_policy import get_inline_sign_text, get_scene_break_text, has_former_scene_break
+from speech_policy import SPEECH_BREAKS, get_inline_sign_text, get_scene_break_text, has_former_scene_break
 from speech_text import get_speech_risks, normalize_for_speech
 import stored_company_grouping
 from tts import compute_timeline
@@ -38,9 +38,17 @@ DASHES = [
     ("It was ────a lamp in the hall.", "It was —a lamp in the hall."),
     ("“No──” she said.", "“No—” she said."),
     ("“─and then?” she said.", "“—and then?” she said."),
-    ("He waited.\n（――）\nShe stayed.", "He waited. （—） She stayed."),
+    # Speech between dashes ends like a sentence, or has a comma, a second dash or a quotation mark.
     ("―No, 3 lamps.―\nHe left.", "—No, 3 lamps.— He left."),
-    ("─and then─\nHe left.", "—and then— He left."),
+    ("──Wait, he said──\nHe left.", "—Wait, he said— He left."),
+    ("──Wait!──\nHe left.", "—Wait!— He left."),
+    ("── Wait. ──\nHe left.", "— Wait. — He left."),
+    ("──Wait──, he said.\nHe left.", "—Wait—, he said. He left."),
+    ("“──Wait──”\nHe left.", "“—Wait—” He left."),
+    ("─ Insomma ─ disse lui ridendo ─\nHe left.", "— Insomma — disse lui ridendo — He left."),
+    ("―No ―dijo él ―;\nHe left.", "—No —dijo él —; He left."),
+    ("――一体、何が起きている――\n彼は笑った。", "—一体、何が起きている— 彼は笑った。"),
+    ("── Chapter 3\nHe left.", "— Chapter 3 He left."),
     ("“You were──?” she said.", "“You were—?” she said."),
     ("He said it was──. Then he left.", "He said it was—. Then he left."),
     ("It was ───. Then he left.", "It was —. Then he left."),
@@ -64,7 +72,6 @@ DASHES = [
     ("― Нет, ― сказала она. ― Завтра.", "— Нет, — сказала она. — Завтра."),
     ("彼は――いや、彼女は笑った。", "彼は—いや、彼女は笑った。"),
     ("――そうだ。彼は笑った。", "—そうだ。彼は笑った。"),
-    ("彼は待った。\n「――」\n彼女は笑った。", "彼は待った。 「—」 彼女は笑った。"),
     ("他说──。她笑了。", "他说—。她笑了。"),
     ("그것은─램프였다. 그는 웃었다.", "그것은—램프였다. 그는 웃었다."),
 ]
@@ -78,6 +85,10 @@ SILENT_MARKS = [
     ("“_Come back!_” he said.", "“_Come back!” he said."),
     ("He said **_stop!_** and left.", "He said **_stop! and left."),
     ("He said _**stop!**_ and left.", "He said _**stop! and left."),
+    ("**He said _stop!_** Then he left.", "**He said _stop! Then he left."),
+    ("**He said *stop!*** Then he left.", "**He said *stop! Then he left."),
+    ("***Stop _it_ now!*** Then he left.", "***Stop _it_ now! Then he left."),
+    ("***“—Stop!”*** Then he left.", "“—Stop!” Then he left."),
     ("He said _“Come back!”_ and left.", "He said “Come back!” and left."),
     ("***“Come back!”*** he said.", "“Come back!” he said."),
     ("He read the _Times:_—it was old.", "He read the _Times:—it was old."),
@@ -111,8 +122,9 @@ SILENT_MARKS = [
 DIVIDERS = [
     *[(f"He left.\n\n{row}\n\nShe stayed.", ["He left.", "She stayed."]) for row in (
         "──────", "─", "――", "─ ─ ─", "* * *", "*", "***", "___", "◆", "■", "◆ ◆ ◆", "── ◆ ──", "🐉 🐉 🐉", "(* * *)", "[◆]",
-        # A dash that touches another ornament. "“──”" is a reply, and these are none.
-        "──✦──", "――※――", "~────~", "┌──────┐", "♪──♪", "─・─・─", "<──────>", "=─=─=")],
+        # A dash that touches another mark. The marks are part of the ornament.
+        "──✦──", "――※――", "~────~", "┌──────┐", "♪──♪", "─・─・─", "<──────>", "=─=─=", "[──────]", "(── ✦ ──)", "«──»",
+        ".──.──.", "――……――", "――！？", "“──”", "「――」", "（――）", "──🌙──", "*─*", "[***]", "…●…", "───────-", "──†──")],
     *[(f"He left. {row} She stayed.", ["He left.", "She stayed."]) for row in (
         "──────", "───", "─ ─ ─", "* * *", "*", "___", "◆", "•", "🐉 🐉 🐉")],
     ("He waited… ────── She stayed.", ["He waited…", "She stayed."]),
@@ -122,6 +134,8 @@ DIVIDERS = [
     ("He left. ──────\nShe stayed.", ["He left.", "She stayed."]),
     ("The Gate ──────\nShe stayed.", ["The Gate", "She stayed."]),
     ("He left.*** She stayed.*** He slept.", ["He left.", "She stayed.", "He slept."]),
+    ("He read *Emma*, then he left.*** She stayed.", ["He read *Emma*, then he left.", "She stayed."]),
+    ("He read ***Emma***, then he left.*** She stayed.", ["He read ***Emma***, then he left.", "She stayed."]),
     ("She left.*** He stayed.*** Emma slept.", ["She left.", "He stayed.", "Emma slept."]),
     ("He left. *** and then she slept.", ["He left.", "and then she slept."]),
     ("He left🐉🐉\nShe stayed.", ["He left", "She stayed."]),
@@ -136,11 +150,22 @@ DIVIDERS = [
     ("Apples • Oranges • Pears", ["Apples", "Oranges", "Pears"]),
     ("First part ■ second part.", ["First part", "second part."]),
     ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left. heart", "heart She stayed."]),
+    ("He left.\n――☆――\nShe stayed.", ["He left.", "star", "She stayed."]),
+    ("He left.\n☆─☆\nShe stayed.", ["He left. star", "star She stayed."]),
+    ("He left.\n☆・☆ ─\nShe stayed.", ["He left. star・star", "She stayed."]),
     ("He left.\n― 3 ―\nShe stayed.", ["He left.", "3", "She stayed."]),
     ("He left.\n────The Gate────\nShe stayed.", ["He left.", "The Gate", "She stayed."]),
-    ("He left.\n―3―\nShe stayed.", ["He left.", "3", "She stayed."]),
-    ("He left.\n──Chapter 3──\nShe stayed.", ["He left.", "Chapter 3", "She stayed."]),
     ("彼は去った。\n――第三章――\n彼女は残った。", ["彼は去った。", "第三章", "彼女は残った。"]),
+    ("第三章.\n――第三章―帰還――\n彼女は残った。", ["第三章.", "第三章—帰還", "彼女は残った。"]),
+    *[(f"He left.\n{row}\nShe stayed.", ["He left.", title, "She stayed."]) for row, title in (
+        ("―3―", "3"), ("─ ─ 3 ─ ─", "3"), ("──Prologue──", "Prologue"), ("─fin─", "fin"), ("──Chapter 3──", "Chapter 3"),
+        ("──Chapter 3: The Gate──", "Chapter 3: The Gate"), ("──Chapter 3, The Gate──", "Chapter 3, The Gate"),
+        ("──Part Two: The Gate──", "Part Two: The Gate"), ("── Rome, Italy ──", "Rome, Italy"),
+        ("────Rome, Italy────", "Rome, Italy"), ("*──Prologue──*", "Prologue"), ("_──Prologue──_", "Prologue"),
+        ("~──Prologue──~", "Prologue"), ("――数日後――", "数日後"),
+        ("――第三章、帰還――", "第三章、帰還"))],
+    ("He left.\n[──Chapter 3──]\nShe stayed.", ["He left. [", "Chapter 3", "] She stayed."]),
+    ("He left.\n✦──Prologue──✦\nShe stayed.", ["He left. ✦", "Prologue", "✦ She stayed."]),
 ]
 UNTOUCHED = [
     "It was—a lamp in the hall.", "Use _hello_ softly.", "Use **hello** softly.", "Use snake_case and A*B.",
@@ -193,10 +218,27 @@ class SignContextTests(unittest.TestCase):
         self.assertEqual(["list_or_table"], get_speech_risks("Apples • Oranges • Pears"))
 
     def test_an_ornament_line_is_read_like_a_divider(self):
-        for line in ("──────", "─", "* * *", "(* * *)", "[◆]", "— ◆ —", "“***”", "──✦──", "┌──────┐"):
+        for line in ("──────", "─", "* * *", "(* * *)", "[◆]", "— ◆ —", "“***”", "──✦──", "┌──────┐", "“──”", "――？"):
             self.assertTrue(is_scene_break_ornament(line), line)
-        for line in ("“──”", "「――」", "――？", "─ 3 ─", "—", "…"):  # a silent reply is speech
+        for line in ("─ 3 ─", "──Prologue──", "—", "…", "“…”"):
             self.assertFalse(is_scene_break_ornament(line), line)
+
+    def test_every_sign_on_a_line_without_words_divides(self):
+        """Any mark can stand beside the sign, and none of them reaches the voice model."""
+        for sign, mark in itertools.product(SPEECH_BREAKS, "[（“「«<~=.…,!？・※❖|-—\\†"):
+            for line in (f"{mark}{sign}{sign}{mark}", f"{mark} {sign} {mark}", f"{sign}{mark}{sign}"):
+                self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
+                                 get_takes(f"He left.\n{line}\nShe stayed."), line)
+
+    def test_nested_marks_leave_no_pause_in_any_order(self):
+        for depth in (1, 2, 3):
+            for marks in itertools.product(("*", "**", "_", "__"), repeat=depth):
+                opening, closing = "".join(marks), "".join(reversed(marks))
+                for text in (f"{opening}stop!{closing}", f"{marks[0]}He said {opening[len(marks[0]):]}stop!{closing}",
+                             f"{opening}“Stop!”{closing}", f"{opening}stop _it_ or *go* now!{closing}"):
+                    for rest in (" and left.", " Then he left.", "\nThen he left."):
+                        with self.subTest(text=text + rest):
+                            self.assertEqual([None], [pause for _, pause in get_takes("He turned. " + text + rest)])
 
     def test_a_script_becomes_takes_and_silence(self):
         script = [entry("It was─a lamp. He read _Emma!_ and left.\n\n──────\n\nThe last word □. Then he slept."),
@@ -221,7 +263,8 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual([True, False], [row["chapter_origin"]["is_heading"] for row in drawn])
         # A title between two drawn rows keeps its chapter mark too.
         for title, text in (("─ The Gate ─", "The Gate"), ("───The Gate───", "The Gate"), ("The Gate ─────", "The Gate"),
-                            ("―3―", "3"), ("──Chapter 3──", "Chapter 3"), ("*── Chapter 3 ──*", "Chapter 3")):
+                            ("―3―", "3"), ("──Chapter 3──", "Chapter 3"), ("*── Chapter 3 ──*", "Chapter 3"),
+                            ("──Prologue──", "Prologue"), ("―― 第三章 ――", "第三章")):
             row, = group_into_chunks([entry(title)])
             self.assertEqual((text, True), (row["text"], row["chapter_origin"]["is_heading"]), title)
 
@@ -231,6 +274,20 @@ class SignContextTests(unittest.TestCase):
         for line in lines:
             get_inline_sign_text(line)
         self.assertLess(time.perf_counter() - started, 10)
+
+    def test_a_long_run_of_spaces_takes_no_longer(self):
+        started = time.perf_counter()
+        for text, take in (("—" + " " * 1500 + "x", "— x"), ("─" + " " * 1500 + "x", "— x"), ("a" + " " * 20000 + "x", "a x"),
+                           ("a\n" + " " * 20000 + "\nx", "a x")):
+            self.assertEqual([(take, None)], get_takes(text))
+        self.assertFalse(project.is_keyword_chapter_heading("-" * 1500 + "x"))
+        self.assertLess(time.perf_counter() - started, 4)
+
+    def test_a_chapter_keyword_between_dashes_is_a_heading(self):
+        for text in ("Chapter 1", "- Chapter 1 -", "—第三章—", "~~ Chapter 1 ~~", "【— Prologue —】", "—\nChapter 1\n—"):
+            self.assertTrue(project.is_keyword_chapter_heading(text), text)
+        for text in ("— Chapter 1", "- -Chapter 1 -", "—Chapter 1\nHe left—", "x- Chapter 1 -", "—", "- -", ""):
+            self.assertFalse(project.is_keyword_chapter_heading(text), text)
 
 
 class SavedBreakLayoutTests(unittest.TestCase):

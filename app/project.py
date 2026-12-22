@@ -458,7 +458,7 @@ CJK_CHAPTER_HEADING_RE = re.compile(
     r"^第\s*[0-9\uff10-\uff19一二三四五六七八九十百千零〇两兩]+\s*[章話话節节回卷部幕]"
     r"(?![のはがをにでともへや目次隊队分門门])")
 HEADING_BRACKETS = {"[": "]", "\u3010": "\u3011", "\u300c": "\u300d", "(": ")", "\uff08": "\uff09"}
-HEADING_RULE_RE = re.compile(r"([-~\u2013\u2014\u301c\u30fb]+)\s*(.+?)\s*([-~\u2013\u2014\u301c\u30fb]+)")
+HEADING_RULE_MARKS = "-~\u2013\u2014\u301c\u30fb"
 
 
 def get_heading_core(text):
@@ -466,8 +466,9 @@ def get_heading_core(text):
     core = text.strip()
     while len(core) > 2 and core[0] in HEADING_BRACKETS and core[-1] == HEADING_BRACKETS[core[0]]:
         core = core[1:-1].strip()
-    framed = HEADING_RULE_RE.fullmatch(core)
-    return framed.group(2) if framed else core
+    framed = core.strip(HEADING_RULE_MARKS).strip()
+    is_framed = core[:1] in HEADING_RULE_MARKS and core[-1:] in HEADING_RULE_MARKS
+    return framed if is_framed and framed and "\n" not in framed else core
 
 
 def is_keyword_chapter_heading(text):
