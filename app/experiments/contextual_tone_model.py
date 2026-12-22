@@ -119,6 +119,7 @@ def main():
     parser.add_argument("--model", default="jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn")
     args = parser.parse_args()
     document = json.load(open(args.generated, encoding="utf-8"))
+    get_tones("你")  # stops here without pypinyin, before the model loads
     rows = extract_rows(document, args.model, args.device, args.limit)
     train_ids = {row["id"] for row in document["rows"][:args.train]}
     train, test = [r for r in rows if r["id"] in train_ids], [r for r in rows if r["id"] not in train_ids]

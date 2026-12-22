@@ -632,6 +632,12 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             ap.exit(1, f"REFUSING incomplete or stale ASR result: {error}\n")
         return
+    if args.score_readings and to_reading("あ") is None:
+        from experiments.language_packages import get_install_hint
+        sys.exit("--score-readings needs pykakasi; install it "
+                 "rather than have this quietly report a "
+                 "character score under a reading label. "
+                 + get_install_hint("pykakasi"))
     rows = get_asr_rows(args)
     measurement = get_asr_measurement_identity(args, rows)
     wcpp_model = get_asr_whisper_model(args)
@@ -692,12 +698,6 @@ def main():
                 w = word_error_rate(row["text"], text)
                 if args.score_readings:
                     ref_kana, hyp_kana = to_reading(row["text"]), to_reading(text)
-                    if ref_kana is None:
-                        from experiments.language_packages import get_install_hint
-                        sys.exit("--score-readings needs pykakasi; install it "
-                                 "rather than have this quietly report a "
-                                 "character score under a reading label. "
-                                 + get_install_hint("pykakasi"))
                     rw = word_error_rate(" ".join(ref_kana), " ".join(hyp_kana))
                     if rw is not None:
                         reading_wers.append(rw)

@@ -1,10 +1,9 @@
 # Packages that only app/experiments imports (#3425). NOT part of the app:
 # install.js never installs this file and no generation path imports these.
-# app/env carries them today; install them into another environment with
+# To install them into an environment:
 #     python -m pip install -r requirements.txt -r requirements-experiments.txt
-# Pinned at the versions app/env has. datasets 5.0.1 caps fsspec at 2026.6.0,
-# the floor requirements.txt sets, so installing both files resolves fsspec to
-# exactly 2026.6.0 (app/env holds 2026.9.0, which datasets does not accept).
+# datasets 5.0.1 caps fsspec at 2026.6.0, the floor that requirements.txt sets, so
+# installing both files resolves fsspec to exactly 2026.6.0.
 # tools/deptry/deptry_check.py reads this file in its full scan; production code
 # that imports one of these is still reported by the production scan.
 scipy==1.15.3

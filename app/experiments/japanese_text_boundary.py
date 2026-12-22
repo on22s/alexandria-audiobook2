@@ -62,6 +62,7 @@ def main():
     parser.add_argument("--binary", default=os.path.join(REPO, "whisper.cpp/build/bin/whisper-cli"))
     args = parser.parse_args()
     build = json.load(open(args.build, encoding="utf-8"))
+    get_text_cost("あ", "あ")  # stops here without pykakasi, before the speech recognition
     probe = os.path.join(REPO, "ab_test_runtime/asr_bench/ja_text_boundary.wav")
     wav, truth = build_alignment_probe(build["test"], probe)
     _text, windows = run_silero_whisper_cpp(wav, args.model, args.binary, language="ja")

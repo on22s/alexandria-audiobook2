@@ -4,11 +4,11 @@ install.js does not install these. An experiment that needs one stops with
 get_install_hint(), so nobody has to guess the package name or its version.
 """
 import importlib.metadata
-import os
 import sys
+from pathlib import Path
 
-PINS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                    "requirements-experiments.txt")
+# A URI, because older uv splits a `-c` path at each space, even in quotes.
+PINS = (Path(__file__).resolve().parent.parent / "requirements-experiments.txt").as_uri()
 # Both distributions install a module named `pyopenjtalk`.
 OPENJTALK = ("pyopenjtalk", "pyopenjtalk-plus")
 

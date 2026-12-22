@@ -46,7 +46,8 @@ PHONE_LABELS = {p: tuple(p) for p in (
     "a", "i", "u", "e", "o", "k", "g", "s", "z", "t", "d", "n", "h", "b",
     "p", "m", "y", "r", "w", "j", "f", "v", "ky", "gy", "sh", "ch", "ts",
     "ny", "hy", "by", "py", "my", "ry", "dy", "ty",
-    # pyopenjtalk-plus only: クァ, グァ and フュ. pyopenjtalk splits them in two.
+    # pyopenjtalk-plus only: kw and gw as in クォ and グァ, fy as in フュ.
+    # pyopenjtalk writes two phones for each.
     "kw", "gw", "fy")}
 PHONE_LABELS["N"] = ("n",)
 # A mora is at least this long once the blanks after its token are counted.
@@ -260,6 +261,7 @@ def main():
     args = parser.parse_args()
     document = json.load(open(args.generated, encoding="utf-8"))
     openjtalk = get_openjtalk_versions()
+    mora_units("橋")  # stops here without the package, before the aligner loads
     aligner = Aligner(args.device)
     arms, detail = {}, {}
     for arm in args.arms:

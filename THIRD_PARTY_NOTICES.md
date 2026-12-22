@@ -410,6 +410,8 @@ by the scripts named, none is redistributed.
 | [pykakasi](https://codeberg.org/miurahr/pykakasi) | GPL-3.0-or-later | Kanji to kana readings (`asr_backends.py --score-readings`). For experiments and tests; the app does not install it. |
 | [pypinyin](https://github.com/mozillazg/python-pinyin) | MIT | Mandarin tone per syllable (`expected_prosody.py`, `contextual_tone_model.py`) |
 | [SudachiPy](https://github.com/WorksApplications/SudachiPy) + SudachiDict | Apache-2.0 (chosen over JMdict's CC BY-SA, whose share-alike reaches a shipped app) | Japanese tokenisation for the Latinized-word discovery behind goal 5.5 (#325) |
+| [romkan2](https://github.com/altescy/romkan2) | BSD | Romaji to kana (`discover_foreign_terms.py`, `measure_respellings.py`) |
+| [pyspellchecker](https://github.com/barrust/pyspellchecker) | MIT | English word check (`discover_foreign_terms.py`) |
 | [Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B), Qwen3 / Qwen3.6 / Qwen3.8 | Apache-2.0 | attribution bases; adapters for the Qwen models are published, trained as recorded in RECIPES |
 | DeepSeek v4-pro (API) | vendor terms | the cloud ceiling in RECIPES; nothing trained on its outputs except the distillation rows RECIPES names, none of which is in a public adapter |
 

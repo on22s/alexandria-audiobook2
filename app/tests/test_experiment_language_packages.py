@@ -15,8 +15,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from experiments import (aligned_japanese_accent, cjk_chunk_quality, contextual_tone_model,
-                         discover_foreign_terms, expected_prosody, language_packages,
+from experiments import (aligned_japanese_accent, asr_backends, asr_reading_rescore, cjk_chunk_quality,
+                         contextual_tone_model, discover_foreign_terms, expected_prosody,
+                         expected_prosody_fusion, japanese_text_boundary, language_packages,
                          measure_respellings)
 
 APP = Path(__file__).parent.parent
@@ -67,7 +68,7 @@ class MissingPackageTest(unittest.TestCase):
         self.assertIn("uv pip install", text)
         self.assertIn(sys.executable, text)
         self.assertIn(package, text)
-        self.assertIn(str(APP / "requirements-experiments.txt"), text)
+        self.assertIn(f'-c "{(APP / "requirements-experiments.txt").as_uri()}"', text)
 
     def test_each_experiment_says_what_to_install(self):
         cases = {
@@ -110,6 +111,40 @@ class MissingPackageTest(unittest.TestCase):
                 self.assert_names_the_install(str(caught.exception), "pykakasi")
             self.assertFalse(Path(folder, "out.json").exists())
 
+    def test_a_missing_package_stops_the_run_before_its_model_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder, "generated.json")
+            source.write_text(json.dumps({"rows": []}), encoding="utf-8")
+            for module, loader, package in ((aligned_japanese_accent, "Aligner", "pyopenjtalk-plus"),
+                                            (contextual_tone_model, "extract_rows", "pypinyin")):
+                with self.subTest(package), without_language_packages(), patch.object(module, loader) as load, \
+                        patch.object(sys, "argv", [package, "--generated", str(source), "--out", str(Path(folder, "out.json"))]), \
+                        self.assertRaises(SystemExit) as caught:
+                    module.main()
+                self.assert_names_the_install(str(caught.exception), package)
+                load.assert_not_called()
+            with without_language_packages(), patch.object(asr_backends, "get_asr_rows") as load, \
+                    patch.object(sys, "argv", ["asr_backends", "--score-readings", "--lang", "ja"]), \
+                    self.assertRaises(SystemExit) as caught:
+                asr_backends.main()
+            self.assert_names_the_install(str(caught.exception), "pykakasi")
+            load.assert_not_called()
+            with without_language_packages(), patch.object(japanese_text_boundary, "build_alignment_probe") as load, \
+                    patch.object(sys, "argv", ["boundary", "--build", str(source), "--out", str(Path(folder, "out.json"))]), \
+                    self.assertRaises(RuntimeError) as caught:
+                japanese_text_boundary.main()
+            self.assert_names_the_install(str(caught.exception), "pykakasi")
+            load.assert_not_called()
+
+    def test_a_reading_rescore_without_pykakasi_says_what_to_install(self):
+        with tempfile.TemporaryDirectory() as folder, without_language_packages():
+            source = Path(folder, "asr.json")
+            source.write_text(json.dumps({"results": {"whisper_cpp": {"hypotheses": [
+                {"id": "a", "reference": "橋", "hypothesis": "橋", "wer": 0.0}]}}}), encoding="utf-8")
+            with self.assertRaises(SystemExit) as caught:
+                asr_reading_rescore.rescore([str(source)])
+        self.assert_names_the_install(str(caught.exception), "pykakasi")
+
 
 class OpenJTalkVersionsTest(unittest.TestCase):
     def get_versions(self, installed):
@@ -124,6 +159,22 @@ class OpenJTalkVersionsTest(unittest.TestCase):
         self.assertEqual({"pyopenjtalk": "0.4.1"}, self.get_versions({"pyopenjtalk": "0.4.1", "numpy": "2.2.6"}))
         plus = {"pyopenjtalk-plus": "0.4.1.post11", "sudachipy": "0.6.11"}
         self.assertEqual(plus, self.get_versions(plus))
+
+    def test_every_japanese_result_names_its_package(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def run(module, *arguments):
+                out = Path(folder, f"{module.__name__}.json")
+                with patch.object(sys, "argv", [module.__name__, *arguments, "--out", str(out)]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    module.main()
+                self.assertIn("pyopenjtalk-plus", json.loads(out.read_text(encoding="utf-8"))["openjtalk"])
+                return str(out)
+            source = Path(folder, "generated.json")
+            source.write_text(json.dumps({"rows": [{"id": "a", "text": "橋"}]}), encoding="utf-8")
+            expected = run(expected_prosody, "--generated", str(source), "--language", "ja")
+            run(expected_prosody_fusion, "--generated", str(source), "--expected", expected)
+            with patch.object(aligned_japanese_accent, "Aligner"):
+                run(aligned_japanese_accent, "--generated", str(source), "--arms")
 
     def test_two_packages_in_one_folder_are_refused(self):
         with self.assertRaisesRegex(SystemExit, "(?s)both installed.*uv pip uninstall.*pyopenjtalk pyopenjtalk-plus"):

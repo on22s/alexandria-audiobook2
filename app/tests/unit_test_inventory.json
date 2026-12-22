@@ -8324,8 +8324,11 @@
   ]
   , "test_experiment_language_packages": [
     "tests.test_experiment_language_packages.MissingPackageTest.test_a_gpu_run_stops_before_it_loads_a_model"
+    , "tests.test_experiment_language_packages.MissingPackageTest.test_a_missing_package_stops_the_run_before_its_model_loads"
+    , "tests.test_experiment_language_packages.MissingPackageTest.test_a_reading_rescore_without_pykakasi_says_what_to_install"
     , "tests.test_experiment_language_packages.MissingPackageTest.test_each_experiment_says_what_to_install"
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_a_result_names_the_package_that_made_it"
+    , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_every_japanese_result_names_its_package"
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_two_packages_in_one_folder_are_refused"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_every_package_an_experiment_asks_for_has_a_pin"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_the_app_does_not_install_them"
