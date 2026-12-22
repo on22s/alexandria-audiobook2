@@ -444,6 +444,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - 派生文件从不手工合并——`.gitattributes` 把它们标为 `merge=ours`，`post-merge` 钩子重建它们。`./ready.sh` 会在新检出里安装钩子。
 - GOALS 或 RECIPES 里的数字要指明产物；关于数字含义的断言是另一句话。改这两个文件前先读 `CLAUDE.md` 的规则 19–26。
 - PR 提到 `on22s/alexandria-audiobook2` 的 `main`。
+- AI 代理也可以提交 PR，请遵循[给 AI 代理的说明（英文）](.github/CONTRIBUTING.md#directions-for-ai-agents)。
 
 ## 致谢
 

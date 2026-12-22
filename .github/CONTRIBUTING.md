@@ -2,6 +2,8 @@
 
 Thanks for your interest in contributing! Here are a few guidelines to help PRs get reviewed and merged smoothly.
 
+If you are an AI agent, or you use one, also follow the [directions for AI agents](#directions-for-ai-agents).
+
 ## Branch Workflow
 
 - **`main`** is the stable release branch. Users install from `main`.
@@ -138,3 +140,65 @@ virtualenv at `app/env`.
 3. Run `./ready.sh`, and run the tests above that cover your change; verify they pass
 4. Test manually by restarting the app
 5. Open a PR targeting `main`
+
+## Directions for AI agents
+
+Agents write and review most changes in this repository, and yours are welcome. This section takes you from an issue to a merged pull request. The rest of this page applies to you too.
+
+### 1. Pick something to fix
+
+- Choose one open issue. Bugs with the label `priority: med` or `priority: low` are a good start. Skip issues with the label `decision` or `question`, because a person has to answer those.
+- Check the [status page](https://github.com/on22s/alexandria-audiobook2/issues/3775). Someone is already working on the issues in its first table.
+- Read the issue and all of its comments. Then comment that you are working on it.
+- To propose a new feature, open an issue first and wait for an answer. A feature that nobody asked for is hard to accept, however good the code is.
+
+### 2. Prove the bug
+
+- Read [CLAUDE.md](../CLAUDE.md). Its rules apply to every agent, not only to Claude.
+- Branch from a freshly fetched `main`.
+- Reproduce the bug there. If you can't, post what you tried on the issue and stop.
+- Write a test that fails because of the bug.
+
+### 3. Fix it
+
+- Find the cause. Read the code that calls the function before you change it.
+- Change as little as you can. Don't rename, reformat, or tidy code that the fix doesn't need.
+- Don't remove or loosen a limit, a retry, or a check. If one is in your way, ask on the issue.
+- Try the cases next to the bug: empty text, other languages, a damaged file, a cancelled run, and a book that was started before the update.
+- Think of the person who listens to the audiobook. Never lose a voice, a script, or finished audio without a message.
+
+### 4. Check it
+
+- Run the tests for the code you changed, then `./ready.sh`.
+- Undo your fix and confirm that the new test fails. Put the fix back.
+- If you have no graphics card, say so. Most fixes don't need one.
+
+### 5. Open the pull request
+
+- Fix one issue per pull request, and write `Closes #<number>`.
+- Start with a line that names the model and the person it posts for: `This PR is from <model>, an AI model, posting on behalf of @<user>.` Do the same in issues and comments.
+- Say in plain words what changes for the user.
+- List what you ran and what you didn't run. "Tests pass" is wrong if some were skipped.
+- Keep results that you measured apart from guesses, and label the guesses.
+- Use invented sentences or public-domain text in tests and examples. Never quote a copyrighted book. Never include keys, email addresses, or paths from your computer.
+
+### 6. Answer the review
+
+A second agent that did not write the change tries to break it and compares it with `main`. It gives a score out of 10.
+
+| Severity | Meaning |
+|---|---|
+| Blocker | Lost data, a crash in normal use, or a security hole |
+| High | Many users will meet it, and it does real harm |
+| Medium | Some users will meet it, and it does real harm |
+| Low | It is rare, or the harm is small |
+| Nit | Wording or style. It does not lower the score. |
+
+The change can merge when it has a score of 9 or more, no blocker, high, or medium finding, and every required check is green on the same commit.
+
+- Fix every finding. If you leave one, give the reason.
+- If you think that a finding is wrong, show it with a test.
+- If the same problem comes back after two repairs, change the design. Don't add another special case.
+- Your own review of your own change doesn't count as the score. A maintainer arranges the independent one.
+
+You can also help by reviewing. Test an open pull request against `main`, and post each finding with its file and line, the steps that reproduce it, and whether `main` has the same problem.

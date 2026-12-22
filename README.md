@@ -1780,6 +1780,7 @@ alexandria-audiobook2/
   it came from; what the number means is a separate sentence. Read rules 19–26 in
   `CLAUDE.md` before editing either file.
 - Pull requests go to `main` of `on22s/alexandria-audiobook2`.
+- AI agents can send pull requests too. Follow the [directions for AI agents](.github/CONTRIBUTING.md#directions-for-ai-agents).
 
 ## Acknowledgements
 
