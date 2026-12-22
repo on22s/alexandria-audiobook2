@@ -100,15 +100,6 @@ def get_own_versions(char, old, card):
     return own
 
 
-def is_copy(key, old, card, member):
-    """Whether this version has the free name of a version that the cast brings again. No voice change uses it."""
-    version, theirs, used = old["versions"][key], member.get("versions") or {}, old.get("version_timeline") or []
-    name = re.fullmatch(r"(.+) \(\d+\)", key)
-    same = theirs.get(name[1]) if name else None
-    return (isinstance(same, dict) and key not in theirs and key not in {point["version_id"] for point in used}
-            and {"seed": get_seed(card), **same} == {"seed": get_seed(old), **version})
-
-
 def get_render(voice):
     """What the voice renders with. An empty text box and a missing one are the same. A field that another kind of voice
     left behind has no sound."""
@@ -280,7 +271,7 @@ class RandomBookTests(unittest.TestCase):
         used = [(oracle, *oracle.get_used()) for oracle in oracles]
         changes = [f"{oracle.name} ({oracle.quoted(versions)})" for oracle, versions, _ in used if versions]
         if changes:
-            expected.append(f"The voice changes of this book stay, with the saved versions that they use: {', '.join(changes)}.")
+            expected.append(f"The voice changes of this book stay. They use these saved versions: {', '.join(changes)}.")
         states = [oracle.name for oracle, _, states in used if states and not oracle.told_states]
         if states:
             expected.append(f"The character states of {', '.join(states)} keep their own voices.")
@@ -322,7 +313,7 @@ class RandomBookTests(unittest.TestCase):
         plain = old["type"] == "custom" and not (old.get("description") or (old.get("character_style") or "").strip())
         own, versions, played = get_own_versions(char, old, card), card.get("versions") or {}, [] if plain else [old]
         for key, version in (old.get("versions") or {}).items():
-            if not isinstance(version, dict) or own[key] not in versions.values() and is_copy(key, old, card, member):
+            if not isinstance(version, dict):
                 continue
             alone, changed = get_uses(char, old, key)
             if own[key] not in versions.values():

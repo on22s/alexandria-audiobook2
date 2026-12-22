@@ -370,20 +370,13 @@ def _get_versions_with_cast(current, cast_voice, selection):
     manual, states = _get_usable_versions(current)
     must_move = selection in VERSION_SELECTIONS and any(_get_usable_versions(cast_voice))
     moved = [key for key, value in manual.items() if must_move and value != cast_versions.get(key)]
-    seed = {"seed": _get_seed(cast_voice)}
-    in_use = {point.get("version_id") for point in current.get("version_timeline") or [] if point} | cast_versions.keys()
-    def is_brought_again(key, value):
-        """An earlier cast's version can be here under a free name. When its cast brings it again, one is enough."""
-        same = cast_versions.get(re.sub(r" \(\d+\)$", "", key))
-        return key not in in_use and isinstance(same, dict) and {**seed, **same} == {**seed, **value}
-    again = [key for key, value in manual.items() if is_brought_again(key, value)]
-    own = {key: value for key, value in own.items() if key not in (*moved, *again)}
+    own = {key: value for key, value in own.items() if key not in moved}
     versions = {**cast_versions, **{key: value for key, value in own.items()
                                     if key in states or not isinstance(cast_versions.get(key), dict)}}
     for key, value in own.items():
         if value not in versions.values():
             versions[next(name for name in (f"{key[:70]} ({n})" for n in itertools.count(2))
-                          if name not in versions and name not in again)] = value
+                          if name not in versions)] = value
     return versions, moved
 
 
@@ -428,19 +421,25 @@ def _get_saved_voices(char, card, saved, moved_versions):
     """-> the saved voices `saved` of a card, with the voice in use and each moved version among them (#3673).
 
     A version joins them as this book played it: over the card in a voice change, and alone when
-    the narrator selection chose it. One that nothing used joins as a voice change would play it."""
-    voices, in_changes = [card] if _has_voice_to_save(card) else [], _get_versions_in_changes(card)
+    the narrator selection chose it. One that nothing used joins as a voice change would play it.
+    It keeps its name, because the list shows the id of a saved voice that has no date."""
+    voices, in_changes = [(None, card)] if _has_voice_to_save(card) else [], _get_versions_in_changes(card)
     for version_id in moved_versions:
         chosen = _is_chosen_by_narration(char, card, version_id)
         if version_id in in_changes or not chosen:
-            voices.append(get_voice_config_for_version(card, version_id))
+            voices.append((version_id, get_voice_config_for_version(card, version_id)))
         if chosen:
-            voices.append({"type": "custom", **card["versions"][version_id]})
-    for voice in voices:
+            voices.append((version_id, {"type": "custom", **card["versions"][version_id]}))
+    for name, voice in voices:
         # "Use" gives a saved voice without a seed the one on the card.
         heard = [{"seed": _get_seed(card), **item} for item in saved]
         voice = {**voice, "seed": _get_seed(voice), "candidates": heard}
-        saved = saved + get_entry_with_current_candidate(voice, any_preset=True)["candidates"][len(saved):]
+        new = get_entry_with_current_candidate(voice, any_preset=True)["candidates"][len(saved):]
+        if new and name and re.fullmatch(r"\w[^/\\]*", name):  # "Use" sends the id as a part of the address
+            taken = {item["candidate_id"] for item in saved}
+            free = next(key for key in itertools.chain([name], (f"{name[:70]} ({n})" for n in itertools.count(2))) if key not in taken)
+            new = [{**{key: value for key, value in new[0].items() if key != "saved_at"}, "candidate_id": free}]
+        saved = saved + new
     return saved
 
 
@@ -509,8 +508,6 @@ def _get_version_notes(char, old, card, cast_selection):
         if selection in VERSION_SELECTIONS and isinstance(value, dict):
             moved.append(key)
             continue
-        if key not in versions:
-            continue  # a copy of an earlier cast's version, which this cast brings again
         kept = [other for other, part in versions.items() if part == value][0]
         notes.append(f"The saved version {get_member_spelling_list([key])} of {name} now comes from the cast. "
                      f"The one that had this name stays as {get_member_spelling_list([kept])}.")
@@ -539,7 +536,7 @@ def _get_change_notes(after, applied):
             states.append(name)
     notes = []
     if changes:
-        notes.append(f"The voice changes of this book stay, with the saved versions that they use: {', '.join(changes)}.")
+        notes.append(f"The voice changes of this book stay. They use these saved versions: {', '.join(changes)}.")
     if states:
         notes.append(f"The character states of {', '.join(states)} keep their own voices.")
     return notes
