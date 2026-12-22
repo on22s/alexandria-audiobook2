@@ -1777,9 +1777,10 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     continue
                 pieces.extend((clean_line(line[start:stop]), line[stop:end]))
                 start = end
-        except (tokenize.TokenError, IndentationError) as error:
+        except (tokenize.TokenError, IndentationError, SystemError) as error:
             # A single frame line can be part of a multiline statement. The
-            # tail of a multiline string is text, not code.
+            # tail of a multiline string is text, not code. Python 3.12 raises
+            # SystemError for some f-strings with brackets that do not match.
             if 'string' in str(error.args[0] if error.args else ''):
                 return clean_line(line)
         pieces.append(clean_line(line[start:], comment_start=comment_start))
