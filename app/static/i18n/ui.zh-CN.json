@@ -3082,7 +3082,7 @@
   "safety.casting.coverage_note": "关键词标签不是音频测量。年龄可能重叠；在此视图中，缺少的组合按书内零计数。",
   "safety.casting.fuzzy_guess": "模糊猜测：请审阅",
   "safety.casting.playback_failed": "预览播放失败。队列已停止。",
-  "safety.casting.replace_voices": "替换当前这本书中所选角色的声音？已保存候选会保留。每个角色当前的声音也会加入候选，但没有描述的预设除外。",
+  "safety.casting.replace_voices": "替换当前这本书中所选角色的声音？已保存候选会保留。每个角色当前的声音也会加入候选，但没有角色设定、也没有输入任何文字的预设除外。",
   "safety.casting.restore_before_cast": "将此声音加入已保存的声音阵容前，请先从回收站恢复。",
   "safety.casting.restore_before_use": "使用此声音前，请先从回收站恢复。",
   "safety.casting.restore_before_use_library": "从此试音库使用此声音前，请先恢复它。",

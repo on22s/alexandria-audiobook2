@@ -3563,7 +3563,7 @@
   "safety.casting.coverage_note": "Keyword tags, not audio measurements. Ages can overlap; missing combinations count as zero within books in this view.",
   "safety.casting.fuzzy_guess": "Fuzzy guess: review",
   "safety.casting.playback_failed": "Preview playback failed. The queue has stopped.",
-  "safety.casting.replace_voices": "Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a description.",
+  "safety.casting.replace_voices": "Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a persona or any typed text.",
   "safety.casting.restore_before_cast": "Restore this voice from Trash before adding it to a saved cast.",
   "safety.casting.restore_before_use": "Restore this voice from Trash before using it.",
   "safety.casting.restore_before_use_library": "Restore this voice before using it from the casting library.",

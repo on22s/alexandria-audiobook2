@@ -3082,7 +3082,7 @@
   "safety.casting.coverage_note": "キーワードタグは音声の測定値ではありません。年齢は重複することがあり、欠けている組み合わせはこの表示では本ごとに 0 と数えます。",
   "safety.casting.fuzzy_guess": "曖昧な推測：要確認",
   "safety.casting.playback_failed": "プレビューの再生に失敗しました。キューは停止しました。",
-  "safety.casting.replace_voices": "現在の本で選択した登場人物の声を置き換えますか？保存済み候補は残ります。現在の声も候補に加わります（説明のないプリセットを除く）。",
+  "safety.casting.replace_voices": "現在の本で選択した登場人物の声を置き換えますか？保存済み候補は残ります。現在の声も候補に加わります（ペルソナも入力した文章もないプリセットを除く）。",
   "safety.casting.restore_before_cast": "保存済みキャストに追加する前に、この声をゴミ箱から復元してください。",
   "safety.casting.restore_before_use": "この声を使う前に、ゴミ箱から復元してください。",
   "safety.casting.restore_before_use_library": "このキャスティングライブラリから使う前に、この声を復元してください。",

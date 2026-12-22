@@ -567,7 +567,7 @@
                 if (!Object.keys(mapping).length) { showToast(t('casting.saved.choose-mapping', 'Choose at least one mapping.'), 'info'); return; }
                 apply.disabled = true;
                 try {
-                    if (!await showConfirm(formatUiSafetyText('safety.casting.replace_voices', 'Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a description.'),
+                    if (!await showConfirm(formatUiSafetyText('safety.casting.replace_voices', 'Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a persona or any typed text.'),
                         {title: t('casting.saved.apply-title', 'Apply saved cast?'), actionLabel: t('casting.saved.apply', 'Apply reviewed mappings')})) { return; }
                     if (!current()) { return; }
                     const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token});
