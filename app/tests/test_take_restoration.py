@@ -332,7 +332,8 @@ class TakeRestorationTests(unittest.TestCase):
         other_edits=get_release(
             ('speech_policy','def is_sentence_terminated','# A new comment.\ndef get_new_value():\n    return 1\n\n\n'
              'def is_sentence_terminated'),
-            ('project','failed: {get_render_failure_reason(msg)}")','did not render")'))
+            ('project','failed: {get_render_failure_reason(msg)}")',
+             'did not render: {get_render_failure_reason(msg)}")'))
         with self.prepared() as (root,manager,_,request,_,original,current,displaced,saved):
             history=AudioTakeHistory(root)
             with history._locked() as document:
