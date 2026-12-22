@@ -10,12 +10,13 @@ from itertools import permutations, product
 from pathlib import Path
 from unittest.mock import patch
 
-from cast_list import _ATTESTATION_TOKEN_CACHE, _get_attestation_tokens, get_cast_without_chance_joins
+from cast_list import (_ATTESTATION_TOKEN_CACHE, _get_attestation_tokens, get_cast_attested_in_source,
+                       get_cast_without_chance_joins)
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_incremental_cast import Client
 
 YARD = "A MAN IN THE YARD"
-SHARED = "the two names share this description"
+SHARED = "the two names share this label"
 JOINED = "only a description joins the two names"
 
 
@@ -109,6 +110,65 @@ class ChanceJoinTests(unittest.TestCase):
                 self.assert_cast(apart, first + later, text)
         self.assert_cast(apart, [*first[:1], [(YARD, ["HARRY"])], [("HARRY", ["HAL"])], [("TOM", []), ("HARRY", [])]], text)
         self.assert_cast({**apart, "TOM": ["TOMMY"]}, [*first, [("TOM", ["TOMMY"]), ("HARRY", [])]], text)
+
+    def test_a_plural_label_for_one_man_costs_the_other_no_alias(self):
+        text = write_passage(["Tom", "Harry", "Hal", "Tommy"], ["a man in the yard", "the guards"])
+        first = [[("TOM", [YARD])], [(YARD, ["HARRY", "HAL"])]]
+        for later in ([("TOM", ["TOMMY"]), ("HARRY", ["THE GUARDS"])], [("HARRY", ["THE GUARDS"]), ("TOM", ["TOMMY"])]):
+            with self.subTest(later=later):
+                dropped = self.assert_cast({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL"]}, [*first, later], text)
+                self.assertIn(("THE GUARDS", "HARRY", "group label cannot merge multiple people"), dropped)
+
+    def test_an_alias_as_the_row_name_is_about_the_person_who_has_it(self):
+        text = write_passage(["Tom", "Harry", "Hal", "Harrison"], ["a man in the yard"])
+        first = [[("TOM", [YARD])], [(YARD, ["HARRY", "HAL"])]]
+        self.assert_cast({"TOM": [], YARD: [], "HARRY": ["HAL", "HARRISON"]}, [*first, [("TOM", []), ("HAL", ["HARRISON"])]], text)
+
+    def test_an_alias_as_the_row_name_is_its_own_person_if_the_reply_lists_both(self):
+        text = write_passage(["Tom", "Harry", "Hal"], ["a man in the yard"])
+        first = [[("TOM", [YARD])], [(YARD, ["HARRY", "HAL"])]]
+        for later in ([("HARRY", []), ("HAL", [])], [("HAL", []), ("TOM", []), ("HARRY", [])]):
+            with self.subTest(later=later):
+                dropped = self.assert_cast({"TOM": [], YARD: [], "HARRY": [], "HAL": []}, [*first, later], text)
+                self.assertIn(("HAL", "HARRY", "more than one character claims it"), dropped)
+
+    def test_the_report_names_the_man_who_has_the_refused_alias(self):
+        text = write_passage(["Tom", "Harry", "Hal", "Milo"], ["a man in the yard", "a man in the crowd", "the twins"])
+        first = [[("TOM", [YARD]), ("MILO", [])], [(YARD, ["HARRY", "HAL"])]]
+        taken, claimed = "it is another character's name", "more than one character claims it"
+        for rows, drops in (([("HARRY", ["MILO"])], [("MILO", "HARRY", taken)]), ([("HAL", ["MILO"])], [("MILO", "HARRY", taken)]),
+                            ([("TOM", ["MILO"])], [("MILO", "TOM", taken)]),
+                            ([("TOM", ["MILO"]), ("HARRY", ["MILO"])], [("MILO", "TOM", taken), ("MILO", "HARRY", taken)]),
+                            ([("MILO", ["HAL"])], [("HAL", "HARRY", claimed), ("HAL", "MILO", claimed)]),
+                            ([("HARRY", ["ZEDLOW"])], [("ZEDLOW", "HARRY", "not attested in source text")]),
+                            ([("HARRY", ["THE TWINS"])], [("THE TWINS", "HARRY", "narration, UNKNOWN and groups stay separate speakers")])):
+            with self.subTest(rows=rows):
+                _, dropped, _ = self.build([*first, rows], text)
+                self.assertEqual(drops, [drop for drop in dropped if drop[0] == drops[0][0] and drop[2] not in (SHARED, JOINED)])
+
+    def test_a_group_mention_of_a_man_whose_name_somebody_else_claims_later_is_no_error(self):
+        crowd = "A MAN IN THE CROWD"
+        text = write_passage(["Tom", "Harry", "Milo"], ["a man in the yard", crowd.lower()])
+        first = [[("TOM", [YARD])], [(YARD, ["HARRY"])], [("HARRY", [crowd])]]
+        self.assert_cast({"TOM": [], YARD: [], "HARRY": [crowd]}, [*first, []], text)
+        cast, dropped, _ = self.build([*first, [("MILO", ["HARRY"])]], text)
+        self.assertIn((crowd, "HARRY", "narration, UNKNOWN and groups stay separate speakers"), dropped)
+        self.assertEqual({"TOM", "MILO"}, cast.keys() - {YARD})
+
+    def test_the_log_lists_a_move_from_a_name_that_an_earlier_window_refused(self):
+        text = write_passage(["Tom", "Harry"], ["a man in the yard"])
+        self.build([[("TOM", [YARD])], [(YARD, ["HARRY"])], []], text)
+        moves = [line for line in self.log.getvalue().splitlines() if line.startswith("Moved")]
+        self.assertEqual(2, len(moves))
+
+        def refuse_tom_once(cast, part, **kwargs):
+            kept, dropped, refused = get_cast_attested_in_source(cast, part, **kwargs)
+            return kept, dropped, refused + [("TOM", "not attested in source text")] * ("Window 0" in part)
+
+        with patch("cast_list.get_cast_attested_in_source", side_effect=refuse_tom_once):
+            self.build([[("TOM", [YARD])], [(YARD, ["HARRY"])], []], text)
+        self.assertEqual(moves, [line for line in self.log.getvalue().splitlines() if line.startswith("Moved")])
+        self.assertNotIn("Dropped", self.log.getvalue())
 
     def test_a_later_reply_still_separates_an_alias_that_the_roster_shows(self):
         text = write_passage(["Tom", "Harry"])
@@ -239,6 +299,14 @@ class ChanceJoinTests(unittest.TestCase):
             with self.subTest(first=first):
                 self.assert_cast({crowd: [tall, "HAWLEY", "GRIFFIN"]},
                                  [*first, [(crowd, [tall, "HAWLEY"])], [(crowd, [tall, "GRIFFIN"])]], text)
+
+    def test_a_bare_group_mention_in_a_later_reply_joins_nobody(self):
+        crowd, tall = "A MAN IN THE CROWD", "THE TALL MAN"
+        text = write_passage(["Tom", "Harry"], [crowd.lower(), tall.lower()])
+        rows = [(crowd, [tall, "TOM"]), (crowd, [tall, "HARRY"])]
+        for later in ([], [[(crowd, [])]]):
+            with self.subTest(later=later):
+                self.assert_cast({crowd: [], tall: [], "TOM": [], "HARRY": []}, [rows, *later, []], text)
 
     def test_german_nouns_have_capitals_and_german_names_can_start_small(self):
         novel = write_novel(capitals=True)

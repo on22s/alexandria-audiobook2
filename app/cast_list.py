@@ -85,7 +85,7 @@ _AMBIGUOUS_ROW_OWNER_REASON = (
 _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
 _SEPARATE_SPEAKER_REASON = "narration, UNKNOWN and groups stay separate speakers"
 _DESCRIPTION_JOIN_REASON = "only a description joins the two names"
-_SHARED_DESCRIPTION_REASON = "the two names share this description"
+_SHARED_DESCRIPTION_REASON = "the two names share this label"
 _GROUP_OR_PLURAL_HEAD_WORDS = frozenset({
     "family", "families", "couple", "couples", "pair", "pairs", "duo", "trio", "quartet", "quintet",
     "people", "folk", "folks", "men", "women", "gentlemen", "ladies", "children", "kids",
@@ -1099,7 +1099,7 @@ def get_cast_with_held_aliases(cast, dropped, replies=()):
     named_together = [get_ordinary_keys([row["name"], *row["aliases"]]) for reply in replies for row in reply]
     joined = set()
     for alias, name, reason in dropped:
-        if reason != _SEPARATE_SPEAKER_REASON or is_closed(alias):
+        if reason != _SEPARATE_SPEAKER_REASON or is_closed(alias) or get_speaker_identity_key(name) not in owner_of:
             continue
         key, stays = get_speaker_identity_key(alias), owner_of[get_speaker_identity_key(name)]
         moves, is_disputed = owner_of.get(key, key), get_claimants(key) != {stays}
@@ -1119,6 +1119,12 @@ def get_cast_with_held_aliases(cast, dropped, replies=()):
         owner_of.update((get_speaker_identity_key(label), stays) for label in labels)
     return ([{"name": name, "aliases": aliases} for name, *aliases in rows.values()],
             [(alias, name, reason) for alias, name, reason in dropped if not is_joined(alias, name)])
+
+
+def _get_finished_cast(cast, dropped, replies, evidence, text):
+    """(cast, dropped) after the two last steps of a build. ``evidence`` has the rows of each reply for the second one."""
+    cast, dropped = get_cast_with_held_aliases(cast, dropped, replies)
+    return get_cast_without_chance_joins(cast, dropped, evidence, text)
 
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
@@ -1614,9 +1620,18 @@ def _finalize_whole_book_cast(cast, text):
         dropped.append((alias, owner, reason))
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
-    final_cast, dropped = get_cast_with_held_aliases(final_cast, dropped, [cast])
-    final_cast, dropped = get_cast_without_chance_joins(final_cast, dropped, [cast], text)
+    final_cast, dropped = _get_finished_cast(final_cast, dropped, [cast], [cast], text)
     return final_cast, dropped, private_unattested, refused_names
+
+
+def _get_drops_by_claimant(drops, claims):
+    """``drops`` with the name of the person who has the alias. ``claims`` has (cast row name, person, aliases)."""
+    claimants = {}
+    for owner, person, aliases in claims:
+        for alias in aliases:
+            claimants.setdefault((owner, get_speaker_identity_key(alias)), []).append(person)
+    return [(alias, (claimants.get((owner, get_speaker_identity_key(alias))) or [owner]).pop(0), reason)
+            for alias, owner, reason in drops]
 
 
 def _get_terminal_failure(exc, discarded):
@@ -1713,22 +1728,38 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if terminal:
                 break
             continue
-        replies.append(contribution)
         # The prompt asks for the roster's name of a person it already has. So such a row is about that person (#3720).
         # A roster name such as A MAN IN THE CROWD shows no aliases, because the build holds them back until the end.
-        shown = {get_speaker_identity_key(row["name"]): [
-            *row["aliases"], *(alias for alias, name, reason in dropped if name == row["name"] and is_group_mention(name)
-                               and reason == _SEPARATE_SPEAKER_REASON)] for row in roster}
+        shown = {get_speaker_identity_key(row["name"]): row["aliases"] for row in roster}
+        if any(reason == _SEPARATE_SPEAKER_REASON for _, _, reason in dropped):
+            finished, _ = _get_finished_cast(cast, dropped, replies, evidence, text)
+            shown.update((get_speaker_identity_key(row["name"]), row["aliases"]) for row in finished if is_group_mention(row["name"]))
+        replies.append(contribution)
         evidence.append([{**row, "aliases": [*row["aliases"], *shown.get(get_speaker_identity_key(row["name"]), ())]}
                          for row in contribution])
         # The cast still has the wrong join. So a row that only the roster has adds to the cast row that has its label.
         # Otherwise the merge takes the row for a dispute, and the person loses aliases. The last step separates them.
         owners = {get_speaker_identity_key(alias): row["name"] for row in cast for alias in row["aliases"]}
-        contribution = [{**row, "name": owners[key], "aliases": [row["name"], *row["aliases"]]}
-                        if (key := get_speaker_identity_key(row["name"])) in shown and key in owners else row
-                        for row in contribution]
+        people = {get_speaker_identity_key(label): row["name"] for row in roster for label in (row["name"], *row["aliases"])}
+        rows, contribution = contribution, []
+        listed = {get_speaker_identity_key(row["name"]) for row in rows}
+        # The report names the person in the roster, not the cast row that still holds this person.
+        claims = [(owners[key], row["name"], row["aliases"]) for row in roster
+                  if (key := get_speaker_identity_key(row["name"])) in owners]
+        for row in rows:
+            key, name, aliases = get_speaker_identity_key(row["name"]), row["name"], row["aliases"]
+            person = people.get(key, "")    # HAL [] is about HARRY [HAL], unless the reply lists HARRY too.
+            person_key = get_speaker_identity_key(person)
+            if person_key in owners and (person_key == key or person_key not in listed):
+                groups = [alias for alias in aliases if _is_cast_group_alias(alias)]
+                dropped.extend((alias, person, _GROUP_MERGE_DROPPED_REASON) for alias in groups)
+                row = {**row, "name": owners[person_key], "aliases": [name, *(alias for alias in aliases if alias not in groups)]}
+                name = person
+            claims.append((row["name"], name, aliases))
+            contribution.append(row)
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             contribution, part, prior_keys=prior_keys, contested=contested)
+        unattested_aliases = _get_drops_by_claimant(unattested_aliases, claims)
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
             if _is_private_dropped_alias_reason(bad_reason):
                 log_malformed_cast_reply(
@@ -1754,7 +1785,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if bad_reason == "more than one character claims it":
                 contested_labels.setdefault(get_speaker_identity_key(bad_alias), bad_alias)
         contested = next_contested
-        dropped.extend(refused)
+        dropped.extend(_get_drops_by_claimant(refused, claims))
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
         if suspect:
@@ -1773,8 +1804,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                            if suspect else {})})
     if contested_out is not None:
         contested_out.update(contested_labels)
-    cast, dropped = get_cast_with_held_aliases(cast, dropped, replies)
-    cast, dropped = get_cast_without_chance_joins(cast, dropped, evidence, text)
+    cast, dropped = _get_finished_cast(cast, dropped, replies, evidence, text)
     return cast, windows, dropped
 
 
@@ -2037,13 +2067,14 @@ def main(argv=None):
     if refused_names:
         print(f"Refused {len(refused_names)} unattested cast name(s).")
     refused_name_set = {name for name, _ in refused_names}
-    private_dropped = [row for row in dropped
-                       if _is_private_dropped_alias_reason(row[2]) or row[1] in refused_name_set]
+    move_reasons = (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON)
+    private_dropped = [row for row in dropped if _is_private_dropped_alias_reason(row[2])
+                       or row[1] in refused_name_set and row[2] not in move_reasons]
     if private_dropped:
         print(f"Dropped {len(private_dropped)} unattested cast alias(es).")
     for alias, name, reason in dropped:
-        if not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
-            verb = "Moved" if reason in (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON) else "Dropped alias"
+        if reason in move_reasons or not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
+            verb = "Moved" if reason in move_reasons else "Dropped alias"
             _print_safe(f"{verb} {alias} from {name}: {reason}.")
     _print_safe(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0
