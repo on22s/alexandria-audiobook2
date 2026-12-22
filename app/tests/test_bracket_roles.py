@@ -1865,6 +1865,20 @@ class HtmlContextTests(unittest.TestCase):
                 self.assertEqual(count, len(layouts))
                 self.assertEqual(count, len(get_editor_html_choices(group_into_chunks([row]), layouts)))
 
+    def test_editor_keeps_a_reading_on_a_line_cut_at_a_drawn_dash(self):
+        """A flagged line saved before #3768 is cut at the dash."""
+        from project import group_into_chunks
+        rows = [{"text": "It was─a lamp.", "speaker": "NARRATOR", "html_choice": {"model": "html", "role": "speech"}},
+                {"text": "Other.", "speaker": "MARA"}]
+        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+            atomic_json_write(rows, editor.SCRIPT_PATH)
+            for contextual, flags in ((True, [True, False]), (False, [True, True, False])):
+                for mapped in (True, False):
+                    with self.subTest(contextual=contextual, mapped=mapped):
+                        chunks = group_into_chunks(rows, include_source_indices=mapped, contextual_breaks=contextual)
+                        views = editor._get_editor_chunk_views(chunks, "book")
+                        self.assertEqual(flags, ["html_choice" in view for view in views])
+
     def test_editor_keeps_picks_separate_on_repeated_lines(self):
         from project import group_into_chunks
         line = "<input disabled>"

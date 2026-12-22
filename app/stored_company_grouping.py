@@ -30,7 +30,9 @@ def find_stored_chunk_grouping(script, chunks, matches):
                     if profile['sentence_cuts'] and profile['terminal_abbreviations'] is True
                     and not profile['keep_together']]
         for index, profile in enumerate(profiles):
-            profile = dict(profile, terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES)
+            # These books are older than #3768, so they have its former breaks.
+            profile = dict(profile, terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES,
+                           contextual_breaks=False)
             if not coalesce_breaks:
                 profile['coalesce_scene_breaks'] = False
             groups = project.group_into_chunks(script, include_source_indices=True, **profile)

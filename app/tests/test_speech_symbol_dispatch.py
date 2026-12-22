@@ -9,7 +9,7 @@ import speech_text
 import verbalization
 from project import get_speakable_entries
 import tts
-from speech_policy import ELONGATION_HINT, SUNG_HINT, SCENE_BREAK_CHARS
+from speech_policy import DASH_SIGNS, ELONGATION_HINT, SUNG_HINT, SCENE_BREAK_CHARS
 
 
 if os.environ.get('SPEECH_SYMBOL_BASELINE'):
@@ -140,13 +140,18 @@ class SpeechSymbolDispatchTests(unittest.TestCase):
         self.assertEqual(original, chunks)
 
     def test_scene_rules_match_chunk_pauses_and_direct_normalized_boundaries(self):
-        for divider in sorted(SCENE_BREAK_CHARS) + ['***', '___', '*_*', '* * *', '🐉 🐉 🐉']:
+        for divider in sorted(SCENE_BREAK_CHARS - set(DASH_SIGNS)) + ['***', '___', '*_*', '* * *', '🐉 🐉 🐉']:
             with self.subTest(divider=divider):
                 source = f'Alpha {divider} Beta'
                 parts = get_speakable_entries([{'speaker': 'A', 'text': source, 'instruct': ''}])
                 self.assertEqual(['Alpha', 'Beta'], [part['text'] for part in parts])
                 self.assertGreater(parts[0].get('pause_after', 0), 0)
                 self.assertEqual('Alpha. Beta.', speech_text.normalize_for_speech(source))
+        for sign in DASH_SIGNS:
+            with self.subTest(dash=sign):  # one free sign is a dash (#3768)
+                parts = get_speakable_entries([{'speaker': 'A', 'text': f'Alpha {sign} Beta', 'instruct': ''}])
+                self.assertEqual(['Alpha — Beta'], [part['text'] for part in parts])
+                self.assertEqual('Alpha — Beta.', speech_text.normalize_for_speech(f'Alpha {sign} Beta'))
         for source in ('Use snake_case.', 'Use A*B.', 'Use _hello_ softly.'):
             self.assertEqual(source, get_speakable_entries([{'speaker': 'A', 'text': source}])[0]['text'])
             self.assertEqual(source, speech_text.normalize_for_speech(source))

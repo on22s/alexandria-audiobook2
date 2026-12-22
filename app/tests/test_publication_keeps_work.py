@@ -163,6 +163,28 @@ class PublicationTests(unittest.TestCase):
                         for row in old[:2]:
                             self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
 
+    def test_a_line_cut_at_a_drawn_dash_keeps_its_cuts_and_its_audio(self):
+        """A book saved before #3768 has such cuts. Its other lines follow the same rule."""
+        import publication_chunks
+        script = [dict(LINES[0], text='It was─a lamp in the hall.'), LINES[1], dict(LINES[0], text='Ann closed the gate.')]
+        for mode in ('app', 'review'):
+            for contextual, kept, fresh in ((True, ['It was—a lamp in the hall.'], ['Ann left—the gate open.']),
+                                            (False, ['It was', 'a lamp in the hall.'], ['Ann left', 'the gate open.'])):
+                with self.subTest(mode=mode, contextual=contextual):
+                    old = self.seed(script, contextual_breaks=contextual)
+                    kept = [*kept, LINES[1]['text']]
+                    self.assertEqual([*kept, 'Ann closed the gate.'], [row['text'] for row in old])
+                    with patch.object(publication_chunks, 'group_into_chunks', wraps=group_into_chunks) as grouping:
+                        new = self.publish(mode, [*script[:2], dict(script[2], text='Ann left─the gate open.')])
+                    self.assertEqual(old[:-1], new[:len(kept)])
+                    self.assertEqual(fresh, [row['text'] for row in new[len(kept):]])
+                    for row in new[len(kept):]:
+                        self.assert_fresh(row, old)
+                    for row in old[:-1]:
+                        self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
+                    if mode == 'app':
+                        self.assertEqual(2 if contextual else 3, grouping.call_count)
+
     def test_a_book_that_both_layouts_explain_gets_todays_cuts(self):
         """It has no cut inside a quotation, so a new line can follow today's rule at no loss."""
         import publication_chunks

@@ -2884,6 +2884,7 @@
     , "tests.test_bracket_roles.HtmlContextTests.test_bare_tag_names_alone_prompt_for_each_line_and_reach_the_editor"
     , "tests.test_bracket_roles.HtmlContextTests.test_delivery_replacement_keeps_the_accepted_story_role"
     , "tests.test_bracket_roles.HtmlContextTests.test_distant_closer_keeps_unrelated_windows_in_the_story"
+    , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_a_reading_on_a_line_cut_at_a_drawn_dash"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_a_reading_on_a_line_cut_by_the_former_rules"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_picks_separate_on_repeated_lines"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_the_surviving_reading_across_delete_reload_and_undo"
@@ -15858,6 +15859,7 @@
   ]
   , "test_publication_keeps_work": [
     "tests.test_publication_keeps_work.PublicationTests.test_a_book_that_both_layouts_explain_gets_todays_cuts"
+    , "tests.test_publication_keeps_work.PublicationTests.test_a_line_cut_at_a_drawn_dash_keeps_its_cuts_and_its_audio"
     , "tests.test_publication_keeps_work.PublicationTests.test_a_line_cut_inside_a_quotation_keeps_its_cuts_and_its_audio"
     , "tests.test_publication_keeps_work.PublicationTests.test_ambiguous_pair_resets_even_when_count_is_unchanged"
     , "tests.test_publication_keeps_work.PublicationTests.test_an_unknown_symbol_in_a_new_line_is_reported"
@@ -20288,6 +20290,28 @@
     "tests.test_shipping_readiness_cohort.ShippingCohortTests.test_conflicting_complete_and_partial_runs_require_explicit_artifact"
     , "tests.test_shipping_readiness_cohort.ShippingCohortTests.test_incomplete_duplicate_or_unmatched_rows_refuse_without_overwriting_output"
     , "tests.test_shipping_readiness_cohort.ShippingCohortTests.test_one_complete_run_remains_usable_without_selector"
+  ]
+  , "test_sign_context": [
+    "tests.test_sign_context.SavedBreakLayoutTests.test_a_persona_state_is_found_in_the_former_takes"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_an_older_company_layout_keeps_its_former_breaks"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_an_older_layout_is_recognised_with_the_former_breaks"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_delivery_retry_and_scope_keep_the_former_takes"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_no_word_changes_between_the_rules"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_only_a_script_with_such_a_sign_has_a_former_layout"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_read_along_marks_fit_the_former_and_todays_takes"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_the_first_heading_of_a_spoken_entry_is_cut_with_the_same_rule"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_the_former_layout_is_recognised_right_after_todays"
+    , "tests.test_sign_context.SavedBreakLayoutTests.test_the_former_takes_are_reproduced"
+    , "tests.test_sign_context.SignContextTests.test_a_divider_is_still_a_scene_break"
+    , "tests.test_sign_context.SignContextTests.test_a_drawn_dash_is_the_usual_dash"
+    , "tests.test_sign_context.SignContextTests.test_a_heading_with_a_drawn_dash_is_found_like_one_with_the_usual_dash"
+    , "tests.test_sign_context.SignContextTests.test_a_mark_that_belongs_to_a_sentence_leaves_no_pause"
+    , "tests.test_sign_context.SignContextTests.test_a_script_becomes_takes_and_silence"
+    , "tests.test_sign_context.SignContextTests.test_a_very_long_line_is_read_in_one_pass"
+    , "tests.test_sign_context.SignContextTests.test_an_ornament_line_is_read_like_a_divider"
+    , "tests.test_sign_context.SignContextTests.test_emoji_rows_make_no_list"
+    , "tests.test_sign_context.SignContextTests.test_text_without_such_a_sign_is_untouched"
+    , "tests.test_sign_context.SignContextTests.test_the_text_for_the_voice_model_agrees_with_the_takes"
   ]
   , "test_silent_word_characters": [
     "tests.test_silent_word_characters.BooksWithoutTheCharactersTests.test_no_changed_function_moves_for_a_book_without_the_characters"

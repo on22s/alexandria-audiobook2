@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 from chunk_status_journal import get_chunk_state_file_version
-from project import group_into_chunks
+from project import get_saved_chunk_layouts, group_into_chunks
 from utils import safe_load_json
 
 
@@ -10,8 +10,8 @@ from utils import safe_load_json
 def _get_script_html_choices(path, version):
     """Index flagged occurrences once per script revision, not on every poll.
 
-    Returns one index per chunk layout: today's, then the one of a book saved
-    before #2491. An empty list means that the script has no flagged entry.
+    Returns one index per chunk layout of a saved book, today's first. An empty
+    list means that the script has no flagged entry.
     """
     script = safe_load_json(path, [])
     if not any(isinstance(row, dict) and row.get("html_choice") for row in script):
@@ -19,18 +19,18 @@ def _get_script_html_choices(path, version):
     if not all(isinstance(row, dict) for row in script):
         return []
     layouts = []
-    for keep_together in (True, False):
-        choices = _get_layout_html_choices(script, keep_together)
+    for layout in get_saved_chunk_layouts(script):
+        choices = _get_layout_html_choices(script, layout)
         if choices and choices not in layouts:
             layouts.append(choices)
     return layouts
 
 
-def _get_layout_html_choices(script, keep_together):
+def _get_layout_html_choices(script, layout):
     # Grouping strips angle brackets and can verbalize symbols. Reuse its
     # source indices instead of guessing how the Editor text was spelled.
     choices = {}
-    for group in group_into_chunks(script, include_source_indices=True, keep_together=keep_together):
+    for group in group_into_chunks(script, include_source_indices=True, **layout):
         indices = tuple(group["source_entry_indices"])
         flags = []
         for index in indices:

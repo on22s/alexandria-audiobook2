@@ -8,7 +8,8 @@ from audio_take_history import MAX_AUDIO_BYTES, _open_regular
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import get_tts_model_settings
 from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_generation_inputs,
-                     get_occurrence_speech_projection, group_into_chunks, log_review_characters)
+                     get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
+                     log_review_characters)
 from pronunciation import validate_occurrence_pronunciation_rules
 from speech_text import get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
@@ -94,20 +95,19 @@ def _get_script_inputs(group):
 def _get_saved_layout(before, rows):
     """Return the chunk layout that the saved rows have, and its groups.
 
-    Rows saved before #2491 can be cut inside a quotation. A row can also be
-    edited or deleted later, so the layout that explains most rows wins, and
-    today's layout wins a tie. The caller holds the book's locks and every
-    grouping takes seconds for a long novel, so this does not try older ones.
+    A row can be edited or deleted later, so the layout that explains most rows
+    wins, and today's layout wins a tie. The caller holds the book's locks, so
+    this tries only the layouts of get_saved_chunk_layouts.
     """
     saved = Counter(map(_key, rows))
     layouts = []
-    for keep_together in (True, False):
-        groups = group_into_chunks(before, include_source_indices=True, keep_together=keep_together)
+    for layout in get_saved_chunk_layouts(before):
+        groups = group_into_chunks(before, include_source_indices=True, **layout)
         explained = (saved & Counter(map(_key, groups))).total()
-        layouts.append((explained, keep_together, groups))
+        layouts.append((explained, layout, groups))
         if explained == len(rows):
             break
-    return max(layouts, key=lambda layout: layout[0])[1:]
+    return max(layouts, key=lambda item: item[0])[1:]
 
 
 def get_publication_plan(manager, rows, before, after, token, new_voices):
@@ -117,12 +117,11 @@ def get_publication_plan(manager, rows, before, after, token, new_voices):
     Count occurrences independently in all three inputs. A missing or edited
     Editor row must never make a duplicate in the script look unique.
     The new script is cut the way the saved rows were, so an unchanged line
-    keeps its audio when it was cut before #2491.
+    keeps its audio when it was cut before #2491 or #3768.
     """
-    keep_together, previous = _get_saved_layout(before, rows)
+    layout, previous = _get_saved_layout(before, rows)
     review = []
-    groups = group_into_chunks(after, include_source_indices=True, review_sink=review,
-                               keep_together=keep_together)
+    groups = group_into_chunks(after, include_source_indices=True, review_sink=review, **layout)
     counts = [Counter(map(_key, items)) for items in (previous, rows, groups)]
     originals = {_key(group): group for group in previous}
     saved = {_key(row): (index, row) for index, row in enumerate(rows)}

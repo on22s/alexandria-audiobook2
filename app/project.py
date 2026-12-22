@@ -27,8 +27,9 @@ from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pron
 from speech_text import get_speech_normalization
 from script_repair import EXPLICIT_SILENCE_MS
 from speech_policy import (get_spoken_symbol, get_spoken_word_text,
-                           get_spoken_text_spacing, get_scene_break_text,
-                           has_scene_break, is_sentence_terminated)
+                           get_spoken_text_spacing, get_inline_sign_text, get_divider_text,
+                           has_scene_break, has_former_scene_break, is_sentence_terminated,
+                           STOP_MARKS, get_marks_end)
 from verbalization import (SET_APART_HINT, classify,
                            extract_delivery_cues, is_pictographic_kana,
                            split_bracketed_spans)
@@ -529,7 +530,7 @@ def get_leading_heading(text):
 
 
 def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
-                         coalesce_scene_breaks=True):
+                         coalesce_scene_breaks=True, contextual_breaks=True):
     """Split one entry into speakable parts, handling each glyph by class.
 
     A scene break inside prose becomes a boundary carrying pause_after rather
@@ -540,7 +541,8 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
     Returns (parts, review_chars). A leading break can extend the pause on
     ``previous_part``, an already prepared copy owned by the caller. The source
     entry is never mutated. Saved chunk matching can opt into the old break
-    behavior to keep the stored boundaries and audio.
+    behavior to keep the stored boundaries and audio: contextual_breaks=False
+    reads every sign as a break, as before #3768.
     """
     # A run of repeated emoji is a section divider, the same role as a row of
     # box-drawing characters, so it is folded to a scene-break glyph before
@@ -549,6 +551,8 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
     original_text = str(entry.get("text") or "")
     if not coalesce_scene_breaks:
         previous_part = None
+    elif contextual_breaks:
+        original_text = get_inline_sign_text(original_text)
     if str(get_speaker(entry)).upper() == "NARRATOR" and entry.get("spoken") is True:
         # Annotation can return a chapter heading as the first paragraph of a
         # narrator entry it marked spoken because later paragraphs quote speech
@@ -557,24 +561,25 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
         # the entry keeps exactly what the annotator said.
         heading, rest = get_leading_heading(original_text)
         if heading:
+            # The signs are read above. contextual_breaks=False reads none twice.
             whole_entry_facts = ("source_span", "source_speaker", "dialogue_ambiguity")
             first = {key: value for key, value in entry.items()
                      if key not in whole_entry_facts and (rest.strip() == "" or key != "pause_after")}
             first.update(text=heading, spoken=False)
             head_parts, head_review = split_on_unspeakable(
                 first, scene_break_pause_ms, previous_part=previous_part,
-                coalesce_scene_breaks=coalesce_scene_breaks)
+                coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=False)
             if not rest.strip():
                 return head_parts, head_review
             rest_parts, rest_review = split_on_unspeakable(
                 dict(entry, text=rest), scene_break_pause_ms,
                 previous_part=head_parts[-1] if head_parts else previous_part,
-                coalesce_scene_breaks=coalesce_scene_breaks)
+                coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=False)
             return head_parts + rest_parts, head_review + rest_review
     split_chapters = (str(get_speaker(entry)).upper() == "NARRATOR"
                       and entry.get("spoken") is not True
                       and is_chapter_line_context_unambiguous(original_text))
-    text = get_scene_break_text(original_text)
+    text = get_divider_text(original_text)
     review = []
     for position, char in enumerate(text):
         neighbours = text[max(0, position - 2):position] + text[position + 1:position + 3]
@@ -731,7 +736,8 @@ def get_chapter_text_parts(text, unnumbered_labels=UNNUMBERED_CHAPTER_HEADINGS):
     return joined
 
 
-def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_breaks=True):
+def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_breaks=True,
+                          contextual_breaks=True):
     """Return copied TTS entries, converting nonverbal marks into a pause.
 
     Punctuation-only and block-glyph dialogue remains in annotated_script.json
@@ -752,7 +758,7 @@ def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_br
             parts, review = split_on_unspeakable(
                 entry, EXPLICIT_SILENCE_MS,
                 previous_part=speakable[-1] if speakable else None,
-                coalesce_scene_breaks=coalesce_scene_breaks)
+                coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=contextual_breaks)
             if review_sink is not None:
                 review_sink.extend({"entry_index": entry_index,
                                     "character": character}
@@ -821,17 +827,6 @@ AND_START_RE = re.compile(r"and\b", re.IGNORECASE)  # "&" is already spelled out
 I_START_RE = re.compile(r"[\W_]*I(?![^\W_])")
 COMMA_END_RE = re.compile(r""",[”’»"'_]*\s*$""")
 
-# Marks that a cut may not tear from the text before them (see get_marks_end).
-WIDE_STOP_MARKS = "。．，、；：！？"
-STOP_MARKS = ".,;:!?…" + WIDE_STOP_MARKS
-CLOSING_MARKS = r"”’»)\]}）」』】》"
-# Right after the text, a stop or a closing mark. `"` and German `“` can open too, unless the word ends there.
-ATTACHED_MARKS_RE = re.compile(rf"""(?<=\S)(?:[{STOP_MARKS}{CLOSING_MARKS}]|["'“‘«](?!\S))+""")
-# After a space, as in French "Va !" or ". . .and", but not the dots of "...and" or ".5". A wide mark never opens a text.
-SPACED_MARKS_RE = re.compile(rf"""(?:\s*[{STOP_MARKS}][{CLOSING_MARKS}"'“‘«]*)+(?:(?!\S)|(?<=\.\s\.\s\.))
-                                 |(?:\s*[{WIDE_STOP_MARKS}][{CLOSING_MARKS}]*)+""", re.VERBOSE)
-ELLIPSIS_RE = re.compile(r"\s*(?:…+|\.\.+)")
-FINISHED_SENTENCE_RE = re.compile(rf"""[.!?…。！？][{CLOSING_MARKS}"'“‘«]*\s*$""")
 # "él—. Mañana": a dash right after a word closes a reporting tag, and its stop follows.
 TAG_END_RE = re.compile(rf"(?:(?<=\S)[—–])?[{STOP_MARKS}]+\s*")
 
@@ -951,18 +946,6 @@ def get_bounded_word_chunk_cut(text, limit):
     cut = boundaries[-1].end() if boundaries else limit
     if cut < max(1, limit // 2):
         cut = limit
-    return cut
-
-
-def get_marks_end(text, cut):
-    """Return the end of the marks after ``cut`` that belong to the text before it, or ``cut``."""
-    attached = ATTACHED_MARKS_RE.match(text, cut)
-    if attached:
-        return attached.end()
-    spaced = SPACED_MARKS_RE.match(text, cut)
-    # "He left. … She stayed." An ellipsis after a finished sentence opens the next one.
-    if spaced and not (ELLIPSIS_RE.fullmatch(spaced[0]) and FINISHED_SENTENCE_RE.search(text[:cut])):
-        return spaced.end()
     return cut
 
 
@@ -1094,6 +1077,22 @@ def get_chunk_grouping_profiles(script_entries=None):
                        "keep_together": keep_together}
 
 
+def get_saved_chunk_layouts(script_entries):
+    """Grouping parameters for the layouts that a saved book often has, today's first.
+
+    Publication and the Editor look for the layout of the saved rows among
+    these: today's, the one before a sign was read in its sentence (#3768), and
+    the one before quotations were kept together (#2491). Every grouping takes
+    seconds for a long novel, so a layout that cannot differ is left out, and
+    older layouts are not tried.
+    """
+    former = {"contextual_breaks": False}
+    yield {}
+    if any(has_former_scene_break(str(entry.get("text") or "")) for entry in script_entries):
+        yield former
+    yield {**former, "keep_together": False}
+
+
 def get_chunk_content_key(rows):
     """Ordered chunk text with separators removed, or None if unmeasurable.
 
@@ -1117,20 +1116,25 @@ def find_stored_chunk_grouping(script_entries, chunks, matches):
     ``matches(groups, chunks)`` applies the caller's authored fields. For each
     speech preparation policy, a different content key rules out all other
     ways of splitting or merging that prepared text (#2496). Layouts with
-    scene breaks can still match under the previous preparation policy.
+    scene breaks can still match under a previous preparation policy: before
+    #3768, and before #2521.
 
     Returns ``(profile, groups)`` or ``(None, None)``.
     """
-    for coalesce_scene_breaks in (True, False):
-        if not coalesce_scene_breaks and not any(
-                has_scene_break(str(entry.get("text") or ""))
-                for entry in script_entries):
-            break
+    texts = [str(entry.get("text") or "") for entry in script_entries]
+    has_former_breaks = any(map(has_former_scene_break, texts))
+    policies = [{}]
+    if has_former_breaks:
+        policies.append({"contextual_breaks": False})
+    if any(map(has_scene_break, texts)):
+        policies.append({"coalesce_scene_breaks": False})
+    for policy in policies:
         # The content key is invariant across chunk cuts for each scene-break
         # policy. An older policy may leave standalone glyphs in the text.
         for index, profile in enumerate(get_chunk_grouping_profiles(script_entries)):
-            if not coalesce_scene_breaks:
-                profile = {**profile, "coalesce_scene_breaks": False}
+            if index and has_former_breaks and not policy:
+                break  # No book has older cuts together with the breaks of #3768.
+            profile = {**profile, **policy}
             groups = group_into_chunks(script_entries, include_source_indices=True,
                                        **profile)
             if matches(groups, chunks):
@@ -1164,7 +1168,7 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
                       coalesce_unlocated=True, sentence_cuts=True,
                       terminal_abbreviations=True, *, coalesce_scene_breaks=True,
-                      keep_together=True):
+                      keep_together=True, contextual_breaks=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
@@ -1176,9 +1180,10 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     suffixes were accepted (#2495). coalesce_scene_breaks=False retains
     layouts saved before #2521. keep_together=False reproduces the cuts inside
     quotations and after `Bros.` saved before #2491 and #2685, and the chunks
-    that start with a leftover stop or hold no letter. Rebuilds keep the
-    current defaults (see get_chunk_grouping_profiles for the recognition
-    order).
+    that start with a leftover stop or hold no letter. contextual_breaks=False
+    reproduces the breaks at a drawn dash, a closing italic mark and a sign
+    before a stop saved before #3768. Rebuilds keep the current defaults (see
+    get_chunk_grouping_profiles for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
@@ -1188,7 +1193,8 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                           for index, entry in enumerate(script_entries)]
     script_entries = get_speakable_entries(script_entries,
                                            review_sink=review_sink,
-                                           coalesce_scene_breaks=coalesce_scene_breaks)
+                                           coalesce_scene_breaks=coalesce_scene_breaks,
+                                           contextual_breaks=contextual_breaks)
     if not script_entries:
         return []
 
