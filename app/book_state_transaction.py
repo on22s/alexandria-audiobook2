@@ -1105,9 +1105,21 @@ def _bounded_book_digest(path, budget):
     return hashlib.sha256(json.dumps(rows, ensure_ascii=True).encode('utf-8')).hexdigest()
 
 
+def _get_book_path_info(path, *, follow_symlinks=False):
+    """The stat of a path, or None if nothing is there. A path that cannot be read raises.
+
+    exists() and is_symlink() answer False for such a path from Python 3.14 on (#3804).
+    """
+    try:
+        return path.stat() if follow_symlinks else path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 @_refuse_book_io('Book artifact could not be read during stream staging')
 def _validate_stream_target(row, target, old_version, budget):
-    if target.is_symlink() or target.exists() != row['existed']:
+    info = _get_book_path_info(target)
+    if (info is not None) != row['existed'] or (info is not None and stat.S_ISLNK(info.st_mode)):
         raise ValueError('Book artifact changed during stream staging')
     if row['existed']:
         if (_book_target_version(target) != old_version
@@ -1370,7 +1382,10 @@ def _get_path(root, relative):
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
         raise ValueError('Invalid book artifact path')
     path = root / relative
-    if '..' in Path(relative).parts or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or path == root:
+    if '..' in Path(relative).parts:
+        raise ValueError('Unsafe book artifact path')
+    info = _get_book_path_info(path)
+    if (info is not None and stat.S_ISLNK(info.st_mode)) or not path.resolve().is_relative_to(root.resolve()) or path == root:
         raise ValueError('Unsafe book artifact path')
     return path
 
@@ -6418,14 +6433,14 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     # never an unhandled RecursionError 500: convert only this
     # data-read parse boundary to ValueError.
     try:
-        state = json.loads(state_path.read_bytes()) if state_path.exists() else {}
+        state = json.loads(state_path.read_bytes()) if _get_book_path_info(state_path, follow_symlinks=True) else {}
     except RecursionError as error:
         raise ValueError("Book state JSON is too deeply nested") from error
     script_path = root / "annotated_script.json"
-    script_bytes = script_path.read_bytes() if (include_script and (script_path.exists() or not allow_missing_script)) else None
+    script_bytes = script_path.read_bytes() if (include_script and (not allow_missing_script or _get_book_path_info(script_path, follow_symlinks=True))) else None
     voice_path = root / "voice_config.json"
     try:
-        voices = json.loads(voice_path.read_bytes()) if include_voices and voice_path.exists() else {}
+        voices = json.loads(voice_path.read_bytes()) if include_voices and _get_book_path_info(voice_path, follow_symlinks=True) else {}
     except RecursionError as error:
         raise ValueError("Voice configuration JSON is too deeply nested") from error
     if not isinstance(state, dict) or not isinstance(voices, dict):
