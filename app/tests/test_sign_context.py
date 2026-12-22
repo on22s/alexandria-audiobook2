@@ -38,6 +38,9 @@ DASHES = [
     ("It was ────a lamp in the hall.", "It was —a lamp in the hall."),
     ("“No──” she said.", "“No—” she said."),
     ("“─and then?” she said.", "“—and then?” she said."),
+    ("He waited.\n（――）\nShe stayed.", "He waited. （—） She stayed."),
+    ("―No, 3 lamps.―\nHe left.", "—No, 3 lamps.— He left."),
+    ("─and then─\nHe left.", "—and then— He left."),
     ("“You were──?” she said.", "“You were—?” she said."),
     ("He said it was──. Then he left.", "He said it was—. Then he left."),
     ("It was ───. Then he left.", "It was —. Then he left."),
@@ -73,6 +76,8 @@ SILENT_MARKS = [
     ("He read ***Emma!*** Then he left.", "He read ***Emma! Then he left."),
     ("She wrote _The end._ He left.", "She wrote _The end. He left."),
     ("“_Come back!_” he said.", "“_Come back!” he said."),
+    ("He said **_stop!_** and left.", "He said **_stop! and left."),
+    ("He said _**stop!**_ and left.", "He said _**stop! and left."),
     ("He said _“Come back!”_ and left.", "He said “Come back!” and left."),
     ("***“Come back!”*** he said.", "“Come back!” he said."),
     ("He read the _Times:_—it was old.", "He read the _Times:—it was old."),
@@ -105,7 +110,9 @@ SILENT_MARKS = [
 # (written, takes). A pause of a second follows every take but the last, as before.
 DIVIDERS = [
     *[(f"He left.\n\n{row}\n\nShe stayed.", ["He left.", "She stayed."]) for row in (
-        "──────", "─", "――", "─ ─ ─", "* * *", "*", "***", "___", "◆", "■", "◆ ◆ ◆", "── ◆ ──", "🐉 🐉 🐉", "(* * *)", "[◆]")],
+        "──────", "─", "――", "─ ─ ─", "* * *", "*", "***", "___", "◆", "■", "◆ ◆ ◆", "── ◆ ──", "🐉 🐉 🐉", "(* * *)", "[◆]",
+        # A dash that touches another ornament. "“──”" is a reply, and these are none.
+        "──✦──", "――※――", "~────~", "┌──────┐", "♪──♪", "─・─・─", "<──────>", "=─=─=")],
     *[(f"He left. {row} She stayed.", ["He left.", "She stayed."]) for row in (
         "──────", "───", "─ ─ ─", "* * *", "*", "___", "◆", "•", "🐉 🐉 🐉")],
     ("He waited… ────── She stayed.", ["He waited…", "She stayed."]),
@@ -131,6 +138,9 @@ DIVIDERS = [
     ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left. heart", "heart She stayed."]),
     ("He left.\n― 3 ―\nShe stayed.", ["He left.", "3", "She stayed."]),
     ("He left.\n────The Gate────\nShe stayed.", ["He left.", "The Gate", "She stayed."]),
+    ("He left.\n―3―\nShe stayed.", ["He left.", "3", "She stayed."]),
+    ("He left.\n──Chapter 3──\nShe stayed.", ["He left.", "Chapter 3", "She stayed."]),
+    ("彼は去った。\n――第三章――\n彼女は残った。", ["彼は去った。", "第三章", "彼女は残った。"]),
 ]
 UNTOUCHED = [
     "It was—a lamp in the hall.", "Use _hello_ softly.", "Use **hello** softly.", "Use snake_case and A*B.",
@@ -183,7 +193,7 @@ class SignContextTests(unittest.TestCase):
         self.assertEqual(["list_or_table"], get_speech_risks("Apples • Oranges • Pears"))
 
     def test_an_ornament_line_is_read_like_a_divider(self):
-        for line in ("──────", "─", "* * *", "(* * *)", "[◆]", "— ◆ —", "“***”"):
+        for line in ("──────", "─", "* * *", "(* * *)", "[◆]", "— ◆ —", "“***”", "──✦──", "┌──────┐"):
             self.assertTrue(is_scene_break_ornament(line), line)
         for line in ("“──”", "「――」", "――？", "─ 3 ─", "—", "…"):  # a silent reply is speech
             self.assertFalse(is_scene_break_ornament(line), line)
@@ -210,9 +220,10 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual(usual, drawn)
                 self.assertEqual([True, False], [row["chapter_origin"]["is_heading"] for row in drawn])
         # A title between two drawn rows keeps its chapter mark too.
-        for title in ("─ The Gate ─", "───The Gate───", "The Gate ─────"):
+        for title, text in (("─ The Gate ─", "The Gate"), ("───The Gate───", "The Gate"), ("The Gate ─────", "The Gate"),
+                            ("―3―", "3"), ("──Chapter 3──", "Chapter 3"), ("*── Chapter 3 ──*", "Chapter 3")):
             row, = group_into_chunks([entry(title)])
-            self.assertEqual(("The Gate", True), (row["text"], row["chapter_origin"]["is_heading"]), title)
+            self.assertEqual((text, True), (row["text"], row["chapter_origin"]["is_heading"]), title)
 
     def test_a_very_long_line_is_read_in_one_pass(self):
         lines = ["a ─ b *, " * 12000, "◆." * 50000, "He.*** " * 14000, " " * 60000 + "x", "─ x " * 25000]

@@ -239,7 +239,11 @@ _SIGN_RUN_RE = re.compile(rf"((?:(?<!\s)\s+)?)({_ROW}(?:\s*{_ROW})*"
 # "─ 3 ─" or "───The Gate───".
 _FRAMED_LINE_RE = re.compile(rf"\s*(?:[{DASH_SIGNS}]+\s+|[{DASH_SIGNS}]{{3,}})([^{DASH_SIGNS}]+)"
                              rf"(?:\s[{DASH_SIGNS}]+|[{DASH_SIGNS}]{{3,}})\s*")
+# "―３―" or "──Chapter 3──": a short title with a number, in signs that touch it.
+_NUMBERED_LINE_RE = re.compile(rf"\s*[{DASH_SIGNS}]+([^{DASH_SIGNS}{STOP_MARKS}]{{1,40}})[{DASH_SIGNS}]+\s*")
 _CONTEXT_CHARS = 64
+# "“──”", "「――」", "……──" or "（――）": a reply or an aside without a word. Any other sign on the line is an ornament.
+_SILENT_REPLY_RE = re.compile(rf"""[\s{DASH_SIGNS}—{STOP_MARKS}{CLOSING_MARKS}"'“‘«„‚‹›「『（(\[【《〈〉〝〟]+""")
 
 
 def _get_sign_reading(line, run, has_words):
@@ -264,13 +268,18 @@ def _get_sign_reading(line, run, has_words):
     is_between = not before or not after or bool(FINISHED_SENTENCE_RE.search(before))
     is_row = len("".join(signs.split())) > 2
     if not has_words:
-        is_divider = not is_dash or is_free_before and is_free_after
+        is_divider = not is_dash or is_free_before and is_free_after or not _SILENT_REPLY_RE.fullmatch(line)
     elif is_dash:
-        framed = None if before and after else _FRAMED_LINE_RE.fullmatch(line)
+        framed = numbered = None
+        if not before or not after.strip().strip("*_"):
+            title = " ".join(line.split()).strip("*_")  # "*── The Gate ──*"
+            framed, numbered = _FRAMED_LINE_RE.fullmatch(title), _NUMBERED_LINE_RE.fullmatch(title)
         is_divider = (framed and not FINISHED_SENTENCE_RE.search(framed[1])
+                      or numbered and any(map(str.isnumeric, numbered[1]))
                       or is_row and is_free_before and is_free_after and is_between and not is_joined)
     elif is_mark:
-        opener = line.rfind(signs, 0, run.start(2))
+        # "**_stop!_**" closes in reverse order.
+        opener = max(line.rfind(marks, 0, run.start(2)) for marks in (signs, signs[::-1]))
         is_closing = not is_row or opener >= 0 and not line[opener + len(signs)].isspace()
         is_divider = (is_free_after and not is_joined
                       and (is_between or not next(filter(str.isalnum, after), "").islower())
