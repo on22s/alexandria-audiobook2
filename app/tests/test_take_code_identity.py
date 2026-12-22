@@ -242,7 +242,7 @@ class RealEditTests(unittest.TestCase):
         """The old identity saw these lines too. Importing a module can change what a render uses."""
         for name, line in (('tts', 'import soundfile as unused_library'), ('project', 'from project import unused_name'),
                            ('utils', 'def never_called():\n    import tuning')):
-            def edit(module, tree):
+            def edit(module, tree, name=name, line=line):
                 if module == name:
                     tree.body += ast.parse(line).body
             with self.subTest(line):
