@@ -151,18 +151,25 @@ class PersonaRunTests(FinishedBookCase):
         self.open_finished_book({"ALICE": card or PRESET, "BOB": PRESET})
         cards = {"BOB": PRESET} if card is None else {"ALICE": card, "BOB": PRESET}
         (self.root / "voice_config.json").write_text(json.dumps(cards))
+        self.run_without_preview("ALICE", external, arguments)
+        return self.get_card()
+
+    def run_without_preview(self, speaker, external, arguments=()):
+        def is_external(engine):
+            self.assertIs(self.engine, engine)
+            return external
         with patch.object(self.engine, "generate_voice_design", side_effect=RuntimeError("no preview")), \
-                patch("external_tts_design.is_external_design_engine", return_value=external), \
+                patch("external_tts_design.is_external_design_engine", side_effect=is_external), \
                 patch.object(generate_personas, "_discover_batch_characters", return_value=[]), \
                 self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
-            run_main(str(self.root), ["--speaker", "ALICE", *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
-        return self.get_card()
+            run_main(str(self.root), ["--speaker", speaker, *arguments], engine=self.engine, reply=lambda *_, **__: NEW)
 
     def test_a_failed_preview_leaves_an_existing_voice_alone(self):
         state = {**DESIGNED, **NEW, "age_group": "adult"}
         recover = ["--recovered-speaker", "ALICE"]
         cards = (DESIGNED, DESIGNER, TRAINED, SUGGESTED, DESCRIBED, {"type": "ensemble", "members": ["BOB"]}, {"voice": "Serena", **NEW},
-                 {**PRESET, "description": "Soft alto."}, {**DESIGNED, "versions": {"adult": state}, "active_version": "teen"})
+                 {**PRESET, "description": "Soft alto."}, {"description": "Soft alto.", "ref_text": LINES[1], "persona_status": "generated"},
+                 {**DESIGNED, "versions": {"adult": state}, "active_version": "teen"})
         for arguments in ([], ["--advanced"], ["--age-group", "adult"], ["--advanced", "--age-group", "adult"],
                           recover, ["--advanced", *recover], [*recover, "--age-group", "adult"],
                           ["--advanced", *recover, "--age-group", "adult"]):
@@ -191,6 +198,17 @@ class PersonaRunTests(FinishedBookCase):
             with self.subTest(external=external):
                 self.assertEqual({**voice, **NEW, "persona_status": "generated"}, self.fail_preview(None, external))
                 self.assertEqual(reset, self.get_reset_speakers())
+
+    def test_a_failed_preview_leaves_a_narrator_with_the_card_of_another_spelling(self):
+        for speaker in ("Narrator", "narrator"):
+            for card in (TRAINED, DESIGNED, PRESET):
+                for external in (True, False):
+                    with self.subTest(speaker=speaker, card=card, external=external):
+                        self.open_finished_book({speaker: card})
+                        (self.root / "voice_config.json").write_text(json.dumps({"NARRATOR": card}))
+                        self.run_without_preview(speaker, external)
+                        self.assertEqual({"NARRATOR": card}, json.loads((self.root / "voice_config.json").read_text()))
+                        self.assertEqual(set(), self.get_reset_speakers())
 
     def test_a_recovered_persona_gets_its_age_group_with_its_voice(self):
         card = {**DESIGNED, "versions": {"adult": {**DESIGNED, **NEW, "age_group": "adult"}}, "active_version": "teen"}
@@ -272,6 +290,19 @@ class PersonaSaveTests(FinishedBookCase):
                     self.save_run(voice=new)
                 self.assertEqual((new, reset), (self.get_card(), self.get_reset_speakers()))
 
+    def test_a_busy_adapter_folder_is_waited_for_once(self):
+        def adapter(folder, name):
+            return {"type": "lora", "adapter_id": name, "adapter_path": str(self.root / folder / name)}
+        self.open_finished_book({"ALICE": DESIGNED, "BOB": adapter("lora_models", "a"), "CARA": adapter("lora_models", "b"),
+                                 "DAN": adapter("builtin_lora", "c")})
+        for error, asked in ((TimeoutError("busy"), ["a", "c"]), (ValueError("recovery is required"), ["a", "b", "c"])):
+            with self.subTest(error=error), \
+                    patch.object(replaced_voice_lines, "get_resolved_adapter_path", side_effect=error) as resolve:
+                self.save_run(voice={**DESIGNED, "seed": len(asked)})
+                self.assertEqual(asked, sorted(Path(call.args[0]).name for call in resolve.call_args_list))
+                self.assertEqual({"ALICE"}, self.get_reset_speakers())
+                self.finish_lines()
+
     def test_it_says_how_many_lines_were_reset(self):
         self.lines.write_text(json.dumps([{"speaker": name, "text": line} for name in ("ALICE", "BOB") for line in LINES]))
         self.finish_lines()
@@ -352,6 +383,16 @@ class PersonaSaveTests(FinishedBookCase):
                 (self.root / "voice_config.json").write_text(json.dumps({"ALICE": DESIGNED, "BOB": card}))
                 self.assertEqual(not reset, "WARNING" in self.save_run())
                 self.assertEqual((self.voice, card, reset), (self.get_card(), self.get_card("BOB"), self.get_reset_speakers()))
+
+    def test_a_damaged_style_of_another_character_does_not_lose_the_run(self):
+        for field in ("character_style", "default_style"):
+            for style in (["Hushed"], 7):
+                with self.subTest(field=field, style=style):
+                    self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
+                    card = {**PRESET, field: style, "style_timeline": [{"from_index": 0, "style": "Hushed"}]}
+                    (self.root / "voice_config.json").write_text(json.dumps({"ALICE": DESIGNED, "BOB": card}))
+                    self.assertIn("WARNING: The rendered lines could not be checked", self.save_run())
+                    self.assertEqual((self.voice, card, set()), (self.get_card(), self.get_card("BOB"), self.get_reset_speakers()))
 
     def test_a_book_without_lines(self):
         self.lines.unlink()

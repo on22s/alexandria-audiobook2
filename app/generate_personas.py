@@ -22,7 +22,7 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
+from tts import TTSEngine, get_voice_config_key, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
 from voice_candidates import (
     USED_BY_CATEGORY,
     describe_candidate_transition,
@@ -907,6 +907,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         from external_tts_design import is_external_design_engine
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
         card = voice_config.get(speaker, {})
+        if not card and voice_config.get(get_voice_config_key(speaker, voice_config)):
+            return False  # the renderer speaks this spelling with the card of another one
         # A card without a type speaks as a preset if it has a field that a preset uses.
         speaks = any(card.get(field) not in (None, "") for field in VOICE_RENDER_IDENTITY_FIELDS
                      if USED_BY_CATEGORY.get(field, "custom") == "custom")

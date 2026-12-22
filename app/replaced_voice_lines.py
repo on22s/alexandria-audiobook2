@@ -21,6 +21,7 @@ class _BookLines(ProjectManager):
         super().__init__(root, create_audio_dir=False)
         self.lock_error = None  # why the lines could not be locked
         self._adapters = {}
+        self._busy_folders = set()
 
     def get_chunk_voice_inputs(self, voices, chunk, index):
         """-> the sound of the voice that speaks the line, then the sounds of an ensemble's members.
@@ -43,10 +44,15 @@ class _BookLines(ProjectManager):
     def _get_adapter(self, path):
         """The folder that the renderer loads. A renamed adapter keeps its old name in saved voices."""
         if path not in self._adapters:
-            try:
-                self._adapters[path] = get_resolved_adapter_path(path if os.path.isabs(path) else _resolve_asset_path(path))
-            except (OSError, ValueError):  # busy, or a rename was interrupted: compare the names as they are
-                self._adapters[path] = path
+            folder = os.path.dirname(path)
+            self._adapters[path] = path
+            if folder not in self._busy_folders:
+                try:
+                    self._adapters[path] = get_resolved_adapter_path(path if os.path.isabs(path) else _resolve_asset_path(path))
+                except TimeoutError:  # one wait for the folder, not one for each of its adapters
+                    self._busy_folders.add(folder)
+                except (OSError, ValueError):  # a rename was interrupted: compare the names as they are
+                    pass
         return self._adapters[path]
 
 
@@ -81,7 +87,7 @@ def reset_replaced_voice_lines_locked(lines, before, after):
         try:
             rows = lines._get_saved_chunk_rows_locked() if os.path.lexists(lines.chunks_path) else []
             reset = lines._apply_voice_timeline_audio_invalidation_locked(before, after, chunks=rows)
-        except (FileNotFoundError, PermissionError, TypeError, ValueError) as unreadable:
+        except (AttributeError, FileNotFoundError, PermissionError, TypeError, ValueError) as unreadable:
             error = unreadable
     if error is not None:
         print(f"WARNING: The rendered lines could not be checked: {get_safe_error(error)}. "
