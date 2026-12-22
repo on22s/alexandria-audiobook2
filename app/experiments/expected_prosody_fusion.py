@@ -94,6 +94,9 @@ def main():
                 "direction_accuracy_mean": mean("direction_accuracy"),
                 "alignment": "equal-time voiced-contour baseline; not forced alignment",
                 "rows": rows, "provenance": provenance(__file__, args)}
+    if language == "ja":
+        # None: the expected accents were written before 2026-12-22, by pyopenjtalk 0.4.1.
+        document["openjtalk"] = expected_doc.get("openjtalk")
     from utils import atomic_json_write
     atomic_json_write(document, args.out)
     print(json.dumps({k: v for k, v in document.items() if k != "rows"}, indent=2))
