@@ -154,7 +154,10 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
                 self.assertFalse(result['stopped'],'the notice must come after a failure')
                 failed=bool(build or imported)
                 self.assertEqual(int(failed),len(result['notices']))
-                if failed:self.assertIn('did not build or did not load in env.',result['notices'][0])
+                if failed:
+                    self.assertIn('did not build or did not load in env.',result['notices'][0])
+                    self.assertIn('The LLM Server and the profile stage of Voice Lab need it.',result['notices'][0])
+                    self.assertIn('click Reinstall.',result['notices'][0])
 
     def test_the_terminal_echo_of_the_amd_command_is_not_taken_for_its_result(self):
         command=self.run_child('linux','amd')['ran'][0]['message']

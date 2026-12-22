@@ -90,6 +90,7 @@ class BuildWhisperTests(unittest.TestCase):
                            'stderr': subprocess.DEVNULL, 'timeout': 15}
                 if backend == 'hip':
                     options['env'] = {**os.environ, 'LD_BIND_NOW': '1'}
+                    del options['stderr']  # the log must name a missing function
                 probe.assert_called_once_with([str(binary), '--help'], **options)
 
     def test_corrupt_executable_does_not_clear_pending_state(self):
