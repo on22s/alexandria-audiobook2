@@ -4,7 +4,7 @@ from tests import test_dataset_ui_ownership_js as ownership
 
 
 SETUP = r"""
-const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('// --- Setup Tab ---',apiStart);
+const apiStart=core.indexOf('const API = {'),apiEnd=core.indexOf('function getTaskLogUpdate(',apiStart);
 run(core.slice(apiStart,apiEnd));
 const escapeStart=core.indexOf('function escapeHtml('),escapeEnd=core.indexOf('// Parse a numeric input',escapeStart);
 run(core.slice(escapeStart,escapeEnd));
