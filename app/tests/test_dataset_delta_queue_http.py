@@ -100,7 +100,7 @@ await run('dsbSaveRowsQueue.flush()');assert.strictEqual(completed,2);
             server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             server_phase('server started')
             code=HELD_SAVE_SCENARIO+r'''
-run(core.slice(core.indexOf('        const API = {'),core.indexOf('        // --- Setup Tab ---')));
+run(core.slice(core.indexOf('        const API = {'),core.indexOf('        function getTaskLogUpdate(')));
 const base=BASE;
 let requestNumber=0;
 async function fixtureFetch(url,request) {
