@@ -3495,7 +3495,8 @@ def _unclosed_opener_spans(text, pairs, inside_primary):
     # them per opener, which made well-formed books quadratic. The mark that
     # CLOSES a real pair is skipped: `“` closes `„…“`, so without this every
     # German speech ended in a phantom "unclosed opener".
-    closed = {stop for _begin, stop in pairs}
+    # A “ that closes a „ is no opener either, even when that pair was refused (#3692).
+    closed = {stop for _begin, stop in pairs} | set(_ambiguous_mark_roles(text)[0])
     spans = []
     # Openers are ordered: reuse this paragraph's end, including the absence
     # of another break, as _paired_spans does.

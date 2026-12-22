@@ -6494,6 +6494,7 @@
     , "tests.test_dialogue_spans.SpanTest.test_unrelated_german_speech_in_the_same_paragraph_keeps_the_token"
     , "tests.test_dialogue_spans.SpanTest.test_when_every_later_closer_is_digit_preceded_the_continuation_decides"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_a_line_straddling_a_no_body_opener_keeps_mains_verdict"
+    , "tests.test_dialogue_spans.UnclosedOpenerTest.test_a_mark_that_closes_a_german_speech_opens_nothing"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_an_opener_before_a_whitespace_only_paragraph_yields_no_span"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_an_unclosed_opener_with_a_body_still_yields_its_span"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_every_unclosed_opener_with_no_body_yields_no_span"

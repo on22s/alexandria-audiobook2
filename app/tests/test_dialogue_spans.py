@@ -2600,6 +2600,24 @@ class UnclosedOpenerTest(_ScannerTestCase):
         return ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 90)))
                 for _ in range(count)]
 
+    def test_a_mark_that_closes_a_german_speech_opens_nothing(self):
+        # #3692: the pair crosses a blank line, so it is refused. Its closer
+        # then opened an unclosed speech, and the tag after it was in doubt.
+        speech = "Ich komme morgen.\n\nIch bringe das Buch mit."
+        for text, expected in ((f"„{speech}“ sagte er.", ["Ich komme morgen."]),
+                               (f"„{speech}“ sagte er.\n\n„Gut.“", ["Ich komme morgen."]),
+                               # An opener that nothing closes still counts.
+                               (f"„{speech}", ["Ich komme morgen."]),
+                               (f"„Gut.“ “{speech}", ["Ich komme morgen."]),
+                               (f"“{speech}“ he said.", ["Ich komme morgen.", " he said."])):
+            for form in (text, text.replace("\n", "\r\n")):
+                with self.subTest(source=form):
+                    self.assertEqual(expected, [form[a:b] for a, b in get_other_speech_spans(form, "paired_quotes")])
+        source = f"„{speech}“ sagte er."
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (*speech.split("\n\n"), "sagte er.")]
+        after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+        self.assertEqual(["ADA", "NARRATOR", "NARRATOR"], [row["speaker"] for row in after])
+
     def test_non_empty_spans_are_byte_identical_to_origin_main(self):
         # Differential against a frozen origin/main original. Only spans whose
         # paragraph body is empty or whitespace-only may disappear; every other
@@ -2612,9 +2630,11 @@ class UnclosedOpenerTest(_ScannerTestCase):
             if _owns_intentional_difference(text):
                 # #2395/#2399 inputs, owned by their dedicated tests above.
                 continue
+            # Main opened a speech at the closer of a refused German pair (#3692).
+            closers = dialogue_spans._ambiguous_mark_roles(text)[0]
             expected = [(start, end)
                         for start, end in _main_get_other_speech_spans(text, "paired_quotes")
-                        if _has_paragraph_body(text, start, end)]
+                        if _has_paragraph_body(text, start, end) and start - 1 not in closers]
             actual = get_other_speech_spans(text, "paired_quotes")
             self.assertEqual(expected, actual, f"text #{index}: {text!r}")
 
