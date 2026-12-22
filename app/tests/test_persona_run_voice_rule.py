@@ -313,7 +313,7 @@ def has_narrator_rule(voices):
 def get_faults(result):
     """Every way in which a run broke the rule, as (what, name)."""
     faults, user, saved = set(), result["user"], result["saved"]
-    if result["error"].startswith(REFUSED):
+    if result["error"].startswith(REFUSED) and not result["previews"]:
         return faults
     if result["error"] and not result["error"].startswith("KeyboardInterrupt") and not any(allowed in result["error"] for allowed in ALLOWED_ERRORS):
         faults.add((f"the run stopped: {result['error'][:90]}", ""))
@@ -420,6 +420,38 @@ class PersonaRunCaseTests(unittest.TestCase):
             with self.subTest(target=target):
                 saved = self.check(("MR. SMITH",), {"Mr Smith": TRAINED, "Mr. Smith": target}, ("Mr Smith", "MR. SMITH"))
                 self.assertEqual(TRAINED, saved["Mr Smith"])
+
+    def test_a_link_can_lead_to_a_name_that_is_a_link_itself(self):
+        """The run links Pip to Pip. and makes a voice for PIP. Pip keeps the voice that Pip. gets from its own link."""
+        for arguments in ([], ["--new-only"], ["--advanced"]):  # `alias` is the link field of older books
+            with self.subTest(arguments=arguments):
+                saved = self.check(("PIP",), {"Pip.": {"alias": "TOM"}, "TOM": TRAINED}, ("Pip", "PIP"), arguments)
+                self.assertEqual("Pip.", saved["Pip"]["alias_of"])
+        for speakers in (("Kid", "PIP"), ("PIP", "Kid")):  # the user linked TOM to Pip., and the model links Kid to TOM
+            with self.subTest(speakers=speakers):
+                saved = self.check(speakers, {"Pip.": TRAINED, "TOM": {"alias_of": "Pip."}}, speakers, ["--alias-check"], links={"Kid": "TOM"})
+                self.assertEqual(("Pip.", "clone"), (saved["Kid"]["alias_of"], saved["PIP"]["type"]))
+
+    def test_a_name_that_shares_a_card_follows_a_link_that_the_run_gives_the_card(self):
+        """PIP has no card and speaks with that of Pip. A link from PIP to Pip would be a second target for one name, and the save refuses that."""
+        for speakers, made in (("Pip", ()), ("Pip,Bob", ("Bob",))):
+            with self.subTest(speakers=speakers):
+                saved = self.check(("Pip", "PIP", *made), {"Pip": TRAINED, "Ann": OTHER}, ("Pip", "PIP", "Ann", "Bob"),
+                                   ["--alias-check", "--speakers", speakers], links={"Pip": "Ann"})
+                self.assertEqual(("Ann", "Ann"), (saved["Pip"]["alias_of"], saved["PIP"]["alias_of"]))
+        saved = self.check((), {"Pip": TRAINED, "Ann": {"alias": "GHOST"}}, ("Pip", "PIP"), ["--alias-check", "--speakers", "Pip"], links={"Pip": "Ann"})
+        self.assertEqual((TRAINED, "Pip"), (saved["Pip"], saved["PIP"]["alias_of"]))  # Ann has no voice, so Pip keeps its own, and PIP too
+
+    def test_a_link_to_a_card_that_the_user_deletes_during_the_run_leads_to_another_spelling(self):
+        result = run_book(make_case({"Pip.": TRAINED}, ("Pip", "PIP"), edits=[(1, "Pip.", None)]))
+        self.assertEqual((set(), "PIP", "clone"), (get_faults(result), result["saved"]["Pip"]["alias_of"], result["saved"]["PIP"]["type"]))
+
+    def test_a_link_that_the_user_adds_during_the_run_does_not_stop_the_save(self):
+        """pip speaks with the new link of PIP. A link from pip to PIP would give one name two targets, and the save refuses that."""
+        for arguments in (["--speaker", "Pip"], ["--speaker", "Pip", "--advanced"]):
+            with self.subTest(arguments=arguments):
+                saved = self.check(("Pip",), {"TOM": TRAINED}, ("Pip", "pip"), arguments, edits=[(1, "PIP", {"alias_of": "TOM"})])
+                self.assertEqual(("clone", "TOM"), (saved["Pip"]["type"], saved["pip"]["alias_of"]))
 
     def test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice(self):
         saved = self.check(("Narrator",), {"NARRATOR": TRAINED}, ["Narrator"], ["--speaker", "Narrator"], renamed={3: "narrator"})

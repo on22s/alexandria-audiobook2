@@ -1711,13 +1711,17 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 continue
             proposals[speaker] = canonical
         accepted = get_safe_alias_proposals([proposals], list(roster) + list(merged), existing_aliases)
-        for speaker, canonical in accepted.items():
-            target = proposals[speaker]  # the name that the run printed. `canonical` can be another spelling of it
-            speaking = get_speaking_name(target, merged)
-            is_target = speaking == target or target in merged and not speaking and get_speaking_name(speaker, voices)
+        for speaker in accepted:  # save the name that the run printed. `accepted` can hold another spelling of it
             voice = merged.setdefault(speaker, {})
-            voice["alias_of"] = target if is_target else canonical
+            voice["alias_of"] = proposals[speaker]
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
+        for speaker, canonical in accepted.items():
+            target, speaking = merged.get(proposals[speaker]), get_speaking_name(speaker, merged)
+            if speaking:
+                if isinstance(target, dict) and target.get("alias_of"):
+                    merged[speaker]["alias_of"] = speaking  # the end of a chain of links, found by exact names
+            elif not get_speaking_name(speaker, voices):  # a speaker with a voice keeps it: see the last step
+                merged[speaker]["alias_of"] = canonical
         texts = [name for name in failed if merged.get(name) != current.get(name)]
         merged = get_voices_with_kept_names(voices, merged, dict.fromkeys([*roster, *lines.get_speakers()]), texts)
         get_validated_voice_alias_map(merged)

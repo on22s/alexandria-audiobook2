@@ -126,7 +126,12 @@ def get_voices_with_kept_names(before, after, names, failed=()):
     kept = {name: links.get(name) or before[name] for name in spoken
             if not (speaker := get_speaking_name(name, after))
             or name not in after and speaker != get_speaking_name(name, before)}
-    return {**after, **kept}
+    after = {**after, **kept}
+    for link in links.values():  # two spellings of one name must not link to two names: the save refuses that
+        card = after.get(link.get("alias_of"))
+        if isinstance(card, dict) and card.get("alias_of"):
+            link["alias_of"] = card["alias_of"]
+    return after
 
 
 @contextmanager
