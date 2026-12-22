@@ -258,15 +258,21 @@ class NativeHandleTests(unittest.TestCase):
             self.assertEqual(0, kernel.long_queries)
 
 
+def is_accepted(part, value):
+    try:
+        return part.validate_python(value) == value
+    except ValidationError:
+        return False
+
+
 class LongFileIdTests(unittest.TestCase):
     def test_a_media_worker_accepts_a_128_bit_file_id(self):
         for contract in (pcm_worker_contract, audio_encoder_identity):
             part = TypeAdapter(contract.VersionPart)
-            with self.subTest(contract=contract.__name__):
-                self.assertEqual(2**128 - 1, part.validate_python(2**128 - 1))
-                for value in (-1, 2**128, 1.0, True):
-                    with self.assertRaises(ValidationError):
-                        part.validate_python(value)
+            for value, expected in ((0, True), (2**128 - 1, True), (-1, False), (2**128, False), (1.0, False),
+                                    (True, False)):
+                with self.subTest(contract=contract.__name__, value=value):
+                    self.assertEqual(expected, is_accepted(part, value))
 
 
 FIELDS = frozenset(('st_dev', 'st_ino', 'st_ctime', 'st_ctime_ns'))
