@@ -112,6 +112,7 @@ from voice_candidates import (
     get_played_seed,
     get_version_seed,
     has_voice_to_save,
+    is_same_voice,
     record_candidate_transitions,
     reserve_candidate_event_seqs,
 )
@@ -2136,9 +2137,14 @@ async def update_persona_voice_audit(speaker: str, request: PersonaVoiceAuditReq
              if key not in VoiceTargetScope.model_fields and value is not None and value.strip()}
     if not audit:
         raise HTTPException(status_code=422, detail="At least one audit field is required")
-    entry = await asyncio.to_thread(_mutate_voice_target, speaker, lambda current: current.update({
-        "persona_voice_audit": {**(current.get("persona_voice_audit") or {}), **audit}
-    }), request.version_id, request.book_token)
+    def update_audit(current):
+        note = {**(current.get("persona_voice_audit") or {}), **audit}
+        # The saved copy of this voice gets the note too, so it comes back with the voice.
+        saved = current["candidates"] if isinstance(current.get("candidates"), list) else []
+        for item in [item for item in saved if isinstance(item, dict) and is_same_voice(item, current)]:
+            item["persona_voice_audit"] = dict(note)
+        current["persona_voice_audit"] = note
+    entry = await asyncio.to_thread(_mutate_voice_target, speaker, update_audit, request.version_id, request.book_token)
     return {"status": "saved", "speaker": speaker,
             "persona_voice_audit": entry.get("persona_voice_audit", {})}
 
@@ -4106,7 +4112,8 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
             cleared = []
             def update(current_config):
                 voice_config = copy.deepcopy(current_config)
-                usage = get_cast_adapter_usage(lib, cast_name, identities)
+                pools = (get_library_pool(lib)[0], get_library_pool(lib, cast_name)[0]) if cast_name else None
+                usage = get_cast_adapter_usage(lib, cast_name, identities, pools)
                 for character, suggestion in suggestions.items():
                     if character not in counts:
                         continue
@@ -4198,7 +4205,8 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         }
                         members[key] = _make_library_entry(
                             character, cfg, counts[character], book_id, casting, members.get(key))
-                        usage = get_cast_adapter_usage(lib, cast_name, identities)
+                        pools[0 if members is lib["shared"] else 1][key] = members[key]
+                        usage = get_cast_adapter_usage(lib, cast_name, identities, pools)
                     applied.append(character)
                 # Validate the FINAL proposed library INSIDE the
                 # transform, after lib-only values (e.g. an untyped

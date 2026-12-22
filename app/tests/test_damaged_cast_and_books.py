@@ -89,6 +89,9 @@ class DamagedMemberTests(LibraryCase):
         self.assertEqual([], self.get_answer("POST", "/api/voice_library/match", name="series")["warnings"])
         casts = self.get_answer("GET", "/api/voice_library")["casts"]
         self.assertEqual([None, None], [row.get("damaged") for row in casts[1]["members"]])
+        for adapter in ("", None):  # the page writes "" for a voice that has no adapter
+            self.write_pools({"ben": {**HEALTHY, "config": {**HEALTHY["config"], "type": "custom", "adapter_id": adapter}}})
+            self.assertEqual([None], [row.get("damaged") for row in self.get_answer("GET", "/api/voice_library")["casts"][1]["members"]])
         self.assertEqual([False, False], ["damaged" in cast for cast in casts])
 
     def test_a_guard_of_another_book_is_no_match(self):

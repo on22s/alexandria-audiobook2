@@ -5,6 +5,7 @@ Every test sends the real request. All names and voices are synthetic.
 import json
 from unittest.mock import patch
 
+import core
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 from core import AppError, get_trait_assignment_metadata
 from routers import voices as voice_routes
@@ -105,6 +106,24 @@ class SuggestionTests(VoiceCase):
                 "gender_confidence": ("high", "low")[number % 2]}).status_code)
             sizes.append(len(self.read_card()["candidates"]))
         self.assertEqual([1, 2, 2, 2], sizes)
+
+    def test_a_cast_is_checked_once_for_all_suggestions(self):
+        """The check reads every member, so one check for each character is slow with a large cast."""
+        checks = {}
+        for names, reused in ((["ANNA"], {"anna": 1}), (["ANNA", "NARRATOR"], {"anna": 1, "narrator": 2}),
+                              (["NARRATOR", "ANNA"], {"anna": 1, "narrator": 1})):
+            with self.subTest(names):
+                self.open_book({name: BASS for name in names}, names)
+                self.library.write_text(json.dumps({"shared": {"narrator": {"name": "NARRATOR", "config": lora("new")}}, "casts": {
+                    "series": {"members": {"ben": {"name": "Ben", "config": TENOR}}}}}), encoding="utf-8")
+                with patch.object(core, "_is_readable_member", wraps=core._is_readable_member) as check:
+                    self.assertEqual(200, self.suggest(name=names, cast="series").status_code)
+                checks[tuple(names)] = sum(call.args[0]["name"] == "Ben" for call in check.call_args_list)
+                library = json.loads(self.library.read_text(encoding="utf-8"))
+                members = {**library["shared"], **library["casts"]["series"]["members"]}
+                self.assertEqual(reused, {key: row["reuse_count_when_assigned"] for key, member in members.items()
+                                          for row in member.get("assignments", {}).values()})
+        self.assertEqual(1, len(set(checks.values())), checks)
 
     def test_nothing_is_saved_when_no_voice_was_chosen(self):
         for card in ({}, {**ERIC, "seed": 5}):
@@ -236,6 +255,29 @@ class UseTests(VoiceCase):
                 self.assertEqual("tenor", after["adapter_id"])
                 self.assertEqual({key: value for key, value in damaged.items() if key != "seed"},
                                  {key: after[key] for key in damaged if key != "seed"})
+
+
+class NoteTests(VoiceCase):
+    def write_note(self, text):
+        self.assertEqual(200, self.send("/api/voices/ANNA/persona-voice-audit", suggestion_reason=text).status_code)
+
+    def test_a_note_of_the_user_comes_back_with_its_voice(self):
+        self.open_card({**BASS, "seed": 5, "active_candidate": "mine", "candidates": [
+            saved("mine", {**BASS, "seed": 5, "persona_voice_audit": {"suggestion_reason": "It fits.", "persona_ref": "p"}}),
+            saved("tenor", {**TENOR, "seed": 6})]})
+        self.write_note("My own words.")
+        for candidate, note in (("mine", "My own words."), ("tenor", None), ("mine", "My own words.")):
+            with self.subTest(candidate):
+                self.assertEqual(note, self.use(candidate).get("persona_voice_audit", {}).get("suggestion_reason"))
+        self.assertEqual(["mine", "tenor"], [item["candidate_id"] for item in self.read_card()["candidates"]])
+        self.assertEqual([True, False], ["persona_voice_audit" in item for item in self.read_card()["candidates"]])
+
+    def test_a_note_can_be_written_beside_a_damaged_list(self):
+        for damaged in (5, "text", {"one": BASS}, None, ["text", None]):
+            with self.subTest(damaged):
+                self.open_card({**BASS, "candidates": damaged})
+                self.write_note("My own words.")
+                self.assertEqual((damaged, "My own words."), (self.read_card()["candidates"], self.read_card()["persona_voice_audit"]["suggestion_reason"]))
 
 
 class StateTests(VoiceCase):

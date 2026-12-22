@@ -444,12 +444,16 @@ def get_cast_storage_pool(lib: dict, cast_name: str, name: str,
     return lib["casts"][cast_name].setdefault("members", {})
 
 
-def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=None) -> dict:
-    """Derive LoRA usage from distinct stored cast-member identities."""
+def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=None, pools=None) -> dict:
+    """Derive LoRA usage from distinct stored cast-member identities.
+
+    `pools` is the readable part of the shared pool and of the cast, for a caller that has it:
+    get_library_pool checks every member, which is slow for each character of a large cast."""
     usage = {}
     if not cast_name or cast_name not in lib.get("casts", {}):
         return usage
-    members = [*get_library_pool(lib)[0].items(), *get_library_pool(lib, cast_name)[0].items()]
+    shared, own = pools or (get_library_pool(lib)[0], get_library_pool(lib, cast_name)[0])
+    members = [*shared.items(), *own.items()]
     from voice_manifest import get_resolved_adapter_id_mapping
     adapter_ids = [(member.get("config") or {}).get("adapter_id")
                    for _, member in members]
