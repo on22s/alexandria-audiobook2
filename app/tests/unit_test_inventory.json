@@ -2400,6 +2400,11 @@
     , "tests.test_book_state_1660_io_errors.BookIoErrorTests.test_original_checks_report_io_errors_as_refusals"
     , "tests.test_book_state_1660_io_errors.BookIoErrorTests.test_scan_io_error_is_a_refusal_but_unsupported_stays_oserror"
     , "tests.test_book_state_1660_io_errors.BookIoErrorTests.test_unreadable_journal_is_a_refusal_and_is_left_alone"
+    , "tests.test_book_state_1660_io_errors.UnreadablePathTests.test_a_broken_link_or_a_file_as_parent_is_still_missing"
+    , "tests.test_book_state_1660_io_errors.UnreadablePathTests.test_a_link_is_still_refused_as_a_target"
+    , "tests.test_book_state_1660_io_errors.UnreadablePathTests.test_a_snapshot_never_reads_an_unreadable_file_as_an_empty_one"
+    , "tests.test_book_state_1660_io_errors.UnreadablePathTests.test_an_unreadable_target_is_not_a_missing_target"
+    , "tests.test_book_state_1660_io_errors.UnreadablePathTests.test_recovery_keeps_its_record_when_the_target_folder_is_unreadable"
   ]
   , "test_book_state_1660_leftovers": [
     "tests.test_book_state_1660_leftovers.LeftoverReportTests.test_a_journal_temporary_is_reported_with_its_bytes"
@@ -13237,6 +13242,7 @@
   , "test_merge_group_workflows": [
     "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_every_pr_workflow_also_runs_for_merge_groups"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_matrix_checks_have_unambiguous_names"
+    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_python_3_12_runs_the_linux_jobs_with_its_own_python"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_queue_checkouts_use_the_event_ref_and_hints_use_its_base"
   ]
   , "test_merge_integrity": [
@@ -22331,6 +22337,7 @@
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_module_capture_rejects_a_later_nonmodule_call"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_native_config_integer_keys_are_typed_bounded_and_order_independent"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_restart_digest_is_stable_across_import_history_and_hash_seeds"
+    , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_structural_code_hash_accepts_a_constant_slice"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_structural_code_hash_reads_no_deprecated_code_attribute"
     , "tests.test_synthesis_recovery_code.RecoveryCodeIdentityTests.test_typed_state_and_manifest_order_are_stable_and_changes_invalidate"
