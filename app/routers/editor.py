@@ -93,8 +93,9 @@ from tts import (GeneratedAudioError, UnsupportedVoiceBackendError, get_tts_fail
                  get_configured_narrator_spelling, get_voice_config_key, is_narrator_name,
                  iter_dispatch_voice_names, voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
-from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
-from delivery_clips import (DELIVERY_VIEW_FIELDS, get_delivery_clip_problems,
+from timeline_anchors import TIMELINE_KEYS, build_uid_index, get_style_timeline_index, resolve_timeline_anchors
+from voice_collisions import require_one_voice_per_person
+from delivery_clips import (DELIVERY_VIEW_FIELDS, _get_timed_config, get_delivery_clip_problems,
                             get_delivery_clip_refused_lines, get_delivery_clip_views,
                             get_orphaned_delivery_assignments)
 import voice_drift
@@ -1112,12 +1113,13 @@ def ensure_audio_generation_requests(indices, expected_book_token=None, expected
                 raise HTTPException(status_code=422, detail="Provide one UID per selected index")
             if any(chunks[index].get("uid") != uid for index, uid in zip(indices, expected_uids)):
                 raise HTTPException(status_code=409, detail="Editor row changed; reload before rendering")
-        _refuse_unusable_delivery_clips(chunks, selected)
+        _refuse_unusable_voices(chunks, selected)
         return selected, get_chunk_generation_requests(chunks, selected)
 
 
-def _refuse_unusable_delivery_clips(chunks, selected, voices=None):
-    """Refuse, by line, assigned delivery clips generation could not use (Rule 8).
+def _refuse_unusable_voices(chunks, selected, voices=None):
+    """Refuse lines of a person with two saved voices (#3413), then, by line,
+    assigned delivery clips generation could not use (Rule 8).
 
     A caller that already loaded the voice config passes it as ``voices``.
     """
@@ -1127,6 +1129,10 @@ def _refuse_unusable_delivery_clips(chunks, selected, voices=None):
         except (ValueError, OSError):
             # Unreadable voices fail every line at generation, as before.
             return
+    # A delivery clip is another take of the same voice, so the lines that use one do not count.
+    speakers = [get_speaker(chunk) for chunk in chunks]
+    require_one_voice_per_person(_get_timed_config(voices, build_uid_index(chunks)), speakers,
+                                 [speakers[index] for index in selected])
     problems = get_delivery_clip_problems(voices, chunks, selected)
     if problems:
         lines = get_delivery_clip_refused_lines(problems)
