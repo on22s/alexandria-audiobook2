@@ -343,6 +343,11 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 doc = (f'<html xmlns="{XHTML_NS}"><{head}><{title}>Chapter One</{title}></{head}>'
                        '<p>Alpha.</p> Bare tail</html>')
                 self._check_bodyless_title(doc, media)
+        for media in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media=media, title='with a tag inside'):
+                self._check_bodyless_title(
+                    f'<html xmlns="{XHTML_NS}"><head><title>Chapter <b>One</b></title></head>'
+                    '<p>Alpha.</p> Bare tail</html>', media)
 
         for media, metadata in (
                 ('application/xhtml+xml', '<HEAD><title>Chapter One</title></HEAD>'),

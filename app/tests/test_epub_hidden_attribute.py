@@ -573,6 +573,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         rows += [f'<table><{cell}><b hidden="">SEC<table><tr><td>SEC</td></tr></table></b></{cell}></table><p>VIS</p>'
                  for cell in ('caption', 'td', 'th')]
         rows += ['<div hidden=""><tr>SEC</tr></div><p>VIS</p>',
+                 '<p hidden="">SEC<td><div>VIS</div></td></p>',
                  '<table><template hidden=""><tr><td>SEC</td></tr></template></table><p>VIS</p>']
         # A hidden table keeps its own parts, and what HTML5 leaves inside it.
         rows += [f'<table hidden="">{inner}<tr><td>SEC</td></tr></table><p>VIS</p>' for inner in (
@@ -613,9 +614,11 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             'VIS', '<p>VIS</p>', '<title>SEC</title><body><p>VIS</p></body>',
             '<head><body><p>VIS</p></body></head>')]
         # A malformed chapter can start with any tag.
-        documents.append(('', '<form hidden="">SEC</form><p>VIS</p>'))
+        documents += [('', body) for body in (
+            '<form hidden="">SEC</form><p>VIS</p>', '<a hidden="">SEC<a>VIS</a></a>',
+            '<table hidden="">VIS</table>', '<table hidden=""><tr>VIS</tr></table>')]
         for body, document in documents:
-            with self.subTest(body=body):
+            with self.subTest(body=body or document):
                 raw = make_epub(body, media_type='text/html', toc_links=[], raw_document=document)
                 for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw)):
                     self.assertIn('VIS', text)
@@ -682,6 +685,20 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 self.assertEqual(expected, _normalised(extract_epub_text('synthetic.epub', archive_bytes=raw)))
                 self.assertEqual(expected, _normalised(_load_bytes(raw)))
 
+    def test_html_words_at_the_end_of_a_cut_file_stay_in_alignment(self):
+        # The tokenizer holds back an entity, or the text of a text area, that
+        # the end of the file cuts.
+        for page, expected in (
+                ('<p hidden="">SEC</p><p>One two &am', 'One two &am'),
+                ('<p>One</p><p hidden="">SEC</p>two &', 'One two &'),
+                ('<p hidden="">SEC</p><p>One</p><textarea>two', 'One two'),
+                ('<p>One</p><p hidden="">SEC</p><textarea>two &lt;b &am', 'One two <b &am'),
+                ('<p>One</p><p hidden="">SEC &am', 'One'),
+                ('<p>One</p><p>&#84;wo <![CDATA[no]]>&am', 'One Two &am')):
+            with self.subTest(page=page):
+                raw = make_epub('', raw_document=page, media_type='text/html', toc_links=[])
+                self.assertEqual(expected, _normalised(_load_bytes(raw)))
+
     def test_the_word_hidden_in_prose_changes_no_reading(self):
         # Import and alignment read this object in different ways. A chapter that
         # only mentions the word keeps both readings.
@@ -695,6 +712,19 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             with self.subTest(media_type=media_type):
                 self.assertEqual([texts[0]] * len(texts), texts)
                 self.assertEqual('A B C D', texts[0][1])
+
+    def test_malformed_xhtml_keeps_its_ruby_and_graphic_reading(self):
+        # The new rules for a ruby, a graphic and a paragraph are for text/html.
+        # The unclosed <br> makes each page malformed.
+        for body, expected in (
+                ('<p aria-hidden="true">no</p><p><ruby><rb>One<rt>x<rb>two</rb></rt></rb></ruby> end.<br></p>', 'One end.'),
+                ('<p>A <svg><foreignObject><p>B</p></foreignObject><title>no</title></svg> c<br></p>', 'A B c'),
+                ('<p aria-hidden="true">no<object><div>B</div></object></p><p>c<br></p>', 'B c'),
+                ('<p aria-hidden="true">no<svg><foreignObject><div>B</div></foreignObject></svg></p><p>c<br></p>', 'B c'),
+                ('<p aria-hidden="true">no</p><div hidden="">A<p>b</p>', 'A b')):
+            with self.subTest(body=body):
+                raw = make_epub(body, toc_links=[])
+                self.assertEqual(expected, _normalised(_load_bytes(raw)))
 
     def test_html_inside_a_graphic_or_an_object_ends_nothing_outside_it(self):
         # A <div> in a foreignObject leaves the paragraph around the graphic
@@ -729,6 +759,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         # Without a hidden attribute, and inside aria-hidden, only the old names count.
         rows += [('<p>A<object><div>B</div></object>C</p>D', 'A B CD'),
                  ('<p hidden="">SEC</p><p aria-hidden="true">SEC<object><div>B</div></object></p>', 'B'),
+                 ('<p aria-hidden="true">SEC<template><div>SEC</div></template>SEC</p><p>B</p>', 'B'),
                  ('<p aria-hidden="true">SEC<svg><foreignObject><div>A</div></foreignObject></svg>B</p><p>C</p>', 'A B C')]
         for body, expected in rows:
             with self.subTest(body=body):
