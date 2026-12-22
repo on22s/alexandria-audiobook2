@@ -3430,6 +3430,17 @@
     , "tests.test_cast_round3_design.CastWindowContractTests.test_singular_multipart_compound_ages_ordinals_and_large_scale_count"
     , "tests.test_cast_round3_design.CastWindowContractTests.test_unattested_reason_uses_value_equality_for_private_and_shared_drops"
     , "tests.test_cast_round3_design.CastWindowContractTests.test_window_options_require_keywords"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_a_label_that_is_not_in_the_book_stays_out"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_both_issue_labels_keep_one_and_two_aliases"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_doubtful_labels_save_the_cast_without_their_aliases"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_every_cast_saves_the_aliases_that_nothing_disputes"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_names_that_resemble_plurals_keep_both_aliases"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_no_random_cast_fails_or_loses_anybody"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_cast_row_rule_answers_as_it_did_before"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_drop_report_has_only_the_aliases_that_stay_out"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_label_rule_knows_the_cast_numbers"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_label_rule_knows_the_cast_prepositions"
+    , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_last_step_changes_only_what_it_returns"
   ]
   , "test_casting_api": [
     "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
@@ -11481,6 +11492,17 @@
   , "test_libriquote_stop_gates": [
     "tests.test_libriquote_stop_gates.LibriQuoteStopGateTests.test_exact_passing_caches_skip_gate_preserve_evidence_and_allow_all_four_cross_generations"
     , "tests.test_libriquote_stop_gates.LibriQuoteStopGateTests.test_failed_missing_malformed_and_boolean_like_verdicts_never_bypass_gate"
+  ]
+  , "test_librosa_cache_preparation": [
+    "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_broken_cache_is_made_again"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_failure_lets_the_install_continue"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_repair_that_changed_nothing_is_a_failure"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_a_timeout_and_colour_codes_keep_the_message_short_and_safe"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_an_index_that_cannot_be_read_is_made_again"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_every_broken_function_is_noticed"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_the_app_finds_every_function_already_compiled"
+    , "tests.test_librosa_cache_preparation.LibrosaCachePreparationTests.test_the_failure_message_fits_every_console_and_names_no_system_folder"
+    , "tests.test_librosa_cache_preparation.LibrosaInstallStepTests.test_each_environment_with_librosa_gets_the_step_before_its_next_use"
   ]
   , "test_limit_zero_means_all": [
     "tests.test_limit_zero_means_all.LimitConventionTest.test_no_script_slices_rows_by_a_bare_limit"
@@ -20918,6 +20940,14 @@
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_safe_alias_proposals_keep_a_fold_pair_in_both_directions"
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_three_way_fold_registry_main_refused_is_still_refused"
     , "tests.test_speaker_identity.FoldPairResolutionAndZwjNameTests.test_zwsp_inside_a_name_is_kept_not_turned_into_a_space"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_a_group_mention_is_any_label_with_a_group_word"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_a_very_long_label_is_checked_in_one_pass"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_each_added_noun_counts_only_in_the_singular"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_each_small_word_has_its_own_effect"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_every_doubtful_label_stays_a_group"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_group_labels_stay_out_of_saved_aliases"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_one_person_who_is_near_a_group_keeps_aliases"
+    , "tests.test_speaker_identity.OnePersonGroupMentionTests.test_shared_role_nouns_count_except_plurals_and_guard"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_accent_fold_roster_collision_canonicalises_as_main_and_is_reported"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_alias_index_target_stops_a_fold_only_hop_without_a_cast"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_alias_review_reports_a_target_source_fold_collision"
