@@ -2201,6 +2201,7 @@
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_decline_and_stale_poll_do_not_start_or_overwrite"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_manual_llm_requests_are_shown_while_the_book_test_runs"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_native_failure_plan_and_owned_cancel"
+    , "tests.test_book_preflight_js.BookPreflightJsTests.test_sample_error_translates_llm_refusal_and_escapes_html"
     , "tests.test_book_preflight_js.BookPreflightJsTests.test_unloaded_source_and_confirmation_switch_refuse_both_actions"
   ]
   , "test_book_preflight_manual_llm": [
@@ -2819,6 +2820,7 @@
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_malformed_counts_and_unsafe_next_destination_are_rejected"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_ignores_obsolete_visit_and_invalid_registry_without_claiming_idle"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_keeps_disclosure_nodes_and_withholds_eta_for_paused_manual_and_cancel"
+    , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_monitor_translates_llm_error_lines_and_preserves_non_error_filenames"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_read_failure_keeps_display_but_disables_continue_and_never_navigates"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_readiness_evidence_distinguishes_saved_metadata_and_historical_export_checks"
     , "tests.test_book_workspace_js.BookWorkspaceJsTests.test_script_recovery_candidate_is_navigation_only_and_has_no_eligibility_promise"
@@ -4606,6 +4608,8 @@
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_poll_generation_change_preserves_new_live_content_in_only_its_pane"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_response_order_does_not_select_shared_log_and_shared_pane_written_once"
     , "tests.test_completed_log_hydration_js.CompletedLogHydrationTests.test_timestamp_ties_missing_times_empty_logs_and_failed_request_have_fixed_selection"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_index_loads_core_before_workbench_and_workspace"
+    , "tests.test_completed_log_hydration_js.CompletedLogLlmErrorFormattingTests.test_reattach_pollers_and_activity_sinks_translate_llm_errors_and_preserve_non_errors"
   ]
   , "test_completed_review_receipt": [
     "tests.test_completed_review_receipt.CompletedReviewReceiptTests.test_key_covers_prompts_parameters_profiles_context_and_sidecars"
@@ -19513,10 +19517,13 @@
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_optional_detail_matches_dedicated_endpoint_for_failed_passes"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_optional_reader_waits_for_complete_native_publication"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_real_ui_handler_uses_one_request_and_preserves_controls"
+    , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_recovery_panel_and_task_log_translate_allowlisted_llm_errors_and_redact_raw_data"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_stale_book_and_completed_manifest_do_not_expose_detail"
   ]
   , "test_script_recovery_transaction": [
-    "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_delta_recovery_rolls_back_owned_parts_then_retires_them_on_success"
+    "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_all_passes_expose_only_allowlisted_llm_error_messages_without_provider_body"
+    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_all_passes_filter_provider_finish_reasons_via_shared_helper"
+    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_delta_recovery_rolls_back_owned_parts_then_retires_them_on_success"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_each_publication_failure_restores_exact_pair"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_each_v3_backup_and_publication_failure_restores_exact_pair"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_http_reader_waits_for_complete_recovery_publication"
@@ -19524,7 +19531,6 @@
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_pending_owner_blocks_recovery_even_if_legacy_flag_was_cleared"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_process_death_recovery_is_idempotent_through_real_reader"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_retry_recovers_interrupted_pair_before_dispatching_owned_worker"
-    , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_segment_recovery_omits_unrecognized_provider_finish_reasons"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_stale_inject_and_skip_decisions_cannot_apply_to_changed_checkpoint"
     , "tests.test_script_recovery_transaction.ScriptRecoveryTransactionTests.test_success_publishes_matching_pair_and_keeps_inputs"
     , "tests.test_script_recovery_transaction.StartOverAdmissionTests.test_admitted_start_over_starts_same_claim_and_removes_owned_progress"
@@ -24688,6 +24694,19 @@
     , "tests.test_voice_book_snapshot.VoiceBookSnapshotTests.test_reloading_same_named_book_rejects_old_suggestion_generation"
     , "tests.test_voice_book_snapshot.VoiceBookSnapshotTests.test_silent_only_requested_characters_are_dropped"
   ]
+  , "test_voice_candidate_page_save": [
+    "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_a_book_that_already_holds_a_voice_twice"
+    , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_an_edit_made_on_the_page_is_another_voice"
+    , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_each_design_adds_one_voice_and_the_trace_says_so"
+    , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_several_voices_per_press"
+    , "tests.test_voice_candidate_page_save.DesignAfterPageSaveTests.test_using_saved_voices_in_turn"
+    , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_a_page_save_does_not_make_another_voice"
+    , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_a_page_save_that_changes_the_sound_keeps_both_voices"
+    , "tests.test_voice_candidate_page_save.EveryKindOfVoiceTests.test_the_user_can_go_back_to_a_voice_whose_first_copy_is_refused"
+    , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_a_seed_typed_on_the_page_is_another_voice"
+    , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_designing_over_suggested_voices"
+    , "tests.test_voice_candidate_page_save.StateAfterPageSaveTests.test_each_design_adds_one_voice_to_its_own_state"
+  ]
   , "test_voice_candidate_trace": [
     "tests.test_voice_candidate_trace.RouteTraceTests.test_busy_seq_lock_fails_open_without_retrying_on_flush"
     , "tests.test_voice_candidate_trace.RouteTraceTests.test_contended_trace_lock_does_not_block_unrelated_voice_save"
@@ -24728,6 +24747,7 @@
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_slash_only_is_reserved_for_paths_with_identical_components"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_stale_counter_restore_and_negative_counter_preserve_latest_events"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_store_reads_one_overflow_byte_and_replaces_in_the_same_directory"
+    , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_tags_name_only_what_makes_another_voice"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_unsequenced_events_preserve_arrival_order_and_evict_under_retention"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_untrusted_schema_substitution_does_not_hide_valid_history"
     , "tests.test_voice_candidate_trace.TraceBoundaryTests.test_validation_limits_and_canonical_tags"
@@ -24761,6 +24781,15 @@
     , "tests.test_voice_candidates.GeneratedVoicesAreSavedTests.test_a_generated_persona_voice_is_a_saved_active_candidate"
     , "tests.test_voice_candidates.GeneratedVoicesAreSavedTests.test_designing_keeps_both_voices_and_makes_the_new_one_active"
     , "tests.test_voice_candidates.NewestFirstListTests.test_newest_first_with_ranked_runs_in_rank_order_and_in_use_marked"
+    , "tests.test_voice_candidates.SameVoiceTests.test_a_copy_that_use_refuses_never_stands_in_for_a_usable_one"
+    , "tests.test_voice_candidates.SameVoiceTests.test_a_field_the_type_does_not_use_may_be_gone_from_the_card"
+    , "tests.test_voice_candidates.SameVoiceTests.test_a_missing_type_is_a_custom_voice"
+    , "tests.test_voice_candidates.SameVoiceTests.test_a_state_keeps_its_own_description_and_gender"
+    , "tests.test_voice_candidates.SameVoiceTests.test_empty_null_and_missing_text_are_one_voice"
+    , "tests.test_voice_candidates.SameVoiceTests.test_ensemble_members_are_compared_in_any_order"
+    , "tests.test_voice_candidates.SameVoiceTests.test_other_fields_are_compared_as_written"
+    , "tests.test_voice_candidates.SameVoiceTests.test_seeds_are_compared_as_the_renderer_reads_them"
+    , "tests.test_voice_candidates.SameVoiceTests.test_the_copy_the_card_names_stays_active"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_the_designed_voice_survives_using_an_older_candidate"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_use_keeps_candidate_bookkeeping_off_the_card_and_adds_no_duplicates"
   ]
