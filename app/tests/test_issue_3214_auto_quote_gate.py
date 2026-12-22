@@ -1,6 +1,8 @@
 """Step 1 lets a reply settle default roles without changing Auto routing (#3214, #2928)."""
 import itertools
 import json
+import re
+import sys
 import time
 import unittest
 from types import SimpleNamespace
@@ -32,8 +34,187 @@ PAUSE_CASES = (
     *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", ". . ?", "…?!?", "Help!", "…A", "2…", "…? Later",
                                         "half-way…", "・", "。", "・。", "。・", "—", "– ?", "?!?…", "⋯A")),
 )
+# #3368. A pause that a cut splits, and then a single-quoted turn that a second paragraph reopens.
+REOPENED_TURN = ("«…", "—» Then ‘Stay quiet.\n\n‘Meet me")
 SPLIT_PAUSES = (("“…", "?”"), ("“—", "…”"), ("“.", "..!”"), ("「…", "！」"), ("‘…", "?’"),
                 ('"...', '?"'), ("『…", "？』"))
+
+# #3368. Where each single-quoted turn ends, by the mark of a turn that is already open. `read_marked_turns` reads a row.
+SINGLE_TURNS = {
+    "‘": (
+        "by the stairs’⟧ Idris whispered.",
+        "by the stairs’⟧ Idris whispered, turning toward the boys’ room.",
+        "by the stairs’⟧ Idris whispered, while the boys’ Mira replied.",
+        "by the stairs’⟧ Idris whispered. ⟪‘Run!’⟧ Mira shouted.",
+        "by the stairs’⟦⟧ He stepped back. ⟪‘Run!’⟧ Mira shouted.",
+        "by the stairs’⟧ Idris whispered, turning toward the boys’ room. ⟪‘Run!’⟧",
+        "when the guards’ watch ends!’⟧ Idris whispered. ⟪‘Run!’⟧",
+        "when the guards’ watch ends!’⟧ He eyed the boys’ room.",
+        "‘inner by the guards’ watch ends!’⟧ Idris whispered.",
+        "when the guards’ watch ends’⟧ Idris whispered.",
+        "They were the guards’⟧",
+        "They were the guards’⟧\n\nwatch ends!’",
+        "’⟧ Idris whispered.",
+        "don’t rock ’n’ roll when the guards’ watch ends!’⟧",
+        "no closing quote here",
+        "aaaaaaaaaaaaaaa ‘the guards’ watch ends!’⟧",
+        "when we waited near the old steps’⟧~Idris said the boys’ room.",
+        "when we waited near the old steps’⟦ ~Idris said the boys’⟧ room.",
+        "rock ’n’’⟧ Idris whispered.",
+        "past th’ gate!’⟧ Idris whispered.",
+        "the guards’; run!’⟧ Idris whispered.",
+        "the guards’) run!’⟧ Idris whispered.",
+        "we were goin’⟧ Idris whispered. ⟪‘Run!’⟧",
+        "the guards’⟧, Idris whispered. ⟪‘Run!’⟧",
+        "keep goin’⟦⟧ He stepped back. ⟪‘Run!’⟧",
+        "keep goin’⟧",
+        "ask the guards’⟧.",
+        "into the cabin’⟧ Idris whispered. ⟪‘Run!’⟧ ok’",
+        "ask Robin’⟧ Idris whispered. later’",
+        "I was goin’ and the guards’⟧, he said, ⟪‘Run!’⟧",
+        "past the ol’",
+        "we were goin’⟦⟧ to give ‘em a hand. ⟪‘Run!’⟧",
+        "by the stairs’⟧, he nodded. ⟪‘The ol’ bridge fell.’⟧",
+        "not the guards’, the captain’s watch ends’⟧",
+        "by the stairs’⟧, he nodded. ⟪‘Run!’⟧",
+        "the guards’⟦, the boys’⟧, ⟪‘Run!’⟧",
+        "by the stairs’⟦, he passed the boys’, the guards’⟧ tower.",
+        "by the stairs’⟦ he passed the boys’⟧ tower.",
+        "by the stairs’⟧, he turned past the boys’\n—no.",
+        "over the guards’⟦ shouts Mara, still calm, shut the boys’⟧ gate",
+        "not the guards’! The captain’s watch ends’⟧",
+        "past the ol’ bridge⟧\n\nShe read the guards’",
+        "past the good ol’’⟧ Idris said.",
+        "for the guards’, then for the captains’⟧",
+        "for the guards’, then for the captains’⟧\n\nShe left.",
+        "past the guards’ gate and home!’⟧ Idris nodded.",
+        "past the guards’⟦ gate and the boys’⟧ room",
+        "by the ‘…’ gate and home!’⟧ Idris nodded.",
+        "past the ol’ bridge and the guards’⟦ gate, give ‘em the boys’⟧ room",
+        "to the guards’⟧! He walked past the boys’ tower.",
+        "by the stairs’⟧|He passed the boys’ tower.",
+        "by the guards’⟦|gate and the boys’⟧ room.",
+        "by the stairs’⟦|he passed the boys’⟧ tower.",
+        "for the guards’⟦, then to the boys’⟧! He left.",
+        "to the guards’⟦! The captain’s watch ends’⟧ Idris whispered.",
+        "over the guards’⟦ captain said the boys’⟧ room",
+        "by the stairs’⟧ the old man said, near the boys’ room.",
+        "by the stairs’⟧ his mother said, near the boys’ room.",
+        "by the stairs’⟧ a woman said, near the boys’ room.",
+        "by the stairs’⟧ an old woman said, near the boys’ room.",
+        "by the stairs’⟧ said Idris, near the boys’ room.",
+        "over the guards’⟦ old man said the boys’⟧ room",
+        "by the stairs’⟧ — Idris said, near the boys’ room.",
+        "by the stairs’⟧ he said, near the boys’ room.",
+        "by the wall of 6’⟦⟧ ⟪‘or more.’⟧",
+        # A pause in quotation marks right after a possessive shows that the turn has ended.
+        "by the guards’⟧ «…»",
+        "by the guards’⟧ «…|?!» The gulls cried.",
+        "by the guards’⟧ “…” Idris turned away.",
+        "by the guards’⟧ ‘…’ Idris turned away.",
+        "by the guards’⟧ ‘—…’ Idris turned away.",
+        "by the guards’⟧ '…' Idris turned away.",
+        "by the guards’⟧ … Idris turned away.",
+        "by the guards’⟧ ‘…’",
+        "by the guards’⟧ ‘…|?!’ The gulls cried.",
+        "by the guards’⟧ ‘…’ and then the boys’ room.",
+        "by the guards’ ‘…’ and then we left!’⟧ Idris nodded.",
+        "by the guards’⟦ gate, ‘…’ and the boys’⟧ room.",
+        "by the guards’⟦⟧ “Old Mill” gate.",
+        "by the guards’⟦⟧ ⟪‘Go!’⟧ Idris said.",
+    ),
+    "'": (
+        "by the stairs'⟧ Idris whispered.",
+        "by the stairs'⟦⟧ didn't stop. ⟪'Run!'⟧",
+        "when the guards' watch didn't end!'⟧ ⟪'Run!'⟧",
+        "by the gate!'⟧ ⟪'Round here,'⟧ he said.",
+        "by the guards'⟧ '…' Idris turned away.",
+    ),
+    None: (
+        # A turn that opens in the text. Rounds 5 to 8.
+        "Mara paused. ⟪‘I heard “Go!” through the boys’ door. I left.’⟧",
+        "Mara heard “Go!” and said ⟪‘I saw Tess’⟦ as she left. The boys’⟧ coats fell.",
+        "⟪‘Done.’⟧",
+        "⟪‘I don’t know.’⟧",
+        "⟪‘rock ’n’ roll.’⟧",
+        "⟪‘Listen. Tess’⟦ hands. «…» The boys’⟧ coats.",
+        "⟪‘Listen. I saw Tess’ hands holding Chris’⟦ Ada said. «…» Done.’⟧",
+        "⟪‘Listen. Tess’   ~Ada said. «…» Done.’⟧",
+        "⟪‘Listen. Tess’⟦  ~Ada said. «…» Done.’⟧",
+        "⟪‘Listen. Tess’ she paused. 'Go!' «…» I left.’⟧",
+        "⟪‘Listen. Tess’⟦⟧ and ⟪‘he heard «…» I left.’⟧",
+        "⟪‘Listen. “Hi!” Tess’⟦⟧ and ⟪‘fort’s done.’⟧",
+        "⟪‘Listen. Tess’ and 'It's Go!' «…» I left.’⟧",
+        "⟪‘Listen. Tess’ and 'It's fine «…» I left.’⟧",
+        "⟪‘Listen. Tess’ and 'Go «…» I left.’⟧",
+        "⟪‘Listen. Tess’ and don't «…» I left.’⟧",
+        "⟪‘A Tess’ done.’⟧ ⟪‘B Bess’ done.’⟧",
+        "⟪‘A Tess’ done.’⟧ don’t won’t",
+        "⟪‘Listen. Tess’ hands holding Chris’ coat. Done.’⟧",
+        "⟪‘Listen. Tess’ rock ’n’’⟧ «…» Done.’",
+        "⟪‘Listen. Tess’ and 'Go' and 'Hi' «…» I left.’⟧",
+        "⟪‘Listen. Tess’⟦⟧ and ⟪‘«…» I left.’⟧",
+        "⟪‘Listen. Tess’⟦⟧ “Hi” ⟪‘fort’s done.’⟧",
+        "⟪'Listen. Tess' and ‘Go’ «…» I left.'⟧",
+        "⟪‘Listen. Tess’ and 'It's fine «…» I left.’⟧ ⟪'after'⟧",
+        "⟪‘Listen. Tess’ and '«…» I left.’⟧",
+        "⟪‘Listen. Tess’ and 'rock 'n'' «…» I left.’⟧",
+        "⟪‘«…» Tess’ hands. I left.’⟧",
+        "Mara “Go!” ⟪‘I saw Tess’ hands. Done.’⟧",
+        "⟪‘Tess’⟦ hands Chris’⟧ coat a. ⟪‘wait «…»’⟧",
+        "⟪‘Tess’ hands Chris’ coat’⟧",
+        "⟪‘Tess’ «…»’⟧",
+        "⟪‘Tess’⟦⟧ a. ⟪‘wait «…»’⟧",
+        "⟪‘Tess’⟦⟧ hands",
+        "«‘Tess’ coat»’",
+        "⟪‘Tess’⟦ hands coat’⟧ “x”",
+        "⟪‘«»Tess’ coat’⟧",
+        "⟪‘Tess’⟦⟧ «x» hands ⟪‘wait’⟧",
+        "⟪‘We met “Old Tom” by the steps’⟧~Idris said. Then the boys’ room.",
+        "⟪‘We met “Old Tom” by the steps’⟦ ~Idris said. Then the boys’⟧ room.",
+        # Chunks.
+        "«…|—» Then ⟪‘Stay quiet.\n\n‘Meet me|at the east gate!’⟧ Idris whispered.",
+        "Then ⟪‘Stay quiet.\n\n‘Meet me|by the old gate|and wait for me!’⟧ Idris nodded.",
+        "Then ⟪‘Stay quiet.\n\n‘Meet me|by the guards’ gate|and wait for me!’⟧ Idris nodded.",
+        "Then ⟪‘Stay quiet.\n\n‘Meet me|by the old gate|and wait for me. Idris nodded.",
+        "Then ⟪‘Stay quiet.\n\n‘Meet me|by the guards’⟦⟧ gate|and wait for me. Idris nodded.",
+        "⟪‘Stay quiet|‘Meet me there!’⟧ Idris said.",
+        "⟪‘Stay quiet, said Mara.⟧|⟪‘Meet me there!’⟧ Idris said.",
+        "⟪‘Stay quiet, said Mara.⟧\n\n⟪‘Meet me there!’⟧ Idris said.",
+        "⟪‘Stay quiet.⟧\n\nMara left. ⟪‘Meet me there!’⟧",
+        "⟪‘Come in and wait|by the gate.’⟧ Idris nodded. ⟪‘Then go|home!’⟧ Mira said.",
+        # Marks: double-quoted speech, touching marks, straight marks beside punctuation, elided words.
+        "⟪‘He said “I’m goin’ home!’ and left” today.’⟧ Idris nodded.",
+        "⟪‘He said “Go”’⟧ Idris left.",
+        "⟪‘Go.’⟧⟪‘Run!’⟧ Mira said.",
+        "⟪'Go.'⟧ He left ⟪'by the gate.'⟧",
+        "He left (⟪'Go!'⟧).",
+        "⟪'“Go,” he cried!'⟧ Mira nodded.",
+        "He read [⟪'…Go!'⟧] aloud.",
+        "⟪‘Stay quiet.\u2029by the gate.’⟧ Idris nodded.",
+        "He said ⟪'Round the corner!'⟧ and left.",
+        "He went 'round the corner!' and left.",
+        "It was the '90s. ⟪'Go!'⟧ he said.",
+        "⟪'It was the '90s!'⟧ he said.",
+        "‘…’s odd. ⟪‘Go.’⟧",
+        "He heard ‘…’ twice. ⟪‘Go ‘—…’ now.’⟧",
+        # Chunks: a mark at a chunk's edge.
+        "⟪‘Come in ‘…|?!’ and wait!’⟧ Idris nodded.",
+        "⟪‘Come in “…|?!” and wait|for me!’⟧ Idris nodded.",
+        "⟪‘Come in «…|?!» and wait!’⟧ Idris nodded.",
+        "⟪‘Come in “and wait!’⟦⟧ Idris nodded.",
+        "⟪‘Come in “and wait.\n\n‘For me!’⟧ Idris nodded.",
+        "⟪‘Stay quiet|‘Meet me there!’⟦ by the guards’⟧ Idris said.",
+        # Two readings of an earlier mark.
+        "⟪‘Come|‘by the gate!’⟦ to the guards’⟧ Idris said.",
+        "⟪‘We saw Tess’⟦⟧ ⟪‘Go!’⟧ and ⟪‘Run!’⟧ Mara cried.",
+        "⟪‘We saw Tess’⟧, he said. ⟪‘Go!’⟧",
+        "⟪‘Go to Tess’⟦⟧ ⟪‘now’⟦⟧ and ⟪‘then.’⟧ Mira left.",
+        "⟪‘Go to the ‘old’ and the ‘new’ gate!’⟧ Mira left.",
+        "⟪‘Go to the ‘old gate and wait.’ Mira left.",
+        "⟪‘Come in.’⟧ She read ⟪‘Old|‘Tom!’⟧ twice.",
+    ),
+}
 
 
 def narrated(*paragraphs):
@@ -42,6 +223,55 @@ def narrated(*paragraphs):
 
 def spoken(text):
     return {"type": "SPOKEN", "text": text}
+
+
+def read_reply(*rows):
+    """Read `+` as speech, `-` as narration and `*` as a SYSTEM row."""
+    return [{"type": {"+": "SPOKEN", "-": "NARRATOR", "*": "SYSTEM"}[row[0]], "text": row[1:]} for row in rows]
+
+
+def read_marked_turns(row, opener=None):
+    """-> (chunks, turns). `⟪` stands before the mark that opens a turn and `⟧` after the mark that ends it.
+
+    `⟦` stands after the first of several marks that can end it, and `⟧` then after the last one. A turn without
+    a closer has no `⟦`, and its `⟧` can stand at a paragraph's end. `|` is a chunk edge, and `~` is a gap that
+    lets `Idris said` just fit into the window for a reporting tag.
+    """
+    text, turns = "", [[-1, None, None]] if opener else []
+    for char in row.replace("~", " " * (pq._ATTRIBUTION_WINDOW - len("Idris said"))):
+        if char == "⟪":
+            turns.append([len(text), None, None])
+        elif char == "⟦":
+            turns[-1][1] = len(text) - 1
+        elif char == "⟧":
+            turns[-1][2] = len(text) - (text[-1] in "’'")
+        else:
+            text += char
+    want = []
+    for start, first, last in turns:
+        sure = first is None and last is not None and text[last:last + 1] in ("’", "'")
+        want.append((start, last if sure else first, len(text) if last is None else last, sure))
+    return text.split("|"), want
+
+
+def count_lines(call, *args, **kwargs):
+    """Count the lines of `pass_quality` that a call runs, a cost that the load of the machine does not change."""
+    ran = 0
+
+    def trace(frame, event, _):
+        nonlocal ran
+        if frame.f_code.co_filename != pq.__file__:
+            return None
+        ran += event == "line"
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        call(*args, **kwargs)
+    finally:
+        sys.settrace(before)
+    return ran
 
 
 def get_outcome(call, *args, **kwargs):
@@ -1989,13 +2219,6 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assertTrue(analysis["chunk_quote_context"]["enclosing_speech"], chunks)
                 self.assertNotIn("auto_quote_spans", analysis, chunks)
 
-        # The nested pair can also precede the possessive. Its position
-        # must be measured from the actual opener, after any narration.
-        source = "Mara paused. ‘I heard “Go!” through the boys’ door. I left.’"
-        position = source.index("’")
-        self.assertFalse(pq._is_cut_single_closer(source, source.index("‘"), position))
-        other = "Mara heard “Go!” and said ‘I saw Tess’ as she left. The boys’ coats fell."
-        self.assertTrue(pq._is_cut_single_closer(other, other.index("‘"), other.index("’")))
         chunks = ["‘Listen.", "I saw Tess’ hands.", *tail]
         good = [[spoken("Listen.")], [spoken(chunks[1])], [spoken("«…")],
                 [spoken("?!‘…!’ My lamp went out.")], [spoken("I left."), *narrated("Ada said.")]]
@@ -2105,39 +2328,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         after_tag = ["‘Listen.", "I saw Tess’ hands.", "«…", "?!»‘…!’ My lamp went out.", "I saw Chris’ Ada said."]
         self.assertTrue(list(pq.iter_chunk_quote_analyses(after_tag))[3]["chunk_quote_context"]["enclosing_speech"])
 
-        # Direct boundary tests for _is_cut_single_closer, _find_cut_single_closer, and _has_cut_sibling_opener.
-        self.assertTrue(pq._is_cut_single_closer("‘Done.’", 0, 6))
-        self.assertFalse(pq._is_cut_single_closer("‘I don’t know.’", 0, 6))
-        self.assertFalse(pq._is_cut_single_closer("‘rock ’n’ roll.’", 0, 8))
-        # Fallback possessive-only closer (no non-possessive closer later): keeps paired turn open, closes at final mark.
-        fb_open = "‘Listen. Tess’ hands. «…» The boys’ coats."
-        self.assertFalse(pq._is_cut_single_closer(fb_open, 0, fb_open.index("’")))
-        self.assertTrue(pq._is_cut_single_closer(fb_open, 0, fb_open.rindex("’")))
-        # Reporting tag on a later possessive stops the scan before any paired quote after the tag.
-        later_tag = "‘Listen. I saw Tess’ hands holding Chris’ Ada said. «…» Done.’"
-        self.assertEqual(later_tag.index("Chris’") + 5,
-                         pq._find_cut_single_closer(later_tag, "’", later_tag.index("’") + 1))
-        self.assertTrue(pq._is_cut_single_closer(later_tag, 0, later_tag.index("’")))
-        # Reporting tag right inside vs past _ATTRIBUTION_WINDOW.
-        far_tag = "‘Listen. Tess’ " + (" " * pq._ATTRIBUTION_WINDOW) + "Ada said. «…» Done.’"
-        self.assertFalse(pq._is_cut_single_closer(far_tag, 0, far_tag.index("’")))
-        # Sibling opener checks: sentence end, same-convention with/without pair, other-convention closed/unclosed/apostrophe.
-        sib_end = "‘Listen. Tess’ she paused. 'Go!' «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(sib_end, 0, sib_end.index("’")))
-        sib_same_pair = "‘Listen. Tess’ and ‘he heard «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(sib_same_pair, 0, sib_same_pair.index("’")))
-        sib_same_nopair = "‘Listen. “Hi!” Tess’ and ‘fort’s done.’"
-        self.assertFalse(pq._is_cut_single_closer(sib_same_nopair, 0, sib_same_nopair.index("’")))
-        sib_other_closed = "‘Listen. Tess’ and 'It's Go!' «…» I left.’"
-        self.assertFalse(pq._is_cut_single_closer(sib_other_closed, 0, sib_other_closed.index("’")))
-        sib_other_apos = "‘Listen. Tess’ and 'It's fine «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(sib_other_apos, 0, sib_other_apos.index("’")))
-        sib_other_open = "‘Listen. Tess’ and 'Go «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(sib_other_open, 0, sib_other_open.index("’")))
-        sib_non_opener = "‘Listen. Tess’ and don't «…» I left.’"
-        self.assertFalse(pq._is_cut_single_closer(sib_non_opener, 0, sib_non_opener.index("’")))
-
-        # Linear O(n) scan with zero recursion and cache bounds (early start, past closer, negative cache).
+        # Each possessive asks for a reporting tag at most twice, over any number of them.
         stress = ["‘Listen.", "Tess’ hands " * 50 + "held the coat.", *tail]
         with patch.object(pq, "_is_mixed_sibling_reporting_tag", wraps=pq._is_mixed_sibling_reporting_tag) as tag_spy:
             stress_analyses = list(pq.iter_chunk_quote_analyses(stress))
@@ -2145,24 +2336,6 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertLessEqual(tag_spy.call_count, 105)
         deep = ["‘Listen.", "Tess’ hands " * 1200 + "held the coat.", *tail]
         self.assertTrue(list(pq.iter_chunk_quote_analyses(deep))[3]["chunk_quote_context"]["enclosing_speech"])
-
-        cache = {}
-        two_turns = "‘A Tess’ done.’ ‘B Bess’ done.’"
-        second_done = two_turns.rindex("’")
-        first_done = two_turns.index("done.’") + 5
-        self.assertEqual(second_done, pq._find_cut_single_closer(two_turns, "’", first_done + 1, cache=cache))
-        # Earlier start must not reuse a cached closer from a later scan.
-        self.assertEqual(first_done, pq._find_cut_single_closer(two_turns, "’", two_turns.index("Tess’") + 1, cache=cache))
-        # Later start past cached closer must advance to the second turn's closer.
-        self.assertEqual(second_done, pq._find_cut_single_closer(two_turns, "’", first_done + 1, cache=cache))
-        # Negative cache hit when no closer remains after the end (skips rescanning trailing apostrophes).
-        neg_src = "‘A Tess’ done.’ don’t won’t"
-        neg_start = neg_src.index("done.’") + 6
-        neg_cache = {}
-        self.assertEqual(-1, pq._find_cut_single_closer(neg_src, "’", neg_start, cache=neg_cache))
-        with patch.object(pq, "_record_single_quote_closer", wraps=pq._record_single_quote_closer) as closer_spy:
-            self.assertEqual(-1, pq._find_cut_single_closer(neg_src, "’", neg_start + 1, cache=neg_cache))
-        self.assertEqual(0, closer_spy.call_count)
 
     def test_cut_pause_and_single_closer_mutation_boundaries(self):
         # Enclosing single speech with a worded paired quote after the cut keeps cut_closer inactive.
@@ -2207,8 +2380,6 @@ class AutoQuoteGateTests(unittest.TestCase):
         # and a long chunk with a closer past the 500-char local span limit still closes in the tail slice.
         prior_pair = ["Mara heard “Go!” here.", "Ada said ‘I saw Tess’ as she left.",
                       "The boys’ coats. «…", "?!»‘…!’ The latch fell."]
-        self.assertIsNone(pq._get_next_open_single_quote(
-            None, prior_pair[1], pq._get_cut_single_source(prior_pair), len(prior_pair[0]) + 1))
         self.assertFalse(list(pq.iter_chunk_quote_analyses(prior_pair))[3]["chunk_quote_context"]["enclosing_speech"])
         long_same_chunk = ["Intro.", "‘Listen. I saw Tess’ " + ("a " * 260) + "«…» Done.’ Ada said.",
                            "«…", "?!»‘…!’ The latch fell."]
@@ -2228,7 +2399,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertTrue(idx2_analysis["chunk_quote_context"]["enclosing_speech"])
         self.assertNotIn("auto_quote_spans", idx2_analysis)
 
-        # check_words=True with empty required pauses (cut half only) still refuses wrong word roles in legacy recovery.
+        # `word_regions` with empty required pauses (cut half only) still refuses wrong word roles in legacy recovery.
         no_inner = ["«...", "—» Then “Come\n\n“Right", "inside.” Ada whispered."]
         good_no = [[spoken("«...")], [spoken("—»"), *narrated("Then"), spoken("Come"), spoken("Right")],
                    [spoken("inside."), *narrated("Ada whispered.")]]
@@ -2244,75 +2415,19 @@ class AutoQuoteGateTests(unittest.TestCase):
         regions = [{"type": "NARRATOR", "text": "—» Then"}, {"type": "SPOKEN", "text": "Come", "source_label": "Ada"}]
         lbl_rows = [spoken("—»"), *narrated("Then"), {"type": "SPOKEN", "text": "Come", "source_label": "Ada"}]
         self.assertIsNone(pq._get_pause_mismatch(
-            "—» Then Ada: “Come", lbl_rows, [(-1, 1, "SPOKEN")], False, regions, check_words=True))
+            "—» Then Ada: “Come", lbl_rows, [(-1, 1, "SPOKEN")], False, regions, word_regions=regions))
         bad_lbl = [spoken("—»"), *narrated("Then"), {"type": "NARRATOR", "text": "Come", "source_label": "Ada"}]
         self.assertEqual(2, pq._get_pause_mismatch(
-            "—» Then Ada: “Come", bad_lbl, [(-1, 1, "SPOKEN")], False, regions, check_words=True))
+            "—» Then Ada: “Come", bad_lbl, [(-1, 1, "SPOKEN")], False, regions, word_regions=regions))
         extra_rows = [spoken("?!»"), spoken("My lamp went out extra.")]
         self.assertEqual(1, pq._get_pause_mismatch(
             "?!» My lamp went out.", extra_rows, [(-1, 2, "SPOKEN")], False,
-            [{"type": "SPOKEN", "text": "?!» My lamp went out."}], check_words=True))
+            [spoken("?!» My lamp went out.")], word_regions=[spoken("?!» My lamp went out.")]))
 
     def test_phase2_survivor_boundaries(self):
         from unittest.mock import patch
 
-        # Exact cache boundary hits (start == cached[0] and start == cached[1]) avoid rescanning.
-        cache = {}
-        src = "‘Listen. Tess’ hands holding Chris’ coat. Done.’"
-        start = src.index("Tess’") + 5
-        done = src.rindex("’")
-        self.assertEqual(done, pq._find_cut_single_closer(src, "’", start, cache=cache))
-        with patch.object(pq, "_record_single_quote_closer", wraps=pq._record_single_quote_closer) as spy:
-            self.assertEqual(done, pq._find_cut_single_closer(src, "’", start, cache=cache))
-            self.assertEqual(done, pq._find_cut_single_closer(src, "’", done, cache=cache))
-        self.assertEqual(0, spy.call_count)
-
-        # Later reporting tag past _ATTRIBUTION_WINDOW must not stop the possessive scan.
-        far_later = "‘Listen. Tess’ hands holding Chris’ " + (" " * pq._ATTRIBUTION_WINDOW) + "Ada said. «…» Done.’"
-        self.assertEqual(far_later.rindex("’"), pq._find_cut_single_closer(far_later, "’", far_later.index("’") + 1))
-        self.assertFalse(pq._is_cut_single_closer(far_later, 0, far_later.index("’")))
-
-        # Closer immediately following a non-closer apostrophe (`’n’’`) uses `later + 1`.
-        adj_n = "‘Listen. Tess’ rock ’n’’ «…» Done.’"
-        self.assertEqual(adj_n.index("’n’’") + 3, pq._find_cut_single_closer(adj_n, "’", adj_n.index("’") + 1))
-
-        # _has_cut_sibling_opener: non-opener followed by real sibling (`continue`, not `break`),
-        # cursor reset across two safe openers (`cursor = position`, not `None`),
-        # same-convention pair right at `position + 1` and pair after `end`,
-        # other-convention closer at `position + 1`, after `end`, with non-alnum opener, and after `'n''`.
-        non_then_sib = "‘Listen. Tess’ and don't and ‘he heard «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(non_then_sib, 0, non_then_sib.index("’")))
-        two_safe_openers = "‘Listen. Tess’ and 'Go' and 'Hi' «…» I left.’"
-        self.assertFalse(pq._is_cut_single_closer(two_safe_openers, 0, two_safe_openers.index("’")))
-        same_at_p1 = "‘Listen. Tess’ and ‘«…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(same_at_p1, 0, same_at_p1.index("’")))
-        same_after_end = "‘Listen. “Hi!” Tess’ and ‘fort’s done.’ “Later!”"
-        self.assertFalse(pq._is_cut_single_closer(same_after_end, 0, same_after_end.index("’")))
-        same_before_shift = "‘Listen. Tess’ “Hi” ‘fort’s done.’"
-        self.assertFalse(pq._is_cut_single_closer(same_before_shift, 0, same_before_shift.index("’")))
-        straight_outer_curly_inner = "'Listen. Tess' and ‘Go’ «…» I left.'"
-        self.assertFalse(pq._is_cut_single_closer(
-            straight_outer_curly_inner, 0, straight_outer_curly_inner.index("Tess'") + 4))
-        other_after_end = "‘Listen. Tess’ and 'Go «…» I left.’ ' "
-        self.assertTrue(pq._is_cut_single_closer(other_after_end, 0, other_after_end.index("’")))
-        other_apos_after_end = "‘Listen. Tess’ and 'It's fine «…» I left.’ 'after'"
-        self.assertTrue(pq._is_cut_single_closer(other_apos_after_end, 0, other_apos_after_end.index("’")))
-        other_non_alnum = "‘Listen. Tess’ and '«…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(other_non_alnum, 0, other_non_alnum.index("’")))
-        other_empty_pair = "‘Listen. Tess’ and '' «…» I left.’"
-        self.assertFalse(pq._is_cut_single_closer(other_empty_pair, 0, other_empty_pair.index("’")))
-        other_alnum_start = "Ada said ‘Listen. Tess’ and 'Go «…» I left.’"
-        self.assertTrue(pq._is_cut_single_closer(other_alnum_start, other_alnum_start.index("‘"), other_alnum_start.index("’")))
-        other_adj_n = "‘Listen. Tess’ and 'rock 'n'' «…» I left.’"
-        self.assertFalse(pq._is_cut_single_closer(other_adj_n, 0, other_adj_n.index("’")))
-
-        # Opener + 1 boundary for _contains_paired_quote (paired quote immediately after opener, and odd opener after pair).
-        imm_pair = "‘«…» Tess’ hands. I left.’"
-        self.assertFalse(pq._is_cut_single_closer(imm_pair, 0, imm_pair.index("’")))
-        odd_after_pair = "Mara “Go!” ‘I saw Tess’ hands. Done.’"
-        self.assertTrue(pq._is_cut_single_closer(odd_after_pair, odd_after_pair.index("‘"), odd_after_pair.index("’")))
-
-        # Cache propagation across local-span branch, post-close recursion, and _is_enclosing_cut_speech head scan.
+        # The turn is found once, whichever chunk holds its opener and its possessives.
         tail = ["«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
         for chunks in (
             ["‘Listen. " + "Tess’ hands " * 50 + "held the coat.", *tail],
@@ -2328,15 +2443,10 @@ class AutoQuoteGateTests(unittest.TestCase):
         bit_chunk0 = "a" * 23  # next chunk offset == 24 (0b11000)
         bit_failed = [bit_chunk0, "x “Go!” ‘Listen.", "I saw Tess’ as she left. The boys’ coats.",
                       "«…", "?!»‘…!’ The latch fell."]
-        self.assertEqual((32, "’"), pq._get_next_open_single_quote(
-            None, bit_failed[1], pq._get_cut_single_source(bit_failed), len(bit_chunk0) + 1))
         self.assertFalse(list(pq.iter_chunk_quote_analyses(bit_failed))[-1]["chunk_quote_context"]["enclosing_speech"])
         bit_span = [bit_chunk0, "x “Go!” ‘I saw Tess’ as she left.", "The boys’ coats. «…", "?!»‘…!’ The latch fell."]
-        self.assertIsNone(pq._get_next_open_single_quote(
-            None, bit_span[1], pq._get_cut_single_source(bit_span), len(bit_chunk0) + 1))
+        self.assertFalse(list(pq.iter_chunk_quote_analyses(bit_span))[-1]["chunk_quote_context"]["enclosing_speech"])
         bit_span_open = [bit_chunk0, "x aaaaa ‘I saw Tess’ hands.", "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
-        self.assertEqual((32, "’"), pq._get_next_open_single_quote(
-            None, bit_span_open[1], pq._get_cut_single_source(bit_span_open), len(bit_chunk0) + 1))
         self.assertTrue(list(pq.iter_chunk_quote_analyses(bit_span_open))[3]["chunk_quote_context"]["enclosing_speech"])
         nz_open = ["Intro.", "Ada began. ‘Listen.", "I saw Tess’ hands.", *tail]
         self.assertTrue(list(pq.iter_chunk_quote_analyses(nz_open))[-2]["chunk_quote_context"]["enclosing_speech"])
@@ -2344,7 +2454,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                      "«…", "?!»‘…!’ The latch fell."]
         self.assertFalse(list(pq.iter_chunk_quote_analyses(nz_closed))[-1]["chunk_quote_context"]["enclosing_speech"])
 
-        # Reopened single turn: 3 paragraphs (>256 chars), straight-then-curly mismatch, and exact 500-char span limit.
+        # Reopened single turn: 3 paragraphs (>256 chars), straight-then-curly mismatch, and a closer on either side
+        # of `_SINGLE_QUOTE_MAX_SPAN`, which does not limit the search for the end of a carried turn.
         three_para = ["«...", "—»‘?…’ Then ‘One " + ("a " * 130) + "\n\n‘Two\n\n‘Three", "done.’ Ada whispered."]
         tp_analyses = list(pq.iter_chunk_quote_analyses(three_para))
         self.assertTrue(tp_analyses[1].get("check_cut_word_roles"))
@@ -2356,11 +2467,12 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertTrue(at_500[1].get("check_cut_word_roles"))
         self.assertEqual(0, at_500[2]["final_depth"])
         at_501 = list(pq.iter_chunk_quote_analyses(["«...", "—»‘?…’ Then ‘Come\n\n‘Right", "a" * 501 + "’"]))
-        self.assertNotIn("check_cut_word_roles", at_501[1])
+        self.assertTrue(at_501[1].get("check_cut_word_roles"))
+        self.assertEqual(0, at_501[2]["final_depth"])
         direct_500 = pq.analyze_outer_quote_regions("a" * 500 + "’", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
         self.assertEqual(0, direct_500["final_depth"])
         direct_501 = pq.analyze_outer_quote_regions("a" * 501 + "’", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
-        self.assertEqual(1, direct_501["final_depth"])
+        self.assertEqual(0, direct_501["final_depth"])
         # initial_depth == 1 guard (0 and 2 must not trigger carried single-quote closer).
         d0_single = pq.analyze_outer_quote_regions("“Hi’", initial_depth=0, initial_outer_opener="‘", allow_open_end=True)
         self.assertEqual(1, d0_single["final_depth"])
@@ -2392,7 +2504,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         ]
         self.assertIsNone(pq._get_pause_mismatch(
             "—» Then she Miss Ada: “Come” Ben: “Stay” and waited by the tall iron gate",
-            two_lbl_rows, [(-1, 1, "SPOKEN")], False, two_lbl_regions, check_words=True))
+            two_lbl_rows, [(-1, 1, "SPOKEN")], False, two_lbl_regions, word_regions=two_lbl_regions))
         mid_narr_regions = [
             {"type": "NARRATOR", "text": "—» Wait"},
             {"type": "SPOKEN", "text": "Come"},
@@ -2401,11 +2513,12 @@ class AutoQuoteGateTests(unittest.TestCase):
         ]
         mid_narr_rows = [spoken("—»"), *narrated("Wait"), spoken("Come"), *narrated("she"), spoken("now")]
         self.assertIsNone(pq._get_pause_mismatch(
-            "—» Wait Come she now", mid_narr_rows, [(-1, 1, "SPOKEN")], False, mid_narr_regions, check_words=True))
+            "—» Wait Come she now", mid_narr_rows, [(-1, 1, "SPOKEN")], False, mid_narr_regions,
+            word_regions=mid_narr_regions))
         long_narr = " ".join(["word"] * 260)
         self.assertIsNone(pq._get_pause_mismatch(
             "—» " + long_narr, [spoken("—»"), *narrated(long_narr)], [(-1, 1, "SPOKEN")], False,
-            [{"type": "NARRATOR", "text": "—» " + long_narr}], check_words=True))
+            narrated("—» " + long_narr), word_regions=narrated("—» " + long_narr)))
 
     def test_reopened_turn_after_cut_checks_pause_and_neighbor_roles(self):
         for opener, closer in ("“”", "‘’", "''", "«»", "»«", '""', "「」"):
@@ -2826,98 +2939,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertTrue(reopened_after_carried.get("unverified_carried_ranges"))
         self.assertNotIn("carry_cut_word_roles", reopened_after_carried)
 
-    def test_cut_sibling_threshold_scales_linearly_and_matches_boundaries(self):
-        from unittest.mock import patch
-
-        # Linear scaling: sibling opener threshold is computed once per (closer, mark), not per possessive.
-        original_threshold = pq._get_cut_sibling_threshold
-        measured = {}
-        for count in (200, 400):
-            chunks = ["‘Listen.", *["Tess’ hands " * 20] * (count // 20),
-                      "«…", "?!»‘…!’ My lamp went out.", "I left.’ Ada said."]
-            calls = [0, 0]
-
-            def count_threshold(source, start, end, closer, _calls=calls):
-                _calls[0] += 1
-                _calls[1] += end - start
-                return original_threshold(source, start, end, closer)
-
-            with patch.object(pq, "_has_cut_sibling_opener", side_effect=AssertionError("must use cached threshold")), \
-                    patch.object(pq, "_get_cut_sibling_threshold", count_threshold):
-                analyses = list(pq.iter_chunk_quote_analyses(chunks))
-            self.assertTrue(analyses[-2]["chunk_quote_context"]["enclosing_speech"])
-            self.assertEqual(1, calls[0], count)
-            measured[count] = calls[1]
-        self.assertLess(measured[400], measured[200] * 2.1, measured)
-
-        # Direct boundary checks on _get_cut_sibling_threshold.
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("abc", 2, 2, "’"))
-        # Non-opener ignored; sentence end strictly before opener sets threshold to last sentence-end offset.
-        sent_src = "x’s a. b ‘wait"
-        dot = sent_src.index(".")
-        self.assertEqual(dot, pq._get_cut_sibling_threshold(sent_src, 0, len(sent_src), "’"))
-        self.assertTrue(pq._has_cut_sibling_opener(sent_src, dot, len(sent_src), "’"))
-        self.assertFalse(pq._has_cut_sibling_opener(sent_src, dot + 1, len(sent_src), "’"))
-        # Multiple sentence ends keep the rightmost one before the opener, and do not lower an earlier higher threshold.
-        two_sent = "a. b! ‘first c ‘second"
-        self.assertEqual(two_sent.index("!"), pq._get_cut_sibling_threshold(two_sent, 0, len(two_sent), "’"))
-        # Same-convention opener checks max last paired opener across conventions and skips inch marks.
-        two_pairs = "‘one “a” ‘two «b»"
-        self.assertEqual(two_pairs.rindex("‘"), pq._get_cut_sibling_threshold(two_pairs, 0, len(two_pairs), "’"))
-        inch_only = "‘one 6\" 7\""
-        self.assertEqual(-1, pq._get_cut_sibling_threshold(inch_only, 0, len(inch_only), "’"))
-        inch_close = "‘one “a” 6”"
-        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_close, 0, len(inch_close), "’"))
-        inch_open = '‘one "a" ‘two 6" b"'
-        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_open, 0, len(inch_open), "’"))
-        inch_close_kill = '‘one "a ‘two" 6"'
-        self.assertEqual(0, pq._get_cut_sibling_threshold(inch_close_kill, 0, len(inch_close_kill), "’"))
-        earlier_higher = "‘first «b» ‘second"
-        self.assertEqual(0, pq._get_cut_sibling_threshold(earlier_higher, 0, len(earlier_higher), "’"))
-        exact_pair = "‘“y”’"
-        self.assertEqual(0, pq._get_cut_sibling_threshold(exact_pair, 0, len(exact_pair) - 1, "’"))
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("“y”‘x’", 3, 5, "’"))
-        no_open_before_close = "”‘x’"
-        self.assertEqual(-1, pq._get_cut_sibling_threshold(no_open_before_close, 0, len(no_open_before_close), "’"))
-        # Other-convention opener steps backward past apostrophes/contractions and compares closer <= position.
-        other_closed_then_apos = " 'wait' can't"
-        self.assertEqual(-1, pq._get_cut_sibling_threshold(other_closed_then_apos, 0, len(other_closed_then_apos), "’"))
-        other_apos_only = " 'wait can't"
-        self.assertEqual(1, pq._get_cut_sibling_threshold(other_apos_only, 0, len(other_apos_only), "’"))
-        other_none = " 'wait"
-        self.assertEqual(1, pq._get_cut_sibling_threshold(other_none, 0, len(other_none), "’"))
-        # Cached opener threshold stays exact across earlier-then-later and later-then-earlier queries.
-        shuf_src = "‘Tess’ hands Chris’ coat a. ‘wait «…»’"
-        first_p = shuf_src.index("Tess’") + 4
-        second_p = shuf_src.index("Chris’") + 5
-        later = shuf_src.rindex("’")
-        cache = {}
-        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, second_p, cache=cache))
-        self.assertEqual((second_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
-        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, first_p, cache=cache))
-        self.assertEqual((first_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
-        self.assertTrue(pq._is_cut_single_closer(shuf_src, 0, second_p, cache=cache))
-        self.assertEqual((first_p + 1, shuf_src.rindex("‘")), cache[("sibling", later, "’")])
-        self.assertIn(("paired", 1, later), cache)
-        # Cached pair=False and cache=None paths.
-        nopair = "‘Tess’ hands Chris’ coat’"
-        np_cache = {}
-        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Tess’") + 4, cache=np_cache))
-        self.assertIs(False, np_cache[("paired", 1, nopair.rindex("’"))])
-        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Chris’") + 5, cache=np_cache))
-        self.assertTrue(pq._is_cut_single_closer(nopair, 0, nopair.index("Tess’") + 4))
-        self.assertFalse(pq._is_cut_single_closer("‘Tess’ «…»’", 0, 5))
-        self.assertTrue(pq._is_cut_single_closer("‘Tess’ a. ‘wait «…»’", 0, 5))
-        # Boundary start == later returns False from cached threshold; no later closer returns True.
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("‘a’", 2, 2, "’"))
-        self.assertTrue(pq._is_cut_single_closer("‘Tess’ hands", 0, 5))
-        # Mixed earlier position with higher threshold than later sentence end.
-        mix_src = "‘first a. ‘second «b»"
-        self.assertEqual(mix_src.rindex("‘"), pq._get_cut_sibling_threshold(mix_src, 0, len(mix_src), "’"))
-
     def test_phase2_round5_survivor_boundaries(self):
-        from unittest.mock import patch
-
         # carried_roles requires `auto_quote_roles is True` and `initial_depth == 1`.
         auto_one = pq.analyze_outer_quote_regions(
             "more words.", initial_depth=1, allow_open_end=True, initial_outer_opener="“", unmarked_start=True,
@@ -2929,59 +2951,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             "“Wait", initial_depth=0, allow_open_end=True, carried_cut_word_roles=True)
         self.assertNotIn("check_cut_word_roles", depth0)
         self.assertNotIn("carry_cut_word_roles", depth0)
-
-        # Sentence-end backward scan boundaries inside _get_cut_sibling_threshold.
-        self.assertEqual(1, pq._get_cut_sibling_threshold("a.‘wait", 0, 7, "’"))
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("x. ‘wait", 2, 8, "’"))
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("‘.a", 0, 3, "’"))
-        self.assertEqual(2, pq._get_cut_sibling_threshold("ab.‘wait", 2, 8, "’"))
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab. ‘wait", 3, 9, "’"))
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab‘.c", 0, 5, "’"))
-
-        # German high opener mark must keep its `op` argument when checking inch marks.
-        german_inch = "‘x 6“ by 8a”"
-        self.assertEqual(0, pq._get_cut_sibling_threshold(german_inch, 0, len(german_inch), "’"))
-
-        # Same-convention opener compares `position + 1 <= last_paired_open` strictly (not `position ^ 1`).
-        self.assertEqual(-1, pq._get_cut_sibling_threshold("ab«‘c»", 0, 6, "’"))
-
-        # Uncached and cached paired-quote bounds stay strictly inside (opener, later).
-        self.assertTrue(pq._is_cut_single_closer("«‘Tess’ coat»’", 1, 6))
-        before_src = "“‘Tess’ hands coat”’"
-        before_cache = {}
-        self.assertTrue(pq._is_cut_single_closer(before_src, 1, before_src.index("Tess’") + 4, cache=before_cache))
-        self.assertIs(False, before_cache.get(("paired", 2, before_src.rindex("’"))))
-        before_even = "“x‘Tess’ hands coat”’"
-        even_cache = {}
-        self.assertTrue(pq._is_cut_single_closer(before_even, 2, before_even.index("Tess’") + 4, cache=even_cache))
-        self.assertIs(False, even_cache.get(("paired", 3, before_even.rindex("’"))))
-        after_src = "‘Tess’ hands coat’ “x”"
-        after_cache = {}
-        self.assertTrue(pq._is_cut_single_closer(after_src, 0, after_src.index("Tess’") + 4, cache=after_cache))
-        self.assertIs(False, after_cache.get(("paired", 1, after_src.rindex("’"))))
-        adj_src = "‘«»Tess’ coat’"
-        adj_cache = {}
-        self.assertFalse(pq._is_cut_single_closer(adj_src, 0, adj_src.index("Tess’") + 4, cache=adj_cache))
-        self.assertIs(True, adj_cache.get(("paired", 1, adj_src.rindex("’"))))
-
-        # Repeated queries reuse both paired-quote presence and sibling threshold caches.
-        reuse_src = "‘Tess’ «x» hands Chris’ coat’"
-        first_p = reuse_src.index("Tess’") + 4
-        second_p = reuse_src.index("Chris’") + 5
-        reuse_cache = {}
-        with patch.object(pq, "_contains_paired_quote", wraps=pq._contains_paired_quote) as pair_calls:
-            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=reuse_cache))
-            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, second_p, cache=reuse_cache))
-        self.assertEqual(1, pair_calls.call_count)
-        same_cache = {}
-        with patch.object(pq, "_get_cut_sibling_threshold", wraps=pq._get_cut_sibling_threshold) as thr_calls:
-            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=same_cache))
-            self.assertFalse(pq._is_cut_single_closer(reuse_src, 0, first_p, cache=same_cache))
-        self.assertEqual(1, thr_calls.call_count)
-
-        # Sibling threshold cache forwards `mark` so same-convention openers take the paired-quote branch.
-        mark_src = "‘Tess’ «x» hands ‘wait’"
-        self.assertFalse(pq._is_cut_single_closer(mark_src, 0, mark_src.index("Tess’") + 4, cache={}))
 
         # iter_chunk_quote_analyses starts with carry_cut_roles=False even when initial_depth=1.
         init_analyses = list(pq.iter_chunk_quote_analyses(
@@ -3077,36 +3046,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                         self.assert_final_cut_roles(chunks, saved)
         self.params.model_system = False
 
-        # Legitimate s’ / s' closers, sibling openers, contractions, and span/window bounds.
-        for op, text, want in (
-            ("‘", "by the stairs’ Idris whispered.", 13),
-            ("'", "by the stairs' Idris whispered.", 13),
-            ("‘", "by the stairs’ Idris whispered, turning toward the boys’ room.", 13),
-            ("‘", "by the stairs’ Idris whispered, while the boys’ Mira replied.", 13),
-            ("‘", "by the stairs’ Idris whispered. ‘Run!’ Mira shouted.", 13),
-            ("‘", "by the stairs’ He stepped back. ‘Run!’ Mira shouted.", 13),
-            ("‘", "by the stairs’ Idris whispered, turning toward the boys’ room. ‘Run!’", 13),
-            ("'", "by the stairs' didn't stop. 'Run!'", 13),
-            ("‘", "when the guards’ watch ends!’ Idris whispered. ‘Run!’", 28),
-            ("‘", "when the guards’ watch ends!’ He eyed the boys’ room.", 28),
-            ("‘", "‘inner by the guards’ watch ends!’ Idris whispered.", 33),
-            ("‘", "when the guards’ watch ends’ Idris whispered.", 27),
-            ("‘", "They were the guards’", 20),
-            ("‘", "They were the guards’\n\nwatch ends!’", 20),
-            ("‘", "’ Idris whispered.", 0),
-            ("‘", "don’t rock ’n’ roll when the guards’ watch ends!’", 48),
-            ("‘", "no closing quote here", None),
-        ):
-            limit = pq._single_quote_span_limit(text, 0)
-            self.assertEqual(want, pq._find_carried_single_quote_closer(text, op, limit), (op, text))
-        # Attribution window cap in _find_carried_single_quote_closer.
-        far_tag = "by the stairs’ " + (" " * 165) + "Idris whispered. the boys’ room."
-        self.assertEqual(far_tag.rindex("’"), pq._find_carried_single_quote_closer(far_tag, "‘", len(far_tag)))
-        # Closer at offset 0 still satisfies _get_reopened_cut_singles (`is None`, not falsy).
+        # A turn can end at offset 0 (`is None`, not falsy).
         zero_close = list(pq.iter_chunk_quote_analyses(["«…", "—»‘?…’ Then ‘Wait.\n\n‘Come", "’ Idris whispered."]))
         self.assertTrue(zero_close[1].get("check_cut_word_roles"))
         self.assertEqual([speak("’"), narr("Idris whispered.")], zero_close[2]["regions"])
-        # No-closer carried chunk with blank line keeps open_single_close as None so blank lines flush.
+        # Without a closer the chunk keeps main's reading, where a blank line ends a region.
         unclosed = pq.analyze_outer_quote_regions(
             "still talking\n\nNext paragraph", initial_depth=1, initial_outer_opener="‘", allow_open_end=True)
         self.assertEqual(2, len(unclosed["regions"]))
@@ -3177,19 +3121,19 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.params.model_system = False
 
         # Direct boundary guards on _row_matches_slice_role and _are_legacy_region_roles_matching.
-        self.assertTrue(pq._row_matches_slice_role(narr("x"), [None, None], reject_mixed=True))
-        self.assertTrue(pq._row_matches_slice_role(narr("x"), ["SPOKEN", "NARRATOR"], reject_mixed=False))
-        self.assertFalse(pq._row_matches_slice_role(narr("x"), ["SPOKEN", "NARRATOR"], reject_mixed=True))
+        self.assertTrue(pq._row_matches_slice_role(narr("x y"), [None, None], ["x", "y"]))
+        self.assertTrue(pq._row_matches_slice_role(narr("x y"), ["SPOKEN", "NARRATOR"]))
+        self.assertFalse(pq._row_matches_slice_role(narr("x y"), ["SPOKEN", "NARRATOR"], ["x", "y"]))
         narr_first = [narr("Then"), speak("Hi")]
         self.assertTrue(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
-            skip_system_rows=True, reject_mixed=True))
+            skip_system_rows=True))
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", narr_first, True,
-            skip_system_rows=False, reject_mixed=True))
+            skip_system_rows=False))
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [speak("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
-            skip_system_rows=True, reject_mixed=True))
+            skip_system_rows=True))
         # Legacy range fallback (retained closing double quote) still rejects mixed boundary rows.
         dbl_chunks = ["«…", "—»‘?…’ Then “Stay quiet.\n\n“Meet me", "through the east gate!” Idris whispered."]
         dbl_bad_cross = [
@@ -3223,28 +3167,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             allow_open_end=True, auto_quote_roles=1)
         self.assertEqual(1, auto_one["final_depth"])
 
-        # L4184: opener before possessive at offset >= possessive >> 1 must not end the carried turn.
-        rshift_text = "aaaaaaaaaaaaaaa ‘the guards’ watch ends!’"
-        self.assertEqual(rshift_text.rindex("’"), pq._find_carried_single_quote_closer(
-            rshift_text, "‘", len(rshift_text)))
-
-        # L4188: second opener search after a non-opener apostrophe must stop at `pos`, not scan past it.
-        past_pos = "when the guards' watch didn't end!' 'Run!'"
-        self.assertEqual(past_pos.index("!'") + 1, pq._find_carried_single_quote_closer(
-            past_pos, "'", len(past_pos)))
-
-        # L4192: exact 160-char attribution window at odd `pos = 33` (kills shorter and longer window bounds).
-        prefix_33 = "when we waited near the old steps’"
-        self.assertEqual(33, prefix_33.index("’"))
-        in_win = prefix_33 + (" " * 150) + "Idris said" + " the boys’ room."
-        out_win = prefix_33 + (" " * 151) + "Idris said" + " the boys’ room."
-        self.assertEqual(33, pq._find_carried_single_quote_closer(in_win, "‘", len(in_win)))
-        self.assertEqual(out_win.rindex("’"), pq._find_carried_single_quote_closer(out_win, "‘", len(out_win)))
-
-        # L4195: next closer search advances by `pos + 1` so a real closer adjacent to ’n’ is found.
-        adj_closer = "rock ’n’’ Idris whispered."
-        self.assertEqual(8, pq._find_carried_single_quote_closer(adj_closer, "‘", len(adj_closer)))
-
         # L7211, L7235, L7289: default arguments keep legacy mixed-role and SYSTEM-off behavior.
         mixed_regions = [speak("Hi"), narr("Then")]
         self.assertTrue(pq._row_matches_slice_role(narr("Hi Then"), ["SPOKEN", "NARRATOR"]))
@@ -3257,7 +3179,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # `_get_model_system_mismatch` checks its text instead (`_are_exact_system_rows_matching`).
         self.assertTrue(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Hi"}, narr("Then")], "Hi” Then",
-            [speak("Hi"), narr("Then")], True, skip_system_rows=True, reject_mixed=True))
+            [speak("Hi"), narr("Then")], True, skip_system_rows=True))
 
         # A SYSTEM row after a narrator row is accepted on exact-only recovery.
         self.params.model_system = True
@@ -3337,32 +3259,6 @@ class AutoQuoteGateTests(unittest.TestCase):
                 if label in ("goin-curly", "comma-curly"):
                     saved, _ = self.get_worker_batches(chunks, good, system=False, retry=bad[2], retry_index=2)
                     self.assertEqual(good, saved)
-
-        # The closer walk: an apostrophe is the closer only before a sibling opener, or when no
-        # later closer exists; ordinary words in -in still close (closed `_ELIDED_WORDS` list).
-        for op, text, marker in (
-            ("‘", "past th’ gate!’ Idris whispered.", "gate!’"),
-            ("‘", "the guards’; run!’ Idris whispered.", "run!’"),
-            ("‘", "the guards’) run!’ Idris whispered.", "run!’"),
-            ("‘", "we were goin’ Idris whispered. ‘Run!’", "goin’"),
-            ("‘", "the guards’, Idris whispered. ‘Run!’", "guards’"),
-            ("‘", "keep goin’ He stepped back. ‘Run!’", "goin’"),
-            ("‘", "keep goin’", "goin’"),
-            ("‘", "ask the guards’.", "guards’"),
-            ("‘", "into the cabin’ Idris whispered. ‘Run!’ ok’", "cabin’"),
-            ("‘", "ask Robin’ Idris whispered. later’", "Robin’"),
-            ("‘", "I was goin’ and the guards’, he said, ‘Run!’", "guards’"),
-        ):
-            want = text.index(marker) + len(marker) - 1
-            self.assertEqual(want, pq._find_carried_single_quote_closer(
-                text, op, pq._single_quote_span_limit(text, 0)), text)
-        # Dense apostrophes stay one linear walk: each stretch is searched for an opener once.
-        from unittest.mock import patch
-        for count in (50, 400):
-            dense = "we were goin’ to x‘y the guards’, " * count + "end!’ Idris whispered."
-            with patch.object(pq, "_is_single_quote_opener", wraps=pq._is_single_quote_opener) as opener_calls:
-                self.assertEqual(dense.rindex("’"), pq._find_carried_single_quote_closer(dense, "‘", len(dense)))
-            self.assertEqual(count, opener_calls.call_count)
 
         # Medium: counted, uncounted and exact-only recovery give the live model_system verdict
         # in both directions, including SYSTEM rows inside the carried turn.
@@ -3465,7 +3361,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         stray_plain = pq.analyze_outer_quote_regions(stray)
         stray_rows = [system("[Alert “]"), narr("Bob nodded.")]
         self.assertFalse(pq._are_legacy_region_roles_matching(
-            stray_rows, stray, stray_plain["regions"], True, skip_system_rows=True, reject_mixed=True))
+            stray_rows, stray, stray_plain["regions"], True, skip_system_rows=True))
         self.assertTrue(pq._are_exact_system_rows_matching(stray_rows, stray, stray_plain, True, check_roles=True))
         # Every smallest mask must pass (#3130 ties fail closed): here only the second
         # reading puts `Bob nodded.` inside a quote.
@@ -3474,7 +3370,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         tie_plain = pq.analyze_outer_quote_regions(tie)
         views = pq.get_system_mask_views(pq.get_system_quote_analysis(tie, tie_rows, tie_plain, auto_quote_roles=True))
         self.assertEqual([True, False], [pq._are_legacy_region_roles_matching(
-            tie_rows, tie, view["regions"], True, skip_system_rows=True, reject_mixed=True) for view in views])
+            tie_rows, tie, view["regions"], True, skip_system_rows=True) for view in views])
         self.assertFalse(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=True))
         self.assertTrue(pq._are_exact_system_rows_matching(tie_rows, tie, tie_plain, True, check_roles=False))
 
@@ -3640,25 +3536,6 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved, _ = self.get_worker_batches(chunks, good, system=False, retry=bad[2], retry_index=2)
                     self.assertEqual(good, saved)
 
-        # Direct `_resolve_carried_single_quote_closer` checks: mid-phrase skip, opener after `‘em`,
-        # paragraph-end rank, sibling opener with tie vs tag vs untied, and linear scaling.
-        for op, text, marker, want_amb in (
-            ("‘", "past the ol’", None, False),
-            ("‘", "we were goin’ to give ‘em a hand. ‘Run!’", "goin’", False),
-            ("‘", "by the stairs’, he nodded. ‘The ol’ bridge fell.’", "stairs’", False),
-            ("‘", "not the guards’, the captain’s watch ends’", "ends’", False),
-            ("‘", "by the stairs’, he nodded. ‘Run!’", "stairs’", False),
-            ("‘", "the guards’, the boys’, ‘Run!’", "boys’", True),
-            ("‘", "by the stairs’, he passed the boys’, the guards’ tower.", "boys’", True),
-            ("‘", "by the stairs’ he passed the boys’ tower.", "boys’", True),
-            ("‘", "I was goin’ and the guards’, he said, ‘Run!’", "guards’", False),
-            ("‘", "by the stairs’, he turned past the boys’\n—no.", "stairs’", False),
-        ):
-            limit = pq._single_quote_span_limit(text, 0)
-            want_pos = None if marker is None else text.index(marker) + len(marker) - 1
-            want_end = limit if want_amb else None
-            self.assertEqual((want_pos, want_end), pq._resolve_carried_single_quote_closer(text, op, limit), text)
-
         # Untagged rank-1 tie marks the paragraph unverified; `good` passes live, counted, uncounted,
         # exact-only, and direct `expected=None` recovery (with retained single-quote closer before `,`).
         tie_chunks = [*opening("‘"), "by the stairs’, he passed the boys’, the guards’ tower."]
@@ -3676,12 +3553,6 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertFalse(pq.is_completed_prefix_matching(
             sum([*opening_rows("‘"), [speak("by the stairs’"), narr("x he passed the boys’, the guards’ tower.")]], []),
             tie_chunks, 3, auto_quote_roles=True))
-
-        for count in (50, 400):
-            dense = "we were goin’ to give ‘em a hand at x‘y the ol’ guards’, " * count + "end!’ Idris whispered."
-            with patch.object(pq, "_is_single_quote_opener", wraps=pq._is_single_quote_opener) as opener_calls:
-                self.assertEqual(dense.rindex("’"), pq._find_carried_single_quote_closer(dense, "‘", len(dense)))
-            self.assertEqual(2 * count, opener_calls.call_count)
 
         # Medium 2: per-view `check_cut_word_roles`, `unverified_carried_ranges`, and `system_unverified_rows`.
         self.params.model_system = True
@@ -3724,10 +3595,10 @@ class AutoQuoteGateTests(unittest.TestCase):
             # `skip_rows` exempts only the specified 1-based row number.
             self.assertTrue(pq._are_legacy_region_roles_matching(
                 [speak("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
-                skip_system_rows=True, reject_mixed=True, skip_rows={2}))
+                skip_system_rows=True, skip_rows={2}))
             self.assertFalse(pq._are_legacy_region_roles_matching(
                 [narr("Hi"), speak("Then")], "Hi” Then", [speak("Hi"), narr("Then")], True,
-                skip_system_rows=True, reject_mixed=True, skip_rows={2}))
+                skip_system_rows=True, skip_rows={2}))
             # `system_unverified_rows` fails closed on exact-only, uncounted, and counted recovery.
             unv_text = "Skill " + '„Mill"Mill"„“» ' * 4 + "done"
             unv_chunks = [*opening("“"), f"through the east gate!” {unv_text} Idris whispered."]
@@ -3781,6 +3652,786 @@ class AutoQuoteGateTests(unittest.TestCase):
         finally:
             self.params.model_system = False
 
+    def test_the_joined_text_settles_where_each_single_quoted_turn_ends(self):
+        from unittest.mock import patch
+
+        join = pq._get_single_turn_source
+        # A walk that does not move on runs out of its budget.
+        with patch.object(pq, "_get_single_turn_source", lambda chunks: BoundedText(join(chunks), [6000])):
+            for opener, rows in SINGLE_TURNS.items():
+                for row in rows:
+                    with self.subTest(opener=opener, row=row):
+                        chunks, turns = read_marked_turns(row, opener)
+                        self.assertEqual(turns, get_outcome(pq._get_single_turns, chunks, opener=opener))
+
+    def test_a_carried_turn_is_checked_up_to_its_end_from_the_worker_to_a_resume(self):
+        first = ("«…", ("+«…",))
+        openings = ((REOPENED_TURN[1], ("+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")),
+                    ("—»‘?…’ Then ‘Stay quiet.\n\n‘Meet me", ("+—»", "+‘?…’", "-Then", "+‘Stay quiet.", "+‘Meet me")))
+        far = "at the gate, " + "and the boats come home one by one. " * 20 + "Go!’"
+        # Each book goes on after the opening. Then come wrong replies, by chunk.
+        for tail, wrongs in (
+            # A second speech in the closing chunk is no narration.
+            ([("at the gate!’ Idris whispered. ‘Come in,’ he said.",
+               ("+at the gate!’", "-Idris whispered.", "+‘Come in,’", "-he said."))],
+             [(2, ("+at the gate!’", "-Idris whispered. ‘Come in,’ he said.")),
+              (2, ("+at the gate!’", "-Idris whispered.", "-‘Come in,’", "-he said.")),
+              (2, ("+at the gate!’ Idris whispered.", "+‘Come in,’", "-he said."))]),
+            ([("at the gate!’ Idris whispered. “Come in,” he said.",
+               ("+at the gate!’", "-Idris whispered.", "+Come in,", "-he said."))],
+             [(2, ("+at the gate!’", "-Idris whispered. Come in, he said.")),
+              (2, ("+at the gate!’", "-Idris whispered.", "-Come in,", "-he said."))]),
+            # A chunk that holds only the middle of the turn.
+            ([("by the guards’ gate", ("+by the guards’ gate",)), ("and the boys’ boats", ("+and the boys’ boats",)),
+              ("before the bells’ last stroke!’ Idris nodded.", ("+before the bells’ last stroke!’", "-Idris nodded."))],
+             [(2, ("-by the guards’ gate",)), (2, ("+by the guards’", "-gate")), (3, ("+and the boys’", "-boats")),
+              (4, ("+before the bells’", "-last stroke!’ Idris nodded."))]),
+            # Two carried turns in one book, the second one after a cut pause of its own.
+            ([("at the gate!’ Idris said. «…", ("+at the gate!’", "-Idris said.", "+«…")),
+              ("?!» Then ‘Look out.\n\n‘The rocks", ("+?!»", "-Then", "+‘Look out.", "+‘The rocks")),
+              ("are close!’ Dara cried.", ("+are close!’", "-Dara cried."))],
+             [(2, ("+at the gate!’ Idris said.", "+«…")), (3, ("+?!»", "+Then", "+‘Look out.", "+‘The rocks")),
+              (4, ("-are close!’", "-Dara cried.")), (4, ("+are close!’ Dara cried.",))]),
+            # `_SINGLE_QUOTE_MAX_SPAN` does not limit the search.
+            ([(far + " Idris said.", ("+" + far, "-Idris said."))], [(2, ("-" + far + " Idris said.",))]),
+            # The punctuation after a possessive closer is no word of either role.
+            ([("at the gate of the guards’. Idris nodded.", ("+at the gate of the guards’.", "-Idris nodded."))],
+             [(2, ("-at the gate of the guards’.", "-Idris nodded."))]),
+        ):
+            for opening, style in itertools.product(openings, ("curly", "straight", "bare")):
+                def spell(text, _style=style):
+                    return text.replace("‘", "'").replace("’", "'") if _style == "straight" else text
+
+                def answer(rows, _style=style):
+                    # A bare reply drops the outer single marks of its speech, as the prompt allows.
+                    rows = [spell(row) for row in rows]
+                    return read_reply(*(row if _style != "bare" or "…" in row else row[0] + row[1:].strip("‘’")
+                                        for row in rows))
+
+                chunks = [spell(chunk) for chunk, _ in (first, opening, *tail)]
+                good = [answer(rows) for _, rows in (first, opening, *tail)]
+                with self.subTest(chunk=chunks[2], opening=opening[0], style=style):
+                    at, rows = wrongs[0]
+                    saved, resolutions = self.get_worker_batches(
+                        chunks, good, system=style == "straight", retry=answer(rows), retry_index=at)
+                    self.assertEqual(good, saved)
+                    self.assert_worker_recovery(chunks, saved, resolutions, exact=style != "bare")
+                    analyses = list(pq.iter_chunk_quote_analyses(chunks))
+                    for at, rows in wrongs:
+                        wrong = answer(rows)
+                        self.assertFalse(worker.validate_segment_for_params(
+                            chunks[at], wrong, self.params, analyses[at])["passed"], rows)
+                        self.assert_worker_recovery(chunks, [*good[:at], wrong, *good[at + 1:]], resolutions,
+                                                    exact=False, counted=False)
+
+    def get_book_verdict(self, chunks, batches, *, system=False):
+        """-> `o` accepted, `X` refused: the live gate of each chunk, then the resume without controls, without counts, whole."""
+        self.params.model_system = system
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        live = [worker.validate_segment_for_params(chunk, rows, self.params, analysis)["passed"]
+                for chunk, rows, analysis in zip(chunks, batches, pq.iter_chunk_quote_analyses(chunks), strict=True)]
+        labels = [decision[1] for decision in worker.get_step1_quote_decisions(chunks, self.params)]
+        saved = sum(batches, [])
+        if system:
+            saved = bracket_roles.get_model_system_rows(saved)
+        controls = dict(segment_controls=self.params, quote_resolutions=labels,
+                        resolutions=[label or "clean" for label in labels])
+        resumed = [pq.is_completed_prefix_matching(
+            saved, chunks, len(chunks), auto_quote_roles=True, model_system=system, **options)
+            for options in ({}, controls, dict(controls, segment_chunk_counts=list(map(len, batches))))]
+        return "/".join("".join("oX"[not passed] for passed in part) for part in (live, resumed))
+
+    def assert_book(self, book, verdict, *wrongs, system=False):
+        """`book` holds a chunk and its right rows, again and again. Each wrong reply names its chunk, its verdict and its rows."""
+        chunks, good = [chunk for chunk, *_ in book], [read_reply(*rows) for _, *rows in book]
+        with self.subTest(chunks=chunks):
+            self.assertEqual(verdict, self.get_book_verdict(chunks, good, system=system))
+        for at, refused, *rows in wrongs:
+            with self.subTest(chunks=chunks, rows=rows):
+                self.assertEqual(refused, self.get_book_verdict(
+                    chunks, [*good[:at], read_reply(*rows), *good[at + 1:]], system=system))
+
+    def test_the_opening_chunk_of_a_carried_turn_is_checked_around_the_turn(self):
+        turn, turn_rows = "‘Stay quiet.\n\n‘Meet me", ("+‘Stay quiet.", "+‘Meet me")
+        end = ("at the gate!’ Idris whispered.", "+at the gate!’", "-Idris whispered.")
+        for opening, rows, verdict, wrongs in (
+            (f"—» ‘Go,’ Dara said. {turn}", ("+‘Go,’", "-Dara said.", *turn_rows), "ooo/ooo", (
+                ("-‘Go,’", "-Dara said.", *turn_rows), ("+‘Go,’ Dara said.", *turn_rows),
+                ("+‘Go,’", "-Dara said. ‘Stay quiet.", "+‘Meet me"))),
+            (f"—» “Go,” Dara said. {turn}", ("+Go,", "-Dara said.", *turn_rows), "ooo/ooo", (
+                ("-Go,", "-Dara said.", *turn_rows), ("+Go,", "+Dara said.", *turn_rows))),
+            (f"—» Dara saw the “Old Mill” sign. {turn}", ("-Dara saw the “Old Mill” sign.", *turn_rows), "ooo/ooo", (
+                ("+Dara saw the “Old Mill” sign.", *turn_rows), ("-Dara saw the", "+Old Mill", "-sign.", *turn_rows))),
+            (f"—» Dara ran. ‘Go.’ The gulls cried. {turn}", ("-Dara ran.", "+‘Go.’", "-The gulls cried.", *turn_rows),
+             "ooo/ooo", (("+Dara ran.", "+‘Go.’", "-The gulls cried.", *turn_rows),
+                         ("-Dara ran.", "+‘Go.’", "+The gulls cried.", *turn_rows),
+                         ("-Dara ran. ‘Go.’ The gulls cried.", *turn_rows))),
+            ("—» Then ‘Hold the “Old Mill” lamp.\n\n‘Meet me", ("-Then", "+‘Hold the “Old Mill” lamp.", "+‘Meet me"),
+             "ooo/ooo", (("-Then", "-‘Hold the “Old Mill” lamp.", "+‘Meet me"),
+                         ("-Then", "+‘Hold the", "-Old Mill", "+lamp.", "+‘Meet me"))),
+            (f"—»\n\n{turn}", turn_rows, "ooo/ooo", (("-‘Stay quiet.", "+‘Meet me"),)),
+            # Main refuses a printed speaker label beside an odd mark, but resumes a book that holds it.
+            (f"—»\n\nAda: “Come in.” She waved.\n\n{turn}", ("-Ada:", "+Come in.", "-She waved.", *turn_rows),
+             "oXo/ooo", ()),
+        ):
+            self.assert_book([("«…", "+«…"), (opening, "+—»", *rows), end], verdict,
+                             *((1, "oXo/XXX", "+—»", *wrong) for wrong in wrongs))
+        # The possessive can end the turn, so the words after it stay with the reply.
+        self.assert_book(
+            [("«…", "+«…"), ("—» Then ‘Wait by the guards’ gate.\n\n‘Meet me", "+—»", "-Then",
+                             "+‘Wait by the guards’ gate.", "+‘Meet me"), end], "ooo/ooo",
+            (1, "ooo/ooo", "+—»", "-Then", "+‘Wait by the guards’", "-gate.", "+‘Meet me"),
+            (1, "oXo/XXX", "+—»", "-Then", "-‘Wait by the guards’ gate.", "+‘Meet me"))
+
+    def test_the_closing_chunk_of_a_carried_turn_is_checked_after_the_turn(self):
+        opening = [("«…", "+«…"), (REOPENED_TURN[1], "+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")]
+        end, rest = ("+at the gate!’", "-Idris whispered."), ("?!» The gulls cried.", "+?!»", "-The gulls cried.")
+        speech, spoken_rows = "at the gate!’ Idris whispered. “Come in,” he said.", (*end, "+Come in,", "-he said.")
+        for tail, verdict, wrongs in (
+            # A quoted pause after a possessive shows that the turn has ended there.
+            ([("by the guards’ «…» The gulls cried.", "+by the guards’", "+«…»", "-The gulls cried.")], "ooo/ooo", (
+                (2, "ooX/XXX", "-by the guards’", "+«…»", "-The gulls cried."),
+                (2, "ooX/XXX", "+by the guards’", "+«…»", "+The gulls cried."))),
+            ([("by the guards’ «…", "+by the guards’", "+«…"), rest], "oooo/ooo", (
+                (2, "ooXo/XXX", "-by the guards’", "+«…"),)),
+            # A title there does not. Main refuses all three replies live.
+            ([("by the guards’ “Old Mill” gate.", "+by the guards’", "-“Old Mill” gate.")], "ooX/ooo", (
+                (2, "ooX/ooo", "+by the guards’ “Old Mill” gate."), (2, "ooX/ooo", "-by the guards’ “Old Mill” gate."))),
+            ([(speech + " «…", *spoken_rows, "+«…"), rest], "oooo/ooo", (
+                (2, "ooXo/XXX", *end, "+Come in,", "+he said.", "+«…"), (2, "ooXo/XXX", *end, "-Come in,", "-he said.", "+«…"),
+                (2, "ooXo/XXX", "-at the gate!’", "-Idris whispered.", "+Come in,", "-he said.", "+«…"))),
+            ([(speech + " “…", *spoken_rows, "+…"), ("?!” The gulls cried.", "+?!", "-The gulls cried.")], "oooo/ooo", (
+                (2, "ooXo/XXX", *end, "+Come in,", "+he said.", "+…"),
+                (2, "ooXo/XXX", "-at the gate!’", "-Idris whispered.", "+Come in,", "-he said.", "+…"),
+                (3, "oooX/XXX", "+?!", "+The gulls cried."))),
+            # Dots without a word can go to either row, but no row joins words of two roles.
+            ([("at the gate!’ … Idris whispered.", "+at the gate!’", "-… Idris whispered.")], "ooo/ooo", (
+                (2, "ooo/ooo", "+at the gate!’", "+…", "-Idris whispered."),
+                (2, "ooo/ooo", "+at the gate!’ …", "-Idris whispered."),
+                (2, "ooX/XXX", "+at the gate!’ … Idris", "-whispered."))),
+            ([("at the gate!’ Idris whispered.\n\nAda: “Come in.” She waved.", *end, "-Ada:", "+Come in.", "-She waved.")],
+             "ooX/ooo", ()),
+        ):
+            self.assert_book([*opening, *tail], verdict, *wrongs)
+        # The chunk is read once more without the mark that the SYSTEM row holds.
+        title = ("-Idris read", "-the", "*[‘Skill up]", "-sign", "-and sighed.", "+Look there and")
+        self.assert_book(
+            [*opening, ("at the gate!’ Idris read “the [‘Skill up] sign” and sighed. “Look there and", "+at the gate!’", *title),
+             ("wait,” she said.", "+wait,", "-she said.")], "ooXo/ooo",
+            (2, "ooXo/XXX", "-at the gate!’", *title), system=True)
+
+    def test_a_carried_double_quoted_turn_keeps_mains_checks_around_the_single_one(self):
+        cut = ("«…", "+«…")
+        for left, right in ("“”", '""', "«»", "»«"):
+            quote = f"{left}{{}}{right}".format
+            opening = (f"—» Then {left}Stay quiet.\n\n{left}Meet me", "+—»", "-Then", "+Stay quiet.", "+Meet me")
+            said = ("+at the gate!", "-Idris said.")
+            title = f"Idris hummed {quote('The Old Mill')} and sighed."
+            for tail, verdict, wrongs in (
+                ([(f"at the gate!{right} {title}", "+at the gate!", "-" + title)], "ooX/ooo", (
+                    (2, "ooo/ooo", "+at the gate!", "-Idris hummed", "+The Old Mill", "-and sighed."),
+                    (2, "ooX/XXX", "-at the gate!", "-" + title), (2, "ooX/XXX", "+at the gate!", "+" + title))),
+                ([(f"at the gate!{right} Idris said. {quote('Come in,')} he added.", *said, "+Come in,", "-he added.")],
+                 "ooo/ooo", ((2, "ooX/XXX", *said, "-Come in,", "-he added."), (2, "ooX/XXX", *said, "+Come in,", "+he added."),
+                             (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+Come in,", "-he added."))),
+                # Without a tag the marks do not tell a speech from a title, so a resume takes either.
+                ([(f"at the gate!{right} Idris said. {quote('Come in.')} The gulls cried.", *said, "+Come in.", "-The gulls cried.")],
+                 "ooo/ooo", ((2, "ooX/ooo", *said, "-Come in.", "-The gulls cried."),
+                             (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+Come in.", "-The gulls cried."))),
+                ([(f"at the gate!{right} Idris said. ‘Come in,’ he added.", *said, "+‘Come in,’", "-he added.")], "ooX/ooo", (
+                    (2, "ooo/ooo", *said, "-‘Come in,’ he added."),
+                    (2, "ooX/XXX", "-at the gate!", "-Idris said.", "+‘Come in,’", "-he added."))),
+                *(([(f"at the gate!{right} Idris said. {half}", *said, "+" + half), (f"{rest} The gulls cried.", "+" + rest, "-The gulls cried.")],
+                   "oooo/ooo", ((2, "ooXo/XXX", "+at the gate!", "+Idris said.", "+" + half),
+                                (2, "ooXo/XXX", "-at the gate!", "-Idris said.", "+" + half)))
+                  for half, rest in (("‘…", "?!’"), ("«…", "?!»"))),
+            ):
+                self.assert_book([cut, opening, *tail], verdict, *wrongs)
+            sign = f"Dara saw the {quote('Old Mill')} sign."
+            self.assert_book(
+                [cut, (f"—» {sign} {left}Stay quiet.\n\n{left}Meet me", "+—»", "-" + sign, "+Stay quiet.", "+Meet me"),
+                 (f"at the gate!{right} Idris said.", *said)], "oXo/ooo",
+                (1, "ooo/ooo", "+—»", "-Dara saw the", "+Old Mill", "-sign.", "+Stay quiet.", "+Meet me"),
+                (1, "oXo/XXX", "+—»", "-" + sign, "-Stay quiet.", "+Meet me"))
+
+    def test_a_cut_pause_inside_an_open_double_quoted_speech_is_no_looser_than_main(self):
+        gulls = ("The gulls cried.", "-The gulls cried.")
+        # A single-quoted pause keeps the speech's own marks apart, so its words are checked on a resume too.
+        for left, right in ("“”", "«»", "»«"):
+            first, second = f"{left}Come in ‘…", f"?!’ and wait!{right} Idris said."
+            wrongs = ((1, "oXo/XXX", "-?!’ and wait!", "-Idris said."), (1, "oXo/XXX", "+?!’ and wait!", "+Idris said."),
+                      (1, "oXo/XXX", "+?!’ and wait! Idris said."))
+            self.assert_book([(first, "+Come in ‘…"), (second, "+?!’ and wait!", "-Idris said."), gulls], "ooo/ooo", *wrongs)
+            self.assert_book([(first, "+Come in", "+‘…"), (second, "+?!’", "+and wait!", "-Idris said."), gulls], "ooo/ooo",
+                             (1, "oXo/XXX", "+?!’", "-and wait!", "-Idris said."), (1, "oXo/XXX", "+?!’", "+and wait!", "+Idris said."))
+            self.assert_book([(first, "+Come in ‘…"), (f"{second} {left}Sit,{right} he added.", "+?!’ and wait!", "-Idris said.",
+                                                      "+Sit,", "-he added."), gulls], "ooo/ooo",
+                             (1, "oXo/XXX", "+?!’ and wait!", "-Idris said.", "-Sit,", "-he added."))
+        # Main reads two kinds of double marks as one, so it cannot tell where the speech ends. It resumes the right
+        # replies, or with low marks refuses them where it saw no controls.
+        for first, second, rows, verdict, wrongs in (
+            ("“Come in \"…", "?!\" and wait!” Idris said.", ("+Come in \"…", "+?!\" and wait!", "-Idris said."), "ooo/ooo", ()),
+            ("“Come in \"…", "?!\" and wait!” Idris said.", ("+Come in …", "+?! and wait!", "-Idris said."), "ooo/ooo", ()),
+            ("«Come in “…", "?!” and wait!» Idris said.", ("+Come in “…", "+?!” and wait!", "-Idris said."), "XXo/ooo",
+             ((1, "XXo/Xoo", "+?!” and wait!", "+Idris said."),)),
+            ("«Come in “…", "?!” and wait!» Idris said.", ("+Come in …", "+?! and wait!", "-Idris said."), "oXo/ooo",
+             ((1, "oXo/Xoo", "+?! and wait!", "+Idris said."),)),
+            ("„Come in «…", "?!» and wait!“ Idris said.", ("+Come in «…", "+?!» and wait!", "-Idris said."), "oXo/Xoo", ()),
+            ("「Come in «…", "?!» and wait!」 Idris said.", ("+Come in «…", "+?!» and wait!", "-Idris said."), "oXo/ooo", ()),
+        ):
+            self.assert_book([(first, rows[0]), (second, *rows[1:]), gulls], verdict, *wrongs)
+
+    def test_the_mark_that_opened_the_carried_speech_settles_the_guillemets(self):
+        for left, right in ("«»", "»«"):
+            # As many marks point one way as the other, so a count of them settles nothing.
+            text = f"at the gate!{right} Idris said. {left}…"
+            for carried, enclosing in ((True, None), (False, True)):
+                with self.subTest(text=text, carried=carried):
+                    analysis = pq.analyze_outer_quote_regions(
+                        text, initial_depth=1, initial_outer_opener=left, allow_open_end=True,
+                        carried_cut_word_roles=carried, enclosing_speech=enclosing, next_head=f"?!{right} The gulls cried.")
+                    self.assertEqual(read_reply("+at the gate!", "-Idris said.", "+…"), analysis["regions"])
+            # Without a cut pause the count still decides, as on main.
+            plain = pq.analyze_outer_quote_regions(text, initial_depth=1, initial_outer_opener=left, allow_open_end=True)
+            self.assertEqual(read_reply("+at the gate! Idris said. …"), plain["regions"])
+            # Any other opener leaves them to their own count.
+            single = f"at the gate! {left}Old Mill{right} stood there."
+            self.assertEqual(
+                pq._get_guillemet_direction(single), (left, right))
+            other = pq.analyze_outer_quote_regions(
+                f"at the gate!” Idris said. {left}Come in,{right} he added.", initial_depth=1, initial_outer_opener="“",
+                carried_cut_word_roles=True)
+            self.assertEqual(read_reply("+at the gate!", "-Idris said.", "+Come in,", "-he added."), other["regions"])
+
+    def test_each_half_of_a_split_chunk_reads_the_turn_that_runs_into_the_chunk(self):
+        # The worker splits a chunk whose replies keep failing. Each half then starts from the state of the whole chunk.
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        for before, halves in (
+            (REOPENED_TURN[1], (
+                ("By the old gate.", ("+By the old gate.",), ("-By the old gate.",)),
+                ("Wait for me!’ Idris nodded.", ("+Wait for me!’", "-Idris nodded."), ("-Wait for me!’", "-Idris nodded.")))),
+            # The closing half of a cut pause does not end the turn around it.
+            ("‘Come in ‘…", (
+                ("?!’ and wait!’ Idris nodded.", ("+?!’ and wait!’", "-Idris nodded."), ("+?!’", "-and wait!’ Idris nodded.")),
+                ("“Look!” Dara said.", ("+Look!", "-Dara said."), ("+Look!", "+Dara said.")))),
+            ("‘Come in «…", (
+                ("?!» and wait!’ Idris nodded.", ("+?!» and wait!’", "-Idris nodded."), ("+?!»", "-and wait!’ Idris nodded.")),
+                ("“Look!” Dara said.", ("+Look!", "-Dara said."), ("+Look!", "+Dara said.")))),
+            # Nor does a mark that stands before the cut.
+            ("‘Then the guards’ «…", (
+                ("?!» and wait!’ Idris nodded.", ("+?!» and wait!’", "-Idris nodded."), ("+?!»", "-and wait!’ Idris nodded.")),
+                ("“Look!” Dara said.", ("+Look!", "-Dara said."), ("+Look!", "+Dara said.")))),
+        ):
+            analyses = pq.iter_chunk_quote_analyses(
+                [half for half, *_ in halves], initial_depth=1, initial_outer_opener="‘", previous_tail=before)
+            for (half, right, wrong), analysis in zip(halves, analyses, strict=True):
+                for rows, passed in ((right, True), (wrong, False)):
+                    with self.subTest(before=before, half=half, rows=rows):
+                        self.assertIs(passed, worker.validate_segment_for_params(
+                            half, read_reply(*rows), self.params, analysis)["passed"])
+        # Where the whole chunk ended inside the turn, a possessive at the end of the second half settles nothing.
+        for open_end, sure in ((True, False), (False, True)):
+            second = list(pq.iter_chunk_quote_analyses(
+                ["By the old gate.", "Wait for the guards’ lamp and for the boys’!"], initial_depth=1,
+                initial_outer_opener="‘", allow_open_end=open_end))[1]
+            with self.subTest(open_end=open_end):
+                self.assertEqual(sure, second["chunk_quote_context"]["single_turns"][0][3])
+
+    def test_system_marks_that_no_search_settles_cost_one_search_for_each_check(self):
+        from unittest.mock import patch
+
+        notice = "Skill " + '„Mill"Mill"„“» ' * 4 + "done"
+        for before, rows in (("", ()), ("at the gate!” ", ("+at the gate!",))):
+            chunks = ["«…", "—» Then “Stay quiet.\n\n“Meet me", f"{before}{notice}\n\nIdris whispered."]
+            good = [read_reply("+«…"), read_reply("+—»", "-Then", "+Stay quiet.", "+Meet me"),
+                    read_reply(*rows, "*" + notice, "-Idris whispered.")]
+            self.params.model_system = True
+            analysis = list(pq.iter_chunk_quote_analyses(chunks))[2]
+            saved = bracket_roles.get_model_system_rows(sum(good, []))
+            for live in (True, False):
+                with self.subTest(before=before, live=live), patch.object(
+                        pq, "get_system_stray_marks", wraps=pq.get_system_stray_marks) as search:
+                    self.assertFalse(
+                        worker.validate_segment_for_params(chunks[2], good[2], self.params, analysis)["passed"] if live
+                        else pq.is_completed_prefix_matching(saved, chunks, 3, auto_quote_roles=True, model_system=True))
+                    self.assertEqual(1, sum(notice[:12] in found.args[0] for found in search.call_args_list))
+
+    def test_the_words_that_a_resume_compares_leave_out_what_the_reply_settles(self):
+        for text, turns, want in (
+            ("at the gate!’ Idris hummed “The Old Mill” and sighed.", "‘", ("+at the gate!’", "-Idris hummed", None, "-and sighed.")),
+            ("at the gate!’ ‘The Old Mill’ stood there.", "‘", ("+at the gate!’", None, "-stood there.")),
+            # Auto takes a quotation at the start of a sentence for speech, as in a chunk that no turn runs into.
+            ("at the gate!’ “The Old Mill” stood there.", "‘", ("+at the gate!’", "+The Old Mill", "-stood there.")),
+            ("at the gate!’ Idris hummed “The Old Mill”", "‘", ("+at the gate!’", "-Idris hummed", None)),
+            ("at the gate!” Idris hummed “The Old Mill” and sighed.", "“", ("+at the gate!", "-Idris hummed", None, "-and sighed.")),
+        ):
+            opening = ["«…", f"—» Then {turns}Stay quiet.\n\n{turns}Meet me"]
+            analysis = list(pq.iter_chunk_quote_analyses([*opening, text]))[2]
+            regions = pq._get_cut_word_regions(text, analysis)
+            with self.subTest(text=text):
+                self.assertTrue(all(region["by_word"] for region in regions))
+                self.assertEqual(want, tuple(
+                    None if region["type"] is None else ("+" if region["type"] == "SPOKEN" else "-") + region["text"].strip()
+                    for region in regions if region["text"].strip()))
+        # Without the word check a resume compares main's own regions.
+        plain = pq.analyze_outer_quote_regions("Idris hummed “The Old Mill” and sighed.")
+        self.assertEqual([dict(region, by_word=True) for region in plain["regions"]],
+                         pq._get_cut_word_regions("Idris hummed “The Old Mill” and sighed.", plain))
+
+    def test_only_punctuation_and_a_reporting_tag_together_tell_a_speech_from_a_title(self):
+        for rows in (("+Come in,", "-he added."), ("+Come in!", "-Idris said."), ("+Come in.", "-said Mara, and left.")):
+            with self.subTest(rows=rows):
+                self.assertTrue(pq._is_tagged_speech(read_reply(*rows), 0))
+        for rows in (("+The Old Mill", "-he added."), ("+Come in.", "-The gulls cried."), ("+Come in,",),
+                     ("+Come in,", "+he added.")):
+            with self.subTest(rows=rows):
+                self.assertFalse(pq._is_tagged_speech(read_reply(*rows), 0))
+
+    def test_a_resume_compares_words_where_the_word_check_gave_a_region(self):
+        speech, narration = spoken("Hi …"), narrated("Then he left.")[0]
+        for by_word, joined, mark_only in ((False, True, False), (True, False, True)):
+            regions = [dict(speech, by_word=by_word), narration]
+            source = "“Hi …” Then he left."
+            for rows, want in (
+                ([speech, narration], True), ([dict(speech, type="NARRATOR"), narration], False),
+                # A row that joins two roles, and a mark in a row of its own.
+                ([spoken("Hi … Then he left.")], joined), (narrated("Hi … Then he left."), joined),
+                ([spoken("Hi"), *narrated("…"), narration], mark_only),
+                ([spoken("Hi"), *narrated("… Then he left.")], True), ([spoken("Hi"), spoken("… Then he left.")], not by_word),
+            ):
+                with self.subTest(by_word=by_word, rows=rows):
+                    self.assertIs(want, pq._are_legacy_region_roles_matching(rows, source, regions, False))
+                    self.assertEqual((len(rows), want), pq._get_region_checkpoint_match(rows, 0, regions))
+
+    def test_a_turn_that_lost_its_closer_refuses_no_reading(self):
+        # `O` and `C` are the turn's marks. The reply can end the turn anywhere after the chunk edge, or not at all.
+        # A resume does not check the roles in a chunk that such a turn can run into. Main does not either.
+        for left, right in ("“”", '""', "«»", "「」", "‘’", "''"):
+            single = left in "‘'"
+
+            def put(text, keep=True, left=left, right=right):
+                return re.sub(r"O(?=[A-Z])", left if keep else "", re.sub(r"(?<=[!,.])C", right if keep else "", text))
+
+            def book(*parts, single=single):
+                return [(put(chunk), *(put(row, single) for row in rows)) for chunk, *rows in parts]
+
+            lead, opened = ("«…", "+«…"), ("—» Then OStay quiet.\n\nOMeet me", "+—»", "-Then", "+OStay quiet.", "+OMeet me")
+            inside = ("—» Then OStay quiet.\n\nOMeet me there. Idris nodded.", "+—»", "-Then", "+OStay quiet.",
+                      "+OMeet me there.", "-Idris nodded.")
+            look, tail = ("OLook,C she said.", "+OLook,C", "-she said."), ("The gulls cried.", "-The gulls cried.")
+            for name, parts, verdict, *wrongs in (
+                ("the next chunk opens a speech", (lead, opened, (
+                    "by the old gate. Idris nodded.", "+by the old gate.", "-Idris nodded."), look), "oooo/ooo",
+                    (2, "oooo/ooo", "+by the old gate. Idris nodded."), (3, "oooX/ooo", "+OLook,C", "+she said.")),
+                ("the next paragraph opens a speech", (lead, opened, (
+                    "by the old gate. Idris nodded.\n\nOLook,C she said.", "+by the old gate.", "-Idris nodded.",
+                    "+OLook,C", "-she said."), tail), "oooo/ooo",
+                    (2, "oooo/ooo", "+by the old gate. Idris nodded.", "+OLook,C", "-she said."),
+                    (2, "ooXo/ooo", "+by the old gate.", "-Idris nodded.", "+OLook,C", "+she said.")),
+                # Main refuses narration in the chunk that opens a double-quoted turn, but resumes it.
+                ("the chunk that opens the turn", (lead, inside, ("The door shut.", "-The door shut."), look),
+                 "oooo/ooo" if single else "oXoo/ooo",
+                 (1, "oooo/ooo", *inside[1:4], "+OMeet me there. Idris nodded."),
+                 (2, "oooo/ooo" if single else "oXoo/ooo", "+The door shut."),
+                 (1, "oXoo/XXX" if single else "oXoo/ooo", *inside[1:4], "-OMeet me there.", "-Idris nodded.")),
+                # The rest of a clause that the edge cuts is speech, and so is all text before a closer.
+                ("one clause", (lead, opened, ("by the old gate.\n\nOLook,C she said.", "+by the old gate.", "+OLook,C",
+                                               "-she said."), tail), "oooo/ooo",
+                 (2, "ooXo/XXX", "-by the old gate.", "+OLook,C", "-she said.")),
+                ("a closer", (lead, opened, ("by the gate. Wait there!C Idris nodded.",
+                                             "+by the gate. Wait there!" + right * single, "-Idris nodded."), tail), "oooo/ooo",
+                 (2, "ooXo/XXX", "+by the gate.", "-Wait there!" + right * single, "-Idris nodded.")),
+            ):
+                with self.subTest(marks=left + right, name=name):
+                    self.assert_book(book(*parts), verdict, *((at, refused, *(put(row, single) for row in rows))
+                                                              for at, refused, *rows in wrongs))
+
+    def test_a_worker_saves_and_resumes_a_turn_that_lost_its_closer(self):
+        for left, right in ("‘’", "“”"):
+            keep = left if left == "‘" else ""
+            chunks = ["«…", f"—» Then {left}Stay quiet.\n\n{left}Meet me", "by the old gate. Idris nodded.", f"{left}Look,{right} she said."]
+            for rows in (("+by the old gate.", "-Idris nodded."), ("+by the old gate. Idris nodded.",)):
+                replies = [read_reply("+«…"), read_reply("+—»", "-Then", f"+{keep}Stay quiet.", f"+{keep}Meet me"), read_reply(*rows),
+                           read_reply("+‘Look,’" if keep else "+Look,", "-she said.")]
+                for system in (False, True):
+                    with self.subTest(left=left, rows=rows, system=system):
+                        saved, resolutions = self.get_worker_batches(chunks, replies, system=system)
+                        self.assertEqual(replies, saved)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
+
+    def test_marks_that_show_where_a_speech_over_a_chunk_edge_ends(self):
+        # `|` is a chunk edge. With a closer in its paragraph, or with only the rest of a clause, the end is certain.
+        for text, clause, certain in (
+            ("“Meet me| by the gate.", True, True), ("“Meet me|", True, True), ("“Room 9| or 10.", True, True),
+            ("“Meet me| By the gate.", False, False), ("“Meet me.| by the gate.", False, False),
+            ("“Meet me,| by the gate.", False, False), ("“Meet me| by the gate, Idris said.", False, False),
+            ("“Meet me| by the gate. Idris nodded.", False, False), ("“Meet me| by the gate|s of the mill.", False, False),
+            ("“Meet me| there.” Idris nodded.", False, True), ("“Meet me.| Wait there.” Idris nodded.", False, True),
+            ('"Meet me| there." Idris nodded.', False, True), ('"Meet me| there. Idris nodded. "Look," she said.', False, False),
+            ("“Meet me| there. Idris nodded.\n\n“Look,” she said.", False, False),
+            ("“Meet me| there.\n\n“Look,” she said.", False, True), ("“One.” “Two| there.” Then “Three.”", False, True),
+            ("“Go,” he said.| Idris nodded.", False, False), ("Then he| ran.", True, False),
+            # Only a straight mark can open a speech where it looks like a closer. A curly one says which it is.
+            ("“Meet me| there. ”Idris nodded.", False, True),
+        ):
+            with self.subTest(text=text):
+                source = text.replace("|", pq._CHUNK_EDGE)
+                at = source.index(pq._CHUNK_EDGE)
+                self.assertIs(clause, bool(pq._is_cut_clause(source, at, len(source))))
+                self.assertIs(certain, pq._has_certain_double_end(source, at, *pq._get_double_quoted_ranges(source)))
+
+    def test_the_first_place_where_a_turn_can_have_lost_its_closer(self):
+        # `^` is that place. Without one, the marks alone end the turn.
+        for left, right in ("‘’", "''"):
+            for text, sure in (
+                ("‘Meet me^| there. Idris nodded.\n\n‘Look,’ she said.", False),
+                ("‘Meet me^. Go on.| Idris nodded.\n\n‘Look,’ she said.", False),
+                ("‘Meet me^.|‘Look,’ she said.", False),
+                ("‘Meet the girls^’| at the gate. Idris nodded.\n\n‘Look,’ she said.", False),
+                ("‘Meet me| there.\n\n‘Look^| there. Idris nodded.\n\n‘Go,’ she said.", False),
+                ("‘Meet me| there.\n\n‘Look,’ she said.", True), ("‘Meet me|\n\n‘Look,’ she said.", True),
+                ("‘Meet me there. Idris nodded.\n\n‘Look,’ she said.", True),
+                ("‘Meet me| there. Idris nodded.’ She left.", True),
+            ):
+                with self.subTest(text=text, mark=left):
+                    chunks = text.replace("^", "").replace("‘", left).replace("’", right).split("|")
+                    joined = "|".join(chunks)
+                    last = joined.index(right + " she") if " she " in joined else joined.index(right + " She")
+                    self.assertEqual((0, last if sure else text.index("^"), last, sure), pq._get_single_turns(chunks)[0])
+
+    def test_a_chunk_read_without_its_plan_searches_its_neighbours(self):
+        # A masked SYSTEM reading has only the chunk and the text beside it. The last column is `enclosing_speech`.
+        for text, before, after, last, reading, ranges, depth, enclosing in (
+            ("at the gate’ Idris said.", "‘Meet me", "", True, ("+at the gate’", "-Idris said."), None, 0, False),
+            ("by the guards’, gate", "‘Meet me", "", True, ("+by the guards’", "-, gate"), None, 0, False),
+            # More text follows, so a comma does not settle the end.
+            ("by the guards’, gate", "‘Meet me", "and wait.", False, (), [(0, 20)], 1, False),
+            ("by the guards’", "‘Meet me", "gate!’ Idris said.", False, ("+by the guards’",), None, 1, False),
+            ("by the guards’", "‘Meet me", "Idris said.", False, ("+by the guards’",), None, 0, False),
+            ("by the old gate", "‘Meet me", "and wait.", False, ("+by the old gate",), None, 1, False),
+            ("?!» now,’ Dara said.", "‘Go «…", "", True, (), None, 0, True),
+            ("?!» now. The gulls cried.", "Then «…", "", True, (), None, 0, False),
+        ):
+            with self.subTest(text=text, after=after):
+                carried = before == "‘Meet me"
+                analysis = pq.analyze_outer_quote_regions(
+                    text, initial_depth=int(carried), initial_outer_opener="‘" if carried else None,
+                    previous_tail=before, next_head=after, allow_open_end=not last)
+                self.assertEqual(read_reply(*reading), analysis["regions"])
+                self.assertEqual(ranges, analysis.get("unverified_carried_ranges"))
+                self.assertEqual(depth, analysis["final_depth"])
+                self.assertIs(enclosing, analysis["chunk_quote_context"]["enclosing_speech"])
+
+    def test_each_single_quote_mark_opens_closes_or_can_be_an_apostrophe(self):
+        # `|` is a chunk edge. The last column lists the ends no turn passes.
+        for text, kinds, stops in (
+            ("‘Go’ ", {0: "reopen", 3: "letter"}, [5]), ("Then ‘Go|on.’", {5: "open", 12: "close"}, [13]),
+            ("Then|‘Go on.’", {5: "edge", 12: "close"}, [13]), ("Then.\n\n‘Go on.’", {7: "reopen", 14: "close"}, [15]),
+            ("Then.\n\nGo.", {}, [5, 10]), ("‘Go.\n\n", {0: "reopen"}, [4, 6]),
+            ("‘Go.’‘Run!’", {0: "reopen", 4: "close", 5: "open", 10: "close"}, [11]), ("‘Go.’‘ now", {0: "reopen", 4: "close"}, [10]),
+            ("Stay.‘ Go", {}, [9]), ("‘Tess’ hands", {0: "reopen", 5: "letter"}, [12]),
+            # A tag ends the turn, also without a closer, and then the next mark opens another one.
+            ("‘Go home he said.|‘Run!’", {0: "reopen", 18: "open", 23: "close"}, [17, 24]),
+            ("‘Go home he said.\n\n‘Run!’", {0: "reopen", 19: "open", 24: "close"}, [17, 17, 25]),
+            ("‘Go home,’ he said. ‘Run!’", {0: "reopen", 9: "close", 20: "open", 25: "close"}, [26]),
+            ("'Go,' he said.", {0: "reopen", 4: "close"}, [14]),
+            ("He said:'Go.'", {8: "open", 12: "close"}, [13]),
+            # An elided word can also be the first one of a speech, but not right after a letter or another mark.
+            ("He ran, 'round it.", {8: "word"}, [18]), ("He ran 'round it.", {}, [17]), ("on'round it", {}, [11]), ("‘'round it", {}, [10]),
+            ("hold 'em!", {}, [9]), ("Go—'round it", {3: "word"}, [12]),
+        ):
+            with self.subTest(text=text):
+                source = text.replace("|", pq._CHUNK_EDGE)
+                self.assertEqual(([*kinds.items()], stops), pq._get_single_turn_marks(
+                    source, "'" if "'" in text else "‘", list(pq._iter_single_quote_paragraph_ends(source)), []))
+        # The marks inside double-quoted speech are not read, and those at its edges and after it are.
+        text = "‘a’ “‘b’” ‘c’ “d’” ‘e’"
+        self.assertEqual([0, 2, 10, 12, 19, 21], [at for at, _ in pq._get_single_turn_marks(text, "‘", [], [(4, 8), (14, 17)])[0]])
+
+    def test_what_follows_a_mark_says_whether_a_turn_ends_there(self):
+        for after, level in (("", 3), ("  ", 3), (".", 2), (" !", 2), (", he", 1), (" —", 1), (" “…” he", 1), ("|He", 3), (" |He", 3),
+                             ("|he", 0), (" he", 0), (" He", 0), ("\n, he", 0), ("\n|He", 0)):
+            with self.subTest(after=after):
+                source = "a’" + after.replace("|", pq._CHUNK_EDGE)
+                self.assertEqual(level, pq._get_single_closer_level(source, 1, len(source)))
+        # A turn can go on over a possessive, an elision or a number, but not over a plain word with a mark after it.
+        for text, first, last in (
+            ("by the guards’.\n\n‘Look,’ she said.", "guards’", "Look,’"), ("just goin’ on\n\n‘Look,’ she said.", "goin’", "Look,’"),
+            ("by pier 9’ on\n\n‘Look,’ she said.", "9’", "Look,’"), ("by the gate’ on\n\n‘Look,’ she said.", "gate’", "gate’"),
+            ("by the guards’ ‘Look,’ she said.", "guards’", "guards’"),
+            # `'round` can open a speech of its own, so the later mark may belong to that one.
+            ("by the guards' gate, 'round the bend!' 'Look,' she said.", "guards'", "bend!'"),
+        ):
+            with self.subTest(text=text):
+                turn = pq._get_single_turns([text], opener="'" if "'" in text else "‘")[0]
+                self.assertEqual((-1, *(text.index(word) + len(word) - 1 for word in (first, last)), False), turn)
+
+    def test_regions_that_do_not_show_the_open_turn_check_no_words(self):
+        opening = (REOPENED_TURN[0], "+«…"), (REOPENED_TURN[1], "+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")
+        for book, verdict in (
+            # Main's walk repairs `»'…!'` and gives its words to the wrong side.
+            ((("«…", "+«…"), ("—»'?…' Then 'Stay quiet.\n\n'Meet me", "+—»", "+'?…'", "-Then", "+'Stay quiet.", "+'Meet me"),
+             ("by the guards' Idris whispered. «…", "+by the guards'", "-Idris whispered.", "+«…"),
+             ("?!»'…!' The latch fell.", "+?!»", "+'…!'", "-The latch fell.")), "oooo/ooo"),
+            # The reopened turn never closes. Its next chunk takes no check from the pause before it.
+            ((("«…", "+«…"), ("—»‘?…’ Then ‘Stay quiet.\n\n‘Meet me", "+—»", "+‘?…’", "-Then", "+‘Stay quiet.", "+‘Meet me"),
+              ("at the gate. Idris nodded.", "+at the gate.", "-Idris nodded."), ("The gulls cried.", "-The gulls cried.")), "oXoo/ooo"),
+            # Nothing opens the speech before `”`, so main narrates it. No row of the chunk is held to that.
+            ((("«…", "+«…"), ("?!» «Wait!» Idris whispered. Come now!” Tom said. «…", "+?!»", "+«Wait!»", "-Idris whispered.",
+                              "+Come now!”", "-Tom said.", "+«…"),
+              ("?!» The latch fell.", "+?!»", "-The latch fell.")), "oXo/ooo"),
+            # Main narrates the words after the cut pause, and resumes the book all the same.
+            ((("‘Come in “…", "+‘Come in “…"), ("?!” and wait!’ Idris called. ‘…", "+?!” and wait!’", "-Idris called.", "+‘…"),
+              ("?!’ The gulls cried.", "+?!’", "-The gulls cried.")), "XXo/ooo"),
+            # The turn goes on past the second pause, and its regions cannot show where it ends.
+            ((*opening, ("at the gate!’ Idris whispered. ‘Come in “…", "+at the gate!’", "-Idris whispered.", "+‘Come in", "+“…"),
+              ("?!”‘…!’ and wait!’ Idris nodded.", "+?!”", "+‘…!’", "+and wait!’", "-Idris nodded.")), "oooX/ooo"),
+        ):
+            self.assert_book(book, verdict)
+
+    def test_a_blank_line_after_the_chunk_edge_ends_the_open_turn(self):
+        for blank_ends, blank_starts in (("", "\n\n"), ("\n\n", ""), ("\n", "\n")):
+            chunks = ["«…", f"—» Then ‘Stay quiet.\n\n‘Meet me there.{blank_ends}", f"{blank_starts}Idris nodded. ‘Look,’ she said."]
+            with self.subTest(chunks=chunks):
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[-1]
+                self.assertEqual(pq.analyze_outer_quote_regions(chunks[-1])["regions"], analysis["regions"])
+                self.assertNotIn("check_cut_word_roles", analysis)
+
+    def test_a_carried_turn_checks_the_words_beside_a_short_single_quotation(self):
+        # Base, too, refuses the right row of the middle chunk live. The words beside the open turn are checked on resume.
+        self.assert_book(
+            (("«…", "+«…"),
+             ("—» The word ‘go’ hung there. ‘Run!’ «Bring it",
+              "+—»", "-The word ‘go’ hung there.", "+‘Run!’", "+«Bring it"),
+             ("to the mill!» Petra called.", "+to the mill!»", "-Petra called.")), "oXo/ooo",
+            (1, "oXo/XXX", "+—»", "-The word ‘go’ hung there.", "+‘Run!’", "-Bring it"),
+            (2, "oXX/XXX", "-to the mill!", "-Petra called."))
+
+    def test_a_middle_chunk_that_a_turn_may_not_reach_is_read_as_a_plain_chunk(self):
+        # The turn can have ended before the third chunk, or run on into the last one. Main's own reading still holds there.
+        chunks = ["«…", "—» Then ‘Stay quiet.\n\n‘Meet me there. Idris nodded.", "The door shut. ‘Come in,’ he said.",
+                  "‘Look,’ she said."]
+        inside, alone = list(pq.iter_chunk_quote_analyses(chunks))[2], pq.analyze_outer_quote_regions(chunks[2])
+        self.assertTrue(alone["auto_quote_spans"])
+        self.assertEqual((1, "‘"), (inside["final_depth"], inside.get("final_outer_opener")))
+        state = {"chunk_quote_context", "final_depth", "final_outer_opener"}
+        self.assertEqual({key: value for key, value in alone.items() if key not in state},
+                         {key: value for key, value in inside.items() if key not in state})
+
+    def test_what_the_marks_after_a_possible_closer_say_about_it(self):
+        # `|` is a chunk edge. Offsets count the edge as one character.
+        inside, cut = {"opener": "‘"}, {"opener": "‘", "complete": False}
+        for text, options, turns in (
+            # The second `’` has no opener. It speaks against the tag in its own chunk only.
+            ("‘Meet me by the guards’ Idris said.|The gulls cried.’ Then he left.", {}, [(0, 22, 22, True)]),
+            ("‘Meet me by the guards’ Idris said. The gulls cried.’ Then he left.", {}, [(0, 22, 52, False)]),
+            # After a possessive the next quotation can stand inside the turn.
+            ("Wait for the guards’ ‘Run,’ he said.", cut, [(-1, 19, 36, False)]),
+            ("Wait for the guards’|‘Come in,’ he said.", inside, [(-1, 19, 30, False)]),
+            ("Wait for the guards’|‘Come in", cut, [(-1, 19, 19, True), (21, None, 29, False)]),
+            ("Wait, and the guards’ hats, and the boys’|‘Come in", inside, [(-1, 20, 40, False), (42, None, 50, False)]),
+            ("Wait for the guards’, the boys’, ‘Run", cut, [(-1, 19, 30, False), (33, None, 37, False)]),
+            # The paragraph is complete, although the text is not.
+            ("Wait for the guards’. The gulls cried.\n\nIdris nodded.", cut, [(-1, 19, 19, True)]),
+            ("‘Tell the guards ‘Run!’ and ‘Wait!’ now,’ Idris said.’ Then.", {}, [(0, 40, 40, True)]),
+            ("Look, Idris said. ‘Come in,’ he said.", inside, [(-1, None, 37, False)]),
+            ("\n\n‘Come in,’ he said.", inside, [(-1, None, 0, False), (2, 11, 11, True)]),
+            ("Idris said '…now,' and left.", {}, [(11, 17, 17, True)]),
+            ("At six o‘clock he left.", {}, []), ("‘Go.’'Run!' Idris said.", {}, [(0, 4, 4, True)]),
+            ("Go!’‘Run!’ Idris said.", inside, [(-1, 3, 3, True), (4, 9, 9, True)]),
+            ("Wait for|the guards’ ‘Run,’ he said.", inside, [(-1, 19, 19, False), (21, 26, 26, True)]),
+            # The turn can have lost its closer at the end of the first chunk, or at its own opening pause.
+            ("Look there.|‘Come in,’ Idris said.’ He left.", inside, [(-1, 10, 34, False)]),
+            ("‘…look there.|‘Come in!’ and wait,’ Idris said.", {}, [(0, 1, 34, False)]),
+            # An elided word opens a speech only when a closer of its paragraph needs one, and the end is certain.
+            ("'Round the gate!' Idris said. 'Run!' he said.", {}, [(0, 16, 16, True), (30, 35, 35, True)]),
+            ("'Round the gate' Idris said.\n\nHe left.' Then.", {}, []),
+            ("'Round the gate.|'Come in!' and wait!' Idris said.", {}, [(17, 26, 26, True)]),
+            # Each quotation inside the turn takes its own closer.
+            ("‘Tell him ‘the sign says ‘stop!’ there’ now,’ Idris said.", {}, [(0, 44, 44, True)]),
+            ("Wait for the guards’ ‘the sign says ‘stop!’ there’ now,’ Idris said.", inside, [(-1, 19, 55, False)]),
+            ("‘Tell him ‘the sign says ‘stop!’ on it,’ Idris said.", {}, [(0, None, 52, False)]),
+            ("‘Stay.\n\n‘Go!’ Idris said. The gulls cried.’", {}, [(0, 12, 12, True)]),
+            # The possible ends stop at the first speech after them that shows its own end.
+            ("Wait for the guards’\n\n‘Come in!’ he said.", cut, [(-1, 19, 31, False)]),
+            ("Wait for the guards’|‘Come in,’ he said. ‘Run to the boys’ gate!’ Idris said.", inside,
+             [(-1, 19, 30, False), (41, 64, 64, True)]),
+            ("‘Come in|‘Go!’ to the guards’ ‘Run,’ he said.", {}, [(0, 13, 28, False), (30, 35, 35, True)]),
+            # A closer without an opener leaves the tag before it open, whichever chunk the turn starts in.
+            ("Meet me by the guards’ Idris said. ‘Run!’ he called. The gulls cried.’", inside, [(-1, 21, 69, False)]),
+            ("‘Look there.|‘Run!’ Idris said.|Then he left,’ she said.", {}, [(0, 11, 45, False)]),
+            ("‘Wait.|Meet me by the guards’ Idris said. The gulls cried.’ Then he left.", {}, [(0, 28, 58, False)]),
+            ("‘Meet me by the guards’ Idris said. The gulls cried.’|Then he left.", {}, [(0, 22, 52, False)]),
+            ("“Come in, he said.", inside, [(-1, None, 18, False)]),
+            ("“Wait.\n\n“Look, ‘come in!’ he said.", {}, [(15, 24, 24, False)]),
+        ):
+            with self.subTest(text=text, options=options):
+                self.assertEqual(turns, pq._get_single_turns(text.split("|"), **options))
+
+    def test_the_model_reads_a_closing_chunk_that_holds_more_marks(self):
+        # Without a second quotation the marks have nothing left to pair, so the reason is another one.
+        opening = ["«…", "—» Then ‘Stay quiet.\n\n‘Meet me"]
+        for text, reason in (("to the “Old Swan” mill!’", "auto_quote_unverified"),
+                             ("to the mill!’ Idris said. “Stay,” she said.", "auto_quote_unverified"),
+                             ("to the mill!’ Idris said.", "no_quote_boundaries")):
+            with self.subTest(text=text):
+                self.assertEqual((None, None, reason),
+                                 worker.get_step1_quote_decisions([*opening, text], self.params)[2])
+
+    def test_a_speech_before_an_open_turn_is_listed_without_its_double_marks(self):
+        chunks = ["«…", "—»‘?…’ “Go,” Idris said. ‘Stay quiet.\n\n‘Meet me", "by the gate!’ Petra called."]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[1]
+        texts = [region["text"] for region in analysis["regions"] if region["type"] == "SPOKEN"]
+        self.assertEqual(["Go,", "‘Stay quiet.", "‘Meet me"], texts)
+
+    def test_an_uncertain_end_of_a_carried_turn_refuses_no_reply(self):
+        opening = [read_reply("+«…"), read_reply("+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")]
+        tail = "The gulls cried."
+        for text, replies in (
+            # Either possessive can end the turn, or neither.
+            ("by the guards’ gate and the boys’ room. Idris nodded.", (
+                ("+by the guards’", "-gate and the boys’ room. Idris nodded."),
+                ("+by the guards’ gate and the boys’", "-room. Idris nodded."),
+                ("+by the guards’ gate and the boys’ room.", "-Idris nodded."))),
+            # No mark ends the turn, so the chunk is read as main reads it.
+            ("by the old gate. Idris nodded.", (("+by the old gate.", "-Idris nodded."),
+                                                ("-by the old gate. Idris nodded.",))),
+        ):
+            chunks = [*REOPENED_TURN, text, tail]
+            for system, rows in itertools.product((False, True), replies):
+                with self.subTest(system=system, rows=rows):
+                    saved, resolutions = self.get_worker_batches(
+                        chunks, [*opening, read_reply(*rows), narrated(tail)], system=system)
+                    self.assertEqual(read_reply(*rows), saved[2])
+                    self.assert_worker_recovery(chunks, saved, resolutions)
+        self.params.model_system = False
+        # What Auto settles after the last possible end is still checked.
+        text = "by the guards’ gate and the boys’ room. “Come in,” Idris said."
+        analysis = list(pq.iter_chunk_quote_analyses([*REOPENED_TURN, text]))[2]
+        self.assertEqual([(0, text.rindex("’") + 1)], analysis["unverified_carried_ranges"])
+        for speech, passed in (("+Come in,", True), ("-Come in,", False)):
+            rows = read_reply("+by the guards’", "-gate and the boys’ room.", speech, "-Idris said.")
+            self.assertIs(passed, worker.validate_segment_for_params(text, rows, self.params, analysis)["passed"])
+
+    def test_the_rest_of_a_closing_chunk_is_read_as_a_chunk_of_its_own(self):
+        # `|` is a chunk edge. The last column lists the text whose rows are not checked.
+        for text, reading, unchecked in (
+            ("at the gate!’ Idris hummed “The Old Grey Mare” and sighed.",
+             ("+at the gate!’", "-Idris hummed “The Old Grey Mare” and sighed."), ["“The Old Grey Mare”"]),
+            ("at the gate!’ Idris read the sign ‘No Landing’ and sighed.",
+             ("+at the gate!’", "-Idris read the sign ‘No Landing’ and sighed."), ["‘No Landing’"]),
+            # Auto leaves a speech without a reporting tag to the reply.
+            ("at the gate!’ Idris said. ‘Look there.’ Dara turned. ‘Where?’ she asked.",
+             ("+at the gate!’", "-Idris said. ‘Look there.’ Dara turned.", "+‘Where?’", "-she asked."), ["‘Look there.’"]),
+            ("at the gate!’ Idris said. ‘Look there.\n\n‘The gulls|are back!’ Dara cried.",
+             ("+at the gate!’", "-Idris said. ‘Look there.\n\n‘The gulls"), ["‘Look there.\n\n‘The gulls"]),
+            ("at the gate!’ Idris said. ‘Come in.\n\n‘Sit down,’ he said.",
+             ("+at the gate!’", "-Idris said. ‘Come in.\n\n‘Sit down,’ he said."), ["‘Come in.\n\n‘Sit down,’"]),
+            ("at the gate!’ Idris said. “Look there.\n\n“The gulls|are back!” Dara cried.",
+             ("+at the gate!’", "-Idris said.", "+Look there.", "+The gulls"), []),
+            ("at the gate.\n\n‘Bring a lamp!’ Idris said.\n\nThe tide turned.",
+             ("+at the gate.", "+‘Bring a lamp!’", "-Idris said.\n\nThe tide turned."), []),
+            ("at the “cold and cruel” gate!’ Idris said.", ("+at the “cold and cruel” gate!’", "-Idris said."), []),
+            ("at the gate!’", ("+at the gate!’",), []),
+            ("’ Idris whispered.", ("+’", "-Idris whispered."), []),
+            # The end is not certain beside a double mark that nothing closes.
+            ("at the “gate!’ Idris nodded.", ("-at the", "+gate!’ Idris nodded."), ["at the “gate!’"]),
+        ):
+            with self.subTest(text=text):
+                text, *after = text.split("|")
+                analysis = list(pq.iter_chunk_quote_analyses([*REOPENED_TURN, text, *after]))[2]
+                self.assertEqual(read_reply(*reading), analysis["regions"])
+                ranges = analysis.get("unverified_carried_ranges", ())
+                self.assertEqual(unchecked, [text[start:end] for start, end in ranges])
+                # A certain end keeps the word check, except for the words that the reply settles.
+                self.assertIs(not text.startswith(tuple(unchecked)), analysis.get("check_cut_word_roles", False))
+                self.assertEqual(unchecked if analysis.get("check_cut_word_roles") else [], [
+                    region["text"] for region in pq._get_cut_word_regions(text, analysis) if region["type"] is None])
+                self.assertTrue(analysis["unverified_quote_split"])
+        labelled = list(pq.iter_chunk_quote_analyses(
+            [*REOPENED_TURN, "at the gate!’ Idris left.\n\nAda: “Come in.” She waved."]))[2]
+        self.assertEqual([*read_reply("+at the gate!’", "-Idris left."), dict(spoken("Come in."), source_label="Ada"),
+                          *read_reply("-She waved.")], labelled["regions"])
+
+    def test_a_resume_takes_either_role_for_a_title_that_auto_cannot_settle(self):
+        # Main refuses the title as narration beside an odd mark, but resumes a book that holds it.
+        self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        opening = [read_reply("+«…"), read_reply("+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")]
+        for tail, tail_rows, after, after_rows, live in (
+            # Auto reads the text beside a cut pause without that half.
+            (" «…", ("+«…",), "?!» The gulls cried.", ("+?!»", "-The gulls cried."), "1"),
+            (" “Look there and", ("+Look there and",), "wait,” she said.", ("+wait,", "-she said."), "0"),
+            (" “Look there. The gulls cried.", ("+Look there.", "-The gulls cried."), "Dara waved.", ("-Dara waved.",), "0"),
+        ):
+            chunks = [*REOPENED_TURN, "at the gate!’ Idris hummed “The Old Grey Mare” and sighed." + tail, after]
+            for system, (first, title, resumed) in itertools.product((False, True), (
+                    ("+at the gate!’", "-Idris hummed “The Old Grey Mare” and sighed.", True),
+                    ("-at the gate!’", "-Idris hummed “The Old Grey Mare” and sighed.", False),
+                    ("+at the gate!’", "+Idris hummed “The Old Grey Mare” and sighed.", False))):
+                with self.subTest(tail=tail, system=system, first=first, title=title):
+                    batches = [*opening, read_reply(first, title, *tail_rows), read_reply(*after_rows)]
+                    self.assertEqual(live + "1111" if resumed else "00000", self.get_recovery_bits(chunks, batches, 2, system))
+
+    def test_a_resume_takes_either_role_for_a_title_at_the_end_of_the_closing_chunk(self):
+        # Only a turn that runs out of the chunk settles its last words.
+        self.assert_book(
+            (("«…", "+«…"), ("—» Then “Stay quiet.\n\n“Meet me", "+—»", "-Then", "+Stay quiet.", "+Meet me"),
+             ("there.” Idris hummed “The Old Grey Mare”", "+there.", "-Idris hummed", "+The Old Grey Mare")), "ooo/ooo",
+            (2, "ooX/ooo", "+there.", "-Idris hummed “The Old Grey Mare”"),
+            (2, "ooX/XXX", "-there.", "-Idris hummed", "+The Old Grey Mare"))
+
+    def test_the_word_check_goes_on_with_the_turn_and_over_a_cut_pause_only(self):
+        for tail, want in (
+            (("by the gate", "and wait!’ Idris said."), (True, True)),
+            (("at the gate!’ Idris said. «…", "?!» The gulls cried. “Look!” she said."), (True, True)),
+            (("at the gate!’ Idris said.", "The gulls cried."), (True, None)),
+            (("at the gate!’ Idris said. “Look there.\n\n“The gulls", "are back!” Dara cried."), (True, None)),
+        ):
+            with self.subTest(tail=tail):
+                analyses = list(pq.iter_chunk_quote_analyses([*REOPENED_TURN, *tail]))[2:]
+                self.assertEqual(want, tuple(analysis.get("check_cut_word_roles") for analysis in analyses))
+
+    def test_a_turn_search_counts_from_the_first_chunk_and_knows_what_surrounds_it(self):
+        before, text = "Ada began. ‘Listen. «…", "?!» I left.’ Ada said."
+        end = text.index("’")
+        self.assertEqual([(before.index("‘") - len(before) - 1, end, end, True)], pq._get_single_turns([text], before=before))
+        self.assertEqual([(-1, end, end, True)], pq._get_single_turns([text], before=before, opener="‘"))
+        # Where more text follows, a turn without a certain end can go on.
+        for text, whole, cut in (
+            ("by the guards’ gate", (13, 13, False), (13, 19, False)),
+            ("by the guards’", (13, 13, True), (13, 13, True)),
+            ("by the guards’ gate and the boys’!", (32, 32, True), (13, 34, False)),
+            ("by the gate", (None, 11, False), (None, 11, False)),
+            ("by the gate!’ Idris said.", (12, 12, True), (12, 12, True)),
+            ("by the guards’ gate.\n\nIdris left.", (13, 13, False), (13, 13, False)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([(-1, *whole)], pq._get_single_turns([text], opener="‘"))
+                self.assertEqual([(-1, *cut)], pq._get_single_turns([text], opener="‘", complete=False))
+
+        turns = [(0, 4, 4, True), (6, 12, 12, True), (14, None, 20, False)]
+        for offset, size, want in (
+            (0, 7, [(0, 4, 4, True), (6, 12, 12, True)]), (0, 6, [(0, 4, 4, True)]),
+            (4, 2, [(-4, 0, 0, True)]), (5, 1, []), (5, 3, [(1, 7, 7, True)]), (12, 2, [(-6, 0, 0, True)]),
+            (13, 9, [(1, None, 7, False)]), (20, 1, [(-6, None, 0, False)]), (21, 5, []),
+        ):
+            with self.subTest(offset=offset, size=size):
+                self.assertEqual(tuple(want), pq._get_chunk_turns(turns, offset, size))
+
+    def test_the_single_turn_search_takes_linear_time_and_leaves_the_span_limit_alone(self):
+        for unit in ("Tess’ hands ", "‘Go,’ ", "‘one ", "‘a ’ ", "'round ’ ‘", "“a ‘b’ ", "“a” ‘b ", "‘…’ ", "Go!’ ", "‘a\n\n",
+                     "\n\n‘a’ b ", "’‘", "'' ", "Tess’, ", "goin’ ‘x"):
+            with self.subTest(unit=unit):
+                small, large = (count_lines(pq._get_single_turns, [unit * count, "end.’ Idris said."], opener="‘")
+                                for count in (100, 400))
+                self.assertLess(large, 4.3 * small)
+        limit = pq._SINGLE_QUOTE_MAX_SPAN
+        self.assertEqual(500, limit)
+        for size in (limit + 1, 10 * limit):
+            text = "a" * size + ".’"
+            self.assertEqual([(-1, size + 1, size + 1, True)], pq._get_single_turns([text], opener="‘"))
+            self.assertEqual([], pq.get_single_quoted_speech_spans("‘" + text))
+
     def test_a_reporting_tag_settles_a_possessive_closer_only_inside_its_window(self):
         window = pq._ATTRIBUTION_WINDOW - len("Idris said")
         # The closer sits at an even and at an odd offset.
@@ -3789,13 +4440,11 @@ class AutoQuoteGateTests(unittest.TestCase):
             for gap, settled in ((window, True), (window + 1, False)):
                 text = f"{turn}{' ' * gap}Idris said. Then the boys’ room."
                 with self.subTest(mark=mark, gap=gap):
-                    self.assertEqual(mark if settled else text.rindex("’"), pq._find_cut_single_closer(text, "’", 1))
-                    self.assertIs(settled, pq._is_cut_single_closer(text, 0, mark))
+                    last = mark if settled else text.rindex("’")
+                    self.assertEqual([(0, mark, last, settled)], pq._get_single_turns([text]))
         # A noun right after a possessive is no tag, although it is spelled like a reporting verb.
         text = "over the guards’ shouts Mara, still calm, shut the boys’ gate"
-        last = text.rindex("’")
-        self.assertEqual(last, pq._find_cut_single_closer(text, "’", 1))
-        self.assertEqual((last, len(text)), pq._resolve_carried_single_quote_closer(text, "‘", len(text)))
+        self.assertEqual([(-1, text.index("’"), text.rindex("’"), False)], pq._get_single_turns([text], opener="‘"))
 
     def test_a_carried_closer_at_the_paragraph_end_outranks_punctuation(self):
         # The long rows put the marks past offset 256.
@@ -3810,19 +4459,24 @@ class AutoQuoteGateTests(unittest.TestCase):
         ):
             with self.subTest(text=text[-50:]):
                 closer = None if word is None else text.index(word) + len(word) - 1
-                limit = text.index("\n\n") if "\n\n" in text else len(text)
-                self.assertEqual((closer, None), get_outcome(
-                    pq._resolve_carried_single_quote_closer, text, "‘", limit))
+                last = text.index("\n\n") if word is None else closer
+                self.assertEqual([(-1, closer, last, word is not None)], get_outcome(
+                    pq._get_single_turns, [text], opener="‘"))
 
     def test_a_repeated_single_opener_reopens_only_an_unfinished_chunk_end(self):
-        def get_reopened(text, after):
-            return pq._get_reopened_cut_singles(text, after, pq._scan_single_quoted_speech_spans(text)[1])
-
-        self.assertEqual({0, 7}, get_reopened("‘Come\n\n‘Right", "inside.’ Idris nodded."))
-        for text, after in (("‘Come\n\n‘Right\n\nShe left.", "inside.’ Idris nodded."),
-                            ("'Come\n\n‘Right", "inside.’ Idris nodded."), ("'Come\n\n‘Right", "inside.' Idris nodded.")):
+        for text, after, want in (
+            ("‘Come\n\n‘Right", "inside.’ Idris nodded.", 0),
+            ("Then ‘Go.’ He left. ‘Come\n\n‘Right", "inside.’ Idris nodded.", 20),
+            ("‘Come\n\n‘Right\n\nShe left.", "inside.’ Idris nodded.", None),
+            ("'Come\n\n‘Right", "inside.’ Idris nodded.", None), ("'Come\n\n‘Right", "inside.' Idris nodded.", None),
+            # The turn needs a second paragraph and a closer.
+            ("‘Come in and", "wait.’ Idris nodded.", None), ("‘Come\n\n‘Right", "inside. Idris nodded.", None),
+            # A turn that runs in is not one that opens here, and one that ends at the chunk's last mark does not run on.
+            ("in.\n\n‘Right.’", "Idris nodded.", None), ("‘Come\n\n‘Right.’", "Idris nodded.", None),
+        ):
             with self.subTest(text=text, after=after):
-                self.assertFalse(get_reopened(text, after))
+                turns = pq._get_single_turns([text, after], opener="‘" if text.startswith("in.") else None)
+                self.assertEqual(want, pq._get_reopened_turn_start(text, turns))
 
     def test_a_straight_mark_without_words_after_it_is_no_open_tail(self):
         # The mark sits at an odd and at an even offset.
@@ -3870,6 +4524,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             ("“Come in.\n\n“Wait there", {"keep_open_turn": True}, [(0, 22)]),
             # An inner turn still open keeps every stretch separate.
             ("「Come in.\n\n「Wait 『there", {"keep_open_turn": True}, [(0, 11), (11, 17), (17, 23)]),
+            # One paragraph alone reopens nothing, so main's stretch ends at the inner mark.
+            ("„Come 『in』 now", {"keep_open_turn": True}, [(0, 6)]),
             # More than 256 paragraphs.
             ("“x" + "\n\n“x" * 257, {"keep_open_turn": True}, [(0, 1030)]),
         ):
@@ -3891,7 +4547,7 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_the_cut_word_check_reads_roles_only_where_a_row_has_words(self):
         def get_mismatch(source, rows, regions, start, end):
             return get_outcome(pq._get_pause_mismatch, source, rows, [(start, end, "SPOKEN")], False, regions,
-                               check_words=True)
+                               word_regions=regions)
 
         # The row holds no words after its speaker label.
         cue = {"text": "?!", "source_label": "Ada"}
@@ -3955,32 +4611,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 analyses = list(pq.iter_chunk_quote_analyses(["She sighed. ‘…", tail]))
                 self.assertEqual(spans, analyses[1].get("auto_quote_spans"))
-
-    def test_every_single_quote_walk_moves_on_from_each_mark(self):
-        def check(want, walk, text, *args):
-            with self.subTest(walk=walk.__name__, text=text):
-                self.assertEqual(want, walk(BoundedText(text), *args))
-
-        def get_open(text, source=None, offset=0):
-            return pq._get_next_open_single_quote((0, "’"), text, source, offset)
-
-        for text, word in (("past the guards’ gate and home!’ Idris nodded.", "home!’"),
-                           ("past the guards’ gate and the boys’ room", "boys’"), ("past the gate", None)):
-            check(-1 if word is None else text.index(word) + len(word) - 1, pq._find_cut_single_closer, text, "’", 0)
-        for text, mark in (("We met “Old Tom” by the 6” wall. ‘Wait", "."), ("We met ‘Old Tom’ by the 'gate", "'")):
-            check(text.index(mark), pq._get_cut_sibling_threshold, text, 0, len(text), "’")
-        check((0, "’"), get_open, "by the gate")
-        check(None, get_open, "by the ‘…’ gate and home!’ Idris nodded.")
-        # The next chunk starts with the closing half of a cut pause.
-        chunks = ["‘Come and wait ‘…", "’ by the gate"]
-        check((0, "’"), get_open, chunks[1], pq._get_cut_single_source(chunks), len(chunks[0]) + 1)
-        for text, word, tied in (
-            ("we waited by the gate", None, False),
-            ("past the ol’ bridge and the guards’ gate, give ‘em the boys’ room", "boys’", True),
-            ("to the guards’! He walked past the boys’ tower.", "guards’", False),
-        ):
-            closer = None if word is None else text.index(word) + len(word) - 1
-            check((closer, len(text) if tied else None), pq._resolve_carried_single_quote_closer, text, "‘", len(text))
 
     def test_dense_pauses_index_the_reply_once(self):
         from unittest.mock import patch
