@@ -35,6 +35,21 @@ for(const change of ['suggestion','edit','book','unchanged']){c.currentBookFilen
 assert(toasts.some(t=>t[0].includes('newer edits')));
 ''')
 
+    def test_apply_all_shows_only_the_cards_that_the_server_changed(self):
+        # #3747: a damaged card is left out. It keeps its form and its suggestion, and its note stays long enough to read.
+        self.run_js(r'''
+run(core.slice(core.indexOf('function applySuggestionToCard('),core.indexOf('function updateSuggestionToolbar(')));c.updateSuggestionToolbar=()=>{};c.loadVoices=async()=>{};
+const adapters={A:{value:'old'},B:{value:'old'}};
+const cards=Object.fromEntries(Object.entries(adapters).map(([name,adapter])=>[name,{querySelectorAll:()=>[adapter],
+  querySelector:q=>q==='.card-body'?{querySelector:part=>part.includes('select')?adapter:null}:null}]));
+c.document.querySelector=q=>cards[q.match(/data-voice="(.)"/)[1]];
+c._voiceSuggestions=Object.fromEntries(['A','B'].map(name=>[name,{type:'lora',adapter_id:'new'}]));
+c.API.post=async()=>({applied:['A'],warnings:['The voice of "B" stays.']});
+await c.applyAllVoiceSuggestions();
+assert.deepEqual([adapters.A.value,adapters.B.value,Object.keys(c._voiceSuggestions).join()],['new','old','B']);
+assert.deepEqual(JSON.parse(JSON.stringify(toasts)),[['The voice of "B" stays.','warning',10000]]);assert.equal(errors.length,0);
+''')
+
     def test_override_refusal_asks_then_retries_clearing_only_on_confirm(self):
         # #1800: a voice_overrides 409 is disclosed; cancel keeps everything, confirm retries with the flag.
         self.run_js(r'''
