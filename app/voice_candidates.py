@@ -3,7 +3,11 @@
 Invariant (#1297): every voice a card holds is also one of its saved
 candidates, and `active_candidate` names it. Designing, generating a persona
 and pressing "Use" all go through get_entry_with_current_candidate, so the voice
-being replaced is always recoverable from the list.
+being replaced is always recoverable from the list. A suggestion (#3745) and a
+cast (#3673) save the voice they replace the same way.
+
+A saved voice or version without a seed plays with the one on the card. Whoever
+puts another seed there calls get_card_with_seeds first (#3746).
 """
 from contextlib import suppress
 import copy
@@ -17,7 +21,9 @@ import tempfile
 import threading
 
 from persona_validation import DESIGN_COUNT_MAX
-from tts import get_ensemble_member_names, validate_ensemble_members, voice_category, voice_is_set
+from timeline_anchors import get_style_timeline_index
+from tts import (NARRATOR_SPELLINGS, get_ensemble_member_names, get_voice_alias, get_voice_config_for_version,
+                 resolve_narrator_voice_config, validate_ensemble_members, voice_category, voice_is_set)
 from utils import file_lock
 
 # Fields that belong to the character, not to one voice: a saved candidate
@@ -157,7 +163,7 @@ def get_entry_with_current_candidate(entry, now=None, *, any_preset=False):
                 key=lambda item: item.get("candidate_id") != entry.get("active_candidate"), default=None)
     if saved is None:
         # A cast writes the seed of the card into a saved voice (#3673), so another voice can have this id.
-        taken, name = {item.get("candidate_id") for item in candidates}, candidate["candidate_id"]
+        taken, name = [item.get("candidate_id") for item in candidates], candidate["candidate_id"]
         free = next(new for new in (name, *(f"{name}-{n}" for n in range(2, len(taken) + 3))) if new not in taken)
         saved = {**candidate, "candidate_id": free, "saved_at": get_saved_at(now)}
         candidates.append(saved)
@@ -182,6 +188,101 @@ def get_entry_using_candidate(entry, candidate, kept=()):
                     if key not in CANDIDATE_METADATA and key not in CANDIDATE_CONTROL
                     and key not in kept})
     updated["active_candidate"] = candidate["candidate_id"]
+    return updated
+
+
+# The options of "Narrator selection" on the Voices tab, with the words that the page shows.
+NARRATOR_SELECTIONS = {
+    "global": "Global", "focus": "Scene focus", "chapter": "Chapter", "character": "Character focus",
+    "gender": "Gender", "age": "Age", "gender_age": "Gender + age", "character_gender": "Character + gender",
+    "character_age": "Character + age", "character_gender_age": "Character + gender + age"}
+# The ones that choose among the narrator's own saved versions (tts.resolve_narrator_voice_config).
+VERSION_SELECTIONS = {"gender", "age", "gender_age", "chapter"}
+
+
+def get_narrator_selection(char, card):
+    """-> the narrator selection that narration reads from this card; "global" is none."""
+    selection = (card or {}).get("narrator_strategy")
+    return selection if char in NARRATOR_SPELLINGS and isinstance(
+        selection, str) and selection in NARRATOR_SELECTIONS else "global"
+
+
+def is_chosen_by_narration(char, card, version_id):
+    """Whether the narrator selection of a card chooses this version for some line. It then plays without the card."""
+    version = card["versions"][version_id]
+    line = {"narrator_version": version_id, "narrator_gender": version.get("gender"), "narrator_age_group": version.get("age_group")}
+    return not get_voice_alias(card) and resolve_narrator_voice_config(char, {char: card}, line)[char] == version
+
+
+def _get_part(card, field, kind):
+    """-> a list or an object on a card, or an empty one when it is missing or damaged."""
+    return card[field] if isinstance(card.get(field), kind) else kind()
+
+
+def get_versions_in_changes(card):
+    """-> the saved versions, also character states, that the voice changes of a card play over the card."""
+    alias, versions, used = get_voice_alias(card), _get_part(card, "versions", dict), {}
+    for point in _get_part(card, "version_timeline", list):
+        with suppress(AttributeError, ValueError):  # an empty or a damaged point
+            # Of two changes at one line, the later one counts.
+            used[get_style_timeline_index(point), str(point.get("from_uid"))] = point.get("version_id")
+    # A name with an alias speaks as the other name, unless its version says otherwise.
+    return {key for key in used.values() if isinstance(key, str) and isinstance(versions.get(key), dict)
+            and not (alias and get_voice_alias(get_voice_config_for_version(card, key)) == alias)}
+
+
+def has_voice_to_save(voice):
+    """Whether a voice is more than a preset that the user can pick again."""
+    return any(str(voice.get(field) or "").strip() for field in (
+        "description", "character_style", "default_style", "voice_presentation")) or voice_is_set(voice)
+
+
+def get_played_seed(voice):
+    """-> the seed that a voice renders with, in a form that "Use" accepts. -1 is a random one."""
+    if "seed" in voice and "seed" not in get_refused_fields(voice):
+        return voice["seed"]
+    try:
+        return int(voice.get("seed", -1))
+    except (TypeError, ValueError, OverflowError):
+        return -1
+
+
+def _get_versions_played_alone(char, card, selection):
+    """-> the saved versions that play without the card, so its seed is not theirs.
+
+    The narrator selection plays the versions that it chooses this way. A voice change plays its
+    version over the card, and that counts more. But a selection by gender or age leaves hardly
+    a line to the voice changes, so with `selection` as the new one of those, it does not."""
+    only_narration = selection in VERSION_SELECTIONS and get_narrator_selection(char, card) != "chapter"
+    in_changes = set() if only_narration else get_versions_in_changes(card)
+    return {key for key, value in _get_part(card, "versions", dict).items()
+            if isinstance(value, dict) and key not in in_changes and is_chosen_by_narration(char, card, key)}
+
+
+def get_version_seed(char, card, version_id):
+    """-> the seed that a saved version of a card plays with: its own, or the one on the card."""
+    version = card["versions"][version_id]
+    alone = "seed" in version or version_id in _get_versions_played_alone(char, card, get_narrator_selection(char, card))
+    return get_played_seed(version if alone else card)
+
+
+def get_card_with_seeds(char, card, new_seed, new_selection, seed=None):
+    """-> a card whose saved voices and versions keep their sound when the card gets a new seed (#3746).
+
+    One without a seed uses the seed on the card, so it gets the old one as its own. A version
+    that plays without the card stays as it is. For a character state in the place of the card,
+    `seed` is the one that the state plays with."""
+    seed = get_played_seed(card) if seed is None else seed
+    if str(seed) == str(new_seed):
+        return card
+    alone = _get_versions_played_alone(char, card, new_selection)
+    def get_with_seed(voice):
+        return {**voice, "seed": seed} if isinstance(voice, dict) and "seed" not in voice else voice
+    updated = dict(card)
+    if isinstance(card.get("candidates"), list):
+        updated["candidates"] = [get_with_seed(item) for item in card["candidates"]]
+    if isinstance(card.get("versions"), dict):
+        updated["versions"] = {key: value if key in alone else get_with_seed(value) for key, value in card["versions"].items()}
     return updated
 
 

@@ -43,9 +43,10 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from tts import (NARRATOR_SPELLINGS, VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias,
-                 get_voice_config_for_version, resolve_narrator_voice_config, voice_is_set)
-from voice_candidates import get_entry_with_current_candidate, get_refused_fields, get_voice_candidate, is_same_voice
+from tts import VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version
+from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_with_seeds, get_entry_with_current_candidate,
+                              get_narrator_selection, get_played_seed, get_versions_in_changes, get_voice_candidate,
+                              has_voice_to_save, is_chosen_by_narration, is_same_voice)
 from voice_collisions import get_person_key, is_one_voice, require_one_cast_voice_per_person
 from voice_config_store import (InvalidVoiceConfigError, VoiceConfigReadError, ensure_voice_config_storable,
                                 read_voice_config)
@@ -54,7 +55,7 @@ from voice_storage import (_lock_voice_library, translate_library_storage_errors
 from routers.voices import (_apply_book_voice_update, _get_stored_timeline, _refuse_reserved_delivery_version,
                             _require_versions_dict, _validate_consumed_description, _voice_asset_summary)
 from delivery_clips import is_delivery_version_id
-from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index
+from timeline_anchors import TIMELINE_KEYS
 from book_state_transaction import (ensure_book_state, get_book_fault_response,
                                     get_book_snapshot, get_book_snapshot_token)
 from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
@@ -319,45 +320,11 @@ def _get_kept_alias(char, card, voices, speakers):
         return None  # the aliases form a loop, or this one names the character itself
 
 
-# The options of "Narrator selection" on the Voices tab, with the words that the page shows.
-NARRATOR_SELECTIONS = {
-    "global": "Global", "focus": "Scene focus", "chapter": "Chapter", "character": "Character focus",
-    "gender": "Gender", "age": "Age", "gender_age": "Gender + age", "character_gender": "Character + gender",
-    "character_age": "Character + age", "character_gender_age": "Character + gender + age"}
-# The ones that choose among the narrator's own saved versions (tts.resolve_narrator_voice_config).
-VERSION_SELECTIONS = {"gender", "age", "gender_age", "chapter"}
-
-
-def _get_narrator_selection(char, card):
-    """-> the narrator selection that narration reads from this card; "global" is none."""
-    selection = (card or {}).get("narrator_strategy")
-    return selection if char in NARRATOR_SPELLINGS and isinstance(
-        selection, str) and selection in NARRATOR_SELECTIONS else "global"
-
-
 def _get_usable_versions(card):
     """-> (the saved versions that hold a voice, the character states). A damaged version is in neither."""
     usable = {key: value for key, value in ((card or {}).get("versions") or {}).items() if isinstance(value, dict)}
     return ({key: value for key, value in usable.items() if "persona_state" not in value},
             {key: value for key, value in usable.items() if "persona_state" in value})
-
-
-def _is_chosen_by_narration(char, card, version_id):
-    """Whether the narrator selection of a card chooses this version for some line. It then plays without the card."""
-    version = card["versions"][version_id]
-    line = {"narrator_version": version_id, "narrator_gender": version.get("gender"), "narrator_age_group": version.get("age_group")}
-    return not get_voice_alias(card) and resolve_narrator_voice_config(char, {char: card}, line)[char] == version
-
-
-def _get_versions_in_changes(card):
-    """-> the saved versions, also character states, that the voice changes of a card play over the card."""
-    alias, versions = get_voice_alias(card), card.get("versions") or {}
-    # Of two changes at one line, the later one counts.
-    used = {(get_style_timeline_index(point), str(point.get("from_uid"))): point.get("version_id")
-            for point in card.get("version_timeline") or [] if point}
-    # A name with an alias speaks as the other name, unless its version says otherwise.
-    return {key for key in used.values() if isinstance(versions.get(key), dict)
-            and not (alias and get_voice_alias(get_voice_config_for_version(card, key)) == alias)}
 
 
 def _get_versions_with_cast(current, cast_voice, selection):
@@ -380,43 +347,6 @@ def _get_versions_with_cast(current, cast_voice, selection):
     return versions, moved
 
 
-def _has_voice_to_save(voice):
-    """Whether a voice is more than a preset that the user can pick again."""
-    return voice_is_set(voice) or any(
-        str(voice.get(field) or "").strip() for field in ("character_style", "default_style", "voice_presentation"))
-
-
-def _get_seed(voice):
-    """-> the seed that a voice renders with, in a form that "Use" accepts. -1 is a random one."""
-    if "seed" in voice and "seed" not in get_refused_fields(voice):
-        return voice["seed"]
-    try:
-        return int(voice.get("seed", -1))
-    except (TypeError, ValueError):
-        return -1
-
-
-def _get_card_with_seeds(char, card, new_seed, new_selection):
-    """-> a card whose saved voices and versions keep their sound when the card gets a new seed.
-
-    One without a seed uses the seed on the card, so it needs the old one as its own. But a
-    version that the narrator selection chooses plays without the card, so it stays as it is,
-    unless a voice change uses it too. After a selection by gender or age, which leaves hardly a
-    line to the voice changes, that counts only when the new selection cannot choose it."""
-    seed = _get_seed(card)
-    if str(seed) == str(new_seed):
-        return card
-    def get_with_seed(voice):
-        return {**voice, "seed": seed} if isinstance(voice, dict) and "seed" not in voice else voice
-    only_narration = new_selection in VERSION_SELECTIONS and _get_narrator_selection(char, card) != "chapter"
-    in_changes = set() if only_narration else _get_versions_in_changes(card)
-    def plays_alone(key, value):
-        return isinstance(value, dict) and key not in in_changes and _is_chosen_by_narration(char, card, key)
-    return {**card, "candidates": [get_with_seed(item) for item in card.get("candidates") or []],
-            "versions": {key: value if plays_alone(key, value) else get_with_seed(value)
-                         for key, value in (card.get("versions") or {}).items()}}
-
-
 def _get_saved_voices(char, card, saved, moved_versions, cast_card):
     """-> the saved voices `saved` of a card, with the voice in use and each moved version among them (#3673).
 
@@ -424,18 +354,18 @@ def _get_saved_voices(char, card, saved, moved_versions, cast_card):
     the narrator selection chose it. One that nothing used joins as a voice change would play it.
     It keeps its name, because the list shows the id of a saved voice that has no date. A saved
     voice of the cast can have the same name, and then both stay."""
-    voices, in_changes = [(None, card)] if _has_voice_to_save(card) else [], _get_versions_in_changes(card)
+    voices, in_changes = [(None, card)] if has_voice_to_save(card) else [], get_versions_in_changes(card)
     for version_id in moved_versions:
-        chosen = _is_chosen_by_narration(char, card, version_id)
+        chosen = is_chosen_by_narration(char, card, version_id)
         if version_id in in_changes or not chosen:
             voices.append((version_id, get_voice_config_for_version(card, version_id)))
         if chosen:
             voices.append((version_id, {"type": "custom", **card["versions"][version_id]}))
-    theirs = [{"seed": _get_seed(cast_card), **item} for item in cast_card.get("candidates") or []]
+    theirs = [{"seed": get_played_seed(cast_card), **item} for item in cast_card.get("candidates") or []]
     for name, voice in voices:
         # "Use" gives a saved voice without a seed the one on the card.
-        heard = [{"seed": _get_seed(card), **item} for item in saved]
-        voice = {**voice, "seed": _get_seed(voice), "candidates": heard}
+        heard = [{"seed": get_played_seed(card), **item} for item in saved]
+        voice = {**voice, "seed": get_played_seed(voice), "candidates": heard}
         if name is None or name in {".", ".."} or re.search(r"[/\\]", name):  # "Use" sends the id as a part of the address
             saved = saved + get_entry_with_current_candidate(voice, any_preset=True)["candidates"][len(saved):]
             continue
@@ -459,7 +389,7 @@ def _add_cast_candidates(cfg, saved):
 
     The book's copy wins when both have an id, or when both sound the same and the user did
     not give each its own name."""
-    seed, added, active = {"seed": _get_seed(cfg)}, [], cfg.get("active_candidate")
+    seed, added, active = {"seed": get_played_seed(cfg)}, [], cfg.get("active_candidate")
     def is_same(own, item):
         return own["candidate_id"] == item["candidate_id"] or not (
             _is_named_by_user(own) and _is_named_by_user(item)) and is_same_voice({**seed, **own}, {**seed, **item})
@@ -496,7 +426,7 @@ def _get_alias_notes(char, before, after):
 def _get_version_notes(char, old, card, cast_selection):
     name, notes, moved = get_member_spelling_list([char]), [], []
     manual, states = _get_usable_versions(card)
-    selection, old_selection = _get_narrator_selection(char, card), _get_narrator_selection(char, old)
+    selection, old_selection = get_narrator_selection(char, card), get_narrator_selection(char, old)
     shown = NARRATOR_SELECTIONS[selection]
     if selection != cast_selection:
         wanted = NARRATOR_SELECTIONS[cast_selection]
@@ -532,12 +462,12 @@ def _get_change_notes(after, applied):
     """-> one note for all characters each, so that a large cast stays readable."""
     changes, states = [], []
     for char in applied:
-        name, used = get_member_spelling_list([char]), _get_versions_in_changes(after[char])
+        name, used = get_member_spelling_list([char]), get_versions_in_changes(after[char])
         manual = used & _get_usable_versions(after[char])[0].keys()
         if manual:
             changes.append(f"{name} ({get_member_spelling_list(sorted(manual))})")
         # The narrator has a note of its own when narration also chooses among the states.
-        if used - manual and _get_narrator_selection(char, after[char]) not in VERSION_SELECTIONS:
+        if used - manual and get_narrator_selection(char, after[char]) not in VERSION_SELECTIONS:
             states.append(name)
     notes = []
     if changes:
@@ -555,9 +485,9 @@ def get_cast_apply_notes(before, after, cast_voices, applied):
     saved book has no line list here."""
     return [note for char in applied for note in (
         *_get_alias_notes(char, before, after),
-        *_get_version_notes(char, _get_card_with_seeds(char, before.get(char) or {}, _get_seed(after[char]),
-                                                       _get_narrator_selection(char, after[char])),
-                            after[char], _get_narrator_selection(char, cast_voices.get(char))))
+        *_get_version_notes(char, get_card_with_seeds(char, before.get(char) or {}, get_played_seed(after[char]),
+                                                       get_narrator_selection(char, after[char])),
+                            after[char], get_narrator_selection(char, cast_voices.get(char))))
             ] + _get_change_notes(after, applied)
 
 
@@ -627,8 +557,8 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         # another spelling of the same person, ready flag, versions, voice/style
         # timelines and delivery-clip lines, and the seed the cast does not set.
         old = current_config.get(char) if isinstance(current_config.get(char), dict) else {}
-        if "seed" not in cfg and str(_get_seed(old)) != "-1":
-            cfg["seed"] = _get_seed(old)  # a cast voice without a seed does not clear it, as with "Use"
+        if "seed" not in cfg and str(get_played_seed(old)) != "-1":
+            cfg["seed"] = get_played_seed(old)  # a cast voice without a seed does not clear it, as with "Use"
         if old.get("age_group"):
             cfg["age_group"] = old["age_group"]  # of the character, not of the voice, so "Use" keeps it too
         if old.get("ready"):
@@ -637,13 +567,13 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
             cfg["style_timeline"] = copy.deepcopy(old["style_timeline"])
         if "delivery_lines" in old:
             cfg["delivery_lines"] = copy.deepcopy(old["delivery_lines"])
-        selection = _get_narrator_selection(char, cfg)
-        current = _get_card_with_seeds(char, old, _get_seed(cfg), selection if any(_get_usable_versions(cfg)) else "global")
+        selection = get_narrator_selection(char, cfg)
+        current = get_card_with_seeds(char, old, get_played_seed(cfg), selection if any(_get_usable_versions(cfg)) else "global")
         versions, moved = _get_versions_with_cast(current, cfg, selection)
         if selection in VERSION_SELECTIONS and not any(_get_usable_versions(cfg)) and any(
                 _get_usable_versions({"versions": versions})):
             selection = "global"  # the narrator of the cast must be heard, not a version of the book
-        if selection == "global" and {_get_narrator_selection(char, card) for card in (cfg, current)} != {"global"}:
+        if selection == "global" and {get_narrator_selection(char, card) for card in (cfg, current)} != {"global"}:
             cfg["narrator_strategy"] = "global"  # by name, because the page keeps the old option when a card has none
         if versions:
             cfg["versions"] = versions
@@ -669,7 +599,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         saved = _get_saved_voices(char, old, current.get("candidates") or [], moved, cfg)
         if saved:
             # The book's saved voices stay (#3673).
-            cfg = get_entry_with_current_candidate(_add_cast_candidates(cfg, saved), any_preset=_has_voice_to_save(cfg))
+            cfg = get_entry_with_current_candidate(_add_cast_candidates(cfg, saved), any_preset=has_voice_to_save(cfg))
         result_config[char] = cfg
     return result_config, list(cast_voices)
 
