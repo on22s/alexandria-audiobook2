@@ -58,9 +58,11 @@ def get_functions(name, tree):
 def get_import_time_code(name, tree):
     """Yield (identity key, node) for what else an import runs. Methods and functions are above."""
     for node in tree.body:
-        for item in node.body if isinstance(node, ast.ClassDef) else [node]:
-            if not isinstance(item, FUNCTIONS):
-                yield f'{name}.<import>', item
+        if isinstance(node, ast.ClassDef):
+            # The body of a class runs at import, also when nothing uses the class.
+            yield f'{name}.{node.name}', ast.Module([item for item in node.body if not isinstance(item, FUNCTIONS)], [])
+        elif not isinstance(node, FUNCTIONS):
+            yield f'{name}.<import>', node
 
 
 def walk_import_time_code(node):
@@ -141,14 +143,17 @@ def get_shared_fields():
 
 
 def get_state_writers(name, tree):
-    """Return the code outside the identity that writes a variable or a shared field that a render reads."""
+    """Return "code: target" where code outside the identity writes a variable or a shared field that a render reads.
+
+    A boundary function is outside the identity too, but it runs around every render.
+    """
     code, fields, writers = get_app_code(), get_shared_fields(), set()
     imports = list(get_loaded_modules(tree))
     modules = {bound for bound, module, attribute in imports if attribute is None and code.modules.get(module)}
     names = {bound for bound, module, attribute in imports if f'{module}.{attribute}' in code.found}
     names |= {key.partition('.')[2] for key in code.found if key.startswith(name + '.')}
     for key, node in (*get_functions(name, tree), *get_import_time_code(name, tree)):
-        if key in code.found or {key, key.rpartition('.')[0]} & code.boundaries:
+        if key in code.found:
             continue
         for target in get_changed_targets(node):
             if isinstance(target, ast.Name):
@@ -160,7 +165,7 @@ def get_state_writers(name, tree):
             else:
                 continue
             if is_shared:
-                writers.add(key)
+                writers.add(f'{key}: {ast.unparse(target)}')
     return writers
 
 
@@ -685,22 +690,58 @@ class ReviewTests(unittest.TestCase):
                    '_get_keyword_pattern', '_save_loaded_module_code', 'capture_tts_operation',
                    'ensure_local_tts_serialized', 'measure_tts_stage', 'CHAPTER_CONTEXT_PAIRS.values',
                    'SPEECH_BREAKS.replace', "SPEECH_BREAKS.replace('*', '').replace"}
-    # Code outside the identity that writes something the render reads.
+    # Code outside the identity that writes something the render reads, as "code: what it writes".
     STATE_WRITERS = {
         'Drops the engine or the settings, so that the next render gets new ones': (
-            'lora.lora_delete_model', 'lora.lora_promote_candidate', 'lora.lora_recover_checkpoint_swap',
-            'lora.lora_rollback_promotion', 'lora.lora_start_training', 'project.ProjectManager.invalidate_config_cache',
-            'project.ProjectManager.reset_engine', 'voices.generate_personas'),
+            'lora.lora_delete_model: project_manager.engine', 'lora.lora_promote_candidate: project_manager.engine',
+            'lora.lora_recover_checkpoint_swap: project_manager.engine',
+            'lora.lora_rollback_promotion: project_manager.engine',
+            'lora.lora_start_training: project_manager.engine',
+            'project.ProjectManager.invalidate_config_cache: self._config_cache',
+            'project.ProjectManager.invalidate_config_cache: self._config_mtime',
+            'project.ProjectManager.reset_engine: self.engine', 'voices.generate_personas: project_manager.engine'),
         'Keeps track of the external or the MLX engine, whose takes get no receipt': (
-            'tts.TTSEngine._ensure_external_executor', 'tts.TTSEngine._external_endpoint',
-            'tts.TTSEngine._get_mlx_client', 'tts.TTSEngine._next_external_url',
-            'tts.TTSEngine._submit_external', 'tts.TTSEngine.close_external'),
+            'tts.TTSEngine._ensure_external_executor: self._external_calls',
+            'tts.TTSEngine._ensure_external_executor: self._external_closed',
+            'tts.TTSEngine._ensure_external_executor: self._external_executor',
+            'tts.TTSEngine._ensure_external_executor: self._external_pool_lock',
+            'tts.TTSEngine._ensure_external_executor: self._gradio_clients',
+            'tts.TTSEngine._external_endpoint: self._external_client_next',
+            'tts.TTSEngine._external_endpoint: self._external_locks',
+            'tts.TTSEngine._external_endpoint: self._gradio_clients',
+            'tts.TTSEngine._get_mlx_client: self._mlx_client',
+            'tts.TTSEngine._next_external_url: self._external_next',
+            'tts.TTSEngine._submit_external: engine._external_calls',
+            'tts.TTSEngine._submit_external: self._external_calls',
+            'tts.TTSEngine.close_external: self._external_closed'),
         'Serves only the VRAM benchmark or the browser tests': (
-            'take_history_fixture.build_fixture_engine', 'tts.TTSEngine.enable_codec_compilation',
-            'tts.TTSEngine.set_sub_batch_size'),
+            'take_history_fixture.build_fixture_engine: engine._compile_codec_enabled',
+            'take_history_fixture.build_fixture_engine: engine._device',
+            'take_history_fixture.build_fixture_engine: engine._language',
+            'take_history_fixture.build_fixture_engine: engine._max_new_tokens',
+            'take_history_fixture.build_fixture_engine: engine._mode',
+            'take_history_fixture.build_fixture_engine: engine._speech_verification',
+            'take_history_fixture.build_fixture_engine: engine._synthesis_recovery',
+            'take_history_fixture.build_fixture_engine: engine._synthesis_windows',
+            'tts.TTSEngine.enable_codec_compilation: self._compile_codec_enabled',
+            'tts.TTSEngine.set_sub_batch_size: self._sub_batch_max_items'),
         'Sets the pronunciations of a preview or a restore check. Neither saves a take': (
-            'pronunciation.ensure_pronunciation_audition',),
-        'Points its own copy of the project manager at another book': ('voices._get_book_voice_manager',),
+            'pronunciation.ensure_pronunciation_audition: _audition_matcher',),
+        'Points its own copy of the project manager at another book': (
+            'voices._get_book_voice_manager: manager.chunks_path',
+            'voices._get_book_voice_manager: manager.voice_config_path'),
+        'Remembers which book, script or staged file belongs to the render': (
+            'project.ProjectManager._get_status_journal_locked: self._status_journal',
+            'project.ProjectManager._read_chunks: self._uids_backfilled',
+            'project.ProjectManager._read_chunks: self._uids_content_sha256',
+            'project.ProjectManager._read_chunks: self._uids_file_version',
+            'project.ProjectManager._save_chunks_locked: self._status_journal',
+            'project.ProjectManager._save_chunks_locked: self._uids_backfilled',
+            'project.ProjectManager._save_chunks_locked: self._uids_content_sha256',
+            'project.ProjectManager._save_chunks_locked: self._uids_file_version',
+            'project.ProjectManager.ensure_literal_render_inputs: self._literal_script_policy',
+            'project.ProjectManager.ensure_literal_render_inputs: self._literal_script_version',
+            'synthesis_workspace.ensure_synthesis_parent_output: _encoding_outputs'),
     }
 
     def test_every_boundary_still_stops_something(self):
@@ -792,15 +833,24 @@ class ReviewTests(unittest.TestCase):
                  "delattr(audio_validation, 'MAXIMUM_SECONDS_PER_SPEECH_UNIT')", 'del audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT',
                  'speech_policy.SPOKEN_SYMBOLS.clear()', "TABLE['&'] = 'x'", 'TABLE.update(value)', 'TTSEngine.level = 9.0',
                  "setattr(value, 'engine', None)")
-        places = {'%s': 'tuning.<import>', 'if value:\n    %s': 'tuning.<import>', 'class Tuning:\n    %s': 'tuning.<import>',
+        places = {'%s': 'tuning.<import>', 'if value:\n    %s': 'tuning.<import>', 'class Tuning:\n    %s': 'tuning.Tuning',
                   'def start():\n    %s': 'tuning.start', 'class Tuning:\n    def start(self):\n        %s': 'tuning.Tuning.start'}
         imports = 'import audio_validation, speech_policy\nfrom speech_policy import SPOKEN_SYMBOLS as TABLE\nfrom tts import TTSEngine\n'
         for place, key in places.items():
             for line in lines:
                 with self.subTest(line, key=key):
-                    self.assertEqual({key}, get_state_writers('tuning', ast.parse(imports + place % line)))
-        self.assertEqual({'tuning.start'}, get_state_writers('tuning', ast.parse(
-            'def start():\n    import audio_validation\n    ' + write)))
+                    writers = get_state_writers('tuning', ast.parse(imports + place % line))
+                    self.assertEqual([key], [writer.partition(': ')[0] for writer in writers])
+        self.assertEqual({'tuning.start: audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT'}, get_state_writers(
+            'tuning', ast.parse('def start():\n    import audio_validation\n    ' + write)))
+        for name, code, writer in (
+                ('speech_policy', "class New:\n    SPOKEN_SYMBOLS['&'] = 'x'", 'speech_policy.New: SPOKEN_SYMBOLS'),
+                ('audio_validation', 'class New:\n    global MAXIMUM_SECONDS_PER_SPEECH_UNIT\n    MAXIMUM_SECONDS_PER_SPEECH_UNIT = 9.0',
+                 'audio_validation.New: MAXIMUM_SECONDS_PER_SPEECH_UNIT'),
+                ('project', 'class ProjectManager:\n    def _read_chunks(self):\n        self.engine._language = value',
+                 'project.ProjectManager._read_chunks: self.engine._language')):
+            with self.subTest('in a covered file', code=code):
+                self.assertEqual({writer}, get_state_writers(name, ast.parse(code)))
         for line in ('level = audio_validation.MAXIMUM_SECONDS_PER_SPEECH_UNIT', 'level = 9.0', 'table = dict(TABLE)',
                      "setattr(value, 'level', 9.0)"):
             with self.subTest(line):

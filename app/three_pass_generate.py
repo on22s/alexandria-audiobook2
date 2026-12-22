@@ -77,7 +77,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
                           get_system_quote_analysis,
-                          is_segment_quality_accepted, validate_segment_for_controls,
+                          is_segment_quality_accepted, validate_segment_for_controls, is_turn_after_pause,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -2472,7 +2472,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         initial_outer_opener=quote_analysis.get("initial_outer_opener"),
         allow_open_end=bool(quote_analysis.get("final_depth")),
         unverified_parent=is_marks_split_unvouched(quote_analysis),
-        previous_tail=quote_analysis.get("previous_quote_tail", ""))
+        previous_tail=quote_analysis.get("previous_quote_tail", ""),
+        after_pause=is_turn_after_pause(quote_analysis))
     # split_failed_chunk strips the separator and both outside edges.
     # Anchor each half to its own edge, even for identical paragraphs.
     starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
