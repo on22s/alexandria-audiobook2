@@ -355,6 +355,8 @@ jobs:
         run: python -m unittest tests.test_legacy_attribution_audit tests.test_pipeline_repeat_scoring -v
       - name: Verify native Windows resource admission and mutation locks
         run: python -m unittest tests.test_task_resources -v
+      - name: Verify one Windows file identity for a path and its open file
+        run: python -m unittest tests.test_windows_file_identity -v
       - name: Verify native Windows export staging ownership and cleanup
         run: python -m unittest tests.test_export_staging -v
       - name: Verify native Windows adapter publication file flushing

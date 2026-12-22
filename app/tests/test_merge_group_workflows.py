@@ -37,7 +37,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8')
         self.assertIn("github.event_name == 'merge_group'", workflow)
 
-    def test_python_3_12_runs_the_linux_jobs_with_its_own_python(self):
+    def test_python_3_12_runs_every_job_with_its_own_python(self):
         workflows = ROOT / '.github/workflows'
         tests = (workflows / 'tests.yml').read_text(encoding='utf-8')
         versions = re.findall(r'(?m)^\s+python-version: (.+)$', tests)
@@ -45,13 +45,14 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         self.assertIn('python_version:\n        type: string\n        default: "3.10"\n', tests)
         caller = (workflows / 'python-3.12.yml').read_text(encoding='utf-8')
         # The job name keeps these checks apart from the required ones, and main always runs them.
-        self.assertRegex(caller, r'\n  python-3-12:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"\n      linux_only: true\n')
+        self.assertRegex(caller, r'\n  python-3-12:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"\n(?!      )')
         self.assertIn('\n  push:\n    branches: [main]\n', caller)
         self.assertIn('\npermissions:\n  contents: read\n', caller)
         self.assertRegex(caller, r'\nconcurrency:\n  group: python-3\.12-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true\n')
         # A renamed file would leave its pattern behind, and the run would stop without a message.
         watched = re.findall(r'(?m)^      - (\S+)$', caller)
         self.assertIn('app/take_code_identity.py', watched)
+        self.assertIn('app/windows_file_identity.py', watched)
         for pattern in watched:
             self.assertTrue(list(ROOT.glob(pattern)), pattern)
 

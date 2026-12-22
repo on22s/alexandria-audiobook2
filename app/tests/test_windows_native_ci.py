@@ -4954,6 +4954,7 @@ class NativeWindowsCiTests(unittest.TestCase):
         self.assertIn('assert sys.executable != sys._base_executable', workflow)
         self.assertIn('.native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py', workflow)
         self.assertIn('run: python -m unittest tests.test_export_staging -v', workflow)
+        self.assertIn('run: python -m unittest tests.test_windows_file_identity -v', workflow)
         self.assertIn('PYTHONPATH: .', workflow)
         self.assertFalse((SCRIPT.parent / 'test_windows_owner_native.py').exists())
 
