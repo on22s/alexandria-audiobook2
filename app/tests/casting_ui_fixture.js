@@ -249,6 +249,23 @@ const input = (el, value) => { el.value = value; el.dispatchEvent({type: 'input'
     env.get('collection').value = 'Collection'; env.get('match-collection').click(); await settle();
     env.get('collection-review').querySelector('button').click(); await settle();
     ok(!env.calls.some(call => call[1] === '/api/voice_library/apply'), 'declining a collection apply writes nothing');
+    // What a cast changed must stay readable: the page keeps each note, and no toast takes its place.
+    // Only when the user has left the collection, longer toasts tell it.
+    for (const leaves of [false, true]) {
+        const told = setup(), send = told.w.API.post;
+        told.w.showToast = (...toast) => told.toasts.push(toast);
+        told.w.API.post = async (url, body) => {
+            if (url !== '/api/voice_library/apply') { return send(url, body); }
+            if (leaves) { told.get('collection').value = ''; told.get('collection').dispatchEvent({type: 'change'}); }
+            return {count: 1, warnings: ['First note.', '<b>Second</b> note.']};
+        };
+        await told.w.loadCastingLibrary(); await settle();
+        told.get('collection').value = 'Collection'; told.get('match-collection').click(); await settle();
+        told.get('collection-review').querySelector('button').click(); await settle();
+        const notes = told.get('collection-review').querySelectorAll('[role="status"]');
+        eq(notes.map(note => note.textContent), leaves ? [] : ['First note.', '<b>Second</b> note.']);
+        eq(told.toasts, leaves ? [['First note.', 'warning', 10000], ['<b>Second</b> note.', 'warning', 10000]] : []);
+    }
     let releaseConfirm;
     env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
     env.get('collection-review').querySelector('button').click(); await settle();

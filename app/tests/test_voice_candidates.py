@@ -84,6 +84,18 @@ class CurrentCandidateTests(unittest.TestCase):
         self.assertEqual(updated["active_candidate"], updated["candidates"][1]["candidate_id"])
         self.assertNotEqual(updated["active_candidate"], "warm_tenor")
 
+    def test_each_saved_voice_has_its_own_id(self):
+        """A cast writes a seed into a saved voice, which keeps its id (#3673)."""
+        voice = {"type": "lora", "adapter_id": "alto"}
+        first = get_voice_candidate(voice)["candidate_id"]
+        entry = {**voice, "candidates": [{**voice, "candidate_id": first, "seed": 5}]}
+        for _ in range(2):
+            entry = get_entry_with_current_candidate({**entry, "seed": -1})
+            self.assertEqual([(first, 5), (first + "-2", -1)], [(item["candidate_id"], item["seed"]) for item in entry["candidates"]])
+            self.assertEqual(first + "-2", entry["active_candidate"])
+        taken = [{"candidate_id": name, "seed": 5, **voice} for name in (first, first + "-2")]
+        self.assertEqual(first + "-3", get_entry_with_current_candidate({**voice, "seed": -1, "candidates": taken})["active_candidate"])
+
     def test_a_seedless_candidate_with_another_adapter_is_another_voice(self):
         entry = {"type": "lora", "adapter_path": "lora_models/cool_baritone", "seed": 3,
                  "candidates": [{"type": "lora", "adapter_path": "lora_models/warm_tenor",

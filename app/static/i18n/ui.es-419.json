@@ -3082,7 +3082,7 @@
   "safety.casting.coverage_note": "Las etiquetas son palabras clave, no mediciones de audio. Las edades pueden solaparse; las combinaciones ausentes cuentan como cero dentro de cada libro en esta vista.",
   "safety.casting.fuzzy_guess": "Coincidencia aproximada: revisar",
   "safety.casting.playback_failed": "Falló la reproducción de la vista previa. La cola se detuvo.",
-  "safety.casting.replace_voices": "¿Reemplazar las voces de los personajes seleccionados en el libro activo? Sus candidatas guardadas se conservan. La voz que cada uno tiene ahora se suma a ellas, salvo que sea una voz predefinida sin persona ni texto escrito.",
+  "safety.casting.replace_voices": "¿Reemplazar las voces de los personajes seleccionados en el libro activo? Sus candidatos guardados se conservan. La voz que cada personaje tiene ahora se suma a ellos, salvo que sea una voz predefinida sin persona ni texto escrito.",
   "safety.casting.restore_before_cast": "Restaura esta voz de la Papelera antes de agregarla a un reparto guardado.",
   "safety.casting.restore_before_use": "Restaura esta voz de la Papelera antes de usarla.",
   "safety.casting.restore_before_use_library": "Restaura esta voz antes de usarla desde la biblioteca de selección.",

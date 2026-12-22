@@ -4,6 +4,7 @@ Every test sends the real request, to the open book and to saved books. All name
 and voices are synthetic.
 """
 import errno
+import itertools
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from tests import test_voice_collisions as collisions
 from tests.test_voice_collisions import clone, custom, english, ensemble, lora
 from tts import get_chunk_render_voice_selection, get_resolved_speaker
 import utils
+from voice_candidates import get_voice_candidate
 
 ERIC, RYAN, TENOR, BASS = custom("Eric"), custom("Ryan"), lora("tenor"), lora("bass")
 STATE = "state_" + "a" * 24
@@ -152,6 +154,32 @@ class SavedVoiceTests(ApplyCase):
             self.assertEqual(ids(card)[3], card["active_candidate"])
         self.assert_cards(own, member, check)
 
+    def test_a_voice_that_the_book_has_is_not_listed_twice(self):
+        """The app makes the ids "design-..." and "casting-...", and uses the id of an adapter. Any other id is a name."""
+        alto = lora("alto")
+        for own, cast, expected in (
+                (saved("design-1", alto), saved("alto", alto), ["design-1"]),
+                (saved("mine", alto), saved("casting-1", {**alto, "seed": 7}), ["mine"]),
+                (saved("mine", alto), saved("design-1", alto), ["mine"]), (saved("alto", alto), saved("calm", alto), ["alto"]),
+                (saved("mine", alto), saved("calm", alto), ["mine", "calm"]),
+                (saved("mine", alto), saved("mine", alto), ["mine"]),
+                (saved("design-1", alto), saved("design-2", {**alto, "seed": 8}), ["design-1", "design-2"]),
+                (saved("design-1", alto), saved("design-2", BASS), ["design-1", "design-2"])):
+            member = {**TENOR, "active_candidate": "tenor", "candidates": [cast, saved("tenor", TENOR)]}
+            with self.subTest(own=own, cast=cast):
+                self.assert_cards({**ERIC, "seed": 7, "candidates": [own]}, member, lambda card, expected=expected: self.assertEqual(
+                    ([*expected, "tenor"], "tenor"), (ids(card), card["active_candidate"])))
+
+    def test_the_marker_follows_a_voice_that_the_book_has(self):
+        for voice in (RYAN, TENOR):
+            member = {**voice, "active_candidate": "design-c", "candidates": [saved("design-c", voice)]}
+            with self.subTest(voice=voice):
+                self.assert_cards({**ERIC, "candidates": [saved("mine", voice)]}, member, lambda card: self.assertEqual(
+                    (["mine"], "mine"), (ids(card), card["active_candidate"])))
+        member = {**RYAN, "active_candidate": "design-c", "candidates": [saved("design-c", RYAN), saved("design-d", BASS)]}
+        self.assert_cards({**ERIC, "candidates": [saved("mine", BASS)]}, member, lambda card: self.assertEqual(
+            (["mine", "design-c"], "design-c"), (ids(card), card["active_candidate"])))
+
     def test_a_second_apply_changes_nothing(self):
         self.write_library(anna={**TENOR, "versions": {"old": BASS}})
         own = {**two_saved(), "seed": 5, "versions": {"old": clone("old.wav"), "mine": RYAN}}
@@ -228,15 +256,45 @@ class SavedVoiceTests(ApplyCase):
             with self.subTest(label):
                 self.assertEqual(state, voices["NARRATOR"]["versions"][STATE])
 
+    def get_statuses_after(self, mapping):
+        """Every line of the open book has audio -> the status of each one after the cast."""
+        path = self.root / "chunks.json"
+        path.write_text(json.dumps([{**chunk, "status": "done", "audio_path": f"voicelines/{chunk['id']}.wav"}
+                                    for chunk in json.loads(path.read_text(encoding="utf-8"))]), encoding="utf-8")
+        self.assertEqual(list(mapping), self.apply(mapping).json()["applied"])
+        return [chunk["status"] for chunk in json.loads(path.read_text(encoding="utf-8"))]
+
     def test_the_audio_of_a_voice_change_stays_when_the_card_gets_another_seed(self):
         self.write_library(anna={**TENOR, "seed": 7})
         self.open_book({"ANNA": {**BASS, "seed": 41, "versions": {"old": lora("alto")},
                                  "version_timeline": [{"from_index": 1, "version_id": "old"}]}}, ["ANNA", "ANNA"])
-        path = self.root / "chunks.json"
-        path.write_text(json.dumps([{**chunk, "status": "done", "audio_path": f"voicelines/{chunk['id']}.wav"}
-                                    for chunk in json.loads(path.read_text(encoding="utf-8"))]), encoding="utf-8")
-        self.assertEqual(["ANNA"], self.apply({"ANNA": "anna"}).json()["applied"])
-        self.assertEqual(["pending", "done"], [chunk["status"] for chunk in json.loads(path.read_text(encoding="utf-8"))])
+        self.assertEqual(["pending", "done"], self.get_statuses_after({"ANNA": "anna"}))
+
+    def test_a_voice_change_keeps_its_seed_after_every_narrator_selection(self):
+        # Each selection can choose every one of them.
+        alto, state = {**lora("alto"), "gender": "female", "age_group": "child"}, {
+            **lora("alto"), "gender": "male", "age_group": "adult", "persona_state": {"id": 1}}
+        free = {**lora("alto"), "gender": "other", "age_group": "elderly"}
+        cast = {"f": {**BASS, "gender": "female", "seed": 3}}
+        points = [{"from_index": 0, "version_id": "old"}, {"from_index": 1, "version_id": STATE}]
+        for selection in voice_library.NARRATOR_SELECTIONS:
+            own = {**BASS, "seed": 41, "narrator_strategy": selection, "versions": {"old": alto, STATE: state, "free": free},
+                   "version_timeline": points}
+            picks = selection in voice_library.VERSION_SELECTIONS
+            for new, versions, kept in (("global", {}, {"old", STATE}), ("gender", {}, {"old", STATE}), ("focus", cast, {"old", STATE}),
+                                        ("gender", cast, set() if picks and selection != "chapter" else {STATE})):
+                self.write_library(narrator={**TENOR, "seed": 7, "narrator_strategy": new, "versions": versions})
+                for label, _, voices in self.apply_everywhere({"NARRATOR": own}, ["NARRATOR"] * 2, {"NARRATOR": "narrator"}):
+                    with self.subTest(label, old=selection, new=new, versions=list(versions)):
+                        card = voices["NARRATOR"]
+                        self.assertEqual(kept | (set() if picks or "old" not in card["versions"] else {"free"}), {
+                            key for key, version in card["versions"].items() if version.get("seed") == 41})
+
+    def test_the_audio_of_a_voice_change_stays_after_the_selection_chapter(self):
+        self.write_library(narrator={**TENOR, "seed": 9})
+        self.open_book({"NARRATOR": {**BASS, "seed": 5, "narrator_strategy": "chapter", "versions": {"old": lora("alto")},
+                                     "version_timeline": [{"from_index": 1, "version_id": "old"}]}}, ["NARRATOR", "NARRATOR"])
+        self.assertEqual(["pending", "done"], self.get_statuses_after({"NARRATOR": "narrator"}))
 
     def test_the_seed_of_the_cast_replaces_the_one_of_the_book_also_when_it_is_random(self):
         for seed in (-1, "-1", 5):
@@ -272,8 +330,8 @@ class SavedVoiceTests(ApplyCase):
             with self.subTest(label):
                 self.assertEqual({"old": BASS, "calm": RYAN, "mine": clone("mine.wav"), STATE: state,
                                   "old (2)": clone("old.wav")}, voices["ANNA"]["versions"])
-                self.assertEqual(['The saved version "old" of "ANNA" now comes from the cast. This book\'s version stays as '
-                                  '"old (2)".'], warnings)
+                self.assertEqual(['The saved version "old" of "ANNA" now comes from the cast. The one that had this name stays '
+                                  'as "old (2)".'], warnings)
 
     def test_no_version_is_lost_to_a_name(self):
         long = "x" * 80
@@ -296,11 +354,32 @@ class SavedVoiceTests(ApplyCase):
     def test_two_casts_in_turn_do_not_fill_the_card(self):
         self.write_library(a={**TENOR, "versions": {"old": BASS}}, b={**TENOR, "versions": {"old": RYAN}})
         self.write_book({"ANNA": {**ERIC, "versions": {"old": clone("old.wav")}}}, ["ANNA"])
-        for member in "abababab":
-            self.assertEqual(200, self.apply({"ANNA": member}).status_code)
+        for member, new in zip("ababab", (BASS, RYAN) * 3, strict=True):
+            warnings = self.apply({"ANNA": member}).json()["warnings"]
+            self.assertEqual(new, self.read_voices()["ANNA"]["versions"]["old"])
         versions = self.read_voices()["ANNA"]["versions"]
-        self.assertEqual(["old", "old (2)", "old (3)", "old (4)"], sorted(versions))
-        self.assertEqual([RYAN, clone("old.wav"), BASS, RYAN], [versions[key] for key in sorted(versions)])
+        self.assertEqual({"old": RYAN, "old (2)": clone("old.wav"), "old (3)": BASS}, versions)
+        self.assertEqual(['The saved version "old" of "ANNA" now comes from the cast. The one that had this name stays as "old (3)".'],
+                         warnings)
+
+    def test_only_an_unused_copy_that_sounds_the_same_makes_room_for_the_version_of_the_cast(self):
+        point = [{"from_index": 0, "version_id": "old (2)"}]
+        for label, own, extra, cast, expected in (
+                ("the same", BASS, {}, BASS, {"old": BASS}), ("the seed of the card", {**BASS, "seed": 5}, {}, BASS, {"old": BASS}),
+                ("another seed", {**BASS, "seed": 6}, {}, BASS, {"old": BASS, "old (2)": {**BASS, "seed": 6}}),
+                ("another voice", RYAN, {}, BASS, {"old": BASS, "old (2)": RYAN}),
+                ("in a voice change", BASS, {"version_timeline": point}, BASS, {"old": BASS, "old (2)": BASS}),
+                ("a damaged version", 5, {}, 5, {"old": 5, "old (2)": 5})):
+            with self.subTest(label):
+                self.assert_cards({**ERIC, **extra, "seed": 5, "versions": {"old (2)": own}}, {**TENOR, "versions": {"old": cast}},
+                                  lambda card, expected=expected: self.assertEqual(expected, card["versions"]))
+        with self.subTest("a name of the user"):
+            self.assert_cards({**ERIC, "versions": {"calm": BASS}}, {**TENOR, "versions": {"old": BASS}},
+                              lambda card: self.assertEqual({"old": BASS, "calm": BASS}, card["versions"]))
+        with self.subTest("a name of the cast"):
+            own = {**BASS, "seed": 5}
+            self.assert_cards({**ERIC, "seed": 5, "versions": {"old (2)": own}}, {**TENOR, "versions": {"old": BASS, "old (2)": RYAN}},
+                              lambda card: self.assertEqual({"old": BASS, "old (2)": RYAN, "old (2) (2)": own}, card["versions"]))
 
     def test_a_state_of_the_book_wins_over_a_cast_version_with_its_id(self):
         state = {**clone("aged.wav"), "persona_state": {"n": 2}}
@@ -315,18 +394,49 @@ class SavedVoiceTests(ApplyCase):
         for label, warnings, voices in self.apply_everywhere({"ANNA": own}, ["ANNA"] * 4, {"ANNA": "anna"}):
             with self.subTest(label):
                 self.assertEqual([points[0], points[1], points[3]], voices["ANNA"]["version_timeline"])
-                self.assertEqual(['The voice changes of "ANNA" stay in this book. They use these saved versions: "mine".'],
+                self.assertEqual(['The voice changes of this book stay, with the saved versions that they use: "ANNA" ("mine").'],
                                  warnings)
 
-    def test_changes_to_an_age_voice_stay_without_a_message(self):
+    def test_changes_to_an_age_voice_are_told(self):
         own = {**ERIC, "versions": {STATE: {**RYAN, "persona_state": {"n": 2}}, "broken": 5},
                "version_timeline": [{"from_index": 1, "version_id": STATE}, {"from_index": 2, "version_id": None}]}
         self.write_library(anna={**TENOR, "versions": {"odd": 5}})
         for label, warnings, voices in self.apply_everywhere({"ANNA": own}, ["ANNA"] * 3, {"ANNA": "anna"}):
             with self.subTest(label):
-                self.assertEqual((own["version_timeline"], []), (voices["ANNA"]["version_timeline"], warnings))
+                self.assertEqual((own["version_timeline"], ['The character states of "ANNA" keep their own voices.']),
+                                 (voices["ANNA"]["version_timeline"], warnings))
                 # A damaged version stays, so that the user can repair the file.
                 self.assertEqual({**own["versions"], "odd": 5}, voices["ANNA"]["versions"])
+
+    def test_one_note_names_every_character_with_an_age_voice_that_is_heard(self):
+        aged, point = {STATE: {**RYAN, "persona_state": {"n": 2}}, "mine": BASS}, {"from_index": 1, "version_id": STATE}
+        names = ["ANNA", "BEN", "EVE", "GUS", "IDA", "Jose", "JOSE"]
+        book = {name: {**ERIC, "versions": aged, "version_timeline": [point]} for name in names}
+        book["BEN"]["version_timeline"] = []
+        book["EVE"]["version_timeline"] = [point, {**point, "version_id": "mine"}]  # the later one counts
+        book["GUS"]["version_timeline"] = [{**point, "from_uid": "a"}, {**point, "version_id": "mine", "from_uid": "b"}]
+        book["IDA"]["version_timeline"] = [{"from_index": 0, "version_id": "mine"}, point]
+        book["Jose"]["alias_of"] = "JOSE"  # it speaks as JOSE, whose states are heard
+        self.write_library(hero=TENOR)
+        for label, warnings, _ in self.apply_everywhere(book, names, dict.fromkeys(names, "hero")):
+            with self.subTest(label):
+                self.assertEqual([
+                    '"Jose" still speaks with the voice of "JOSE", because both names are one person.',
+                    'The voice changes of this book stay, with the saved versions that they use: "EVE" ("mine"), "GUS" ("mine"), '
+                    '"IDA" ("mine").', 'The character states of "ANNA", "GUS", "IDA", "JOSE" keep their own voices.'], warnings)
+
+    def test_a_large_cast_gets_one_note_that_names_everybody(self):
+        names = [f"P{n}" for n in range(25)]
+        versions = {STATE: {**RYAN, "persona_state": {"n": 2}}, "mine": BASS}
+        points = [{"from_index": 0, "version_id": STATE}, {"from_index": 1, "version_id": "mine"}]
+        self.write_library(hero=TENOR)
+        for label, warnings, _ in self.apply_everywhere({name: {**ERIC, "versions": versions, "version_timeline": points}
+                                                         for name in names}, names, dict.fromkeys(names, "hero")):
+            with self.subTest(label):
+                self.assertEqual([
+                    "The voice changes of this book stay, with the saved versions that they use: "
+                    + ", ".join(f'"{name}" ("mine")' for name in names) + ".",
+                    "The character states of " + ", ".join(f'"{name}"' for name in names) + " keep their own voices."], warnings)
 
 
 class DamagedFileTests(ApplyCase):
@@ -588,10 +698,31 @@ class AliasTests(ApplyCase):
             with self.subTest(label):
                 self.assert_told(voices, speakers, {"Jose": "jose"}, "Jose", ended)
 
+    def test_an_alias_to_an_accent_variant_stays(self):
+        self.write_library(jose=TENOR)
+        for char, other in (("Jose", "José"), ("José", "Jose"), ("JOSE", "José")):
+            with self.subTest(char=char, other=other):
+                self.assert_told({char: {**RYAN, "alias_of": other}, other: ERIC}, [char, other], {char: "jose"}, other,
+                                 f'"{char}" still speaks with the voice of "{other}", because both names are one person. '
+                                 f'Choose the same cast voice for "{other}" too.')
+
     def test_an_alias_to_itself_ends(self):
         self.write_library(ben=TENOR)
         self.assert_told({"BEN": {**RYAN, "alias_of": "BEN"}}, ["BEN"], {"BEN": "ben"}, "BEN",
                          '"Alias of" is now None for "BEN" (it was "BEN"), because this cast has a voice for "BEN".')
+
+    def test_the_order_of_the_mapping_decides_nothing(self):
+        self.write_library(jose=TENOR)
+        aliased = {**RYAN, "alias_of": "JOSE"}
+        for label, voices, aliases in (
+                ("the other name has no card", {"Jose": aliased}, {"Jose": "JOSE"}),
+                ("a loop", {"Jose": aliased, "JOSE": {**ERIC, "alias_of": "Jose"}}, {"JOSE": "Jose"}),
+                ("a chain", {"Jose": aliased, "JOSE": {**ERIC, "alias_of": "José"}}, {"Jose": "JOSE", "JOSE": "José"}),
+                ("a chain that ended nowhere", {"Jose": aliased, "JOSE": {**ERIC, "alias_of": "GHOST"}}, {"Jose": "JOSE"})):
+            for names in itertools.permutations(["Jose", "JOSE", "José"]):
+                for where, _, after in self.apply_everywhere(voices, ["Jose", "JOSE", "José"], dict.fromkeys(names, "jose")):
+                    with self.subTest(label, names=names, where=where):
+                        self.assertEqual(aliases, {name: card["alias_of"] for name, card in after.items() if "alias_of" in card})
 
     def test_audio_starts_when_the_cast_gives_every_spelling_one_voice(self):
         # "Jose" spoke as PEPE. Before #3714 it still did, and audio refused the pair.
@@ -621,14 +752,14 @@ class AliasTests(ApplyCase):
         with self.subTest("changes of the other name"):
             self.assert_told({"Jose": {**RYAN, "alias_of": "JOSE"}, "JOSE": {**ERIC, **changed}}, speakers, mapping, "JOSE",
                              '"Jose" still speaks with the voice of "JOSE", because both names are one person.',
-                             'The voice changes of "JOSE" stay in this book. They use these saved versions: "old".')
+                             'The voice changes of this book stay, with the saved versions that they use: "JOSE" ("old").')
 
     def test_a_version_that_ends_the_alias_is_told(self):
         self.write_library(jose=TENOR)
         own = {**RYAN, "alias_of": "JOSE", "versions": {"alone": {**BASS, "alias_of": ""}, "plain": BASS},
                "version_timeline": [{"from_index": 1, "version_id": "alone"}, {"from_index": 2, "version_id": "plain"}]}
         self.assert_told({"Jose": own, "JOSE": TENOR}, ["Jose", "JOSE"], {"Jose": "jose"}, "JOSE",
-                         'The voice changes of "Jose" stay in this book. They use these saved versions: "alone".')
+                         'The voice changes of this book stay, with the saved versions that they use: "Jose" ("alone").')
 
     def test_many_books_tell_each_message_in_its_own_row(self):
         self.write_library(ben=TENOR)
@@ -691,8 +822,8 @@ class NarratorTests(ApplyCase):
                     self.assertEqual([
                         f'The narrator selection "{label}" chooses among the saved versions of "NARRATOR". So that it chooses from '
                         'the cast\'s, these versions of the book are now saved candidates: "man", "old". The voice changes that '
-                        "used them are removed.", 'The voice changes of "NARRATOR" stay in this book. They use these saved '
-                        'versions: "man".'], warnings)
+                        "used them are removed.", 'The voice changes of this book stay, with the saved versions '
+                        'that they use: "NARRATOR" ("man").'], warnings)
 
     def test_a_preset_version_joins_the_saved_voices_too(self):
         own, member = {**ERIC, "seed": 5, "versions": {"old": RYAN, "plain": {"voice": "Vivian"}}}, {
@@ -703,6 +834,62 @@ class NarratorTests(ApplyCase):
                 self.assertIn('are now saved candidates: "old", "plain".', warnings[0])
                 self.assertNotIn("removed", warnings[0])
 
+    def test_a_version_that_leaves_the_card_is_saved_as_the_book_played_it(self):
+        """The narrator selection plays a version alone. A voice change plays it with the style and the seed of the card."""
+        point, member = [{"from_index": 1, "version_id": "man"}], {
+            **TENOR, "seed": 9, "narrator_strategy": "gender", "versions": {"f": {**self.OLD, "seed": 3}}}
+        alone, over = {**self.MAN, "seed": -1}, {**self.MAN, "character_style": "soft", "seed": 5}
+        own = {**lora("alto"), "character_style": "soft", "seed": 5}
+        for label, extra, expected in (
+                ("the selection", {"narrator_strategy": "gender"}, [alone]),
+                ("both", {"narrator_strategy": "gender", "version_timeline": point}, [over, alone]),
+                ("both, with Chapter", {"narrator_strategy": "chapter", "version_timeline": point}, [over, alone]),
+                ("a voice change", {"version_timeline": point}, [over]), ("nothing", {}, [over]),
+                ("another selection", {"narrator_strategy": "focus"}, [over]),
+                ("the selection of a name with an alias", {"narrator_strategy": "gender", "alias_of": "ANNA"}, [over])):
+            for where, _, card in self.apply_to_narrator({**own, **extra, "versions": {"man": self.MAN}}, member):
+                with self.subTest(label, where=where):
+                    self.assertEqual([own, *({key: value for key, value in voice.items() if key != "age_group"} for voice in expected)],
+                                     without_date(card["candidates"])[:-1])
+        # "Use" gives a saved voice without a seed the one on the card, so it is not the voice that the book played.
+        pool = {"candidates": [saved("bass", {key: value for key, value in over.items() if key not in ("seed", "age_group")})]}
+        for seed, count in ((7, 4), (5, 3), (None, 3)):
+            for where, _, card in self.apply_to_narrator({**own, **pool, "versions": {"man": {
+                    **self.MAN, **({} if seed is None else {"seed": seed})}}}, {**member, "seed": 5}):
+                with self.subTest("a saved voice without a seed", seed=seed, where=where):
+                    self.assertEqual((count, seed or 5), (len(card["candidates"]), card["candidates"][count - 2].get("seed", 5)))
+        same = {**self.MAN, "character_style": "soft", "seed": 5}
+        for where, _, card in self.apply_to_narrator(
+                {**own, "narrator_strategy": "gender", "version_timeline": point, "versions": {"man": same}}, member):
+            with self.subTest("both sound the same", where=where):
+                self.assertEqual(3, len(card["candidates"]))
+
+    def test_use_brings_the_version_of_the_narrator_selection_back(self):
+        self.write_library(narrator={**TENOR, "seed": 9, "narrator_strategy": "gender", "versions": {"f": self.OLD}})
+        self.write_book({"NARRATOR": {**BASS, "character_style": "soft", "seed": 5, "narrator_strategy": "gender",
+                                      "versions": {"man": {"voice": "Vivian", "gender": "male"}}}}, ["NARRATOR"])
+        self.assertEqual(200, self.apply({"NARRATOR": "narrator"}).status_code)
+        mine, = (item["candidate_id"] for item in self.read_voices()["NARRATOR"]["candidates"] if item.get("voice") == "Vivian")
+        with collisions.api_client(voice_routes.router) as client:
+            self.assertEqual(200, client.post(f"/api/voices/NARRATOR/candidates/{mine}/select", json={}).status_code)
+        card = self.read_voices()["NARRATOR"]
+        self.assertEqual(("custom", "Vivian", -1, None), (
+            *map(card.get, ("type", "voice", "seed")), card.get("character_style")))
+
+    def test_use_tells_two_seeds_of_one_voice_apart(self):
+        """The book had the voice in its list without a seed. "Use" gave it the one on the card, but narration played it with none."""
+        man = {"type": "custom", "voice": "Vivian", "gender": "male"}
+        mine = get_voice_candidate(man, any_preset=True)
+        self.write_library(narrator={**TENOR, "seed": 9, "narrator_strategy": "gender", "versions": {"f": self.OLD}})
+        self.write_book({"NARRATOR": {**BASS, "seed": 5, "narrator_strategy": "gender", "candidates": [mine], "versions": {"man": man}}},
+                        ["NARRATOR"])
+        self.assertEqual(200, self.apply({"NARRATOR": "narrator"}).status_code)
+        with collisions.api_client(voice_routes.router) as client:
+            for candidate_id, seed in ((mine["candidate_id"], 5), (mine["candidate_id"] + "-2", -1)):
+                self.assertEqual(200, client.post(f"/api/voices/NARRATOR/candidates/{candidate_id}/select", json={}).status_code)
+                card = self.read_voices()["NARRATOR"]
+                self.assertEqual(("Vivian", seed), (card["voice"], card["seed"]))
+
     def test_character_states_beside_the_versions_of_the_cast_are_told(self):
         state = {**self.OLD, "persona_state": {"n": 1}}
         member = {**TENOR, "narrator_strategy": "gender", "versions": {"man": self.MAN}}
@@ -712,6 +899,14 @@ class NarratorTests(ApplyCase):
                 self.assertEqual("old.wav", self.get_narration(card)[1])
                 self.assertEqual(['The character states of "NARRATOR" stay in this book, and the narrator selection "Gender" also '
                                   "chooses among them."], warnings)
+
+    def test_the_note_about_character_states_does_not_repeat_the_one_of_the_narrator(self):
+        own = {**ERIC, "versions": {STATE: {**self.OLD, "persona_state": {"n": 1}}},
+               "version_timeline": [{"from_index": 1, "version_id": STATE}]}
+        for selection, versions, told in (("gender", {"man": self.MAN}, False), ("gender", {}, True), ("focus", {"man": self.MAN}, True)):
+            for where, warnings, _ in self.apply_to_narrator(own, {**TENOR, "narrator_strategy": selection, "versions": versions}):
+                with self.subTest(where, selection=selection, versions=list(versions)):
+                    self.assertEqual(told, 'The character states of "NARRATOR" keep their own voices.' in warnings)
 
     def test_only_the_narrator_has_a_narrator_selection(self):
         member = {**TENOR, "narrator_strategy": "gender"}

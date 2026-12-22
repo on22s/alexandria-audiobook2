@@ -156,7 +156,10 @@ def get_entry_with_current_candidate(entry, now=None, *, any_preset=False):
     saved = min((item for item in candidates if is_same_voice(item, entry)),
                 key=lambda item: item.get("candidate_id") != entry.get("active_candidate"), default=None)
     if saved is None:
-        saved = {**candidate, "saved_at": get_saved_at(now)}
+        # A cast writes the seed of the card into a saved voice (#3673), so another voice can have this id.
+        taken, name = {item.get("candidate_id") for item in candidates}, candidate["candidate_id"]
+        free = next(new for new in (name, *(f"{name}-{n}" for n in range(2, len(taken) + 3))) if new not in taken)
+        saved = {**candidate, "candidate_id": free, "saved_at": get_saved_at(now)}
         candidates.append(saved)
     updated["candidates"] = candidates
     updated["active_candidate"] = saved["candidate_id"]
