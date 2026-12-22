@@ -94,6 +94,9 @@ DEP002 = [
     "msgpack",
     "multidict",
     "fsspec",
+    "certifi",
+    "brotli",
+    "setuptools",
     # Pinned so qwen-tts's unpinned gradio cannot drift (#2710).
     "gradio",
     # Loaded by name at run time: spacy.load("en_core_web_sm") and
@@ -110,6 +113,10 @@ DEP002 = [
     # qwen_runtime.py, which deptry does not parse.
     "nvidia-ml-py",
     "cuda-bindings",
+    # Security floors for transitive dependencies in requirements-experiments.txt.
+    "aiohttp",
+    "hydra-core",
+    "soupsieve",
 ]
 DEP003 = [
     # Installed per platform by torch.js and install.js, never from

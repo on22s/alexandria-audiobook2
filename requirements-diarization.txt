@@ -13,3 +13,6 @@
 # accepted its terms at:
 # https://huggingface.co/pyannote/speaker-diarization-community-1
 pyannote.audio>=4,<5
+
+# Security floor for a transitive dependency of pyannote.audio.
+aiohttp>=3.14.4

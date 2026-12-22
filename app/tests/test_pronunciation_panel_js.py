@@ -66,6 +66,22 @@ const dateRow=document.getElementById('date-order-row');dateRow.hidden=true;cont
 const datePosts=posts.length;await context.saveDateOrder();assert.equal(posts.length,datePosts);
 ''')
 
+    def test_a_refused_audition_is_shown_in_the_users_language(self):
+        # #3413: generation and the audition refuse a person with two saved voices with one message.
+        core, spanish = (json.dumps(str(STATIC/path)) for path in ('js/app-core.js', 'i18n/ui.es-419.json'))
+        self.run_js(r'''
+const core=fs.readFileSync(__CORE__,'utf8');vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),context);
+const messages=JSON.parse(fs.readFileSync(__SPANISH__,'utf8')),refuse=body=>{context.fetch=async()=>({ok:false,status:409,json:async()=>body});return context.auditionPronunciation('original').then(()=>toasts.at(-1)[0]);};
+run('uiCatalogs').set('es-419',{meta:{review_status:{all:'machine-draft',safety:'not-reviewed'}},messages});
+await context.loadPronunciationPanel();await context.previewPronunciationPanel();document.getElementById('pronunciation-line').value='0';document.getElementById('pronunciation-audition-original').value='Rom';
+const split={detail:'English text',message_key:'error.voice.person_voices_differ',message_values:{people:'"Jose", "JOSE"'}};
+const clip={detail:'English text',message_key:'error.generation.delivery_clips_unusable',message_values:{lines:'English lines'},data:{delivery_problems:{0:[{speaker:'Hero',clip:'whisper',reason:'file_missing'}]}}};
+assert((await refuse(split)).endsWith('Details: English text'));assert((await refuse(clip)).endsWith('Details: English text'));assert((await refuse({detail:[{msg:'too long'}]})).endsWith('Details: Audition refused (409).'));
+context.applyUiLocale('es-419');
+assert((await refuse(split)).includes(messages[split.message_key].replace('{people}','"Jose", "JOSE"')));
+const shown=await refuse(clip);assert(shown.includes(messages['delivery.reason.file_missing']),shown);assert(!shown.includes('English'),shown);
+'''.replace('__CORE__', core).replace('__SPANISH__', spanish))
+
     def test_late_date_order_reply_cannot_paint_or_save_after_book_switch(self):
         # #1805: Book A's pending date-order load resolves after the switch to B.
         self.run_js(r'''
