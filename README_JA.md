@@ -347,7 +347,7 @@ export ALEXANDRIA_ALLOWED_ORIGINS=https://audiobooks.example.com
 
 ## 貢献
 
-PR の宛先は `on22s/alexandria-audiobook2` の `main` です。コミット前に `./ready.sh` を実行します。これは派生ファイルを再生成してリリース検証を行い、新規チェックアウトの Git hooks も設定します。派生ファイルの競合は手作業で統合せず、`.gitattributes` と post-merge hook の再生成経路に従います。測定値と解釈は別々に記述し、GOALS / RECIPES を変更する前に `CLAUDE.md` の規則 19–26 を確認してください。構成と全 API は [英語 README](README.md#project-structure)にあります。
+PR の宛先は `on22s/alexandria-audiobook2` の `main` です。コミット前に `./ready.sh` を実行します。これは派生ファイルを再生成してリリース検証を行い、新規チェックアウトの Git hooks も設定します。派生ファイルの競合は手作業で統合せず、`.gitattributes` と post-merge hook の再生成経路に従います。測定値と解釈は別々に記述し、GOALS / RECIPES を変更する前に `CLAUDE.md` の規則 19–26 を確認してください。AI エージェントも PR を送れます。[AI エージェント向けの手順（英語）](.github/CONTRIBUTING.md#directions-for-ai-agents)に従ってください。構成と全 API は [英語 README](README.md#project-structure)にあります。
 
 ## 謝辞
 
