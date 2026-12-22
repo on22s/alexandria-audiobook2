@@ -1538,6 +1538,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         # Whether a tag has the ``hidden`` attribute, whether that took words
         # from the chapter, and whether a start tag ended a part of a ruby.
         self.has_hidden = self.hidden_text_removed = self.ruby_part_ended = False
+        # For the import report: the outermost hidden elements.
+        self.hidden_elements, self.first_hidden_location = 0, None
         self._labels = ForeignLabelSpacing(html=True)
 
     def _get_flow_tag(self, tag):
@@ -1677,6 +1679,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             if hidden and self._hidden_depth is None:
                 self._hidden_depth = len(self._open)
                 self._hidden_by_aria = is_aria_hidden(attrs)
+                self.hidden_elements += 1
+                self.first_hidden_location = self.first_hidden_location or f'line {self.getpos()[0]}, <{tag}>'
             self._positions.setdefault(tag, []).append(len(self._open))
             if foreign and tag in _HTML_INTEGRATION_POINTS and (
                     tag != 'annotation-xml' or (dict(attrs).get('encoding') or '').lower()
@@ -1689,6 +1693,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             if self._positions.get('svg') and tag not in HTML_VOID_TAGS and not self._positions.get('ruby'):
                 self._labels.start_element(len(self._open), '', tag)
             self.on_start(self._get_flow_tag(tag), attrs)
+        else:
+            self.on_hidden_start(tag, attrs)
 
     def handle_endtag(self, tag):
         if self._xhtml:
@@ -1723,6 +1729,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     # The importer consumes the same events directly, retaining anchor offsets.
     def on_start(self, tag, attrs):
         self.parts.append('<aa2-foreign>' if tag == 'aa2-foreign' else self.get_starttag_text())
+
+    def on_hidden_start(self, tag, attrs):
+        """Ignore a start tag in a hidden element. The importer reports its anchors."""
 
     def on_end(self, tag):
         self.parts.append(f'</{tag}>')

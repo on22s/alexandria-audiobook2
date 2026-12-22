@@ -87,14 +87,15 @@ own rule since #3304. Script extraction, read-aloud and `load_epub` share it:
   word. Read-aloud follows the XML nesting instead. It refuses the export when its text
   and the script differ.
 
-The report has no row for hidden text in these media types. When all text of a book is
-hidden, `load_epub` refuses it with the same message as for XHTML.
+The report counts the hidden elements of these media types in the same `hidden_content`
+row. When all text of a book is hidden, `load_epub` refuses it with the same message as
+for XHTML.
 
 `omitted_elements` counts outermost hidden elements that can omit text; a
 hidden void element (`<br hidden>`, `<img hidden>`) is not counted because it
 omits no text. `content_policy` names `html_hidden_not_spoken` only when hidden
-omission actually applied to an included resource, so a hidden-free or
-non-XHTML import keeps the previous policy string unchanged.
+omission actually applied to an included resource, so a hidden-free import keeps
+the previous policy string unchanged.
 For a document the shared predicate accepts, `load_epub` decides hidden
 regions from the same raw-XML Expat walk the extraction pass uses, never from
 `ebooklib`'s HTML reserialization (which lowercases attribute names and applies

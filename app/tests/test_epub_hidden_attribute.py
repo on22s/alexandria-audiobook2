@@ -413,9 +413,8 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
     def test_malformed_text_html_omits_hidden_text(self):
         # Every document below is HTML soup, not well-formed XML. The HTML
         # tokenizer ends each hidden element where a browser ends it (#3304),
-        # and a div without its end tag hides nothing.
-        # Extraction's report covers only the XHTML cut, so it has no
-        # hidden_content row here.
+        # and a div without its end tag hides nothing. The report counts only
+        # the elements that hide something.
         cases = [
             ('unclosed_hidden_div',
              '<p>Before.</p><div hidden=""><p>Unclosed child</div><p>After.</p>',
@@ -447,8 +446,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 text, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(expected, text)
-                self.assertEqual([], [r for r in report['rows']
-                                      if r['kind'] == 'hidden_content'])
+                self.assertEqual([] if name == 'unclosed_hidden_at_eof' else [1],
+                                 [r['omitted_elements'] for r in report['rows']
+                                  if r['kind'] == 'hidden_content'])
                 self.assertEqual(' '.join(expected.split()), _normalised(_load_bytes(raw)))
 
         # Hidden-free malformed documents are unchanged too.
@@ -534,8 +534,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 text, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(expected, text)
-                self.assertEqual([], [row for row in report['rows']
-                                      if row['kind'] == 'hidden_content'])
+                self.assertEqual([] if name.startswith('bare_') else [1],
+                                 [row['omitted_elements'] for row in report['rows']
+                                  if row['kind'] == 'hidden_content'])
                 self.assertEqual(' '.join(expected.split()), _normalised(_load_bytes(raw)))
                 if not name.startswith('bare_'):
                     book = make_epub(body, media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
@@ -1098,20 +1099,23 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('line 5, <p>', row['first_location'])
         self.assertNotIn(secret, json.dumps(report, ensure_ascii=False))
 
-        # text/html omits the same text in the tokenizer (#3304), which the
-        # report does not record.
-        raw_html = make_epub(body, media_type='text/html', toc_links=[])
-        text_html, report_html = extract_epub_text(
-            'synthetic.epub', archive_bytes=raw_html, include_report=True)
-        self.assertEqual('Seen first.\n\nSeen last.', text_html)
-        self.assertEqual([], [r for r in report_html['rows']
-                              if r['kind'] == 'hidden_content'])
+        # text/html omits the same text in the tokenizer, with the same row.
+        # A hidden void element holds no text, so neither counts it.
+        for extra in ('', '<p>A<br hidden=""/>B.</p>', '<p aria-hidden="true">Aria.</p>'):
+            with self.subTest(extra=extra):
+                reports = [extract_epub_text('synthetic.epub', include_report=True, archive_bytes=make_epub(
+                    body + extra, media_type=media_type, toc_links=[]))[1]
+                    for media_type in ('application/xhtml+xml', 'text/html')]
+                rows, rows_html = ([r for r in one['rows'] if r['kind'] == 'hidden_content'] for one in reports)
+                self.assertEqual(rows, rows_html)
+                self.assertEqual(3 if 'aria' in extra else 2, rows_html[0]['omitted_elements'])
+                self.assertEqual(reports[0]['content_policy'], reports[1]['content_policy'])
+                self.assertNotIn(secret, json.dumps(reports[1], ensure_ascii=False))
 
     def test_content_policy_claims_hidden_only_when_omission_applied(self):
-        # Review 7 finding 5: the policy line is emitted only when the XHTML
-        # cut omitted hidden text from an included resource. A hidden-free
-        # book keeps origin/main's exact content_policy, and so does a
-        # text/html book, whose tokenizer hides the text (#3304).
+        # Review 7 finding 5: the policy line is emitted only when hidden text
+        # was omitted from an included resource. A hidden-free book keeps
+        # origin/main's exact content_policy.
         origin_main_policy = ('spine_order; style_script_title_not_spoken; '
                               'navigation_document_not_spoken; no_front_back_matter_exclusion')
         hidden_body = '<p>One.</p><p hidden="x">Secret.</p>'
@@ -1126,15 +1130,12 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             'synthetic.epub',
             archive_bytes=make_epub(hidden_body, media_type='text/html', toc_links=[]),
             include_report=True)
-        self.assertEqual(origin_main_policy, text_html['content_policy'])
-        self.assertEqual([], [r for r in text_html['rows'] if r['kind'] == 'hidden_content'])
-
         _text, hidden_xhtml = extract_epub_text(
             'synthetic.epub', archive_bytes=make_epub(hidden_body, toc_links=[]),
             include_report=True)
-        self.assertIn('html_hidden_not_spoken', hidden_xhtml['content_policy'])
-        self.assertEqual(1, len([r for r in hidden_xhtml['rows']
-                                 if r['kind'] == 'hidden_content']))
+        for report in (hidden_xhtml, text_html):
+            self.assertIn('html_hidden_not_spoken', report['content_policy'])
+            self.assertEqual(1, len([r for r in report['rows'] if r['kind'] == 'hidden_content']))
 
     def test_navigation_targets_inside_hidden_subtree_are_reported_and_not_inserted(self):
         body = (
@@ -1178,18 +1179,16 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual('insert_navigation_label', by_frag['dup']['reason'])
         self.assertEqual('insert_navigation_label', by_frag['vis']['reason'])
 
-        # text/html reads the same words and inserts the same labels (#3304).
-        # Its tokenizer never sees a hidden target, so the report calls that
-        # target unresolved, as it does for aria-hidden.
+        # text/html reads the same words, inserts the same labels and gives the
+        # same reasons (#3304).
         raw_html = make_epub(body, media_type='text/html', toc_links=toc_links)
         text_html, report_html = extract_epub_text(
             'synthetic.epub', archive_bytes=raw_html, include_report=True)
         self.assertEqual(text, text_html)
         by_frag_html = {r['fragment']: r for r in report_html['rows']
                         if r['kind'] == 'navigation_target'}
-        for fragment in ('h-self', 'h-desc', 'h-name'):
-            self.assertEqual('unresolved_anchor', by_frag_html[fragment]['reason'])
-            self.assertIsNone(by_frag_html[fragment]['position'])
+        self.assertEqual({fragment: row['reason'] for fragment, row in by_frag.items()},
+                         {fragment: row['reason'] for fragment, row in by_frag_html.items()})
 
     def test_load_epub_decides_hidden_from_the_xml_walk_not_an_html_scan(self):
         # `load_epub` no longer guesses the document root from an HTML parser;
