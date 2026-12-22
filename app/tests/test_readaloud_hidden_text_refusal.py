@@ -14,21 +14,22 @@ from tests.test_epub_readaloud_title_prefix import (
     XHTML_NS, _aligned_rows, _build, _chapter, _make_epub, _script_entries)
 
 MEDIA_TYPES = ('application/xhtml+xml', 'text/html')
-NEW_SCRIPT = 'or import the book again and generate a new script.'
+NEW_SCRIPT = ('If an older version of the app imported this book, '
+              'you can also import it again and generate a new script.')
 
 
 def _whole(first, last=None):
     which, those = ((f'chunk {first}', 'that chunk') if last is None
                     else (f'chunks {first} to {last}', 'those chunks'))
     return (f' The EPUB hides the words in audio {which}, so the export leaves them out. '
-            f'Delete {those}, {NEW_SCRIPT}')
+            f'Delete {those}. {NEW_SCRIPT}')
 
 
 def _part(words, first, last=None):
     which, those, whose = ((f'chunk {first}', 'that chunk', 'its') if last is None
                            else (f'chunks {first} to {last}', 'those chunks', 'their'))
     return (f' The EPUB hides {words!r} in audio {which}, so the export leaves it out. '
-            f'Take it out of {those} and generate {whose} audio again, {NEW_SCRIPT}')
+            f'Take it out of {those} and generate {whose} audio again. {NEW_SCRIPT}')
 
 
 def _book(chapters, media_type):

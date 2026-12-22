@@ -1449,7 +1449,8 @@ def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries
             words = words[:6] + ['...'] + words[-6:]
         note = (f"{' '.join(words)!r} in audio {chunks}, so the export leaves it out. "
                 f"Take it out of {those} and generate {whose} audio again")
-    return f" The EPUB hides {note}, or import the book again and generate a new script."
+    return (f" The EPUB hides {note}. If an older version of the app imported this book, "
+            "you can also import it again and generate a new script.")
 
 
 def get_word_alignment_score(source_words, script_words):
