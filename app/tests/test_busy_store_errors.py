@@ -238,7 +238,7 @@ class BusyStoreTests(unittest.TestCase):
                 self.assertEqual({'status': 'saved', 'cast': 'series',
                                   'saved': {'cast': [], 'shared': []}}, response.json())
 
-    def test_label_read_denial_warns_but_validation_refusal_propagates(self):
+    def test_label_read_denial_and_validation_refusal_warn(self):
         with library_client() as (root, client):
             library = root / 'library.json'
             before = library.read_bytes()
@@ -249,9 +249,12 @@ class BusyStoreTests(unittest.TestCase):
                 with patch.object(core, 'open', side_effect=denial, create=True):
                     return remember(*args)
 
-            with patch.object(voice_library, '_remember_applied_labels', side_effect=HTTPException(409, 'invalid')):
-                with self.assertRaises(HTTPException):
-                    voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            # The voices are saved by now, so a refusal here must not hide which books changed (#3719).
+            with patch.object(voice_library, '_remember_applied_labels', side_effect=HTTPException(409, 'invalid')), \
+                    self.assertLogs(voice_library.logger, 'WARNING') as logs:
+                warning, = voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            self.assertTrue(warning.endswith('could not be saved. invalid'), warning)
+            self.assertIn('invalid', logs.output[0])
             with patch.object(voice_library, '_remember_applied_labels', deny_label_read):
                 response = client.post('/api/voice_library/apply_bulk',
                                        json={**MAPPING, 'script_names': ['one']})
@@ -261,13 +264,15 @@ class BusyStoreTests(unittest.TestCase):
             self.assertIn(LIBRARY_UNAVAILABLE['detail'], response.json()['warnings'][0])
             self.assertNotIn(str(root), response.text)
 
-    def test_label_io_failure_warns_after_commit_but_other_errors_propagate(self):
+    def test_every_label_failure_warns_after_commit(self):
         with library_client() as (root, client):
             library = root / 'library.json'
             before = library.read_bytes()
-            with patch.object(voice_library, '_remember_applied_labels', side_effect=ValueError('bad label')):
-                with self.assertRaisesRegex(ValueError, 'bad label'):
-                    voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            with patch.object(voice_library, '_remember_applied_labels', side_effect=ValueError('bad label')), \
+                    self.assertLogs(voice_library.logger, 'ERROR') as logs:
+                warning, = voice_library._remember_labels_with_warning('series', MAPPING['mapping'], ['Hero'])
+            self.assertTrue(warning.endswith('could not be saved. Check the server log.'), warning)
+            self.assertIn('ValueError: bad label', logs.output[0])
             token = client.post('/api/voice_library/match', json={'name': 'series'}).json()['book_token']
             with deny_library_publication(library):
                 response = client.post('/api/voice_library/apply', json={**MAPPING, 'book_token': token})
