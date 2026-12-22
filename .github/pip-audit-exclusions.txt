@@ -106,6 +106,7 @@ pillow==12.3.0	GHSA-g7cr-3p24-7wf7	2026-12-20	JPEG cover output does not pass th
 pillow==12.3.0	GHSA-78g4-xqwv-q3g8	2026-12-20	JPEG 2000 cover loading can invoke the bundled OpenJPEG decoder.
 pillow==12.3.0	GHSA-xcvg-w56q-r89m	2026-12-20	Cover output skips libtiff encoding.
 pillow==12.3.0	GHSA-wqgw-9xfh-qf2g	2026-12-20	Image.open and EXIF handling can parse overlapping TIFF tag data.
+pillow==12.3.0	GHSA-rr9w-vmjp-9cg9	2026-12-21	AA2 does not use ImageMath.
 
 # qwen-tts 0.1.1 pins Transformers 4.57.3 and Accelerate 1.12.0.
 # Qualify a new Qwen, Hub and Gradio stack on GPU before moving to Transformers 5.
@@ -116,6 +117,7 @@ transformers==4.57.3	PYSEC-2026-2288	2026-12-20	distill_train resumes Trainer RN
 transformers==4.57.3	PYSEC-2026-2289	2026-12-20	Qwen3TTSModel and distill_eval use AutoModel loaders that can process attention kernel settings from a model config.
 transformers==4.57.3	PYSEC-2026-3929	2026-12-20	distill_train saves tokenizer chat templates from the selected model.
 transformers==4.57.3	PYSEC-2026-4174	2026-12-20	from_pretrained can cache custom generation code before consent when loading a generative model.
+transformers==4.57.3	GHSA-p9cj-vqc4-6qf6	2026-12-21	AA2 does not run the transformers serve command.
 accelerate==1.12.0	PYSEC-2026-3804	2026-12-20	Qwen and PEFT use Transformers loading. No call found to Accelerate load_checkpoint_in_model or load_checkpoint_and_dispatch. No fix listed.
 
 # Gradio depends on orjson. external_tts_client uses gradio_client without Gradio server routes.
