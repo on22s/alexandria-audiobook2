@@ -165,7 +165,9 @@ module.exports = {
     method: "shell.run",
     params: {
       venv: "app/env",
-      message: "python tools/build_whisper.py hip"
+      message: "python tools/build_whisper.py hip",
+      // A failed build must reach the notice at the end of this list.
+      on: [{ event: "/error:/i", break: false }, { event: "/errno /i", break: false }]
     }
   }, {
     when: "{{platform !== 'darwin' && gpu === 'nvidia'}}",

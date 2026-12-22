@@ -1,10 +1,12 @@
 // What the Voices page sends when it saves (#3658). app-core.js draws the real
 // cards, their inputs are read back as a browser reads them, and the real
 // collectVoiceConfig() builds the save.
-// argv: app-core.js. stdin: {voices, models, edits: {card: {input class: value}}}.
+// argv: app-core.js. stdin: {voices, models, steps: [{card: {input class: value}}], switched}.
+// stdout: one save for each step. Edits stay on the page for the steps after them.
+// switched: every card is set to another type of voice and back before the first save.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const source = fs.readFileSync(process.argv[2], 'utf8');
-const {voices, models, edits} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {voices, models, steps, switched} = JSON.parse(fs.readFileSync(0, 'utf8'));
 const cards = [];
 const context = {console, document: {querySelectorAll: () => cards, getElementById: () => null},
     localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
@@ -39,8 +41,9 @@ function getFields(html) {
     const inputs = new RegExp(`<input\\b${TAG}|<(select|textarea)\\b${TAG}([\\s\\S]*?)</\\2>`, 'g');
     return [...html.matchAll(inputs)].map(([, input, tag, other, body]) => {
         const attributes = input ?? other;
+        const type = getAttribute(attributes, 'type');
         let value = getAttribute(attributes, 'value').replace(/[\r\n]/g, '');  // one line only
-        if (getAttribute(attributes, 'type') === 'number' && !/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(value)) {
+        if (type === 'number' && !/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(value)) {
             value = '';  // a browser empties a number box that doesn't hold a plain number
         }
         if (tag === 'select') {
@@ -51,7 +54,7 @@ function getFields(html) {
         } else if (tag === 'textarea') {
             value = decode(body).replace(/\r\n?/g, '\n').replace(/^\n/, '');
         }
-        return {value, checked: hasAttribute(attributes, 'checked'),
+        return {type, value, checked: hasAttribute(attributes, 'checked'),
             classes: getAttribute(attributes, 'class').split(/\s+/)};
     });
 }
@@ -65,10 +68,28 @@ for (const html of markup.split(/(?=<div class="card voice-card)/).slice(1)) {
         const [name, checked] = selector.slice(1).split(':');
         return fields.filter(field => field.classes.includes(name) && (!checked || field.checked));
     };
-    const card = {dataset, querySelector: selector => find(selector)[0] ?? null, querySelectorAll: find};
-    for (const [name, value] of Object.entries(edits[dataset.version || dataset.voice] ?? {})) {
-        card.querySelector('.' + name).value = value;
-    }
-    cards.push(card);
+    cards.push({dataset, querySelector: selector => find(selector)[0] ?? null, querySelectorAll: find});
 }
-process.stdout.write(JSON.stringify(context.collectVoiceConfig()));
+function edit(card, name, value) {
+    const inputs = card.querySelectorAll('.' + name);
+    if (!inputs.length) { throw new Error(`no such input: ${name}`); }
+    for (const input of inputs) {
+        if (input.type === 'radio') { input.checked = input.value === value; }
+        else if (input.type === 'checkbox') { input.checked = value.includes(input.value); }
+        else { input.value = value; }
+    }
+}
+if (switched) {
+    const types = cards.map(card => card.querySelector('.voice-type:checked').value);
+    cards.forEach((card, index) => edit(card, 'voice-type', types[index] === 'design' ? 'custom' : 'design'));
+    context.collectVoiceConfig();
+    cards.forEach((card, index) => edit(card, 'voice-type', types[index]));
+}
+process.stdout.write(JSON.stringify(steps.map(edits => {
+    for (const card of cards) {
+        for (const [name, value] of Object.entries(edits[card.dataset.version || card.dataset.voice] ?? {})) {
+            edit(card, name, value);
+        }
+    }
+    return JSON.parse(JSON.stringify(context.collectVoiceConfig()));
+})));
