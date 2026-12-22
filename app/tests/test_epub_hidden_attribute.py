@@ -682,6 +682,20 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 self.assertEqual(expected, _normalised(extract_epub_text('synthetic.epub', archive_bytes=raw)))
                 self.assertEqual(expected, _normalised(_load_bytes(raw)))
 
+    def test_the_word_hidden_in_prose_changes_no_reading(self):
+        # Import and alignment read this object in different ways. A chapter that
+        # only mentions the word keeps both readings.
+        for media_type in ('text/html', 'application/xhtml+xml'):
+            texts = []
+            for word in ('', 'hidden ', '<!-- hidden -->', '<i class="hidden"></i>', '<i data-hidden=""></i>',
+                         '<i title="a hidden=x door"></i>', '<script>hidden</script>'):
+                raw = make_epub(f'<p>A {word}<object><div>B</div></object>C</p>D', media_type=media_type, toc_links=[])
+                texts.append([_normalised(text).replace('A hidden ', 'A ')
+                              for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw))])
+            with self.subTest(media_type=media_type):
+                self.assertEqual([texts[0]] * len(texts), texts)
+                self.assertEqual('A B C D', texts[0][1])
+
     def test_html_inside_a_graphic_or_an_object_ends_nothing_outside_it(self):
         # A <div> in a foreignObject leaves the paragraph around the graphic
         # open, so what follows is still in the graphic, or still hidden.

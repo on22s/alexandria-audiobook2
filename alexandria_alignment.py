@@ -1535,9 +1535,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             (self._HTML_RULES, self._SCOPES) if self._omit_hidden else (self._RULES, self._BASE_SCOPES))
         self._hidden_depth = None
         self._hidden_by_aria = False
-        # Whether ``hidden``, not aria-hidden, took words from the chapter, and
-        # whether a start tag ended a part of a ruby.
-        self.hidden_text_removed = self.ruby_part_ended = False
+        # Whether a tag has the ``hidden`` attribute, whether that took words
+        # from the chapter, and whether a start tag ended a part of a ruby.
+        self.has_hidden = self.hidden_text_removed = self.ruby_part_ended = False
         self._labels = ForeignLabelSpacing(html=True)
 
     def _get_flow_tag(self, tag):
@@ -1638,6 +1638,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             scan = _MissingEndScan()
             scan.feed(data)
             if scan.has_hidden:
+                self.has_hidden = True
                 self._missing_ends = scan.get_missing_ends()
                 self._scopes = self._HIDDEN_SCOPES
         super().feed(data)
@@ -1767,7 +1768,6 @@ class _MissingEndScan(HtmlFlowParser):
         super().__init__(html_rcdata=True, omit_hidden=False)
         self._rules, self._scopes = self._HTML_RULES, self._HIDDEN_SCOPES
         self._starts = {}
-        self.has_hidden = False
 
     def get_missing_ends(self):
         """Return the position of the first such start tag of each name."""
@@ -4929,12 +4929,13 @@ def load_epub(path: str | BinaryIO) -> str:
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
-                         or html and ('hidden' in folded or '<![CDATA[' in decoded_text))
-            if projected or html and '<ruby' in folded:
+                         or html and '<![CDATA[' in decoded_text)
+            if projected or html and ('hidden' in folded or '<ruby' in folded):
                 chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
-                # EbookLib's parser would nest the next part of a ruby in the
-                # one before it, and drop it with a reading.
-                if projected or chapter.ruby_part_ended:
+                # A chapter that only mentions the word keeps EbookLib's own
+                # reading. EbookLib's parser would nest the next part of a ruby
+                # in the one before it, and drop it with a reading.
+                if projected or chapter.has_hidden or chapter.ruby_part_ended:
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)

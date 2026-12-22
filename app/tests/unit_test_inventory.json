@@ -7345,6 +7345,7 @@
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_prefixed_xhtml_hidden_is_narrated_on_every_xml_path"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_substituted_markup_normalizes_the_declaration_to_utf8"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_svg_and_mathml_hidden_attributes_are_not_dropped_across_all_paths"
+    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_the_word_hidden_in_prose_changes_no_reading"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_undefined_entity_keeps_main_narration_of_hidden_content"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_unknown_declared_encoding_still_hides_in_extraction"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_uppercase_id_on_a_hidden_element_resolves_as_a_hidden_target"
