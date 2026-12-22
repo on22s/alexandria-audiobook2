@@ -326,6 +326,49 @@ def get_member_spelling_list(names: list) -> str:
     return ", ".join(labels)
 
 
+def _has_readable_history(member) -> bool:
+    """Whether the known labels and the books of a saved library member can be read."""
+    return (isinstance(member, dict) and isinstance(member.get("known_as") or [], (list, str, dict))
+            and isinstance(member.get("assignments") or {}, dict))
+
+
+def _is_readable_member(member) -> bool:
+    """Whether the lists and the matching can read a saved library member."""
+    if not (_has_readable_history(member) and isinstance(member.get("name") or "", str)):
+        return False
+    config = member.get("config") or {}
+    if not isinstance(config, dict):
+        return False
+    from voice_manifest import validate_adapter_name
+    try:
+        validate_adapter_name(config.get("adapter_id") or "none")
+    except ValueError:
+        return False
+    return True
+
+
+def get_library_member_name(key: str, member) -> str:
+    """The name that the user sees for a library member, also for a damaged one."""
+    name = member.get("name") if isinstance(member, dict) else None
+    return name if name and isinstance(name, str) else key
+
+
+def is_damaged_cast(cast) -> bool:
+    """Whether a saved cast has no readable set of members."""
+    return not (isinstance(cast, dict) and isinstance(cast.get("members", {}), dict))
+
+
+def get_library_pool(lib: dict, cast_name: Optional[str] = None) -> Tuple[dict, dict]:
+    """-> (the members that can be read, {key: name} of the damaged ones) of a cast, or of the shared pool.
+
+    Every list and every matching reads the library through this, so that one
+    damaged member never hides the others (#3743)."""
+    cast = {"members": lib.get("shared", {})} if cast_name is None else lib["casts"][cast_name]
+    pool = {} if is_damaged_cast(cast) else cast.get("members", {})
+    readable = {key: member for key, member in pool.items() if _is_readable_member(member)}
+    return readable, {key: get_library_member_name(key, member) for key, member in pool.items() if key not in readable}
+
+
 def get_stored_member_key(pool: dict, key: str) -> str:
     """Return the key of the one member of `pool` that is the same speaker as
     `key`, or `key` itself when there is none. Several such members (saved
@@ -334,7 +377,7 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = get_member_spelling_list([str(pool[k].get("name", k)) for k in found])
+        members = get_member_spelling_list([get_library_member_name(k, pool[k]) for k in found])
         raise AppError(409, f"These cast members are now one speaker: {members}. "
                             "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})
@@ -396,8 +439,7 @@ def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=N
     usage = {}
     if not cast_name or cast_name not in lib.get("casts", {}):
         return usage
-    members = list(lib.get("shared", {}).items())
-    members += list(lib["casts"][cast_name].get("members", {}).items())
+    members = [*get_library_pool(lib)[0].items(), *get_library_pool(lib, cast_name)[0].items()]
     from voice_manifest import get_resolved_adapter_id_mapping
     adapter_ids = [(member.get("config") or {}).get("adapter_id")
                    for _, member in members]
@@ -531,6 +573,11 @@ def _make_library_entry(display_name: str, config: dict, line_count: int,
                         book_id: Optional[str] = None, casting: Optional[dict] = None,
                         existing: Optional[dict] = None) -> dict:
     cfg = get_portable_voice_config(config)  # book-specific parts never enter the library
+    if existing and not _has_readable_history(existing):
+        # A save keeps both, and nobody asked to remove this member (#3743).
+        raise AppError(409, f'The saved voice "{display_name}" is damaged, so nothing was saved. Remove it from the '
+                            "cast on the Voices tab, then save it again.",
+                       key="error.voice.cast_save_damaged", values={"character": display_name})
     entry = dict(existing or {})
     assignments = dict(entry.get("assignments") or {})
     if book_id:

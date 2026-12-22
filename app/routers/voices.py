@@ -60,6 +60,7 @@ from core import (
     get_cast_adapter_usage,
     get_cast_member_key,
     get_cast_storage_pool,
+    get_library_pool,
     get_stored_member_key,
     get_trait_assignment_metadata,
     process_state,
@@ -3778,6 +3779,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     cast_name = (request.cast or "").strip() or None
     if cast_name and cast_name not in lib["casts"]:
         raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
+    cast_pools = [get_library_pool(lib, cast_name)[0], get_library_pool(lib)[0]] if cast_name else []
     usage = get_cast_adapter_usage(lib, cast_name, identities)
 
     # Build profiles in importance order: narrator, then most dialogue lines.
@@ -3810,7 +3812,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         except ValueError:
             member_key = None
         if member_key and cast_name:
-            for pool in (lib["casts"][cast_name].get("members", {}), lib.get("shared", {})):
+            for pool in cast_pools:
                 if get_stored_member_key(pool, member_key) in pool:
                     member_key = get_stored_member_key(pool, member_key)
                     break
@@ -3831,8 +3833,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     # fixed assignments and must contribute to reuse pressure unless the same
     # identity is already represented in the selected cast.
     if request.only_unset:
-        cast_members = (lib.get("casts", {}).get(cast_name, {}).get("members", {})
-                        if cast_name else {})
+        cast_members = cast_pools[0] if cast_name else {}
         for name, cfg in voice_config.items():
             adapter_id = (cfg or {}).get("adapter_id")
             if not adapter_id or voice_category(cfg) != "lora":
@@ -4029,8 +4030,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
 
         existing_member = None
         if cast_name and info["member_key"]:
-            existing_member = (lib["casts"][cast_name].get("members", {}).get(info["member_key"])
-                               or lib.get("shared", {}).get(info["member_key"]))
+            existing_member = next((pool[info["member_key"]] for pool in cast_pools if pool.get(info["member_key"])), None)
         existing_adapter = ((existing_member or {}).get("config") or {}).get("adapter_id")
         if existing_adapter:
             existing_adapter = identities.get(os.path.normcase(existing_adapter), existing_adapter)
@@ -4129,9 +4129,10 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     # Save the voice being replaced, as "Use" does (#3745). Those
                     # that play with its seed keep it (#3746).
                     if not isinstance(cfg.get("candidates") or [], list):
-                        raise HTTPException(status_code=409, detail=(
-                            f"The saved voices of '{character}' are damaged, so no voice was changed. "
-                            "Restore voice_config.json from a backup, then apply the suggestion again."))
+                        file = os.path.basename(VOICE_CONFIG_PATH)
+                        raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
+                                            f"Restore {file} from a backup, then apply the suggestion again.",
+                                       key="error.voice.candidates_damaged", values={"character": character, "file": file})
                     cfg = get_card_with_seeds(character, get_entry_with_current_candidate(
                         cfg, any_preset=has_voice_to_save(cfg)), seed, "global")
                     if override:

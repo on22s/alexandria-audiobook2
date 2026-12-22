@@ -29,12 +29,15 @@ from core import (
     get_portable_voice_config,
     _norm_name,
     _script_line_counts,
+    get_script_line_counts,
     add_known_label,
     get_active_book_id,
     get_cast_adapter_usage,
     get_cast_member_identity,
     get_cast_member_key,
     get_cast_storage_pool,
+    get_library_pool,
+    is_damaged_cast,
     get_stored_member_key,
     get_member_labels,
     get_member_spelling_list,
@@ -161,19 +164,23 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
                 "type": (m.get("config") or {}).get("type"),
                 "known_as": add_known_label(entry["known_as"], entry["name"]),
                 "labels": get_member_labels(entry, aliases)}
-    pool = {}
-    for k, m in lib["shared"].items():
-        pool[k] = candidate(k, m, "shared")
-    for k, m in lib["casts"][cast_name].get("members", {}).items():
-        if m.get("generic") and not include_all_generic and m.get("book_id") != book_id:
-            continue
-        if is_generic_speaker(m.get("name", k)) and not m.get("book_id"):
-            continue  # legacy ambiguous generic entry
-        for shared_key in [s for s in pool if pool[s]["source"] == "shared"
-                           and get_cast_member_identity(s) == get_cast_member_identity(k)]:
-            del pool[shared_key]
-        pool[k] = candidate(k, m, "cast")
+    pool = {k: candidate(k, m, "shared") for k, m in get_library_pool(lib)[0].items()}
+    members, damaged = get_library_pool(lib, cast_name)
+    members = {k: m for k, m in members.items()
+               if (include_all_generic or not m.get("generic") or m.get("book_id") == book_id)
+               and (m.get("book_id") or not is_generic_speaker(m.get("name", k)))}  # legacy ambiguous generic entry
+    # A damaged member still counts here: the user chooses, the shared voice does not take its place.
+    own = {get_cast_member_identity(k) for k in (*members, *damaged)}
+    pool = {k: shared for k, shared in pool.items() if get_cast_member_identity(k) not in own}
+    pool.update({k: candidate(k, m, "cast") for k, m in members.items()})
     return pool
+
+
+def _get_damaged_member_warnings(lib, cast_name):
+    """Name the saved voices that a matching leaves out because they are damaged (#3743)."""
+    names = [*get_library_pool(lib, cast_name)[1].values(), *get_library_pool(lib)[1].values()]
+    return [f"These saved voices are damaged, so they were left out: {get_member_spelling_list(names)}. "
+            "Remove them from the cast on the Voices tab, then save them again."] if names else []
 
 
 def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
@@ -233,7 +240,7 @@ def _remember_applied_labels(cast_name: str, mapping: Dict[str, str],
 
 # Refusals about one book's own voices: they stay in that book's row, with their catalog key.
 BOOK_VOICE_REFUSALS = {"error.voice.cast_splits_person", "error.voice.cast_file_damaged",
-                       "error.voice.cast_entry_damaged", "error.voice.cast_member_damaged",
+                       "error.voice.cast_entry_damaged", "error.voice.cast_member_damaged", "error.voice.cast_script_damaged",
                        "error.voice.cast_book_failed"}
 
 
@@ -648,6 +655,9 @@ def _get_cast_library(cast_name):
     lib = _load_voice_library()
     if cast_name not in lib["casts"]:
         raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
+    if is_damaged_cast(lib["casts"][cast_name]):
+        raise AppError(409, f'The saved cast "{cast_name}" is damaged. Delete it on the Voices tab, then create it again.',
+                       key="error.voice.cast_settings_damaged", values={"cast": cast_name})
     return lib
 
 
@@ -655,15 +665,30 @@ def _is_safe_saved_script_name(name):
     return bool(name) and secure_filename(name) == name
 
 
+def _get_saved_script_counts(script_path):
+    """-> the lines of each speaker in a saved book. A script that cannot be read is an error, not a
+    book without lines (#3744)."""
+    if not os.path.isfile(script_path):
+        raise HTTPException(status_code=404, detail="Saved script not found")
+    try:
+        script = safe_load_json(script_path)
+    except RecursionError:  # nested deeper than JSON can be read
+        script = None
+    if not isinstance(script, list):
+        file = os.path.basename(script_path)
+        raise AppError(409, f"The saved script {file} is damaged or cannot be read. "
+                            "Restore it from a backup, then try again.",
+                       key="error.voice.cast_script_damaged", values={"file": file})
+    return get_script_line_counts(script)
+
+
 def _apply_cast_to_saved_book(name, cast_name, mapping):
     script_path = os.path.join(SCRIPTS_DIR, f"{name}.json")
     with _lock_voice_library(VOICE_LIBRARY_PATH), \
             ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
         lib = _get_cast_library(cast_name)
-        if not os.path.isfile(script_path):
-            raise HTTPException(status_code=404, detail="Saved script not found")
+        chars = _get_saved_script_counts(script_path)
         book_id = _get_saved_book_id(name)
-        chars = _script_line_counts(script_path)
         return _apply_cast_to_config_file(
             os.path.join(SCRIPTS_DIR, f"{name}.voice_config.json"),
             lib, cast_name, mapping, chars=chars, book_id=book_id, require_members=True)
@@ -709,6 +734,11 @@ async def voice_library_get():
     return await asyncio.to_thread(_build_voice_library_response)
 
 
+def _get_damaged_rows(damaged):
+    """List damaged members under their name, so that the user can remove them (#3743)."""
+    return [{"key": key, "name": name, "type": "damaged", "damaged": True} for key, name in sorted(damaged.items())]
+
+
 def _build_voice_library_response():
     """Return the full library plus the current book's characters with line counts."""
     lib = _load_voice_library()
@@ -716,11 +746,11 @@ def _build_voice_library_response():
 
     casts = []
     for cast_name, cast in sorted(lib["casts"].items()):
-        members = cast.get("members", {})
+        members, damaged = get_library_pool(lib, cast_name)
         adapter_usage = get_cast_adapter_usage(lib, cast_name)
         casts.append({
             "name": cast_name,
-            "member_count": len(members),
+            "member_count": len(members) + len(damaged),
             "members": [
                 {"key": k, "name": m.get("name", k), "type": (m.get("config") or {}).get("type"),
                  "adapter_id": (m.get("config") or {}).get("adapter_id"),
@@ -729,15 +759,17 @@ def _build_voice_library_response():
                  "book_id": m.get("book_id"), "assignments": m.get("assignments", {}),
                  "known_as": add_known_label(m.get("known_as"), m.get("name", k))}
                 for k, m in sorted(members.items())
-            ],
+            ] + _get_damaged_rows(damaged),
             "adapter_usage": adapter_usage,
+            **({"damaged": True} if is_damaged_cast(cast) else {}),
         })
 
+    members, damaged = get_library_pool(lib)
     shared = [
         {"key": k, "name": m.get("name", k), "type": (m.get("config") or {}).get("type"),
          "line_count": m.get("line_count", 0)}
-        for k, m in sorted(lib["shared"].items())
-    ]
+        for k, m in sorted(members.items())
+    ] + _get_damaged_rows(damaged)
 
     current_characters = [
         {"name": name, "line_count": counts[name]}
@@ -937,7 +969,7 @@ def _build_cast_match_response(request: CastCreateRequest):
         if not counts:
             raise HTTPException(status_code=400, detail="No characters in the current book. Generate a script first.")
         proposals = _build_match_proposals(counts, pool)
-        return {"cast": cast_name, "proposals": proposals,
+        return {"cast": cast_name, "proposals": proposals, "warnings": _get_damaged_member_warnings(lib, cast_name),
                 "book_token": get_book_snapshot_token(snapshot)}
 
 
@@ -960,26 +992,34 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     pool = _cast_match_pool(lib, cast_name, include_all_generic=True)
 
     def _collect_counts():
-        counts = {}
+        """-> (the lines of each speaker, how many books were read, why each other book was not)."""
+        counts, book_count, left_out = {}, 0, []
         for name in dict.fromkeys(request.script_names):
-            if not _is_safe_saved_script_name(name):
-                raise HTTPException(status_code=400, detail="Invalid script name")
-            safe_name = name
-            script_path = os.path.join(SCRIPTS_DIR, f"{safe_name}.json")
-            for char, n in _script_line_counts(script_path).items():
+            try:
+                if not _is_safe_saved_script_name(name):
+                    raise HTTPException(status_code=400, detail=(
+                        "Its file name has characters that a cast cannot use. Rename its files in the scripts folder."))
+                book = _get_saved_script_counts(os.path.join(SCRIPTS_DIR, f"{name}.json"))
+            except HTTPException as error:
+                # One book never stops the others (#3747).
+                left_out.append(f"Book '{name}' was left out: {error.detail}")
+                continue
+            book_count += 1
+            for char, n in book.items():
                 counts[char] = counts.get(char, 0) + n
-        return counts
+        return counts, book_count, left_out
 
     # The complete response, including matching, runs in the route's worker.
     with ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR):
-        counts = _collect_counts()
+        counts, book_count, left_out = _collect_counts()
 
     if not counts:
-        raise HTTPException(status_code=400, detail="No characters found in the selected books.")
+        raise HTTPException(status_code=400, detail=" ".join(["No characters found in the selected books.", *left_out]))
 
     proposals = _build_match_proposals(counts, pool)
 
-    return {"cast": cast_name, "proposals": proposals, "book_count": len(set(request.script_names))}
+    return {"cast": cast_name, "proposals": proposals, "book_count": book_count,
+            "warnings": left_out + _get_damaged_member_warnings(lib, cast_name)}
 
 
 def get_cast_label_persistence_warning(cast_name: str) -> str:

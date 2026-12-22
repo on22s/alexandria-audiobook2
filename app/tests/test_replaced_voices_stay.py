@@ -128,8 +128,7 @@ class SuggestionTests(VoiceCase):
             with self.subTest(damaged):
                 self.open_card({**BASS, "candidates": damaged})
                 before = self.config.read_bytes(), self.read_done_lines()
-                answer = self.suggest()
-                self.assertEqual((409, "The saved voices of 'ANNA' are damaged"), (answer.status_code, answer.json()["detail"].partition(",")[0]))
+                self.assert_refused(self.suggest(), "error.voice.candidates_damaged", character="ANNA", file="voice_config.json")
                 self.assertEqual(before, (self.config.read_bytes(), self.read_done_lines()))
 
     def test_the_cast_gets_the_saved_voice_too(self):

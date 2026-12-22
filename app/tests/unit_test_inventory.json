@@ -5193,6 +5193,22 @@
     "tests.test_custom_voice_instruct_drift.ArmTests.test_each_arm_sends_what_it_says"
     , "tests.test_custom_voice_instruct_drift.ArmTests.test_no_timbre_removes_only_identity_words"
   ]
+  , "test_damaged_cast_and_books": [
+    "tests.test_damaged_cast_and_books.DamagedBookTests.test_a_book_without_the_character_is_no_error"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_a_damaged_script_is_named_when_a_cast_is_applied"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_every_book_is_counted"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_no_usable_book_is_an_error_that_names_them"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_the_other_books_match"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_damaged_cast_does_not_hide_the_others"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_healthy_library_has_no_warning"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_save_over_a_damaged_voice_repairs_the_member"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_save_over_an_unreadable_member_is_refused_by_name"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_suggestions_work_beside_a_damaged_member"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_healthy_members_load_and_match"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_shared_voice_does_not_stand_in_for_a_damaged_one"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_user_can_remove_the_damaged_member"
+    , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_two_members_for_one_speaker_are_named_when_one_is_damaged"
+  ]
   , "test_dataset_audit_cache_shapes": [
     "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cache_shapes_are_rejected_without_mutating_inputs"
     , "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cli_rebuilds_corrupt_cache_and_reuses_valid_warning_report"
