@@ -50,6 +50,13 @@ def ensemble(*members):
     return {"type": "ensemble", "members": list(members)}
 
 
+def tied_to_second_row(line):
+    """A change saved while the row `u1` was on `line`. Rows inserted since then can have moved it."""
+    entry = changed_at(ERIC, line, "Ryan")
+    entry["version_timeline"][0]["from_uid"] = "u1"
+    return entry
+
+
 def changed_at(entry, line, voice):
     """The entry speaks with another of its saved versions from `line` on."""
     return {**entry, "versions": {"older": {"type": "custom", "voice": voice}},
@@ -225,7 +232,7 @@ class MessageTests(unittest.TestCase):
 
 
 class PersonaScriptTests(unittest.TestCase):
-    def run_script(self, voices, speakers, *argv, llm_aliases=None):
+    def run_script(self, voices, speakers, *argv, llm_aliases=None, chunks=()):
         """Run the real `main()` -> its exit code, output, started engines, designs and saved voices."""
         started, designed, output = [], [], io.StringIO()
 
@@ -247,6 +254,7 @@ class PersonaScriptTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="aa2-collision-") as root, contextlib.ExitStack() as stack:
             Path(root, "annotated_script.json").write_text(json.dumps(script_rows(speakers)), encoding="utf-8")
+            Path(root, "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
             saved = Path(root, "voice_config.json")
             saved.write_text(json.dumps(voices), encoding="utf-8")
             before = saved.read_bytes()
@@ -278,6 +286,11 @@ class PersonaScriptTests(unittest.TestCase):
         self.assertEqual((1, [], [], True),
                          tuple(result[name] for name in ("exit", "started", "designed", "unchanged")), result)
         self.assertEqual([english(key, **values)], result["output"].strip().splitlines()[-1:])
+
+    def test_a_change_point_counts_from_the_line_it_is_anchored_to(self):
+        voices = {"Jose": tied_to_second_row(1), "JOSE": tied_to_second_row(0)}
+        result = self.run_script(voices, ["Jose", "JOSE", "Jose"], chunks=[{"uid": f"u{i}"} for i in range(3)])
+        self.assertEqual(0, result["exit"], result["output"])
 
     def test_two_voices_stop_every_run_that_covers_the_person(self):
         for argv in ((), ("--speaker", "Jose"), ("--speakers", "ANNA,JOSE"), ("--new-only",), ("--alias-check",),
@@ -720,6 +733,7 @@ class CastTests(RouteCase):
                 ("one name settles the pair", PAIR, ["Jose", "JOSE"], {"Jose": "other"}),
                 ("one name keeps its voice", SAME, ["Jose", "JOSE"], {"Jose": "hero"}),
                 ("two members, but the script uses one name", {}, ["Jose"], {"Jose": "hero", "JOSE": "other"}),
+                ("two members, and the script uses one of them", {}, ["Jose", "JOSÉ"], {"Jose": "hero", "JOSE": "other"}),
                 ("the other name follows by alias", aliased, ["Jose", "JOSE"], {"JOSE": "guest"}),
                 ("the alias is kept", aliased, ["Jose", "JOSE"], {"Jose": "guest"}),
                 ("another character", {**PAIR, "ANNA": RYAN}, ["Jose", "JOSE", "ANNA"], {"ANNA": "guest"}),
@@ -916,14 +930,12 @@ class AudioStartTests(RouteCase):
 
     def test_a_change_point_counts_from_the_line_it_is_anchored_to(self):
         # Both names change at the line `u1`. Only the recorded positions differ.
-        def anchored(index):
-            entry = changed_at(ERIC, index, "Ryan")
-            entry["version_timeline"][0]["from_uid"] = "u1"
-            return entry
-        self.open_book({"Jose": anchored(1), "JOSE": anchored(0)}, ["Jose", "JOSE", "Jose"])
-        for route, response, scheduled in self.start([0, 1, 2]):
-            with self.subTest(route=route):
-                self.assertEqual((200, True), (response.status_code, scheduled), response.text)
+        self.open_book({"Jose": tied_to_second_row(1), "JOSE": tied_to_second_row(0)}, ["Jose", "JOSE", "Jose"])
+        self.assert_audio_starts([0, 1, 2])
+        self.replace(voice_routes, run_process=lambda *_args: None)
+        with api_client(voice_routes.router) as client:
+            response = client.post("/api/generate_personas", json={})
+        self.assertEqual(200, response.status_code, response.text)
 
     def test_the_pronunciation_audition_refuses_the_same_lines(self):
         manager = self.open_book({**PAIR, "ANNA": RYAN}, ["ANNA", "Jose", "JOSE"])

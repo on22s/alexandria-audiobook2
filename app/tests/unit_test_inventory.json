@@ -24833,6 +24833,7 @@
     , "tests.test_voice_collisions.PersonaRouteTests.test_recovery_saves_nothing_when_it_could_not_resume"
     , "tests.test_voice_collisions.PersonaRouteTests.test_runs_that_do_not_cover_a_split_person_start_as_before"
     , "tests.test_voice_collisions.PersonaRouteTests.test_the_route_asks_about_the_speakers_the_run_covers"
+    , "tests.test_voice_collisions.PersonaScriptTests.test_a_change_point_counts_from_the_line_it_is_anchored_to"
     , "tests.test_voice_collisions.PersonaScriptTests.test_a_name_without_its_full_stop_is_not_given_one_of_two_voices"
     , "tests.test_voice_collisions.PersonaScriptTests.test_a_spelling_the_script_no_longer_uses_neither_blocks_nor_lends_its_voice"
     , "tests.test_voice_collisions.PersonaScriptTests.test_a_spelling_without_a_voice_is_not_given_one_of_two"

@@ -16,8 +16,9 @@ from itertools import groupby
 
 from core import LORA_MODELS_DIR, AppError, get_member_spelling_list
 from speaker_identity import get_normalized_speaker_label, get_speaker_identity_key
-from timeline_anchors import get_style_timeline_index
+from timeline_anchors import get_style_timeline_index, resolve_timeline_anchors
 from tts import get_chunk_render_voice_selection, get_ensemble_member_names, voice_category
+from utils import safe_load_json
 from voice_manifest import get_resolved_adapter_ids
 
 
@@ -38,6 +39,11 @@ def get_saved_spellings(voices, name):
     """The saved names of the person `name` belongs to, in saved order."""
     person = get_person_key(name)
     return [saved for saved in voices if person and get_person_key(saved) == person]
+
+
+def get_timed_voices(voices, data_dir):
+    """The saved voices with each change at the row it is tied to, as audio reads them."""
+    return resolve_timeline_anchors(voices, chunks=safe_load_json(os.path.join(data_dir, "chunks.json"), default=[]))
 
 
 def _get_change_lines(voices):

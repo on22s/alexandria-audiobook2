@@ -50,7 +50,7 @@ from speaker_identity import (get_case_folded, is_speaker_merge_allowed, resolve
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
 from voice_collisions import (get_person_key, get_saved_spellings, is_split_person,
-                              require_one_voice_per_person)
+                              get_timed_voices, require_one_voice_per_person)
 
 
 HONORIFIC_RE = re.compile(r'^(mr|mrs|ms|miss|dr|prof|sir|lady|lord)\.?\s+')
@@ -1823,7 +1823,7 @@ def main():
         print("No speakers to process.")
         return
     try:
-        require_one_voice_per_person(voice_config, samples, selected_speakers)
+        require_one_voice_per_person(get_timed_voices(voice_config, data_dir), samples, selected_speakers)
     except AppError as refusal:
         print(refusal.detail)
         sys.exit(1)

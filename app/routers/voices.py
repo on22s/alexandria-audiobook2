@@ -100,7 +100,7 @@ from utils import (
 from generate_personas import get_selected_speakers
 from persona_validation import DESIGN_COUNT_MAX, get_design_text_range, get_selectable_design_texts, validate_persona_payload
 from repair_voice_config import get_unseeded_voice_seed_changes, apply_unseeded_voice_seeds
-from voice_collisions import require_one_voice_per_person
+from voice_collisions import get_timed_voices, require_one_voice_per_person
 from voice_candidates import (
     CANDIDATE_CONTROL,
     get_entry_using_candidate,
@@ -2137,9 +2137,10 @@ def _refuse_split_persona_run(request):
         script = json.loads(snapshot["script_bytes"])
         state_targets = get_persona_state_targets(script) if request.advanced or request.state_version else {}
         selected = get_selected_speakers(script, snapshot["voices"], request, state_targets)
+        voices = get_timed_voices(snapshot["voices"], data_dir)
     except (AttributeError, LookupError, OSError, RecursionError, TypeError, ValueError):
         return
-    require_one_voice_per_person(snapshot["voices"], map(get_entry_speaker, script), selected)
+    require_one_voice_per_person(voices, map(get_entry_speaker, script), selected)
 
 
 @router.post("/api/generate_personas", responses=_VOICE_RESPONSES)
