@@ -5956,6 +5956,7 @@ class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
                     book = make_multi_epub([(f'ch{number}.xhtml', text, media_type)
                                             for number, text in enumerate(pages, 1)])
                     self.assertEqual('Seen.', read(book))
+        self.assertEqual('Seen.', read(make_epub(body + '<p>Seen.</p>', media_type='text/html', toc_links=[])))
         # As in XHTML, a book without words, or with aria-hidden alone, is not refused.
         for silent in ('<p> </p>', '<p aria-hidden="true">SECRET</p>', '<p hidden=""><img src="a.png"/> </p>',
                        '<p hidden=""><script>x</script><style>x</style></p>'):

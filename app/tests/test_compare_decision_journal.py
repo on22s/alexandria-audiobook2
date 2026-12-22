@@ -271,6 +271,8 @@ class CompareWordListTests(unittest.TestCase):
                 message = error.code
             except RuntimeError as error:
                 message = str(error)
+            except StopIteration:
+                message = 'asked for more input'
         return message, printed.getvalue()
 
     def get_files(self):
@@ -319,7 +321,7 @@ class CompareWordListTests(unittest.TestCase):
 
         def save(*args, **kwargs):
             generation = real(*args, **kwargs)
-            saved.append(self.get_checkpoint()['source_words'])
+            saved.append(self.get_checkpoint().get('source_words'))
             return generation
 
         with patch.object(compare, 'save_checkpoint', side_effect=save):
@@ -342,7 +344,7 @@ class CompareWordListTests(unittest.TestCase):
         def save(*args, **kwargs):
             generation = real(*args, **kwargs)
             checkpoint = self.get_checkpoint()
-            saved.append((len(checkpoint['decisions']), checkpoint['source_words']['word_count']))
+            saved.append((len(checkpoint['decisions']), (checkpoint.get('source_words') or {}).get('word_count')))
             return generation
 
         argv = ['compare', '--jsonl', self.jsonl, '--source', str(self.source), '--output', self.output]
@@ -391,6 +393,7 @@ class CompareWordListTests(unittest.TestCase):
         self.assertEqual({'word_count', 'words_sha256'}, set(one))
         self.assertNotEqual(one, compare.get_word_list_identity(['a', 'b c']))
         self.assertNotEqual(one, compare.get_word_list_identity(['c', 'a b']))
+        self.assertNotEqual(compare.get_word_list_identity(['ab', 'c']), compare.get_word_list_identity(['a', 'bc']))
         self.assertEqual(one, compare.get_word_list_identity(['a b', 'c']))
         # A stray half of a character pair in the text must not stop the tool.
         self.assertEqual(1, compare.get_word_list_identity(['\ud800'])['word_count'])
