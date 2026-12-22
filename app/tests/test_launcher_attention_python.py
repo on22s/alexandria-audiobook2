@@ -34,14 +34,15 @@ console.log(JSON.stringify(result));
                                 capture_output=True, text=True, timeout=10, check=True)
         return json.loads(result.stdout)
 
-    def test_fresh_installer_selects_the_required_python(self):
+    def test_installer_requests_no_wheel_for_another_python(self):
         script = "console.log(JSON.stringify(require(process.argv[1]).run))"
         steps = json.loads(subprocess.check_output(
             ['node', '-e', script, str(ROOT / 'install.js')], text=True))
-        create = next(step for step in steps if step.get('method') == 'shell.run'
-                      and step['params'].get('path') == 'app')
-        self.assertEqual('uv venv --python 3.10 env', create['params']['message'])
-        self.assertEqual("{{!exists('app/env')}}", create['when'])
+        torch = [step['params'].get('params', {}) for step in steps
+                 if step['method'] == 'script.start' and step['params']['uri'] == 'torch.js']
+        self.assertTrue(torch)
+        for options in torch:
+            self.assertFalse({'sageattention', 'flashattention'} & set(options), options)
 
     def test_sage_and_flash_validate_before_any_package_install(self):
         for platform in ('linux', 'win32'):

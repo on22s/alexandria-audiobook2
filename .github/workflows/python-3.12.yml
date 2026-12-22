@@ -12,6 +12,7 @@ on:
       - app/requirements*.txt
       - app/constraints-fastapi.txt
       - install.js
+      - python_environment.js
       - torch.js
       - app/loaded_module_code.py
       - app/take_code_identity.py

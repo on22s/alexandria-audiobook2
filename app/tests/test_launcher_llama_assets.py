@@ -26,7 +26,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
         calls=[step for step in install['run'] if step['method']=='script.start' and step['params']['uri']=='llama_cpp.js']
         self.assertEqual(2,len(calls),'app and AMD preparer must share one llama_cpp installer')
         app=next(step for step in calls if step['params']['params'].get('path')=='app')
-        self.assertEqual('env',app['params']['params']['venv']);self.assertNotIn('when',app)
+        self.assertEqual('{{local.venv}}',app['params']['params']['venv']);self.assertNotIn('when',app)
         prep=next(step for step in calls if step is not app)
         self.assertEqual('preparer_env',prep['params']['params']['venv']);self.assertIn("gpu === 'amd'",prep['when'])
         child=get_descriptor(ROOT/'llama_cpp.js')

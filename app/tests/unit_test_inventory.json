@@ -11719,7 +11719,7 @@
     , "tests.test_launcher_attention_pins.LauncherAttentionPinTests.test_rendered_optional_downloads_name_exact_revision_and_hash"
   ]
   , "test_launcher_attention_python": [
-    "tests.test_launcher_attention_python.LauncherAttentionPythonTests.test_fresh_installer_selects_the_required_python"
+    "tests.test_launcher_attention_python.LauncherAttentionPythonTests.test_installer_requests_no_wheel_for_another_python"
     , "tests.test_launcher_attention_python.LauncherAttentionPythonTests.test_sage_and_flash_validate_before_any_package_install"
     , "tests.test_launcher_attention_python.LauncherAttentionPythonTests.test_without_optional_wheels_has_no_interpreter_restriction"
   ]
@@ -16097,6 +16097,34 @@
     , "tests.test_pyflakes_baseline.PyflakesBaselineTests.test_new_finding_fails_and_names_it"
     , "tests.test_pyflakes_baseline.PyflakesBaselineTests.test_removed_finding_is_stale_and_does_not_fail"
     , "tests.test_pyflakes_baseline.PyflakesBaselineTests.test_second_copy_of_a_baselined_finding_fails"
+  ]
+  , "test_python_environment_move": [
+    "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_broken_environment_is_not_replaced_by_another_broken_one"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_current_environment_is_updated_in_place_and_leftovers_go"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_environment_without_pytorch_gets_no_packages_before_the_move"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_exactly_enough_disk_space_is_enough"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_failed_rename_brings_the_old_environment_back"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_failed_step_is_final_only_without_an_environment_to_fall_back_on"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_first_install_builds_aside_and_becomes_the_environment"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_full_disk_updates_the_old_environment_in_place"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_installer_builds_in_the_selected_folder_and_then_activates_it"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_leftover_that_cannot_go_keeps_the_old_environment"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_locked_leftovers_do_not_stop_an_update"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_locked_unfinished_environment_keeps_the_current_one"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_new_environment_may_repair_a_broken_one"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_new_environment_that_lost_something_is_refused"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_new_environment_that_was_never_made_is_refused"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_old_environment_that_cannot_come_back_stops_the_install"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_older_environment_stays_in_use_until_the_new_one_is_complete"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_packages_wait_for_pytorch"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_preparer_environment_counts_because_the_same_update_renews_it"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_python_that_arrived_goes_on_with_the_move"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_python_that_did_not_arrive_leaves_the_update_to_the_old_environment"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_short_lock_on_a_folder_does_not_stop_the_move"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_stop_between_the_two_renames_brings_the_old_environment_back"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_the_user_reads_what_the_move_does_before_it_starts"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unfinished_environment_is_never_used_again"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_what_the_old_environment_could_not_do_does_not_stop_the_move"
   ]
   , "test_question_punctuation_ab": [
     "tests.test_question_punctuation_ab.QuestionExperimentTests.test_adapter_generation_is_frozen_and_changed_declared_generation_refuses"
@@ -26106,6 +26134,7 @@
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_one_backend_is_selected_on_supported_platforms"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_only_the_amd_build_goes_on_to_the_failure_notice"
     , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_partial_install_offers_repair_and_retains_start"
+    , "tests.test_whisper_install_recovery.LauncherRepairMenuTests.test_unfinished_python_move_starts_as_usual_and_offers_to_finish"
   ]
   , "test_windows_book_move": [
     "tests.test_windows_book_move.WindowsBookMoveGuardTests.test_book_root_guard_uses_non_deleting_handles_and_checks_identity"

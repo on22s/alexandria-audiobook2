@@ -69,7 +69,13 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 3. **Install** をクリックします。`app/env` を作成し、環境に合う torch を導入・固定して、llama-cpp-python と whisper.cpp を GPU 向けにビルドします。
 4. **Start** → **Open Web UI** をクリックします。
 
-新規の Pinokio 環境では、NVIDIA 用のビルド済み SageAttention / FlashAttention wheel に合わせて CPython 3.10 を使用します。既存の環境は維持されます。別の Python バージョンでこれらのオプション wheel を要求すると、互換性エラーでパッケージ導入前に停止します。
+Pinokio 環境は Python 3.12 を使用します。古い Python の環境は、次の **Update** で 3.12 に移行します。
+
+- インストーラーは新しい環境を古い環境の隣に作成し、確認してから入れ替えます。更新が途中で止まった場合や確認に失敗した場合、アプリは古い環境を使い続けます。いつもどおりアプリを起動するか、もう一度 **Update** を実行してください。
+- 移行では最大 5 GB、AMD カード搭載の Linux では最大 11 GB をダウンロードします。`app/env` と `preparer_env` の合計より 20% 多い空きディスク容量が必要です。`preparer_env` があるのは AMD カード搭載の Linux だけです。容量が足りない場合、更新は現在の Python のまま行われ、必要な容量が表示されます。
+- 本、声、設定は環境に含まれないため、移行の影響を受けません。
+- 古い環境は、次の更新まで `app/.env-previous` に残ります。元に戻すには、アプリを停止し、`app/env` を削除してから、`app/.env-previous` の名前を `app/env` に変更します。その次の **Update** で、アプリは再び 3.12 に移行します。
+- 新しい Python はアプリの `.python` フォルダーにあります。このフォルダーは削除しないでください。
 
 ### B：Google Colab
 

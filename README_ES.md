@@ -114,7 +114,13 @@ números, los fallos y las recetas están todos en este repositorio.
    - compila llama-cpp-python y whisper.cpp para tu GPU.
 4. Haz clic en **Start** y luego en **Open Web UI**.
 
-Las instalaciones nuevas de Pinokio usan CPython 3.10 para los wheels precompilados de NVIDIA SageAttention/FlashAttention. Los entornos existentes se conservan; pedir esos wheels opcionales desde otra versión de Python se detiene antes de instalar paquetes con un error de compatibilidad.
+Las instalaciones de Pinokio usan Python 3.12. Si la tuya tiene un Python más antiguo, el próximo **Update** la pasa a 3.12:
+
+- El instalador crea un entorno nuevo junto al antiguo, lo comprueba y después intercambia los dos. Si la actualización se detiene o la comprobación falla, la app conserva el entorno antiguo. Inicia la app como siempre o ejecuta **Update** otra vez.
+- El cambio descarga hasta 5 GB, o hasta 11 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Solo Linux con una tarjeta AMD tiene `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
+- Tus libros, voces y ajustes no forman parte del entorno, así que el cambio no los toca.
+- El entorno antiguo queda en `app/.env-previous` hasta la próxima actualización. Para volver a él, detén la app, borra `app/env` y cambia el nombre de `app/.env-previous` a `app/env`. El próximo **Update** pasará la app a 3.12 otra vez.
+- El Python nuevo está en la carpeta `.python` de la app. No borres esa carpeta.
 
 ### Opción B: Google Colab (sin instalación)
 

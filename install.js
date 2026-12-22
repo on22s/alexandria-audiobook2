@@ -1,5 +1,47 @@
 const whisperAssets = require("./whisper_assets.json")
 
+// Pin torch/torchaudio/torchvision/triton to exactly what torch.js just
+// installed for this machine's GPU. Without this, a transitive
+// dependency below (or any later manual pip/uv install) can silently
+// replace the GPU-specific build with a generic PyPI one - the install
+// succeeds, there's no error, GPU acceleration just quietly stops
+// working and everything runs on CPU instead.
+// Without a torch, m.version raises, and the commands after it do not run.
+const pinTorch = "python -c \"import importlib.metadata as m, pathlib; m.version('torch'); wanted={'torch','torchvision','torchaudio','pytorch-triton','pytorch-triton-rocm','triton-rocm'}; rows=[f'{d.metadata[\\\"Name\\\"]}=={d.version}' for d in m.distributions() if d.metadata[\\\"Name\\\"].lower() in wanted]; pathlib.Path('torch-constraints.txt').write_text('\\n'.join(rows)+'\\n')\""
+
+// An error ends the install only if errorsStop is true. Otherwise "confirm" or
+// "activate" decides whether the environment is good enough.
+const handle_errors = errorsStop => [
+  { event: "/error:/i", break: errorsStop },
+  { event: "/errno /i", break: errorsStop }
+]
+
+const install_packages = (venv, errorsStop) => ({
+  method: "shell.run",
+  params: {
+    venv,
+    path: "app",
+    env: {
+      UV_CONSTRAINT: "torch-constraints.txt",
+      PIP_CONSTRAINT: "torch-constraints.txt"
+    },
+    // One command: Pinokio runs each entry of a list, even after a failure.
+    message: [
+      pinTorch,
+      "uv pip uninstall google-genai",
+      "uv pip install -r requirements.txt",
+      "uv pip install qwen-tts==0.1.1",
+      // librosa saves its compiled functions at their first use, and two processes
+      // that do this together can leave files that crash every later voice
+      // analysis (#3685). So one process does it here, before anything else uses
+      // the environment. A rerun checks the files and makes broken ones again.
+      // It comes before llama_cpp.js, whose build can stop this script.
+      "python ../tools/prepare_librosa_cache.py"
+    ].join(" && "),
+    on: handle_errors(errorsStop)
+  }
+})
+
 module.exports = {
   requires: {
     bundle: "ai"
@@ -18,12 +60,36 @@ module.exports = {
       message: "uv cache clean"
     }
   }, {
-    when: "{{!exists('app/env')}}",
+    // An environment with an older Python keeps working until its replacement
+    // is complete. The steps up to "activate" write to the folder chosen here.
+    uri: "python_environment.js",
+    method: "select"
+  }, {
+    method: "local.set",
+    params: { venv: "{{input.venv}}", fallback: "{{input.fallback}}" }
+  }, {
+    // The app's code is already the new version. Its current environment gets
+    // the packages for that code first, because the move can stop at any time.
+    when: "{{local.fallback}}",
+    ...install_packages("env", false)
+  }, {
+    // Keep the Python beside the app. uv's own folder is part of Pinokio's
+    // cache, and the reset button for that cache would delete it.
+    when: "{{!exists('app/' + local.venv)}}",
     method: "shell.run",
     params: {
       path: "app",
-      message: "uv venv --python 3.10 env"
+      env: { UV_PYTHON_INSTALL_DIR: "../.python" },
+      message: "uv venv --python 3.12 --relocatable {{local.venv}}",
+      on: handle_errors("{{!local.fallback}}")
     }
+  }, {
+    uri: "python_environment.js",
+    method: "confirm",
+    params: { venv: "{{local.venv}}", fallback: "{{local.fallback}}" }
+  }, {
+    method: "local.set",
+    params: { venv: "{{input.venv}}", fallback: "{{input.fallback}}" }
   }, {
     // Install the platform-correct torch FIRST so transitive deps below
     // (peft, qwen-tts) see it already satisfied and don't pull a CUDA build.
@@ -32,55 +98,19 @@ module.exports = {
       uri: "torch.js",
       params: {
         path: "app",
-        venv: "env",
-        flashattention: true
+        venv: "{{local.venv}}"
       }
     }
-  }, {
-    // Pin torch/torchaudio/torchvision/triton to exactly what torch.js just
-    // installed for this machine's GPU. Without this, a transitive
-    // dependency below (or any later manual pip/uv install) can silently
-    // replace the GPU-specific build with a generic PyPI one - the install
-    // succeeds, there's no error, GPU acceleration just quietly stops
-    // working and everything runs on CPU instead.
-    method: "shell.run",
-    params: {
-      venv: "env",
-      path: "app",
-      message: "python -c \"import importlib.metadata as m, pathlib; wanted={'torch','torchvision','torchaudio','pytorch-triton','pytorch-triton-rocm','triton-rocm'}; rows=[f'{d.metadata[\\\"Name\\\"]}=={d.version}' for d in m.distributions() if d.metadata[\\\"Name\\\"].lower() in wanted]; pathlib.Path('torch-constraints.txt').write_text('\\n'.join(rows)+'\\n')\""
-    }
-  }, {
-    method: "shell.run",
-    params: {
-      venv: "env",
-      path: "app",
-      env: {
-        UV_CONSTRAINT: "torch-constraints.txt",
-        PIP_CONSTRAINT: "torch-constraints.txt"
-      },
-      message: [
-        "uv pip uninstall google-genai",
-        "uv pip install -r requirements.txt",
-        "uv pip install qwen-tts==0.1.1"
-      ]
-    }
-  }, {
-    // librosa saves its compiled functions at their first use, and two processes
-    // that do this together can leave files that crash every later voice
-    // analysis (#3685). So one process does it here, before anything else uses
-    // the environment. A rerun checks the files and makes broken ones again.
-    // It comes before llama_cpp.js, whose build can stop this script.
-    method: "shell.run",
-    params: {
-      venv: "app/env",
-      message: "python tools/prepare_librosa_cache.py"
-    }
-  }, {
+  }, install_packages("{{local.venv}}", "{{!local.fallback}}"), {
     method: "script.start",
     params: {
       uri: "llama_cpp.js",
-      params: { path: "app", venv: "env", constraints: "torch-constraints.txt" }
+      params: { path: "app", venv: "{{local.venv}}", constraints: "torch-constraints.txt" }
     }
+  }, {
+    uri: "python_environment.js",
+    method: "activate",
+    params: { venv: "{{local.venv}}" }
   }, {
     // The preparer has a separate ML environment so adding pyannote cannot
     // replace Voice Lab's known-working torch/ROCm stack.

@@ -10,7 +10,7 @@
 # package==version    advisory    review date    reason
 # A deferral leaves the risk open. See #3285. The workflow retains the full JSON.
 
-# filelock 4.2.1 through 4.3.0 need Python 3.11. install.js uses 3.10.
+# filelock 4.2.1 through 4.3.0 need Python 3.11. This audit and older installations use 3.10.
 # hf_utils and train_lora call Hub download helpers that use WeakFileLock.
 # It takes a synchronous FileLock and can fall back to SoftFileLock without flock.
 # Keep model caches private. AA2's own file_lock does not use this package.
