@@ -156,8 +156,14 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
     def test_last_try_of_a_first_install_needs_only_pytorch(self):
         """The app shows what is missing better than an installation that stops."""
         self.environment('.env-next', '3.10', NO_GPU)
-        self.assertEqual(self.plan('env', '3.10'), self.activate(python='3.10', fallback=False)['value'])
+        self.assertEqual(self.plan('env', '3.10'), self.activate(python='3.10', fallback=False).get('value'))
         self.assertEqual({'env': '3.10'}, self.versions())
+
+    def test_first_install_goes_on_without_llama_cpp(self):
+        """It does not build on every computer, and the app works without it."""
+        self.environment('.env-next', '3.14', dict(WORKING, llama_cpp=False))
+        done = self.activate()
+        self.assertEqual((self.plan('env'), ''), (done['value'], done['shown']))
 
     def test_first_install_without_the_new_python_tries_the_older_one_once(self):
         chosen = self.confirm()
@@ -282,6 +288,16 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
                 self.real_environment('.env-next', {})
                 self.assertIn('is not complete', self.activate()['shown'])
                 self.assertEqual({'app.py', 'env'}, {folder.name for folder in self.app.iterdir()})
+                shutil.rmtree(self.app / 'env')
+
+    def test_crash_of_one_package_does_not_hide_what_the_old_environment_could_not_do(self):
+        """The new environment has the same limit, so the move goes on."""
+        for why, package, source in (('crash while loading', 'llama_cpp', 'import os; os._exit(132)'),
+                                     ('text at exit', 'speechbrain', 'import atexit; atexit.register(print, "goodbye")')):
+            with self.subTest(why=why):
+                self.real_environment('env', dict(STUBS, torch=OLD_CARD, **{package: source}))
+                self.real_environment('.env-next', dict(STUBS, torch=OLD_CARD))
+                self.assertIn('now uses Python', self.activate()['shown'])
                 shutil.rmtree(self.app / 'env')
 
     def test_move_that_lost_something_waits_before_it_downloads_again(self):
@@ -572,6 +588,23 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
         step, = run_node('console.log(JSON.stringify(require(process.argv[1]).run))', str(ROOT / 'torch.js'))
         self.assertEqual({'method': 'shell.run', 'params': {'venv': '{{args.venv}}', 'path': '{{args.path}}',
                                                             'message': '{{args.torch}}'}}, step)
+
+    def test_docker_image_leaves_out_what_a_move_makes(self):
+        """They are large, and the image makes its own environment."""
+        self.assertLessEqual({'app/env/', 'app/.env-next/', 'app/.env-previous/', '.python/'},
+                             set((ROOT / '.dockerignore').read_text().splitlines()))
+
+    def test_each_python_gets_one_version_of_each_package(self):
+        """2.2.6 of numpy and 3.8.14 of spaCy have no build for Python 3.14."""
+        pins = re.findall(r'(?m)^([\w-]+)==([^\s;]+)(?:; python_version (<|>=) "3\.(\d+)")?$', (ROOT / 'app/requirements.txt').read_text())
+        for minor, numpy, spacy, audioop in ((10, '2.2.6', '3.8.14', []), (12, '2.2.6', '3.8.14', []), (14, '2.3.5', '3.8.16', ['0.2.2'])):
+            with self.subTest(python=minor):
+                found = {name: [] for name, *_ in pins}
+                for name, version, side, limit in pins:
+                    if not side or (minor < int(limit)) == (side == '<'):
+                        found[name].append(version)
+                self.assertEqual(([numpy], [spacy], audioop), (found['numpy'], found['spacy'], found.pop('audioop-lts', [])))
+                self.assertEqual([], [name for name, versions in found.items() if len(versions) != 1])
 
     def test_packages_wait_for_pytorch(self):
         """Without PyTorch, the packages would install one that does not fit the GPU."""
