@@ -1595,6 +1595,26 @@ _UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 
 
+def _get_quote_spacing(text, positions):
+    """-> how many more straight quotes have a space inside than have none.
+
+    Only a mark at the edge of a line counts: it opens at the start and closes
+    at the end, in every language. 0 when the edges don't tell.
+    """
+    spaced = 0
+    for at in positions:
+        before, after = at, at + 1
+        while before and text[before - 1].isspace() and text[before - 1] not in "\r\n":
+            before -= 1
+        while after < len(text) and text[after].isspace() and text[after] not in "\r\n":
+            after += 1
+        starts = not before or text[before - 1] in "\r\n"
+        ends = after == len(text) or text[after] in "\r\n"
+        if starts != ends:
+            spaced += 1 if (after > at + 1 if starts else before < at) else -1
+    return spaced
+
+
 def _is_glued_opener_shaped(text, position):
     """Is the mark at `position` glued to the reply it starts, not a closer?
 
@@ -2482,6 +2502,22 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             blank_lines = [at for at, _after in prepare()[0]]
             runs = narration_breaks(opener)
 
+            spacing = _get_quote_spacing(text, positions)
+
+            def can_be_stray(position, *, spacing=spacing, blank_lines=blank_lines, positions=positions):
+                # A mark with a reply right behind it opens. With a space inside
+                # every quotation, each mark has the shape of the other kind, so
+                # shape proves nothing. Where the lines don't show the spacing,
+                # a stray mark leaves an odd count of marks in its paragraph.
+                if _REPLY_START.match(text, position + 1):
+                    return False
+                if spacing:
+                    return spacing < 0
+                paragraph = bisect_right(blank_lines, position)
+                start = blank_lines[paragraph - 1] if paragraph else 0
+                end = blank_lines[paragraph] if paragraph < len(blank_lines) else len(text)
+                return (bisect_left(positions, end) - bisect_left(positions, start)) % 2 == 1
+
             def ends_speech(position):
                 # A mark glued to a colon or a dash looks like a closer too.
                 # So does one after a colon or an opening bracket.
@@ -2518,7 +2554,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if (by_shape and not nested and index + 2 < len(positions) and ends_speech(start)
                             and begins_speech(positions[index + 1])
                             and not has_inner_spaces(start, positions[index + 1])
-                            and ends_speech(positions[index + 2])):
+                            and ends_speech(positions[index + 2]) and can_be_stray(start)):
                         # A stray closing mark before a whole quotation. Pairing
                         # it would swap speech and narration from here on (#3691).
                         index += 1

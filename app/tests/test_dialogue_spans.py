@@ -2405,6 +2405,57 @@ class SpanTest(_ScannerTestCase):
         text = '彼は言った。" ここに来て "と。彼女は座った。" 行かない。 "\n雨がやんだ。" どこ？ "と彼は聞いた。'
         self.assertEqual(["ここに来て", "行かない。", "どこ？"], get_found(text))
 
+    def test_a_space_inside_every_quotation_never_swaps_the_rest(self):
+        # No mark is missing. What follows the closing mark does not matter,
+        # and neither does the kind of space or the language.
+        speeches = ["过来", "我不走。", "灯在哪里？"]
+        for after in ("Tom走了", "3号走了", "ﾄﾑ走了", "𠮷田走了", "</i>走了", "<br>走了", "他走了"):
+            for space in (" ", "\u2009", "\u3000"):
+                for gap in ("。", "。\n", "。\n\n"):
+                    text = gap.join(f'他又说了一句"{space}{speech}{space}"{after}' for speech in speeches) + "。"
+                    with self.subTest(source=text):
+                        self.assertEqual(speeches, [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        # A lost mark at the end leaves an odd count, but the lines show the spacing.
+        for line in ('" {0} "Tom说。他又说" {0} "Tom走了，还说" {0} "Tom走了', '　　" {0} "Tom说。他又说" {0} "Tom走了，还说" {0} "Tom走了',
+                     '他说" {0} "Tom走了，又说" {0} "Tom走了，还说" {0} "'):
+            text = "\n".join(line.format(speech) for speech in speeches) + '\n他说" 走吧。'
+            with self.subTest(source=text):
+                self.assertEqual([speech for speech in speeches for _ in range(3)],
+                                 [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        text = '他说" 过来 "Tom走了，又说" 过来 "Tom走了。\n" 我不走。 "Tom说。\n" 灯在哪里？ "Tom说。\n他说" 走吧。'
+        self.assertEqual(["过来", *speeches], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        text = 'เขาพูดว่า" มานี่ "แล้วเธอตอบว่า" ฉันไม่ไป "แล้วเดินออกไป'
+        self.assertEqual(["มานี่", "ฉันไม่ไป"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_stray_marks_are_found_with_and_without_marks_at_line_edges(self):
+        # An even count, but the line ends show quotes without a space inside.
+        text = 'The lamb bleated"\nShe sat. "One," said Ada.\nThe dog barked"\nHe sat. "Two," said Ben.\n'
+        self.assertEqual(["One,", "Two,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+        # No mark at a line edge, and an odd count in each paragraph.
+        text = 'The lamb bleated" and ran. She sat. "One," said Ada. He rose. "Two," said Ben.'
+        for source, count in ((text, 1), (text + "\n\n" + text, 2)):
+            with self.subTest(source=source):
+                self.assertEqual(["One,", "Two,"] * count, [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+
+    def test_a_mark_glued_to_its_reply_is_not_stray(self):
+        # The opening mark follows a dash or a comma, and the speech holds a
+        # quotation in the same marks. No mark is missing.
+        for before in ("—", "--", ",", "/"):
+            for reply in ("_You_ call that", "*You* call that", "£5 for that", "(Low) Take that", "¿Quién? La", "[He] saw that"):
+                text = f'Ben cried{before}"{reply} "good" horse!" He left.\n"Fine," said Ada.\n"Go," said Ben.'
+                with self.subTest(source=text):
+                    self.assertEqual([reply, "horse!", "Fine,", "Go,"],
+                                     [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_no_stop_of_any_script_begins_a_reply(self):
+        # A mark before a stop or a closing bracket closes a speech.
+        for stop in ".,;:!?)]}。，、；：！？）］｝」』】》〉»؟،۔·":
+            with self.subTest(stop=stop):
+                self.assertIsNone(dialogue_spans._REPLY_START.match(stop + "word"))
+        for start in ("word", "话", "كلمة", "...word", "—word", "¿word"):
+            with self.subTest(start=start):
+                self.assertIsNotNone(dialogue_spans._REPLY_START.match(start))
+
     def test_a_reply_after_a_stray_mark_can_begin_with_a_mark(self):
         for reply in ("...come,", "…come,", "...", "…", "—come,", "'Tis late,", "’Tis late,", "¿Dónde?", "*Go* now,", "_Go_ now,", "(low) Yes,", "$5,", "5,"):
             text = f'The lamb began to bleat"\nHe sat up. "{reply}" he said. "Fine," she said.'
