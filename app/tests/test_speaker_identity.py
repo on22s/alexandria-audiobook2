@@ -2510,6 +2510,7 @@ ONE_PERSON_LABELS = (
     # One describing word. MYSTERIOUS and HOMELESS end in S but aren't plural.
     "THE OLD MAN IN THE CROWD", "THE RED-HAIRED GIRL IN THE CROWD", "THE POLICE OFFICER IN THE CROWD",
     "THE FAMILY DOCTOR OF THE GROUP", "THE MYSTERIOUS WOMAN IN THE CROWD", "THE HOMELESS MAN IN THE CROWD",
+    "THE SWEET-TEMPERED WOMAN IN THE CROWD",
     # ONE is one person, and a number inside a longer word doesn't count people.
     "ONE MAN IN THE CROWD", "THE TWO-FACED MAN IN THE CROWD", "THE TWENTY-FIRST SPEAKER OF THE GROUP",
     # Two person nouns in a row, where the first describes the second.

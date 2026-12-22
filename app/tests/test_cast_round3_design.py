@@ -3825,6 +3825,8 @@ GROUP_MENTION_CASTS = {
     "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {MAN: [], "IVO": ["TOM"]}),
     "one reply lists both": ([[("NORA", [WOMAN]), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
     "a later reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
+    "a later reply lists both and a third": (
+        [[("NORA", [WOMAN])], [("NORA", []), ("TOM", []), (WOMAN, [])]], {"NORA": [], "TOM": [], WOMAN: []}),
     "a later reply lists both by another name": (
         [[("NORA", [WOMAN, "MRS. SMITH"])], [("MRS. SMITH", []), (WOMAN, [])]], {"NORA": ["MRS. SMITH"], WOMAN: []}),
     "a later reply lists both, but one is not in its window": (
@@ -4007,6 +4009,11 @@ class OnePersonGroupMentionCastTests(unittest.TestCase):
         # An alias that one window didn't have and a later one did. The build keeps the record, so this step does too.
         cast, dropped = [{"name": "NORA", "aliases": ["IVO"]}], [("IVO", "NORA", "not attested in source text")]
         self.assertEqual((cast, dropped), cast_list.get_cast_with_held_aliases(cast, dropped))
+        # Two windows spelled the alias differently. It keeps the spelling that is in the text of its window.
+        dropped = [("A WOMAN INTHECROWD", "NORA", "not attested in source text"),
+                   (WOMAN, "NORA", "narration, UNKNOWN and groups stay separate speakers")]
+        self.assertEqual(([{"name": "NORA", "aliases": [WOMAN]}], []),
+                         cast_list.get_cast_with_held_aliases([{"name": "NORA", "aliases": []}], dropped))
 
     def test_the_cast_row_rule_answers_as_it_did_before(self):
         labels = [*ONE_PERSON_LABELS, *(label for group in KEPT_GROUP_LABELS.values() for label in group)]
