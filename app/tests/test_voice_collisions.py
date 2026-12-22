@@ -631,7 +631,8 @@ class PersonaRouteTests(RouteCase):
                 self.assertEqual([covered, covered] if covered else [[]], asked)
 
 
-class CastTests(RouteCase):
+class CastCase(RouteCase):
+    """A library with one cast, an open book and saved books."""
     def setUp(self):
         super().setUp()
         self.books = self.root / "scripts"
@@ -672,6 +673,8 @@ class CastTests(RouteCase):
             return client.post("/api/voice_library/apply", json={
                 "cast": "series", "mapping": mapping, "book_token": token})
 
+
+class CastTests(CastCase):
     def test_a_cast_cannot_give_one_person_two_voices(self):
         self.write_library(hero=RYAN, other=ERIC)
         pair, two = ["Jose", "JOSE"], {"Jose": "hero", "JOSE": "other"}
@@ -700,8 +703,6 @@ class CastTests(RouteCase):
         both, one = {"Jose": "hero", "JOSE": "hero"}, {"Jose": "hero"}
         self.write_library(hero=lora("tenor"))
         for label, voices, mapping, settle in (
-                ("an alias", {"Jose": {**RYAN, "alias_of": "PEPE"}, "JOSE": RYAN, "PEPE": RYAN}, both,
-                 lambda: self.keep_spelling("JOSE", "Jose")),
                 ("an age voice", {"Jose": aged, "JOSE": RYAN, "PEPE": RYAN}, both,
                  lambda: self.keep_spelling("Jose", "JOSE")),
                 ("a spelling the cast leaves out", {**SAME, "PEPE": RYAN}, one,

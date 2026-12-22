@@ -47,7 +47,8 @@ PLACEHOLDER_KEY = 'casting.review.notes-placeholder'
 SAFETY_MARKUP_KEY = 'safety.casting.similarity_unavailable'
 SAFETY_CONFIRMS = (
     ('safety.casting.replace_voices',
-     'Replace voices for the selected characters in the active book?'),
+     'Replace voices for the selected characters in the active book? Their saved candidates are kept. '
+     'The voice each one has now joins them, unless it is a preset without a persona or any typed text.'),
     ('safety.roster.discard-edits', 'Discard unsaved character-review edits?'),
     ('safety.voice.discard_all', 'Discard all unsaved voice edits and reload the saved voices?'),
     ('safety.pron.line_discard', 'Discard unsaved line rules and load the chosen line?'),
