@@ -15,8 +15,8 @@ import core
 from routers import voices
 
 
-def nested_documents():
-    depth = sys.getrecursionlimit() + 100
+def nested_documents(depth=100_000):
+    # Python 3.10 and 3.11 refuse about 1,000 levels, 3.12 and 3.13 about 10,000, 3.14 about 65,000.
     return (b'[' * depth + b'0' + b']' * depth, b'{"x":' * depth + b'0' + b'}' * depth)
 
 
@@ -94,10 +94,14 @@ class StoredVoiceJsonTests(unittest.TestCase):
         self.assertEqual('Warm and measured', json.loads(self.config.read_bytes())['宮']['description'])
 
     def test_recovery_keeps_input_validation_and_journal_faults_separate(self):
-        for data in nested_documents():
+        # This field holds 10,000 characters at most, so Python 3.12 can decode
+        # the nested object and names its missing field instead.
+        not_object = 'Persona output must be a JSON object'
+        nested_object = not_object if sys.version_info < (3, 12) else (
+            'persona description is required and must be a string')
+        for data, detail in zip(nested_documents(1100), (not_object, nested_object), strict=True):
             payload = dict(self.persona, persona_json=data.decode())
-            self.assertEqual({'detail': 'Persona output must be a JSON object'},
-                             self.check_read('persona/recover', payload, 422))
+            self.assertEqual({'detail': detail}, self.check_read('persona/recover', payload, 422))
         journal = self.root / books.JOURNAL
         journal.write_bytes(b'{')
         detail = books.BookTransactionError.DETAIL

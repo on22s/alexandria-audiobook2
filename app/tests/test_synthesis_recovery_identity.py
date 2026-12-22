@@ -201,7 +201,7 @@ class RecoveryModelIdentityTests(unittest.TestCase):
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":1e999}',
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":-1e999}',
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":'+'9'*129+'}',
-                    '{"nested":'+'['*2000+'0'+']'*2000+'}'):
+                    '{"nested":'+'['*100000+'0'+']'*100000+'}'):
             index.write_text(raw)
             for inspect in (identity.get_model_asset_observation, identity.capture_recovery_model_snapshot):
                 with self.subTest(malformed_index=raw, inspect=inspect.__name__), self.assertRaisesRegex(
@@ -217,7 +217,7 @@ class RecoveryModelIdentityTests(unittest.TestCase):
             for raw in ('{', '{"field":1,"field":2}', '{"field":NaN}',
                         '{"field":1e999}', '{"field":-1e999}',
                         '{"field":'+'9'*129+'}',
-                        '{"nested":'+'['*2000+'0'+']'*2000+'}'):
+                        '{"nested":'+'['*100000+'0'+']'*100000+'}'):
                 path.write_text(raw)
                 for inspect in (identity.get_model_asset_observation, identity.capture_recovery_model_snapshot):
                     with self.subTest(malformed_config=raw, inspect=inspect.__name__), self.assertRaisesRegex(
