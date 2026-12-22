@@ -49,7 +49,7 @@ class RecoveryOrchestrationTests(unittest.TestCase):
             parent = RecoveryParent(str(self.root), 'b' * 64, 'c' * 64, parent_inputs,
                                     get_recovery_claim_digest(), self.admit)
             stack.enter_context(ensure_synthesis_recovery_parent(parent))
-            stack.enter_context(patch.object(recovery, '_capture_engine_methods'))
+            stack.enter_context(patch.object(recovery, 'ensure_native_engine'))
             stack.enter_context(patch.object(recovery, 'capture_native_serving_identity',
                                              return_value=identity or self.identity))
             serving_capture = {
@@ -247,7 +247,7 @@ class RecoveryOrchestrationTests(unittest.TestCase):
                 self.admit_error = None
 
     def test_disabled_or_unsupported_platform_does_no_model_or_cache_inspection(self):
-        with patch.object(recovery, '_capture_engine_methods', side_effect=AssertionError('inspection')):
+        with patch.object(recovery, 'ensure_native_engine', side_effect=AssertionError('inspection')):
             self.engine._synthesis_recovery = None
             with recovery.ensure_synthesis_recovery(self.engine, 'custom', self.plan, self.policy) as session:
                 self.assertIsNone(session)

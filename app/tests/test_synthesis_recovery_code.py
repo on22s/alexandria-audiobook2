@@ -189,6 +189,9 @@ print(json.dumps({'module': module_sha, 'callable': callable_sha}, sort_keys=Tru
             warnings.simplefilter('error')
             digest, _size = get_loaded_code_identity(compile('x = 1\ny = 2\n', 'fixture.py', 'exec'))
         self.assertEqual(64, len(digest))
+        # The line table still counts, so a moved line is other code.
+        moved, _size = get_loaded_code_identity(compile('x = 1\n\ny = 2\n', 'fixture.py', 'exec'))
+        self.assertNotEqual(digest, moved)
 
     def test_structural_code_hash_bounds_aliased_constants_and_is_optional_at_import(self):
         from loaded_module_code import get_loaded_code_identity, LoadedCodeIdentityUnavailable

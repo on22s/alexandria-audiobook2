@@ -281,3 +281,7 @@ def resolve_timeline_anchors(voice_config, chunks=None, uid_index=None, *, spars
             resolved[name].update(changes)
     from delivery_clips import resolve_delivery_clips
     return resolve_delivery_clips(voice_config if resolved is None else resolved, mapping)
+
+
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

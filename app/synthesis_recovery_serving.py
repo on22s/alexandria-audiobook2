@@ -19,18 +19,11 @@ from types import CodeType, FunctionType, MethodType
 from synthesis_recovery_identity import RecoveryIdentityUnavailable, get_recovery_digest
 from synthesis_recovery_native import (NativeRecoveryLoadedModel, get_native_custom_code_sha256,
                                        _QWEN_CODE_MANIFEST)
+from take_code_identity import get_take_code_sha256
 
 MAX_SERVING_MODULES = 2048
 MAX_TOKENIZER_BYTES = 16 * 1024 * 1024
 _ACTIVE_GUARD = ContextVar('native_recovery_serving_guard', default=None)
-_AA2_MODULES = (
-    'tts', 'project', 'utils', 'audio_generation_owner', 'audio_validation',
-    'speech_text', 'speech_policy', 'pronunciation', 'synthesis_settings', 'synthesis_windows', 'synthesis_input',
-    'synthesis_audio', 'synthesis_render', 'synthesis_workspace', 'synthesis_recovery_cache',
-    'synthesis_recovery_identity', 'synthesis_recovery_context', 'synthesis_recovery_code',
-    'loaded_module_code', 'synthesis_recovery_native', 'synthesis_recovery_serving', 'device_utils', 'tts_diagnostics',
-    'synthesis_recovery', 'clone_reference_cache', 'take_publication',
-)
 _MODULE_STATE_FIELDS = (
     'training', 'eps', 'variance_epsilon', 'p', 'inplace', 'stride', 'padding',
     'dilation', 'groups', 'kernel_size', 'output_padding', 'transposed', 'padding_mode',
@@ -142,18 +135,11 @@ def _get_processor_call_kwargs(processor, tokenizer):
         tokenizer_init_kwargs=tokenizer.init_kwargs, return_tensors='pt', padding=True)
 
 
-def _get_aa2_loaded_code():
-    result = {}
-    for name in _AA2_MODULES:
-        module = importlib.import_module(name)
-        digest = getattr(module, '_LOADED_RECOVERY_CODE_SHA256', None)
-        if not isinstance(digest, str) or len(digest) != 64:
-            raise RecoveryIdentityUnavailable('missing_loaded_aa2_code')
-        result[name] = digest
-    return result
+def ensure_native_engine(engine):
+    """Refuse an engine whose render methods or load policy were replaced.
 
-
-def _capture_engine_methods(engine, callbacks, code_files):
+    take_code_identity covers what the original methods do.
+    """
     import tts
     import device_utils
     import gpu_stats
@@ -165,20 +151,14 @@ def _capture_engine_methods(engine, callbacks, code_files):
             or gpu_stats.is_allocation_failure is not tts._RAW_RECOVERY_ALLOCATION_FAILURE
             or gpu_stats.OOM_MARKERS != tts._RAW_RECOVERY_ALLOCATION_MARKERS):
         raise RecoveryIdentityUnavailable('overridden_model_load_policy')
-    callbacks['actual.allocation_failure'] = device_utils.is_allocation_failure
-    code_files.append(gpu_stats.__file__)
     for name, expected in references.items():
         callback = getattr(engine, name)
         function = callback.__func__ if type(callback) is MethodType else callback
         if function is not expected:
             raise RecoveryIdentityUnavailable('overridden_engine_method')
-        callbacks['actual.engine.' + name] = callback
     for name, expected in tts._RAW_RECOVERY_FUNCTIONS.items():
         if getattr(tts, name) is not expected:
             raise RecoveryIdentityUnavailable('overridden_engine_function')
-        callbacks['actual.aa2.' + name] = expected
-    for name in ('tts', 'tts_diagnostics', 'device_utils'):
-        code_files.append(importlib.import_module(name).__file__)
 
 
 def _capture_serving_modules(root, prefix, callbacks, roles):
@@ -306,12 +286,12 @@ def _capture_loaded_serving(engine, request, model):
                             'Qwen3TTSTokenizerV2Decoder')
     if root.tts_model_type != 'custom_voice' or root.tokenizer_type != 'qwen3_tts_tokenizer_12hz':
         raise RecoveryIdentityUnavailable('unsupported_native_model_kind')
-    callbacks, code_files = {}, []
-    _capture_engine_methods(engine, callbacks, code_files)
-    roles = [(engine, 'engine'), (model, 'wrapper'), (root, 'model'), (talker, 'talker'),
+    ensure_native_engine(engine)
+    callbacks = {}
+    roles = [(model, 'wrapper'), (root, 'model'), (talker, 'talker'),
              (predictor, 'predictor'), (processor, 'processor'), (tokenizer, 'tokenizer'),
              (codec, 'codec_wrapper'), (codec_model, 'codec_model'), (decoder, 'decoder')]
-    for value, role in roles[1:]:
+    for value, role in roles:
         for name in ({'wrapper': ('generate_custom_voice', '_merge_generate_kwargs'),
                       'model': ('generate',), 'talker': ('generate',), 'predictor': ('generate',),
                       'processor': ('__call__', '_merge_kwargs'), 'tokenizer': ('__call__', '_batch_encode_plus', '_encode_plus'),
@@ -328,7 +308,7 @@ def _capture_loaded_serving(engine, request, model):
             or wrapped.__code__.co_freevars != ('decode',)
             or wrapped.__closure__[0].cell_contents is not original):
         raise RecoveryIdentityUnavailable('unknown_codec_recovery_wrapper')
-    callbacks['actual.decoder.chunked_decode'] = wrapped
+    callbacks['actual.decoder.chunked_decode'] = original
     # Actual wrappers still own their declared hooks/config. Global Torch module
     # hooks would change every forward and remain outside this first contract.
     torch_module = importlib.import_module('torch.nn.modules.module')
@@ -355,7 +335,7 @@ def _capture_loaded_serving(engine, request, model):
         raise RecoveryIdentityUnavailable('unqualified_serving_precision')
     state = {
         'asset_sha256': loaded.asset_sha256, 'load_options_sha256': loaded.options_sha256,
-        'aa2_loaded_code': _get_aa2_loaded_code(),
+        'take_code_sha256': get_take_code_sha256(),
         'runtime': _get_runtime_build(torch, root.device), 'dtype': dtype, 'default_dtype': default_dtype,
         'language': engine._language, 'max_new_tokens': engine._max_new_tokens,
         'voice': request.voice, 'seed': request.seed, 'instruction_sha256': get_recovery_digest(request.instruct),
@@ -367,8 +347,7 @@ def _capture_loaded_serving(engine, request, model):
             'padding_side': tokenizer.padding_side, 'truncation_side': tokenizer.truncation_side,
             'model_max_length': tokenizer.model_max_length, 'special_tokens': tokenizer.special_tokens_map},
     }
-    digest = get_native_custom_code_sha256(extra_callables=callbacks, extra_code_files=code_files,
-                                           bound_roles=roles, state=state)
+    digest = get_native_custom_code_sha256(extra_callables=callbacks, bound_roles=roles, state=state)
     return NativeRecoveryServingIdentity(digest, loaded.asset_sha256, loaded.loader_code_sha256)
 
 
@@ -414,8 +393,7 @@ def capture_native_lora_serving_identity(engine, request):
             raise RecoveryIdentityUnavailable('unsupported_native_lora_request')
         try:
             # Refuse replaced providers before they can load or mutate a model.
-            callbacks, code_files = {}, []
-            _capture_engine_methods(engine, callbacks, code_files)
+            ensure_native_engine(engine)
             for name, expected in tts._RAW_LORA_METHODS.items():
                 callback = getattr(engine, name, None)
                 function = callback.__func__ if type(callback) is MethodType else callback
@@ -443,11 +421,11 @@ def capture_native_lora_serving_identity(engine, request):
                                   if torch.get_default_dtype() is value), None)
             if dtype is None or default_dtype is None:
                 raise RecoveryIdentityUnavailable('unqualified_lora_serving_precision')
-            digest = get_native_custom_code_sha256(extra_code_files=code_files, state={
+            digest = get_native_custom_code_sha256(state={
                     'category': 'lora', 'asset_sha256': loaded.asset_sha256,
                     'load_options_sha256': loaded.options_sha256,
                     'adapter_sha256': request.generation_sha256, 'peft_merge_sha256': merge_sha256,
-                    'aa2_loaded_code': _get_aa2_loaded_code(),
+                    'take_code_sha256': get_take_code_sha256(),
                     'runtime': _get_runtime_build(torch, root.device),
                     'dtype': dtype, 'default_dtype': default_dtype,
                     'language': engine._language, 'seed': request.seed,
@@ -475,8 +453,7 @@ def capture_native_clone_serving_identity(engine, request):
                 or engine.get_voice_backend('clone') != 'local'
                 or engine._compile_codec_enabled):
             raise RecoveryIdentityUnavailable('unsupported_native_clone_request')
-        callbacks, code_files = {}, []
-        _capture_engine_methods(engine, callbacks, code_files)
+        ensure_native_engine(engine)
         for name, expected in tts._RAW_CLONE_METHODS.items():
             callback = getattr(engine, name, None)
             function = callback.__func__ if type(callback) is MethodType else callback
@@ -507,12 +484,12 @@ def capture_native_clone_serving_identity(engine, request):
         if dtype is None or default_dtype is None:
             raise RecoveryIdentityUnavailable('unqualified_clone_serving_precision')
         try:
-            digest = get_native_custom_code_sha256(extra_code_files=code_files, state={
+            digest = get_native_custom_code_sha256(state={
                 'category': 'clone', 'asset_sha256': loaded.asset_sha256,
                 'load_options_sha256': loaded.options_sha256,
                 'reference_sha256': hashlib.sha256(reference_bytes).hexdigest(),
                 'reference_text_sha256': get_recovery_digest(request.ref_text),
-                'aa2_loaded_code': _get_aa2_loaded_code(),
+                'take_code_sha256': get_take_code_sha256(),
                 'runtime': _get_runtime_build(torch, root.device),
                 'dtype': dtype, 'default_dtype': default_dtype,
                 'language': engine._language, 'seed': request.seed,
@@ -580,5 +557,5 @@ def ensure_native_recovery_serving_current(engine, request):
         raise SynthesisRecoveryDependencyChanged('Recovery serving dependencies changed')
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
+_LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()

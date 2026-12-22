@@ -307,22 +307,62 @@ class TakeRestorationTests(unittest.TestCase):
             self.assertEqual(restored[KEY]['version'],1)
 
     @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_a_release_stops_a_restore_only_when_it_changes_audio_code(self):
+        import take_code_identity
+        get_source=take_code_identity._get_loaded_app_source
+        get_cached=take_code_identity._get_loaded_take_code
+        self.addCleanup(get_cached.cache_clear)
+
+        def get_release(*edits):
+            """The serving identity of an app whose source has these (module, old, new) edits."""
+            def read(name):
+                source=get_source(name)
+                for module,old,new in edits:
+                    if module==name:
+                        self.assertIn(old.encode(),source)
+                        source=source.replace(old.encode(),new.encode(),1)
+                return source
+            get_cached.cache_clear()
+            with patch.object(take_code_identity,'_get_loaded_app_source',read):
+                return NativeRecoveryServingIdentity(take_code_identity.get_take_code_sha256(),'c'*64,'d'*64)
+
+        saving=get_release()
+        ends="has_trailing_punctuation(text, '.!?。！？')"
+        audio_edit=get_release(('speech_policy',ends,ends.replace('？','？…')))
+        other_edits=get_release(
+            ('speech_policy','def is_sentence_terminated','# A new comment.\ndef get_new_value():\n    return 1\n\n\n'
+             'def is_sentence_terminated'),
+            ('project','print(f"Chunk {idx} failed")','print(f"Chunk {idx} did not render")'))
+        with self.prepared() as (root,manager,_,request,_,original,current,displaced,saved):
+            history=AudioTakeHistory(root)
+            with history._locked() as document:
+                record=next(row for row in document['records'] if row['version']==saved['version'])
+                record['captured'][KEY]['dependencies']['serving_sha256']=saving.sha256
+                history._save(document)
+            capture='synthesis_recovery_serving.capture_native_custom_serving_identity'
+            with patch(capture,return_value=audio_edit):
+                with self.assertRaisesRegex(ValueError,'native execution dependencies differ'):
+                    restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+            self.assertEqual((root/current['audio_path']).read_bytes(),displaced)
+            with patch(capture,return_value=other_edits):
+                restored=restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+            self.assertEqual((root/restored['audio_path']).read_bytes(),original)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
     def test_loaded_code_release_change_makes_old_receipts_audition_only(self):
         from synthesis_recovery_code import get_live_callable_sha256
-        from synthesis_recovery_serving import _get_aa2_loaded_code
+        from take_code_identity import get_take_code_sha256
         from take_publication import validate_take_publication
 
         def fixture_inference():
             return None
 
-        def fingerprint(loaded_code):
+        def fingerprint(take_code):
             return get_live_callable_sha256({'inference':fixture_inference},
-                code_files=[__file__],state={'serving':{'aa2_loaded_code':loaded_code}})
+                code_files=[__file__],state={'serving':{'take_code_sha256':take_code}})
 
-        current_code=_get_aa2_loaded_code()
-        changed_code={**current_code,'speech_policy':'f'*64}
-        changed=NativeRecoveryServingIdentity(fingerprint(changed_code),'c'*64,'d'*64)
-        self.assertNotEqual(changed.sha256,fingerprint(current_code))
+        changed=NativeRecoveryServingIdentity(fingerprint('f'*64),'c'*64,'d'*64)
+        self.assertNotEqual(changed.sha256,fingerprint(get_take_code_sha256()))
         for version in (2,1):
             with self.subTest(receipt_version=version),self.prepared() as args:
                 root,manager,_,request,_,_,current,displaced,saved=args

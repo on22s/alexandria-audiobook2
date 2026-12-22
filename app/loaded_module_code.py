@@ -1,5 +1,6 @@
 """Deterministic identity of code actually loaded, independent of marshal refs."""
 import hashlib
+import io
 import struct
 import sys
 from types import CodeType
@@ -7,6 +8,7 @@ from types import CodeType
 MAX_LOADED_CODE_BYTES = 32 * 1024 * 1024
 MAX_LOADED_CODE_NODES = 65536
 MAX_LOADED_CODE_DEPTH = 128
+_LOADED_SOURCES = {}  # module name -> (code digest, file name, source) from its import
 
 
 class LoadedCodeIdentityUnavailable(ValueError):
@@ -95,8 +97,7 @@ def get_loaded_code_identity(code):
     return digest.hexdigest(), budget['bytes']
 
 
-def get_current_loaded_module_code_sha256():
-    code = sys._getframe(1).f_code
+def _get_module_code_sha256(code):
     if code.co_name != '<module>':
         raise ValueError('Loaded module identity must be captured during module execution')
     try:
@@ -106,5 +107,35 @@ def get_current_loaded_module_code_sha256():
         return None
 
 
-from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_recovery_code
-_LOADED_RECOVERY_CODE_SHA256 = _get_loaded_recovery_code()
+def get_current_loaded_module_code_sha256():
+    return _get_module_code_sha256(sys._getframe(1).f_code)
+
+
+def save_loaded_module_code():
+    """Stamp the module being imported and keep its source for take_code_identity.
+
+    The source is read now because an update can replace the file while the app
+    still runs the old code. An unreadable source only turns the identity off.
+    """
+    frame = sys._getframe(1)
+    digest = _get_module_code_sha256(frame.f_code)
+    filename = frame.f_code.co_filename
+    try:
+        with io.open_code(filename) as handle:
+            source = handle.read()
+    except OSError:
+        source = None
+    _LOADED_SOURCES[frame.f_globals['__name__']] = (digest, filename, source)
+    return digest
+
+
+def get_loaded_module_source(name):
+    """Return the saved source of module `name` if it compiles to the running code, or None."""
+    digest, filename, source = _LOADED_SOURCES.get(name, (None, None, None))
+    if source is None or getattr(sys.modules.get(name), '_LOADED_RECOVERY_CODE_SHA256', None) != digest:
+        return None
+    try:
+        code = compile(source, filename, 'exec', dont_inherit=True)
+        return source if get_loaded_code_identity(code)[0] == digest else None
+    except (SyntaxError, ValueError):
+        return None
