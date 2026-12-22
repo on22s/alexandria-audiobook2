@@ -2221,16 +2221,18 @@ class LogRedactionSecurityTests(unittest.TestCase):
         redacted = redact_known_tokens(text, tokens)
         self.assertEqual(' '.join(['<redacted>'] * 50) + ' x\u1fbe1 \u1fbe1extra keep_me', redacted)
 
-        # Fallback full-scan path (non-13.0.0 Unicode) agrees exactly with 13.0.0 fast path.
+        # The full scan (a Unicode version the table does not list) agrees exactly with the table.
         fast_rules = review_startup._build_ignorecase_fold_rules()
-        for non_13_version in ('0.0.0', '15.0.0'):
-            with mock.patch.object(review_startup.unicodedata, 'unidata_version', non_13_version):
-                with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
+        for unlisted_version in ('0.0.0', '99.0.0'):
+            with mock.patch.object(review_startup.unicodedata, 'unidata_version', unlisted_version):
+                with mock.patch.object(review_startup, '_CASED_RANGES', ()):
                     fallback_rules = review_startup._build_ignorecase_fold_rules()
             self.assertEqual(fast_rules, fallback_rules)
-        with mock.patch.object(review_startup.unicodedata, 'unidata_version', '13.0.0'):
-            with mock.patch.object(review_startup, '_UNICODE_13_CASED_RANGES', ()):
-                self.assertEqual(({}, {}, {}), review_startup._build_ignorecase_fold_rules())
+        # Python 3.10, 3.11, 3.12, 3.13 and 3.14.
+        for listed_version in ('13.0.0', '14.0.0', '15.0.0', '15.1.0', '16.0.0'):
+            with mock.patch.object(review_startup.unicodedata, 'unidata_version', listed_version):
+                with mock.patch.object(review_startup, '_CASED_RANGES', ()):
+                    self.assertEqual(({}, {}, {}), review_startup._build_ignorecase_fold_rules())
 
         # Cold-start fold table build in a fresh process is well under 100 ms.
         app_dir = os.path.dirname(os.path.abspath(review_startup.__file__))
