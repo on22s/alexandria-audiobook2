@@ -1536,6 +1536,7 @@ alexandria-audiobook2/
   del que viene; lo que significa el número es una frase aparte. Lee las reglas 19-26 de
   `CLAUDE.md` antes de editar cualquiera de los dos archivos.
 - Las pull requests van a `main` de `on22s/alexandria-audiobook2`.
+- Los agentes de IA también pueden enviar pull requests. Sigue las [indicaciones para agentes de IA (en inglés)](.github/CONTRIBUTING.md#directions-for-ai-agents).
 
 ## Agradecimientos
 
