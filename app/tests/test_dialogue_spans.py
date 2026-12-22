@@ -2342,6 +2342,56 @@ class SpanTest(_ScannerTestCase):
                     found = [form[a:b] for a, b in spoken_spans(form, "paired_quotes")]
                     self.assertEqual(spoken, [t.replace("\r\n", "\n").replace("＂", '"') for t in found])
 
+    STRAY_MARK = ('The lamb was warm and began to bleat"\n'
+                  'She sat by the fire. "One more hour," said Ada.\n'
+                  'He lay down. "Then wake me," said Ben.\n'
+                  'She nodded. "I will," said Ada.\n'
+                  'He closed his eyes. "Good night," said Ben.\n'
+                  'The clock struck two. "Wake up," said Ada.\n')
+    GLUED_MARK = '"Wait here.\n\nThe tide turned. He said:"...come on ", and left. "Now," she said.'
+
+    def test_a_stray_closing_mark_does_not_swap_speech_and_narration(self):
+        # #3691: marks were paired by position, so one stray mark called every
+        # later line of narration speech.
+        speech = ["One more hour,", "Then wake me,", "I will,", "Good night,", "Wake up,"]
+        lead = '"Hush." He listened. "Come in," she said.\n'
+        for text, spoken in ((self.STRAY_MARK, speech), (lead + self.STRAY_MARK, ["Hush.", "Come in,", *speech])):
+            for form in (text, text.replace("\n", "\r\n"), text.replace('"', "＂")):
+                with self.subTest(source=form):
+                    self.assertEqual(spoken, [form[a:b] for a, b in spoken_spans(form, "paired_quotes")])
+        # The same holds in a book that prints its speech after dashes.
+        dashes = "— Come in.\n— Not yet.\n— Then wait.\n\n" + self.STRAY_MARK
+        found = [dashes[a:b].strip() for a, b in dialogue_spans.get_other_speech_spans(dashes, "dash_lines")]
+        self.assertEqual(speech, found)
+
+    def test_marks_that_open_a_quotation_inside_a_speech_pair_as_before(self):
+        for text, spoken in (
+                ('"She told me "I am going" and then left," said Ada. "Good."', ["She told me", "and then left,", "Good."]),
+                ('"He said:"Stay" and then "Go" to me," said Ada. "Good."', ["He said:", "and then", "to me,", "Good."]),
+                ('She read--"Jack is here"--and then "Come," said Ada.', ["Jack is here", "Come,"]),
+                ('He said:"I heard "Go home," and left."', ["I heard", "and left."]),
+                ('He left" and "she said:"Go," he said.', ["and", "Go,"]),
+                ('The sign" said "closed " and "open " by turns.', ["said", "and"]),
+                ('The door shut" and she said:"Wait," then "Come," and he rose.', ["and she said:", "then"])):
+            with self.subTest(source=text):
+                self.assertEqual(spoken, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_mark_glued_to_a_colon_opens_the_next_speech(self):
+        # #3712: after a missing closing mark, `:"` was taken for the closer.
+        for form in (self.GLUED_MARK, self.GLUED_MARK.replace("\n", "\r\n"), self.GLUED_MARK.replace('"', "＂")):
+            with self.subTest(source=form):
+                self.assertEqual(["...come on", "Now,"], [form[a:b] for a, b in spoken_spans(form, "paired_quotes")])
+
+    def test_raw_bounds_and_the_pair_count_ignore_the_shape_of_the_marks(self):
+        # Chunk cuts, saved checkpoints and preflight read these.
+        for text, raw in (
+                (self.STRAY_MARK, ["\nShe sat by the fire. ", " said Ada.\nHe lay down. ", " said Ben.\nShe nodded. ",
+                                   " said Ada.\nHe closed his eyes. ", " said Ben.\nThe clock struck two. "]),
+                (self.GLUED_MARK, [", and left. "])):
+            with self.subTest(source=text):
+                self.assertEqual(raw, [text[a:b] for a, b in spoken_spans(text, "paired_quotes", strip_edges=False)])
+                self.assertEqual(len(raw), dialogue_spans._count_convention_pairs(text))
+
     def test_other_marks_after_a_broken_straight_quote_pair_as_before(self):
         for rest, spoken in (
                 # The second mark opens the next speech, or the third closes it.
@@ -3470,7 +3520,11 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("", "", True), ("", " he said.", True), ("", " antwortete Rosa.", True),
                 ("", ' he said.\n"Fourth."', True), ("", ' he said. "Fourth."', True),
                 ("", " Then the door closed.", False), ("", " She said nothing.", False),
-                ("", ".", False), ("", "…", False), ("She began: ", "", False)):
+                ("", ".", False), ("", "…", False), ("She began: ", "", False),
+                # The same paragraph runs on to the next line (#3712).
+                ("", "\nhe said.", True), ("", "\nThen the door closed.", False),
+                # A German or French verb with no speaker is no proof of a tag.
+                ("", " sagte.", False), ("", " rief", False), ("", " dit.", False)):
             for marks in ("「」", "“”", '""'):
                 with self.subTest(prefix=prefix, tail=tail, marks=marks):
                     self._assert_continuation_map(parts, keep, prefix, marks, tail)
@@ -3480,6 +3534,15 @@ class MarkEntriesTest(_ScannerTestCase):
         after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
         self.assertEqual([("ELI", None)] * 3 + [("NARRATOR", False), ("ELI", True)],
                          [(row["speaker"], row.get("spoken")) for row in after])
+
+    def test_a_row_of_the_narrator_type_ends_a_long_speech(self):
+        # Its speaker still names the character (#3712).
+        parts = ("You can wait here.", "I will stay inside.", "We can go now.")
+        for kinds, keep in ((("SPOKEN", "SPOKEN", "SPOKEN"), True), (("SPOKEN", "NARRATOR", "SPOKEN"), False)):
+            with self.subTest(kinds=kinds):
+                rows = [dict(text=t, type=k, speaker="ELI") for t, k in zip(parts, kinds, strict=True)]
+                marked = mark_entries(rows, "“" + "\n\n".join(parts) + "”", "paired_quotes")
+                self.assertEqual([None if keep else False] * 2, [row.get("spoken") for row in marked[1:]])
 
     def test_the_generated_script_keeps_a_continued_speech(self):
         import contextlib

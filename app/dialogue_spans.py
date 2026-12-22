@@ -2391,7 +2391,7 @@ def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
             and _is_independent_quote_turn(text, pairs, index + 1, corroborated_names))
 
 
-def _paired_spans(text, *, release_mixed=True, speaker_names=None):
+def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True):
     corroborated_names = _get_corroborated_names(speaker_names) if release_mixed else frozenset()
     spans = []
     split_pairs = {}
@@ -2474,6 +2474,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
             blank_lines = [at for at, _after in prepare()[0]]
             runs = narration_breaks(opener)
 
+            def ends_speech(position):
+                # A mark glued to a colon or a dash looks like a closer too.
+                return _is_closer_shaped(text, position) and not _is_glued_opener_shaped(text, position)
+
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
@@ -2488,9 +2492,16 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                     next_plain[candidate_index] = last
                     if positions[candidate_index] not in reopens:
                         last = candidate_index
-                pairs, index = [], 0
+                pairs, index, nested = [], 0, False
                 while index + 1 < len(positions):
                     start = positions[index]
+                    if (by_shape and not nested and index + 2 < len(positions) and ends_speech(start)
+                            and is_opener_shaped(text, positions[index + 1])
+                            and ends_speech(positions[index + 2])):
+                        # A stray closing mark before a whole quotation. Pairing
+                        # it would swap speech and narration from here on (#3691).
+                        index += 1
+                        continue
                     candidate_index = next_plain[index]
                     while candidate_index < len(positions) and positions[candidate_index] - start <= 1:
                         candidate_index = next_plain[candidate_index]
@@ -2501,8 +2512,9 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                     if not _is_unbroken(narration, start, end):
                         # Every later mark crosses that same break too.
                         index += 1
-                        if (index + 1 < len(positions)
-                                and _is_closer_shaped(text, end) and is_opener_shaped(text, positions[index + 1])
+                        if (index + 1 < len(positions) and _is_closer_shaped(text, end)
+                                and not (by_shape and _is_glued_opener_shaped(text, end))
+                                and is_opener_shaped(text, positions[index + 1])
                                 and text[end + 1:positions[index + 1]].strip()):
                             # This mark closes the speech and the next one opens
                             # another. The text between them is a reporting tag
@@ -2518,6 +2530,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                         index += 1
                         continue
                     pairs.append((start + 1, end))
+                    # That mark may open a quotation inside this speech instead.
+                    nested = is_speech_opener_shaped(text, end)
                     index = candidate_index + 1
                 return pairs
 
@@ -2768,7 +2782,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
 
 def _count_convention_pairs(text):
     """Give each outer speech one vote in detection and the weak dash veto."""
-    return sum(1 for _ in _get_convention_pairs(_paired_spans(text, release_mixed=False)))
+    return sum(1 for _ in _get_convention_pairs(_paired_spans(text, release_mixed=False, by_shape=False)))
 
 
 def detect_convention(text):
@@ -3423,8 +3437,12 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True, spe
     if convention is None:
         return []
     if convention == "paired_quotes":
-        spans = (_paired_spans(text, speaker_names=speaker_names)
-                 if speaker_names else _paired_spans(text))
+        if not strip_edges:
+            # Chunk cuts, saved checkpoints and preflight read the raw bounds.
+            spans = _paired_spans(text, speaker_names=speaker_names, by_shape=False)
+        else:
+            spans = (_paired_spans(text, speaker_names=speaker_names)
+                     if speaker_names else _paired_spans(text))
     elif convention == "dash_lines":
         spans = _dash_line_spans(text, convention, weak_dash)
     elif convention == "label_lines":
