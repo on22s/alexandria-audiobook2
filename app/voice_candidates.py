@@ -17,7 +17,7 @@ import tempfile
 import threading
 
 from persona_validation import DESIGN_COUNT_MAX
-from tts import voice_is_set
+from tts import get_ensemble_member_names, validate_ensemble_members, voice_category, voice_is_set
 from utils import file_lock
 
 # Fields that belong to the character, not to one voice: a saved candidate
@@ -39,35 +39,97 @@ CANDIDATE_METADATA = {"candidate_id", "saved_at", "favorite", "rank"}
 # A character's seed is assigned per speaker on purpose; a candidate saved
 # without one does not clear it.
 KEPT_WHEN_ABSENT = {"seed"}
+# Text boxes of a voice card. Saving the page writes "" for one the card never
+# had, and the renderer reads empty, null and missing alike. `voice` is not
+# here: only a missing preset name becomes Ryan.
+BLANK_WHEN_ABSENT = {"voice_presentation", "character_style", "default_style", "description",
+                     "ref_text", "ref_audio", "adapter_id", "adapter_path"}
+# Fields only one category of voice uses (tts.voice_category). A new voice leaves
+# those of the voice it replaces on the card, and saving the page drops them from
+# a character state.
+USED_BY_CATEGORY = {"voice": "custom", "ref_audio": "clone", "ref_text": "clone",
+                    "adapter_id": "lora", "adapter_path": "lora", "members": "ensemble"}
+# Voice fields a character state keeps whatever voice it uses.
+KEPT_BY_STATE = {"description", "gender"}
 
 
 def get_voice_fields(entry):
-    """The fields that make up the voice itself, for comparing two voices."""
+    """The fields that make up the voice itself, as they are stored."""
     return {key: value for key, value in entry.items()
             if key not in CANDIDATE_EXCLUDED and key not in CANDIDATE_METADATA}
 
 
-def is_same_voice(saved, voice):
-    """Whether `saved` holds the same voice as `voice`.
+def get_voice_identity(entry):
+    """The one form a voice is compared and hashed in (#3658).
 
-    A candidate saved without one of KEPT_WHEN_ABSENT does not carry it, so
-    that key is left out of the comparison; a key the candidate does have
-    (a saved seed, an adapter_path) still has to match."""
-    saved_voice = get_voice_fields(saved)
-    absent = KEPT_WHEN_ABSENT - set(saved_voice)
-    return saved_voice == {key: value for key, value in get_voice_fields(voice).items()
-                           if key not in absent}
+    Saving the Voices page rewrites every card: a number seed becomes text, an
+    empty box "", and ensemble members take the script's order. Forms the
+    renderer reads alike are one here. A seed int() refuses stays as written."""
+    fields = get_voice_fields(entry)
+    identity = {key: value for key, value in fields.items()
+                if key not in BLANK_WHEN_ABSENT or value not in (None, "")}
+    identity["type"] = fields.get("type") or "custom"
+    identity["seed"] = fields.get("seed", -1)
+    with suppress(TypeError, ValueError, OverflowError):
+        identity["seed"] = int(identity["seed"])
+    if "members" in fields:
+        identity["members"] = sorted(get_ensemble_member_names(fields))
+    return identity
+
+
+def get_refused_fields(voice):
+    """The fields in a form that "Use" refuses: a seed that is not a whole number,
+    and a member name that is not text.
+
+    get_validated_voice_changes in routers/voices.py has the same two rules, and a
+    test compares them. Its other rules are about values compared as written."""
+    refused = set()
+    if not re.fullmatch(r"-?\d+", str(voice.get("seed", -1))):
+        refused.add("seed")
+    try:
+        validate_ensemble_members(voice.get("members"))
+    except ValueError:
+        refused.add("members")
+    return refused
+
+
+def get_changed_voice_fields(saved, card):
+    """The fields that make the voice on `card` another one than the candidate `saved`.
+
+    An empty set means the same voice. A field is left out when the candidate was
+    saved without it (KEPT_WHEN_ABSENT), when the state on `card` keeps its own, or
+    when only `saved` has it and this category of voice does not use it. The other
+    way round it counts: the card may hold the only copy of that reference."""
+    old, new = get_voice_identity(saved), get_voice_identity(card)
+    category = voice_category(card)
+    ignored = KEPT_WHEN_ABSENT - saved.keys()
+    ignored |= {key for key, user in USED_BY_CATEGORY.items() if key not in new and category != user}
+    if card.get("persona_state"):
+        # A voice of category "design" is rendered from its description.
+        ignored |= KEPT_BY_STATE - ({"description"} if category == "design" else set())
+    changed = {key for key in (old.keys() | new.keys()) - ignored
+               if (key in old, old.get(key)) != (key in new, new.get(key))}
+    if not get_refused_fields(card):
+        # "Use" refuses such a copy, so it would leave no way back to this voice.
+        changed |= get_refused_fields(saved)
+    return changed
+
+
+def is_same_voice(saved, card):
+    """Whether the candidate `saved` holds the voice on `card`."""
+    return not get_changed_voice_fields(saved, card)
 
 
 def get_voice_candidate(entry):
     """-> the voice `entry` holds now as a saved candidate, or None when no voice is set.
 
     The id is a hash of the voice itself, so saving the same voice twice gives
-    the same id and never duplicates it."""
+    the same id and never duplicates it. The fields are stored as the card has them."""
     if not isinstance(entry, dict) or not voice_is_set(entry):
         return None
     snapshot = copy.deepcopy(get_voice_fields(entry))
-    identity = json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    identity = json.dumps([get_voice_identity(entry), bool(get_refused_fields(entry))],
+                          sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {**snapshot, "candidate_id": "design-" + hashlib.sha256(identity).hexdigest()[:12]}
 
 
@@ -88,9 +150,10 @@ def get_entry_with_current_candidate(entry, now=None):
     updated = copy.deepcopy(entry)
     candidates = [item for item in updated.get("candidates") or [] if isinstance(item, dict)]
     # Already saved means the same voice, under whatever id: an auto-suggested
-    # LoRA candidate is keyed by its adapter id, not by this hash.
-    voice = get_voice_fields(candidate)
-    saved = next((item for item in candidates if is_same_voice(item, voice)), None)
+    # LoRA candidate is keyed by its adapter id, not by this hash. A book from
+    # before #3658 can hold it twice; the copy the card names stays active.
+    saved = min((item for item in candidates if is_same_voice(item, entry)),
+                key=lambda item: item.get("candidate_id") != entry.get("active_candidate"), default=None)
     if saved is None:
         saved = {**candidate, "saved_at": get_saved_at(now)}
         candidates.append(saved)
@@ -152,13 +215,11 @@ def _get_id_token(value):
 def _get_diff_keys(saved, current):
     old, new = get_voice_fields(saved), get_voice_fields(current)
     tags = set()
-    for key in old.keys() | new.keys():
+    for key in get_changed_voice_fields(saved, current):
         if key not in old:
             change = "added"
         elif key not in new:
             change = "removed"
-        elif old[key] == new[key]:
-            continue
         elif (key in _PATH_KEYS and isinstance(old[key], str) and isinstance(new[key], str)
               and old[key].replace("\\", "/") == new[key].replace("\\", "/")):
             change = "sep_only"
