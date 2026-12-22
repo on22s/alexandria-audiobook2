@@ -22,17 +22,19 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import TTSEngine, get_resolved_speaker, get_voice_config_key, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED, VOICE_RENDER_IDENTITY_FIELDS
+from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
 from voice_candidates import (
     USED_BY_CATEGORY,
     describe_candidate_transition,
     get_entry_with_current_candidate,
+    get_voice_identity,
     record_candidate_events,
     record_candidate_transitions,
     reserve_candidate_event_seqs,
 )
 from casting_catalog import get_persona_clone_entry
-from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
+from replaced_voice_lines import (get_speaking_card, get_voices_with_kept_names, lock_book_lines,
+                                  reset_replaced_voice_lines_locked)
 from utils import atomic_json_write as _atomic_json_write, safe_load_json, extract_json_object, get_runtime_data_dir, get_app_config_path, file_lock
 from review_startup import get_safe_error, get_safe_file_name
 from validation_reporting import get_log_safe_value
@@ -897,34 +899,20 @@ def _generate_persona_preview_wav(root, engine, description, ref_text):
     return wav_path
 
 
-def is_spoken_by_another_card(speaker, voice_config):
-    """Whether the renderer speaks this name with the card of another spelling (#3674).
-
-    An advanced run puts its reference on a new card before the preview. That card is not a voice yet."""
-    others = {name: card for name, card in voice_config.items() if name != speaker}
-    return (not voice_config.get(speaker, {}).keys() - {"persona_ref"}
-            and bool(others.get(get_voice_config_key(speaker, others))))
-
-
-def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None, *, recovered=None):
-    """Give a character a new voice. `recovered` is the card the voice goes on, if not the saved one.
-
-    A failed preview makes no new voice, so a character that has one keeps its card (#3674)."""
+def _save_generated_preview(root, engine, voice_config, speaker, description, ref_text, book_id=None):
     try:
         wav_path = _generate_persona_preview_wav(root, engine, description, ref_text)
     except Exception as e:
         from external_tts_design import is_external_design_engine
         print(f"Error generating voice preview for {speaker}: {type(e).__name__}")
-        card = voice_config.get(speaker, {})
-        if is_spoken_by_another_card(speaker, voice_config):
-            return False
-        # A card without a type speaks as a preset if it has a field that a preset uses.
-        speaks = any(card.get(field) not in (None, "") for field in VOICE_RENDER_IDENTITY_FIELDS
-                     if USED_BY_CATEGORY.get(field, "custom") == "custom")
-        if not (speaks and voice_is_set(card)):
-            fallback = {} if speaks or is_external_design_engine(engine) else {"type": "design"}
-            voice_config[speaker] = {**card, **fallback, "description": description, "ref_text": ref_text,
-                                     "persona_status": "generated"}
+        voice_entry = voice_config.get(speaker, {})
+        if is_external_design_engine(engine):
+            fallback = {"description": description, "ref_text": ref_text, "persona_status": "generated"}
+        else:
+            fallback = {"type": "design", "description": description, "ref_text": ref_text,
+                        "persona_status": "generated"}
+        voice_entry.update(fallback)
+        voice_config[speaker] = voice_entry
         return False
 
     # Persona previews belong to a book, not to the permanent Designer manifest.
@@ -945,7 +933,7 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         _atomic_json_write({"book_id": book_id, "speaker": speaker,
                             "description": description, "ref_text": ref_text,
                             "preview": relative_path}, os.path.join(preview_dir, "meta.json"), allow_nonatomic_fallback=False)
-        voice_entry = copy.deepcopy(recovered or voice_config.get(speaker, {}))
+        voice_entry = copy.deepcopy(voice_config.get(speaker, {}))
         # The casting library builds the same entry for a persona voice (#1532).
         voice_entry.update(get_persona_clone_entry(relative_path, ref_text, description, speaker))
         # The new voice is saved as a candidate too, so replacing it later
@@ -1311,20 +1299,14 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         print(f"Warning: Empty compiled description for {speaker}, skipping")
         return False
 
-    previous = voice_config.get(speaker, {})
-    voice_entry = {**previous, "persona_ref":
-                   os.path.relpath(_character_ref_path(ref_dir, speaker), root).replace('\\', '/')}
+    voice_entry = voice_config.get(speaker, {})
+    voice_entry["persona_ref"] = os.path.relpath(_character_ref_path(ref_dir, speaker), root).replace('\\', '/')
     voice_config[speaker] = voice_entry
     save_preview = preview_saver if preview_saver is not None else _save_generated_preview
     if book_id is None:
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text)
     else:
         saved = save_preview(root, engine, voice_config, speaker, description, ref_text, book_id=book_id)
-    if not saved and voice_config[speaker] is voice_entry:  # The reference describes a voice that was not made.
-        if previous:
-            voice_config[speaker] = previous
-        elif is_spoken_by_another_card(speaker, voice_config):
-            del voice_config[speaker]
     return saved
 
 
@@ -1355,10 +1337,10 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     if recovered_speaker in selected_speakers and isinstance(voice_config.get(recovered_speaker), dict):
         try:
             recovered = get_recovered_persona(voice_config[recovered_speaker], getattr(args, "age_group", ""))
+            voice_config[recovered_speaker] = recovered
             print(f"Using recovered persona for {recovered_speaker}; skipping discovery and compilation.")
             if not _save_generated_preview(root, engine, voice_config, recovered_speaker,
-                                           recovered["description"], recovered["ref_text"], book_id=book_id,
-                                           recovered=recovered):
+                                           recovered["description"], recovered["ref_text"], book_id=book_id):
                 failures.append(recovered_speaker)
         except Exception as error:
             print(f"Recovered persona failed for {recovered_speaker}: {type(error).__name__}")
@@ -1421,20 +1403,25 @@ class StatePublisher:
     while a state was generating are kept. A publication writes ONLY the
     completed character and no alias proposals - alias merges are committed
     by the final save, so a cancelled run commits none (#1040 review C19).
-    Only that character's entry is copied (C26)."""
+    Only that character's entry is copied (C26).
+    `added` are the cards that this run added: those of new speakers, and the links that keep a voice (#3674)."""
 
-    def __init__(self, path, initial, book_snapshot):
+    def __init__(self, path, initial, book_snapshot, roster=()):
         self.path, self.base, self.book_snapshot = path, copy.deepcopy(initial), book_snapshot
+        self.roster, self.added = list(roster), {}
 
     def publish(self, generated, speaker, version_id):
         # Only the completed character's entry is offered for writing; other
         # characters' in-progress work waits for the final save.
-        current = save_generated_voice_config(self.path, {speaker: generated[speaker]}, self.base, [speaker], {},
-                                              book_snapshot=self.book_snapshot)
+        current = save_generated_voice_config(self.path, {speaker: generated[speaker]}, self.base, [speaker, *self.roster], {},
+                                              book_snapshot=self.book_snapshot, added=self.added,
+                                              on_added=self.added.update)
         # Refresh only the completed target's version baseline. A user may
         # have edited/deleted a later target while this one was generating.
         previous_versions = copy.deepcopy(self.base.get(speaker, {}).get("versions") or {})
         completed = current.get(speaker, {}).get("versions", {}).get(version_id)
+        if completed is not None and speaker not in self.base:  # a new card: all its states came with this save
+            previous_versions = copy.deepcopy(current[speaker]["versions"])
         if completed is not None:
             previous_versions[version_id] = copy.deepcopy(completed)
         else:
@@ -1445,7 +1432,8 @@ class StatePublisher:
         else:
             refreshed.pop(speaker, None)
         self.base = refreshed
-        return current
+        links = {name: card for name, card in self.added.items() if name not in self.base}
+        return get_cards_without(links, current)
 
 
 def get_requested_speakers(args):
@@ -1516,7 +1504,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
     """Compile isolated settled-state evidence into versions of a COPY of
     `voice_config`. -> (failures, voice_config): the caller's dict is never
     mutated (Rule 17, #1040 review C24)."""
-    voice_config = copy.deepcopy(voice_config)
+    saved_voices, voice_config = voice_config, copy.deepcopy(voice_config)
     publish = options.pop("state_publisher", None)
     all_targets = options.pop("state_targets", None)
     if all_targets is None:
@@ -1529,8 +1517,8 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
         if speaker not in all_targets or getattr(args, "age_group", ""):
             regular.append(speaker)
             continue
-        # Without a card of its own, the states go on a copy of the card that speaks for this name (#3674).
-        voice = copy.deepcopy(voice_config.get(speaker) or voice_config.get(get_resolved_speaker(speaker, voice_config)) or {})
+        voice = copy.deepcopy(voice_config.get(speaker) or {})
+        has_shared_voice = voice_is_set(get_speaking_card(speaker, saved_voices))
         targets = get_pending_state_targets(script, speaker, voice,
                     getattr(args, "new_only", False), getattr(args, "state_version", ""), state_targets=all_targets)
         # Completed states may remain after the user clears only the base.
@@ -1575,7 +1563,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
             generated["persona_status"] = "generated"
             generated["voice_status"] = "generated"
             voice.setdefault("versions", {})[version_id] = generated
-            if target["state_number"] == 1 and not voice_is_set(voice):
+            if target["state_number"] == 1 and not has_shared_voice and not voice_is_set(voice):
                 voice = get_initialized_state_base_voice(voice, generated)
             voice_config[speaker] = copy.deepcopy(voice)
             if publish is not None:
@@ -1601,9 +1589,27 @@ def get_validated_voice_alias_map(voice_config):
         if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
 
 
+PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref")
+
+
+def get_voice_source(card):
+    """What makes a card another voice, apart from its seed and its style."""
+    return get_voice_identity({field: card[field] for field in ("type", *USED_BY_CATEGORY) if field in card})
+
+
+def get_cards_without(added, voices):
+    """`voices` as the user left them: without the cards that this run added and nobody changed since."""
+    return {name: card for name, card in voices.items() if name not in added or card != added[name]}
+
+
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
-                                book_snapshot=None, *, pending_events=()):
-    """Publish generated changes while preserving newer human edits."""
+                                book_snapshot=None, *, pending_events=(), failed=(), added=(), on_added=None):
+    """Publish generated changes while preserving newer human edits.
+
+    This is the one place that keeps the voice of every name in `roster`, the names of the script, and of
+    every name that speaks a line (#3674). Only a voice that the run made replaces one: a name in `failed`,
+    whose preview was not made, keeps the voice that it has. `added` are the cards that earlier saves of the run
+    added, and `on_added` gets those of this save. A voice that a name has only from them is not one to keep."""
     root = os.path.dirname(path)
     pending_skips = []
     committed_events = []
@@ -1617,16 +1623,27 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
 
     seq_start = None
     book_guard = ensure_book_state(root) if book_snapshot is not None else nullcontext()
-    with book_guard, lock_book_lines(root) as manager, file_lock(path):
+    with book_guard, lock_book_lines(root) as lines, file_lock(path):
         if book_snapshot is not None:
             require_book_snapshot_current(root, book_snapshot)
         current = safe_load_json(path, default=None) if os.path.exists(path) else {}
         existing_aliases = get_validated_voice_alias_map(current)
-        merged = copy.deepcopy(current)
+        saved = get_cards_without(added, current)
+        # If the user changed a card that the run added, it speaks for its own name, and takes no voice from other spellings.
+        voices = {name: card for name, card in saved.items() if name not in added}
+        # A link of an earlier save is out of date if the user has changed a card since. The last step adds what is needed.
+        merged = copy.deepcopy(get_cards_without({name: added[name] for name in added if name not in initial}, current))
         missing = object()
         for speaker, value in generated.items():
             before = initial.get(speaker, missing)
-            latest = current.get(speaker, missing)
+            latest = (saved if before is missing else current).get(speaker, missing)
+            speaking = get_speaking_card(speaker, voices)
+            if speaker in failed and (speaking or isinstance(latest, dict) and voice_is_set(latest)):
+                if latest is missing or voice_is_set(latest):
+                    continue
+                # A preset without a persona gets the text of the one that was written for it.
+                value = {**(before if isinstance(before, dict) else {}),
+                         **{field: value[field] for field in PERSONA_TEXT_FIELDS if field in value}}
             if isinstance(value, dict) and not (isinstance(before, dict) and isinstance(latest, dict)):
                 # A removal, replacement or concurrent creation skips the entire generated card.
                 if before != latest:
@@ -1646,9 +1663,15 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     active_committed = "active_candidate" in merged[speaker]
                     if cand_committed or active_committed:
                         changed_cards[speaker] = (cand_committed, active_committed)
+                    if merged[speaker].keys() == {"versions"}:  # only states: the voice of the name goes with them
+                        versions = speaking.get("versions")
+                        merged[speaker] = {**copy.deepcopy(speaking), "versions": {
+                            **(copy.deepcopy(versions) if isinstance(versions, dict) else {}), **merged[speaker]["versions"]}}
                 elif isinstance(before, dict) and isinstance(latest, dict):
                     candidates_committed = False
                     active_committed = False
+                    # A mix of two voices is a third one. If the user chose another voice, the run only adds its own to the list.
+                    is_replaced = get_voice_source(latest) != get_voice_source(before)
                     for field in set(before) | set(value):
                         if field == "alias_of" or (speaker in alias_proposals and field == "seed"):
                             continue
@@ -1660,12 +1683,13 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                                 if version != old_version and current_versions.get(version_id, missing) == old_version:
                                     merged[speaker].setdefault(field, {})[version_id] = copy.deepcopy(version)
                                     changed_versions.append((speaker, version_id))
-                                elif version != old_version:
+                                elif version not in (old_version, current_versions.get(version_id, missing)):
                                     queue_skip(old_version, current_versions.get(version_id), True)
                             continue
                         old = before.get(field, missing)
                         new = value.get(field, missing)
-                        if new != old and latest.get(field, missing) == old:
+                        if new != old and latest.get(field, missing) == old and (
+                                not is_replaced or field in ("candidates", "active_candidate")):
                             if new is missing:
                                 merged[speaker].pop(field, None)
                             else:
@@ -1682,7 +1706,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
         for speaker, canonical in alias_proposals.items():
-            if current.get(speaker, missing) != initial.get(speaker, missing):
+            if saved.get(speaker, missing) != initial.get(speaker, missing):
                 print(f"  [skip] alias proposal for '{speaker}': voice entry changed during generation")
                 continue
             proposals[speaker] = canonical
@@ -1691,11 +1715,15 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             voice = merged.setdefault(speaker, {})
             voice["alias_of"] = canonical
             voice.setdefault("seed", generated.get(speaker, {}).get("seed", -1))
+        texts = [name for name in failed if merged.get(name) != current.get(name)]
+        merged = get_voices_with_kept_names(voices, merged, dict.fromkeys([*roster, *lines.get_speakers()]), texts)
         get_validated_voice_alias_map(merged)
         written = merged != current or not os.path.exists(path)
         if written:
-            reset_replaced_voice_lines_locked(manager, current, merged)
+            reset_replaced_voice_lines_locked(lines, current, merged)
             _atomic_json_write(merged, path, allow_nonatomic_fallback=False)
+        if on_added is not None:
+            on_added({name: copy.deepcopy(card) for name, card in merged.items() if name not in saved})
         if written and pending_events:
             versioned_batch = any(event.get("versioned") for event in pending_events)
             last = pending_events[-1]
@@ -2002,23 +2030,15 @@ def main():
         [resolved_aliases], list(voice_config) + selected_speakers, original_aliases)
     final_alias_proposals = {speaker: raw_aliases[speaker] for speaker in resolved_aliases}
 
-    # Apply all resolved aliases to voice_config
-    for speaker, alias_target in resolved_aliases.items():
-        voice_entry = voice_config.get(speaker, {})
-        voice_entry.update({
-            "alias_of": alias_target,
-            "seed": voice_entry.get("seed", -1),
-        })
-        voice_config[speaker] = voice_entry
-
     # Step 3: Generate personas for remaining truly unique speakers
     unique_speakers = get_unique_speakers(
         selected_speakers, resolved_aliases, voice_config, original_aliases)
 
-    def save_config(initial):
+    def save_config(initial, added=()):
         try:
             save_generated_voice_config(voice_config_path, voice_config, initial,
-                                        samples.keys(), final_alias_proposals, book_snapshot=book_snapshot)
+                                        samples.keys(), final_alias_proposals, book_snapshot=book_snapshot,
+                                        failed=failures, added=added)
             print(f"Updated voice_config saved to {get_safe_file_name(voice_config_path)}")
         except Exception as error:
             print(f"Failed to save voice_config.json: {get_safe_error(error)}")
@@ -2027,7 +2047,7 @@ def main():
     print(f"Generating personas for {len(unique_speakers)} unique speakers...")
 
     if args.advanced:
-        publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot)
+        publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot, samples)
 
         failures, voice_config = run_advanced_persona_generation(
             script=script,
@@ -2058,7 +2078,7 @@ def main():
                             if k not in {"versions", "candidates", "active_version", "active_candidate"}}
                 snapshot["age_group"] = args.age_group.strip()
                 current.setdefault("versions", {})[args.age_group.strip()] = snapshot
-        save_config(publisher.base)
+        save_config(publisher.base, publisher.added)
         if failures:
             raise RuntimeError("Persona generation failed for: " + ", ".join(failures))
         return
@@ -2087,6 +2107,7 @@ def main():
                          isinstance(voice_config.get(speaker), dict))
             if recovered:
                 parsed = get_recovered_persona(voice_config[speaker], args.age_group)
+                voice_config[speaker] = parsed
                 print(f"Using recovered persona for {speaker}; skipping the LLM request.")
             else:
                 params = _persona_params(messages[0]["content"], lm_status.get("context_length"),
@@ -2134,8 +2155,7 @@ def main():
 
             # Generate and save voice preview
             if not _save_generated_preview(data_dir, engine, voice_config, speaker, description, ref_text,
-                                           book_id=book_snapshot["book_id"],
-                                           recovered=parsed if recovered else None):
+                                           book_id=book_snapshot["book_id"]):
                 failures.append(speaker)
                 continue
             if args.age_group.strip() and isinstance(voice_config.get(speaker), dict):

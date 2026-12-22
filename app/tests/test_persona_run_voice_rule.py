@@ -1,0 +1,584 @@
+"""After a persona run, every name still speaks with its voice, unless the run gave it a new one (#3674).
+
+Each case is a random book with finished audio and a random run of the real persona program: several
+spellings of one person, links, damaged cards, states, previews that fail, a cancel, and a save by the
+user while the run works. The checks read the renderer's own voice selection, so they need no list of
+the ways in which a run can change a card. All text is synthetic.
+
+A failing case names its seed. `get_faults(run_book(make_book(seed)))` repeats it.
+"""
+import errno
+import json
+import os
+from pathlib import Path
+import random
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import generate_personas
+from replaced_voice_lines import get_voices_with_kept_names
+from speaker_traits import PERSIST_LINES, get_persona_state_targets
+from tests.test_voice_design_text_range import FakeEngine, run_main
+import tts
+
+SPELLINGS = (("Pip", "PIP", "pip", "Pip."), ("Narrator", "NARRATOR", "narrator"), ("Jose", "JOSÉ", "José", "JOSE"))
+TRAINED = {"type": "lora", "adapter_id": "oak", "adapter_path": "lora_models/oak", "seed": 7}
+OTHER = {"type": "lora", "adapter_id": "elm", "adapter_path": "lora_models/elm", "seed": 7}
+CLONE = {"type": "clone", "ref_audio": "base.wav", "ref_text": "base", "description": "Base voice."}
+PRESET = {"type": "custom", "voice": "Ryan", "seed": "-1", "character_style": "", "default_style": ""}
+VOICES = (TRAINED, TRAINED, CLONE, PRESET, {**PRESET, "voice": "Serena"}, {"type": "design", "description": "Warm.", "seed": 7},
+          {**CLONE, "persona_status": "generated"})
+UNTYPED = ({"persona_ref": "persona_refs/x.json"}, {"gender": "male"}, {"ref_text": "A line."}, {"seed": 7}, {"voice": "Serena"},
+           {"versions": {"old": CLONE}}, {"description": "Warm."})
+DAMAGED = ("text", ["list"], 7)
+USED_BY = {"voice": "custom", "ref_audio": "clone", "ref_text": "clone", "adapter_id": "lora", "adapter_path": "lora", "members": "ensemble"}
+MODES = ([], [], ["--new-only"], ["--advanced"], ["--advanced"], ["--advanced", "--new-only"], ["--age-group", "adult"],
+         ["--advanced", "--age-group", "adult"], ["--alias-check"], ["--recovered"], ["--advanced", "--recovered"],
+         ["--state-version"], ["--ref-text"])
+REFUSED = ("SystemExit", "ValueError: The chosen line", "ValueError: Generate a persona", "ValueError: Character state changed",
+           "ValueError: alias registry")  # before the program does anything
+ALLOWED_ERRORS = ("Persona generation failed for: ", "Character removed during state persona generation", "Voice design failed for ")
+
+
+def make_card(rng, names, voice):
+    """A card of a random kind. `voice` is the person's usual voice: two different ones are refused."""
+    roll = rng.random()
+    if roll < .45:
+        card = dict(voice)
+    elif roll < .57:
+        card = dict(rng.choice(UNTYPED))
+    elif roll < .67:
+        return {"alias_of": rng.choice(names), "seed": -1}
+    elif roll < .73:
+        return {"alias": rng.choice(names)}
+    elif roll < .77:
+        return {}
+    elif roll < .80:
+        return rng.choice(DAMAGED)
+    elif roll < .84:
+        return {"type": "ensemble", "members": rng.sample(names, 2)}
+    else:
+        card = dict(rng.choice(VOICES))
+    if rng.random() < .2:
+        card["versions"] = {"old": dict(CLONE, ref_audio="old.wav"), "adult": {**CLONE, "ref_audio": "adult.wav", "age_group": "adult"}}
+        card["version_timeline"] = [{"from_index": rng.choice([0, 3]), "version_id": "old"}]
+    if rng.random() < .06:
+        card["narrator_strategy"] = rng.choice(["global", "focus", "gender", "chapter"])
+    return card
+
+
+def make_lines(speaker, states):
+    """The lines of one name, as a teenager and then as an adult. A state of a character needs ten of them."""
+    return [{"speaker": speaker, "text": f"This is {age} line number {number} here.",
+             **({"speaker_gender": "male", "speaker_age_group": age} if states else {})}
+            for age in ("teen", "adult") for number in range(PERSIST_LINES if states else 4)]
+
+
+def make_book(seed):
+    rng = random.Random(seed)
+    people = rng.sample(SPELLINGS, rng.choice([1, 1, 2]))
+    names = [name for spellings in people for name in spellings] + ["TOM"]
+    cards = {}
+    for spellings in people:
+        voice = rng.choice(VOICES)
+        for name in rng.sample(spellings, rng.choice([0, 1, 1, 1, 2, 3])):
+            cards[name] = make_card(rng, names, voice)
+    if rng.random() < .5:
+        cards["TOM"] = make_card(rng, names, rng.choice(VOICES))
+    if rng.random() < .4:
+        cards["GUARD"] = {"alias_of": rng.choice(names), "seed": -1}  # keeps the program from linking that person
+    speakers = [name for spellings in people for name in rng.sample(spellings, rng.choice([1, 2, 2, 3]))]
+    speakers += rng.sample(["TOM", "GUARD"], rng.choice([0, 0, 1]))
+    parts = [make_lines(speaker, rng.random() < .5) for speaker in speakers]
+    script = [row for half in (0, 1) for part in parts for row in part[half * len(part) // 2:(half + 1) * len(part) // 2]]
+    for name in speakers:
+        if name in cards and not isinstance(cards[name], dict):
+            del cards[name]  # the program can't start with a damaged card of a speaker
+    arguments = list(rng.choice(MODES))
+    one = rng.choice(speakers)
+    if arguments[-1:] == ["--recovered"]:
+        arguments[-1:] = ["--recovered-speaker", one, "--speaker", one]
+        if isinstance(cards.get(one), dict):
+            cards[one].update(description="Warm.", ref_text="This is teen line number 1 here.")
+    elif arguments == ["--state-version"]:
+        targets = get_persona_state_targets(script).get(one)
+        arguments = ["--state-version", rng.choice(targets)["version_id"], "--speaker", one] if targets else ["--speaker", one]
+    elif arguments == ["--ref-text"]:
+        arguments = ["--ref-text", "This is teen line number 2 here.", "--speaker", one]
+    elif rng.random() < .35:
+        arguments += ["--speaker", one]
+    usual = rng.choice(["works", "works", "preview", "preview", "store", "model", "mixed", "mixed", "mixed"])
+    outcomes = [rng.choice(["works", "works", "preview", "store", "model"]) if usual == "mixed" else usual for _ in range(12)]
+    if rng.random() < .12:
+        outcomes[rng.randrange(4)] = "cancel"
+    edits = []  # (before which preview, name, new card or None to delete it, or a state to delete or add)
+    if rng.random() < .3:
+        name = rng.choice(names)
+        edits.append((rng.randrange(1, 4), name, rng.choice([dict(OTHER), dict(PRESET, voice="Vivian"), dict(CLONE, ref_audio="user.wav"), None, "delete the state old", "add the state own"])))
+    links = {rng.choice(names): rng.choice(names)} if "--alias-check" in arguments else {}
+    renamed = {rng.randrange(len(script)): rng.choice(names)} if rng.random() < .15 else {}
+    return {"seed": seed, "cards": cards, "speakers": speakers, "script": script, "arguments": arguments,
+            "outcomes": outcomes, "edits": edits, "links": links, "renamed": renamed}
+
+
+def get_text(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def get_sound(voices, row, index):
+    """What the listener hears, from the renderer's selection. None: the line can't be spoken."""
+    try:
+        name, effective, _ = tts.get_chunk_render_voice_selection(voices, row["speaker"], row, index)
+        if not tts.is_voice_config_present(name, effective) or not isinstance(effective.get(name), dict):
+            return None
+        if tts.voice_category(effective[name]) == "ensemble":
+            tts.resolve_flat_ensemble_members(effective, effective[name])  # raises for a member without a voice
+        sounds = []
+        for fields in tts.get_chunk_voice_inputs(voices, row, index).values():
+            kind = tts.voice_category(fields)
+            used = {field: str(value) if field == "seed" else value for field, value in fields.items()
+                    if field != "type" and value not in (None, "") and USED_BY.get(field, kind) == kind}
+            if kind == "custom":
+                used.setdefault("voice", "Ryan")
+            if used.get("seed") == "-1":
+                del used["seed"]
+            sounds.append(get_text([kind, used]))
+        return sorted(sounds)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def apply_edit(voices, name, change):
+    """The user's save. It touches one card."""
+    if change is None:
+        voices.pop(name, None)
+    elif isinstance(change, dict):
+        voices[name] = dict(change)
+    elif isinstance(voices.get(name), dict) and change == "add the state own":
+        voices[name].setdefault("versions", {})["own"] = dict(CLONE, ref_audio="own.wav")
+    elif isinstance(voices.get(name), dict):
+        voices[name].get("versions", {}).pop("old", None)
+
+
+def run_book(book):
+    """Run the program on a finished book. -> what is on disk afterwards, beside what the user left there."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        # The Editor can give a line a name that the script doesn't have.
+        rows = [{"id": index, "speaker": book["renamed"].get(index, row["speaker"]), "text": row["text"], "status": "done", "audio_path": f"voicelines/{index}.mp3"}
+                for index, row in enumerate(book["script"])]
+        for name, data in (("annotated_script.json", book["script"]), ("voice_config.json", book["cards"]), ("chunks.json", rows),
+                           ("state.json", {"active_book_id": "book", "book_generation": "one"}), ("config.json", {})):
+            (root / name).write_text(json.dumps(data))
+        user = json.loads(json.dumps(book["cards"]))  # the cards without any work of the run
+        engine, calls, printed = FakeEngine(folder), [0], []
+        edited, deleted, shown, reset_before_edit, after_edit = set(), set(), set(), set(), []
+        make_preview, copy2, write, written = engine.generate_voice_design, generate_personas.shutil.copy2, generate_personas._atomic_json_write, []
+
+        def get_reset_lines():
+            saved = json.loads((root / "chunks.json").read_text())
+            saved = saved["chunks"] if isinstance(saved, dict) else saved
+            return {index for index, row in enumerate(saved) if row["status"] != "done" or not row.get("audio_path")}
+
+        def get_outcome():
+            return book["outcomes"][min(calls[0], 12) - 1]
+
+        def answer(client, model, system, build_prompt, evidence, *_, **__):
+            if book["outcomes"][min(calls[0], 11)] == "model":
+                calls[0] += 1
+                raise RuntimeError("no model")
+            offered = re.search(r'"reference_sample": ("(?:[^"\\]|\\.)*")', build_prompt(evidence))
+            return {"description": "Bright, quick voice.", "ref_text": json.loads(offered[1]) if offered else book["script"][0]["text"]}
+
+        def preview(description, sample_text):
+            calls[0] += 1
+            for when, name, change in book["edits"]:
+                if when == calls[0]:
+                    edited.add(name)
+                    if change == "delete the state old" and '"old"' in get_text(json.loads((root / "voice_config.json").read_text()).get(name)):
+                        deleted.add(name)
+                    shown.update(other for other, card in json.loads((root / "voice_config.json").read_text()).items()
+                                 if other not in user and ("persona_state" in get_text(card) or "cancel" in book["outcomes"]))
+                    reset_before_edit.update(get_reset_lines())
+                    current = json.loads((root / "voice_config.json").read_text())
+                    before = [get_sound(current, row, index) for index, row in enumerate(rows)]
+                    for voices in (current, user):
+                        apply_edit(voices, name, change)
+                    # The page resets the lines that sound different after its save. This book leaves them, and expects nothing of them.
+                    reset_before_edit.update(index for index, row in enumerate(rows) if get_sound(current, row, index) != before[index])
+                    (root / "voice_config.json").write_text(json.dumps(current))
+                    after_edit[:] = [current]
+            if get_outcome() == "cancel":
+                raise KeyboardInterrupt
+            if get_outcome() == "preview":
+                raise RuntimeError("no preview")
+            return make_preview(description=description, sample_text=sample_text)
+
+        def store(*arguments, **options):
+            if get_outcome() == "store":
+                raise OSError(errno.ENOSPC, "full")
+            return copy2(*arguments, **options)
+
+        def save(cards, *arguments, **options):
+            written.append(json.loads(json.dumps(cards)))
+            return write(cards, *arguments, **options)
+
+        engine.generate_voice_design, error = preview, ""
+        warn = "The rendered lines could not be checked"
+        try:
+            with patch.object(generate_personas, "call_llm_for_object", return_value={}), \
+                    patch.object(generate_personas, "_resolve_aliases_batch", return_value=dict(book["links"])), \
+                    patch.object(generate_personas.shutil, "copy2", store), patch.object(generate_personas, "_atomic_json_write", save), \
+                    patch("builtins.print", lambda *values, **_: printed.append(" ".join(map(str, values)))):
+                run_main(folder, book["arguments"], engine=engine, reply=answer)
+        except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, KeyboardInterrupt, SystemExit) as stopped:
+            error = f"{type(stopped).__name__}: {stopped}"
+        metas = [json.loads(path.read_text()) for path in (root / "designed_voices").rglob("meta.json")] if (root / "designed_voices").exists() else []
+        events = [path.read_text() for path in root.rglob("*candidate*") if path.is_file()]
+        return {"book": book, "user": user, "saved": json.loads((root / "voice_config.json").read_text()), "rows": rows, "error": error,
+                "reset": get_reset_lines(), "reset_before_edit": reset_before_edit, "previews": calls[0],
+                "written": written, "after_edit": after_edit, "edited": edited, "deleted": deleted, "shown": shown,  # names with a card of the run when the user saved, which no later save looks at
+                "made": {meta["preview"]: meta["speaker"] for meta in metas}, "unchecked": any(warn in line for line in printed),
+                "linked": set(re.findall(r"alias detected: (.*?) -> ", "\n".join(printed))), "printed": "\n".join(printed),
+                "skips": sum(text.count("save_merge_skip") for text in events)}
+
+
+def get_chain(voices, name):
+    """The cards that speak for a name: its own or another spelling's, and what they link to."""
+    chain, card = [], tts.get_voice_config_key(name, voices)
+    while card not in chain:
+        chain.append(card)
+        alias = tts.get_voice_alias(voices.get(card))
+        card = card if alias is None else alias
+    return chain
+
+
+def gets_new_base(result, speaker):
+    """A voice for one state goes beside the voice that the character has. Any other preview replaces it."""
+    arguments, cards = result["book"]["arguments"], result["book"]["cards"]
+    states = {"--advanced", "--state-version"} & set(arguments) and "--age-group" not in arguments \
+        and "--recovered-speaker" not in arguments and speaker in get_persona_state_targets(result["book"]["script"])
+    try:
+        card = cards.get(tts.get_resolved_speaker(speaker, cards))
+        if tts.voice_category(card) == "ensemble":
+            tts.resolve_flat_ensemble_members(cards, card)
+    except ValueError:
+        card = None  # it has no voice that can speak
+    return not (states and card and tts.voice_is_set(card))
+
+
+def is_on_purpose(result, row, index, after):
+    """Whether the run chose this new voice: it made the voice, linked the card, or used the voice of its first state."""
+    name, user, saved = row["speaker"], result["user"], result["saved"]
+    makers = {speaker for speaker in result["made"].values() if gets_new_base(result, speaker)}
+    chain = get_chain(user, name)
+    if any(map(tts.is_narrator_name, chain)) and has_narrator_rule(user):
+        if waits_for_a_voice(user, row, index):
+            return True
+        if "NARRATOR" in makers and isinstance(user.get("Narrator"), dict) and user["Narrator"].get("narrator_strategy") not in (None, "global"):
+            return True  # the app reads the strategy of one narrator card, and now that is the card with the new voice
+        chain = [link for spelling in ("NARRATOR", "Narrator") for link in get_chain(user, spelling)] + chain
+        if any(isinstance(card, dict) and card.get("narrator_strategy") in ("gender", "age", "gender_age") for card in map(user.get, chain)) \
+                and any(path in sound for path, speaker in result["made"].items() if tts.is_narrator_name(speaker) for sound in after):
+            return True  # this strategy speaks with the states
+    members = {member for card in chain for member in tts.get_ensemble_member_names(user.get(card) if isinstance(user.get(card), dict) else {})}
+    reached = {name, *chain, *(link for member in members for link in get_chain(user, member))}
+    if makers & reached and (any(path in sound for path in result["made"] for sound in after)
+                             or any("version_timeline" in str(user.get(card)) for card in reached)):  # a state inherits what it lacks from the new voice
+        return True
+    for card in result["linked"] & reached:
+        target = get_chain(saved, card)[-1]
+        if members or target in makers or after == get_sound(user, {**row, "speaker": target}, index):
+            return True
+    states = [target["version_id"] for target in get_persona_state_targets(result["book"]["script"]).get(name, [])]
+    card = user.get(name)
+    return (isinstance(card, dict) and not tts.voice_is_set(card) and bool(states)
+            and after == get_sound({name: {**card, **card.get("versions", {}).get(states[0], {})}}, row, index))
+
+
+def waits_for_a_voice(voices, row, index):
+    """The user linked a narrator to a name without a voice. The link starts to speak when that name gets a card."""
+    return any(isinstance(voices.get(name), dict) and tts.get_voice_alias(voices[name]) and get_sound(voices, {**row, "speaker": name}, index) is None
+               for name in ("NARRATOR", "Narrator"))
+
+
+def has_narrator_rule(voices):
+    """A link or a strategy on one narrator spelling also speaks for the others."""
+    return any(isinstance(card, dict) and (tts.get_voice_alias(card) or card.get("narrator_strategy"))
+               for name, card in voices.items() if tts.is_narrator_name(name))
+
+
+def get_faults(result):
+    """Every way in which a run broke the rule, as (what, name)."""
+    faults, user, saved = set(), result["user"], result["saved"]
+    if result["error"].startswith(REFUSED):
+        return faults
+    if result["error"] and not result["error"].startswith("KeyboardInterrupt") and not any(allowed in result["error"] for allowed in ALLOWED_ERRORS):
+        faults.add((f"the run stopped: {result['error'][:90]}", ""))
+    if result["error"].startswith("KeyboardInterrupt") and result["after_edit"] == [saved]:
+        return faults  # the user cancelled the run right after the change, so the run could not look at it
+    for index, row in enumerate(result["rows"]):
+        name, reset = row["speaker"], index in result["reset"]
+        if name in result["shown"]:
+            continue  # it no longer shares the card that the user changed
+        first, before, after = (get_sound(cards, row, index) for cards in (result["book"]["cards"], user, saved))
+        if before is None or first is None and result["edited"] & result["shown"]:
+            continue  # it had no voice, or the user has just given one to a card that the run made for another spelling
+        if after is None:
+            if not (tts.is_narrator_name(name) and waits_for_a_voice(user, row, index)):
+                faults.add(("the voice is gone", name))
+            continue
+        if after == first and result["edited"] and not result["edited"] & set(get_chain(result["book"]["cards"], name)):
+            before = first  # the user changed no card that it shared, and may have given another spelling a voice of its own
+        if after != before and not is_on_purpose(result, row, index, after):
+            faults.add(("another voice, and nobody chose it", name))
+        if result["unchecked"]:
+            continue  # the program said that it could not check the lines
+        if after == before == first and reset and index not in result["reset_before_edit"] and not any(
+                sound not in (None, before) and is_on_purpose({**result, "saved": cards}, row, index, sound)
+                for cards in result["written"] for sound in [get_sound(cards, row, index)]):  # a state can speak for a while
+            faults.add(("finished audio is gone, but the voice is the same", name))
+        if after != before and not reset and index not in result["reset_before_edit"]:
+            faults.add(("the finished audio has the old voice", name))
+    if not result["edited"]:
+        for path, name in result["made"].items():
+            card = saved.get(name) if isinstance(saved.get(name), dict) else {}
+            cancelled = result["error"].startswith("KeyboardInterrupt")
+            if not cancelled and path not in get_text(card) and not (card.get("alias") and card == user.get(name)):  # an old link wins anyway
+                faults.add(("the new voice is not saved", name))
+            elif (card.get("ref_audio") == path and not card.get("version_timeline") and not card.get("alias")
+                    and not (tts.is_narrator_name(name) and has_narrator_rule(user)) and gets_new_base(result, name)):
+                index = next(index for index, row in enumerate(result["rows"]) if row["speaker"] == name)
+                if path not in get_text(get_sound(saved, result["rows"][index], index)):
+                    faults.add(("the new voice is saved and not used", name))
+        if result["skips"]:
+            faults.add(("an event says that a change was skipped, and nobody changed anything", ""))
+    for name in result["deleted"]:
+        if isinstance(saved.get(name), dict) and "old" in (saved[name].get("versions") or {}):
+            faults.add(("a state that the user deleted is back", name))
+    return faults
+
+
+def make_case(cards, speakers, arguments=(), outcomes=("works",), *, states=False, edits=(), links=(), renamed=()):
+    """A book like those of `make_book`, but chosen. The last outcome goes on for the rest of the run. `states`: for all, or for one name."""
+    return {"seed": None, "cards": cards, "speakers": list(speakers), "arguments": list(arguments), "edits": list(edits), "links": dict(links),
+            "script": [row for speaker in speakers for row in make_lines(speaker, states is True or states == speaker)], "renamed": dict(renamed),
+            "outcomes": [*outcomes, *[outcomes[-1]] * 12][:12]}
+
+
+class PersonaRunCaseTests(unittest.TestCase):
+    """Chosen cases of the rule. Each one says which names get a new voice."""
+    def check(self, new, cards, speakers, arguments=(), outcomes=("works",), **options):
+        """Only the names in `new` sound different after the run, and only their lines are reset. -> the saved cards"""
+        result = run_book(make_case(cards, speakers, arguments, outcomes, **options))
+        self.assertEqual(set(), get_faults(result))
+        for index, row in enumerate(result["rows"]):
+            before, after = (get_sound(result[cards], row, index) for cards in ("user", "saved"))
+            self.assertEqual((row["speaker"] in new,) * 2, (before != after, index in result["reset"]), (index, row["speaker"], result["saved"]))
+        return result["saved"]
+
+    def test_names_that_share_a_card_keep_its_voice(self):
+        three = ("PIP", "Pip", "pip")
+        narrators = {"NARRATOR": TRAINED}
+        for new, cards, speakers, arguments, outcomes in (
+                ((), {"PIP": TRAINED}, three, ["--new-only"], ["preview"]),
+                ((), {"PIP": TRAINED}, three[1:], ["--speaker", "Pip"], ["works"]),  # links Pip to PIP, and makes no voice
+                ((), {"pip": TRAINED}, ("Pip", "PIP"), [], ["preview"]),
+                ((), {"pip": TRAINED}, ("Pip", "PIP"), ["--advanced"], ["store"]),
+                ((), {"PIP": TRAINED, "GUARD": {"alias_of": "TOM"}}, three, ["--new-only"], ["model"]),
+                ((), narrators, ("Narrator", "narrator"), [], ["preview"]),
+                (("Narrator",), narrators, ("Narrator", "narrator"), [], ["works", "preview"]),
+                (("Narrator",), narrators, ("Narrator", "narrator"), ["--speaker", "Narrator"], ["works"]),
+                (("Narrator",), narrators, ("NARRATOR", "Narrator", "narrator"), ["--speaker", "Narrator"], ["works"]),
+                (("Narrator",), narrators, ("Narrator", "narrator"), ["--advanced", "--speaker", "Narrator"], ["works"]),
+                (("NARRATOR",), {"narrator": TRAINED}, ("NARRATOR", "Narrator"), ["--speaker", "NARRATOR"], ["works"]),
+                (("Narrator",), {"narrator": TRAINED}, ("NARRATOR", "Narrator"), ["--speaker", "Narrator"], ["works"]),
+                ((), {"JOSÉ": TRAINED}, ("José", "Jose", "JOSE"), ["--speaker", "José"], ["works"]),
+                (("Jose",), {"José": TRAINED, "GUARD": {"alias_of": "Jose"}}, ("Jose", "JOSE"), ["--speaker", "Jose"], ["works"]),  # Jose is closer to JOSE
+                ((), {"PIP": {"alias_of": "TOM", "seed": -1}, "TOM": TRAINED}, three[1:], ["--speaker", "Pip"], ["works"]),
+                ((), {"PIP": {"alias": "TOM"}, "TOM": TRAINED}, three[1:], [], ["preview"]),
+                ((), {"PIP": {"type": "ensemble", "members": ["TOM"]}, "TOM": TRAINED}, three[1:], [], ["preview"])):
+            with self.subTest(cards=cards, speakers=speakers, arguments=arguments, outcomes=outcomes):
+                self.check(new, cards, speakers, arguments, outcomes)
+
+    def test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice(self):
+        saved = self.check(("Narrator",), {"NARRATOR": TRAINED}, ["Narrator"], ["--speaker", "Narrator"], renamed={3: "narrator"})
+        self.assertEqual({"alias_of": "NARRATOR", "seed": -1}, saved["narrator"])
+
+    def test_a_name_without_lines_keeps_its_voice(self):
+        cards, speakers = {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ["Pip", "pip"]
+        for new, arguments, outcomes in ((("Pip",), ["--speaker", "Pip"], ["works"]), ((), ["--advanced"], ["works", "cancel"])):
+            with self.subTest(arguments=arguments):
+                renamed = {index: "TOM" for index in range(2 * PERSIST_LINES, 4 * PERSIST_LINES)}  # the lines of pip
+                saved = self.check(new, cards, speakers, arguments, outcomes, states=True, renamed=renamed)
+                self.assertEqual({"alias_of": "PIP", "seed": -1}, saved.get("pip"))
+
+    def test_a_link_names_the_card_that_the_name_shared(self):
+        linked = {"PIP": {"alias": "TOM"}, "TOM": TRAINED, "GUARD": {"alias_of": "Pip"}}
+        for name, target, cards, speaker in (("pip", "PIP", linked, "Pip"), ("NARRATOR", "Narrator", {"Narrator": TRAINED}, "narrator")):
+            with self.subTest(name=name):  # not to TOM, or a later change of PIP would not reach pip
+                saved = self.check((speaker,), cards, [speaker, name], ["--speaker", speaker])
+                self.assertEqual({"alias_of": target, "seed": -1}, saved.get(name))
+        before = {"NARRATOR": {"alias_of": "TOM"}, "narrator": CLONE, "TOM": TRAINED}  # Narrator could be either of two cards
+        after = get_voices_with_kept_names(before, {**before, "NARRATOR": CLONE}, ["Narrator"])
+        self.assertEqual({"alias_of": "TOM", "seed": -1}, after.get("Narrator"))
+
+    def test_a_link_that_the_run_added_is_not_taken_for_a_change_of_the_user(self):
+        result = run_book(make_case({"José": TRAINED}, ["JOSE", "Jose"], ["--advanced"], states=True))  # the first state of Jose links JOSE to José
+        self.assertEqual((set(), {"JOSE", "Jose"}), (get_faults(result), result["linked"]))
+        self.assertNotIn("changed during generation", result["printed"])
+
+    def test_a_failed_preview_keeps_the_voice_of_a_card_without_a_type(self):
+        for card in UNTYPED:
+            for arguments in ([], ["--advanced"], ["--advanced", "--age-group", "adult"]):
+                for outcome in ("preview", "store", "model"):
+                    with self.subTest(card=card, arguments=arguments, outcome=outcome):
+                        saved = self.check((), {"Pip": card}, ["Pip"], arguments, [outcome])["Pip"]
+                        text = generate_personas.PERSONA_TEXT_FIELDS  # only these may change
+                        self.assertEqual(*({field: value for field, value in fields.items() if field not in text} for fields in (card, saved)))
+
+    def test_a_damaged_card_of_another_spelling_does_not_stop_a_run(self):
+        for damaged in ({"PIP": "text"}, {"PIP": ["list"]}, {"PIP": {"alias": "TOM"}, "TOM": {"alias": "PIP"}},
+                        {"PIP": {"type": "ensemble", "members": ["PIP"]}}, {"PIP": {"type": "ensemble", "members": ["TOM"]}}):
+            for arguments in ([], ["--advanced"], ["--advanced", "--new-only"]):
+                with self.subTest(damaged=damaged, arguments=arguments):
+                    result = run_book(make_case({**damaged, "GUARD": {"alias_of": "Pip"}}, ["Pip"], arguments, states=True))
+                    self.assertEqual((set(), ""), (get_faults(result), result["error"]))
+                    self.assertTrue(tts.voice_is_set(result["saved"]["Pip"]))
+                    self.assertIsNotNone(get_sound(result["saved"], result["rows"][0], 0))
+        crowd = {"Pip": {"type": "ensemble", "members": ["TOM"]}}  # TOM has no voice yet
+        self.assertEqual(crowd, self.check((), crowd, ["Pip"], outcomes=["preview"]))
+
+    def test_an_empty_card_neither_gives_nor_takes_a_voice(self):
+        saved = self.check((), {"PIP": {}, "Pip": TRAINED}, ["Pip"])  # the run links Pip to PIP, which has no voice
+        self.assertEqual(TRAINED, saved["Pip"])
+        saved = run_book(make_case({"Pip": {}, "PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ["Pip"], outcomes=["preview"]))["saved"]
+        self.assertEqual("design", saved["Pip"]["type"])  # it had no voice, so it gets the text of the failed preview
+
+    def test_the_text_of_a_failed_preview_is_not_the_voice_of_another_name(self):
+        for cards, speakers, arguments in (
+                ({"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), []),  # the run links pip to Pip
+                ({"NARRATOR": {"alias_of": "TOM", "seed": -1}, "Narrator": TRAINED}, ("Narrator", "TOM"), []),
+                ({"NARRATOR": {"alias_of": "TOM", "seed": -1}, "Narrator": TRAINED}, ("Narrator", "TOM"), ["--advanced"])):
+            with self.subTest(cards=cards, arguments=arguments):
+                result = run_book(make_case(cards, speakers, arguments, ["preview"]))
+                self.assertEqual((set(), set()), (get_faults(result), result["reset"]))
+                self.assertEqual(cards, {name: result["saved"][name] for name in cards})
+        cards = {"TOM": CLONE, "Pip": {}}  # the run links TOM to Pip, and then makes no voice for Pip
+        self.assertEqual(cards, self.check((), cards, ["TOM", "Pip"], ["--alias-check"], ["preview"], links={"TOM": "Pip"}))
+
+    def test_the_states_of_a_new_card_come_with_the_voice_that_the_name_has(self):
+        shared = {**TRAINED, "versions": {"old": CLONE}, "version_timeline": [{"from_index": 0, "version_id": "old"}]}
+        for cards, base in (({"PIP": TRAINED}, TRAINED), ({"PIP": shared}, shared), ({"PIP": {"alias": "TOM"}, "TOM": TRAINED}, TRAINED)):
+            for outcomes in (["works"], ["works", "preview"], ["preview", "works"], ["works", "cancel"]):
+                with self.subTest(cards=cards, outcomes=outcomes):
+                    saved = self.check((), {**cards, "GUARD": {"alias_of": "Pip"}}, ["Pip"], ["--advanced"], outcomes, states=True)
+                    self.assertEqual(base, {field: saved["Pip"][field] for field in base} | ({"versions": {"old": CLONE}} if base is shared else {}))
+                    self.assertEqual(outcomes.count("works") + (outcomes == ["works"]) + (base is shared), len(saved["Pip"]["versions"]))
+
+    def test_a_state_that_the_user_deletes_during_the_run_stays_deleted(self):
+        shared = {**TRAINED, "versions": {"old": CLONE, "older": CLONE}}
+        saved = self.check((), {"PIP": shared, "GUARD": {"alias_of": "Pip"}}, ["Pip"], ["--advanced"], states=True,
+                           edits=[(2, "Pip", "delete the state old")])
+        self.assertEqual((3, True), (len(saved["Pip"]["versions"]), "older" in saved["Pip"]["versions"]))
+
+    def test_a_state_that_the_user_adds_during_the_run_is_no_skipped_change(self):
+        result = run_book(make_case({"Pip": CLONE}, ["Pip"], ["--advanced"], states=True, edits=[(2, "Pip", "add the state own")]))
+        self.assertEqual((set(), 0, 3), (get_faults(result), result["skips"], len(result["saved"]["Pip"]["versions"])))
+
+    def test_a_voice_that_the_user_saves_during_the_run_is_the_voice_afterwards(self):
+        take = {**CLONE, "ref_audio": "user.wav"}  # another recording of the same line
+        for name, voice, cards, arguments in (
+                ("PIP", OTHER, {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ["--advanced"]),  # shared: the copy holds the new voice
+                ("Pip", OTHER, {"Pip": CLONE}, []), ("Pip", OTHER, {"Pip": CLONE}, ["--advanced"]), ("Pip", OTHER, {}, []),
+                ("Pip", {**PRESET, **CLONE}, {"Pip": {**CLONE, **PRESET}}, []),  # only another type: the clip was there before
+                ("Pip", take, {"Pip": CLONE}, []), ("Pip", OTHER, {"Pip": CLONE}, ["--advanced", "--age-group", "adult"])):
+            with self.subTest(name=name, voice=voice, cards=cards, arguments=arguments):
+                saved = self.check((), cards, ["Pip"], arguments, states=True, edits=[(1, name, voice)])["Pip"]
+                self.assertEqual(voice, {field: value for field, value in saved.items() if field not in ("candidates", "active_candidate", "versions")})
+
+    def test_a_card_that_the_run_added_follows_the_changes_of_the_user(self):
+        for cards, speakers, changed in (
+                ({"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ["pip", "Pip"], "pip"),  # the run had linked it to PIP
+                ({"narrator": TRAINED}, ["NARRATOR", "Narrator", "TOM"], "narrator")):  # NARRATOR had a copy of the voice that the user replaces
+            for outcomes in (["works", "works"], ["works", "preview"]):  # a state is saved after the change, or only the last save comes after it
+                with self.subTest(speakers=speakers, outcomes=outcomes):
+                    result = run_book(make_case(cards, speakers, ["--advanced", "--speakers", ",".join(speakers[1:])], outcomes,
+                                                states=True, edits=[(2, changed, OTHER)]))
+                    self.assertEqual((set(), OTHER), (get_faults(result), result["saved"].get(speakers[0])))
+
+    def test_a_changed_card_of_the_run_takes_no_voice_from_the_other_spellings(self):
+        cards = {"PIP": {**TRAINED, "versions": {"old": CLONE}}, "GUARD": {"alias_of": "Pip"}}
+        for name, change in (("Pip", "delete the state old"), ("Pip", OTHER), ("pip", OTHER)):  # the run made a card for Pip, and linked pip and Pip.
+            for outcomes in (["works", "works"], ["works", "works", "preview"], ["works", "preview"]):
+                with self.subTest(name=name, change=change, outcomes=outcomes):
+                    result = run_book(make_case(cards, ["Pip", "pip", "Pip."], ["--advanced"], outcomes, states=True, edits=[(2, name, change)]))
+                    self.assertEqual(set(), get_faults(result))
+                    for other in {"Pip", "pip", "Pip."} - {name}:
+                        self.assertIn("lora_models/oak", get_text(get_sound(result["saved"], {"speaker": other, "text": "A line."}, 0)))
+
+    def test_a_card_that_the_user_puts_in_place_of_a_link_of_the_run_is_never_removed(self):
+        """TOM is linked to Pip, whose preview failed. The user removed the card that Pip shared, and gave Pip its own voice."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "voice_config.json")
+            path.write_text(json.dumps({"TOM": TRAINED, "Pip": OTHER}))
+            with patch("builtins.print"):
+                generate_personas.save_generated_voice_config(
+                    str(path), {"Pip": {"type": "design", "description": "Bright, quick voice."}}, {"TOM": TRAINED}, ["TOM", "Pip"],
+                    {"TOM": "Pip"}, failed=["Pip"], added={"Pip": {"alias_of": "PIP", "seed": -1}})
+            self.assertEqual(OTHER, json.loads(path.read_text()).get("Pip"))
+
+    def test_a_link_that_an_earlier_save_of_the_run_added_gives_way_to_the_states_of_the_name(self):
+        for later in ("works", "preview", "cancel"):
+            with self.subTest(later=later):
+                cards = {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}
+                saved = self.check((), cards, ["Pip", "pip"], ["--advanced"], ["works", "works", later], states=True)["pip"]
+                self.assertEqual((TRAINED, 2) if later == "works" else ({"alias_of": "PIP", "seed": -1}, 0),
+                                 ({field: value for field, value in saved.items() if field != "versions"}, len(saved.get("versions", {}))))
+
+    def test_a_name_without_a_voice_gets_its_own_and_not_that_of_another_spelling(self):
+        for arguments in ([], ["--advanced"]):
+            with self.subTest(arguments=arguments):
+                result = run_book(make_case({"GUARD": {"alias_of": "Pip"}}, ["Pip", "pip", "PIP"], arguments, states=True))
+                self.assertEqual((set(), ""), (get_faults(result), result["error"]))
+                for name in ("Pip", "pip", "PIP"):
+                    made = {path for path, speaker in result["made"].items() if speaker == name}
+                    self.assertEqual(made, set(re.findall(r"designed_voices/[^\"]+", get_text(result["saved"][name]))))
+        result = run_book(make_case({"GUARD": {"alias_of": "Pip"}}, ["PIP", "Pip"], ["--advanced"], ["works", "works", "preview"], states="PIP"))
+        self.assertEqual((set(), "design"), (get_faults(result), result["saved"].get("Pip", {}).get("type")))  # its text, and not the new voice of PIP
+
+    def test_a_link_of_one_narrator_spelling_that_leads_nowhere_hides_no_voice(self):
+        for link in ("NARRATOR", "TOM"):
+            for card in (TRAINED, {"gender": "male"}):
+                with self.subTest(link=link, card=card):
+                    saved = self.check((), {"NARRATOR": {"alias": link}, "Narrator": card}, ["Narrator"], outcomes=["preview"])
+                    self.assertIsNotNone(get_sound(saved, {"speaker": "Narrator", "text": "A line."}, 0))
+
+    def test_a_copied_card_starts_no_narrator_strategy(self):
+        shared = {**TRAINED, "narrator_strategy": "gender", "versions": {"old": CLONE}}
+        self.check((), {"narrator": shared}, ["NARRATOR"], ["--advanced"], states=True)
+        self.check(("Narrator",), {"narrator": shared}, ["NARRATOR", "Narrator"], ["--speaker", "Narrator"])
+        saved = self.check((), {"Narrator": shared}, ["Narrator", "NARRATOR", "narrator"], ["--speaker", "narrator"], ["preview"])
+        self.assertEqual({"Narrator": shared}, saved)
+        saved = run_book(make_case({"Narrator": shared}, ["Narrator", "NARRATOR", "narrator"], ["--speaker", "narrator"]))
+        self.assertEqual((set(), {"Narrator", "narrator"}), (get_faults(saved), set(saved["saved"])))  # a link of NARRATOR would stop the strategy
+        saved = self.check((), {"Narrator": shared}, ["NARRATOR"], ["--advanced"], states=True)
+        self.assertEqual("gender", saved["NARRATOR"]["narrator_strategy"])  # Narrator starts one, so NARRATOR goes on with it
+
+
+class PersonaRunVoiceRuleTests(unittest.TestCase):
+    def test_every_name_keeps_its_voice_unless_the_run_made_it_a_new_one(self):
+        ran = states = saves = 0
+        for seed in range(int(os.environ.get("AA2_VOICE_RULE_BOOKS", 200))):
+            result = run_book(make_book(seed))
+            ran += bool(result["previews"])
+            states += "persona_state" in get_text(result["saved"])
+            saves += bool(result["edited"])
+            self.assertEqual(set(), get_faults(result), f"seed {seed}")
+        self.assertTrue(ran > 100 and states > 15 and saves > 5, (ran, states, saves))  # or the books check too little
+
+
+if __name__ == "__main__":
+    unittest.main()

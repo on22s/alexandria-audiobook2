@@ -5,6 +5,7 @@ the lines themselves, because the page can't tell an old line from a new one. Th
 real programs, routes, page code and chunk store. All text is synthetic.
 """
 import contextlib
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import copy
 import errno
 import io
@@ -14,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -270,7 +272,7 @@ class PersonaRunTests(FinishedBookCase):
             with self.subTest(name=name):
                 self.open_finished_book({"Pip": card, "PIP": other, **MEMBERS})
                 run_main(str(self.root), ["--speaker", "Pip"], engine=self.engine, reply=lambda *_, **__: NEW)
-                self.assertEqual("PIP", self.get_card("Pip").get("alias_of"))
+                self.assertEqual("PIP" if other else None, self.get_card("Pip").get("alias_of"))  # an empty card has no voice to share
                 self.assertEqual(reset, self.get_reset_speakers())
 
 
@@ -394,6 +396,24 @@ class PersonaSaveTests(FinishedBookCase):
                     self.assertEqual("", self.save_run())  # nothing to save and nothing to warn about
                 self.assertEqual((self.voice, before), (self.get_card(), self.lines.read_bytes()))
 
+    def test_lines_that_can_be_neither_locked_nor_read_do_not_lose_the_run(self):
+        self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
+        with hold_lines(self.root), patch.object(ProjectManager, "_get_saved_chunk_rows_locked", side_effect=OSError(errno.EIO, "broken disk")):
+            self.assertIn(UNCHECKED, self.save_run())
+        self.assertEqual(self.voice, self.get_card())
+
+    def test_a_name_that_only_the_editor_knows_keeps_its_voice_when_the_lines_are_busy(self):
+        for name, spoil in BLOCKED_LINES.items():
+            with self.subTest(name=name):
+                self.open_finished_book({"ALICE": DESIGNED, "BOB": TRAINED})
+                lines = [{**line, "speaker": "Bob"} if line["speaker"] == "BOB" else line for line in json.loads(self.lines.read_text())]
+                self.lines.write_text(json.dumps(lines))
+                path, cards = self.root / "voice_config.json", {"ALICE": DESIGNED, "BOB": TRAINED}
+                path.write_text(json.dumps(cards))
+                with spoil(self.root), contextlib.redirect_stdout(io.StringIO()):
+                    generate_personas.save_generated_voice_config(str(path), {"bob": DESIGNED}, cards, ["bob"], {})
+                self.assertEqual({**cards, "bob": DESIGNED, "Bob": {"alias_of": "BOB", "seed": -1}}, json.loads(path.read_text()))
+
     def test_a_cancel_or_an_unknown_failure_stops_the_save(self):
         before = self.lines.read_bytes()
         for error in (KeyboardInterrupt(), AudioGenerationCancelled("stopped"), RuntimeError("unknown")):
@@ -502,6 +522,80 @@ class PersonaSaveTests(FinishedBookCase):
             self.save_run()  # it kept no snapshot of the book, but the history of its takes needs the book lock
         order = ["book", "chunks.json", "voice_config.json"]
         self.assertEqual([[*order, order]] * 3, [page, run, taken[:4]])
+
+
+class SaveAtTheSameMomentTests(FinishedBookCase):
+    """A request of the page saves a voice at the moment when the run saves its own. Both really run."""
+    def setUp(self):
+        super().setUp()
+        takes = [{**DESIGNED, "candidate_id": "first"}, {**DESIGNED, "ref_audio": "designed_voices/persona/b/preview.wav", "candidate_id": "second"}]
+        card = {**DESIGNED, "candidates": takes, "active_candidate": "first"}
+        self.open_finished_book({"ALICE": card, "BOB": card, "CARA": PRESET})
+
+    def run_persona(self):
+        run_main(str(self.root), ["--speaker", "ALICE"], engine=self.engine, reply=lambda *_, **__: NEW)
+
+    def meet(self, request, run_first):
+        """The run and `request` come to their saves together, and the second one has to wait for the first. -> the answer to the request"""
+        ready, go, arrived, waiting, met = threading.Event(), threading.Event(), threading.Event(), [], []
+        design, reset = self.engine.generate_voice_design, ProjectManager._apply_voice_timeline_audio_invalidation_locked
+
+        def design_slowly(**options):
+            ready.set()
+            self.assertTrue(go.wait(10))
+            return design(**options)
+
+        def arrive(path, *args, **options):
+            arrived.set()
+            return file_lock(path, *args, **options)
+
+        def reset_slowly(*args, **options):  # the first one has read the voices and has not written them
+            if not met:
+                met.append(True)
+                arrived.clear()
+                go.set()
+                waiting.extend([pool.submit(request)] if run_first else [])
+                self.assertTrue(arrived.wait(10))
+                self.assertRaises(FutureTimeoutError, waiting[0].result, timeout=0.2)
+            return reset(*args, **options)
+
+        with ThreadPoolExecutor(1) as pool, patch.object(self.engine, "generate_voice_design", design_slowly), \
+                patch.object(book_state_transaction, "file_lock", arrive), patch.object(replaced_voice_lines, "file_lock", arrive), \
+                patch.object(ProjectManager, "_apply_voice_timeline_audio_invalidation_locked", reset_slowly):
+            if run_first:
+                go.set()
+                self.run_persona()
+                return waiting[0].result(timeout=30)
+            waiting.append(pool.submit(self.run_persona))
+            self.assertTrue(ready.wait(10))
+            answer = request()
+            waiting[0].result(timeout=30)
+            return answer
+
+    def test_neither_save_loses_the_voice_of_the_other(self):
+        for run_first in (True, False):
+            with self.subTest(run_first=run_first):
+                self.setUp()
+                self.meet(lambda: self.use("second", "BOB"), run_first)
+                self.assertEqual((NEW["description"], "second"), (self.get_card("ALICE")["description"], self.get_card("BOB")["active_candidate"]))
+                self.assertEqual({"ALICE", "BOB"}, self.get_reset_speakers())
+
+    def test_the_voice_that_the_user_chose_for_the_same_character_stays(self):
+        for run_first in (True, False):
+            with self.subTest(run_first=run_first):
+                self.setUp()
+                self.meet(lambda: self.use("second", "ALICE"), run_first)
+                card = self.get_card("ALICE")
+                self.assertEqual(("second", "designed_voices/persona/b/preview.wav", DESIGNED["ref_text"]),
+                                 (card["active_candidate"], card["ref_audio"], card["ref_text"]))
+                self.assertEqual({"ALICE"}, self.get_reset_speakers())
+
+    def test_a_page_that_was_opened_before_the_run_does_not_undo_its_save(self):
+        page = self.client.get("/api/voice_config/snapshot").json()
+        saved = self.meet(lambda: self.client.post("/api/voice_config/save", json={
+            "voices": {"ALICE": PRESET}, "revision": page["revision"], "book_token": page["book_token"]}), True)
+        self.assertEqual((409, NEW["description"]), (saved.status_code, self.get_card("ALICE")["description"]))
+        self.assertEqual({"ALICE"}, self.get_reset_speakers())
 
 
 class RepairToolTests(FinishedBookCase):

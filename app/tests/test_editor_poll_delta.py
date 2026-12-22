@@ -70,7 +70,7 @@ class EditorPollDeltaTests(unittest.TestCase):
                 handle.writeframes(b'\x00\x00' * 240)
             engine = Mock()
             engine.generate_voice_design.side_effect = [(str(preview), None), ValueError('Fixture refusal')]
-            voices = {'Ben': {'ref_audio': 'old.wav'}}
+            voices = {'Ben': {'type': 'design', 'ref_audio': 'old.wav'}}
             self.assertTrue(_save_generated_preview(str(root), engine, voices, 'Ana', 'Patient.', 'Hello.'))
             self.assertFalse(_save_generated_preview(str(root), engine, voices, 'Ben', 'Patient.', 'Hello.'))
             (root / 'voice_config.json').write_text(json.dumps(voices))
