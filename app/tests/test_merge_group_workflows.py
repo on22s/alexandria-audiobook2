@@ -18,7 +18,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                 checked.append(path.name)
         self.assertIn("eslint.yml", checked)
         self.assertIn("ruff.yml", checked)
-        self.assertEqual(13, len(checked))
+        self.assertEqual(14, len(checked))
         manual = (ROOT / '.github/workflows/windows-export-staging-evidence.yml').read_text(encoding='utf-8')
         self.assertRegex(manual, r'(?m)^  workflow_dispatch:')
         self.assertNotRegex(manual, r'(?m)^  (pull_request|merge_group):')
@@ -36,6 +36,18 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                                     for line in references), references)
         workflow = (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8')
         self.assertIn("github.event_name == 'merge_group'", workflow)
+
+    def test_python_3_12_runs_the_same_jobs_with_its_own_python(self):
+        workflows = ROOT / '.github/workflows'
+        versions = re.findall(r'(?m)^\s+python-version: (.+)$', (workflows / 'tests.yml').read_text(encoding='utf-8'))
+        self.assertEqual({"${{ inputs.python_version || '3.10' }}"}, set(versions))
+        caller = (workflows / 'python-3.12.yml').read_text(encoding='utf-8')
+        self.assertRegex(caller, r'uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"')
+        # A renamed file would leave its pattern behind, and the run would stop without a message.
+        watched = re.findall(r'(?m)^      - (\S+)$', caller)
+        self.assertIn('app/take_code_identity.py', watched)
+        for pattern in watched:
+            self.assertTrue(list(ROOT.glob(pattern)), pattern)
 
     def test_matrix_checks_have_unambiguous_names(self):
         names = []

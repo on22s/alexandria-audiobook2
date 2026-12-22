@@ -1,0 +1,29 @@
+name: Python 3.12 tests
+
+# The same jobs as tests.yml on Python 3.12. A pull request runs them only when
+# it touches what an interpreter change depends on; main always runs them.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/tests.yml
+      - .github/workflows/python-3.12.yml
+      - app/requirements*.txt
+      - app/constraints-fastapi.txt
+      - install.js
+      - torch.js
+      - app/loaded_module_code.py
+      - app/take_code_identity.py
+      - app/review_startup.py
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-3-12:
+    uses: ./.github/workflows/tests.yml
+    with:
+      python_version: "3.12"
