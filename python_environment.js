@@ -27,12 +27,14 @@ const computers = [{
   name: "Linux with an AMD card",
   fits: ({ platform, gpu }) => platform === "linux" && gpu === "amd",
   python: "3.14",
-  // Measured on an RX 9070 XT (gfx1201), 2026-07-14: speech was 18 to 21%
-  // faster than with PyTorch 2.7.0 and ROCm 6.3.
-  torch: get_rocm_torch("rocm7.0", "2.10.0", "2.10.0", "3.6.0"),
+  // Speech and voice training work with this set on an RX 9070 XT (gfx1201),
+  // tested with Python 3.12 on 2026-12-22 (#3676).
+  torch: get_rocm_torch("rocm7.2", "2.14.1", "2.11.0", "3.8.0"),
+  // Measured on the same card, 2026-07-14: speech was 18 to 21% faster than
+  // with PyTorch 2.7.0 and ROCm 6.3.
   older: get_rocm_torch("rocm7.0", "2.10.0", "2.10.0", "3.6.0"),
   // preparer_env has the older Python, so this update downloads two PyTorches.
-  gigabytes: 11
+  gigabytes: 13
 }, {
   // CUDA 12.6 has no support for these cards, and CUDA 13 only for the GTX 16 and later.
   name: "NVIDIA RTX 50 card",

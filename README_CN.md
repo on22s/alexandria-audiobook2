@@ -51,7 +51,7 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 | GPU | 系统 | TTS | 说明 |
 |-----|-----|--------|-------|
 | **NVIDIA** | Windows / Linux | 完整支持 | 通过 `torch.js` 安装 CUDA 版；Preparer 用的 whisper.cpp 以 CUDA 编译 |
-| **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.0）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
+| **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.2）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
 | **AMD APU / 核显** | Linux | 完整支持，较慢 | TTS 以 fp32 加载（660M/680M/780M 这一类的 bf16 有问题）；其余相同 |
 | **AMD** | Windows | 仅 CPU | Windows 没有 ROCm；要用 GPU 请用 Linux |
 | **Apple Silicon** | macOS | 仅 CPU | `auto` 设备使用 CPU；可以手动选择 MPS，但在 M4 上更慢、更不准（#1650）；whisper.cpp 以 Metal 编译 |
@@ -71,7 +71,7 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 用 Pinokio 安装的应用使用 Python 3.14（Intel 芯片的 Mac 使用 3.12）。如果你的安装用的是更旧的 Python，下一次 **Update** 会把它换成新的：
 
 - 安装器在旧环境旁边创建新环境，检查通过后再交换两者。检查会启动应用，并在你的 GPU 上做一次计算。如果更新中断或检查失败，应用继续使用旧环境。照常启动应用，或再点一次 **Update**。
-- 这次更新最多下载 5 GB；在使用 AMD 显卡的 Linux 上最多下载 11 GB。所需的可用磁盘空间比 `app/env` 和 `preparer_env` 占用的总和多 20%。只有使用 AMD 显卡的 Linux 才有 `preparer_env`。空间不够时，更新会保留当前的 Python，并告诉你需要多少空间。
+- 这次更新最多下载 5 GB；在使用 AMD 显卡的 Linux 上最多下载 13 GB。所需的可用磁盘空间比 `app/env` 和 `preparer_env` 占用的总和多 20%。只有使用 AMD 显卡的 Linux 才有 `preparer_env`。空间不够时，更新会保留当前的 Python，并告诉你需要多少空间。
 - 你的书、声音和设置不在这个环境里，不受影响。
 - 旧环境保留在 `app/.env-previous`，直到下一次更新。要换回旧环境，先停止应用，删除 `app/env`，再把 `app/.env-previous` 改名为 `app/env`。之后的 **Update** 会再次换成新的 Python。要继续使用旧 Python 30 天，请先创建一个名为 `app/.env-wait` 的空文件。
 - 如果旧环境能使用 GPU 或 `llama_cpp`，而新环境不能，应用会保留旧环境。之后的更新会等 30 天再重试。

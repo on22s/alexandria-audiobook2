@@ -91,7 +91,7 @@ números, los fallos y las recetas están todos en este repositorio.
 | GPU | SO | Voz (TTS) | Notas |
 |-----|----|--------------|-------|
 | **NVIDIA** | Windows / Linux | completa | compilación CUDA mediante `torch.js`; whisper.cpp compilado con CUDA para el Preparer |
-| **AMD dedicada** | Linux | completa | ROCm; probada a diario en una RX 9070 XT (RDNA4, ROCm 7.0). llama-cpp-python y whisper.cpp se compilan con HIP para tu objetivo `gfx` durante la instalación |
+| **AMD dedicada** | Linux | completa | ROCm; probada a diario en una RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python y whisper.cpp se compilan con HIP para tu objetivo `gfx` durante la instalación |
 | **APU AMD / integrada** | Linux | completa, más lenta | el TTS corre en fp32 (bf16 está roto en la clase 660M/680M/780M); todo lo demás es igual |
 | **AMD** | Windows | solo CPU | ROCm no está disponible en Windows; usa Linux para GPU |
 | **Apple Silicon** | macOS | solo CPU | El dispositivo TTS `auto` usa CPU. MPS se puede seleccionar explícitamente, pero en un M4 fue más lento y menos preciso (#1650); whisper.cpp se compila con Metal |
@@ -117,7 +117,7 @@ números, los fallos y las recetas están todos en este repositorio.
 Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. Si la tuya tiene un Python más antiguo, el próximo **Update** la pasa al nuevo:
 
 - El instalador crea un entorno nuevo junto al antiguo, lo comprueba y después intercambia los dos. La comprobación inicia la app y hace un cálculo en tu GPU. Si la actualización se detiene o la comprobación falla, la app conserva el entorno antiguo. Inicia la app como siempre o ejecuta **Update** otra vez.
-- El cambio descarga hasta 5 GB, o hasta 11 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Solo Linux con una tarjeta AMD tiene `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
+- El cambio descarga hasta 5 GB, o hasta 13 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Solo Linux con una tarjeta AMD tiene `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
 - Tus libros, voces y ajustes no forman parte del entorno, así que el cambio no los toca.
 - El entorno antiguo queda en `app/.env-previous` hasta la próxima actualización. Para volver a él, detén la app, borra `app/env` y cambia el nombre de `app/.env-previous` a `app/env`. El próximo **Update** pasará la app al Python nuevo otra vez. Para seguir 30 días con el Python antiguo, crea antes un archivo vacío llamado `app/.env-wait`.
 - Si el entorno nuevo no puede usar tu GPU o `llama_cpp` y el antiguo sí, la app conserva el antiguo. Las actualizaciones esperan entonces 30 días antes de volver a intentarlo.

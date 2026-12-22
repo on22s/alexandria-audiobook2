@@ -91,7 +91,7 @@ numbers, the failures and the recipes are all in this repository.
 | GPU | OS | Speech (TTS) | Notes |
 |-----|----|--------------|-------|
 | **NVIDIA** | Windows / Linux | full | CUDA build via `torch.js`; whisper.cpp built with CUDA for the Preparer |
-| **AMD discrete** | Linux | full | ROCm; tested daily on an RX 9070 XT (RDNA4, ROCm 7.0). llama-cpp-python and whisper.cpp are built with HIP for your `gfx` target during install |
+| **AMD discrete** | Linux | full | ROCm; tested daily on an RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python and whisper.cpp are built with HIP for your `gfx` target during install |
 | **AMD APU / integrated** | Linux | full, slower | TTS runs in fp32 (bf16 is broken on the 660M/680M/780M class); everything else is the same |
 | **AMD** | Windows | CPU only | ROCm is not available on Windows; use Linux for GPU |
 | **Apple Silicon** | macOS | CPU only | The `auto` TTS device uses CPU. MPS can be selected explicitly, but on an M4 it was slower and less accurate (#1650); whisper.cpp is built with Metal |
@@ -118,7 +118,7 @@ numbers, the failures and the recipes are all in this repository.
 Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. If your installation has an older Python, the next **Update** moves it:
 
 - The installer builds a new environment beside the old one, checks it, and then swaps the two. The check starts the app and calculates on your GPU. If the update stops or the check fails, the app keeps the old environment. Start the app as usual, or run **Update** again.
-- The move downloads up to 5 GB, or up to 11 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Only Linux with an AMD card has `preparer_env`. Without that space, the update keeps your current Python and says how much space it needs.
+- The move downloads up to 5 GB, or up to 13 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Only Linux with an AMD card has `preparer_env`. Without that space, the update keeps your current Python and says how much space it needs.
 - Your books, voices, and settings are not part of the environment, so the move does not touch them.
 - The old environment stays in `app/.env-previous` until the next update. To go back to it, stop the app, delete `app/env`, and rename `app/.env-previous` to `app/env`. The next **Update** moves the app to the newer Python again. To stay on the old Python for 30 days, create an empty file named `app/.env-wait` first.
 - If the new environment cannot use your GPU or `llama_cpp` and the old one can, the app keeps the old one. Updates then wait 30 days before they try again.

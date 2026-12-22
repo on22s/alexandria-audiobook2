@@ -546,10 +546,12 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
 
     def test_amd_card_gets_the_pytorch_that_was_tested_on_one(self):
         row = get_computer(*COMPUTERS['Linux with an AMD card'][0])
-        rocm = ('uv pip install torch==2.10.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/rocm7.0'
-                ' --force-reinstall --no-deps && uv pip install triton-rocm==3.6.0'
-                ' --index-url https://download.pytorch.org/whl/rocm7.0')
-        self.assertEqual({'python': '3.14', 'torch': rocm, 'older': rocm}, {name: row[name] for name in ('python', 'torch', 'older')})
+        rocm = ('uv pip install torch=={1} torchaudio=={2} --index-url https://download.pytorch.org/whl/{0}'
+                ' --force-reinstall --no-deps && uv pip install triton-rocm=={3}'
+                ' --index-url https://download.pytorch.org/whl/{0}')
+        self.assertEqual({'python': '3.14', 'torch': rocm.format('rocm7.2', '2.14.1', '2.11.0', '3.8.0'),
+                          'older': rocm.format('rocm7.0', '2.10.0', '2.10.0', '3.6.0')},
+                         {name: row[name] for name in ('python', 'torch', 'older')})
 
     def test_every_computer_gets_pytorch_parts_that_belong_together(self):
         """uv installs parts that do not load together without an error (#3736)."""

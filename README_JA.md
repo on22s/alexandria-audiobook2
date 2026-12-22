@@ -54,7 +54,7 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 | GPU | OS | TTS | 注意点 |
 |---|---|---|---|
 | NVIDIA | Windows / Linux | 対応 | `torch.js` で CUDA 版を導入。Preparer 用 whisper.cpp も CUDA でビルド |
-| AMD 単体 GPU | Linux | 対応 | ROCm。RX 9070 XT（RDNA4、ROCm 7.0）で継続的に検証。インストール時に `gfx` ターゲットに合わせて llama-cpp-python と whisper.cpp を HIP でビルド |
+| AMD 単体 GPU | Linux | 対応 | ROCm。RX 9070 XT（RDNA4、ROCm 7.2）で継続的に検証。インストール時に `gfx` ターゲットに合わせて llama-cpp-python と whisper.cpp を HIP でビルド |
 | AMD APU / 内蔵 GPU | Linux | 対応、低速 | 660M/680M/780M 系の bf16 の問題を避け、TTS は fp32 を使用 |
 | AMD | Windows | CPU のみ | このアプリの ROCm 経路は Linux 用。GPU を使う場合は Linux を使用 |
 | Apple Silicon | macOS | CPU のみ | `auto` では CPU を使います。MPS も明示的に選べますが、M4 では遅く精度も落ちました（#1650）。whisper.cpp は Metal でビルド |
@@ -72,7 +72,7 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では 3.12）。古い Python の環境は、次の **Update** で新しい Python に移行します。
 
 - インストーラーは新しい環境を古い環境の隣に作成し、確認してから入れ替えます。確認では、アプリを起動し、GPU で計算を行います。更新が途中で止まった場合や確認に失敗した場合、アプリは古い環境を使い続けます。いつもどおりアプリを起動するか、もう一度 **Update** を実行してください。
-- 移行では最大 5 GB、AMD カード搭載の Linux では最大 11 GB をダウンロードします。`app/env` と `preparer_env` の合計より 20% 多い空きディスク容量が必要です。`preparer_env` があるのは AMD カード搭載の Linux だけです。容量が足りない場合、更新は現在の Python のまま行われ、必要な容量が表示されます。
+- 移行では最大 5 GB、AMD カード搭載の Linux では最大 13 GB をダウンロードします。`app/env` と `preparer_env` の合計より 20% 多い空きディスク容量が必要です。`preparer_env` があるのは AMD カード搭載の Linux だけです。容量が足りない場合、更新は現在の Python のまま行われ、必要な容量が表示されます。
 - 本、声、設定は環境に含まれないため、移行の影響を受けません。
 - 古い環境は、次の更新まで `app/.env-previous` に残ります。元に戻すには、アプリを停止し、`app/env` を削除してから、`app/.env-previous` の名前を `app/env` に変更します。その次の **Update** で、アプリは再び新しい Python に移行します。古い Python を 30 日間使い続けるには、先に `app/.env-wait` という名前の空のファイルを作成してください。
 - 古い環境で使えていた GPU または `llama_cpp` が新しい環境で使えない場合、アプリは古い環境を使い続けます。更新は 30 日間待ってから、移行をもう一度試します。
