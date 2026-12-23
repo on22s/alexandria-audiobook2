@@ -52,7 +52,9 @@ from device_utils import normalize_device
 from dataset_metadata import get_training_dataset_preflight
 from training_preflight import get_selected_interpreter_preflight, get_training_disk_error
 from utils import file_lock, is_path_inside
-from review_startup import get_path_free_text, get_safe_error, get_safe_file_name, get_safe_load_error, install_path_free_excepthook
+from review_startup import (WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text, get_path_free_text,
+                            get_safe_error, get_safe_file_name, get_safe_load_error,
+                            install_path_free_excepthook, worker_environment)
 from voice_manifest import get_voice_manifest, validate_adapter_registration_id_locked, validate_adapter_training_output, get_resolved_adapter_manifest_rows_locked
 from adapter_naming_transaction import lock_adapter_naming
 from adapter_publication import get_adapter_publication_recovery_command
@@ -368,7 +370,10 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
             **ownership,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            # The trainer writes what this reads, and it reads our files as UTF-8 (#3806).
+            env=worker_environment(None),
+            encoding=WORKER_STDIO_ENCODING,
+            errors="replace",
             bufsize=1,
         )
         try:
@@ -462,6 +467,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
+    ensure_stdout_prints_all_text()
     parser = argparse.ArgumentParser(description="Batch LoRA training for all narrator zips")
     parser.add_argument("--zips_dir",    default=DEFAULT_ZIPS,
                         help=f"Directory of narrator zips (default: {DEFAULT_ZIPS})")

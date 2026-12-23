@@ -76,8 +76,9 @@ def terminate_windows_process_tree(proc_or_pid, force=False, timeout=SUBPROCESS_
     if force:
         command.append("/F")
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True,
-                       timeout=timeout)
+        # taskkill writes in the console code page, not the ANSI one (#3818).
+        subprocess.run(command, check=True, capture_output=True, encoding='oem',
+                       errors='replace', timeout=timeout)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
         logger.warning("Windows taskkill failed for PID %s: %s", pid, error)
         raise OSError(f"Windows taskkill failed for PID {pid}") from error
