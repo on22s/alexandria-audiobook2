@@ -7,6 +7,10 @@ import tempfile
 from pathlib import Path
 import shlex
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
+
 CHECKPOINT_SWAP_JOURNAL = ".checkpoint_swap.json"
 NAMING_PUBLICATION_JOURNAL = ".naming_transaction.json"
 CLI_PUBLICATION_JOURNAL = ".promotion_transaction.json"
