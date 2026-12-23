@@ -258,11 +258,12 @@ class LegacyAliasPersonaTests(unittest.TestCase):
         self.assertIsNone(gp.get_exact_alias_proposal("José", voices))
 
     def test_kept_names_avoids_cycle_with_legacy_alias(self):
-        before = {"JOSÉ": {"alias": "José"}, "José": RYAN}
+        before = {"JOSÉ": RYAN}
         after = {"JOSÉ": {"alias": "José"}}
-        kept = get_voices_with_kept_names(before, after, ["JOSÉ", "José"])
+        kept = get_voices_with_kept_names(before, after, ["José"])
         self.assertEqual("José", tts.get_resolved_speaker("José", kept))
         self.assertEqual("José", tts.get_resolved_speaker("JOSÉ", kept))
+        self.assertEqual("Ryan", kept["José"].get("voice"))
 
 
 class PersonKeyCollisionAndBatchGroupingTests(unittest.TestCase):
