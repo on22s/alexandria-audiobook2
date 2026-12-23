@@ -115,6 +115,8 @@ class SureAndOpenSpeechesTests(Step1TestCase):
                          ("+I would write 'please.' Can you", "-spell 'thorough'?'", *GO), spells=(str,))
         speech = "I told 'em to write 'please.' Can you spell 'thorough'?"
         self.assert_read(f"'{speech}'\n\n'Go,' said Mara.", ("+" + speech, *GO), spells=(str,))
+        speech = "I would write 'please.' Can you spell 'thorough'? 'Tis late."  # The mark of `'Tis` opens nothing.
+        self.assert_read(f"'{speech}'\n\n'Go,' said Mara.", ("+" + speech, *GO), spells=(str,))
         # A tag behind the first mark shows that the speech ended there.
         self.assert_read("'It rained' he said, 'but the boys' hat is dry.'",
                          ("+It rained", "-he said,", "+but the boys' hat is dry."),
@@ -123,6 +125,31 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read("'He was goin' home. Well, she'—his hand rose—'she fell.'",
                          ("+He was goin' home. Well, she", "-—his hand rose—", "+she fell."),
                          ("+He was goin", "-home. Well, she'—his hand rose—", "+she fell."), spells=(str,))
+
+    def test_a_mark_behind_a_letter_ends_the_term_before_the_speech(self):
+        # The mark of `'Skipper'` has no punctuation before it, so the speech goes on behind it.
+        speech = "Skipper taught me. 'Skipper' is my aunt. We can 'zamine the hull."
+        self.assert_read(f"'Go,' said Mara. '{speech}'", (*GO, "+" + speech),
+                         (*GO, "+Skipper taught me. 'Skipper' is my aunt. We can", "+zamine the hull."), spells=(str,))
+        speech = "She could hardly say 'Yes'—and when it came it was hoarse."
+        self.assert_read(f"'Was that the last?'\n\n'{speech}", ("+Was that the last?", "+" + speech),
+                         ("+Was that the last?", "+She could hardly say 'Yes", "-—and when it came it was hoarse."), spells=(str,))
+
+    def test_a_term_behind_a_word_does_not_go_on_in_the_next_paragraph(self):
+        self.assert_read("The ‘boys’ sat. Mara left.\n\n‘Go,’ said Mara.", ("-The ‘boys’ sat. Mara left.", *GO),
+                         ("-The", "+boys’ sat. Mara left.", *GO))
+
+    def test_the_next_paragraph_can_explain_a_missing_closer(self):
+        for speech in ("The wul’ was ready. He was loiterin’ in town.", "He was loiterin’ in town. ‘Terns’ are birds.",
+                       "He was fond of the word ‘crusade.’ The wul’ was ready."):
+            self.assert_read(f"‘{speech}\n\n‘Go,’ said Mara.", ("+" + speech, *GO),
+                             ("+" + speech[:-5], "-" + speech[-5:], *GO), spells=(str,))
+
+    def test_a_speech_behind_the_narration_is_saved_without_its_marks(self):
+        text, rows = "‘The boys’ boat sank. He left. ‘Go,’ said Mara.", ["+The boys", "-boat sank. He left.", "+Go,", "-said Mara."]
+        for go in ("+Go,", "+‘Go,’"):
+            with self.subTest(go=go):
+                self.assertEqual((read_rows(*rows), True), self.run_step1(text, read_rows(*rows[:2], go, rows[3])))
 
     def test_a_speech_may_have_lost_its_closer_before_the_next_one(self):
         rows = ("+It rained.", *GO, "+Then it stopped.")
@@ -149,6 +176,34 @@ class SureAndOpenSpeechesTests(Step1TestCase):
                 ("'It rained. 'Go,' said Mara.\n\n'Then it stopped.'", ("+It rained.", *GO, "+Then it stopped."))):
             with self.subTest(text=text):
                 self.assertFalse(self.run_step1(text, read_rows(*rows))[1])
+
+    def test_a_paragraph_that_starts_with_a_quoted_pause_is_read(self):
+        # The search reads no quotation in `‘…’`, so the speech behind it starts the paragraph.
+        self.assert_read("‘It rained.\n\n‘…’ ‘Go,’ said Mara.", ("+It rained.", "+…", *GO), ("+It rained.", "-‘…’", *GO))
+        # Such a pause can also hold the paragraph break, and a speech opens right behind its closer.
+        for text in ("‘‘‘—\n\n’‘‘", "‘No. ‘—\n\n’‘‘Go,’ said Mara."):
+            with self.subTest(text=text):
+                self.assertTrue(next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=True)))
+
+    def test_an_opener_without_a_closer_does_not_reach_the_next_paragraph(self):
+        # The marks come out even only behind the paragraph break.
+        text = "'James' ''\n\n'"
+        first, *_ = pq._get_single_turns([text], scanned={})
+        self.assertLess(first[2], text.index("\n"))
+
+    def test_the_scan_never_goes_back(self):
+        class Pieces(dict):
+            reads = 0
+
+            def get(self, at):
+                self.reads += 1
+                if self.reads > 20:
+                    raise AssertionError("the scan reads the same mark again and again")
+                return super().get(at)
+
+        for piece in ((0, False), (0, True), (4, False), (3, True)):
+            with self.subTest(piece=piece):
+                pq._scan_single_quoted_speech_spans("Ada ‘Go.’", pieces=Pieces({4: piece}))
 
     def test_a_long_text_takes_a_time_in_step_with_its_length(self):
         texts = ("‘The boys’ tide came in. ‘Go,’ said Mara, ‘and it’s late.\n\n", "She sat. 'Go,' said Mara. ",

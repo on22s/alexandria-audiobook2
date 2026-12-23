@@ -1022,7 +1022,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
                 spans.append((index, index + 1, end, end))
             else:
                 failed_ranges.append((index, end))
-            index = end + closes
+            index = max(end + closes, index + 1)  # Always forward, or a wrong piece would keep the scan here for good.
             continue
         limit = _single_quote_span_limit(text, index)
         stack = [(index, closer)]
@@ -1173,7 +1173,7 @@ def _get_single_speeches(text, turns, is_cut):
                 stop = ends[-1] + 1
                 if not sure and _is_paragraph_continuation_opener(text, start):
                     rest = next(_iter_single_quote_paragraph_ends(text, stop), None)
-                    after = _get_text_start(text, rest.end()) if rest else -1
+                    after = _get_text_start(source, rest.end()) if rest else -1
                     rest = rest.start() if rest else len(text)
                     if (after, "reopen") in marks[text[start]]:
                         # The next paragraph explains a missing closer.
@@ -1190,7 +1190,7 @@ def _get_single_speeches(text, turns, is_cut):
             if len(ends) > 1 or ends and runs_on or start in doubtful or not sure and stop > end + 1:
                 reach = stop
             if paragraph:
-                start = _get_text_start(text, paragraph.end())
+                start = _get_text_start(source, paragraph.end())  # Behind a quoted pause (`‘…’ ‘Go.’`), as the search reads it.
     first, reopened, end = None, [], 0
     for start, (stop, ends, runs_on) in sorted(paragraphs.items()):
         if first is not None and text[end:start].strip():
