@@ -22,6 +22,7 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 import book_state_transaction as bst
+from core import AppError
 import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_card
@@ -206,7 +207,7 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
         # or with two separately configured cards for one person (#2464 A1 and test_rejected_persona_aliases).
         try:
             require_one_voice_per_person(initial, speakers, speakers)
-        except Exception:
+        except AppError:
             return
         configured_by_person: dict[tuple, list[str]] = {}
         for name in initial:

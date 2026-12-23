@@ -22,8 +22,8 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, VoiceAliasResolutionError,
-                 get_resolved_speaker, get_voice_alias, sanitize_filename, voice_is_set)
+from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, get_voice_alias,
+                 sanitize_filename, voice_is_set)
 from voice_candidates import (
     USED_BY_CATEGORY,
     describe_candidate_transition,
