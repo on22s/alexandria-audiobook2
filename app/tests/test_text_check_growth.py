@@ -2,8 +2,8 @@
 
 A badly converted file can hold long runs of spaces or dots, or many quotation
 marks that never close. Some checks then tried every way to share such a run
-between two parts of a pattern. A quoted form line with 60 dots stopped a book
-for good.
+between two parts of a pattern. A quote that starts with 70 dots kept a book
+busy for hours.
 
 The loops are checked by counting steps. A pattern has no steps to count, so its
 time at growing lengths is compared, never with a number of seconds. The guards
@@ -13,7 +13,7 @@ compared with its plain form.
 import re
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from hypothesis import example, given, strategies as st
 
@@ -57,11 +57,11 @@ class GrowthCase(unittest.TestCase):
 class PatternGrowthTests(GrowthCase):
     """Each pattern on its own slow text: a run of spaces that no match can follow."""
 
-    def check_runs(self, patterns, before, after='x', how='search', units=SPACE_RUNS):
+    def check_runs(self, patterns, before, after='x', how='search', units=SPACE_RUNS, start=250):
         for name, pattern in patterns.items():
             for unit in units:
                 with self.subTest(pattern=name, before=before, unit=unit):
-                    self.check_growth(getattr(pattern, how), lambda n: before + unit * (n // len(unit)) + after)
+                    self.check_growth(getattr(pattern, how), lambda n: before + unit * (n // len(unit)) + after, start)
 
     def test_an_optional_mark_after_a_lead(self):
         for before, names in {'He said': ('_DIALOGUE_QUOTE_PREFIX', '_AUTO_SPEECH_LEAD', '_AUTO_GROUNDED_LEAD'),
@@ -94,7 +94,7 @@ class PatternGrowthTests(GrowthCase):
 
     def test_line_breaks_before_a_notice_or_a_name(self):
         self.check_runs({name: getattr(pq, name) for name in ('_WRITTEN_MIMIC_PREFIX', '_MIMICRY_NAMED_PREFIX')},
-                        'a', units=('\n', ' \n', '\n\u3000'))
+                        'a', units=('\n', ' \n', '\n\u3000'), start=100)
 
     def test_a_glossed_term(self):
         self.check_runs({'_LOCAL_GLOSSED_OBJECT_RE': pq._LOCAL_GLOSSED_OBJECT_RE}, 'Rache')
@@ -141,16 +141,16 @@ class DottedLineTests(GrowthCase):
                 times = [get_best_time(pq._PAUSE_BODY.fullmatch, mark * n + ' name') for n in (16, 28)]
                 self.assertLess(times[1] / times[0], 20)
 
-    def test_a_form_line_in_a_quote(self):
+    def test_a_quote_that_starts_with_dots(self):
         def analyze(text):
             return pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
 
         def make(dots):
-            return f'The form said “Name {"." * dots} here” and Tom laughed.\n\n“{"." * dots} what?” he asked.'
+            return f'“{"." * dots} what?” he asked.\n\nThe form said “{"." * dots} name” in red.'
         analyze(make(3))
         self.assertLess(get_best_time(analyze, make(44)) / get_best_time(analyze, make(22)), 60)
-        self.assertEqual(['NARRATOR', 'SPOKEN', 'NARRATOR', 'SPOKEN', 'NARRATOR'],
-                         [region['type'] for region in analyze(make(3000))['regions']])
+        for dots in (3, 3000):
+            self.assertEqual(['SPOKEN', 'NARRATOR', 'SPOKEN', 'NARRATOR'], [region['type'] for region in analyze(make(dots))['regions']])
 
 
 class CountedText(str):
@@ -202,6 +202,15 @@ class QuoteWalkTests(unittest.TestCase):
         short, long = (count_reads(self.WALKS['continued'], '“a' + ' \n\n' * count + '“b”') for count in (100, 200))
         self.assertLess(long, 3 * short)
 
+    def test_an_open_quote_does_not_count_all_blank_lines(self):
+        def count(size):
+            read, blank_line = [], Mock(wraps=pq._BLANK_LINE)
+            blank_line.finditer.side_effect = lambda *args, find=pq._BLANK_LINE.finditer: [read.append(1) or match for match in find(*args)]
+            with patch.object(pq, '_BLANK_LINE', blank_line):
+                self.WALKS['cut pause']('“a\n\n“b\n\nc\n\n' * size)
+            return len(read)
+        self.assertLess(count(80), 3 * count(40))
+
     def test_a_walk_keeps_nested_pairs(self):
         self.assertEqual([('plain', '« '), ('quote', 'a', '“”'), ('plain', ' b')], pq._split_nested_quote_segments('« “a” b'))
         self.assertEqual([('plain', '« '), ('quote', 'a „b', '“”'), ('plain', ' c'), ('quote', '„d“', '“”'), ('plain', ' ')],
@@ -234,11 +243,6 @@ class QuoteWalkTests(unittest.TestCase):
                 self.assertEqual([(10 * i + 2, 10 * i + 4) for i in range(size)], pq._get_unpaired_quote_stretches('a'))
             return Stretch.looked_at
         self.assertLess(count(80), 3 * count(40))
-
-
-class CutPauseTests(GrowthCase):
-    def test_each_open_quote_does_not_count_all_blank_lines(self):
-        self.check_growth(QuoteWalkTests.WALKS['cut pause'], lambda n: '“a\n\n“b\n\nc\n\n' * (n // 14), start=1000)
 
 
 class ListedQuoteTests(GrowthCase):
