@@ -11,18 +11,7 @@
 # A deferral leaves the risk open. See #3285. The workflow retains the full JSON.
 
 # This audit uses Python 3.14. Python 3.10 can start the app until 2027-02-28 (#3923).
-# It keeps Pillow 12.3.0, because Pillow 13 requires Python 3.11, and filelock 4.1.0.
-# The open findings for both stay open there. A row for them would be stale here.
+# It keeps Pillow 12.3.0, filelock 4.1.0, transformers 4.57.3, and accelerate 1.12.0,
+# because Pillow 13, transformers 5.27.1, and accelerate 1.16.0 require Python 3.11+.
+# The open findings for those Python 3.10 pins stay open there. Rows for them would be stale here.
 pillow==13.0.0	GHSA-rr9w-vmjp-9cg9	2026-12-23	AA2 does not use ImageMath.
-
-# qwen-tts 0.1.1 pins Transformers 4.57.3 and Accelerate 1.12.0.
-# Qualify a new Qwen and Hub stack on GPU before moving to Transformers 5.
-# Use trusted model repositories and training checkpoints.
-transformers==4.57.3	PYSEC-2025-217	2026-12-20	AA2 does not run the X-CLIP conversion script.
-transformers==4.57.3	PYSEC-2026-2290	2026-12-20	Qwen uses its own config. Generic AutoModel experiments could load LightGlue nested configs from a supplied model.
-transformers==4.57.3	PYSEC-2026-2288	2026-12-20	distill_train resumes Trainer RNG state. The advisory concerns Torch below 2.6.
-transformers==4.57.3	PYSEC-2026-2289	2026-12-20	Qwen3TTSModel and distill_eval use AutoModel loaders that can process attention kernel settings from a model config.
-transformers==4.57.3	PYSEC-2026-3929	2026-12-20	distill_train saves tokenizer chat templates from the selected model.
-transformers==4.57.3	PYSEC-2026-4174	2026-12-20	from_pretrained can cache custom generation code before consent when loading a generative model.
-transformers==4.57.3	GHSA-p9cj-vqc4-6qf6	2026-12-21	AA2 does not run the transformers serve command.
-accelerate==1.12.0	PYSEC-2026-3804	2026-12-20	Qwen and PEFT use Transformers loading. No call found to Accelerate load_checkpoint_in_model or load_checkpoint_and_dispatch. No fix listed.

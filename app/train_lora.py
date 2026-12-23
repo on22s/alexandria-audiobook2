@@ -137,12 +137,16 @@ _BASE_SUFFIXES = (".safetensors", ".bin", ".json", ".txt", ".model", ".tiktoken"
 
 def resolve_training_base(model_name):
     from huggingface_hub import snapshot_download
+    from model_revisions import get_model_revision
 
     folder = Path(model_name)
     if not folder.is_dir():
-        # user-chosen base; the resolved snapshot commit is recorded in training_meta.
+        revision = get_model_revision(model_name)
+        kwargs = {"revision": revision} if revision else {}
+        # user-chosen base; known repos use the pinned revision, and the resolved
+        # snapshot commit is recorded in training_meta.
         folder = Path(snapshot_download(  # nosec B615
-            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES]))
+            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES], **kwargs))
     return folder
 
 
@@ -372,6 +376,8 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     import librosa
     import numpy as np
     import torch
+    import qwen_tts_compat
+    qwen_tts_compat.ensure_qwen_tts_compat()
     from qwen_tts.core.models.modeling_qwen3_tts import mel_spectrogram
 
     if used_split:
@@ -821,6 +827,8 @@ def train(args):
 
     # ── Load model ──
     print("[TRAIN] Loading Base model...", flush=True)
+    import qwen_tts_compat
+    qwen_tts_compat.ensure_qwen_tts_compat()
     from qwen_tts import Qwen3TTSModel
 
     base_dir = resolve_training_base(args.model_name)

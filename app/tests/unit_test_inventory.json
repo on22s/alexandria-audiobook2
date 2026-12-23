@@ -24192,6 +24192,20 @@
     , "tests.test_training_ui_contract.TrainingUiContractTests.test_dataset_attributes_preserve_ids_without_injected_tags_or_handlers"
     , "tests.test_training_ui_contract.TrainingUiContractTests.test_test_audio_url_remains_one_src_attribute"
   ]
+  , "test_transformers5_compat": [
+    "tests.test_transformers5_compat.ModelRevisionsTests.test_install_js_pins_mlx_snapshot_downloads_from_model_revisions_json"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_offline_cache_lookup_finds_existing_snapshot_at_pinned_revision"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_single_source_revisions_cover_every_app_model_with_40_hex_shas"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_train_lora_resolve_training_base_passes_fixed_revision"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_tts_cache_lookup_and_download_use_fixed_revision"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_adapt_causal_mask_fn_translates_v4_kwargs_to_v5"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_default_rope_prefers_bare_theta_falls_back_to_rope_parameters_and_rejects_missing"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_ensure_compat_is_noop_on_transformers_4"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_native_recovery_contract_accepts_4_57_3_and_5_27_1_only"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_requirements_split_python_310_and_311_plus_and_clear_pip_audit_exclusions"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_restore_mimi_full_attention_updates_only_mimi_modules"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_restore_rope_buffers_rebuilds_zeroed_inv_freq"
+  ]
   , "test_translated_edition": [
     "tests.test_translated_edition.InstalledPairsTests.test_argos_translator_accepts_a_package_bundled_splitter_model"
     , "tests.test_translated_edition.InstalledPairsTests.test_argos_translator_fails_closed_on_an_unknown_splitter"

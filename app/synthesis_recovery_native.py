@@ -109,6 +109,20 @@ _TRANSFORMERS_CLASS_METHODS = {
     'transformers.feature_extraction_utils': {'BatchFeature': ('convert_to_tensors',)},
 }
 _TRANSFORMERS_CLASS_METHODS['transformers.generation.logits_process']['LogitsProcessorList'] = ('__call__',)
+_TRANSFORMERS_CLASS_METHODS_V5 = {
+    'transformers.generation.utils': _TRANSFORMERS_CLASS_METHODS['transformers.generation.utils'],
+    'transformers.generation.logits_process': _TRANSFORMERS_CLASS_METHODS['transformers.generation.logits_process'],
+    'transformers.generation.stopping_criteria': _TRANSFORMERS_CLASS_METHODS['transformers.generation.stopping_criteria'],
+    'transformers.tokenization_utils_base': {
+        'PreTrainedTokenizerBase': ('__call__',),
+        'BatchEncoding': ('convert_to_tensors',)},
+    'transformers.tokenization_utils_tokenizers': {
+        'TokenizersBackend': ('_encode_plus', 'set_truncation_and_padding')},
+    'transformers.models.qwen2.tokenization_qwen2': {'Qwen2Tokenizer': ('__init__',)},
+    'transformers.processing_utils': {'ProcessorMixin': ('_merge_kwargs',)},
+    'transformers.feature_extraction_utils': {'BatchFeature': ('convert_to_tensors',)},
+}
+_SUPPORTED_TRANSFORMERS_VERSIONS = ('4.57.3', '5.27.1')
 _EXTRA_CODE_MODULES = (
     'torch.utils._contextlib', 'torch.autograd.grad_mode',
     'transformers.utils.generic', 'transformers.utils.deprecation',
@@ -119,11 +133,13 @@ _EXTRA_CODE_MODULES = (
 
 def _ensure_supported_native_versions():
     try:
-        supported = version('qwen-tts') == '0.1.1' and version('transformers') == '4.57.3'
+        qwen_version = version('qwen-tts')
+        tf_version = version('transformers')
     except PackageNotFoundError as error:
         raise RecoveryIdentityUnavailable('missing_native_package_metadata') from error
-    if not supported:
+    if qwen_version != '0.1.1' or tf_version not in _SUPPORTED_TRANSFORMERS_VERSIONS:
         raise RecoveryIdentityUnavailable('unsupported_native_package_contract')
+    return tf_version
 
 
 def _collect_declared_methods(callbacks, module_name, cls, names=None):
@@ -188,8 +204,12 @@ def _capture_context_bindings(callbacks, torch):
 
 def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), state=None):
     """Bind the finite supported Python path and caller's captured live state."""
-    _ensure_supported_native_versions()
+    tf_version = _ensure_supported_native_versions()
+    is_v5 = isinstance(tf_version, str) and tf_version.startswith('5.')
     import torch
+    import qwen_tts_compat
+    if is_v5:
+        qwen_tts_compat.ensure_qwen_tts_compat()
     callbacks, modules, class_roles = {}, {}, []
     for module_name, policy in _QWEN_CODE_MANIFEST.items():
         module = modules[module_name] = importlib.import_module(module_name)
@@ -207,7 +227,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
             _collect_declared_methods(callbacks, module_name, cls, methods)
         for name in policy['functions']:
             callbacks[module_name + '.' + name] = getattr(module, name)
-    for module_name, classes in _TRANSFORMERS_CLASS_METHODS.items():
+    tf_methods = _TRANSFORMERS_CLASS_METHODS_V5 if is_v5 else _TRANSFORMERS_CLASS_METHODS
+    for module_name, classes in tf_methods.items():
         module = modules[module_name] = importlib.import_module(module_name)
         for name, methods in classes.items():
             cls = getattr(module, name)
@@ -215,6 +236,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
             _collect_declared_methods(callbacks, module_name, cls, methods)
     for name in _EXTRA_CODE_MODULES:
         modules[name] = importlib.import_module(name)
+    if is_v5:
+        modules['qwen_tts_compat'] = qwen_tts_compat
     if extra_callables:
         callbacks.update(extra_callables)
     context_roles, context_state = _capture_context_bindings(callbacks, torch)
@@ -227,13 +250,14 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
         'tokenizer_class': processor.Qwen3TTSProcessor.tokenizer_class,
     }
     tokenizer_base = modules['transformers.tokenization_utils_base']
+    contract_tf = tf_version if isinstance(tf_version, str) else '4.57.3'
     return get_live_callable_sha256(callbacks,
         code_files=[module.__file__ for module in modules.values()],
         bound_roles=list(bound_roles) + context_roles,
         class_roles=class_roles,
         enum_roles=[(getattr(tokenizer_base, name), 'transformers.' + name)
                     for name in ('PaddingStrategy', 'TruncationStrategy')],
-        state={'contract': 'qwen-tts0.1.1-transformers4.57.3-custom12hz-v1',
+        state={'contract': f'qwen-tts0.1.1-transformers{contract_tf}-custom12hz-v1',
                'processor': processor_state, 'contexts': context_state, 'serving': state})
 
 

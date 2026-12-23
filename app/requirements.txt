@@ -23,12 +23,15 @@ httpx2>=2.12.0,<3
 httpcore2>=2.12.0,<3
 h11>=0.16
 # The client for external TTS servers. requirements-test-gradio.txt has the
-# server that belongs to it (#2710).
-gradio_client==2.5.0
+# server that belongs to it (#2710). Python 3.10 stays on huggingface_hub 0.36.2
+# (for transformers 4.57.3), while Python >= 3.11 uses huggingface_hub 2.8.0.
+gradio_client==2.5.0; python_version < "3.11"
+gradio_client==2.7.2; python_version >= "3.11"
 # qwen-tts 0.1.1 asks for gradio, which only its demo page uses, and gradio keeps
 # Pillow below 13. So install qwen-tts with --no-deps. These four are what it also
-# needs and no other line names. accelerate has the version that it asks for.
-accelerate==1.12.0
+# needs and no other line names. Python 3.10 keeps accelerate 1.12.0; 1.16.0 needs 3.11+.
+accelerate==1.12.0; python_version < "3.11"
+accelerate==1.16.0; python_version >= "3.11"
 einops
 onnxruntime
 sox
@@ -54,16 +57,21 @@ seaborn==0.13.2
 # NOT here on purpose: llama-cpp-python. The profile stage needs the HIP build
 # (gfx1201); the PyPI wheel is CPU-only and would overwrite it on every update.
 # install.js provisions the backend-specific source build through llama_cpp.js.
-transformers==4.57.3
-peft==0.21.2
+# Transformers 5.27.1 and PEFT 0.22.0 require Python 3.11; Python 3.10 keeps 4.57.3 / 0.21.2.
+transformers==4.57.3; python_version < "3.11"
+transformers==5.27.1; python_version >= "3.11"
+peft==0.21.2; python_version < "3.11"
+peft==0.22.0; python_version >= "3.11"
 # Imported directly by app code but arriving only through transformers/peft
-# until #3425; pinned at the versions transformers==4.57.3 already accepts.
+# until #3425; pinned at the versions each transformers branch accepts.
 # adapter_artifacts.py reads adapter weights with safetensors.
 safetensors==0.8.0
 # hf_utils.py, train_lora.py and tts.py call the Hub client directly.
-huggingface_hub==0.36.2
+huggingface_hub==0.36.2; python_version < "3.11"
+huggingface_hub==2.8.0; python_version >= "3.11"
 # synthesis_recovery_serving.py records the tokenizers version for take identity.
-tokenizers==0.22.2
+tokenizers==0.22.2; python_version < "3.11"
+tokenizers==0.23.3; python_version >= "3.11"
 # word_timing.py imports psutil unguarded on the ASR timing path.
 psutil==7.2.2
 python-multipart==0.0.32

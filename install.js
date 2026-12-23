@@ -1,4 +1,5 @@
 const path = require("path")
+const modelRevisions = require("./app/model_revisions.json")
 const whisperAssets = require("./whisper_assets.json")
 
 // Pin torch/torchaudio/torchvision/triton to exactly what torch.js just
@@ -244,7 +245,12 @@ module.exports = {
       venv_python: "3.11",
       message: [
         "uv pip install -r requirements-mlx.txt",
-        "python -c \"from huggingface_hub import snapshot_download as s; [s('Qwen/Qwen3-TTS-12Hz-1.7B-' + f) for f in ('CustomVoice', 'Base', 'VoiceDesign')]\""
+        `python -c "from huggingface_hub import snapshot_download as s; [s(r, revision=v) for r, v in ${JSON.stringify(
+          ["CustomVoice", "Base", "VoiceDesign"].map(f => {
+            const repo = `Qwen/Qwen3-TTS-12Hz-1.7B-${f}`
+            return [repo, modelRevisions[repo]]
+          })
+        ).replace(/"/g, "'")}]"`
       ]
     }
   }, {

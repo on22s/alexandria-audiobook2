@@ -423,9 +423,12 @@ def main() -> int:
             get_evaluation_directory(args.models_dir, entry.get("id"))
     device = resolve_device(args.device)
     from speechbrain.inference.speaker import EncoderClassifier
+    from speechbrain.utils.fetching import FetchConfig
+    from model_revisions import get_model_revision
     embedding_model = EncoderClassifier.from_hparams(
         source="speechbrain/spkrec-ecapa-voxceleb",
         savedir=os.path.join(args.models_dir, ".evaluation_ecapa"),
+        fetch_config=FetchConfig(revision=get_model_revision("speechbrain/spkrec-ecapa-voxceleb")),
         run_opts={"device": device},
     )
     embedding_model.eval()

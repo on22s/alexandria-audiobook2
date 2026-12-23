@@ -29,7 +29,7 @@ def main():
     pairs = json.loads(sys.stdin.read())
     try:
         from speechbrain.inference.speaker import EncoderClassifier
-        from speechbrain.utils.fetching import LocalStrategy
+        from speechbrain.utils.fetching import FetchConfig, LocalStrategy
     except Exception as exc:                            # noqa: BLE001
         print(f"speechbrain unavailable: {exc}", file=sys.stderr)
         return 2
@@ -37,6 +37,9 @@ def main():
     import numpy as np
     import soundfile as sf
     import torch
+    ecapa_revision = json.loads(
+        open(os.path.join(REPO, "app", "model_revisions.json"), encoding="utf-8").read()
+    )["speechbrain/spkrec-ecapa-voxceleb"]
     # CPU deliberately. The sibling environment runs an older ROCm build whose
     # device-string parsing core-dumped here ("Could not parse CUDA device
     # string 'cuda'"), and this is a scoring pass over a few hundred short
@@ -46,6 +49,7 @@ def main():
         source="speechbrain/spkrec-ecapa-voxceleb",
         savedir=get_ecapa_model_dir(),
         local_strategy=LocalStrategy.COPY,
+        fetch_config=FetchConfig(revision=ecapa_revision),
         run_opts={"device": "cpu"})
 
     cache = {}
