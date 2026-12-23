@@ -111,10 +111,11 @@ const Environment = require(process.argv[1] + '/python_environment.js');
 const fs = require('fs');
 let log = '', shown = '';
 const stopped = [], api = {stop: async ({params}) => { stopped.push(require('path').relative(process.argv[1], params.uri)) }};
+const local = {}, installer = process.argv[1] + '/install.js';
 %s
 new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part, type) => {
   if (type === 'notify') { shown += part.html } else { log += part.raw }
-}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
+}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
         error => console.log(JSON.stringify({error: error.message, log, shown, stopped})));
 ''' % before
         done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params or {}), gpu],
@@ -305,23 +306,27 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
         self.assertEqual(self.plan('env'), self.activate().get('value'))
         self.assertEqual({'env': '3.14'}, self.versions())
 
-    def test_check_of_a_stopped_installation_does_not_judge_the_folder_of_the_next_one(self):
-        """Pinokio cannot stop a check. The next installation removes the checked folder and makes a new one."""
-        swap = """import pathlib
-folder = pathlib.Path(__file__).parents[1]
-folder.rename(folder.parents[1] / 'gone')
-folder.mkdir()
-(folder / 'version').write_text('half done')
-"""
-        for old in ((), ('env',)):
-            with self.subTest(old=old):
-                for name in old:
-                    self.environment(name, '3.10', dict(WORKING, llama_cpp=False))
-                self.real_environment('.env-next', dict(STUBS, llama_cpp=swap))
-                self.assertEqual('no answer', self.activate()['value'])
-                self.assertEqual(dict({name: '3.10' for name in old}, **{'.env-next': 'half done'}), self.versions())
-                shutil.rmtree(self.app / '.env-next')
-                shutil.rmtree(self.root / 'gone')
+    def test_stopped_run_changes_nothing_and_never_goes_on(self):
+        """Stop cannot end a method. Its answer would go on beside the next run, and a swap would hit a running app."""
+        for why, stop in (('Stop', 'delete local[installer]'), ('Stop, then a new run', 'local[installer] = {}')):
+            for method, new in (('select', ()), ('confirm', ('.env-next',)), ('activate', ('.env-next',))):
+                with self.subTest(why=why, method=method):
+                    self.environment('env', '3.10')
+                    for name in new:
+                        self.environment(name, '3.14')
+                    there = self.versions()
+                    done = self.call(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
+                                     f'setImmediate(() => {{ {stop} }});')
+                    self.assertEqual(('no answer', there), (done.get('value'), self.versions()))
+                    for name in there:
+                        shutil.rmtree(self.app / name)
+
+    def test_error_of_a_stopped_run_does_not_end_the_next_one(self):
+        """Pinokio shows an error on the page of the new run, and the page then stops that run."""
+        self.environment('.env-next', '3.10')
+        done = self.call('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': False},
+                         'setImmediate(() => { local[installer] = {} });')
+        self.assertEqual('no answer', done.get('value', done.get('error')))
 
     def test_failed_child_script_can_run_again(self):
         """Pinokio 8.4 counts a script as running after an error in it, and then skips it."""

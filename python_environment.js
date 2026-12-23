@@ -178,12 +178,15 @@ async function run_probe(folder, probe, ondata) {
   return answers.length ? JSON.parse(answers.pop()) : null
 }
 
-// Stop cannot end a check that runs. If the user then starts the installation
-// again, the folder that was checked is gone, or a new one has its name.
-function get_folder_id(folder) {
-  const found = fs.statSync(folder, { throwIfNoEntry: false })
-  return found && `${found.ino} ${found.birthtimeMs}`
+// Stop cannot end a method of this file. Pinokio drops this object at Stop, and
+// the next run of install.js gets another one. So a method sees that its run is over.
+const installer = path.join(__dirname, "install.js")
+function ensure_run(kernel) {
+  const { local } = kernel.memory
+  local[installer] = local[installer] || {}
+  return local[installer]
 }
+const is_over = (run, kernel) => kernel.memory.local[installer] !== run
 
 const get_current = async () => fs.existsSync(live) ? run_probe(live, environmentProbe) : null
 
@@ -320,6 +323,7 @@ class PythonEnvironment {
 
   // Puts the finished environment in place of the old one.
   async activate(req, ondata, kernel) {
+    const run = ensure_run(kernel)
     await stop_children(kernel)
     const { venv, python, fallback } = req.params
     const computer = get_computer(kernel)
@@ -328,13 +332,12 @@ class PythonEnvironment {
       return plan
     }
     ondata({ raw: "Checking the new environment. This can take a few minutes.\r\n" })
-    const checked = get_folder_id(next)
     const old = fs.existsSync(live) ? await run_probe(live, capabilityProbe) : null
     const before = old && old.works.torch ? old.works : null
     const after = (await run_probe(next, capabilityProbe, ondata) || { works: {} }).works
-    if (get_folder_id(next) !== checked) {
-      // Another installation goes on. This one never answers, so it does nothing more.
-      return new Promise(() => {})
+    if (is_over(run, kernel)) {
+      // The app may run again, or the next installation removes the folder that was checked.
+      return
     }
     // The packages are installed only if PyTorch is there.
     const complete = after.torch
@@ -409,6 +412,16 @@ class PythonEnvironment {
       await rename_folder(previous, live)
       throw error
     }
+  }
+}
+
+// Pinokio goes on with the answer of a stopped run if another run has started
+// meanwhile. The two would then write to the same folders, so there is no answer.
+for (const name of ["select", "confirm", "activate"]) {
+  const method = PythonEnvironment.prototype[name]
+  PythonEnvironment.prototype[name] = function (req, ondata, kernel) {
+    const run = ensure_run(kernel)
+    return method.call(this, req, ondata, kernel).finally(() => is_over(run, kernel) && new Promise(() => {}))
   }
 }
 
