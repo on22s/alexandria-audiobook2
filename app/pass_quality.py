@@ -2112,6 +2112,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # a copy of the whole remaining text at each mark made a long paragraph
     # quadratic (#2787), so the paragraph's end is searched once and reused
     # while the walk is inside it, and the closing marks are bisected.
+    first_blank_line = _BLANK_LINE.search(text)  # each dash line asks (#3926)
     paragraph_span = [-1, -1]  # [searched from, paragraph end]
     close_positions = {}
 
@@ -2377,7 +2378,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # In a chunk whose paragraphs are separated by blank lines, a
                 # text line directly under a dash line is a wrap, whatever
                 # punctuation ends the dash line.
-                if ((last not in _SENTENCE_END or _BLANK_LINE.search(text))
+                if ((last not in _SENTENCE_END or first_blank_line)
                         and following < len(text) and not text[following].isspace()
                         and not _get_dash_mark(text, following)[0]):
                     wrapped_dash = True
@@ -5156,7 +5157,7 @@ _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|ret
 _AUTO_HINT_SPEECH_VERB = re.compile(
     rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
-    r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+    r"added|repeated|went)[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
 
 
 def _is_auto_quote_hint(text, start, end):
