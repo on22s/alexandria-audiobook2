@@ -187,14 +187,14 @@ debe estar en ejecución y accesible desde la **Base URL** de la pestaña Setup.
   lo que diga `--alias` (o el nombre del archivo).
 
 - **LM Studio**: carga un modelo, inicia su servidor y usa `http://localhost:1234/v1`.
-  **Optimize LM Studio settings** aplica los ajustes de carga protegidos y específicos del modelo de la app;
+  **Optimizar los ajustes de LM Studio** aplica los ajustes de carga protegidos y específicos del modelo de la app;
   su respaldo local es de 8,192 tokens y una ranura, no un ajuste universal de 32k.
 
 - **Ollama**: usa `http://localhost:11434/v1` y el nombre de modelo que muestre `ollama list`.
 
-- **Una API alojada**: pon **LLM Location** en *Remote*, pega la URL y la clave (o
+- **Una API alojada**: pon **Ubicación del LLM** en **Remoto (Thunder / red)**, pega la URL y la clave (o
   `env:DEEPSEEK_API_KEY` para leer la clave de una variable de entorno) y abre
-  **Provider request options**. Pon **Runs on this machine's GPU?** en **No** para que el audio se renderice mientras trabaja el modelo alojado.
+  **Opciones de solicitud del proveedor**. Pon **¿Se ejecuta en la GPU de esta máquina?** en **No** para que el audio se renderice mientras trabaja el modelo alojado.
 
 El comando es una configuración inicial para una primera ejecución pequeña, no una garantía de que cada
 solicitud quepa. Usa la ruta real de tu modelo descargado. El contexto debe contener el prompt completo
@@ -204,7 +204,7 @@ más grandes, las ventanas de revisión o los prompts personalizados pueden nece
 Los adaptadores de atribución son opcionales y deben coincidir con su prompt de entrenamiento; déjalos fuera de
 la primera ejecución y luego sigue [Adaptadores](#adaptadores).
 
-**Los modelos de razonamiento ("thinking") funcionan bien; de hecho, mejor.** Pon **Reasoning effort**
+**Los modelos de razonamiento ("thinking") funcionan bien; de hecho, mejor.** Pon **Esfuerzo de razonamiento**
 en *low* y deja que el servidor limite el presupuesto. No añadas `<think>` a los tokens prohibidos.
 Haz clic en **Probar conexión** en Configuración para confirmar la conexión y ver qué responde el modelo.
 
@@ -216,7 +216,7 @@ descarga atascada en 0% es un problema de red, no una app congelada.
 
 ### 3. El primer lote es más lento
 
-El modelo tiene que cargarse y, si **Compile Codec** está activado, `torch.compile` tarda otros
+El modelo tiene que cargarse y, si **Compilar el códec** está activado, `torch.compile` tarda otros
 30-60 segundos. La línea de actividad del Editor te dice cuál de las dos cosas está pasando.
 
 ### 4. La memoria de GPU decide qué puede ejecutarse a la vez
@@ -236,7 +236,11 @@ una segunda máquina). Entonces la anotación y el renderizado pueden ejecutarse
   `*.requests.log` junto a cada uno guarda la solicitud exacta detrás de cada respuesta (emparejada por su
   id `request=`), así que una respuesta mala se puede reproducir.
 - `GET /api/status/eta` y `GET /api/status/<task>` para cualquier cosa que esté en ejecución.
-- La pestaña **Reports**: historial de ejecuciones con artefactos y puntos de control de revisión.
+- La pestaña **Informes**: historial de ejecuciones con artefactos y puntos de control de revisión.
+
+Para un informe de error, abre **1. Configuración**, luego **Motor de voz**, luego **Tiempos de TTS, modelos cargados e informe de soporte** y haz clic en **Descargar registro de fallos**. La misma descarga está disponible en `GET /api/logs/diagnostics?download=true`. Incluye los registros de fallos acotados más recientes y un archivo anterior rotado (`logs/api/diagnostics-latest.log` y `.previous`), no todos los fallos históricos. Los registros incluyen tarea y etapa, tipo de excepción, ubicaciones de marcos del traceback, códigos de estado o salida cuando están disponibles e identificadores de recursos con hash. Omiten mensajes de excepción, líneas de código fuente, cuerpos de solicitud, credenciales, texto del libro y rutas completas de usuario. Un registro en blanco significa que no se conservó evidencia, no que la app esté libre de errores; un disco lleno o de solo lectura puede impedir guardarlo (revisa la advertencia en la consola del servidor).
+
+Adjunta el **informe de soporte** existente con la información de entorno, sistema operativo y GPU cuando esté disponible, e indica tu versión o commit de AA2, en qué hiciste clic y cuándo. Revisa cada archivo adjunto antes de compartirlo: los registros anteriores de tareas y las solicitudes y respuestas del LLM pueden contener texto privado del libro o datos del proveedor. Las descargas se quedan en tu equipo; la app no envía automáticamente informes de error ni sube estos archivos.
 
 ## Tu primer audiolibro
 
@@ -270,41 +274,41 @@ origen cuando hay almacenamiento disponible, y nunca cambia el idioma del libro,
 ni los valores de configuración ni los identificadores técnicos enviados. Las configuraciones regionales no admitidas,
 incluidos los códigos de idioma RTL, recurren al inglés sin cambiar la dirección del diseño.
 
-Para la solución de problemas, **Setup > Speech engine > Refresh report** muestra el JSON exacto
+Para la solución de problemas, **1. Configuración > Motor de voz > Actualizar informe** muestra el JSON exacto
 del informe de soporte local antes de la descarga. Nada se sube automáticamente. Consulta
 [el contenido del informe de soporte y los límites de privacidad](docs/support-report.md) antes de compartirlo.
 
 ![Pantalla de Setup: conexión del LLM y ajustes del TTS](docs/screenshots/setup.png)
 
-1. Elige **LLM Location** (Local o Remote).
-2. Rellena **Base URL**, **API Key** y **Model Name**. El botón de refrescar lista los
+1. Elige **Ubicación del LLM** (Local o Remoto).
+2. Rellena **URL base**, **Clave de API** y **Nombre del modelo**. El botón de refrescar lista los
    modelos que ofrece el servidor.
-3. Para un modelo de razonamiento, pon **Reasoning effort** en *low*.
-4. Haz clic en **Test Connection**.
-5. Abre **Motor de voz** y deja el modo en **Modelo local (integrado)** y el dispositivo en **Automático (el mejor disponible)**. **Auto-Configure** rellena los ajustes de lote del TTS
+3. Para un modelo de razonamiento, pon **Esfuerzo de razonamiento** en *low*.
+4. Haz clic en **Probar conexión**.
+5. Abre **Motor de voz** y deja el modo en **Modelo local (integrado)** y el dispositivo en **Automático (el mejor disponible)**. **Configuración automática** rellena los ajustes de lote del TTS
    para tu tarjeta.
 6. El prompt de atribución ya es `michel2_full`, el valor por defecto medido
    del proyecto; las excepciones específicas por modelo están en los resultados de abajo. Para verlo o cambiarlo, activa **Ajustes expertos** en la barra lateral de Configuración y abre **Estudio de prompts**.
 7. Haz clic en **Previsualizar cambios** si quieres revisar lo que va a cambiar y luego haz clic en **Guardar configuración**.
 
-### Paso 2 — Script
+### Paso 2 — Guion
 
 ![Pantalla de Script: subir texto y generar un guion anotado](docs/screenshots/script.png)
 
 1. Elige el libro, o reutiliza uno que hayas subido antes.
 2. Si la novela está narrada en primera persona, escribe el nombre exacto de ese personaje.
-3. Haz clic en **Test this book with the LLM** para muestrear primero el libro. Que pase no garantiza
-   que todos los fragmentos posteriores funcionen. Luego haz clic en **Generate Annotated Script**. La línea de actividad muestra los tres pasos mientras
+3. Haz clic en **Probar este libro con el LLM** para muestrear primero el libro. Que pase no garantiza
+   que todos los fragmentos posteriores funcionen. Luego haz clic en **Generar guion anotado**. La línea de actividad muestra los tres pasos mientras
    se ejecutan: *Step 1 (split) · unit 3 of 41 — asking the model*, luego *Step 2 (speakers)*,
    y luego *Step 3 (delivery)*, con los reintentos y, una vez que conoce su velocidad, el tiempo restante.
-   - Puedes **Pause**, **Save snapshot** (conservar la parte terminada como guion),
-     **Start over**, o más tarde **Resume failed run**.
+   - Puedes **Pausar**, **Guardar una instantánea** (conservar la parte terminada como guion),
+     **Empezar de nuevo**, o más tarde **Reanudar la ejecución fallida**.
 4. Cuando termine, puedes opcionalmente:
-   - ejecutar **Review Script** o **Contextual Review (+/- N)**;
-   - ejecutar **Find Nicknames** y **Edit aliases**, para que "Betty" y "BEATRICE" compartan una voz;
-   - hacer clic en **Save Current** para guardar el guion en tu biblioteca.
+   - ejecutar **Revisar el guion (opcional)** o revisión con contexto (`+/- N`);
+   - ejecutar **Buscar apodos** y **Editar alias**, para que "Betty" y "BEATRICE" compartan una voz;
+   - hacer clic en **Guardar el actual** para guardar el guion en tu biblioteca.
 
-### Paso 3 — Voices
+### Paso 3 — Voces
 
 ![Pantalla de Voices: asignar una voz a cada hablante](docs/screenshots/voices.png)
 
@@ -315,35 +319,35 @@ o un adaptador entrenado. Cuando eso funcione, prueba las otras opciones de abaj
 Para cada personaje, puedes:
 
 - elegir tú mismo un tipo de voz: **Voz personalizada** (la más rápida), **Voz LoRA integrada**, **Voz clonada**, **Voz LoRA**, **Diseño de voz** o **Conjunto de personajes**; o
-- hacer clic en **Generate Personas**: el modelo describe cada personaje, renderiza una voz de
+- hacer clic en **Generar personas**: el modelo describe cada personaje, renderiza una voz de
   referencia y la asigna como voz de clonación.
   - Por defecto solo se ejecuta para personajes *sin voz todavía*.
-  - "Save the current voices to the library first" conserva lo que ya tienes.
+  - «Guardar primero las voces actuales en la biblioteca» conserva lo que ya tienes.
 
 Otras herramientas de esta pestaña:
 
-- **Suggest LoRA Voices** empareja voces entrenadas con personajes.
-- La **style timeline** de una tarjeta permite que una voz cambie a partir de una línea dada ("mayor tras
+- **Sugerir voces LoRA** empareja voces entrenadas con personajes.
+- La línea de tiempo de estilo de una tarjeta permite que una voz cambie a partir de una línea dada ("mayor tras
   el salto temporal"), mientras el ancla de identidad la mantiene reconociblemente la misma persona.
-- **Save to cast** y **Apply cast** llevan un reparto de voces de una serie a otra.
+- **Guardar en reparto** y **Aplicar reparto** llevan un reparto de voces de una serie a otra.
 
 ### Paso 4 — Editor
 
 ![Pantalla de Editor: escuchar, corregir y renderizar fragmentos](docs/screenshots/editor.png)
 
-1. **Render Pending** renderiza cada fragmento por lotes.
+1. **Renderizar pendientes** renderiza cada fragmento por lotes.
 2. Escucha, edita el texto o la instrucción de interpretación en línea y regenera cualquier
    fragmento individual.
 3. En **Cola de revisión de tomas**, haz clic en **Comprobar voces** para ejecutar la comprobación de deriva y luego marca **Mostrar solo deriva en la tabla** para ver los fragmentos
    cuyo audio se desvió de la voz de su hablante.
 4. Abre **Lote y herramientas** y haz clic en **Combinar en MP3**.
 
-### Paso 5 — Result
+### Paso 5 — Resultado
 
 - Reproduce el audiolibro y descarga el MP3, o haz clic en **Descargar todo (zip)** para MP3 y M4B juntos.
 - **Exportación capítulo por capítulo** (**Exportar capítulos**) con una plantilla de nombres de archivo.
-- **Export to Audacity** para una pista por hablante.
-- **Export M4B** con título, autor, narrador, portada y marcadores de capítulo.
+- **Exportar a Audacity** para una pista por hablante.
+- **Exportar M4B** con título, autor, narrador, portada y marcadores de capítulo.
 
 ### Si algo va mal
 
@@ -367,63 +371,62 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 
 **Conexión** (dos perfiles, *Local* y *Remote*, cada uno recordado por separado; los tiempos de espera, reintentos, retroceso y límites de tokens están en **Límites y reintentos** al activar **Ajustes expertos**):
 
-- **Base URL**, **API Key** (o `env:NAME`), **Model Name** (refrescar lista los modelos
-  del servidor). **Test Connection** muestra la respuesta del modelo.
-- **Request timeout**, **Connect timeout** y **Minimum interval** entre solicitudes.
-- **API retries** y **When retries run out** (fallar el fragmento o pausar la ejecución), más
-  **Initial backoff**, **Backoff multiplier**, **Maximum backoff** y **Backoff jitter**.
-- **Custom headers** y **Custom request body** (JSON) para proveedores que los necesitan.
-- **How requests are sent**: `http`, o `manual`. En modo manual la app escribe cada
-  solicitud en `manual_llm/pending.json`, y la pestaña Script muestra un panel donde copias
+- **URL base**, **Clave de API** (o `env:NAME`), **Nombre del modelo** (refrescar lista los modelos
+  del servidor). **Probar conexión** muestra la respuesta del modelo.
+- **Tiempo de espera de la solicitud**, **Tiempo de espera de conexión (segundos)** e **Intervalo mínimo (segundos)** entre solicitudes.
+- **Reintentos de API** y **Cuando se agotan los reintentos** (fallar el fragmento o pausar la ejecución), más
+  **Retardo inicial (s)**, **Multiplicador del retardo**, **Retardo máximo (s)** y **Variación del retardo (0–1)**.
+- **Cabeceras personalizadas (objeto JSON)** y **Cuerpo de solicitud personalizado (objeto JSON)** para proveedores que los necesitan.
+- **Cómo se envían las solicitudes**: `http`, o `manual`. En modo manual la app escribe cada
+  solicitud en `manual_llm/pending.json`, y la pestaña **2. Guion** muestra un panel donde copias
   el prompt y pegas la respuesta: tú actúas como el modelo.
-- **Runs on this machine's GPU?**: selecciona **No** en **Provider request options**; entonces la generación de guion y el renderizado de audio pueden
+- **¿Se ejecuta en la GPU de esta máquina?**: selecciona **No** en **Opciones de solicitud del proveedor**; entonces la generación de guion y el renderizado de audio pueden
   ejecutarse a la vez.
-- **Reasoning effort**: none / low / medium / high, se envía a cada llamada al LLM en el formato
+- **Esfuerzo de razonamiento**: none / low / medium / high, se envía a cada llamada al LLM en el formato
   que cada proveedor espera.
-- **Fail over to the other profile when this one gives up**.
-- **Remote SSH host alias**: para un LM Studio remoto que la app puede inspeccionar y
+- **Conmutar al otro perfil cuando este se rinde**.
+- **Alias de host SSH remoto**: para un LM Studio remoto que la app puede inspeccionar y
   optimizar por SSH.
 
 **Motor de voz** (las pausas y la recuperación de síntesis están en **Audio y tiempos** al activar **Ajustes expertos**):
 
-- **TTS Mode** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **TTS Server URL** y **Server pool** (una URL
-  por línea, un cliente bloqueado por worker configurado), **External call timeout**.
-- **Device** (**Automático (el mejor disponible)** / **CUDA GPU 0 (primera)** / **CUDA GPU 1 (segunda)** / **CPU**; `mps` se puede configurar en `config.json`), **TTS Language**.
-- **Parallel Workers**, **Batch Seed**, **Compile Codec**, **Optimize Batch Order**.
-- **Sub-batching** con **Min Sub-batch Size** y **Length Ratio**; **Max Items/Batch**;
-  **Max New Tokens**.
-- **Speaker Change Pause** y **Same Speaker Pause** (milisegundos, en **Audio y tiempos**).
+- **Modo de TTS** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **URL del servidor TTS** y **Grupo de servidores (una URL por línea, opcional)** (un cliente bloqueado por worker configurado), **Tiempo de espera de llamada externa (s)**.
+- **Dispositivo** (**Automático (el mejor disponible)** / **CUDA GPU 0 (primera)** / **CUDA GPU 1 (segunda)** / **CPU**; `mps` se puede configurar en `config.json`), **Idioma del TTS**.
+- **Trabajadores en paralelo**, **Semilla del lote**, **Compilar el códec**, **Optimizar el orden de los lotes**.
+- **Subdivisión de lotes** con **Tamaño mínimo del sublote** y **Relación de longitud**; **Máx. de elementos por lote**;
+  **Máx. de tokens nuevos**.
+- **Pausa al cambiar de hablante (ms)** y **Pausa del mismo hablante (ms)** (en **Audio y tiempos**).
 
 **Generación, Estrategia de guion y Estudio de prompts** (activa **Ajustes expertos** en la barra lateral):
 
-- **Generation**: **Baseline Response Tokens**, **Temperature**, **Top P**, **Top K**,
-  **Min P**, **Presence Penalty**, **Banned Tokens**, **Merge consecutive narrator lines**.
-- **Three-pass**:
-  - **Step 1: text per request** (3,000 caracteres por defecto);
+- **Generación**: **Tokens de respuesta de referencia**, **Temperatura**, **Valor Top P**, **Valor Top K**,
+  **Mín. P**, **Penalización de presencia**, **Tokens prohibidos**, **Combinar líneas de narrador consecutivas**.
+- Tres pasadas:
+  - **Paso 1: texto por solicitud** (3,000 caracteres por defecto);
   - **Step 1: dialogue detection** (Auto / Quote marks only / Model only);
-  - **Segment output ratio**;
-  - **Step 2: lines per request** (25 por defecto);
-  - **Step 2: extra text around each request** (2,000 por defecto: el bloque circundante de `michel2_full`;
+  - **Proporción de salida de segmentación**;
+  - **Paso 2: líneas por solicitud** (25 por defecto);
+  - **Paso 2: texto adicional alrededor de cada solicitud** (2,000 por defecto: el bloque circundante de `michel2_full`;
     0 reproduce las puntuaciones anteriores al 2026-09-19);
-  - **temperatures** por pasada, **Context rescue windows** y **Rescue retries per window**;
-  - **Párrafos entre corchetes** (en **Estrategia de guion**): elige si los párrafos formados solo por texto entre `[...]`, `<...>`, `《...》` o `【...】` se leen como narración, diálogo o con la voz `SYSTEM` para el libro actual, además de una opción para que el modelo del paso 1 marque cualquier línea como `SYSTEM`.
+  - temperaturas por pasada, **Ventanas de rescate de contexto (caracteres, separados por comas)** y **Reintentos de rescate por ventana**;
+  - **Párrafos entre corchetes** (en **Estrategia de guion**): elige si los párrafos formados solo por texto entre `[...]`, `<...>`, `《...》` o `【...】` se leen como narración, diálogo o con la voz del sistema para el libro actual, además de una opción para que el modelo del paso 1 marque cualquier línea como `SYSTEM`.
 - Desplegable **Preajuste de prompt del paso 2 (atribución de hablantes)** (cada opción empieza por el nombre de variante usado en
-  RECIPES), con **System prompt**, **User instruction** (el pipeline rellena
-  `{roster}` y `{batch}`) y **Worked example** como texto editable.
-  - **Save as preset** y **Delete selected**.
-  - **What the model will see** muestra los mensajes exactos que enviaría la pasada 2.
-  - **Reset to Defaults** recarga los archivos `default_prompts_*.txt` sin reiniciar.
-- **Review System Prompt** y **Review User Prompt Template**.
-- **Optimize LM Studio settings**: fija la longitud de contexto y las ranuras paralelas.
+  RECIPES), con **Prompt de sistema**, **Instrucción del usuario** (el pipeline rellena
+  `{roster}` y `{batch}`) y **Ejemplo práctico** como texto editable.
+  - Guardar como preajuste y eliminar selección.
+  - **Lo que verá el modelo** muestra los mensajes exactos que enviaría la pasada 2.
+  - **Restablecer los valores predeterminados** recarga los archivos `default_prompts_*.txt` sin reiniciar.
+- **Prompt de sistema de revisión** y **Plantilla de prompt de usuario de revisión**.
+- **Optimizar los ajustes de LM Studio**: fija la longitud de contexto y las ranuras paralelas.
 
-### 2 · Script
+### 2 · Guion
 
-- **Calibre OPDS catalog** (opcional): navega explícitamente por un catálogo configurado,
+- Catálogo **Calibre OPDS** (opcional): navega explícitamente por un catálogo configurado,
   previsualiza los metadatos del proveedor de un EPUB compatible, captúralos y luego confirma la importación.
   Elige el archivo importado entre las subidas existentes para seleccionarlo. Las credenciales del catálogo
   se guardan en el almacén de credenciales del SO local; los destinos de origen cruzado necesitan una revisión
   exacta. Ver [Importación de Calibre OPDS](docs/calibre-opds.md) para límites y recuperación.
-- **DOCX preview**: las importaciones de un solo libro con la política DOCX v2 requieren una vista previa exacta del texto
+- Vista previa de **DOCX**: las importaciones de un solo libro con la política DOCX v2 requieren una vista previa exacta del texto
   y una aceptación explícita. El archivo original, el TXT derivado y el recibo de vinculación
   se conservan por separado. Las estructuras de Word no admitidas se rechazan; los metadatos
   ordinarios y la herencia de estilos comprobada son compatibles dentro del perfil acotado.
@@ -431,66 +434,65 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
   DOCX conservados para ver nombres, bytes, grupos parciales, ubicación de almacenamiento y guía de
   copia/eliminación sin conexión; la inspección es solo de metadatos, sin API de borrado.
   Ver [Alcance de la importación DOCX](docs/docx-preview-design.md).
-- **Select Book/Novel** (TXT, MD, EPUB o DOCX compatible; el EPUB se convierte al subirlo), o **reutiliza una
-  subida existente**.
-- **EPUB import snapshot** (opcional): inspecciona los hashes de origen/texto, el orden del spine y
+- **Seleccionar libro o novela (texto, Markdown, EPUB o DOCX)** (el EPUB se convierte al subirlo), o reutiliza una
+  subida existente.
+- **Instantánea de la importación de EPUB** (opcional): inspecciona los hashes de origen/texto, el orden del spine y
   las decisiones de extracción sin cambiar el texto importado. Ver la
   [guía del informe de extracción de EPUB](docs/epub-extraction-report.md).
-- **First-person narrator**.
-- **Batch Mode** para varios archivos `.txt`, `.md` o `.epub` (los lotes no admiten `.docx`): ordena A→Z / Z→A / 1→10 / 10→1 / inverso, y elige
-  qué pasa **When a saved script already exists**.
-- **Generate Annotated Script**, **Start over**, **Pause**, **Save snapshot**, **Cancel**,
-  **Resume failed run**.
+- **Narrador en primera persona (opcional)**.
+- **Modo por lotes** para varios archivos `.txt`, `.md` o `.epub` (los lotes no admiten `.docx`): ordena A→Z / Z→A / 1→10 / 10→1 / inverso, y elige
+  qué pasa en **Cuando ya existe un guion guardado**.
+- **Generar guion anotado**, **Empezar de nuevo**, **Pausar**, **Guardar una instantánea**, **Cancelar**,
+  **Reanudar la ejecución fallida**.
   - Opciones: combinar nombres de personaje duplicados; quitar los preliminares conocidos del traductor.
 - La línea de actividad muestra `Step N (name): unit i of N — asking the model`, los reintentos por
   intento, una línea **Plan:** con las llamadas al modelo previstas y
   `ETA: about X left (Step k of 3, d of t model calls done)`.
-- **Review Script (Optional)**, **Contextual Review (+/- N)** con un **Context Window**,
-  **Find Nicknames** y **Edit aliases**.
-  - La revisión por lotes ofrece **Discover nicknames first** y **Two-pass (forward +
-    backward)**, y luego **Start Batch Review**.
-- **Saved Scripts**: **Save Current**, cargar, previsualizar reparaciones de contenido y hablantes,
+- **Revisar el guion (opcional)**, revisión con contexto (`+/- N`) con una **Ventana de contexto**,
+  **Buscar apodos** y **Editar alias**.
+  - La revisión por lotes ofrece **Descubrir primero los apodos** y doble pasada (hacia delante y hacia atrás), y luego **Iniciar la revisión por lotes**.
+- **Guiones guardados**: **Guardar el actual**, cargar, previsualizar reparaciones de contenido y hablantes,
   borrar.
-- **Speaker-label review**: previsualiza desacuerdos de referencias guardadas sin llamadas al modelo;
+- Revisión de etiquetas de hablante: previsualiza desacuerdos de referencias guardadas sin llamadas al modelo;
   revisa explícitamente las sugerencias acotadas y guarda a mano los alias protegidos.
   Ver [revisión de etiquetas de hablante](docs/speaker-label-review.md) para sus limitaciones.
-- El panel de transporte manual: **Copy prompt**, pega la respuesta, **Submit reply**.
+- El panel de transporte manual: **Copiar prompt**, pega la respuesta, **Enviar respuesta**.
 
-### 3 · Voices
+### 3 · Voces
 
-- Una tarjeta por hablante, con el tipo de voz, una vista previa y el desplegable **Alias of**.
-  **Hide ready** oculta los personajes que ya tienen voz.
-- **Generate Personas**, con:
+- Una tarjeta por hablante, con el tipo de voz, una vista previa y el desplegable **Alias de**.
+  **Ocultar listas** oculta los personajes que ya tienen voz.
+- **Generar personas**, con:
   - el selector de alcance (solo personajes sin voz, o todos los personajes);
-  - **Save the current voices to the library first**;
-  - un tamaño de lote **Advanced**.
-- **Suggest LoRA Voices**; los candidatos se pueden aceptar con **Apply all** o rechazar
-  con **Dismiss**.
-- **Validate & save** / **Validate & resume** para una ejecución de personas en pausa.
-- **Style timeline** por hablante: puntos de cambio a partir de una línea dada, cada uno con un nuevo
+  - **Guardar primero las voces actuales en la biblioteca**;
+  - un tamaño de lote en **Avanzado**.
+- **Sugerir voces LoRA**; los candidatos se pueden aceptar con **Aplicar todo** o rechazar
+  con **Descartar**.
+- **Validar y guardar** / **Validar y reanudar** para una ejecución de personas en pausa.
+- Línea de tiempo de estilo por hablante: puntos de cambio a partir de una línea dada, cada uno con un nuevo
   estilo de personaje, sobre el ancla de identidad constante.
 - **Usar una sola voz para todo el libro** (en **Avanzado: narrador, personalidades, sugerencias y voz para todo el libro**): elige un hablante cuya voz ya configuraste, revisa la vista previa y aplícala a todo el libro.
-- **Limpieza de audio de referencia de clonación** (en el diálogo de importación de clonación): ajusta **Ganancia de limpieza (1.0 = sin cambios)** o marca **Eliminar el desplazamiento de CC**, haz clic en **Preparar candidato limpio**, escucha el original y el candidato y acepta el candidato limpio para importarlo.
-- **Series Cast**: **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
+- **Limpieza de audio de referencia de clonación** (en el diálogo de importación de clonación): ajusta **Ganancia de limpieza (1.0 = sin cambios)** o marca **Eliminar el desplazamiento de CC**, haz clic en **Preparar candidato limpio**, escucha **Audio original** y **Candidato** y haz clic en **Aceptar el candidato limpio** para importarlo.
+- **Reparto de la serie**: **Nuevo**, **Guardar en reparto**, **Aplicar reparto**, **Aplicar a varios libros**.
 
 ### 4 · Editor
 
 - Barra de herramientas: **Renderizar pendientes**, **Reproducir secuencia**, **Cancelar** (visible al renderizar), **Lote y herramientas** (**Regenerar todo**, **Combinar en MP3**), **Herramientas del editor** y **Atajos de teclado del editor** (`Espacio` reproducir/pausar, `↑`/`↓` navegar, `R` volver a generar, `E` editar texto; haz clic en la insignia para abrir el diálogo de atajos).
 - Cada fragmento: reproducir; editar el hablante, el texto o la interpretación; regenerar; insertar; borrar.
 - **Cola de revisión de tomas** combina los hallazgos guardados y la evidencia de voz faltante, e incluye **Comprobar voces** (comprobación de deriva) y **Mostrar solo deriva en la tabla**. Usa
-  **Review retained takes** para comparar candidatos etiquetados y luego
-  **Check & restore** explícitamente una instantánea elegible. Navegar no genera ni guarda ediciones.
+  **Revisar tomas conservadas** para comparar candidatos etiquetados y luego
+  **Comprobar y restaurar** explícitamente una instantánea elegible. Navegar no genera ni guarda ediciones.
   Ver [cola de revisión de tomas](docs/take-review-queue.md) para la evidencia y los límites de restauración.
-- **Herramientas del editor** abre paneles plegables junto al editor, incluidos **Pronunciación** (con **Fechas escritas como 1/2/1900 en este libro** para elegir entre Automático, mes/día/año o día/mes/año en fechas ambiguas del libro cargado), **Generar por capítulo** (renderiza solo los capítulos elegidos con mapa de progreso) y **Reparar audio por capítulo y hablante** (elige capítulo y hablantes, previsualiza las líneas exactas y vuelve a generar solo esas líneas).
-- Inspecciona una línea y abre **Saved-line preparation preview (not historical proof)** para
+- **Herramientas del editor** abre paneles plegables junto al editor, incluidos **Pronunciación** (con **Fechas escritas como 1/2/1900 en este libro** para elegir entre Automático, EE. UU. mes/día/año o Reino Unido día/mes/año en fechas ambiguas del libro cargado), **Generar por capítulo** (renderiza solo los capítulos elegidos con mapa de progreso) y **Reparar audio por capítulo y hablante** (elige capítulo y hablantes, previsualiza las líneas exactas y vuelve a generar solo esas líneas).
+- Inspecciona una línea y abre **Vista previa de la preparación de la línea guardada (no es prueba histórica)** para
   previsualizar sus palabras guardadas, las transformaciones de normalización y las decisiones de pronunciación
   sin cargar un modelo ni cambiar una toma. Guarda o descarta primero las ediciones pendientes.
   Esta instantánea puede estar desactualizada: refréscala después de cambios en la línea, la regla, la voz o los ajustes. La entrada de la toma
-  registrada sigue etiquetada por separado en **Speech input and saved evidence**;
+  registrada sigue etiquetada por separado en **Entrada de voz y evidencia guardada**;
   la entrada histórica faltante o los rastros de transformación no se reconstruyen.
   El [inspector de entrada registrada](docs/recorded-speech-input.md) distingue la prueba faltante,
   inválida y obsoleta y muestra las decisiones de aparición guardadas con su vinculación a la toma.
-- En Pronunciation, carga las reglas de aparición de una línea y elige **Discover English homographs**
+- En **Pronunciación**, carga las reglas de aparición de una línea y elige **Descubrir homógrafos en inglés**
   para encontrar apariciones exactas de lead/read/wind usando una lista acotada de palabras en inglés.
   Los botones de significado/ejemplo no infieren el sentido ni la pronunciación pretendidos: introduce un
   reemplazo hablado junto a la aparición y luego elige un significado para crear un borrador no aprobado.
@@ -500,85 +502,79 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
   Un idioma automático/no admitido no se informa como un escaneo completado. La coincidencia usa los
   límites de palabra de ortografía exacta existentes, no análisis lingüístico exhaustivo;
   los resultados truncados omiten apariciones posteriores.
-- Despliega los controles de pausa de una línea y elige **Suggest gap** para previsualizar y confirmar una
+- Despliega los controles de pausa de una línea y elige **Sugerir pausa** para previsualizar y confirmar una
   pausa determinista. Esta acción opcional reconoce la etiqueta de hablante `NARRATOR`
   exacta y las etiquetas de hablante con nombre adjuntas dentro de un capítulo de exportación detectado; no reemplaza las pausas explícitas
   (incluido cero o un null guardado). Solo cambia la pausa guardada, no las palabras,
   las instrucciones, las voces ni las tomas en bruto. Vuelve a combinar/exportar el audio existente después;
   no hace falta regenerar voz. Ninguna sugerencia es una afirmación de mejor interpretación.
 - Modos de renderizado:
-  - **Render Pending** renderiza solo lo que falta, en sublotes;
-  - **Regenerate All** vuelve a renderizar todo.
+  - **Renderizar pendientes** renderiza solo lo que falta, en sublotes;
+  - **Regenerar todo** vuelve a renderizar todo.
   - Ambos respetan el bloqueo de GPU.
 
-### 5 · Result
+### 5 · Resultado
 
 - Tu audiolibro, con reproducción, descarga de MP3 y **Descargar todo (zip)** (MP3 y M4B en un solo zip).
 - **Enviar a Audiobookshelf (manual)**: guarda la URL del servidor y la clave API en el almacén de credenciales del SO, elige biblioteca y carpeta, previsualiza el destino, envía un MP3 o M4B terminado y verifica la entrega.
-- **Export to Audacity**.
-- **Opciones de exportación M4B** y **Export M4B**: **Metadatos de origen y sugerencias de portada** (revisa título, autor y portada capturados del EPUB antes de aplicarlos), además de **Title**, **Author**, **Narrator**, **Year**, **Description**,
-  **Cover Image**, **Per-chunk chapters**.
-- **Exportación capítulo por capítulo** (**Exportar capítulos**): **Filename template**, **Number padding**, **Format**, **Book
-  name**, **Series name**, **Volume**, **Chapters (optional)**, **Per-chunk**,
-  **Changed only**, **Require ready**, **Preview names** y presets.
-- **Cancel Merge**.
+- **Exportar a Audacity**.
+- **Opciones de exportación M4B** y **Exportar M4B**: **Metadatos de origen y sugerencias de portada** (revisa título, autor y portada capturados del EPUB antes de aplicarlos), además de **Título**, **Autor**, **Narrador**, **Año**, **Descripción**,
+  **Imagen de portada**, **Capítulos por fragmento**.
+- **Exportación capítulo por capítulo** (**Exportar capítulos**): **Plantilla de nombre de archivo**, **Relleno de números**, **Formato**, **Nombre del libro**, nombre de serie, **Volumen**, capítulos (opcional), **Por fragmento**,
+  **Solo cambiados**, **Exigir preparación**, **Previsualizar nombres** y preajustes.
+- **Cancelar combinación**.
 
-### Designer
+### Diseñador
 
-**Voice Description**, **Sample Text**, **Generate Preview**, **Voice Name**, **Save
-Voice**. Las voces guardadas aparecen como referencias de clonación en la pestaña Voices y se pueden editar
+**Descripción de la voz**, **Texto de muestra**, **Generar vista previa**, **Nombre de la voz**, **Guardar voz**. Las voces guardadas aparecen como referencias de clonación en la pestaña Voces y se pueden editar
 in situ.
 
-### Preparer
+### Preparador
 
 Convierte un audiolibro en pares (audio, texto) alineados para entrenar una voz.
 
-- **Select Audio File**, o **Batch Mode** para varios.
-- **Source Text** (EPUB/TXT), **Source Threshold**, **Keep unaligned chunks**,
-  **Source Start Word / Text**, **Disable auto-anchor**.
-- **Chunk Size**, **Min Chunk Duration**, **Resume from dataset_temp/**.
-- **LLM enrichment**: atribución de hablante, estilo de narración y tono emocional, usando una
-  **Enrichment LLM Model Path**.
-- **Language**, **Confidence**, **Min SNR**, **Speaker Diarization** (necesita un **Hugging
-  Face Token**).
+- **Selecciona el archivo de audio (WAV/MP3)**, o **Modo por lotes** para varios.
+- Texto fuente (EPUB/TXT), **Umbral del texto fuente**, **Conservar los fragmentos sin alinear**,
+  **Palabra inicial del texto fuente**, **Desactivar el anclaje automático**.
+- **Tamaño de fragmento (s)**, **Duración mínima del fragmento (s)**, **Continuar desde dataset_temp/**.
+- **Enriquecimiento con LLM**: atribución de hablante, estilo de narración y tono emocional, usando una
+  **Ruta del modelo LLM de enriquecimiento**.
+- **Idioma**, **Confianza mínima por palabra (0–1)**, SNR mínimo, **Diarización de hablantes** (necesita un **Token de Hugging Face**).
 
 Ver [PREPARER_GUIDE_ES.md](docs/guides/PREPARER_GUIDE_ES.md).
 
-### Dataset
+### Conjunto de datos
 
-**New Dataset**, **Add Row**, **Generate Pending** / **Regen All** (renderiza cada fila con
-la **Root Voice Description**, **Global Seed** y una muestra de referencia), **Import /
-Export JSON**, **Save as Training Dataset**.
+**Nuevo conjunto**, **Añadir fila**, **Generar pendientes** / **Regenerar todo** (renderiza cada fila con
+la **Descripción de voz raíz**, **Semilla global** y una muestra de referencia), importar y exportar JSON, **Guardar como conjunto de entrenamiento**.
 
-### Training
+### Entrenamiento
 
-- **Upload ZIP** o **Build New Dataset**.
-- **Adapter Name**, **Dataset**, **Epochs**, **Learning Rate**, **Batch Size**, **LoRA
-  Rank**, **LoRA Alpha**, **Grad Accum Steps**, **Language**; y luego **Start Training**.
-- Los adaptadores entrenados se listan con una prueba **Generate** (**Adapter**, **Text**,
-  **Instruct**), vistas de comparación y revisión a ciegas, y promoción con un recibo de reversión.
+- **Subir ZIP** o **Crear un conjunto nuevo**.
+- **Nombre del adaptador**, **Conjunto de datos**, **Épocas**, **Tasa de aprendizaje**, **Tamaño de lote**, **Rango de LoRA**, **Alpha de LoRA**, **Pasos de acumulación de gradiente**, **Idioma**; y luego **Empezar el entrenamiento**.
+- Los adaptadores entrenados se listan con una prueba **Generar** (**Adaptador**, texto, **Instrucción**), vistas de comparación y revisión a ciegas, y promoción con un recibo de reversión.
 
-### Voice Lab
+### Laboratorio de voz
 
 El pipeline de biblioteca completa:
 
-- **Input folder** (una subcarpeta por narrador) y **EPUB search folders**.
+- Carpeta de entrada (una subcarpeta por narrador) y **Carpetas de búsqueda de EPUB (opcional)**.
 - Etapas:
-  - **Quality**: una auditoría solo de advertencias sobre la salud de los clips y los duplicados;
-  - **Train**: un LoRA por voz deduplicada, con **Target loss**, **Max epochs**
-    y **LoRA rank**;
-  - **Profile**: descripciones de voz acústicas y por LLM, con un **Profiler model**;
-  - **Name**: un slug descriptivo, con una vista previa en seco antes de renombrar.
-- **Inspect**, **Run Pipeline**, **Pause**, **Cancel**, y copia/descarga de diagnósticos.
+  - **Calidad**: una auditoría solo de advertencias sobre la salud de los clips y los duplicados;
+  - **Entrenamiento**: un LoRA por voz deduplicada, con **Pérdida objetivo**, **Épocas máximas**
+    y **Rango de LoRA**;
+  - **Perfil**: descripciones de voz acústicas y por LLM, con un **Modelo de perfilado**;
+  - **Nombre**: un slug descriptivo, con una vista previa en seco antes de renombrar.
+- **Inspeccionar**, **Ejecutar el pipeline**, **Pausar**, **Cancelar**, y copia/descarga de diagnósticos.
 
 Ver [lora_ES.md](docs/guides/lora_ES.md) y [BATCH_PROCESSOR_GUIDE_ES.md](docs/guides/BATCH_PROCESSOR_GUIDE_ES.md).
 
-### Reports
+### Informes
 
-- **Runs**: historial con artefactos.
-- **Review Checkpoints**.
-- **Reports**: vistas renderizadas, con **Explicar este informe** para pedir al LLM configurado una explicación sencilla del informe seleccionado.
-- **Benchmark**: **Preflight** / **Start** / **Cancel** de un manifiesto (`stage`, `targets`,
+- **Ejecuciones**: historial con artefactos.
+- **Puntos de control de revisión**.
+- **Informes**: vistas renderizadas, con **Explicar este informe** para pedir al LLM configurado una explicación sencilla del informe seleccionado.
+- **Comparativa de rendimiento**: **Comprobación previa** / **Iniciar** / **Cancelar** de un manifiesto (`stage`, `targets`,
   `fixtures`, `settings`) para los benchmarks de entorno, LLM, TTS y entrenamiento.
 
 </details>
@@ -662,14 +658,14 @@ Ver [lora_ES.md](docs/guides/lora_ES.md) y [BATCH_PROCESSOR_GUIDE_ES.md](docs/gu
 - **MP3 combinado (128 kbps)**, archivos de voz por línea, **exportación de capítulos** con plantillas
   de nombre de archivo, un paquete **Audacity** multipista y **M4B** con capítulos.
 
-### Voice Lab y herramientas
+### Laboratorio de voz y herramientas
 
-- **Preparer**: un audiolibro más su EPUB/TXT se convierten en pares (audio, texto) alineados, con
+- **Preparador**: un audiolibro más su EPUB/TXT se convierten en pares (audio, texto) alineados, con
   enriquecimiento opcional por LLM (hablante, estilo de narración, tono emocional).
-- Pestañas **Dataset Builder** y **LoRA Training** para una voz; entrenamiento por lotes,
+- Pestañas **Conjunto de datos** y **Entrenamiento de LoRA** para una voz; entrenamiento por lotes,
   deduplicación, perfilado y nombrado para una biblioteca completa.
 - **Evaluación a ciegas** de adaptadores de voz: compara, promociona y revierte con un recibo.
-- **Reports**: historial de ejecuciones, puntos de control de revisión y manifiestos de benchmark.
+- **Informes**: historial de ejecuciones, puntos de control de revisión y manifiestos de benchmark.
 
 ### Qué añade este fork a Alexandria upstream
 
@@ -929,7 +925,7 @@ subiendo con 16:
 | × tiempo real | 1.20 | 1.56 | 2.24 | 2.78 | 3.93 |
 | VRAM máxima (torch) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
 
-El botón **Auto-Configure** los fija a partir de la memoria de tu tarjeta.
+El botón **Configuración automática** los fija a partir de la memoria de tu tarjeta.
 
 **Notas sobre ROCm:**
 
@@ -1014,10 +1010,10 @@ Cómo cambiarlos:
   de atribución (el bloque circundante de `michel2_full`, el ejemplo resuelto de `michel2_shot`,
   etc.). El desplegable de Setup selecciona una, y el texto mostrado es lo que se
   enviará.
-- **Presets**: edita el texto en Setup y haz clic en **Save as preset**. Los presets se guardan en
-  `config.json` y sobreviven a los reinicios. **Reset to Defaults** recarga los archivos sin
+- **Preajustes**: edita el texto en **1. Configuración** y guárdalo como preajuste. Los preajustes se guardan en
+  `config.json` y sobreviven a los reinicios. **Restablecer los valores predeterminados** recarga los archivos sin
   reiniciar.
-- **What the model will see**: muestra los mensajes exactos de sistema y usuario que la pasada 2 enviaría
+- **Lo que verá el modelo**: muestra los mensajes exactos de sistema y usuario que la pasada 2 enviaría
   con los ajustes actuales (`POST /api/prompts/attribution_preview`).
 - **Cambiar el prompt cambia la medición.** Una puntuación en RECIPES pertenece a su
   variante, y un adaptador pertenece al prompt con el que se entrenó.
@@ -1083,8 +1079,8 @@ fallar en cada clic. Cancel y Resume failed run siguen funcionando.
   completa excede el contexto cargado, reduce el tamaño de la solicitud o elige un contexto mayor que
   quepa en tu modelo y tu VRAM. 8k no está intrínsecamente roto, y 32k no siempre es seguro; ver
   [dimensionamiento de contexto](docs/wiki/Setup-and-Serving-ES.md#elegir-un-tamaño-de-contexto).
-- **Ninguna API.** Pon **How requests are sent** en `manual` y responde tú mismo a los prompts
-  desde el panel de la pestaña Script.
+- **Ninguna API.** Pon **Cómo se envían las solicitudes** en `manual` y responde tú mismo a los prompts
+  desde el panel de la pestaña **2. Guion**.
 
 ### La descarga del modelo falla o es lenta
 
@@ -1266,247 +1262,7 @@ Los cuerpos de solicitud son modelos Pydantic en `app/routers/*.py`: `GenerateSc
 
 ### Rutas
 
-#### Sistema, configuración y estado (`app/routers/system.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `POST` | `/api/prompts/attribution_preview` | El mensaje de sistema y el mensaje de usuario exactos que enviaría la pasada 2 para uno |
-| `GET` | `/api/runs` | obtiene el historial de ejecuciones |
-| `GET` | `/api/runs/{run_id}` | obtiene una entrada del historial de ejecuciones |
-| `GET` | `/api/status/version` | Qué commit de git está ejecutando realmente este proceso |
-| `GET` | `/api/system/stats` | Devuelve la memoria de GPU, el disco y estadísticas básicas del hardware |
-| `GET` | `/api/status/eta` | Devuelve el progreso/ETA de la tarea en ejecución más relevante, si hay alguna |
-| `GET` | `/api/lmstudio/status` | Informa de si el modelo cargado usa ajustes ideales (seguros para la VRAM |
-| `POST` | `/api/lmstudio/optimize` | Alterna el modelo cargado entre ajustes seguros para la VRAM/los mejores y los de LM Studio |
-| `POST` | `/api/llm/models` | Los ids de modelo que anuncia el endpoint (/models compatible con OpenAI), para que el |
-| `POST` | `/api/llm/test` | Prueba la conectividad del LLM. Usa el perfil enviado si se da (así la pestaña Setup |
-| `GET` | `/` | lee el índice |
-| `GET` | `/favicon.ico` | lee el favicon |
-| `GET` | `/api/config` | obtiene la configuración |
-| `GET` | `/api/default_prompts` | obtiene los prompts por defecto |
-| `POST` | `/api/config` | guarda la configuración |
-
-#### Generación y revisión de guiones (`app/routers/script.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/uploads` | lista las subidas reutilizables |
-| `POST` | `/api/uploads/select` | selecciona una subida existente |
-| `POST` | `/api/upload` | sube un archivo |
-| `POST` | `/api/generate_script/snapshot` | Guarda en la biblioteca la parte terminada de la generación en curso |
-| `POST` | `/api/generate_script` | genera el guion |
-| `GET` | `/api/generate_script/recovery` | Expone solo metadatos de recuperación; el texto de origen se queda en el punto de control local |
-| `GET` | `/api/generate_script/recovery/detail` | El fragmento fallido completo: intentos, origen, prompt, perfil de reintento |
-| `POST` | `/api/generate_script/inject` | Inyección manual de salida (#522 s4.4): un [{type, text}] pegado |
-| `POST` | `/api/generate_script/skip` | Un 'Skip' que no pierde nada. Pasada 1: el fragmento entra en split solo en su |
-| `POST` | `/api/generate_script/retry` | Reanuda la ejecución de tres pasadas fallida actual desde su punto de control duradero |
-| `POST` | `/api/generate_script/cancel` | cancela la generación del guion |
-| `POST` | `/api/generate_script/pause` | pausa la generación del guion |
-| `POST` | `/api/generate_script/resume` | reanuda la generación del guion |
-| `POST` | `/api/review_script` | Revisa el guion anotado actual. Acepta POST vacío o cuerpo JSON |
-| `POST` | `/api/review_script_contextual` | revisión de guion contextual |
-| `POST` | `/api/review_script/cancel` | cancela la revisión del guion |
-| `POST` | `/api/review_script/pause` | pausa la revisión del guion |
-| `POST` | `/api/review_script/resume` | reanuda la revisión del guion |
-| `POST` | `/api/find_nicknames` | Escanea el guion de trabajo en busca de apodos/alias de personajes y escribe character_aliases.json |
-| `POST` | `/api/find_nicknames/cancel` | cancela la búsqueda de apodos |
-| `POST` | `/api/find_nicknames/pause` | pausa la búsqueda de apodos |
-| `POST` | `/api/find_nicknames/resume` | reanuda la búsqueda de apodos |
-| `GET` | `/api/character_aliases` | Devuelve el mapa de alias actual { alias: canonical } |
-| `POST` | `/api/character_aliases` | Sobrescribe el mapa de alias (permite corregir los apodos descubiertos antes de la revisión) |
-| `POST` | `/api/review_script/batch/start` | Revisa varios guiones guardados de la biblioteca de Scripts, in situ |
-| `POST` | `/api/review_script/batch/cancel` | cancela la revisión de guiones por lotes |
-| `POST` | `/api/review_script/batch/pause` | pausa la revisión de guiones por lotes |
-| `POST` | `/api/review_script/batch/resume` | reanuda la revisión de guiones por lotes |
-| `POST` | `/api/generate_script/batch/preflight` | preflight de generación de guiones por lotes |
-| `POST` | `/api/generate_script/batch/start` | Procesa varios archivos de texto/EPUB con three_pass_generate.py; el |
-| `POST` | `/api/generate_script/batch/cancel` | cancela la generación de guiones por lotes |
-| `POST` | `/api/generate_script/batch/pause` | pausa la generación de guiones por lotes |
-| `POST` | `/api/generate_script/batch/resume` | reanuda la generación de guiones por lotes |
-| `GET` | `/api/annotated_script` | Devuelve el annotated_script.json de trabajo actual |
-| `GET` | `/api/annotated_script/diff` | Diferencias a nivel de palabra entre la fuente guardada y el guion activo |
-| `GET` | `/api/status/{task_name}` | obtiene el estado |
-| `GET` | `/api/manual_llm/pending` | El prompt que hay que copiar para la solicitud que espera la ejecución (issue #593) |
-| `POST` | `/api/manual_llm/response` | La respuesta del usuario (o de su script) a la solicitud pendiente. Si |
-| `GET` | `/api/logs/{task_name}` | Sirve el log completo en disco de una tarea (el estado en memoria solo guarda un |
-
-#### Guiones guardados (`app/routers/scripts_library.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/scripts` | Lista los guiones guardados sin bloquear el bucle de eventos de FastAPI con E/S de disco |
-| `POST` | `/api/scripts/save` | Guarda el annotated_script.json actual (y voice_config.json) con un nombre |
-| `POST` | `/api/scripts/load` | Carga un guion guardado, reemplazando el annotated_script.json y los fragmentos actuales |
-| `POST` | `/api/scripts/{name}/preflight` | Audita un guion guardado y una fuente subida opcional sin cambiar ninguno |
-| `POST` | `/api/scripts/{name}/repair/deterministic/preview` | Previsualiza solo reparaciones de Unicode y de duplicados adyacentes probadas por la fuente |
-| `POST` | `/api/scripts/{name}/repair/deterministic/apply` | Aplica una vista previa sin cambios, conservando el original en una copia de seguridad con marca de tiempo |
-| `GET` | `/api/scripts/{name}/repair/speakers/preview` | previsualiza la reparación de hablantes |
-| `POST` | `/api/scripts/{name}/repair/speakers/apply` | aplica la reparación de hablantes |
-| `GET` | `/api/scripts/{name}/repair/content/preview` | previsualiza la reparación de contenido |
-| `POST` | `/api/scripts/{name}/repair/content/apply` | aplica la reparación de contenido |
-| `DELETE` | `/api/scripts/{name}` | Borra un guion guardado |
-| `GET` | `/api/book/recovery` | Solo lectura: un cambio de libro interrumpido, evidencia apartada y los comandos que ayudan (#1660) |
-
-#### Voces, personas, alias (`app/routers/voices.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/voices` | obtiene las voces |
-| `POST` | `/api/voices/{speaker}/versions` | guarda una versión de voz |
-| `POST` | `/api/voices/{speaker}/versions/{version_id}/select` | selecciona una versión de voz |
-| `POST` | `/api/voices/{speaker}/candidates` | añade un candidato de voz |
-| `POST` | `/api/voices/{speaker}/candidates/{candidate_id}/select` | selecciona un candidato de voz |
-| `DELETE` | `/api/voices/{speaker}/candidates/{candidate_id}` | borra un candidato de voz |
-| `POST` | `/api/voices/{speaker}/candidates/{candidate_id}/favorite` | marca un candidato de voz como favorito |
-| `POST` | `/api/narrator/strategy` | guarda la estrategia del narrador |
-| `POST` | `/api/narrator/preview` | previsualiza el narrador |
-| `POST` | `/api/voices/{speaker}/style_timeline` | A partir de esta línea, el personaje suena como `character_style` (un |
-| `DELETE` | `/api/voices/{speaker}/style_timeline/{from_index}` | quita un punto de estilo |
-| `POST` | `/api/voices/{speaker}/approval` | Fija la aprobación de persona y de voz de forma independiente para un personaje |
-| `POST` | `/api/voices/{speaker}/persona-voice-audit` | Permite al usuario corregir la nota de procedencia de una asignación |
-| `POST` | `/api/generate_personas` | Genera descripciones de persona derivadas del LLM y vistas previas de VoiceDesign |
-| `POST` | `/api/cancel_persona` | cancela la generación de personas |
-| `POST` | `/api/persona/recover` | Valida y guarda una persona generada externamente sin volver a ejecutar el lote |
-| `POST` | `/api/save_voice_config` | guardado heredado de mapa en bruto; requiere los parámetros de consulta `revision` y `book_token` de la instantánea de origen; prefiere `/api/voice_config/save` |
-| `POST` | `/api/suggest_voices` | Sugiere la voz LoRA descargada que mejor encaja para cada personaje según |
-| `POST` | `/api/suggest_voices/apply` | aplica una sugerencia de voz |
-| `POST` | `/api/suggest_voices/apply_bulk` | aplica sugerencias de voz en bloque |
-
-#### Biblioteca de voces y repartos (`app/routers/voice_library.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/voice_library` | Devuelve la biblioteca completa más los personajes del libro actual con recuentos de líneas |
-| `POST` | `/api/voice_library/casts` | crea un reparto en la biblioteca de voces |
-| `POST` | `/api/voice_library/favorites/{adapter_id}` | Marca o desmarca un adaptador como favorito; las sugerencias prefieren los favoritos compatibles |
-| `DELETE` | `/api/voice_library/casts/{cast}` | borra un reparto de la biblioteca de voces |
-| `DELETE` | `/api/voice_library/casts/{cast}/members/{key}` | borra un miembro de la biblioteca de voces |
-| `POST` | `/api/voice_library/save` | Guarda los personajes seleccionados del libro actual en un reparto (NARRATOR -> compartido por defecto) |
-| `POST` | `/api/voice_library/match` | Empareja de forma difusa los personajes del libro actual con un reparto (+pool compartido) |
-| `POST` | `/api/voice_library/match_bulk` | Empareja de forma difusa la unión de personajes de varios libros guardados con un |
-| `POST` | `/api/voice_library/apply` | Aplica los miembros confirmados del reparto al voice_config actual con el mapeo dado |
-| `POST` | `/api/voice_library/apply_bulk` | Aplica los miembros confirmados del reparto a los voice_config.json de varios libros guardados |
-
-#### Voice Designer y referencias de clonación (`app/routers/voice_design.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `POST` | `/api/voice_design/preview` | Genera una voz de vista previa a partir de una descripción de texto |
-| `POST` | `/api/voice_design/save` | Guarda una voz de vista previa como voz diseñada permanente |
-| `GET` | `/api/voice_design/list` | Lista todas las voces diseñadas guardadas |
-| `DELETE` | `/api/voice_design/{voice_id}` | Borra una voz diseñada guardada |
-| `GET` | `/api/clone_voices/list` | Lista todas las voces de clonación subidas |
-| `POST` | `/api/clone_voices/upload` | sube voces de clonación |
-| `DELETE` | `/api/clone_voices/{voice_id}` | Borra una voz de clonación subida |
-
-#### Fragmentos, renderizado, combinación y exportación (`app/routers/editor.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/audiobook` | obtiene el audiolibro |
-| `GET` | `/api/chunks` | obtiene los fragmentos |
-| `POST` | `/api/chunks/restore` | Reinserta un fragmento borrado antes en un índice concreto |
-| `POST` | `/api/chunks/drift_check` | Puntúa los fragmentos terminados contra la voz de referencia de su hablante (coseno ECAPA, |
-| `POST` | `/api/chunks/{index}` | actualiza un fragmento |
-| `POST` | `/api/chunks/{index}/insert` | Inserta un fragmento vacío después del índice dado |
-| `DELETE` | `/api/chunks/{index}` | Borra un fragmento en el índice dado |
-| `POST` | `/api/chunks/{index}/generate` | endpoint de generación de un fragmento |
-| `POST` | `/api/merge` | endpoint de combinación de audio |
-| `POST` | `/api/export_audacity` | endpoint de exportación a Audacity |
-| `GET` | `/api/export_zip` | Un zip de todo el audio exportado que exista (MP3, M4B); 404 cuando no hay nada |
-| `GET` | `/api/export_audacity` | obtiene la exportación a Audacity |
-| `POST` | `/api/merge_m4b` | endpoint de combinación de M4B |
-| `POST` | `/api/export_chapters` | Escribe los capítulos como archivos MP3/WAV separados (solo CPU, sin bloqueo de GPU) |
-| `POST` | `/api/export_chapters/cancel` | cancela la exportación de capítulos |
-| `GET` | `/api/export_chapters/preview` | Los nombres de archivo que produciría una exportación, sin decodificar audio |
-| `GET` | `/api/chapter_exports` | lista las exportaciones de capítulos |
-| `GET` | `/api/chapter_exports/file/{name}` | descarga un capítulo |
-| `GET` | `/api/chapter_exports/zip` | Todos los capítulos exportados, o los `names` separados por comas, en un zip |
-| `GET` | `/api/audiobook_m4b` | obtiene el audiolibro M4B |
-| `POST` | `/api/m4b_cover` | Sube una imagen de portada para la exportación M4B |
-| `DELETE` | `/api/m4b_cover` | Quita la imagen de portada subida |
-| `POST` | `/api/generate_batch` | Genera varios fragmentos en paralelo usando el número de workers configurado |
-| `POST` | `/api/generate_batch_fast` | Genera varios fragmentos usando la API TTS por lotes con una sola semilla. Más rápido pero menos flexible |
-| `POST` | `/api/cancel_audio` | Cancela la generación de audio en curso y reinicia los fragmentos en progreso |
-| `GET` | `/api/reports` | Lista todos los informes de revisión generados en el directorio reports/, los más nuevos primero |
-| `GET` | `/api/reports/{filename}` | Devuelve el contenido Markdown en bruto de un informe generado |
-| `GET` | `/api/review/checkpoints` | Lista los puntos de control de revisión guardados (qué está hecho + dónde reanuda una nueva ejecución), más |
-
-#### Entrenamiento LoRA y adaptadores (`app/routers/lora.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `POST` | `/api/lora/upload_dataset` | Sube un ZIP con archivos WAV y metadata.jsonl |
-| `GET` | `/api/lora/datasets` | Lista los conjuntos de datos de entrenamiento LoRA subidos |
-| `DELETE` | `/api/lora/datasets/{dataset_id}` | Borra un conjunto de datos subido |
-| `POST` | `/api/lora/train/cancel` | Cancela un subproceso de entrenamiento LoRA en ejecución (mantiene el bloqueo global de GPU durante |
-| `POST` | `/api/lora/train` | Inicia el entrenamiento LoRA como subproceso |
-| `GET` | `/api/lora/models` | Lista todos los adaptadores LoRA (integrados + entrenados por el usuario) |
-| `GET` | `/api/lora/backups` | Informa del almacenamiento de copias de reversión y de la presión de espacio libre del host |
-| `GET` | `/api/lora/models/{adapter_id}/comparison` | Devuelve audio de evaluación emparejado y validado para un candidato retenido |
-| `POST` | `/api/lora/models/{adapter_id}/review/session` | Abre una sesión de revisión humana A/B a ciegas (identidades ocultas hasta enviar) |
-| `GET` | `/api/lora/models/{adapter_id}/review/session/{session_id}/audio/{label}/{probe_id}` | Transmite una muestra a ciegas (A/B) sin revelar de qué lado es |
-| `POST` | `/api/lora/models/{adapter_id}/review/session/{session_id}` | Registra una decisión de escucha humana; rechaza si la evidencia cambió. Nunca promociona |
-| `GET` | `/api/lora/models/{adapter_id}/reviews` | Devuelve el historial acotado de revisión humana de este adaptador, los más nuevos primero |
-| `POST` | `/api/lora/models/{adapter_id}/reviews/cleanup` | Borra el historial de revisión humana de este adaptador, informando del recuento y el espacio liberado |
-| `POST` | `/api/lora/models/{adapter_id}/promote` | Promociona la recomendación evaluada conservando producción para la reversión |
-| `POST` | `/api/lora/models/{adapter_id}/rollback-promotion` | Restaura el checkpoint de producción conservado por la última promoción |
-| `POST` | `/api/lora/models/{adapter_id}/recover-checkpoint-swap` | Restaura producción tras una interrupción del proceso que dejó un diario de intercambio |
-| `DELETE` | `/api/lora/models/{adapter_id}/rollback-backup` | Borra el checkpoint de producción conservado tras confirmación explícita |
-| `DELETE` | `/api/lora/models/{adapter_id}` | Borra un adaptador LoRA entrenado. Los adaptadores integrados no se pueden borrar |
-| `POST` | `/api/lora/download/{adapter_id}` | Descarga un adaptador LoRA integrado desde HuggingFace |
-| `POST` | `/api/lora/test` | Genera audio de prueba usando un adaptador LoRA (integrado o entrenado por el usuario) |
-| `POST` | `/api/lora/preview/{adapter_id}` | Genera o devuelve el audio de vista previa en caché de un adaptador LoRA |
-
-#### Dataset Builder (`app/routers/dataset_builder.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/dataset_builder/list` | Lista los proyectos existentes del Dataset Builder |
-| `POST` | `/api/dataset_builder/create` | Crea un proyecto nuevo del Dataset Builder |
-| `POST` | `/api/dataset_builder/update_meta` | Actualiza la descripción del proyecto y la semilla global sin tocar las muestras |
-| `POST` | `/api/dataset_builder/update_rows` | Actualiza las definiciones de fila, conservando el estado de generación/audio existente |
-| `POST` | `/api/dataset_builder/generate_sample` | Genera una sola muestra del conjunto de datos con VoiceDesign |
-| `POST` | `/api/dataset_builder/generate_batch` | Genera muestras del conjunto de datos por lotes como tarea en segundo plano |
-| `POST` | `/api/dataset_builder/cancel` | Cancela la generación por lotes del conjunto de datos en curso |
-| `GET` | `/api/dataset_builder/status/{name}` | Obtiene el estado de generación por muestra de un proyecto del Dataset Builder |
-| `POST` | `/api/dataset_builder/save` | Finaliza un proyecto del Dataset Builder como conjunto de datos de entrenamiento |
-| `DELETE` | `/api/dataset_builder/{name}` | Descarta un proyecto de trabajo del Dataset Builder |
-
-#### Preparer (`app/routers/preparer.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `POST` | `/api/preparer/start` | inicia el preparer |
-| `POST` | `/api/preparer/cancel` | cancela el preparer |
-| `GET` | `/api/preparer/list` | Lista los archivos ZIP de conjuntos de datos terminados disponibles para descargar |
-| `GET` | `/api/preparer/download/{filename:path}` | Descarga un ZIP de conjunto de datos generado |
-| `POST` | `/api/preparer/batch/start` | Procesa varios archivos de audio en secuencia con el script del preparer |
-| `POST` | `/api/preparer/batch/cancel` | cancela el lote del preparer |
-
-#### Voice Lab (`app/routers/voicelab.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `GET` | `/api/voicelab/health` | salud de voicelab |
-| `GET` | `/api/voicelab/diagnostics` | diagnósticos de voicelab |
-| `POST` | `/api/voicelab/preflight` | preflight de voicelab |
-| `GET` | `/api/voicelab/config` | Devuelve las rutas del pipeline y si cada una se resuelve en esta máquina |
-| `POST` | `/api/voicelab/config` | guarda la configuración de voicelab |
-| `GET` | `/api/voicelab/inspect` | Previsualiza el contenido de una carpeta de entrada de dedup para que la UI muestre la preparación |
-| `POST` | `/api/voicelab/start` | Ejecuta las etapas del pipeline seleccionadas en secuencia como un solo trabajo cancelable/pausable |
-| `POST` | `/api/voicelab/cancel` | cancela voicelab |
-| `POST` | `/api/voicelab/pause` | pausa voicelab |
-| `POST` | `/api/voicelab/resume` | reanuda voicelab |
-
-#### Benchmark (`app/routers/benchmark.py`)
-
-| método | ruta | qué hace |
-|---|---|---|
-| `POST` | `/api/benchmark/preflight` | preflight del benchmark |
-| `POST` | `/api/benchmark/start` | inicia el benchmark |
-| `POST` | `/api/benchmark/cancel` | cancela el benchmark |
-| `GET` | `/api/benchmark/status` | estado del benchmark |
+La lista completa de rutas HTTP se genera automáticamente a partir de `app/api_contract/routes.json` y los docstrings de `app/routers/` mediante `app/update_readme_api_reference.py`, y se mantiene actualizada en la sección [Routes](README.md#routes) del README en inglés. Para probar las rutas en vivo, consulta `/docs` o `/openapi.json` en una instancia en ejecución.
 
 </details>
 
