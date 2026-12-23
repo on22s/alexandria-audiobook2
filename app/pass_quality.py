@@ -1321,6 +1321,20 @@ _REPORTING_VERBS = (
 # not change the other, by design.
 _REPORTING_VERB_TAIL = re.compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
+
+
+def _get_reporting_verb_tail(text):
+    """-> the match of `_REPORTING_VERB_TAIL` in `text`, or None.
+
+    Each stray closer asks about all the narration before it, so the search
+    starts at the first place where a match can start (#3926). The phrase has at
+    most 120 characters and a line break after it. Before it are spaces, then a
+    comma or the verb. The longest verb has 9 letters.
+    """
+    before = text[:max(0, len(text) - 121)].rstrip()
+    return _REPORTING_VERB_TAIL.search(text, max(0, len(before) - 10))
+
+
 _NEXT_LABEL_WORD = re.compile(r"\w")
 _SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
 _METADATA_PARAGRAPH = re.compile(
@@ -2685,7 +2699,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # same-line phrase immediately following a reporting verb is safe
             # enough to infer; all other stray closers remain visible so the
             # quality gate fails closed.
-            match = _REPORTING_VERB_TAIL.search("".join(current))
+            match = _get_reporting_verb_tail("".join(current))
             if match:
                 spoken = match.group(1).strip()
                 del current[match.start(1):]

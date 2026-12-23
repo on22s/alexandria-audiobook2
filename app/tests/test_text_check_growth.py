@@ -284,6 +284,9 @@ class ContextGrowthTests(GrowthCase):
     def test_dash_lines_without_a_blank_line(self):
         self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: '— Oui.\n' * (n // 7), start=500)
 
+    def test_stray_closers(self):
+        self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: 'a ”' * (n // 3), start=1000)
+
     def test_a_device_named_after_a_run_of_spaces(self):
         self.check_growth(lambda text: pq._get_device_antecedent(text, 0, [], None), lambda n: 'he read' + ' ' * n + 'x y')
 
@@ -382,6 +385,18 @@ class SameMatchTests(unittest.TestCase):
                                   ('_DEVICE_RESTART_ACTIVE', 'Tom turned   back on', 'before'), ('_SHUTDOWN_ACTIVE', 'Tom muted  ', 'object')):
             self.check(name, text)
             self.assertEqual(' ', getattr(pq, name).fullmatch(text)[group])
+
+    @given(st.text(alphabet=' \n\u3000a', max_size=6), st.sampled_from(['', ',']), st.text(alphabet=' \n\u3000', min_size=1, max_size=200),
+           st.integers(0, 122), st.sampled_from(['', '\n', ' ', ' \n', ' said so']))
+    @example('', ',', ' ' * 150, 120, '\n')
+    @example('', ',', '\n', 120, '\n')
+    @example('', ',', ' ', 121, '')
+    def test_a_reporting_verb_near_the_end(self, lead, comma, spaces, length, end):
+        for verb in pq._REPORTING_VERBS[3:-1].split('|'):
+            text = 'He said that. ' * 20 + lead + verb + comma + spaces + 'I see' * 30
+            text = text[:len(text) - 150 + length] + end
+            plain, found = pq._REPORTING_VERB_TAIL.search(text), pq._get_reporting_verb_tail(text)
+            self.assertEqual(plain and plain.span(1), found and found.span(1), text[250:])
 
     def test_a_notice_after_a_line_break(self):
         # Only the start of this match moved, and the callers ask only if there is one.
