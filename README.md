@@ -669,7 +669,7 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
   ([details](docs/features/spoken-only-attribution.md)). Other models are not measured yet,
   and an attribution adapter should keep the prompt it was trained on.
 - **Review pass**: a second LLM pass that:
-  - removes attribution tags ("she said") from dialogue;
+  - moves attribution tags ("she said") out of dialogue into separate NARRATOR entries without dropping words;
   - splits narration that was wrongly given to a character;
   - merges narrator lines that were split too finely;
   - checks the delivery instructions.

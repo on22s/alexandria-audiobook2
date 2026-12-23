@@ -7,7 +7,7 @@ listen and check each one. The Result tab exports the finished book.
 
 Each chunk shows:
 
-- **Status** — Pending (no audio yet), Done, or Error;
+- **Status**: pending (no audio yet), done, or error;
 - **Speaker** — editable;
 - **Text** — the spoken line or narration, editable;
 - **Delivery** (`instruct` in JSON): the delivery instruction, editable.

@@ -25,7 +25,7 @@ a delivery instruction for the voice.
 
 Each pass is checkpointed. A run can be paused, resumed after a crash or power cut, saved as
 a snapshot of the finished part, or started over without losing your settings. The activity
-line under the Generate button shows the current step, unit, attempt and time left.
+line under the **Generate Annotated Script** button shows the current step, unit, attempt and time left.
 
 Before generation, **Review character identities and source quotes** lets you
 approve stable character identities, aliases and source evidence for this book's
@@ -172,9 +172,9 @@ same answer on every line.
 
 ## Reviewing a script
 
-After generation, **Review Script** runs a second model pass that fixes:
+After generation, **Review Script (Optional)** runs a second model pass that fixes:
 
-1. **Attribution tags inside dialogue** — removes "said he", "she replied" and similar.
+1. **Attribution tags inside dialogue**: moves "said he", "she replied" and similar out of dialogue into separate NARRATOR entries without dropping words.
 2. **Narration given to a character** — splits it out as NARRATOR.
 3. **Dialogue hidden in narration** — extracts it as the character's line.
 4. **Narration split too finely** — merges short consecutive narrator lines from the same
@@ -182,7 +182,7 @@ After generation, **Review Script** runs a second model pass that fixes:
 5. **Invalid instructions** — turns physical actions into vocal equivalents, and keeps valid
    rich instructions.
 
-**Contextual Review** processes the script in overlapping windows (4 lines either side by
+**Contextual Review (+/- N entries)** processes the script in overlapping windows (4 lines either side by
 default), so the model sees the surrounding lines. It is more accurate for speaker and tone
 consistency.
 
@@ -226,8 +226,8 @@ variant. See [Prompts and adapters](Prompts-and-Adapters.md).
 ### Books in other languages
 
 The default prompts are written for English. For other languages, adapt them to that
-language's conventions — French guillemets (« »), Japanese brackets (「」), the usual ways of
-attributing speech — and set the TTS **Language** to match.
+language's conventions (French guillemets « », Japanese brackets 「」, and the usual ways of
+attributing speech) and set **TTS Language** to match.
 
 ## Which model to use
 
@@ -244,7 +244,6 @@ The measured recommendations — by GPU memory, with scores — are in
 
 Scripts are saved and loaded from the Script tab's **Saved Scripts** section:
 
-- **Save** keeps the script and its voice settings in `scripts/`.
+- **Save Current** keeps the script and its voice settings in `scripts/`.
 - **Load** restores them, so you can keep editing or regenerate specific lines.
-- **Repair** previews fix speakers or content in a saved script, and keep a backup of the
-  original.
+- **Audit** checks a saved script without changing it and lists blocking issues and items for manual review.
