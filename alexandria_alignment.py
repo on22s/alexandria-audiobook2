@@ -36,6 +36,7 @@ import unicodedata
 import xml.parsers.expat as expat
 import xml.etree.ElementTree as ET
 from html import escape
+from itertools import pairwise
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from collections import Counter
@@ -167,7 +168,7 @@ def get_source_word_lists(text: str) -> tuple:
             if len(spans) != len(words):
                 raise ValueError('Source token cannot be mapped to normalized words')
             boundaries = [0] + [offsets[span.start()] for span in spans[1:]] + [len(token)]
-            pieces = [token[start:end] for start, end in zip(boundaries, boundaries[1:])]
+            pieces = [token[start:end] for start, end in pairwise(boundaries)]
         display.extend(pieces)
         matching.extend(words)
     return display, matching

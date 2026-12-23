@@ -1291,7 +1291,7 @@ def get_saved_book_rollback_receipts(root, rows, target_versions):
     state, _ = _read_export_fence(root)
     records = read_publication_receipts(root)
     eligible = {}
-    for row, version in zip(rows, target_versions):
+    for row, version in zip(rows, target_versions, strict=True):
         name = row['path']
         if name in SAVED_BOOK_FILE_REMOVALS and row['existed'] and row['new_sha256'] is None:
             receipt = _current_publication(root, root / name, state, records, name,

@@ -29,6 +29,7 @@ from lora_evidence import (EVALUATION_EVIDENCE_VERSION, get_evidence_error,
                            get_evaluation_spec_sha256, get_file_sha256, get_tts_model_settings,
                            validate_serving_identity, get_engine_lora_serving_identity)
 from device_utils import normalize_device, resolve_device
+from link_check import is_link_or_junction
 from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
@@ -384,8 +385,8 @@ def cleanup_candidates(adapter_dir: str, keep_candidate: str | None,
     candidates_root = get_evaluation_directory(adapter_dir, "candidates")
     paths = [(name, get_evaluation_directory(candidates_root, name))
              for name in sorted(admitted_candidates)]
-    if any(os.path.islink(os.path.join(candidates_root, name)) for name, _path in paths):
-        raise ValueError("evaluation cleanup candidate must not be a symlink")
+    if any(is_link_or_junction(os.path.join(candidates_root, name)) for name, _path in paths):
+        raise ValueError("evaluation cleanup candidate must not be a symlink or junction")
     removed = []
     if not os.path.isdir(candidates_root):
         return removed

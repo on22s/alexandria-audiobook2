@@ -2663,7 +2663,7 @@ def get_review_source_order_templates(rows, source_rows, source_limit=None):
 def get_review_rows_in_templates_order(rows, templates):
     """Apply ordered source templates to rows without changing their values."""
     return [get_review_row_in_source_key_order(template, row)
-            for template, row in zip(templates, rows)]
+            for template, row in zip(templates, rows, strict=True)]
 
 
 def get_review_rows_bound_to_source_order(rows, source_rows, source_limit=None):
@@ -2997,7 +2997,7 @@ def get_review_bracket_role_bound_entry(entry, original_entries, explicit_annota
 def get_review_labelled_entries(batch_entries, ordered):
     """Apply index labels and the same speaker-annotation policy as full review."""
     bound, warnings = [], []
-    for number, (original, labels) in enumerate(zip(batch_entries, ordered), 1):
+    for number, (original, labels) in enumerate(zip(batch_entries, ordered, strict=True), 1):
         entry = {**copy.deepcopy(original), 'speaker': labels['speaker'],
                  'instruct': labels['instruct']}
         raw_annotations = get_review_annotations(labels)
