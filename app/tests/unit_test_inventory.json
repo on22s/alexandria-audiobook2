@@ -6381,6 +6381,7 @@
     , "tests.test_dialogue_spans.DialogueEvidenceTests.test_title_qualifiers_accept_case_and_unicode_variants_only"
     , "tests.test_dialogue_spans.FullEntrySourceMappingTests.test_long_shared_prefix_uses_full_text_for_speaker_and_raw_span"
     , "tests.test_dialogue_spans.FullEntrySourceMappingTests.test_shared_prefix_cannot_establish_an_unwritten_suffix"
+    , "tests.test_dialogue_spans.GuillemetEllipsisDirectionIssue3908Tests.test_stray_guillemet_does_not_flip_ellipsis_or_punctuation_speech"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_chinese_sentence_is_longer_than_its_characters"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_keeps_the_voice_that_every_row_agrees_on"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_may_hold_a_quotation_and_come_before_another_speech"
@@ -6422,6 +6423,8 @@
     , "tests.test_dialogue_spans.OutputContractThresholdAndNullDefaultTests.test_mark_entries_cursor_boundary_and_touching_span_exclusivity"
     , "tests.test_dialogue_spans.OutputContractThresholdAndNullDefaultTests.test_none_missing_and_empty_defaults_never_introduce_sentinels"
     , "tests.test_dialogue_spans.OutputContractThresholdAndNullDefaultTests.test_speaker_labels_and_uses_speaker_labels_thresholds_and_non_string_names"
+    , "tests.test_dialogue_spans.PrintedSpeakerLabelIssue3907Tests.test_one_letter_and_uncorroborated_printed_names_stay_rejected"
+    , "tests.test_dialogue_spans.PrintedSpeakerLabelIssue3907Tests.test_printed_speaker_names_with_digits_one_letter_apostrophe_or_four_words"
     , "tests.test_dialogue_spans.PrintedSpeakerLabelTest.test_a_book_without_the_convention_is_left_alone"
     , "tests.test_dialogue_spans.PrintedSpeakerLabelTest.test_a_name_must_recur_before_it_is_believed"
     , "tests.test_dialogue_spans.PrintedSpeakerLabelTest.test_corroborated_labels_still_correct_other_entries_and_ignore_unknown_adverbs"
@@ -16091,7 +16094,9 @@
   ]
   , "test_property_dialogue_spans": [
     "tests.test_property_dialogue_spans.InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized"
     , "tests.test_property_dialogue_spans.InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply"
     , "tests.test_property_dialogue_spans.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_every_supported_convention_yields_exactly_its_speeches"

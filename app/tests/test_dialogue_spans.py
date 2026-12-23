@@ -9275,3 +9275,45 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             with self.subTest(shape=shape, timings=timings):
                 self.assertLess(timings[1], 1.0)
                 self.assertLess(timings[1], 4 * timings[0] + 0.05)
+
+
+class PrintedSpeakerLabelIssue3907Tests(unittest.TestCase):
+    """#3907: printed speaker labels with digits, 1-letter words, leading apostrophes, or 4+ words."""
+
+    def test_printed_speaker_names_with_digits_one_letter_apostrophe_or_four_words(self):
+        for names in (
+            ["Emma", "Guard 2"],
+            ["Player 1", "Player 2"],
+            ["Emma", "Guard 1", "Guard 2", "Guard 3"],
+            ["Emma", "Mr. X"],
+            ["Emma", "Agent 47"],
+            ["Emma", "The Voice of Reason"],
+            ["Emma", "'Arry"],
+            ["Emma", "’Arry"],
+            ["Emma", "The Man in the Iron Mask"],
+        ):
+            with self.subTest(names=names):
+                lines = [(name, f"Line {i} of {name} here.") for i in range(6) for name in names]
+                source = "\n".join(f"{name} “{line}”" for name, line in lines)
+                rows = [{"text": line, "speaker": "NARRATOR"} for _, line in lines]
+                entries = apply_dialogue_map(
+                    rows, source, speaker_names=[n.upper() for n in names]
+                )["entries"]
+                got = {
+                    n: sum(row["speaker"] == n.upper() for (m, _), row in zip(lines, entries, strict=True) if m == n)
+                    for n in names
+                }
+                self.assertEqual({n: 6 for n in names}, got)
+
+    def test_one_letter_and_uncorroborated_printed_names_stay_rejected(self):
+        self.assertEqual([], speaker_labels("\n".join(f"K “Line {i}.”" for i in range(6)), speaker_names=["K"]))
+        self.assertEqual([], speaker_labels("\n".join(f"'A “Line {i}.”" for i in range(6)), speaker_names=["'A"]))
+        self.assertEqual(
+            [],
+            speaker_labels("\n".join(f"Guard 2 “Line {i}.”" for i in range(6)), speaker_names=["EMMA"]),
+        )
+        self.assertEqual(
+            [],
+            speaker_labels("\n".join(f"2nd Guard “Line {i}.”" for i in range(6)), speaker_names=["2ND GUARD"]),
+        )
+

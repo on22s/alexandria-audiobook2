@@ -4584,14 +4584,20 @@ _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
 _LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200c\u200d" + r"-"
 _LABEL_COMB_RE = r"[" + _LABEL_COMBINING_MARKS + r"]*"
 _LABEL_TOKEN_RE = (
-    r"[^\W\d_]" + _LABEL_COMB_RE
+    r"(?:['’][^\W\d_]" + _LABEL_COMB_RE
     + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){1,20}"
+    + r"|[^\W\d_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){0,20})"
+)
+_LABEL_TAIL_TOKEN_RE = (
+    r"['’]?[^\W_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){0,20}"
 )
 LABEL_BEFORE_QUOTE = re.compile(
     # A label may begin with an invisible character (#2316) and include Unicode
     # combining marks (NFD Latin, Indic/Malayalam ZWJ chillu, Persian ZWNJ); fold below.
     r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE
-    + r'(?:[ \t]+' + _LABEL_TOKEN_RE + r'){0,2})'
+    + r'(?:[ \t]+' + _LABEL_TAIL_TOKEN_RE + r'){0,5})'
     r'[ \t]+(?=[' + QUOTE_OPENERS + '])')
 
 

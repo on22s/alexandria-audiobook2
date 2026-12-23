@@ -32,12 +32,14 @@ import sys
 import unittest
 from collections import namedtuple
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
 from dialogue_spans import (DASH_LINE, LABEL_LINE, MIN_CONVENTION_PAIRS,
-                            PAIRED, _paired_spans, detect_convention,
-                            get_other_speech_spans, spoken_spans,
+                            PAIRED, _paired_spans, apply_dialogue_map,
+                            detect_convention, get_guillemet_direction,
+                            get_other_speech_spans, is_quote_reporting_tag,
+                            speaker_labels, spoken_spans,
                             validate_spoken_spans)
 from pass_quality import analyze_outer_quote_regions
 
@@ -302,6 +304,24 @@ class InvariantTests(unittest.TestCase):
             self.assertIsNotNone(offset)
             self.assertTrue(0 <= offset <= len(text))
 
+    @given(
+        first=st.sampled_from(("Guard", "Player", "Agent", "Mr.", "Dr.", "The", "'Arry", "Emma")),
+        tail=st.lists(
+            st.sampled_from(("1", "2", "47", "X", "K", "of", "Reason", "Two", "B", "Voice")),
+            min_size=1,
+            max_size=4,
+        ),
+    )
+    @example(first="Guard", tail=["2"])
+    @example(first="Mr.", tail=["X"])
+    @example(first="The", tail=["Voice", "of", "Reason"])
+    def test_corroborated_multiword_and_numbered_printed_labels_are_recognized(self, first, tail):
+        name = " ".join([first, *tail])
+        source = "\n".join(f"{name} “Line {i}.”" for i in range(4))
+        found = speaker_labels(source, minimum_repeats=3, speaker_names=[name.upper()])
+        self.assertEqual(4, len(found))
+        self.assertTrue(all(label == name for _, label in found))
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -309,6 +329,7 @@ class ProfileTests(unittest.TestCase):
         expected = {
             "InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint",
             "InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source",
+            "InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
             "WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap",
         }
