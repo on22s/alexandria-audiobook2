@@ -433,6 +433,8 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                 # Only a finished 3.12 that cannot use the card has to wait.
                 waits = why == 'could not use the GPU'
                 self.assertEqual(waits, 'tries again in 30 days' in kept['shown'] and 'delete the file app/.env-wait' in kept['shown'])
+                self.assertEqual(not waits, 'Each update tries Python 3.12 again and can download PyTorch again. To keep Python 3.10 '
+                                 'for 30 days, create an empty file named app/.env-wait.' in kept['shown'])
                 self.assertEqual(self.plan('env', '3.10') if waits else self.plan('.env-next', '3.12', fallback=True), self.select()['value'])
 
     def test_stop_in_the_second_try_costs_no_wait_and_no_other_download_of_the_newer_set(self):
@@ -445,17 +447,36 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
         self.assertIn('moves the app from Python 3.10 to Python 3.12', later['shown'])
         self.assertEqual({'env': '3.10'}, self.versions(), 'half an environment is never used')
         wait = self.app / '.env-wait'
-        wait.write_text('')
-        self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the user asked for 30 days with the old Python')
-        wait.write_text('3.14')
+        failed = wait.read_text()
         self.environment('.env-next', '3.12')
         self.assertEqual(self.plan('env', '3.12'), self.activate(python='3.12')['value'])
         shutil.rmtree(self.app / 'env')
         (self.app / '.env-previous').rename(self.app / 'env')
         self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the user went back to the old Python')
-        wait.write_text('3.14')
+        wait.write_text(failed)
         os.utime(wait, (time.time() - 31 * 86400,) * 2)
         self.assertEqual(self.plan('.env-next', '3.14', fallback=True), self.select()['value'], 'the newer set gets its next try')
+
+    def test_wait_file_of_the_user_keeps_the_old_python(self):
+        """An empty one is in the README. The others are what a user, a tool or a damaged disk can make of it."""
+        self.environment('env', '3.10')
+        wait = self.app / '.env-wait'
+
+        def touch():
+            self.environment('.env-next', '3.14', NO_GPU)
+            self.assertTrue(self.activate()['value']['again'])
+            self.assertEqual(self.plan('.env-next', '3.12', fallback=True), self.select()['value'], 'nobody touched the file')
+            os.utime(wait, (time.time() - 60,) * 2)
+        for why, make in (('empty', wait.touch), ('touched', touch), ('text', lambda: wait.write_text('ECHO is on.')),
+                          ('a version only', lambda: wait.write_text('3.14')), ('damaged', lambda: wait.write_bytes(b'\xff\xfe\0\0')),
+                          ('cannot be read', wait.mkdir)):
+            with self.subTest(why=why):
+                make()
+                kept = self.select()
+                self.assertEqual(self.plan('env', '3.10'), kept.get('value'))
+                self.assertIn('tries again in 30 days', kept['shown'])
+                if why != 'cannot be read':
+                    wait.unlink()
 
     def test_older_set_is_no_help_for_these(self):
         fits = {'size': 10, 'free': 12}
@@ -924,6 +945,7 @@ class PreparerEnvironmentMoveTests(EnvironmentCase):
         self.environment(self.NEXT, '3.14', dict(self.working, llama_cpp=False))
         self.assertEqual(self.plan(self.NEXT, '3.12', fallback=True, again=True), self.activate()['value'])
         self.assertEqual((True, False), ((self.root / '.preparer_env-wait').exists(), (self.app / '.env-wait').exists()))
+        self.assertEqual(self.plan(self.LIVE, '3.10'), self.select('3.10')['value'], 'the user went back to the old Python of the app')
 
     def test_move_that_fails_keeps_the_old_preparer_and_says_so(self):
         self.environment(self.LIVE, '3.12')

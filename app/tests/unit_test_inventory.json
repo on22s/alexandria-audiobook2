@@ -16302,6 +16302,7 @@
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_try_with_the_older_set_that_fails_keeps_the_environment_and_says_when_it_goes_on"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unfinished_environment_is_never_used_again"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unsupported_python_gets_the_older_set_if_the_newer_one_cannot_use_the_card"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_wait_file_of_the_user_keeps_the_old_python"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_what_the_old_environment_could_not_do_does_not_stop_the_move"
   ]
   , "test_python_support": [

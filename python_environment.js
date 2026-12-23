@@ -88,9 +88,19 @@ const get_name = folder => get_relative(__dirname, folder)
 const WAIT_DAYS = 30
 const get_wait_days = ({ wait }) => fs.existsSync(wait)
   ? Math.max(0, Math.ceil(WAIT_DAYS - (Date.now() - fs.statSync(wait).mtimeMs) / 86400000)) : 0
+// The Python that failed, and the time. Without this text, or with another time, a
+// user made or touched the file, and wants to keep the old Python.
+const get_failed = ({ wait }) => {
+  try {
+    const [python, time] = fs.readFileSync(wait, "utf8").split(" ")
+    return Math.abs(fs.statSync(wait).mtimeMs - time) < 5000 ? python : ""
+  } catch (_) {
+    return ""
+  }
+}
 // The newer set failed, and the older one did not get to its end: a Stop, or a download that broke.
-const is_older_left = ({ wait }, version) => get_wait_days({ wait }) > 0 && is_older(version, OLDER_PYTHON) &&
-  ![OLDER_PYTHON, ""].includes(fs.readFileSync(wait, "utf8").trim())
+const is_older_left = (place, version) => get_wait_days(place) > 0 && is_older(version, OLDER_PYTHON) &&
+  !["", OLDER_PYTHON].includes(get_failed(place))
 // A new environment needs a little more room than the one that it replaces.
 const get_needed = ({ size }) => size * 1.2
 const get_environment = (folder, name, rest) => ({
@@ -100,7 +110,7 @@ const get_environment = (folder, name, rest) => ({
   previous: path.join(folder, `.${name}-previous`),
   // Written when a complete new environment cannot use the GPU or llama_cpp. The
   // same download would fail again, so the next updates wait before they retry.
-  // The file names the Python that failed. A user can also make it, and then it is empty.
+  // A user can also make this file.
   wait: path.join(folder, `.${name}-wait`),
   ...rest
 })
@@ -421,7 +431,7 @@ class PythonEnvironment {
       problem = ""
     }
     if (waits && problem) {
-      fs.writeFileSync(wait, python)
+      fs.writeFileSync(wait, `${python} ${Date.now()}`)
     }
     if (!problem) {
       try {
@@ -470,7 +480,10 @@ class PythonEnvironment {
           return try_older(true)
         }
         advice = `Python ${OLDER_PYTHON} may work, but it needs ${get_gigabytes(needed)} GB of free disk space. Free some space and run Update again.`
-      } else if (days && !is_older_left(place, current.version)) {
+      } else if (is_older_left(place, current.version)) {
+        advice += ` Each update tries Python ${OLDER_PYTHON} again and can download PyTorch again. ` +
+          `To keep Python ${current.version} for 30 days, create an empty file named ${get_name(place.wait)}.`
+      } else if (days) {
         advice = `Check the log. The update tries again in ${days} days. To try sooner, delete the file ${get_name(place.wait)} and run Update again.`
       }
       show_result(`${capitalize(place.user)} keeps Python ${current.version} and works as before. ${problem}${advice}`, ondata)
