@@ -1628,17 +1628,35 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
     if guillemet_open:
         pairs[guillemet_open] = guillemet_close
     closers = set(pairs.values())
+    marks = {*_SELF_PAIRED, "„", *pairs, *closers}
     intervals = []
+    # What a walk that failed already read, so the next walk does not read the
+    # rest of the text again (#3926). Below the top level the walk looks only at
+    # the innermost open mark, so an inner opener always ends at the same place.
+    # At the top level it also looks at the kind of the outer opener.
+    inner_ends = {}  # inner opener -> (the mark that ends its level or None, does that mark break the walk)
+    open_states = {}  # (mark, outer opener) -> (paragraphs reopened from there on, is only one level open at the end)
+    blank_lines = None
     begin = start
     while True:
         stack = []
+        inner = []  # the openers of the levels under the top one
+        seen = []  # (mark, paragraphs reopened before it) at the top level of the open quote
+        later = None  # the `open_states` row that settles the rest of this walk
         reopened = set()  # the continuation marks of the open top-level quote
         outer_open = -1
         floor = begin  # a stretch never starts before the walk that found it
-        for pos in range(begin, end):
-            if pos in content_marks:
-                continue
+        pos = begin - 1
+        while (pos := pos + 1) < end:
             char = text[pos]
+            if char not in marks or pos in content_marks:
+                continue
+            depth = len(stack)
+            if depth == 1 and unpaired is not None:
+                later = open_states.get((pos, text[outer_open]))
+                if later is not None:
+                    break
+                seen.append((pos, len(reopened)))
             was_empty = not stack
             broken = False
             if (reading and len(stack) == 1 and _get_reopened_closer(char, pairs) == stack[0]
@@ -1715,7 +1733,23 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
                     broken = True
                 else:
                     stack.pop()
+            if depth and len(stack) > depth:
+                if pos not in inner_ends:
+                    inner.append(pos)
+                else:
+                    closing, broken = inner_ends[pos]
+                    if closing is None:
+                        break
+                    pos = closing
+                    if not broken:
+                        stack.pop()
+                        continue
+                    unpaired.append((outer_open, pos + 1))
+            elif depth > 1 and len(stack) < depth:
+                inner_ends[inner.pop()] = (pos, False)
             if broken:
+                inner_ends.update((opener, (pos, True)) for opener in inner)
+                inner.clear()
                 stack.clear()
                 outer_open = -1
                 floor = pos + 1
@@ -1723,6 +1757,7 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
             if was_empty and stack:
                 outer_open = pos
                 reopened.clear()
+                seen.clear()
             elif not was_empty and not stack:
                 if reopened:
                     for blank in _BLANK_LINE.finditer(text, outer_open, pos):
@@ -1747,12 +1782,18 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
             return intervals
         if unpaired is None:
             return None
+        inner_ends.update((opener, (None, False)) for opener in inner)
+        reopened_count, only_level = later or (0, len(stack) == 1)
+        reopened_count += len(reopened)
+        open_states.update(((at, text[outer_open]), (reopened_count - before, only_level)) for at, before in seen)
         # For a cut pause the next chunk can finish this turn. Keep the
         # paragraph openers together only if every paragraph reopened it.
-        if (keep_open_turn and len(stack) == 1 and reopened
-                and len(reopened) == sum(1 for _ in _BLANK_LINE.finditer(text, outer_open, end))):
-            unpaired.append((outer_open, end))
-            return intervals
+        if keep_open_turn and only_level and reopened_count:
+            if blank_lines is None:
+                blank_lines = [blank.start() for blank in _BLANK_LINE.finditer(text, start, end)]
+            if reopened_count == len(blank_lines) - bisect.bisect_left(blank_lines, outer_open):
+                unpaired.append((outer_open, end))
+                return intervals
         stop = _get_unpaired_opener_stop(text, outer_open, end, pairs)
         unpaired.append((outer_open, stop))
         begin = stop
@@ -2966,9 +3007,19 @@ def _get_unpaired_quote_stretches(text):
     if not strict:
         return []
     _paired_quote_intervals(text, 0, len(text), [], continued)
-    return [(max(low, other_low), min(high, other_high))
-            for low, high in strict for other_low, other_high in continued
-            if max(low, other_low) < min(high, other_high)]
+    # Both lists are in text order and their stretches do not overlap, so one
+    # pass over the two finds every overlap (#3926).
+    shared, first = [], 0
+    for low, high in strict:
+        while first < len(continued) and continued[first][1] <= low:
+            first += 1
+        for at in range(first, len(continued)):
+            other_low, other_high = continued[at]
+            if other_low >= high:
+                break
+            if max(low, other_low) < min(high, other_high):
+                shared.append((max(low, other_low), min(high, other_high)))
+    return shared
 
 
 def split_outer_quote_regions(text):
@@ -16873,6 +16924,10 @@ def _split_nested_quote_segments(text):
     length = len(text)
     segments = []
     plain = []
+    # opener -> its closer, or -1. The walk looks only at the innermost open mark,
+    # so an opener that a failed walk passed ends at the same place in the next (#3926).
+    ends = {}
+    memo = {}  # the single-quote checks look ahead, and share what they find
     pos = 0
     while pos < length:
         char = text[pos]
@@ -16884,11 +16939,15 @@ def _split_nested_quote_segments(text):
         elif char in pairs and not (char == "“" and _is_inch_mark(text, pos, char)):
             paired_open = pairs[char]
         close_pos = -1
-        if paired_open is not None:
+        if pos in ends:
+            close_pos = ends[pos]
+        elif paired_open is not None:
             stack = [paired_open]
+            openers = [pos]
             cursor = pos + 1
             while cursor < length:
                 c = text[cursor]
+                depth = len(stack)
                 if c in _SELF_PAIRED:
                     if not _is_inch_mark(text, cursor, c):
                         if stack[-1] == c:
@@ -16913,10 +16972,21 @@ def _split_nested_quote_segments(text):
                     if stack[-1] != c:
                         break
                     stack.pop()
-                if not stack:
-                    close_pos = cursor
-                    break
+                if len(stack) < depth:
+                    ends[openers.pop()] = cursor
+                    if not stack:
+                        close_pos = cursor
+                        break
+                elif len(stack) > depth:
+                    if cursor not in ends:
+                        openers.append(cursor)
+                    elif ends[cursor] == -1:
+                        break
+                    else:
+                        stack.pop()
+                        cursor = ends[cursor]
                 cursor += 1
+            ends.update(dict.fromkeys(openers, -1))
         elif char in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, pos):
             single_closer = _SINGLE_QUOTE_OPEN_CLOSE[char]
             limit = _single_quote_span_limit(text, pos)
@@ -16926,7 +16996,7 @@ def _split_nested_quote_segments(text):
                 level_closer = stack[-1][1]
                 if (text[cursor] == level_closer
                         and _record_single_quote_closer(
-                            text, cursor, limit, stack[-1][0])):
+                            text, cursor, limit, stack[-1][0], memo=memo)):
                     stack.pop()
                     if not stack:
                         close_pos = cursor
