@@ -20,7 +20,7 @@ If the problem is new, open a [Bug Report](https://github.com/on22s/alexandria-a
 Include these details so the issue can be reproduced:
 
 - Operating system, GPU model, and VRAM.
-- TTS mode (`Local (built-in)` or `External (Gradio server)`) and voice type if relevant.
+- TTS mode (**Local Model (built in)**, **External Server**, or **Apple MLX (experimental, Apple Silicon)**) and voice type if relevant.
 - Model or backend name used for LLM annotation and speech generation.
 - Clear steps to reproduce the problem and the observed behavior.
 - Redacted diagnostics from **Setup > Speech engine > Refresh report**. Review the JSON preview before downloading or sharing it. Nothing uploads automatically.

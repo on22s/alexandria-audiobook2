@@ -12,7 +12,7 @@
 
 [English](README.md) | 中文 | [日本語](README_JA.md) | [Español](README_ES.md) · [**试听示例音频 (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
-Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需提供 `.txt`、`.md` 或 `.epub` 文件；大语言模型会判断每句话的说话人和语气；文本转语音模型负责朗读；最终导出 MP3 或带章节的 M4B。
+Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需提供 `.txt`、`.md`、`.epub` 或受支持的 `.docx` 文件（批量模式支持 `.txt`、`.md` 和 `.epub`）；大语言模型会判断每句话的说话人和语气；文本转语音模型负责朗读；最终导出 MP3 或带章节的 M4B。
 
 - 三遍 LLM 脚本标注与复核，支持检查点、暂停与继续。
 - 本地 Qwen3-TTS 支持 CustomVoice、Clone、Voice Design 和 LoRA 音色，也可接入外部 Gradio 服务池运行 CustomVoice 与 Clone。
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 | **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.2）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
 | **AMD APU / 核显** | Linux | 完整支持，较慢 | TTS 以 fp32 加载（660M/680M/780M 这一类的 bf16 有问题）；其余相同 |
 | **AMD** | Windows | 仅 CPU | Windows 没有 ROCm；要用 GPU 请用 Linux |
-| **Apple Silicon** | macOS | 仅 CPU | `auto` 设备使用 CPU；可以手动选择 MPS，但在 M4 上更慢、更不准（#1650）；whisper.cpp 以 Metal 编译 |
+| **Apple Silicon** | macOS | CPU 或实验性 MLX | 本地 `auto` 设备使用 CPU；可在 `config.json` 中手动选择 MPS，但在 M4 上更慢、更不准（#1650）。TTS 模式中还提供 **Apple MLX（实验性，Apple Silicon）**（支持自定义、克隆、设计和 LoRA 声音；角色合声需要本地模式）；whisper.cpp 以 Metal 编译 |
 | **Intel** | macOS | 仅 CPU | |
 
 我们在配备 AMD 显卡的 Linux 上开发和测试本应用，也会修复配备 NVIDIA 显卡的 Windows 上的问题。其他系统需要有相应设备的用户协助，因为我们无力为每种系统都购置一台电脑。如果应用在你的电脑上无法正常运行，请[提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)，并写明操作系统、显卡、操作步骤和完整的错误信息。提交前，请先删除其中的个人信息、书籍原文和文件路径。[状态页面](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英文）说明了如何协助我们调试。
@@ -163,8 +163,8 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 1. 选择 **LLM Location**（Local 或 Remote），填写 **Base URL**、**API Key**、**Model Name**；刷新按钮可列出模型。
 2. 思考型模型将 **Reasoning effort** 设为 *low*，点击 **Test Connection**。
-3. TTS 保持 `local` / `auto`；**Auto-Configure** 可填写适合显卡的批处理设置。
-4. **Prompt Settings** 保持默认 `michel2_full`；模型间的例外见研究结果。点击 **Save Configuration**。在 Qwen3-14B（不加适配器）上，只询问对话行的 `michel2_spoken` 准确率更高，第 2 步也快约 3 倍（[详情（英文）](docs/features/spoken-only-attribution.md)）。把鼠标悬停在设置或它的标签上（或用键盘聚焦）半秒，就能看到它的作用，以及有测量依据时的推荐值和理由；按 Esc 关闭提示。
+3. 打开**语音引擎**，TTS 模式保持**本地模型（内置）**，设备保持**自动（最佳可用）**；**Auto-Configure** 可填写适合显卡的批处理设置。
+4. 归属提示词默认已是 `michel2_full`；模型间的例外见研究结果。要查看或修改提示词，请在设置侧边栏打开**专家设置**并进入**提示词工作室**。点击**预览更改**可先检查改动，再点击**保存配置**。在 Qwen3-14B（不加适配器）上，只询问对话行的 `michel2_spoken` 准确率更高，第 2 步也快约 3 倍（[详情（英文）](docs/features/spoken-only-attribution.md)）。把鼠标悬停在设置或它的标签上（或用键盘聚焦）半秒，就能看到它的作用，以及有测量依据时的推荐值和理由；按 Esc 关闭提示。
 
 ### 第 2 步——Script
 
@@ -180,7 +180,7 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 ![Voices：为每个说话人分配声音](docs/screenshots/voices.png)
 
 1. 为每张角色卡（包括旁白）选择 **CustomVoice** 预设并试听。首次运行不必准备克隆录音或训练适配器。
-2. 跑通后再尝试 **Clone**、**LoRA**、**Voice Design**，或 **Generate Personas**（生成描述、参考音频并分配克隆声音）。
+2. 跑通后再尝试**内置 LoRA 声音**、**克隆声音**、**LoRA 声音**、**声音设计**、**角色合声**，或 **Generate Personas**（生成描述、参考音频并分配克隆声音）。
 3. 可选 **Suggest LoRA Voices**、风格时间线和系列角色表；**Save to cast** / **Apply cast** 可复用角色声音。
 
 ### 第 4 步——Editor
@@ -189,13 +189,13 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 1. 点击 **Render Pending**；首次运行可能需要下载 TTS 权重并预热。
 2. 试听，修改文本、说话人或演绎指令，重新生成有问题的分块。
-3. 可选 **Check Voices**，再勾选 **flagged only** 检查偏离角色声音的分块。
-4. 点击 **Merge All**。
+3. 在**录音审阅队列**中点击**检查声音**运行漂移检查，再勾选**表中仅显示漂移**检查偏离角色声音的分块。
+4. 打开**批处理与工具**，点击**合并为 MP3**。
 
 ### 第 5 步——Result
 
-1. 播放并下载 MP3，检查短文本是否完整、声音是否符合预期。
-2. 跑通后再上传整本书。可选 **Export chapters**、**Export to Audacity** 或带元数据和章节标记的 **Export M4B**。
+1. 播放并下载 MP3，或点击**下载全部（zip）**打包下载 MP3 和 M4B，检查短文本是否完整、声音是否符合预期。
+2. 跑通后再上传整本书。可选**逐章导出**（**导出章节**）、**Export to Audacity** 或带元数据和章节标记的 **Export M4B**。
 
 ### 出问题了
 活动行会说明运行在等什么。查看 `logs/api/<task>-latest.log`，然后看[常见问题](#常见问题)。
@@ -288,7 +288,7 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 ### 语音生成
 - **内置 Qwen3-TTS**——无需外部服务器；也支持外部 Gradio 服务器池。
-- **四种声音类型**——CustomVoice（9 个预设，支持 instruct 控制）、Clone（5–15 秒参考音频，导入时登记权利）、Voice Design（文字描述）、LoRA（训练出的声音，内置预设）。
+- **六种声音类型**——**自定义声音**（9 个预设，支持 instruct 控制）、**内置 LoRA 声音**（随附的训练适配器）、**克隆声音**（3–30 秒参考音频，建议 7–15 秒以保持稳定，导入时登记权利）、**LoRA 声音**（你训练的适配器）、**声音设计**（文字描述）、**角色合声**（多人同说）。
 - **身份锚点 + 风格时间线**——每角色一段 instruct 改不掉的固定描述，并可在某一行起改变角色的声音风格。
 - **人设生成**——LLM 描述每个角色，Voice Design 渲染参考音频，自动分配克隆声音；默认只处理新增角色。
 - **批量渲染**——按长度分桶的子批次、显存感知调度、可选 `torch.compile` 编解码器，中端显卡 3–6 倍实时。
@@ -310,12 +310,13 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 各页的每一个控件在英文页的 [Web interface](README.md#web-interface) 一节逐项列出；这里只概括：
 
-- **1 · Setup**——两套 LLM 配置档（URL、密钥、模型、超时、重试/退避、自定义请求头和请求体、发送方式 http/manual、是否在本机 GPU、推理强度、故障切换、远程 SSH 别名）；TTS 设置（模式、外部服务器池、设备、语言、并行数、种子、编解码器编译、子批次、停顿）；三遍参数（第一遍每请求字符数与对话检测方式、第二遍每请求行数与周围文本量、各遍温度、上下文救援窗口）；归属提示词下拉、可编辑的系统/用户/示例文本、预设、“What the model will see”、审阅提示词；LM Studio 优化。
-- **2 · Script**——上传或复用、第一人称叙述者、批量模式与排序、Generate / Start over / Pause / Save snapshot / Cancel / Resume failed run、合并重复角色名、剥离译者前言、审阅与上下文审阅、昵称与别名、批量审阅、已保存脚本、手动传输面板。
-- **3 · Voices**——每说话人一张卡片与 Alias of、隐藏已就绪、人设生成范围、先存库、LoRA 推荐、候选应用/忽略、暂停人设运行的校验并保存/续跑、风格时间线、系列角色表。
-- **4 · Editor**——顺序播放、渲染待处理、全部重新生成、检查声音（漂移）、仅看标记、文本完整性、全部合并。
-- **5 · Result**——播放与下载、Audacity 导出、M4B 导出（标题、作者、朗读者、年份、简介、封面、逐块章节）、分章导出（文件名模板、编号位数、格式、书名、系列名、卷、章节选择、逐块、仅变化、要求就绪、预览文件名、预设）。
-- **Designer / Preparer / Dataset / Training / Voice Lab / Reports**——见英文页对应小节，以及 [PREPARER_GUIDE.md](docs/guides/PREPARER_GUIDE.md)、[lora.md](docs/guides/lora.md)、[BATCH_PROCESSOR_GUIDE.md](docs/guides/BATCH_PROCESSOR_GUIDE.md)。
+- **界面总览**——包含**工作区**、五个编号步骤页和**高级**工具（设计器、试音、准备器、数据集、训练、语音实验室、报告），顶部栏的主题按钮可在 8 套主题间切换（浅色、夜间、极夜、赛博朋克、面包、韭葱、PC-98 浅色、PC-98 深色）。
+- **1 · 设置**——默认显示**连接**和**语音引擎**；在侧边栏开启**专家设置**后会显示**限制与重试**、**音频与时间**、**生成**、**脚本策略**（含**仅含括号的段落**）和**提示词工作室**。可用**查找设置**搜索，用**预览更改**检查未保存改动，底部有**启用任务通知**。TTS 模式支持**本地模型（内置）**、**外部服务器**和 **Apple MLX（实验性，Apple Silicon）**；设备可选**自动（最佳可用）**、**CUDA GPU 0 号**、**CUDA GPU 1 号**或 **CPU**（`mps` 可在 `config.json` 中设置）。
+- **2 · 脚本**——上传或复用、第一人称叙述者、批量模式与排序、Generate / Start over / Pause / Save snapshot / Cancel / Resume failed run、合并重复角色名、剥离译者前言、审阅与上下文审阅、昵称与别名、批量审阅、已保存脚本、手动传输面板。
+- **3 · 声音**——每说话人一张卡片与 Alias of、隐藏已就绪、人设生成范围、先存库、LoRA 推荐、候选应用/忽略、暂停人设运行的校验并保存/续跑、风格时间线、系列角色表；在**高级：旁白、角色设定、推荐及全书声音**中可**整本书使用一个声音**；克隆导入对话框支持**清理增益（1.0 = 不变）**、**移除直流偏移**、**准备清理后的候选**与试听后接受。
+- **4 · 编辑器**——顶部工具栏包含**渲染待处理项**、**播放序列**、**批处理与工具**（**全部重新生成**、**合并为 MP3**）、**编辑器工具**和**编辑器键盘快捷键**（`空格` 播放、`↑↓` 导航、`R` 重新渲染、`E` 编辑文本）；**录音审阅队列**包含**检查声音**和**表中仅显示漂移**；**编辑器工具**含**发音**（以及针对当前书的**本书中写作 1/2/1900 的日期**）、**按章节生成**和**按章节和说话人修复音频**。
+- **5 · 结果**——播放、下载 MP3 与**下载全部（zip）**、**发送到 Audiobookshelf（手动）**、Audacity 导出、M4B 导出（含**来源元数据和封面建议**、标题、作者、朗读者、年份、简介、封面、逐块章节）、**逐章导出**（**导出章节**，含文件名模板、编号位数、格式、书名、系列名、卷、章节选择、逐块、仅变化、要求就绪、预览文件名、预设）。
+- **设计器 / 试音 / 准备器 / 数据集 / 训练 / 语音实验室 / 报告**——报告页支持用**解释此报告**让已配置的 LLM 用通俗语言解释所选报告；其余见英文页对应小节，以及 [PREPARER_GUIDE_CN.md](docs/guides/PREPARER_GUIDE_CN.md)、[lora_CN.md](docs/guides/lora_CN.md)、[BATCH_PROCESSOR_GUIDE_CN.md](docs/guides/BATCH_PROCESSOR_GUIDE_CN.md)。
 
 ## 性能
 
@@ -328,7 +329,7 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 | 身份门检查，一个适配器 | 2.0–2.7 分钟 |
 | 三遍归属，一部小说 40 个窗口，本地 A3B IQ2/IQ3 GGUF，reasoning low | 每部约 30–50 分钟 |
 | Qwen3-14B Q4_K_M 在 llama.cpp 里完全放进显卡 | 约 32 tok/s |
-| 全部单元测试（CPU） | 约 20 秒 |
+| 全部单元测试（CPU，1,842 个模块共 23,124 项测试） | CI 分 6 个分片运行 |
 
 **批处理设置**：16 GB 上 Parallel Workers 4–8，开启子批次，长书开启 Compile Codec（预热 30–60 秒后解码快 3–4 倍）。**Auto-Configure** 会按你的显卡选好。
 
@@ -434,7 +435,7 @@ ffmpeg 缺失或不在 PATH；安装器会把它装进环境，所以 428 字节
 上传时的来源修复处理常见编码；仍显示 `â€™` 的书，用已保存脚本里的修复预览。图形假名等不可读内容会在到达 TTS 前按设计丢弃（目标 5.1）。
 
 ### 崩溃后保存的书打不开
-加载或保存一本书会一次替换多个文件，应用会把这次切换记入事务日志。被中断的切换会在下次打开书时自动完成或回滚。如果文件与事务日志不一致，应用不会猜测，而是拒绝打开，并在 Home 页按顺序给出要尝试的命令。在 Alexandria 文件夹中用应用的 Python 运行：
+加载或保存一本书会一次替换多个文件，应用会把这次切换记入事务日志。被中断的切换会在下次打开书时自动完成或回滚。如果文件与事务日志不一致，应用不会猜测，而是拒绝打开，并在**工作区**按顺序给出要尝试的命令。在 Alexandria 文件夹中用应用的 Python 运行：
 
 ```bash
 python app/book_state_recovery.py inspect --hash
@@ -446,7 +447,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ## 提示词自定义
 
-三遍各读 `app/` 下的一个提示词文件：`default_prompts_segment.txt`、`default_prompts_attribute.txt`、`default_prompts_instruct.txt`（系统消息、`---SEPARATOR---`、带 `{roster}` 和 `{batch}` 占位符的用户消息）。审阅用 `review_prompts.txt`。
+三遍各读 `app/` 下的一个提示词文件：`app/default_prompts_segment.txt`、`app/default_prompts_attribute.txt`、`app/default_prompts_instruct.txt`（系统消息、`---SEPARATOR---`、带 `{roster}` 和 `{batch}` 占位符的用户消息）。审阅遍读取仓库根目录下的 `review_prompts.txt`。
 
 - **变体**：`app/attribution_prompt_variants.py` 定义每个归属变体如何改写请求（`michel2_full` 的周围文本块、`michel2_shot` 的示例……）。Setup 的下拉选择其一；显示的文本就是将要发送的。
 - **预设**：在 Setup 里编辑文本并 **Save as preset**；预设保存在 `config.json` 里，重启后仍在。**Reset to Defaults** 不重启即可重新读取文件。

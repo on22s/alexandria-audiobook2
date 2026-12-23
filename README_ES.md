@@ -13,7 +13,8 @@
 [English](README.md) | [中文](README_CN.md) | [日本語](README_JA.md) | Español · [**Escucha una muestra (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 convierte un libro en un audiolibro con una voz distinta para
-cada personaje. Le das un archivo `.txt`, `.md` o `.epub`; un modelo de lenguaje
+cada personaje. Le das un archivo `.txt`, `.md`, `.epub` o un `.docx` compatible
+(el modo por lotes acepta `.txt`, `.md` y `.epub`); un modelo de lenguaje
 determina quién dice cada línea y cómo debería sonar; un modelo de texto a voz
 la lee; y obtienes un MP3 o un M4B con capítulos.
 
@@ -94,7 +95,7 @@ números, los fallos y las recetas están todos en este repositorio.
 | **AMD dedicada** | Linux | completa | ROCm; probada a diario en una RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python y whisper.cpp se compilan con HIP para tu objetivo `gfx` durante la instalación |
 | **APU AMD / integrada** | Linux | completa, más lenta | el TTS corre en fp32 (bf16 está roto en la clase 660M/680M/780M); todo lo demás es igual |
 | **AMD** | Windows | solo CPU | ROCm no está disponible en Windows; usa Linux para GPU |
-| **Apple Silicon** | macOS | solo CPU | El dispositivo TTS `auto` usa CPU. MPS se puede seleccionar explícitamente, pero en un M4 fue más lento y menos preciso (#1650); whisper.cpp se compila con Metal |
+| **Apple Silicon** | macOS | CPU o MLX en pruebas | El dispositivo TTS local `auto` usa CPU. MPS se puede seleccionar en `config.json`, pero en un M4 fue más lento y menos preciso (#1650). También está disponible **Apple MLX (en pruebas, Apple Silicon)** en **Modo de TTS** (admite voces personalizadas, clonadas, diseñadas y LoRA; los conjuntos necesitan modo local). whisper.cpp se compila con Metal |
 | **Intel** | macOS | solo CPU | |
 
 Desarrollamos y probamos la app en Linux con una tarjeta gráfica AMD, y también corregimos
@@ -206,7 +207,7 @@ la primera ejecución y luego sigue [Adaptadores](#adaptadores).
 
 **Los modelos de razonamiento ("thinking") funcionan bien; de hecho, mejor.** Pon **Reasoning effort**
 en *low* y deja que el servidor limite el presupuesto. No añadas `<think>` a los tokens prohibidos.
-Haz clic en **Test** en Setup para confirmar la conexión y ver qué responde el modelo.
+Haz clic en **Probar conexión** en Configuración para confirmar la conexión y ver qué responde el modelo.
 
 ### 2. La primera generación de voz descarga unos 3.5 GB
 
@@ -281,11 +282,11 @@ del informe de soporte local antes de la descarga. Nada se sube automáticamente
    modelos que ofrece el servidor.
 3. Para un modelo de razonamiento, pon **Reasoning effort** en *low*.
 4. Haz clic en **Test Connection**.
-5. Deja la sección TTS en `local` / `auto`. **Auto-Configure** rellena los ajustes de lote del TTS
+5. Abre **Motor de voz** y deja el modo en **Modelo local (integrado)** y el dispositivo en **Automático (el mejor disponible)**. **Auto-Configure** rellena los ajustes de lote del TTS
    para tu tarjeta.
-6. En **Prompt Settings**, el prompt de atribución ya es `michel2_full`, el valor por defecto medido
-   del proyecto; las excepciones específicas por modelo están en los resultados de abajo.
-7. Haz clic en **Save Configuration**.
+6. El prompt de atribución ya es `michel2_full`, el valor por defecto medido
+   del proyecto; las excepciones específicas por modelo están en los resultados de abajo. Para verlo o cambiarlo, activa **Ajustes expertos** en la barra lateral de Configuración y abre **Estudio de prompts**.
+7. Haz clic en **Previsualizar cambios** si quieres revisar lo que va a cambiar y luego haz clic en **Guardar configuración**.
 
 ### Paso 2 — Script
 
@@ -314,8 +315,7 @@ o un adaptador entrenado. Cuando eso funcione, prueba las otras opciones de abaj
 
 Para cada personaje, puedes:
 
-- elegir tú mismo un tipo de voz: **CustomVoice** (el más rápido), **Clone**, **LoRA** o
-  **Voice Design**; o
+- elegir tú mismo un tipo de voz: **Voz personalizada** (la más rápida), **Voz LoRA integrada**, **Voz clonada**, **Voz LoRA**, **Diseño de voz** o **Conjunto de personajes**; o
 - hacer clic en **Generate Personas**: el modelo describe cada personaje, renderiza una voz de
   referencia y la asigna como voz de clonación.
   - Por defecto solo se ejecuta para personajes *sin voz todavía*.
@@ -335,14 +335,14 @@ Otras herramientas de esta pestaña:
 1. **Render Pending** renderiza cada fragmento por lotes.
 2. Escucha, edita el texto o la instrucción de interpretación en línea y regenera cualquier
    fragmento individual.
-3. Haz clic en **Check Voices** para ejecutar la comprobación de deriva, y luego marca **flagged only** para ver los fragmentos
+3. En **Cola de revisión de tomas**, haz clic en **Comprobar voces** para ejecutar la comprobación de deriva y luego marca **Mostrar solo deriva en la tabla** para ver los fragmentos
    cuyo audio se desvió de la voz de su hablante.
-4. Haz clic en **Merge All**.
+4. Abre **Lote y herramientas** y haz clic en **Combinar en MP3**.
 
 ### Paso 5 — Result
 
-- Reproduce el audiolibro y descarga el MP3.
-- **Export chapters** con una plantilla de nombres de archivo.
+- Reproduce el audiolibro y descarga el MP3, o haz clic en **Descargar todo (zip)** para MP3 y M4B juntos.
+- **Exportación capítulo por capítulo** (**Exportar capítulos**) con una plantilla de nombres de archivo.
 - **Export to Audacity** para una pista por hablante.
 - **Export M4B** con título, autor, narrador, portada y marcadores de capítulo.
 
@@ -356,15 +356,17 @@ y luego consulta [Solución de problemas](#solución-de-problemas).
 <details>
 <summary>Despliega la guía pantalla por pantalla de Setup, Script, Voices, Editor y las herramientas</summary>
 
-La interfaz es un **pipeline de cinco pasos** (las pestañas numeradas) más herramientas: Designer,
-Preparer, Dataset, Training, Voice Lab y Reports. El encabezado muestra el commit de la
-compilación en ejecución, la memoria de GPU en uso y un conmutador claro/oscuro. Cada ajuste de las pestañas numeradas
+La interfaz tiene un resumen en **Espacio de trabajo**, un **pipeline de cinco pasos** (las pestañas numeradas) y herramientas en **Avanzado**: Diseñador,
+Selección de voces, Preparador, Conjunto de datos, Entrenamiento, Laboratorio de voz e Informes. El encabezado muestra el commit de la
+compilación en ejecución, la memoria de GPU en uso y un botón de tema que recorre ocho temas (Claro, Noche, Noche profunda, Ciberpunk, Pan, Puerro, PC-98 claro y PC-98 oscuro). Cada ajuste de las pestañas numeradas
 tiene ayuda en su control o etiqueta: pasa el cursor o enfócalo medio segundo para ver qué hace el ajuste
 y, donde hay una medición, qué recomendamos y por qué. Escape cierra la ayuda.
 
 ### 1 · Setup
 
-**LLM Settings**: dos perfiles, *Local* y *Remote*, cada uno recordado por separado:
+La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por defecto. Activa **Ajustes expertos** en la barra lateral para mostrar **Límites y reintentos**, **Audio y tiempos**, **Generación**, **Estrategia de guion** y **Estudio de prompts**. Usa **Buscar un ajuste** para buscar etiquetas y ayuda, y haz clic en **Previsualizar cambios** junto a **Guardar configuración** antes de guardar. Al final de Configuración, **Activar notificaciones de tareas** activa notificaciones de escritorio del navegador cuando terminan las tareas en segundo plano.
+
+**Conexión** (dos perfiles, *Local* y *Remote*, cada uno recordado por separado; los tiempos de espera, reintentos, retroceso y límites de tokens están en **Límites y reintentos** al activar **Ajustes expertos**):
 
 - **Base URL**, **API Key** (o `env:NAME`), **Model Name** (refrescar lista los modelos
   del servidor). **Test Connection** muestra la respuesta del modelo.
@@ -383,17 +385,17 @@ y, donde hay una medición, qué recomendamos y por qué. Escape cierra la ayuda
 - **Remote SSH host alias**: para un LM Studio remoto que la app puede inspeccionar y
   optimizar por SSH.
 
-**TTS Settings**:
+**Motor de voz** (las pausas y la recuperación de síntesis están en **Audio y tiempos** al activar **Ajustes expertos**):
 
-- **TTS Mode** (`local` / `external`), **TTS Server URL** y **Server pool** (una URL
+- **TTS Mode** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **TTS Server URL** y **Server pool** (una URL
   por línea, un cliente bloqueado por worker configurado), **External call timeout**.
-- **Device** (`auto` / `cuda` / `cpu` / `mps`), **TTS Language**.
+- **Device** (**Automático (el mejor disponible)** / **CUDA GPU 0 (primera)** / **CUDA GPU 1 (segunda)** / **CPU**; `mps` se puede configurar en `config.json`), **TTS Language**.
 - **Parallel Workers**, **Batch Seed**, **Compile Codec**, **Optimize Batch Order**.
 - **Sub-batching** con **Min Sub-batch Size** y **Length Ratio**; **Max Items/Batch**;
   **Max New Tokens**.
-- **Speaker Change Pause** y **Same Speaker Pause** (milisegundos).
+- **Speaker Change Pause** y **Same Speaker Pause** (milisegundos, en **Audio y tiempos**).
 
-**Prompt Settings (Advanced)**:
+**Generación, Estrategia de guion y Estudio de prompts** (activa **Ajustes expertos** en la barra lateral):
 
 - **Generation**: **Baseline Response Tokens**, **Temperature**, **Top P**, **Top K**,
   **Min P**, **Presence Penalty**, **Banned Tokens**, **Merge consecutive narrator lines**.
@@ -404,7 +406,8 @@ y, donde hay una medición, qué recomendamos y por qué. Escape cierra la ayuda
   - **Step 2: lines per request** (25 por defecto);
   - **Step 2: extra text around each request** (2,000 por defecto: el bloque circundante de `michel2_full`;
     0 reproduce las puntuaciones anteriores al 2026-09-19);
-  - **temperatures** por pasada, **Context rescue windows** y **Rescue retries per window**.
+  - **temperatures** por pasada, **Context rescue windows** y **Rescue retries per window**;
+  - **Párrafos entre corchetes** (en **Estrategia de guion**): elige si los párrafos formados solo por texto entre `[...]`, `<...>`, `《...》` o `【...】` se leen como narración, diálogo o con la voz `SYSTEM` para el libro actual, además de una opción para que el modelo del paso 1 marque cualquier línea como `SYSTEM`.
 - Desplegable **Preajuste de prompt del paso 2 (atribución de hablantes)** (cada opción empieza por el nombre de variante usado en
   RECIPES), con **System prompt**, **User instruction** (el pipeline rellena
   `{roster}` y `{batch}`) y **Worked example** como texto editable.
@@ -467,17 +470,19 @@ y, donde hay una medición, qué recomendamos y por qué. Escape cierra la ayuda
 - **Validate & save** / **Validate & resume** para una ejecución de personas en pausa.
 - **Style timeline** por hablante: puntos de cambio a partir de una línea dada, cada uno con un nuevo
   estilo de personaje, sobre el ancla de identidad constante.
+- **Usar una sola voz para todo el libro** (en **Avanzado: narrador, personalidades, sugerencias y voz para todo el libro**): elige un hablante cuya voz ya configuraste, revisa la vista previa y aplícala a todo el libro.
+- **Limpieza de audio de referencia de clonación** (en el diálogo de importación de clonación): ajusta **Ganancia de limpieza (1.0 = sin cambios)** o marca **Eliminar el desplazamiento de CC**, haz clic en **Preparar candidato limpio**, escucha el original y el candidato y acepta el candidato limpio para importarlo.
 - **Series Cast**: **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
 
 ### 4 · Editor
 
-- Barra de herramientas: **Play Sequence**, **Render Pending**, **Regenerate All**, **Cancel**,
-  **Check Voices** (comprobación de deriva), **flagged only**, **Text integrity**, **Merge All**.
-- Cada fragmento: reproducir; editar el hablante, el texto o la instrucción; regenerar; insertar; borrar.
-- **Take review queue** combina los hallazgos guardados y la evidencia de voz faltante. Usa
+- Barra de herramientas: **Renderizar pendientes**, **Reproducir secuencia**, **Cancelar** (visible al renderizar), **Lote y herramientas** (**Regenerar todo**, **Combinar en MP3**), **Herramientas del editor** y **Atajos de teclado del editor** (`Espacio` reproducir/pausar, `↑`/`↓` navegar, `R` volver a generar, `E` editar texto; haz clic en la insignia para abrir el diálogo de atajos).
+- Cada fragmento: reproducir; editar el hablante, el texto o la interpretación; regenerar; insertar; borrar.
+- **Cola de revisión de tomas** combina los hallazgos guardados y la evidencia de voz faltante, e incluye **Comprobar voces** (comprobación de deriva) y **Mostrar solo deriva en la tabla**. Usa
   **Review retained takes** para comparar candidatos etiquetados y luego
   **Check & restore** explícitamente una instantánea elegible. Navegar no genera ni guarda ediciones.
   Ver [cola de revisión de tomas](docs/take-review-queue.md) para la evidencia y los límites de restauración.
+- **Herramientas del editor** abre paneles plegables junto al editor, incluidos **Pronunciación** (con **Fechas escritas como 1/2/1900 en este libro** para elegir entre Automático, mes/día/año o día/mes/año en fechas ambiguas del libro cargado), **Generar por capítulo** (renderiza solo los capítulos elegidos con mapa de progreso) y **Reparar audio por capítulo y hablante** (elige capítulo y hablantes, previsualiza las líneas exactas y vuelve a generar solo esas líneas).
 - Inspecciona una línea y abre **Saved-line preparation preview (not historical proof)** para
   previsualizar sus palabras guardadas, las transformaciones de normalización y las decisiones de pronunciación
   sin cargar un modelo ni cambiar una toma. Guarda o descarta primero las ediciones pendientes.
@@ -509,11 +514,12 @@ y, donde hay una medición, qué recomendamos y por qué. Escape cierra la ayuda
 
 ### 5 · Result
 
-- Tu audiolibro, con reproducción y descarga.
+- Tu audiolibro, con reproducción, descarga de MP3 y **Descargar todo (zip)** (MP3 y M4B en un solo zip).
+- **Enviar a Audiobookshelf (manual)**: guarda la URL del servidor y la clave API en el almacén de credenciales del SO, elige biblioteca y carpeta, previsualiza el destino, envía un MP3 o M4B terminado y verifica la entrega.
 - **Export to Audacity**.
-- **Export M4B**: **Title**, **Author**, **Narrator**, **Year**, **Description**,
+- **Opciones de exportación M4B** y **Export M4B**: **Metadatos de origen y sugerencias de portada** (revisa título, autor y portada capturados del EPUB antes de aplicarlos), además de **Title**, **Author**, **Narrator**, **Year**, **Description**,
   **Cover Image**, **Per-chunk chapters**.
-- **Export chapters**: **Filename template**, **Number padding**, **Format**, **Book
+- **Exportación capítulo por capítulo** (**Exportar capítulos**): **Filename template**, **Number padding**, **Format**, **Book
   name**, **Series name**, **Volume**, **Chapters (optional)**, **Per-chunk**,
   **Changed only**, **Require ready**, **Preview names** y presets.
 - **Cancel Merge**.
@@ -572,7 +578,7 @@ Ver [lora_ES.md](docs/guides/lora_ES.md) y [BATCH_PROCESSOR_GUIDE_ES.md](docs/gu
 
 - **Runs**: historial con artefactos.
 - **Review Checkpoints**.
-- **Reports**: vistas renderizadas.
+- **Reports**: vistas renderizadas, con **Explicar este informe** para pedir al LLM configurado una explicación sencilla del informe seleccionado.
 - **Benchmark**: **Preflight** / **Start** / **Cancel** de un manifiesto (`stage`, `targets`,
   `fixtures`, `settings`) para los benchmarks de entorno, LLM, TTS y entrenamiento.
 
@@ -628,11 +634,13 @@ Ver [lora_ES.md](docs/guides/lora_ES.md) y [BATCH_PROCESSOR_GUIDE_ES.md](docs/gu
 - **Qwen3-TTS integrado**: no hace falta un servidor aparte; también se admite un pool de servidores Gradio
   externos para CustomVoice y Clone. Voice Design y LoRA requieren el modo TTS
   local; el modo externo informa de un error de voz no admitida antes de cargar el modelo.
-- **Cuatro tipos de voz**:
-  - **CustomVoice**: 9 presets que siguen instrucciones de interpretación;
-  - **Clone**: a partir de una referencia de 5-15 segundos, con sus derechos registrados al importar;
-  - **Voice Design**: a partir de una descripción de texto;
-  - **LoRA**: voces entrenadas, con presets incluidos.
+- **Seis tipos de voz en Voces** (respaldados por los modelos CustomVoice, Base y VoiceDesign):
+  - **Voz personalizada**: 9 presets que siguen instrucciones de interpretación;
+  - **Voz LoRA integrada**: adaptadores de voz entrenados incluidos;
+  - **Voz clonada**: a partir de una referencia de 3-30 segundos (7-15 segundos recomendados para estabilidad), con sus derechos registrados al importar;
+  - **Voz LoRA**: tus adaptadores de voz entrenados;
+  - **Diseño de voz**: a partir de una descripción de texto;
+  - **Conjunto de personajes**: combina las voces de varios miembros para un grupo que habla a la vez.
 - **Ancla de identidad y línea de tiempo de estilo**: una descripción fija por hablante que las instrucciones
   de interpretación no pueden anular, más puntos de cambio donde un personaje debería sonar
   distinto a partir de una línea dada.
@@ -910,7 +918,7 @@ se indique otra cosa:
 | puerta de identidad, un adaptador | 2.0-2.7 min |
 | atribución de tres pasadas de un corte de novela de 40 ventanas, A3B local IQ2/IQ3 con razonamiento bajo | unos 30-50 min por novela |
 | Qwen3-14B Q4_K_M en llama.cpp, totalmente en la tarjeta | unos 32 tokens/s |
-| suite completa de pruebas unitarias (CPU) | unos 20 s |
+| suite completa de pruebas unitarias (CPU, 23,124 pruebas en 1,842 módulos) | se ejecuta en 6 fragmentos de CI |
 
 **Ajustes de lote:** sube Parallel Workers tanto como permita la memoria, Sub-batching activado y
 Compile Codec activado para libros largos (calentamiento de 30-60 s, luego decodificación 3-4× más rápida). Medido en la
@@ -994,12 +1002,12 @@ Con la raíz de datos por defecto, `scripts/`, `cloned_audiobook.mp3`, `audioboo
 
 ## Personalización de prompts
 
-Cada una de las tres pasadas lee un archivo de prompt en `app/`:
+Cada una de las tres pasadas lee un archivo de prompt en `app/`, mientras que la pasada de revisión lee `review_prompts.txt` en la raíz del repositorio:
 
-- `default_prompts_segment.txt`, `default_prompts_attribute.txt`,
-  `default_prompts_instruct.txt`: cada uno es un mensaje de sistema, luego `---SEPARATOR---`
+- `app/default_prompts_segment.txt`, `app/default_prompts_attribute.txt`,
+  `app/default_prompts_instruct.txt`: cada uno es un mensaje de sistema, luego `---SEPARATOR---`
   y luego un mensaje de usuario con los marcadores `{roster}` y `{batch}`.
-- La pasada de revisión usa `review_prompts.txt`.
+- `review_prompts.txt` (raíz del repositorio): usado por la pasada de revisión.
 
 Cómo cambiarlos:
 
@@ -1132,7 +1140,7 @@ lo deshace la próxima vez que el libro se abre. Normalmente nunca lo notas.
 
 Si los archivos del libro ya no coinciden con el diario, por ejemplo porque otro programa editó
 uno a mitad del cambio, la app no adivinará qué versión es la correcta. Se niega a abrir el libro,
-y la página Home muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
+y **Espacio de trabajo** muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
 Python de la app:
 
 ```bash
@@ -1512,31 +1520,35 @@ Los cuerpos de solicitud son modelos Pydantic en `app/routers/*.py`: `GenerateSc
 alexandria-audiobook2/
 ├── app/
 │   ├── app.py                       # FastAPI app: routers, auth, static mount
-│   ├── routers/                     # system, script, scripts_library, voices, voice_library,
-│   │                                #   voice_design, editor, lora, dataset_builder, preparer,
-│   │                                #   voicelab, benchmark  (see README API reference)
+│   ├── routers/                     # 19 routers: system, script, scripts_library, voices,
+│   │                                #   voice_library, voice_design, editor, lora, dataset_builder,
+│   │                                #   preparer, voicelab, benchmark, casting, character_roster,
+│   │                                #   project_scope, pronunciation_panel, sound_design,
+│   │                                #   speaker_review, translated_edition  (see README API reference)
 │   ├── core.py                      # process_state, GPU lock, ETA, run bookkeeping
 │   ├── three_pass_generate.py       # pass 1 split · pass 2 attribute · pass 3 instruct
-│   ├── attribution_prompt_variants.py, default_prompts*.txt, review_prompts.txt
+│   ├── attribution_prompt_variants.py, default_prompts*.txt
 │   ├── generate_script.py, review_script.py, generate_personas.py, find_nicknames.py
 │   ├── llm_provider.py              # profiles, retries, reasoning shape, manual transport
 │   ├── lmstudio_settings.py, llm_bench.py
 │   ├── tts.py                       # TTSEngine: local Qwen3-TTS / external pool; trim, anchor
 │   ├── project.py                   # chunks, batch rendering, merge, M4B, chapter export
 │   ├── train_lora.py, voice_reference.py, speaker_identity.py
-│   ├── experiments/                 # ~290 measurement scripts (lora_serving_eval, voice_drift,
+│   ├── verify_release.py            # release verifier
+│   ├── experiments/                 # 353 measurement scripts (lora_serving_eval, voice_drift,
 │   │                                #   aligned_japanese_accent, quote_segmenter, …)
 │   ├── tests/                       # unit tests; inventory in unit_test_inventory.json
 │   ├── static/index.html            # the single-page app (no build step)
-│   ├── static/js/app-*.js           # core, scripts, workbench, training, voicelab, reports
-│   └── requirements.txt, torch-constraints.txt
+│   ├── static/js/*.js               # 46 frontend modules (app-core, app-scripts, app-workbench, …)
+│   └── requirements.txt, constraints-fastapi.txt
+├── review_prompts.txt               # prompt template for the review pass
 ├── ab_test_runtime/experiments/     # every artifact cited in GOALS/RECIPES (indexed)
 ├── builtin_lora/                    # shipped voice adapters
 ├── docs/                            # architecture diagram, screenshots, audits, results, history
 ├── alexandria_preparer_rocm_compatible.py, alexandria_batch_processor.py, alexandria_compare.py
 ├── tools/voice_lab/                 # Voice Lab stage scripts and dataset audit
 ├── gpu_job.sh, gpu_pause.sh         # the local experiment queue (one job per card)
-├── ready.sh, verify_release.py, resolve_generated.sh
+├── ready.sh, resolve_generated.sh
 ├── GOALS.md, RECIPES.md, RESULTS_INDEX.md, HF_MODEL_GUIDE.md
 ├── install.js, start.js, update.js, reset.js, pinokio.js, pinokio.json
 └── Dockerfile, docker-compose.yml, alexandria_colab.ipynb
