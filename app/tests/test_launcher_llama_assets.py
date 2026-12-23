@@ -5,6 +5,8 @@ import json
 import hashlib
 import importlib.util
 import os
+import re
+import shlex
 import shutil
 import sys
 import subprocess
@@ -184,6 +186,21 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
         calls,printed=self.run_amd_command(old='0.3.23',own=True)
         self.assertEqual(['uv pip install llama-cpp-python[server] --no-binary llama-cpp-python'],[call.partition(' | ')[0] for call in calls])
         self.assertEqual([],self.run_child('linux','amd',printed)['notices'])
+
+    def test_only_a_loading_build_from_a_folder_counts_as_the_users_own(self):
+        """Runs the real check: the calls above only see that the command asks for it."""
+        command=self.run_child('linux','amd')['ran'][0]['message']
+        check=shlex.split(re.search(r'if (python -c "[^"]*dir_info[^"]*")',command)[1])[2]
+        folder,wheel='{"url":"file:///src","dir_info":{}}','{"url":"file:///a.tar.gz","archive_info":{}}'
+        for source,module,own in ((folder,'',True),(folder.replace('{}','{"editable":true}'),'',True),(wheel,'',False),
+                                  (None,'',False),(folder,'raise OSError("no library")',False)):
+            with self.subTest(source=source,module=module),tempfile.TemporaryDirectory() as root:
+                info=Path(root,'llama_cpp_python-0.3.23.dist-info');info.mkdir()
+                (info/'METADATA').write_text('Metadata-Version: 2.1\nName: llama-cpp-python\nVersion: 0.3.23\n')
+                Path(root,'llama_cpp.py').write_text(module)
+                if source:(info/'direct_url.json').write_text(source)
+                result=subprocess.run([sys.executable,'-c',check],env={**os.environ,'PYTHONPATH':root},capture_output=True)
+                self.assertEqual(own,result.returncode==0,result.stderr)
 
     def test_the_notice_says_who_needs_the_package(self):
         app,preparer='The LLM Server and the profile stage of Voice Lab need it.','The annotation in the Preparer needs it.'

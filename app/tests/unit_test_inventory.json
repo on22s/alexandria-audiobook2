@@ -11869,6 +11869,7 @@
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_fresh_app_install_provisions_the_same_backend_setup_as_preparer"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_model_value_is_an_argument_in_the_documented_structured_command"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_normal_install_without_sibling_passes_and_missing_prerequisites_still_abort"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_only_a_loading_build_from_a_folder_counts_as_the_users_own"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_other_backends_keep_their_exact_command_and_environment"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_selected_build_commands_reach_uv_with_backend_and_constraints_in_native_bash"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_the_notice_says_who_needs_the_package"
