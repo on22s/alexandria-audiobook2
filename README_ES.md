@@ -125,14 +125,15 @@ ayudarnos a depurar.
 Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. Si la tuya tiene un Python más antiguo, el próximo **Update** la pasa al nuevo:
 
 - El instalador crea un entorno nuevo junto al antiguo, lo comprueba y después intercambia los dos. La comprobación inicia la app y hace un cálculo en tu GPU. Si la actualización se detiene o la comprobación falla, la app conserva el entorno antiguo. Inicia la app como siempre o ejecuta **Update** otra vez.
-- El cambio descarga hasta 5 GB, o hasta 13 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Solo Linux con una tarjeta AMD tiene `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
+- Linux con una tarjeta AMD tiene un segundo entorno, `preparer_env`, para el Preparer. La actualización lo cambia de la misma manera, después de la app. Si esta parte falla, la app funciona y el Preparer conserva su entorno antiguo. El antiguo queda en `.preparer_env-previous` hasta la próxima actualización. Antes de instalar una versión anterior de la app, vuelve también a este entorno: borra `preparer_env` y cambia el nombre de `.preparer_env-previous` a `preparer_env`.
+- El cambio descarga hasta 5 GB, o hasta 8 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
 - Tus libros, voces y ajustes no forman parte del entorno, así que el cambio no los toca.
 - El entorno antiguo queda en `app/.env-previous` hasta la próxima actualización. Para volver a él, detén la app, borra `app/env` y cambia el nombre de `app/.env-previous` a `app/env`. Vuelve a él antes de instalar una versión anterior de la app, porque las versiones anteriores no se pueden instalar con Python 3.14. El próximo **Update** pasará la app al Python nuevo otra vez. Para seguir 30 días con el Python antiguo, crea antes un archivo vacío llamado `app/.env-wait`.
 - Si el entorno nuevo no puede usar tu GPU o `llama_cpp` y el antiguo sí, la app conserva el antiguo. Las actualizaciones esperan entonces 30 días antes de volver a intentarlo.
 - Los paquetes que instalaste tú en `app/env` no están en el entorno nuevo. Instálalos otra vez después del cambio.
 - El Python nuevo está en la carpeta `.python` de la app. No borres esa carpeta.
 
-Si la comprobación falla en una instalación nueva, el instalador crea en su lugar un entorno con Python 3.10 y un PyTorch más antiguo.
+Si la comprobación falla en una instalación nueva, el instalador lo intenta una vez más, con Python 3.12 y un PyTorch más antiguo. En un Mac con chip Intel, el segundo intento usa las mismas versiones que el primero.
 
 Si instalaste la app en Windows sin Pinokio, consulta [los comandos para pasar a Python 3.14](README.md#windows-without-pinokio-move-to-python-314) (en inglés). Python 3.10 sigue funcionando después de `git pull`.
 

@@ -1,7 +1,9 @@
 # Runtime used only by alexandria_preparer_rocm_compatible.py.
 # torch/torchaudio/triton are installed first by torch.js and constrained by
 # install.js so these packages cannot replace the platform-correct build.
-numpy==2.2.6
+# 2.2.6 has no build for Python 3.14, and 2.3.5 none for Python 3.10.
+numpy==2.2.6; python_version < "3.14"
+numpy==2.3.5; python_version >= "3.14"
 soundfile==0.13.1
 librosa==0.11.0
 transformers==4.57.3

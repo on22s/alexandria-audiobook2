@@ -1,4 +1,4 @@
-"""app/env moves to a newer Python without ever leaving the app without an environment."""
+"""app/env and preparer_env move to a newer Python without ever leaving the user without a working one."""
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 STUBS = dict.fromkeys(('torchaudio', 'transformers', 'qwen_tts', 'peft', 'llama_cpp', 'fastapi', 'librosa',
                        'soundfile', 'pydub', 'speechbrain'), '')
-STUBS['torch'] = '''class cuda:
+PREPARER_STUBS = dict.fromkeys(('torchaudio', 'transformers', 'llama_cpp', 'librosa', 'soundfile', 'mutagen',
+                                'intervaltree', 'ebooklib', 'bs4', 'pyannote.audio'), '')
+STUBS['torch'] = PREPARER_STUBS['torch'] = '''class cuda:
     is_available = staticmethod(lambda: True)
 class backends:
     class mps:
@@ -30,6 +32,7 @@ OLD_CARD = STUBS['torch'].replace('self.total = count', 'raise RuntimeError("no 
 NO_CARD = STUBS['torch'].replace('True', 'False')
 WORKING = dict.fromkeys((*STUBS, 'the app', 'the GPU'), True)
 NO_GPU = dict(WORKING, **{'the GPU': False})
+AMD = "platform === 'linux' && gpu === 'amd'"
 RESTART = "global.setTimeout = run => setImmediate(run);"
 COMPUTERS = {
     'Linux with an AMD card': [('linux', 'amd', 'x64', 'gfx1201')],
@@ -60,7 +63,10 @@ console.log(JSON.stringify(require(file).get_computer({platform, gpu, arch, gpu_
 
 
 @unittest.skipIf(os.name == 'nt', 'the stand-in interpreters are POSIX scripts')
-class PythonEnvironmentMoveTests(unittest.TestCase):
+class EnvironmentCase(unittest.TestCase):
+    environment_name = 'app'
+    working = WORKING
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -74,15 +80,16 @@ class PythonEnvironmentMoveTests(unittest.TestCase):
 
     def plan(self, venv, python='3.14', fallback=False, again=False):
         return {'venv': venv, 'python': python, 'torch': self.computer['torch' if python == '3.14' else 'older'],
-                'older': self.computer['older'], 'fallback': fallback, 'again': again}
+                'fallback': fallback, 'again': again}
 
     def move_to_another_python(self):
         """For probes that report the Python of this test run."""
         script = self.root / 'python_environment.js'
         script.write_text(script.read_text().replace('python: "3.14"', 'python: "9.9"'))
 
-    def environment(self, name, version, capabilities=WORKING, size=10, free=100):
+    def environment(self, name, version, capabilities='all', size=10, free=100):
         """Makes an environment whose Python answers both probes. None as capabilities: it does not run."""
+        capabilities = self.working if capabilities == 'all' else capabilities
         python = self.app / name / 'bin' / 'python'
         python.parent.mkdir(parents=True)
         (self.app / name / 'version').write_text(version)
@@ -99,7 +106,9 @@ class PythonEnvironmentMoveTests(unittest.TestCase):
         site = self.app / name / 'site'
         site.mkdir(parents=True)
         for package, source in stubs.items():
-            (site / f'{package}.py').write_text(source)
+            module = site / f"{package.replace('.', '/')}.py"
+            module.parent.mkdir(exist_ok=True)
+            module.write_text(source)
         python = self.app / name / 'bin' / 'python'
         python.parent.mkdir()
         python.write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(site))} exec {shlex.quote(sys.executable)} -S "$@"\n')
@@ -118,7 +127,8 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
 }, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
         error => console.log(JSON.stringify({error: error.message, log, shown, stopped})));
 ''' % before
-        done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params or {}), gpu],
+        params = {'environment': self.environment_name, **(params or {})}
+        done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params), gpu],
                               capture_output=True, text=True, timeout=30, check=True)
         # Node ends without an answer if the method never gives one.
         answer = json.loads(done.stdout or '{"stopped": [], "value": "no answer"}')
@@ -137,6 +147,8 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
     def versions(self):
         return {folder.name: (folder / 'version').read_text() for folder in self.app.iterdir() if folder.is_dir()}
 
+
+class PythonEnvironmentMoveTests(EnvironmentCase):
     def test_first_install_builds_aside_and_becomes_the_environment(self):
         self.assertEqual(self.plan('.env-next', fallback=True), self.select()['value'])
         self.environment('.env-next', '3.14')
@@ -148,21 +160,21 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
         """An RTX 50 card is one case, if an older Pinokio does not name it."""
         self.environment('.env-next', '3.14', NO_GPU)
         chosen = self.activate()
-        self.assertEqual(self.plan('.env-next', '3.10', again=True), chosen['value'])
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), chosen['value'])
         self.assertNotEqual(self.plan('env')['torch'], chosen['value']['torch'])
-        for fact in ('could not use the GPU', 'makes an environment with Python 3.10'):
+        for fact in ('could not use the GPU', 'tries once more, with Python 3.12'):
             self.assertIn(fact, chosen['shown'])
         self.assertEqual({}, self.versions())
-        self.environment('.env-next', '3.10')
-        self.assertEqual(self.plan('env', '3.10'), self.activate(python='3.10', fallback=False)['value'])
-        self.assertEqual({'env': '3.10'}, self.versions())
-        self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the same download would fail again')
+        self.environment('.env-next', '3.12')
+        self.assertEqual(self.plan('env', '3.12'), self.activate(python='3.12', fallback=False)['value'])
+        self.assertEqual({'env': '3.12'}, self.versions())
+        self.assertEqual(self.plan('env', '3.12'), self.select()['value'], 'the same download would fail again')
 
     def test_last_try_of_a_first_install_needs_only_pytorch(self):
         """The app shows what is missing better than an installation that stops."""
-        self.environment('.env-next', '3.10', NO_GPU)
-        self.assertEqual(self.plan('env', '3.10'), self.activate(python='3.10', fallback=False).get('value'))
-        self.assertEqual({'env': '3.10'}, self.versions())
+        self.environment('.env-next', '3.12', NO_GPU)
+        self.assertEqual(self.plan('env', '3.12'), self.activate(python='3.12', fallback=False).get('value'))
+        self.assertEqual({'env': '3.12'}, self.versions())
 
     def test_first_install_goes_on_without_llama_cpp(self):
         """It does not build on every computer, and the app works without it."""
@@ -172,9 +184,9 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
 
     def test_first_install_without_the_new_python_tries_the_older_one_once(self):
         chosen = self.confirm()
-        self.assertEqual(self.plan('.env-next', '3.10', again=True), chosen['value'])
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), chosen['value'])
         self.assertIn('Python 3.14 could not be downloaded', chosen['shown'])
-        self.assertIn('run Install again', self.confirm(python='3.10', fallback=False)['error'])
+        self.assertIn('run Install again', self.confirm(python='3.12', fallback=False)['error'])
 
     def test_test_version_of_python_is_not_the_real_one(self):
         """uv 0.8 offers a release candidate when it is asked for Python 3.14."""
@@ -286,7 +298,7 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
         """PyTorch then reports no card at all, and Pinokio reports the card."""
         self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
         chosen = self.activate()
-        self.assertEqual(self.plan('.env-next', '3.10', again=True), chosen['value'])
+        self.assertEqual(self.plan('.env-next', '3.12', again=True), chosen['value'])
         self.assertIn('could not use the GPU', chosen['shown'])
 
     def test_stop_also_ends_the_scripts_that_the_installer_started(self):
@@ -409,8 +421,8 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
             with self.subTest(broken=broken):
                 self.environment('.env-next', '3.14', broken)
                 self.assertTrue(self.activate()['value']['again'])
-                self.environment('.env-next', '3.10', broken)
-                self.assertIn('is not complete', self.activate(python='3.10', fallback=False)['error'])
+                self.environment('.env-next', '3.12', broken)
+                self.assertIn('is not complete', self.activate(python='3.12', fallback=False)['error'])
                 self.assertEqual({'env': '3.10'}, self.versions())
 
     def test_environment_without_pytorch_gets_no_packages_before_the_move(self):
@@ -576,24 +588,29 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
 
     def test_installer_follows_each_answer_and_goes_back_if_asked(self):
         steps = get_install_steps()
-        answers = ('venv', 'python', 'torch', 'older', 'fallback', 'again')
+        answers = ('venv', 'python', 'torch', 'fallback', 'again')
         self.assertEqual(set(answers), set(self.plan('env')))
-        self.assertEqual(['make-environment'], [step['id'] for step in steps if 'id' in step])
-        for method in ('select', 'confirm', 'activate'):
-            with self.subTest(method=method):
-                asked = [step.get('method') for step in steps].index(method)
-                step, answer, back = steps[asked:asked + 3]
-                self.assertEqual('python_environment.js', step['uri'])
-                self.assertNotIn('when', step)
-                if method != 'select':
-                    self.assertEqual({name: '{{local.%s}}' % name for name in ('venv', 'python', 'fallback')}, step['params'])
-                self.assertEqual({'method': 'local.set', 'params': {name: '{{input.%s}}' % name for name in answers}}, answer)
-                self.assertEqual({'when': '{{local.again}}', 'method': 'jump', 'params': {'id': 'make-environment'}}, back)
+        self.assertEqual(['make-app-environment', 'make-preparer-environment'], [step['id'] for step in steps if 'id' in step])
+        asked = [index for index, step in enumerate(steps) if step.get('uri') == 'python_environment.js']
+        self.assertEqual([(environment, method) for environment in ('app', 'preparer') for method in ('select', 'confirm', 'activate')],
+                         [(steps[index]['params']['environment'], steps[index]['method']) for index in asked])
+        for index in asked:
+            step, answer, back = steps[index:index + 3]
+            environment, method = step['params'].pop('environment'), step['method']
+            with self.subTest(environment=environment, method=method):
+                # Pinokio passes nothing on from a step that it skips, so the steps after it must not run either.
+                only = {} if environment == 'app' else {'when': '{{%s}}' % AMD}
+                again = ' && '.join([AMD] * bool(only) + ['local.again'])
+                self.assertEqual(only.get('when'), step.get('when'))
+                self.assertEqual({name: '{{local.%s}}' % name for name in ('venv', 'python', 'fallback')} if method != 'select'
+                                 else {'python': '{{local.python}}'} if only else {}, step['params'])
+                self.assertEqual({**only, 'method': 'local.set', 'params': {name: '{{input.%s}}' % name for name in answers}}, answer)
+                self.assertEqual({'when': '{{%s}}' % again, 'method': 'jump', 'params': {'id': f'make-{environment}-environment'}}, back)
 
     def test_installer_builds_in_the_selected_folder_and_then_activates_it(self):
         steps = get_install_steps()
         methods = [step.get('method') for step in steps]
-        make = [step.get('id') for step in steps].index('make-environment')
+        make = [step.get('id') for step in steps].index('make-app-environment')
         confirm, activate = methods.index('confirm'), methods.index('activate')
         create = steps[make]
         self.assertEqual("{{!exists('app/' + local.venv)}}", create['when'])
@@ -607,11 +624,6 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
         for step in steps[confirm + 3:activate]:
             params = step['params'].get('params', step['params'])
             self.assertEqual(('app', '{{local.venv}}'), (params['path'], params['venv']))
-        later = steps[activate + 3:]
-        self.assertNotIn('local.venv', json.dumps(later))
-        # preparer_env keeps its Python, so it keeps the PyTorch for that Python.
-        self.assertEqual([{'path': '.', 'venv': 'preparer_env', 'torch': '{{local.older}}'}],
-                         [step['params']['params'] for step in later if step['params'].get('uri') == 'torch.js'])
 
     def test_each_computer_has_its_row(self):
         for name, computers in COMPUTERS.items():
@@ -632,7 +644,7 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
         """uv installs parts that do not load together without an error (#3736)."""
         for name, (computer, *_) in COMPUTERS.items():
             row = get_computer(*computer)
-            for python, command in ((row['python'], row['torch']), ('3.10', row['older'])):
+            for python, command in ((row['python'], row['torch']), ('3.12', row['older'])):
                 with self.subTest(name=name, python=python):
                     parts = dict(re.findall(r' ([a-z-]+)==(\S+)', command))
                     torchvision, torchaudio, triton, newest = PYTORCH[parts.pop('torch')]
@@ -642,6 +654,14 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
                     self.assertEqual({'triton-rocm': triton} if row['name'] == 'Linux with an AMD card'
                                      else {'torchvision': torchvision}, parts)
                     self.assertEqual(1, len(set(re.findall(r'--index-url (\S+)', command))))
+
+    def test_each_readme_names_the_download_of_the_table(self):
+        sizes = {name: get_computer(*computers[0])['gigabytes'] for name, computers in COMPUTERS.items()}
+        amd = sizes.pop('Linux with an AMD card')
+        for file in ('README.md', 'README_ES.md', 'README_JA.md', 'README_CN.md'):
+            with self.subTest(file=file):
+                line, = re.findall(r'(?m)^- .*\d GB.*`preparer_env`.*$', (ROOT / file).read_text(encoding='utf-8'))
+                self.assertEqual([str(max(sizes.values())), str(amd)], re.findall(r'(\d+) GB', line))
 
     def test_rows_with_a_gpu_need_one(self):
         self.assertEqual({'Linux with an AMD card', 'NVIDIA RTX 50 card', 'NVIDIA card'},
@@ -660,26 +680,45 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
 
     def test_docker_image_leaves_out_what_a_move_makes(self):
         """They are large, and the image makes its own environment."""
-        self.assertLessEqual({'app/env/', 'app/.env-next/', 'app/.env-previous/', '.python/'},
+        self.assertLessEqual({'app/env/', 'app/.env-next/', 'app/.env-previous/', '.python/',
+                              'preparer_env/', '.preparer_env-next/', '.preparer_env-previous/'},
                              set((ROOT / '.dockerignore').read_text().splitlines()))
 
     def test_each_python_gets_one_version_of_each_package(self):
         """2.2.6 of numpy and 3.8.14 of spaCy have no build for Python 3.14."""
-        pins = re.findall(r'(?m)^([\w-]+)==([^\s;]+)(?:; python_version (<|>=) "3\.(\d+)")?$', (ROOT / 'app/requirements.txt').read_text())
         for minor, numpy, spacy, audioop in ((10, '2.2.6', '3.8.14', []), (12, '2.2.6', '3.8.14', []), (14, '2.3.5', '3.8.16', ['0.2.2'])):
-            with self.subTest(python=minor):
-                found = {name: [] for name, *_ in pins}
-                for name, version, side, limit in pins:
-                    if not side or (minor < int(limit)) == (side == '<'):
-                        found[name].append(version)
-                self.assertEqual(([numpy], [spacy], audioop), (found['numpy'], found['spacy'], found.pop('audioop-lts', [])))
-                self.assertEqual([], [name for name, versions in found.items() if len(versions) != 1])
+            for file, others in (('app/requirements.txt', ([spacy], audioop)), ('requirements-preparer.txt', ([], []))):
+                with self.subTest(python=minor, file=file):
+                    pins = re.findall(r'(?m)^([\w-]+)==([^\s;]+)(?:; python_version (<|>=) "3\.(\d+)")?$', (ROOT / file).read_text())
+                    found = {name: [] for name, *_ in pins}
+                    for name, version, side, limit in pins:
+                        if not side or (minor < int(limit)) == (side == '<'):
+                            found[name].append(version)
+                    self.assertEqual(([numpy], *others), (found['numpy'], found.get('spacy', []), found.pop('audioop-lts', [])))
+                    self.assertEqual([], [name for name, versions in found.items() if len(versions) != 1])
 
     def test_packages_wait_for_pytorch(self):
         """Without PyTorch, the packages would install one that does not fit the GPU."""
-        packages = next(step['params'] for step in get_install_steps()
+        for environment, constraints, installed in (
+                ('app', 'torch-constraints.txt', ['uv pip uninstall google-genai', 'uv pip install -r requirements.txt',
+                                                  'uv pip install qwen-tts==0.1.1']),
+                # One command: a second one can replace the numpy of the first (pytorch-metric-learning wants a newer one).
+                ('preparer', '../preparer_env/torch-constraints.txt',
+                 ['uv pip install -r ../requirements-preparer.txt -r ../requirements-diarization.txt'])):
+            with self.subTest(environment=environment):
+                self.check_packages_wait_for_pytorch(environment, constraints, installed)
+
+    def check_packages_wait_for_pytorch(self, environment, constraints, installed):
+        shutil.rmtree(self.root / 'site', ignore_errors=True)
+        shutil.rmtree(self.root / 'bin', ignore_errors=True)
+        (self.root / 'preparer_env').mkdir(exist_ok=True)
+        steps = get_install_steps()
+        make = [step.get('id') for step in steps].index(f'make-{environment}-environment')
+        packages = next(step['params'] for step in steps[make:]
                         if step.get('params', {}).get('venv') == '{{local.venv}}' and 'on' in step['params'])
-        command = packages['message']
+        command = packages['message'].replace('{{local.venv}}', '../preparer_env')
+        for name in ('UV_CONSTRAINT', 'PIP_CONSTRAINT'):
+            self.assertEqual(constraints, packages['env'][name].replace('{{local.venv}}', '../preparer_env'))
         self.assertNotRegex(command, '(?i)error:', 'Pinokio reads the echoed command as well')
         torch = self.root / 'site' / 'torch-9.9.dist-info'
         tools = self.root / 'bin'
@@ -692,7 +731,7 @@ esac""")):
             (tools / name).write_text(f'#!/bin/sh\n{body}\n')
             (tools / name).chmod(0o755)
         calls = self.root / 'calls'
-        calls.touch()
+        calls.write_text('')
 
         def run():
             return subprocess.run(['bash', '-c', command], cwd=self.app, capture_output=True, text=True, timeout=60,
@@ -705,7 +744,198 @@ esac""")):
         torch.mkdir(parents=True)
         (torch / 'METADATA').write_text('Metadata-Version: 2.1\nName: torch\nVersion: 9.9\n')
         self.assertEqual(0, run().returncode)
-        self.assertEqual('torch==9.9\n', (self.app / 'torch-constraints.txt').read_text())
-        self.assertEqual(['uv pip uninstall google-genai', 'uv pip install -r requirements.txt',
-                          'uv pip install qwen-tts==0.1.1', 'python ../tools/prepare_librosa_cache.py'],
-                         calls.read_text().splitlines())
+        self.assertEqual('torch==9.9\n', (self.app / constraints).read_text())
+        self.assertEqual([*installed, 'python ../tools/prepare_librosa_cache.py'], calls.read_text().splitlines())
+
+
+class PreparerEnvironmentMoveTests(EnvironmentCase):
+    """preparer_env moves like app/env and after it. Only its names, its packages and its program differ."""
+    environment_name = 'preparer'
+    working = dict.fromkeys((*PREPARER_STUBS, 'the Preparer', 'the GPU'), True)
+    LIVE, NEXT, PREVIOUS = '../preparer_env', '../.preparer_env-next', '../.preparer_env-previous'
+
+    def setUp(self):
+        super().setUp()
+        program = 'alexandria_preparer_rocm_compatible.py'
+        self.assertIn('argparse.ArgumentParser(', (ROOT / program).read_text(encoding='utf-8'), 'it prints "usage:"')
+        (self.root / program).write_text(
+            "import sys\nassert sys.argv[1:] == ['--help']\nprint('usage: preparer')")
+        self.environment('env', '3.14')
+
+    def select(self, python='3.14', before=''):
+        return self.call('select', {'python': python}, before)
+
+    def activate(self, before='', venv=NEXT, python='3.14', fallback=True, gpu='nvidia'):
+        return super().activate(before, venv, python, fallback, gpu)
+
+    def confirm(self, venv=NEXT, python='3.14', fallback=True):
+        return super().confirm(venv, python, fallback)
+
+    def versions(self):
+        """The environments of the Preparer. The one of the app never changes."""
+        self.assertEqual({'env': '3.14'}, super().versions())
+        return {folder.name: (folder / 'version').read_text() 
+                for folder in self.root.iterdir() if folder.is_dir() and 'preparer_env' in folder.name}
+
+    def test_new_installation_gets_the_python_of_the_app(self):
+        self.assertEqual(self.plan(self.NEXT, fallback=True), self.select()['value'])
+        self.environment(self.NEXT, '3.14')
+        self.assertEqual({'value': self.plan(self.LIVE), 'shown': ''},
+                         {name: value for name, value in self.activate().items() if name != 'log'})
+        self.assertEqual({'preparer_env': '3.14'}, self.versions())
+
+    def test_update_moves_the_old_one_and_keeps_it_until_the_next_update(self):
+        self.environment(self.LIVE, '3.10')
+        chosen = self.select()
+        self.assertEqual(self.plan(self.NEXT, fallback=True), chosen['value'])
+        for text in (chosen['log'], chosen['shown']):
+            for fact in ('moves the Preparer from Python 3.10 to Python 3.14', 'up to 1 GB'):
+                self.assertIn(fact, text)
+        self.assertEqual({'preparer_env': '3.10'}, self.versions())
+        self.environment(self.NEXT, '3.14')
+        self.assertEqual({'value': self.plan(self.NEXT, fallback=True), 'log': '', 'shown': ''}, self.confirm())
+        done = self.activate()
+        self.assertEqual(self.plan(self.LIVE), done['value'])
+        for fact in ('The Preparer now uses Python 3.14', ' in .preparer_env-previous until the next update'):
+            self.assertIn(fact, done['shown'])
+        self.assertEqual({'preparer_env': '3.14', '.preparer_env-previous': '3.10'}, self.versions())
+        self.assertEqual({'value': self.plan(self.LIVE), 'log': 'Removing .preparer_env-previous...\r\n', 'shown': ''}, self.select())
+        self.assertEqual({'preparer_env': '3.14'}, self.versions())
+
+    def test_preparer_never_gets_another_python_than_the_app(self):
+        """Its PyTorch would then be one more download, and the app has just refused the newer one."""
+        self.assertEqual(self.plan(self.NEXT, '3.12'), self.select('3.12')['value'], 'the app got the second try')
+        for version, app in (('3.10', '3.10'), ('3.10', '3.12'), ('3.14', '3.10')):
+            with self.subTest(preparer=version, app=app):
+                self.environment(self.LIVE, version)
+                self.assertEqual({'value': self.plan(self.LIVE, version), 'log': '', 'shown': ''}, self.select(app))
+                self.assertEqual({'preparer_env': version}, self.versions())
+                shutil.rmtree(self.root / 'preparer_env')
+
+    def test_move_that_fails_keeps_the_old_preparer_and_says_so(self):
+        self.environment(self.LIVE, '3.10')
+        for why, broken in (('is not complete', dict(self.working, torch=False)), ('could not use llama_cpp', {'llama_cpp': False}),
+                            ('could not use the Preparer', {'the Preparer': False})):
+            with self.subTest(why=why):
+                self.environment(self.NEXT, '3.14', dict(self.working, **broken))
+                kept = self.activate()
+                self.assertEqual(self.plan(self.LIVE, '3.10'), kept['value'])
+                for fact in (why, 'The Preparer keeps Python 3.10 and works as before', 'Update again'):
+                    self.assertIn(fact, kept['shown'])
+                self.assertEqual({'preparer_env': '3.10'}, self.versions())
+                # Only a missing llama_cpp or GPU waits, and only for the Preparer.
+                waits = 'llama_cpp' in why
+                self.assertEqual((waits, False), ((self.root / '.preparer_env-wait').exists(), (self.app / '.env-wait').exists()))
+                if waits:
+                    self.assertIn('delete the file .preparer_env-wait', kept['shown'])
+                    self.assertIn('delete the file .preparer_env-wait', self.select()['shown'])
+                    (self.root / '.preparer_env-wait').unlink()
+
+    def test_no_network_keeps_the_old_preparer(self):
+        self.environment(self.LIVE, '3.10')
+        self.assertIn('The Preparer keeps Python 3.10', self.confirm()['shown'])
+        self.assertEqual({'preparer_env': '3.10'}, self.versions())
+
+    def test_installation_without_a_preparer_says_that_the_app_works(self):
+        for call in (self.confirm, self.activate):
+            with self.subTest(method=call.__name__):
+                self.assertEqual(self.plan(self.NEXT, '3.12', again=True), call()['value'])
+                error = call(python='3.12', fallback=False)['error']
+                self.assertIn('The app works without the Preparer. Check the log above, then run Update again.', error)
+
+    def test_last_try_accepts_a_slow_preparer_but_not_an_incomplete_one(self):
+        """Without the GPU it uses the processor. Without a package it fails at the first book, and nobody reads why."""
+        self.environment(self.NEXT, '3.12', dict(self.working, ebooklib=False))
+        self.assertIn('could not use ebooklib. The app works without the Preparer.', self.activate(python='3.12', fallback=False).get('error', ''))
+        self.assertEqual({}, self.versions())
+        self.environment(self.NEXT, '3.12', dict(self.working, llama_cpp=False, **{'the GPU': False}))
+        self.assertEqual(self.plan(self.LIVE, '3.12'), self.activate(python='3.12', fallback=False).get('value'))
+
+    def test_full_disk_keeps_the_old_preparer(self):
+        """The app has its new environment by now, so only this one counts."""
+        self.environment(self.LIVE, '3.10', size=10, free=11)
+        chosen = self.select()
+        self.assertEqual(self.plan(self.LIVE, '3.10'), chosen['value'])
+        for fact in ('The Preparer keeps Python 3.10', 'needs 12 GB of free disk space', '11 GB are free'):
+            self.assertIn(fact, chosen['shown'])
+        self.assertEqual({'preparer_env': '3.10'}, self.versions())
+
+    def test_size_is_that_of_the_preparer(self):
+        self.environment(self.LIVE, '3.9')
+        (self.root / 'preparer_env/bin/python').write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        self.move_to_another_python()
+        for folder in (self.app / 'env', self.root / 'preparer_env'):
+            with open(folder / 'weights', 'wb') as sparse:
+                sparse.truncate(2 * 10**9)
+        self.assertIn('needs 3 GB of free disk space', self.select('9.9')['log'])
+
+    def test_free_space_is_that_of_the_disk_beside_the_preparer(self):
+        """The folder app can be a link to another disk."""
+        self.real_environment(self.LIVE, {'torch': '', 'shutil': (
+            'import types\n'
+            f'disk_usage = lambda path: types.SimpleNamespace(free=77e9 if path == {str(self.root)!r} else 0)\n')})
+        self.move_to_another_python()
+        self.assertIn('77 GB are free', self.select('9.9')['log'])
+
+    def test_stop_between_the_two_renames_brings_the_old_preparer_back(self):
+        self.environment(self.PREVIOUS, '3.10')
+        self.environment(self.NEXT, '3.14')
+        self.assertEqual(self.NEXT, self.select()['value']['venv'])
+        self.assertEqual({'preparer_env': '3.10'}, self.versions())
+
+    def test_leftover_that_cannot_go_is_named(self):
+        self.environment(self.NEXT, '3.14')
+        locked = "fs.promises.rm = async () => { throw new Error('in use') };"
+        self.assertEqual('Delete the folder .preparer_env-next, then run Update again.', self.select(before=locked)['error'])
+        self.environment(self.LIVE, '3.10')
+        self.assertIn('delete the folder .preparer_env-next and run Update again', self.select(before=locked)['shown'])
+
+    def test_each_package_the_program_and_the_gpu_count(self):
+        self.real_environment(self.LIVE, PREPARER_STUBS)
+        program = self.root / 'alexandria_preparer_rocm_compatible.py'
+        works = program.read_text()
+        for missing in (*PREPARER_STUBS, 'the Preparer', 'the GPU'):
+            with self.subTest(missing=missing):
+                stubs = {name: source for name, source in PREPARER_STUBS.items() if name != missing}
+                if missing == 'the GPU':
+                    stubs['torch'] = OLD_CARD
+                self.real_environment(self.NEXT, stubs)
+                program.write_text(works if missing != 'the Preparer' else
+                                   "import sys\nif '-next' in str(sys.path): raise SystemExit('cannot import name')\n" + works)
+                kept = self.activate()
+                self.assertIn('is not complete' if missing == 'torch' else f'could not use {missing}. ', kept['shown'])
+                self.assertFalse((self.root / '.preparer_env-next').exists())
+        self.real_environment(self.NEXT, PREPARER_STUBS)
+        self.assertIn('The Preparer now uses Python', self.activate()['shown'])
+
+    def test_steps_are_those_of_the_app_with_the_names_of_the_preparer(self):
+        steps = get_install_steps()
+        begin = [index for index, step in enumerate(steps) if step.get('method') == 'select']
+        app, preparer = steps[begin[0]:begin[0] + 14], steps[begin[1]:begin[1] + 14]
+        self.assertEqual([step['method'] for step in app], [step['method'] for step in preparer])
+        for own, step in zip(app, preparer, strict=True):
+            with self.subTest(method=step['method']):
+                self.assertTrue(step['when'].startswith('{{' + AMD), 'only this computer has preparer_env')
+                condition = own.get('when', '{{}}')[2:-2].replace("'env'", "'../preparer_env'").replace('app/env', 'app/../preparer_env')
+                self.assertEqual('{{' + ' && '.join(filter(None, [AMD, condition])) + '}}', step['when'])
+                params, expected = step['params'], own.get('params', {})
+                if step['method'] == 'shell.run':
+                    self.assertEqual('app', params['path'])
+                    # Built aside, an error leads to a sentence of python_environment.js. In place, it stops the script.
+                    stops = {'{{!local.fallback}}': "{{local.venv === '../preparer_env'}}", False: False}
+                    self.assertEqual([(event['event'], stops[event['break']]) for event in expected['on']],
+                                     [(event['event'], event['break']) for event in params['on']])
+                if own.get('id'):
+                    self.assertEqual({**expected, 'on': None}, {**params, 'on': None}, 'both use the same Python, in the same folder')
+        children = [step['params']['params'] for step in preparer if step['method'] == 'script.start']
+        self.assertEqual([{'path': 'app', 'venv': '{{local.venv}}', 'torch': '{{local.torch}}'},
+                          {'path': 'app', 'venv': '{{local.venv}}', 'constraints': '{{local.venv}}/torch-constraints.txt'}], children)
+        refresh = preparer[3]['params']
+        self.assertEqual(('../preparer_env', '../preparer_env/torch-constraints.txt'), (refresh['venv'], refresh['env']['UV_CONSTRAINT']))
+
+    def test_preparer_comes_after_everything_that_the_app_needs(self):
+        """If its part stops, the app and its whisper.cpp are complete."""
+        steps = get_install_steps()
+        begin = [index for index, step in enumerate(steps) if step.get('method') == 'select'][1]
+        self.assertEqual(['notify', 'notify'], [step['method'] for step in steps[begin + 14:]])
+        self.assertIn('build_whisper.py hip', json.dumps(steps[:begin]))

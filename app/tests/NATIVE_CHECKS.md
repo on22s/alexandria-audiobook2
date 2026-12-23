@@ -83,8 +83,9 @@ python tests/native_windows_junction_checks.py
 ```
 
 The first command also runs on other systems, where a symlink stands in for the
-junction. The second one refuses other hosts. Its four checks show what Windows
-reports, and which files the old check lost.
+junction. The second one refuses other hosts. Its six checks show what Windows
+reports, which files the old check lost, and that the preparer can keep its
+work folder on another drive, also after a file there was in use.
 
 ## Dialogue package cleanup
 

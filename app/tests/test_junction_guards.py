@@ -109,18 +109,98 @@ class LinkCheckTests(JunctionCase):
 class PreparerTests(JunctionCase):
     def test_a_new_run_keeps_the_dataset_behind_its_work_folder(self):
         dataset = self.make_folder('finished', {'metadata.jsonl': b'{}', 'sample_0001.wav': b'speech'})
-        before = get_files(dataset)
         work = self.make_junction(self.root / 'dataset_temp', dataset)
-        refusal = self.get_refusal(run_manifest.RunStateError, run_manifest.ensure_run_manifest, work, {}, fresh=True)
-        self.assertEqual(before, get_files(dataset))
-        self.assertIn('Work directory must not be a symlink or junction', refusal)
+        for name in ('metadata.jsonl', 'sample_0001.wav'):
+            before = get_files(dataset)
+            with self.subTest(files=sorted(before)):
+                refusal = self.get_refusal(run_manifest.RunStateError, run_manifest.ensure_run_manifest,
+                                           work, {}, fresh=True)
+                self.assertEqual(before, get_files(dataset))
+                self.assertIn('is a junction to a folder with a dataset that this tool cannot identify', refusal)
+            (dataset / name).unlink()
+
+    def test_a_work_folder_on_another_drive_works_from_start_to_end(self):
+        # The folder name is fixed, so a junction is the only way to move this large folder.
+        drive = self.make_folder('other_drive')
+        work = self.make_junction(self.root / 'dataset_temp', drive)
+        refused = (run_manifest.RunStateError, OSError)
+        for book in ({'content': 1}, {'content': 2}):
+            with self.subTest(book=book):
+                self.assertIsNone(self.get_refusal(refused, run_manifest.ensure_run_manifest, work, book, fresh=True))
+                (work / 'sample_0001.wav').write_bytes(b'speech')
+                self.assertIsNone(self.get_refusal(refused, run_manifest.ensure_run_manifest, work, book, fresh=False))
+                self.assertIn('sample_0001.wav', get_files(drive))
+                # The next run can also start after a stop in the middle.
+                self.assertIsNone(self.get_refusal(refused, run_manifest.ensure_run_manifest, work, book, fresh=True))
+                self.assertIsNone(self.get_refusal(refused, run_manifest.cleanup_run_artifacts, work, book))
+                self.assertEqual(USER_FILES, get_files(drive))
+        for path in (drive / 'takes/one.wav', drive / 'notes.txt'):
+            path.unlink()
+        (drive / 'takes').rmdir()
+        run_manifest.ensure_run_manifest(work, {}, fresh=True)
+        self.assertIsNone(self.get_refusal(refused, run_manifest.cleanup_run_artifacts, work, {}))
+        self.assertTrue(link_check.is_link_or_junction(work), 'The next book would use the first drive again.')
+
+    def test_a_file_in_use_does_not_make_the_run_a_foreign_dataset(self):
+        # Windows lists the manifest first. Without it, the next run would refuse its own old files.
+        old, new = {'content': 1}, {'content': 2}
+        real_iterdir, real_unlink = Path.iterdir, Path.unlink
+
+        def unlink(path, *args, **options):
+            if path.name == 'sample_0001.wav':
+                raise PermissionError('in use')
+            return real_unlink(path, *args, **options)
+
+        actions = (lambda: run_manifest.ensure_run_manifest(work, new, fresh=True),
+                   lambda: run_manifest.cleanup_run_artifacts(work, old))
+        for number, action in enumerate(actions):
+            with self.subTest(number=number):
+                drive = self.make_folder(f'drive-{number}', {})
+                work = self.make_junction(self.root / f'dataset_temp-{number}', drive)
+                run_manifest.ensure_run_manifest(work, old, fresh=True)
+                for name in ('asr_segments.json', 'sample_0001.wav', 'sample_0002.wav'):
+                    (work / name).write_bytes(b'old')
+                with patch.object(Path, 'iterdir', lambda path: iter(sorted(real_iterdir(path)))), \
+                     patch.object(Path, 'unlink', unlink):
+                    self.assertEqual('in use', self.get_refusal(PermissionError, action))
+                self.assertEqual({'.run_manifest.json', 'sample_0001.wav', 'sample_0002.wav'}, set(get_files(drive)))
+                self.assertIsNone(self.get_refusal(run_manifest.RunStateError, run_manifest.ensure_run_manifest,
+                                                   work, new, fresh=True))
+                self.assertEqual({'.run_manifest.json'}, set(get_files(drive)))
+
+    def test_a_work_folder_on_a_missing_drive_says_so(self):
+        drive = self.make_folder('drive', {})
+        work = self.make_junction(self.root / 'dataset_temp', drive)
+        drive.rmdir()
+        for fresh in (True, False):
+            with self.subTest(fresh=fresh):
+                self.assert_refused('is a junction to a folder that this tool cannot open',
+                                    (run_manifest.RunStateError, OSError),
+                                    run_manifest.ensure_run_manifest, work, {}, fresh=fresh)
+        self.assertTrue(os.path.lexists(work))
+
+    def test_a_work_folder_without_a_link_still_goes_away_after_a_run(self):
+        work = self.root / 'dataset_temp'
+        run_manifest.ensure_run_manifest(work, {}, fresh=True)
+        run_manifest.cleanup_run_artifacts(work, {})
+        self.assertFalse(work.exists())
+
+    def test_a_symlinked_work_folder_is_still_refused(self):
+        work, folder = self.root / 'dataset_temp', self.make_folder('empty', {})
+        try:
+            work.symlink_to(folder, target_is_directory=True)
+        except OSError:
+            self.assertEqual('win32', sys.platform)  # Windows without the right to make symlinks.
+            return
+        self.assert_refused('Work directory must not be a symlink', run_manifest.RunStateError,
+                            run_manifest.ensure_run_manifest, work, {}, fresh=True)
 
     def test_the_run_module_finds_the_check_without_the_app_folder(self):
-        work = self.make_junction(self.root / 'dataset_temp', self.make_folder('finished'))
+        work = self.make_junction(self.root / 'dataset_temp', self.make_folder('finished', {'metadata.jsonl': b'{}'}))
         kept = [entry for entry in sys.path if os.path.abspath(entry or '.') != str(REPO / 'app')]
         with patch.object(sys, 'path', kept), patch.dict(sys.modules):
             del sys.modules['link_check']
-            self.assert_refused('symlink or junction', (run_manifest.RunStateError, ImportError),
+            self.assert_refused('is a junction to a folder', (run_manifest.RunStateError, ImportError),
                                 run_manifest.ensure_run_manifest, work, {}, fresh=True)
 
     def test_the_check_does_not_change_the_file_numbers_of_a_run(self):
