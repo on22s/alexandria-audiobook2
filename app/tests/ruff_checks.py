@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import ruff_gate
+from tests.old_python_start import OLD_PYTHON_PROMISE
 from tests.test_support import get_isolated_git_environment
 
 
@@ -195,7 +196,7 @@ class RuffGateTests(unittest.TestCase):
                 self.assertIn("warn", line.lower())
 
     def test_app_still_starts_on_an_old_python_to_say_what_to_do(self):
-        """No run of CI covers 3.10. Without newer syntax, its user reads the notice of app/python_support.py."""
+        """Without newer syntax, the user of 3.10 reads the notice of app/python_support.py."""
         def get_errors(root, paths):
             # Ruff reports syntax that is too new for the target with any rule set.
             result = subprocess.run(["ruff", "check", "--isolated", "--no-cache", "--target-version", "py310",
@@ -203,9 +204,12 @@ class RuffGateTests(unittest.TestCase):
                                     cwd=root, capture_output=True, text=True)
             self.assertEqual("", result.stderr)
             return [line for line in result.stdout.splitlines() if "invalid-syntax" in line]
-        self.script.write_text('print(f"{chr(10)} {"new"}")\n', encoding="utf-8")
-        self.assertIn("added in Python 3.12", "".join(get_errors(self.root, ["tools/new file.py"])))
-        self.assertEqual([], get_errors(ruff_gate.ROOT, ["."]))
+        for version, source in (("3.11", "try:\n    print()\nexcept* OSError:\n    raise\n"),
+                                ("3.12", 'print(f"{chr(10)} {"new"}")\n')):
+            self.script.write_text(source, encoding="utf-8")
+            self.assertIn(f"added in Python {version}", "".join(get_errors(self.root, ["tools/new file.py"])),
+                          OLD_PYTHON_PROMISE + "This check must find newer syntax.")
+        self.assertEqual([], get_errors(ruff_gate.ROOT, ["."]), OLD_PYTHON_PROMISE)
 
     def test_repository_matches_baseline(self):
         result = ruff_gate.main()

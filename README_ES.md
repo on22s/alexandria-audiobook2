@@ -122,7 +122,7 @@ ayudarnos a depurar.
    - compila llama-cpp-python y whisper.cpp para tu GPU.
 4. Haz clic en **Start** y luego en **Open Web UI**.
 
-Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. Python 3.10 y 3.11 ya no se prueban ni reciben soporte. La app todavía arranca con ellos y muestra un aviso, pero una versión posterior necesitará Python 3.12 o más reciente. Si la tuya tiene un Python más antiguo, el próximo **Update** la pasa al nuevo:
+Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. Python 3.10 y 3.11 ya no se prueban ni reciben soporte. La app todavía arranca con ellos y muestra un aviso. La versión que tienes ahora seguirá arrancando. Solo una versión publicada después del 28 de febrero de 2027 podría necesitar Python 3.12 o más reciente. Si tu instalación tiene un Python más antiguo, el próximo **Update** la pasa al nuevo:
 
 - El instalador crea un entorno nuevo junto al antiguo, lo comprueba y después intercambia los dos. La comprobación inicia la app y hace un cálculo en tu GPU. Si la actualización se detiene o la comprobación falla, la app conserva el entorno antiguo. Inicia la app como siempre o ejecuta **Update** otra vez.
 - Linux con una tarjeta AMD tiene un segundo entorno, `preparer_env`, para el Preparer. La actualización lo cambia de la misma manera, después de la app. Si esta parte falla, la app funciona y el Preparer conserva su entorno antiguo. El antiguo queda en `.preparer_env-previous` hasta la próxima actualización. Antes de instalar una versión anterior de la app, vuelve también a este entorno: borra `preparer_env` y cambia el nombre de `.preparer_env-previous` a `preparer_env`.
@@ -135,7 +135,7 @@ Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. 
 
 Si la comprobación falla en una instalación nueva, el instalador lo intenta una vez más, con Python 3.12 y un PyTorch más antiguo. En un Mac con chip Intel, el segundo intento usa las mismas versiones que el primero.
 
-Si instalaste la app en Windows sin Pinokio, consulta [los comandos para pasar a Python 3.14](README.md#windows-without-pinokio-move-to-python-314) (en inglés). Después de `git pull`, la app todavía arranca con Python 3.10 y 3.11, pero ya no se prueban ni reciben soporte.
+Si instalaste la app en Windows sin Pinokio, consulta [los comandos para pasar a Python 3.14](README.md#windows-without-pinokio-move-to-python-314) (en inglés). Después de `git pull`, la app todavía arranca con Python 3.10 y 3.11, pero ya no se prueban ni reciben soporte. Una versión publicada después del 28 de febrero de 2027 podría necesitar Python 3.12 o más reciente.
 
 Después de cada `git pull` posterior, detén la app y ejecuta [los comandos de actualización del final de esa sección](README.md#windows-without-pinokio-move-to-python-314) (en inglés).
 

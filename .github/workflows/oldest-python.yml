@@ -5,7 +5,7 @@ name: oldest Python tests
 # run is on 3.14, which new installations get. A pull request runs these jobs only
 # when it touches what an interpreter change depends on; main always runs them.
 # app/python_support.py has the same number. The app still starts on 3.10, to
-# say what to do, and no run covers that.
+# say what to do. old-python-start.yml covers that, and no test runs there.
 on:
   pull_request:
     paths:

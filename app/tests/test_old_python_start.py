@@ -1,0 +1,135 @@
+"""The parts of old_python_start.py that decide what the job on Python 3.10 looks at. The job itself runs the rest."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+import python_support
+from tests import old_python_start
+
+ROOT = old_python_start.ROOT
+
+
+class OldPythonStartTests(unittest.TestCase):
+    def test_it_finds_the_files_that_the_app_loads_and_starts(self):
+        files = {path.relative_to(ROOT).as_posix() for path in old_python_start.get_app_files()}
+        self.assertLessEqual({'app/app.py', 'app/core.py', 'app/python_support.py', 'app/routers/voicelab.py',
+                              # Started: by a bare name, with a folder, from a table, and by a file that is itself started.
+                              'app/train_lora.py', 'app/three_pass_generate.py', 'tools/voice_lab/voice_profiler.py',
+                              'app/experiments/_ecapa_batch.py', 'alexandria_preparer_rocm_compatible.py', 'llm_enricher.py',
+                              'app/pcm_mux_worker.py'}, files)
+        self.assertGreater(len(files), 350)
+        # The tools of a developer may need a newer Python.
+        self.assertFalse(files & {'app/ruff_gate.py', 'app/verify_release.py', 'app/update_test_inventory.py'})
+
+    def load(self, **sources):
+        """Load an app with these files in another process, and return what it prints: the skipped packages or the error."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'app').mkdir()
+            for name, source in sources.items():
+                (root / f'app/{name}.py').write_text(source, encoding='utf-8')
+            script = ('import sys\nfrom pathlib import Path\nfrom tests.old_python_start import get_app_files, load_modules\n'
+                      'root = Path(sys.argv[1])\nprint(sorted(load_modules(get_app_files(root), root)))')
+            done = subprocess.run([sys.executable, '-c', script, str(root)], cwd=old_python_start.APP, capture_output=True, text=True, timeout=60)
+        self.assertEqual(not done.stdout, bool(done.returncode), done.stderr)
+        return done.stdout or done.stderr
+
+    def test_only_a_known_package_may_be_missing(self):
+        self.assertEqual('[]\n', self.load(app='import json, later', later='import ast'))
+        self.assertEqual("['msvcrt']\n" if sys.platform != 'win32' else '[]\n', self.load(app='def lock():\n    import msvcrt'))
+        for source, error in (('import package_of_nobody', 'package_of_nobody'),
+                              # Known, but then this file and all that need it would be left out.
+                              ('import mlx', 'mlx'),
+                              ('try:\n    import package_of_nobody\nexcept ImportError:\n    pass', 'package_of_nobody'),
+                              ('from datetime import name_of_nobody', 'name_of_nobody'),
+                              ('raise SystemExit("too old")', 'line 1, stops the app while it loads: too old'),
+                              ('raise SystemExit(0)', 'line 1, stops the app while it loads: 0'),
+                              ('print(name_of_nobody)', 'name_of_nobody')):
+            for name in ('imported', 'started'):
+                with self.subTest(source=source, name=name):
+                    found = self.load(app='def later():\n    import imported\n    run("started.py")',
+                                      **{'imported': '', 'started': '', name: source})
+                    self.assertIn('Traceback', found)
+                    self.assertIn(error, found)
+                    self.assertIn(f'{name}.py', found)
+        self.assertRegex(self.load(app='import later', later='\nraise SystemExit("too old")'), r'\nRuntimeError: .*later\.py, line 2, stops')
+
+    def test_code_that_asks_for_the_version_first_can_use_a_newer_name(self):
+        code = 'import sys\nif sys.version_info >= (3, 99):\n    from datetime import name_of_nobody\nelse:\n    import ast'
+        for source in (code, 'def later():\n    ' + code.replace('\n', '\n    ')):
+            with self.subTest(source=source):
+                self.assertEqual('[]\n', self.load(app=source))
+        # The wrong way round, the file itself does not load.
+        self.assertIn('name_of_nobody', self.load(app='import sys\nif sys.version_info < (3, 99):\n    from datetime import name_of_nobody'))
+
+    def test_a_file_that_the_finder_does_not_know_is_an_error(self):
+        found = self.load(app='import importlib\nimportlib.import_module("hid" + "den")', hidden='')
+        self.assertRegex(found, r'The app loads .*hidden\.py, and get_app_files does not find it')
+
+    def test_the_list_of_missing_packages_names_only_what_a_file_can_use(self):
+        files = old_python_start.get_app_files()
+        used = {name.partition('.')[0] for file in files for _, names in old_python_start.get_imports(file) for name in names}
+        self.assertEqual(set(), set(old_python_start.NOT_INSTALLED) - used)
+        # A file may fail to load only if it needs one of these packages to load at all.
+        for name in old_python_start.NOT_LOADED:
+            file, = (path for path in files if path.name == name)
+            needed = {name for statement, names in old_python_start.get_imports(file) if not statement.col_offset for name in names}
+            self.assertTrue(needed & set(old_python_start.NOT_INSTALLED), file)
+        requirements = (ROOT / 'app/requirements.txt').read_text(encoding='utf-8')
+        installed = {name.lower().replace('-', '_') for name in re.findall(r'(?m)^([\w-]+)\s*[=<>@;]', requirements)}
+        self.assertIn('transformers', installed)
+        self.assertEqual(set(), set(old_python_start.NOT_INSTALLED) & installed)
+
+    def test_a_problem_makes_the_job_fail(self):
+        for part, finder in (('app', 'get_problems_of_running_app'), ('names', 'get_newer_names')):
+            for problems in ([], ['a problem']):
+                with self.subTest(part=part, problems=problems), patch.object(old_python_start, finder, return_value=problems), \
+                        patch.object(python_support, 'get_unsupported_python', return_value={'version': '3.10'}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(bool(problems), bool(old_python_start.main(part)))
+                    self.assertEqual(bool(problems), 'a problem' in output.getvalue())
+
+    def test_the_job_says_why_it_exists_and_runs_every_part(self):
+        for fact in (python_support.LAST_DAY_OF_OLDER_PYTHON, '/issues/3923', 'Only the owner, on22s'):
+            self.assertIn(fact, old_python_start.OLD_PYTHON_PROMISE)
+        path = ROOT / '.github/workflows/old-python-start.yml'
+        job, = yaml.safe_load(path.read_text(encoding='utf-8'))['jobs'].values()
+        steps = [step for step in job['steps'] if 'run' in step]
+        self.assertEqual(['modules', 'app', 'names'], re.findall(r'-m tests\.old_python_start (\w+)', '\n'.join(step['run'] for step in steps)))
+        self.assertEqual('failure()', steps[-1]['if'], 'the last step says why the job exists')
+        self.assertNotIn('continue-on-error', path.read_text(encoding='utf-8'))
+        done = subprocess.run([sys.executable, *re.fullmatch(r'/usr/bin/python3 (-c) "(.*)"', steps[-1]['run']).groups()],
+                              cwd=old_python_start.APP, capture_output=True, text=True, timeout=60, check=True)
+        promise, _, hint = done.stdout.rstrip('\n').partition('%0A')
+        self.assertEqual(f'::error title=The app must start on Python 3.10::{old_python_start.OLD_PYTHON_PROMISE}', promise)
+        for fact in ('If this pull request changes nothing of that kind', '"Successfully installed"', 'the last green run'):
+            self.assertIn(fact, hint)
+        # A pull request that changes one of these files cannot skip the job. PyYAML reads the key "on" as True.
+        paths = yaml.safe_load(path.read_text(encoding='utf-8'))[True]['pull_request']['paths']
+        self.assertLessEqual({'**.py', 'app/tests/old_python_start.py', 'app/requirements.txt', 'app/constraints-fastapi.txt',
+                              '.github/workflows/old-python-start.yml'}, set(paths))
+        self.assertEqual(['!app/tests/**'], [name for name in paths if name.startswith('!')])
+        # pip prints that line only without --quiet.
+        self.assertNotRegex(steps[0]['run'], r'(?m)pip install.* (-q|--quiet)')
+        # tests.yml pins the same ty.
+        versions = {version for file in path.parent.glob('*.yml')
+                    for version in re.findall(r'\bty(?:@|==)([\d.]+)', file.read_text(encoding='utf-8'))}
+        self.assertEqual(1, len(versions), versions)
+
+    def test_a_supported_python_is_an_error(self):
+        """Without this, a wrong version in the workflow would pass and prove nothing."""
+        done = subprocess.run([sys.executable, '-c', 'import sys\nsys.version_info = (3, 12, 0)\nfrom tests import old_python_start\n'
+                               'sys.exit(old_python_start.main("app"))'], cwd=old_python_start.APP, capture_output=True, text=True, timeout=60)
+        self.assertEqual((1, 'Python 3.12 is supported. This check is for an older one.\n'), (done.returncode, done.stderr))
+
+
+if __name__ == '__main__':
+    unittest.main()
