@@ -96,7 +96,9 @@ class SuggestionAudioInvalidationTests(unittest.TestCase):
                     hero = json.loads((root / 'voices.json').read_text())['Hero']
                     for key in ('alias_of', 'alias', 'version_timeline'):
                         self.assertNotIn(key, hero)
-                    self.assertEqual(extra.get('versions'), hero.get('versions'))   # history kept
+                    # History kept: the version played with the random seed of the card (#3746).
+                    kept = {key: {**value, 'seed': -1} for key, value in extra['versions'].items()} if 'versions' in extra else None
+                    self.assertEqual(kept, hero.get('versions'))
                     saved = json.loads((root / 'voices.json').read_text())
                     self.assertEqual('Hero', tts.get_resolved_speaker('Hero', saved))
                     self.assertEqual('new', tts.voice_config_for_chunk(saved, 'Hero', 0)['Hero']['adapter_id'])
