@@ -1,0 +1,75 @@
+name: start on Python 3.10
+
+# The app must start on Python 3.10 and 3.11 up to and including the day in
+# app/python_support.py (#3923). This job installs it on 3.10, loads every file
+# that the app uses, and opens its page. It is the one job below the oldest
+# supported Python. It proves that the app starts, and no test runs here.
+#
+# Nothing here reads the date. The pull request that ends Python 3.10 removes
+# this file. There is no job for 3.11, which lies between this one and the 3.12
+# of oldest-python.yml.
+#
+# A run takes three to four minutes (an estimate). The pip cache would save less
+# than one, and its 0.6 GB would push out the caches of the required jobs.
+on:
+  pull_request:
+    paths:
+      - '**.py'
+      - '!app/tests/**'
+      - app/tests/__init__.py
+      - app/tests/old_python_start.py
+      - app/requirements.txt
+      - app/constraints-fastapi.txt
+      - .github/workflows/old-python-start.yml
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: old-python-start-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  old-python-start:
+    name: old-python-start
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      # The commands of the README for an environment of your own. Three things
+      # differ. PyTorch is the build for the CPU, and 2.14.1 is the last one
+      # for Python 3.10. The pip of 3.10 cannot read PyTorch's own index, so
+      # it needs an update. Not here: llama_cpp, the packages of the Preparer
+      # and of the other separate environments, and ffmpeg.
+      - name: Install the app
+        run: |
+          python -m venv env
+          env/bin/python -m pip install --upgrade pip
+          env/bin/python -m pip install torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          env/bin/python -m pip install -r requirements.txt
+          env/bin/python -m pip install --no-deps qwen-tts==0.1.1
+          env/bin/python ../tools/prepare_librosa_cache.py
+      - name: Load every file of the app
+        run: env/bin/python -m tests.old_python_start modules
+      - name: Start the app and open its page
+        run: env/bin/python -m tests.old_python_start app
+      # Last, because the errors of the other steps say more.
+      - name: Look for names that Python 3.10 does not have
+        run: |
+          python -m pip install ty==1.0.0
+          python -m tests.old_python_start names
+      # The Python of the runner, because a change can stop 3.10 here too.
+      # GitHub shows %0A as a new line.
+      - name: Say why this check exists
+        if: failure()
+        run: /usr/bin/python3 -c "from tests.old_python_start import NEW_RELEASE_HINT, OLD_PYTHON_PROMISE; print('::error title=The app must start on Python 3.10::' + OLD_PYTHON_PROMISE + '%0A' + NEW_RELEASE_HINT)"

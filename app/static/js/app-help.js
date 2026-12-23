@@ -359,6 +359,7 @@
 
         const ACTION_HELP = {
             'openScriptWorkspace': 'Open Script to choose a source or review its publication status. No generation starts.',
+            'openUnsupportedPythonNotice': 'Open the notice about the old Python version. Your installed Alexandria keeps working after that day. Only a later update may need a newer Python.',
             'editorWaveformSeek': 'Seek within the selected saved take by clicking or dragging. Left/Right moves five seconds; Home/End moves to the boundaries. This does not regenerate audio.',
             'openBasicWorkflowControl': 'Open the existing Voices or Result controls. This does not copy settings, save changes or start generation.',
             'refreshScriptIngestFacts': 'Read the active source, validated roster and script comparison again. Unknown or stale evidence stays unverified; this starts no model task.',
@@ -896,7 +897,7 @@
             if (handler.includes("'chapter-preset-import'")) { return t('help.item.chapter-preset-import', 'Choose a JSON file containing chapter filename presets to import.', {}, locale); }
             if (handler.includes("'lora-comparison-panel'")) { return t('help.item.lora-comparison-close', 'Close the adapter comparison or listening-review panel.', {}, locale); }
             if (handler.includes("'stale-build-banner'")) { return t('help.item.stale-build-dismiss', 'Dismiss the notice about changed app files without reloading the page.', {}, locale); }
-            if (handler.includes("'unsupported-python-banner'")) { return t('help.item.unsupported-python-dismiss', 'Close the notice about the old Python version until the page loads again.', {}, locale); }
+            if (handler.includes("'unsupported-python-banner'")) { return t('help.item.unsupported-python-dismiss', 'Close the notice about the old Python version. The yellow badge under the build number opens it again.', {}, locale); }
             if (control.hasAttribute('data-config-save-action')) { return t('help.item.config-save-action', 'Save the current app configuration.', {}, locale); }
             if (control.dataset.bsDismiss === 'modal') { return t('help.item.modal-dismiss', 'Close this dialog without confirming its pending action.', {}, locale); }
             if (control.dataset.bsDismiss === 'toast') { return t('help.item.toast-dismiss', 'Dismiss this notification.', {}, locale); }

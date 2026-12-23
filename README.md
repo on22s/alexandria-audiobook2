@@ -122,7 +122,7 @@ explains how you can help us debug.
    - builds llama-cpp-python and whisper.cpp for your GPU.
 4. Click **Start**, then **Open Web UI**.
 
-Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. Python 3.10 and 3.11 are no longer tested or supported. The app still starts with them and shows a notice, but a later version will need Python 3.12 or newer. If your installation has an older Python, the next **Update** moves it:
+Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. Python 3.10 and 3.11 are no longer tested or supported. The app still starts with them and shows a notice. The version that you have now keeps starting. Only a version released after February 28, 2027 may need Python 3.12 or newer. If your installation has an older Python, the next **Update** moves it:
 
 - The installer builds a new environment beside the old one, checks it, and then swaps the two. The check starts the app and calculates on your GPU. If the update stops or the check fails, the app keeps the old environment. Start the app as usual, or run **Update** again.
 - Linux with an AMD card has a second environment, `preparer_env`, for the Preparer. The update moves it in the same way, after the app. If this part fails, the app works, and the Preparer keeps its old environment. The old one stays in `.preparer_env-previous` until the next update. Before you install an older version of the app, go back to this one too: delete `preparer_env`, and rename `.preparer_env-previous` to `preparer_env`.
@@ -166,7 +166,7 @@ docker compose up --build
 
 ### Windows without Pinokio: move to Python 3.14
 
-This section is for an installation that you made yourself with `python -m venv`. Nothing moves it for you. Python 3.10 and 3.11 still start the app after `git pull`, but they are no longer tested or supported, and a later version will need Python 3.12 or newer. On Linux or a Mac, make the new environment in the same way. The table in `python_environment.js` has the PyTorch versions for each kind of computer.
+This section is for an installation that you made yourself with `python -m venv`. Nothing moves it for you. Python 3.10 and 3.11 still start the app after `git pull`, but they are no longer tested or supported. A version released after February 28, 2027 may need Python 3.12 or newer. On Linux or a Mac, make the new environment in the same way. The table in `python_environment.js` has the PyTorch versions for each kind of computer.
 
 1. Install Python 3.14 from [python.org](https://www.python.org/downloads/windows/). Do not use 3.14.1, because torchvision does not support it.
 2. Stop the app.
