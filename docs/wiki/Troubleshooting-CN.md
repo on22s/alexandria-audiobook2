@@ -17,7 +17,7 @@ README 的 [Troubleshooting](../../README.md#troubleshooting) 一节覆盖启动
 
 加载或保存一本书会一起替换好几个文件。应用会为每次切换记一份事务日志（journal），所以切换被打断时（崩溃、断电、磁盘满），下次打开这本书时应用会把它做完或撤销。通常你根本察觉不到。
 
-如果书的文件和事务日志对不上，比如另一个程序在切换途中改了某个文件，应用不会去猜哪个版本才对。它会拒绝打开这本书，并在 Home 页告诉你该试哪些命令。在 Alexandria 文件夹里用应用的 Python 运行：
+如果书的文件和事务日志对不上，比如另一个程序在切换途中改了某个文件，应用不会去猜哪个版本才对。它会拒绝打开这本书，并在**工作区**告诉你该试哪些命令。在 Alexandria 文件夹里用应用的 Python 运行：
 
 ```bash
 python app/book_state_recovery.py inspect --hash
@@ -30,7 +30,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - `quarantine --accept-current-files` 是最后手段。它把书的文件原样保留，把事务日志和工作文件夹移到一个 `.book-switch-quarantine-*` 文件夹里。不会删除任何东西。
 - 如果应用提示事务日志来自旧版本，请用 `migrate-legacy --trust-journal-hashes`。
 
-在确定没有切换正在进行之前，不要动任何 `.book-switch-*` 文件夹。崩溃在事务日志写入之前留下的文件夹不会被自动清理，所以等书能正常打开后，你可以自己删掉它。每种崩溃状态、Home 页上的摘要和退出码，见[书的保存与切换被中断](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
+在确定没有切换正在进行之前，不要动任何 `.book-switch-*` 文件夹。崩溃在事务日志写入之前留下的文件夹不会被自动清理，所以等书能正常打开后，你可以自己删掉它。每种崩溃状态、**工作区**上的摘要和退出码，见[书的保存与切换被中断](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
 
 ## 脚本生成
 
@@ -102,7 +102,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 - 检查配置路径上的参考音频存在。
 - 参考文本必须是音频的确切文字稿。
-- 使用干净的 5–15 秒音频；短于约 7 秒的参考会得到不稳定的声音。
+- 使用干净的 3–30 秒音频（建议 7–15 秒以保持稳定；短于约 7 秒的参考会得到不稳定的声音，短于 3 秒或长于 30 秒会被拒绝）。
 - 确认设计的声音已经**保存**，而不只是预览过。
 
 ### 找不到 LoRA 适配器
@@ -167,7 +167,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### 音频质量
 
-- 克隆时使用干净的 5–15 秒参考。
+- 克隆时使用干净的 3–30 秒参考（建议 7–15 秒以保持稳定）。
 - 为 Custom 声音换一个 seed（或留空以随机）。
 - 检查指令：自相矛盾的指令，或描述身体而非声音的指令，会降低质量。描述声音本身的词（"deep"、"raspy"）会和选定的声音打架；身份锚点会去掉它们。
 - 对 LoRA 声音，确认训练数据有情绪多样性。

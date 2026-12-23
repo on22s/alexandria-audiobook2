@@ -191,7 +191,7 @@ El entrenador sigue el método oficial de fine-tuning de Qwen3-TTS:
 
 ## Probar y promocionar una voz
 
-1. El adaptador aparece en **Trained Models** en la pestaña Training.
+1. El adaptador aparece en **Adaptadores entrenados** en la pestaña Entrenamiento.
 2. Haz clic en **Generate** para probarlo con tu propio texto e instrucción.
 3. Las vistas de comparación y **blind review** te dejan escuchar frente a la voz actual sin
    saber cuál es cuál. Promocionar conserva la versión anterior, con un recibo, así que se puede revertir.

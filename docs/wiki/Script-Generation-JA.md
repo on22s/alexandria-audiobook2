@@ -6,11 +6,12 @@ LLM は本を、話者と演技指示を持つ行の一覧に変換します。
 
 ## 処理の流れ
 
-1. Script で `.txt`、`.md`、`.epub` をアップロードします。EPUB はプレーンテキストに変換されます。
+1. Script で `.txt`、`.md`、`.epub`、または対応する `.docx`（一括処理は `.txt`、`.md`、`.epub`）をアップロードします。EPUB と DOCX はプレーンテキストに変換されます。
 2. **Generate Annotated Script** は 3 段階で処理します。
    - **Split**：地の文と会話に分割。Setup の **Step 1: dialogue detection** で **Auto**（推奨。明確に分割でき検査を通るときは引用符、そうでなければモデル。公開した結果はすべてこの設定です）、**Quote marks only**（モデル不使用）、**Quote-aware**（地の文中の引用語を地の文のまま扱う）、**Model only**（常にモデル）を選べます。
    - **Attribute**：登場人物一覧と前後の文章を使い、会話の話者を決定。
    - **Instruct**：各行に演技指示を追加。
+   - 現在の本で括弧だけの段落（`[...]`、`<...>`、`《...》`、`【...】`）の扱いを変えるには、セットアップで**エキスパート設定**をオンにして**台本戦略**を開き、**括弧だけの段落**を設定します（地の文、会話、`SYSTEM` 音声、およびステップ 1 で任意の行を `SYSTEM` にする設定）。
 3. 必要に応じて **Review** で間違いを修正します。
 4. Voices に各話者の声のカードが作られます。
 
@@ -81,7 +82,7 @@ Setup で **Base URL**、**API Key**、**Model Name** を設定します。ロ�
 
 ## プロンプト
 
-`app/` の `default_prompts_segment.txt`、`default_prompts_attribute.txt`、`default_prompts_instruct.txt`、`review_prompts.txt` にあります。システムメッセージ、`---SEPARATOR---`、`{roster}` と `{batch}` を含むユーザーメッセージで構成されます。
+3 段階のプロンプトは `app/default_prompts_segment.txt`、`app/default_prompts_attribute.txt`、`app/default_prompts_instruct.txt`、レビュー用はリポジトリ直下の `review_prompts.txt` にあります。システムメッセージ、`---SEPARATOR---`、`{roster}` と `{batch}` を含むユーザーメッセージで構成されます。
 
 Setup でバリアントを選び、**Save as preset** で変更を保存します。**What the model will see** は第 2 段階の正確なメッセージ、**Reset to Defaults** は再起動なしの再読み込みです。プロンプト変更後の結果やアダプターの相性は、元の条件と区別してください。[プロンプトとアダプター](Prompts-and-Adapters-JA.md)に詳細があります。
 

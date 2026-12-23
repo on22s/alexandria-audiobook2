@@ -29,18 +29,23 @@ en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
   `GET /api/status/<task>` hasta que `running` sea false, o `GET /api/status/eta` para el progreso y el
   tiempo restante de lo que esté en ejecución.
 
-Nombres de tarea que puedes sondear:
+Nombres de tarea que puedes sondear (llama a `GET /api/status` para listar dinámicamente los 30 nombres registrados):
 
 | tarea | la inicia |
 |---|---|
-| `script` | generar un guion |
+| `script` / `batch_script` | generar un guion / varios |
 | `review` / `batch_review` | revisar un guion / varios |
-| `nicknames` | encontrar apodos |
+| `nicknames` / `cast_list` | encontrar apodos / construir el reparto |
 | `persona` | generar personas |
 | `voices` | sugerir voces LoRA |
 | `audio` | renderizar audio |
-| `audacity_export` / `chapter_export` | exportaciones |
-| `drift_check` | Check Voices |
+| `audacity_export` / `chapter_export` / `m4b_export` | exportaciones a Audacity, capítulos y M4B |
+| `readalong_sidecar` / `readaloud_epub` | sidecar de lectura sincronizada / EPUB 3 |
+| `drift_check` / `outlier_check` | Comprobar voces / escaneo acústico de valores atípicos |
+| `speaker_review` / `speech_verification` | revisión de etiquetas de hablante / verificación de voz |
+| `word_timing` | tiempos por palabra y análisis de intervalos entre frases |
+| `report_explanation` | Explicar este informe |
+| `llm_test` / `lmstudio_optimize` | Probar conexión / optimización de LM Studio |
 | `lora_training` / `lora_test` | entrenar / probar un adaptador de voz |
 | `voice_design` | vistas previas de Voice Designer |
 | `dataset_builder` | generación por lotes del Dataset Builder |
@@ -209,7 +214,7 @@ curl -X POST http://127.0.0.1:4200/api/scripts/load \
   -H "Content-Type: application/json" -d '{"name": "my-novel"}'
 
 # read-only: an interrupted save or switch, set-aside evidence, and the
-# recovery commands (the app shows the same summary on its Home page)
+# recovery commands (the app shows the same summary in Workspace)
 curl http://127.0.0.1:4200/api/book/recovery
 ```
 
@@ -479,7 +484,7 @@ arrendamiento privado de cierre propio con el tiempo de palabra, así que un pro
 
 El Deshacer del Editor usa el `undo_token` devuelto por `DELETE /api/chunks/{index}`.
 Envía ese token, el objeto `deleted` devuelto como `chunk` y el `at_index` original
-a `POST /api/chunks/restore` en 60 segundos. Un recibo puede restaurar
+a `POST /api/chunks/restore` en 1,800 segundos (30 minutos). Un recibo puede restaurar
 solo su borrado original en la misma generación de libro activa, una vez; las solicitudes obsoletas,
 modificadas o repetidas devuelven 409.
 

@@ -39,22 +39,22 @@
 
 | Voices 页里的类型 | 模型 | 最适合 | 是否批量 |
 |---|---|---|---|
-| **Custom Voice** | CustomVoice | 旁白和主要角色 | 是 |
-| **Built-in Voice** | Base + 随附的 LoRA | 现成的训练声音，无需自己训练 | 是 |
-| **Voice Clone** | Base | 需要一个特定声音的角色 | 是 |
-| **LoRA Voice** | Base + 你的 LoRA | 需要独特、持久声音的常驻角色 | 是 |
-| **Voice Design** | VoiceDesign | 只有 1–3 行的次要角色 | 否——逐行 |
-| **Together** | 各成员自己的声音 | 一组人同时说话 | — |
+| **自定义声音** | CustomVoice | 旁白和主要角色 | 是 |
+| **内置 LoRA 声音** | Base + 随附的 LoRA | 现成的训练声音，无需自己训练 | 是 |
+| **克隆声音** | Base | 需要一个特定声音的角色 | 是 |
+| **LoRA 声音** | Base + 你的 LoRA | 需要独特、持久声音的常驻角色 | 是 |
+| **声音设计** | VoiceDesign | 只有 1–3 行的次要角色 | 否——逐行 |
+| **角色合声** | 各成员自己的声音 | 一组人同时说话 | — |
 
 ## 选择类型
 
 ```
 Is this a main character with many lines?
 ├─ Yes → Do you need a voice other than the 9 built-in ones?
-│        ├─ Yes → LoRA Voice (train one) or Built-in Voice (use a shipped one)
-│        └─ No  → Custom Voice
+│        ├─ Yes → LoRA voice (train one) or Built-in LoRA voice (use a shipped one)
+│        └─ No  → Custom voice
 └─ No  → Does the character have more than 3–4 lines?
-         ├─ Yes → Voice Clone (save a designed voice and use it as the reference)
+         ├─ Yes → Clone voice (save a designed voice and use it as the reference)
          └─ No  → Voice Design (no setup needed)
 ```
 
@@ -74,7 +74,7 @@ Is this a main character with many lines?
 1. 语言模型阅读每个说话人的样本行。
 2. 它写出一段声音描述（"A gruff middle-aged man with a deep, gravelly voice"）和一句示例句子。
 3. VoiceDesign 模型根据每段描述渲染参考音频。
-4. 每个说话人被分配那段音频作为 **Voice Clone**。
+4. 每个说话人被分配那段音频作为**克隆声音**。
 
 选项：
 
@@ -89,6 +89,10 @@ Is this a main character with many lines?
 - 生成的参考音频保存在 `designed_voices/`，可以复用。
 
 **Suggest LoRA Voices** 对训练好的声音做类似的事：把你已有的 LoRA 声音匹配到角色。
+
+## 整本书使用一个声音
+
+在声音页展开**高级：旁白、角色设定、推荐及全书声音**，即可看到**整本书使用一个声音**。先在某张角色卡上选好声音，再在这里选择该说话人、预览变更并确认应用到全书所有说话人。
 
 ## 别名
 
@@ -108,7 +112,7 @@ Is this a main character with many lines?
 - 循环（A → B → A）会被检测到，记为警告，并中止。
 - 别名以说话人的 `alias_of` 字段保存在 `voice_config.json` 里。
 
-## Custom Voice
+## 自定义声音
 
 **模型：**CustomVoice。**最适合：**旁白和主要角色。
 
@@ -119,17 +123,17 @@ Is this a main character with many lines?
 - **设置：**声音，以及 **Character Style**（身份锚点）。
 - **批量：**是——行会批量处理，并按长度拆成子批次。
 
-## Built-in Voice
+## 内置 LoRA 声音
 
 **模型：**Base 加随附的 LoRA 适配器。**最适合：**无需训练的现成声音。
 
 仓库在 `builtin_lora/` 里随附了一组训练好的声音。首次使用时从 Hugging Face 下载，行为与 LoRA 声音相同。
 
-## Voice Clone
+## 克隆声音
 
 **模型：**Base。**最适合：**需要一个特定声音的角色。
 
-从 5–15 秒的参考录音克隆声音。
+从 3–30 秒的参考录音克隆声音（建议 7–15 秒以保持稳定）。
 
 - **设置：**
   - **Designed Voice**——选择 Designer 页保存的声音（会自动填入音频路径）；或
@@ -137,7 +141,8 @@ Is this a main character with many lines?
   - **Reference Text**——参考音频的确切文字稿。
 - **提示：**
   - 使用没有背景噪声的干净音频。
-  - 短于约 7 秒的参考会得到不稳定的声音；导入检查会规范化并测量它们。
+  - 短于约 7 秒的参考会得到不稳定的声音；导入检查会规范化并测量它们（短于 3 秒或长于 30 秒会被拒绝）。
+  - 在克隆导入对话框中，可以调整**清理增益（1.0 = 不变）**或勾选**移除直流偏移**，点击**准备清理后的候选**，试听原始音频和候选音频后点击**接受清理后的候选**。
   - Designer 页可以从文字描述创建参考音频。
   - 上传的参考会记录其文字稿、来源和权利依据。
 - 克隆声音**会忽略演绎指令**：声音完全来自参考。
@@ -147,7 +152,7 @@ Is this a main character with many lines?
 
 最近的 TTS 诊断包含缓存命中、未命中、淘汰和计入的缓存字节。这些计数描述的是保留的缓存负载；它们不衡量进程或显存的总用量。
 
-## LoRA Voice
+## LoRA 声音
 
 **模型：**Base 加 LoRA 适配器。**最适合：**需要独特、持久且遵循演绎指令的声音的常驻角色。
 
@@ -181,7 +186,7 @@ LoRA 适配器在一小组声音样本上微调 Base 模型。结果比克隆更
   - 角色超过 3–4 行时，保存设计好的声音并把它当作克隆使用。
 - **批量：**否——每行的描述可能不同，所以这些行在所有批量类型之后逐行渲染。
 
-## Together
+## 角色合声
 
 用于一句话由几个角色同时说出。每个成员用自己已有的声音说这句话，片段会混合在一起。片段按最长的那段对齐，所以结果听起来像合唱，而不是完全齐声。
 

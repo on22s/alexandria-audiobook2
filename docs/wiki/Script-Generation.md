@@ -5,7 +5,7 @@ a delivery instruction for the voice.
 
 ## The pipeline
 
-1. **Upload** a book (`.txt`, `.md` or `.epub`) in the Script tab. EPUB files are converted
+1. **Upload** a book (`.txt`, `.md`, `.epub`, or a supported `.docx`; batch mode accepts `.txt`, `.md`, and `.epub`) in the Script tab. EPUB and DOCX files are converted
    to plain text on upload.
 2. **Generate Annotated Script** runs three passes over the text:
    1. **Split** — divide the text into narration and spoken lines. Setup → **Step 1:
@@ -18,7 +18,8 @@ a delivery instruction for the voice.
       - **Model only** — always ask the model.
    2. **Attribute** — give every spoken line a speaker from the book's cast list, using the
       surrounding text.
-   3. **Instruct** — write a delivery instruction for every line.
+   3. **Instruct**: write a delivery instruction for every line.
+   - To control standalone bracketed paragraphs (`[...]`, `<...>`, `《...》`, or `【...】`) for the current book, turn on **Expert settings** in Setup, open **Script strategy**, and configure **Bracketed paragraphs** (narration, speech, or `SYSTEM` voice, plus an option to let Step 1 label any line `SYSTEM`).
 3. **Review** (optional) — a second model pass that fixes common mistakes (see below).
 4. **Voices** — every speaker in the script gets a voice card in the Voices tab.
 
@@ -199,11 +200,11 @@ aliases** lets you correct them, so "Betty" and "BEATRICE" share one voice.
 
 ## Prompts
 
-Each pass reads its own prompt file in `app/`:
+Each of the three passes reads its own prompt file in `app/`, while the review pass reads `review_prompts.txt` at the repository root:
 
-- `default_prompts_segment.txt` (step 1), `default_prompts_attribute.txt` (step 2),
-  `default_prompts_instruct.txt` (step 3);
-- `review_prompts.txt` for the review pass.
+- `app/default_prompts_segment.txt` (step 1), `app/default_prompts_attribute.txt` (step 2),
+  `app/default_prompts_instruct.txt` (step 3);
+- `review_prompts.txt` (repository root) for the review pass.
 
 Each file holds a system message, a `---SEPARATOR---` line, then a user message with
 `{roster}` and `{batch}` placeholders.

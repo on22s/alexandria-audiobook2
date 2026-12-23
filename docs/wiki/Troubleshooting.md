@@ -26,7 +26,7 @@ undoes it the next time the book opens. Usually you never notice.
 
 If the book's files no longer match the journal, for example because another program edited
 one mid-switch, the app will not guess which version is right. It refuses to open the book,
-and the Home page shows which commands to try. Run them from the Alexandria folder with the
+and **Workspace** shows which commands to try. Run them from the Alexandria folder with the
 app's Python:
 
 ```bash
@@ -47,8 +47,8 @@ python app/book_state_recovery.py quarantine --accept-current-files
 Leave any `.book-switch-*` folder alone until you are sure no switch is running. A folder left
 by a crash before its journal was written is never cleaned up automatically, so once the book
 opens normally you can delete it yourself. [Interrupted book saves and
-switches](../../docs/guides/BOOK_SWITCH_RECOVERY.md) covers every crash state, the Home-page
-summary and the exit codes.
+switches](../../docs/guides/BOOK_SWITCH_RECOVERY.md) covers every crash state, the **Workspace**
+summary, and the exit codes.
 
 ## Script generation
 
@@ -138,7 +138,7 @@ the reply.
 
 - Check that the reference audio exists at the configured path.
 - The reference text must be an exact transcript of the audio.
-- Use clean audio, 5–15 seconds long; references under about 7 seconds give an unstable voice.
+- Use clean audio, 3–30 seconds long (7–15 seconds recommended for stability; references under about 7 seconds give an unstable voice, and clips under 3 seconds or over 30 seconds are refused).
 - Make sure the designed voice was **saved**, not just previewed.
 
 ### A LoRA adapter isn't found
@@ -214,7 +214,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### Audio quality
 
-- Use clean 5–15 second references for cloning.
+- Use clean 3–30 second references for cloning (7–15 seconds recommended for stability).
 - Try a different seed for Custom voices (or leave it empty for random).
 - Check the instructions: contradictory ones, or ones that describe the body rather than the
   voice, lower quality. Words that describe the voice itself ("deep", "raspy") fight the chosen

@@ -28,7 +28,7 @@ lo deshace la próxima vez que el libro se abre. Normalmente nunca lo notas.
 
 Si los archivos del libro ya no coinciden con el diario, por ejemplo porque otro programa editó
 uno a mitad del cambio, la app no adivinará qué versión es la correcta. Se niega a abrir el libro,
-y la página Home muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
+y **Espacio de trabajo** muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
 Python de la app:
 
 ```bash
@@ -50,7 +50,7 @@ Deja cualquier carpeta `.book-switch-*` en paz hasta que estés seguro de que no
 por un fallo antes de que se escribiera su diario nunca se limpia automáticamente, así que una vez que el libro
 se abre con normalidad puedes borrarla tú. [Guardados y cambios de libro
 interrumpidos](../../docs/guides/BOOK_SWITCH_RECOVERY_ES.md) cubre todos los estados de fallo, el resumen
-de la página Home y los códigos de salida.
+de **Espacio de trabajo** y los códigos de salida.
 
 ## Generación de guion
 
@@ -140,7 +140,7 @@ la respuesta.
 
 - Comprueba que el audio de referencia existe en la ruta configurada.
 - El texto de referencia debe ser una transcripción exacta del audio.
-- Usa audio limpio de 5-15 segundos; las referencias de menos de unos 7 segundos dan una voz inestable.
+- Usa audio limpio de 3-30 segundos (7-15 segundos recomendados para estabilidad; las referencias de menos de unos 7 segundos dan una voz inestable y los clips de menos de 3 s o más de 30 s se rechazan).
 - Asegúrate de que la voz diseñada se **guardó**, no solo se previsualizó.
 
 ### No se encuentra un adaptador LoRA
@@ -216,7 +216,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### Calidad del audio
 
-- Usa referencias limpias de 5-15 segundos para clonar.
+- Usa referencias limpias de 3-30 segundos para clonar (7-15 segundos recomendados para estabilidad).
 - Prueba otra semilla para las voces Custom (o déjala vacía para aleatoria).
 - Revisa las instrucciones: las contradictorias, o las que describen el cuerpo en lugar de la
   voz, bajan la calidad. Las palabras que describen la voz en sí ("deep", "raspy") luchan contra la voz

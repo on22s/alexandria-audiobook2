@@ -189,7 +189,7 @@ The trainer follows the official Qwen3-TTS fine-tuning method:
 
 ## Testing and promoting a voice
 
-1. The adapter appears under **Trained Models** in the Training tab.
+1. The adapter appears under **Trained Adapters** in the Training tab.
 2. Click **Generate** to test it with your own text and instruction.
 3. The comparison and **blind review** views let you listen against the current voice without
    knowing which is which. Promoting keeps the old version, with a receipt, so it can be rolled

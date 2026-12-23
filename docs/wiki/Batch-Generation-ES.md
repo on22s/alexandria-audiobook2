@@ -6,10 +6,11 @@ Cómo renderiza la app muchas líneas a la vez y cómo ajustarlo.
 
 ## Qué ruta toma tu renderizado
 
-| Modo TTS (Setup) | qué hacen **Render Pending** / **Regenerate All** |
+| Modo TTS (Configuración) | qué hacen **Renderizar pendientes** / **Regenerar todo** |
 |---|---|
-| `local` (el motor integrado) | renderizado **por lotes**: muchas líneas por llamada a Qwen3-TTS, agrupadas por tipo de voz |
-| `external` (un servidor Gradio o un pool de servidores) | una llamada por línea, enviadas en paralelo |
+| **Modelo local (integrado)** (`local`) | renderizado **por lotes**: muchas líneas por llamada a Qwen3-TTS, agrupadas por tipo de voz |
+| **Servidor externo** (`external`) | una llamada por línea, enviadas en paralelo al servidor Gradio o al pool de servidores |
+| **Apple MLX (en pruebas, Apple Silicon)** (`mlx`) | motor MLX local en Apple Silicon (`mlx_env`); admite voces personalizadas, clonadas, diseñadas y LoRA (los conjuntos necesitan modo local) |
 
 El renderizado por lotes es la ruta rápida: unas 3-6× el tiempo real en una tarjeta de gama media. Usa una
 semilla por llamada nativa al modelo. Con **Batch Seed** vacío o `-1`, cada llamada respeta la semilla de voz

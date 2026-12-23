@@ -20,13 +20,18 @@ UI の操作は HTTP API からも実行できます。このページは基本�
 
 長時間の処理はバックグラウンドで開始します。`GET /api/status/<task>` の `running` が false になるまで確認し、成功・エラーのログも確認します。`GET /api/status/eta` は進捗と残り時間です。リクエスト受付だけで完了とは判断しません。
 
+`GET /api/status` を呼ぶと登録済みの 30 タスク名を動的に一覧できます。
+
 | task | 処理 |
 |---|---|
-| `script` | 台本生成 |
-| `review` / `batch_review` | レビュー |
-| `nicknames` / `persona` / `voices` | 別名、ペルソナ、LoRA 声推薦 |
-| `audio` / `drift_check` | 音声生成、声のずれ検査 |
-| `audacity_export` / `chapter_export` | 書き出し |
+| `script` / `batch_script` | 台本生成（単体・一括） |
+| `review` / `batch_review` | レビュー（単体・一括） |
+| `nicknames` / `cast_list` / `persona` / `voices` | 別名、配役一覧、ペルソナ、LoRA 声推薦 |
+| `audio` / `drift_check` / `outlier_check` | 音声生成、声のずれ検査、音響外れ値スキャン |
+| `speaker_review` / `speech_verification` / `word_timing` | 話者ラベル確認、音声検証、単語タイミング・文の間隔分析 |
+| `audacity_export` / `chapter_export` / `m4b_export` | Audacity・章別・M4B の書き出し |
+| `readalong_sidecar` / `readaloud_epub` | リード・アロング sidecar / EPUB 3 の作成 |
+| `report_explanation` / `llm_test` / `lmstudio_optimize` | レポート説明、接続テスト、LM Studio 最適化 |
 | `lora_training` / `lora_test` | 学習・試聴 |
 | `voice_design` / `dataset_builder` | 声デザイン、データ生成 |
 | `preparer` / `batch_preparer` / `voicelab` | データ準備・パイプライン |

@@ -12,18 +12,23 @@ Web 界面做的每一件事都是一次 HTTP 调用，所以应用可以被脚�
 - **认证：**默认关闭。如果你设置了 `ALEXANDRIA_AUTH_PASSWORD`，每个请求都需要 HTTP Basic 凭据——见 README 的 [Authentication](../../README.md#authentication-optional) 一节。
 - **后台任务：**长任务在后台启动。轮询 `GET /api/status/<task>` 直到 `running` 为 false，或用 `GET /api/status/eta` 查看正在运行的任务的进度和剩余时间。
 
-可以轮询的任务名：
+可以轮询的任务名（调用 `GET /api/status` 可动态列出全部 30 个已注册任务名）：
 
 | task | 由什么启动 |
 |---|---|
-| `script` | 生成脚本 |
+| `script` / `batch_script` | 生成一个脚本 / 批量生成脚本 |
 | `review` / `batch_review` | 审阅一个脚本 / 多个脚本 |
-| `nicknames` | 查找昵称 |
+| `nicknames` / `cast_list` | 查找昵称 / 构建角色表 |
 | `persona` | 生成人设 |
 | `voices` | 推荐 LoRA 声音 |
 | `audio` | 渲染音频 |
-| `audacity_export` / `chapter_export` | 导出 |
-| `drift_check` | Check Voices |
+| `audacity_export` / `chapter_export` / `m4b_export` | Audacity、分章与 M4B 导出 |
+| `readalong_sidecar` / `readaloud_epub` | 伴读 sidecar / EPUB 3 伴读导出 |
+| `drift_check` / `outlier_check` | 检查声音 / 声学异常扫描 |
+| `speaker_review` / `speech_verification` | 说话人标签审阅 / 语音内容校验 |
+| `word_timing` | 词级计时和句子间隔分析 |
+| `report_explanation` | 解释此报告 |
+| `llm_test` / `lmstudio_optimize` | 测试连接 / LM Studio 优化 |
 | `lora_training` / `lora_test` | 训练 / 测试声音适配器 |
 | `voice_design` | Voice Designer 预览 |
 | `dataset_builder` | Dataset Builder 批量生成 |
@@ -411,7 +416,7 @@ if (!mergeResponse.ok) { throw new Error('Merge refused; check the current snaps
 
 用 `POST /api/speech_verification/cancel` 请求取消，用 `GET /api/status/speech_verification` 查看任务状态。在提供方的子进程和私有临时文件清理完毕之前，占用权会一直保留，包括发起请求的 HTTP 连接断开之后。CPU ASR 与词级时间共享一个由 close 持有的私有租约，所以提供方繁忙时会报告不可用。
 
-Editor 的撤销使用 `DELETE /api/chunks/{index}` 返回的 `undo_token`。在 60 秒内把该 token、返回的 `deleted` 对象作为 `chunk`，以及原始的 `at_index` 发送到 `POST /api/chunks/restore`。一个回执只能在同一活动书籍版本中恢复它原本的那次删除，且只能一次；过期、被修改或重复的请求返回 409。
+Editor 的撤销使用 `DELETE /api/chunks/{index}` 返回的 `undo_token`。在 1,800 秒（30 分钟）内把该 token、返回的 `deleted` 对象作为 `chunk`，以及原始的 `at_index` 发送到 `POST /api/chunks/restore`。一个回执只能在同一活动书籍版本中恢复它原本的那次删除，且只能一次；过期、被修改或重复的请求返回 409。
 
 批量上传的调用方可以用 `POST /api/upload?select_active=false` 保存来源而不改变当前书。普通上传默认会选中它。
 

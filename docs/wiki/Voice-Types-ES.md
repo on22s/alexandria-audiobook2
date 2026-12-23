@@ -39,25 +39,25 @@ el modelo que necesita el tipo de voz actual.
 
 ## Los tipos de voz de un vistazo
 
-| tipo en la pestaña Voices | modelo | mejor para | ¿por lotes? |
+| tipo en la pestaña Voces | modelo | mejor para | ¿por lotes? |
 |---|---|---|---|
-| **Custom Voice** | CustomVoice | el narrador y los personajes principales | sí |
-| **Built-in Voice** | Base + un LoRA incluido | voces entrenadas listas para usar, sin entrenamiento | sí |
-| **Voice Clone** | Base | un personaje que necesita una voz concreta | sí |
-| **LoRA Voice** | Base + tu LoRA | personajes recurrentes que necesitan una voz única y duradera | sí |
-| **Voice Design** | VoiceDesign | personajes secundarios con 1-3 líneas | no: una línea a la vez |
-| **Together** | las voces propias de los miembros | un grupo hablando a la vez | — |
+| **Voz personalizada** | CustomVoice | el narrador y los personajes principales | sí |
+| **Voz LoRA integrada** | Base + un LoRA incluido | voces entrenadas listas para usar, sin entrenamiento | sí |
+| **Voz clonada** | Base | un personaje que necesita una voz concreta | sí |
+| **Voz LoRA** | Base + tu LoRA | personajes recurrentes que necesitan una voz única y duradera | sí |
+| **Diseño de voz** | VoiceDesign | personajes secundarios con 1-3 líneas | no: una línea a la vez |
+| **Conjunto de personajes** | las voces propias de los miembros | un grupo hablando a la vez | — |
 
 ## Elegir un tipo
 
 ```
 ¿Es un personaje principal con muchas líneas?
 ├─ Sí → ¿Necesitas una voz distinta de las 9 integradas?
-│       ├─ Sí → LoRA Voice (entrena una) o Built-in Voice (usa una incluida)
-│       └─ No → Custom Voice
+│       ├─ Sí → Voz LoRA (entrena una) o Voz LoRA integrada (usa una incluida)
+│       └─ No → Voz personalizada
 └─ No → ¿El personaje tiene más de 3–4 líneas?
-        ├─ Sí → Voice Clone (guarda una voz diseñada y úsala como referencia)
-        └─ No → Voice Design (no hace falta configurar nada)
+        ├─ Sí → Voz clonada (guarda una voz diseñada y úsala como referencia)
+        └─ No → Diseño de voz (no hace falta configurar nada)
 ```
 
 ## Ancla de identidad y línea de tiempo de estilo
@@ -86,7 +86,7 @@ En lugar de configurar cada hablante a mano, haz clic en **Generate Personas**:
 2. Escribe una descripción de voz ("A gruff middle-aged man with a deep, gravelly voice") y
    una frase de muestra.
 3. El modelo VoiceDesign renderiza el audio de referencia a partir de cada descripción.
-4. A cada hablante se le asigna ese audio como **Voice Clone**.
+4. A cada hablante se le asigna ese audio como **Voz clonada**.
 
 Opciones:
 
@@ -104,6 +104,10 @@ Notas:
 
 **Suggest LoRA Voices** hace algo parecido con voces entrenadas: empareja las voces LoRA
 que tienes con tus personajes.
+
+## Usar una sola voz para todo el libro
+
+Abre **Avanzado: narrador, personalidades, sugerencias y voz para todo el libro** en la pestaña Voces para encontrar **Usar una sola voz para todo el libro**. Elige un hablante cuya voz ya configuraste, revisa la vista previa y confirma para aplicar esa única voz a todos los hablantes.
 
 ## Alias
 
@@ -123,7 +127,7 @@ Cómo funciona:
 - Un bucle (A → B → A) se detecta, se registra como advertencia y se detiene.
 - El alias se guarda en `voice_config.json` como el campo `alias_of` del hablante.
 
-## Custom Voice
+## Voz personalizada
 
 **Modelo:** CustomVoice. **Mejor para:** el narrador y los personajes principales.
 
@@ -135,18 +139,18 @@ instrucción de la línea.
 - **Ajustes:** la voz, y el **Character Style** (el ancla de identidad).
 - **Lotes:** sí: las líneas se agrupan por lotes y se dividen en sublotes por longitud.
 
-## Built-in Voice
+## Voz LoRA integrada
 
 **Modelo:** Base con un adaptador LoRA incluido. **Mejor para:** una voz lista para usar sin entrenamiento.
 
 El repositorio incluye un conjunto de voces entrenadas en `builtin_lora/`. Se descargan de Hugging
 Face la primera vez que usas una, y se comportan como voces LoRA.
 
-## Voice Clone
+## Voz clonada
 
 **Modelo:** Base. **Mejor para:** un personaje que necesita una voz concreta.
 
-Clona una voz a partir de una grabación de referencia de 5-15 segundos.
+Clona una voz a partir de una grabación de referencia de 3-30 segundos (7-15 segundos recomendados para estabilidad).
 
 - **Ajustes:**
   - **Designed Voice**: elige una voz guardada en la pestaña Designer (rellena la ruta del audio); o
@@ -155,7 +159,8 @@ Clona una voz a partir de una grabación de referencia de 5-15 segundos.
 - **Consejos:**
   - Usa audio limpio sin ruido de fondo.
   - Las referencias de menos de unos 7 segundos dan una voz inestable; la comprobación de importación
-    las normaliza y mide.
+    las normaliza y mide (los clips de menos de 3 s o más de 30 s se rechazan).
+  - En el diálogo de importación de clonación puedes ajustar **Ganancia de limpieza (1.0 = sin cambios)** o marcar **Eliminar el desplazamiento de CC**, hacer clic en **Preparar candidato limpio**, escuchar el original y el candidato y aceptar el candidato limpio.
   - La pestaña Designer puede crear audio de referencia a partir de una descripción de texto.
   - Las referencias subidas registran su transcripción, origen y base de derechos.
 - **Las instrucciones de interpretación se ignoran** en las voces de clonación: la voz viene por completo de la
@@ -171,7 +176,7 @@ de nuevo automáticamente. Descargar el modelo de clonación borra sus cachés d
 Los diagnósticos recientes del TTS incluyen aciertos, fallos de caché (misses), desalojos y bytes contabilizados. Estos recuentos describen las cargas de caché retenidas; no miden la memoria total
 del proceso ni de la GPU.
 
-## LoRA Voice
+## Voz LoRA
 
 **Modelo:** Base con un adaptador LoRA. **Mejor para:** personajes recurrentes que necesitan una voz única
 y duradera que siga las instrucciones de interpretación.
@@ -214,7 +219,7 @@ así que no hay identidad duradera entre líneas.
 - **Lotes:** no: cada línea puede tener una descripción distinta, así que estas líneas se renderizan
   una a una después de todos los tipos por lotes.
 
-## Together
+## Conjunto de personajes
 
 Para una línea dicha por varios personajes a la vez. Cada miembro dice la línea con la voz que
 ya tiene, y los clips se mezclan. Los clips se alinean con el más largo, así que

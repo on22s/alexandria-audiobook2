@@ -6,7 +6,7 @@
 
 ## 流水线
 
-1. 在 Script 页**上传**一本书（`.txt`、`.md` 或 `.epub`）。EPUB 文件在上传时转换为纯文本。
+1. 在 Script 页**上传**一本书（`.txt`、`.md`、`.epub` 或受支持的 `.docx`；批量模式接受 `.txt`、`.md` 和 `.epub`）。EPUB 和 DOCX 文件在上传时转换为纯文本。
 2. **Generate Annotated Script** 会对文本跑三遍：
    1. **Split**——把文本分成旁白和对话行。Setup → **Step 1: dialogue detection** 决定怎么做：
       - **Auto**（推荐）——当引号能清楚切分一个片段并通过检查时就用引号；否则问模型。所有已发布的结果都用这一项。
@@ -15,6 +15,7 @@
       - **Model only**——总是询问模型。
    2. **Attribute**——根据周围文本，把每条对话行分配给书里角色表中的说话人。
    3. **Instruct**——为每一行写演绎指令。
+   - 若要为当前书控制单独成段的括号行（`[...]`、`<...>`、`《...》`、`【...】`），请在设置侧边栏开启**专家设置**，进入**脚本策略**并配置**仅含括号的段落**（旁白、对话或 `SYSTEM` 声音，以及允许第 1 步模型将任意行标为 `SYSTEM` 的选项）。
 3. **Review**（可选）——第二次模型处理，修正常见错误（见下文）。
 4. **Voices**——脚本里的每个说话人在 Voices 页都有一张声音卡。
 
@@ -138,10 +139,10 @@
 
 ## 提示词
 
-每一遍读取 `app/` 下自己的提示词文件：
+三遍各自读取 `app/` 下自己的提示词文件，而审阅遍读取仓库根目录下的 `review_prompts.txt`：
 
-- `default_prompts_segment.txt`（第 1 步）、`default_prompts_attribute.txt`（第 2 步）、`default_prompts_instruct.txt`（第 3 步）；
-- 审阅遍用 `review_prompts.txt`。
+- `app/default_prompts_segment.txt`（第 1 步）、`app/default_prompts_attribute.txt`（第 2 步）、`app/default_prompts_instruct.txt`（第 3 步）；
+- `review_prompts.txt`（仓库根目录）用于审阅遍。
 
 每个文件包含一条系统消息、一行 `---SEPARATOR---`，然后是一条带 `{roster}` 和 `{batch}` 占位符的用户消息。
 

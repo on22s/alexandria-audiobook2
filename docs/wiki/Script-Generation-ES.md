@@ -7,7 +7,7 @@ una instrucción de interpretación para la voz.
 
 ## El pipeline
 
-1. **Sube** un libro (`.txt`, `.md` o `.epub`) en la pestaña Script. Los archivos EPUB se convierten
+1. **Sube** un libro (`.txt`, `.md`, `.epub` o un `.docx` compatible; el modo por lotes acepta `.txt`, `.md` y `.epub`) en la pestaña Script. Los archivos EPUB y DOCX se convierten
    a texto plano al subirlos.
 2. **Generate Annotated Script** ejecuta tres pasadas sobre el texto:
    1. **Split** — divide el texto en narración y líneas habladas. Setup → **Step 1:
@@ -21,6 +21,7 @@ una instrucción de interpretación para la voz.
    2. **Attribute** — da a cada línea hablada un hablante de la lista de reparto del libro, usando el
       texto circundante.
    3. **Instruct** — escribe una instrucción de interpretación para cada línea.
+   - Para controlar los párrafos formados solo por texto entre corchetes (`[...]`, `<...>`, `《...》` o `【...】`) en el libro actual, activa **Ajustes expertos** en Configuración, abre **Estrategia de guion** y configura **Párrafos entre corchetes** (narración, diálogo o voz `SYSTEM`, más la opción para que el paso 1 marque cualquier línea como `SYSTEM`).
 3. **Review** (opcional): una segunda pasada del modelo que corrige errores habituales (ver abajo).
 4. **Voices** — cada hablante del guion recibe una tarjeta de voz en la pestaña Voices.
 
@@ -200,11 +201,11 @@ aliases** te deja corregirlos, para que "Betty" y "BEATRICE" compartan una sola 
 
 ## Prompts
 
-Cada pasada lee su propio archivo de prompt en `app/`:
+Cada una de las tres pasadas lee su propio archivo de prompt en `app/`, mientras que la pasada de revisión lee `review_prompts.txt` en la raíz del repositorio:
 
-- `default_prompts_segment.txt` (paso 1), `default_prompts_attribute.txt` (paso 2),
-  `default_prompts_instruct.txt` (paso 3);
-- `review_prompts.txt` para la pasada de revisión.
+- `app/default_prompts_segment.txt` (paso 1), `app/default_prompts_attribute.txt` (paso 2),
+  `app/default_prompts_instruct.txt` (paso 3);
+- `review_prompts.txt` (raíz del repositorio) para la pasada de revisión.
 
 Cada archivo contiene un mensaje de sistema, una línea `---SEPARATOR---`, y luego un mensaje de usuario con
 los marcadores `{roster}` y `{batch}`.

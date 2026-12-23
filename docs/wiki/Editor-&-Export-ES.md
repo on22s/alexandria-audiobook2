@@ -12,9 +12,9 @@ Cada fragmento muestra:
 - **Status**: Pending (aún sin audio), Done o Error;
 - **Speaker**: editable;
 - **Text**: la línea hablada o la narración, editable;
-- **Instruct**: la instrucción de interpretación, editable.
+- **Interpretación** (`instruct` en JSON): la instrucción de interpretación, editable.
 
-Cada fragmento también se puede reproducir, volver a renderizar por separado, e insertar o borrar.
+Cada fragmento también se puede reproducir, volver a renderizar por separado, e insertar o borrar. La barra de herramientas incluye **Atajos de teclado del editor** (`Espacio` para reproducir o pausar, `↑`/`↓` para moverse entre líneas, `R` para volver a generar y `E` para editar texto; haz clic en la insignia para abrir la lista completa).
 
 ### Editar una línea
 
@@ -24,6 +24,8 @@ Cada fragmento también se puede reproducir, volver a renderizar por separado, e
 3. O haz clic en **Render Pending** para renderizar todos los fragmentos que aún necesitan audio.
 
 ## Pronunciación
+
+Cuando hay un libro cargado, **Pronunciación** (en **Herramientas del editor**) también muestra **Fechas escritas como 1/2/1900 en este libro**, donde puedes elegir Automático, mes/día/año o día/mes/año para fechas ambiguas con barras.
 
 ### Corregir una pronunciación
 
@@ -62,8 +64,10 @@ revisión de audio, así que notas de revisión posteriores no pueden reetiqueta
 
 ## Renderizar audio
 
-- **Render Pending** renderiza todos los fragmentos que aún no tienen audio.
-- **Regenerate All** vuelve a renderizar todos los fragmentos.
+- **Renderizar pendientes** renderiza todos los fragmentos que aún no tienen audio.
+- **Regenerar todo** (en **Lote y herramientas**) vuelve a renderizar todos los fragmentos.
+- **Generar por capítulo** (en **Herramientas del editor**) renderiza solo los capítulos elegidos y muestra un mapa de progreso.
+- **Reparar audio por capítulo y hablante** (en **Herramientas del editor**) permite elegir capítulo y hablantes, previsualizar las líneas exactas y volver a renderizar solo esas líneas.
 - Con el TTS integrado (modo `local`), ambos usan renderizado por lotes, unas 3-6× el tiempo real. Con
   un servidor TTS externo envían una solicitud por línea en paralelo. Ver
   [Generación por lotes](Batch-Generation-ES.md).
@@ -73,8 +77,8 @@ revisión de audio, así que notas de revisión posteriores no pueden reetiqueta
 
 ## Comprobar el audio
 
-- **Check Voices** compara cada fragmento renderizado con la voz de referencia de su hablante (similitud
-  ECAPA) y marca los fragmentos que se desviaron. Marca **flagged only** para ver solo esos.
+- En **Cola de revisión de tomas**, **Comprobar voces** compara cada fragmento renderizado con la voz de referencia de su hablante (similitud
+  ECAPA) y marca los fragmentos que se desviaron. Marca **Mostrar solo deriva en la tabla** para ver solo esos.
 - **Text integrity** muestra, palabra por palabra, dónde difiere el guion del texto de origen.
 - Cada archivo generado se valida como audio real; un archivo roto se marca en su fragmento.
 
@@ -136,21 +140,22 @@ líneas nuevas por posición o texto.
 
 ## Combinar
 
-Haz clic en **Merge All** para unir todos los fragmentos con audio válido en un audiolibro, en orden,
+Abre **Lote y herramientas** y haz clic en **Combinar en MP3** para unir todos los fragmentos con audio válido en un audiolibro, en orden,
 con las pausas anteriores. El silencio al principio y al final de cada línea (silencio muerto; en voces LoRA una
 mediana de 310-340 ms) se recorta cuando se unen los fragmentos, así que las pausas que configuras son las
-pausas que oyes. El resultado aparece en la pestaña Result.
+pausas que oyes. El resultado aparece en la pestaña Resultado.
 
 ## Opciones de exportación
 
 ### El audiolibro combinado
 
 - Un MP3 a 128 kbps con todas las voces y las pausas naturales.
-- Descárgalo desde la pestaña **Result**; el archivo es `cloned_audiobook.mp3`.
+- Descárgalo desde la pestaña **5. Resultado** (`cloned_audiobook.mp3`), o haz clic en **Descargar todo (zip)** para bajar MP3 y M4B juntos.
+- **Enviar a Audiobookshelf (manual)** guarda la URL del servidor y la clave API en el almacén de credenciales del SO, te deja elegir biblioteca y carpeta, previsualizar el destino, enviar un MP3 o M4B terminado y verificar la entrega.
 
 ### M4B con capítulos
 
-**Export M4B** crea un archivo de audiolibro con marcadores de capítulo. Puedes definir **Title**,
+Abre **Opciones de exportación M4B** y haz clic en **Export M4B** para crear un archivo de audiolibro con marcadores de capítulo. **Metadatos de origen y sugerencias de portada** permite revisar el título, autor y portada capturados del EPUB antes de aplicarlos. También puedes definir **Title**,
 **Author**, **Narrator**, **Year**, **Description** y **Cover Image**, y elegir
 **Per-chunk chapters**.
 
@@ -185,14 +190,12 @@ de archivo. Los archivos y un zip de ellos están en `chapter_exports/`.
 
 ### Líneas individuales
 
-Cada línea también se guarda como su propio archivo en `voicelines/`, numerado en orden de lectura y nombrado por
-hablante, listo para importar en software de audio:
+Cada línea también se guarda como archivo de ranura con doble búfer en `voicelines/`, nombrado con el UID del fragmento, un resumen SHA-256 de 16 dígitos hexadecimales y el número de ranura (`0` o `1`):
 
 ```
 voicelines/
-├── voiceline_0001_narrator.mp3
-├── voiceline_0002_elena.mp3
-├── voiceline_0003_marcus.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-0.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-1.mp3
 └── ...
 ```
 
