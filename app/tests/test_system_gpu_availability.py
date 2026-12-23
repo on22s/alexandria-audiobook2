@@ -120,7 +120,7 @@ class SystemGpuAvailabilityTests(unittest.TestCase):
         script = r'''const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8'),reports=JSON.parse(process.argv[2]);
 const elements={};const el=id=>elements[id]||(elements[id]={style:{},textContent:'',title:'',classList:{values:new Set(),add(v){this.values.add(v);},remove(v){this.values.delete(v);},contains(v){return this.values.has(v);}}});
-let report;const c={document:{getElementById:el},checkStaleBuild(){},console,API:{get:async()=>report}};
+let report;const c={document:{getElementById:el},checkStaleBuild(){},getIntlUiLocale:()=>"en",console,API:{get:async()=>report}};
 (vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]])),c);const start=source.indexOf('function applySystemStatusText(');
 vm.runInContext(source.slice(start,source.indexOf('// Format a duration',start)),c);
 let finished=false;process.on('beforeExit',()=>assert(finished));
