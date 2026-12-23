@@ -290,6 +290,15 @@ def _get_code_point_text(name: str, first_difference: int) -> str:
     return " ".join((["…"] if start else []) + points + (["…"] if end < len(name) else []))
 
 
+def _get_first_difference(names) -> int:
+    """The position where these names first differ, or the length of the shortest one."""
+    first, last = min(names), max(names)
+    for position, char in enumerate(first):
+        if char != last[position]:
+            return position
+    return len(first)
+
+
 def get_member_spelling_list(names: list) -> str:
     """The `{members}` value of the doubled-member 409 (#2717).
 
@@ -309,7 +318,7 @@ def get_member_spelling_list(names: list) -> str:
         label = json.dumps(text, ensure_ascii=False) + ("…" if text != name else "")
         group = alike[get_look_alike_key(text)]
         if len(group) > 1:
-            first_difference = len(os.path.commonprefix(sorted(group)))
+            first_difference = _get_first_difference(group)
             points = _get_code_point_text(name, first_difference)
             peers = [peer for peer in names[:_MAX_LISTED_MEMBERS]
                      if peer != name and peer in group]
@@ -317,7 +326,7 @@ def get_member_spelling_list(names: list) -> str:
                 # Equal windows can hide a later difference or a repeated
                 # suffix. Show each first mismatch, numbered from 1. An
                 # empty set marks a name that ends before that position.
-                offsets = sorted({len(os.path.commonprefix([name, peer])) for peer in peers})
+                offsets = sorted({_get_first_difference([name, peer]) for peer in peers})
                 points = " ".join(f"{i + 1}=U+{ord(name[i]):04X}" if i < len(name)
                                   else f"{i + 1}=∅" for i in offsets)
             label += " (" + points + ")"

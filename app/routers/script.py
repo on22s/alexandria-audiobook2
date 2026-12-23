@@ -6270,7 +6270,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         if deterministic is not None:
                             bound[position] = deterministic
             named = list(checkpoint.get("named") or [])
-            for index, entry in zip(destinations, bound):
+            for index, entry in zip(destinations, bound, strict=True):
                 while len(named) <= index:
                     named.append(None)
                 named[index] = entry

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import uuid
 
+from link_check import is_link_or_junction
 from experiments.provenance import file_sha256
 from experiments.verify_adapter_identity import get_completed_identity_gate
 from json_metadata import get_unique_json_object
@@ -130,9 +131,9 @@ def prepare_extension_build(runtime, tag, trained_zip, source_dir, seed, arm):
     except (OSError, ValueError, RecursionError) as error:
         raise SelectionPlanError(f"Refusing unverified selection directory {tag}") from error
     ext_dir = directory / arm
-    if ext_dir.is_dir() and not ext_dir.is_symlink():
+    if ext_dir.is_dir() and not is_link_or_junction(ext_dir):
         shutil.rmtree(ext_dir)
-    elif ext_dir.exists() or ext_dir.is_symlink():
+    elif ext_dir.exists() or is_link_or_junction(ext_dir):
         ext_dir.unlink()
     if arm in build["arms"]:
         del build["arms"][arm]
@@ -237,11 +238,24 @@ def _find_output_dir_arg(argv):
     return matches[0] if matches else None
 
 
+def _get_adapter_folders(adapter_dir):
+    """-> the rows of os.walk(), top folder first, without the folders behind links.
+
+    os.walk() enters a Windows junction even with `followlinks=False`. A cleanup
+    would then delete files of another folder.
+    """
+    rows = []
+    for root, dirs, files in os.walk(adapter_dir, followlinks=False):
+        rows.append((root, list(dirs), files))
+        dirs[:] = [name for name in dirs if not is_link_or_junction(Path(root) / name)]
+    return rows
+
+
 def _snapshot_adapter_entries(adapter_dir):
-    if not adapter_dir.is_dir() or adapter_dir.is_symlink():
+    if not adapter_dir.is_dir() or is_link_or_junction(adapter_dir):
         return None
     entries = set()
-    for root, dirs, files in os.walk(adapter_dir, followlinks=False):
+    for root, dirs, files in _get_adapter_folders(adapter_dir):
         rel_root = Path(root).relative_to(adapter_dir)
         for name in dirs:
             entries.add(rel_root / name)
@@ -251,12 +265,12 @@ def _snapshot_adapter_entries(adapter_dir):
 
 
 def _cleanup_new_adapter_entries(adapter_dir, preexisting):
-    if adapter_dir.is_symlink() or not adapter_dir.is_dir():
+    if is_link_or_junction(adapter_dir) or not adapter_dir.is_dir():
         return
     if preexisting is None:
         shutil.rmtree(adapter_dir)
         return
-    for root, dirs, files in os.walk(adapter_dir, topdown=False, followlinks=False):
+    for root, dirs, files in reversed(_get_adapter_folders(adapter_dir)):
         rel_root = Path(root).relative_to(adapter_dir)
         for name in files:
             rel = rel_root / name
@@ -266,15 +280,15 @@ def _cleanup_new_adapter_entries(adapter_dir, preexisting):
             rel = rel_root / name
             path = Path(root) / name
             if rel not in preexisting:
-                if path.is_symlink():
+                if is_link_or_junction(path):
                     path.unlink()
                 else:
                     path.rmdir()
 
 
 def _publish_staged_adapter(stage_dir, adapter_dir):
-    if adapter_dir.is_symlink():
-        raise SelectionPlanError(f"Refusing symlinked adapter directory {adapter_dir}")
+    if is_link_or_junction(adapter_dir):
+        raise SelectionPlanError(f"Refusing symlinked or junction adapter directory {adapter_dir}")
     if adapter_dir.exists() and not adapter_dir.is_dir():
         raise SelectionPlanError(f"Refusing non-directory adapter path {adapter_dir}")
     backup_dir = None
@@ -327,8 +341,8 @@ def ensure_arm_adapter(runtime, tag, arm, log_path, command):
                         raise SelectionPlanError(
                             "Training command --output_dir does not match arm adapter directory"
                         )
-                    if adapter_dir.is_symlink():
-                        raise SelectionPlanError(f"Refusing symlinked adapter directory {tag}/{arm}")
+                    if is_link_or_junction(adapter_dir):
+                        raise SelectionPlanError(f"Refusing symlinked or junction adapter directory {tag}/{arm}")
                     if adapter_dir.exists() and not adapter_dir.is_dir():
                         raise SelectionPlanError(f"Refusing non-directory adapter path {tag}/{arm}")
                     stage_root = Path(tempfile.mkdtemp(prefix=".adapter_stage_", dir=arm_dir))

@@ -71,6 +71,21 @@ The second command holds the four checks that have no Linux counterpart. It
 refuses other hosts. Hosted Windows runners can have long paths turned on; the
 two checks of the path limit then skip and say so.
 
+## Junctions
+
+A junction is a Windows folder link that `os.path.islink()` calls a real folder.
+The required `windows-portability` job makes real ones with `mklink /J`:
+
+```text
+cd app
+python -m unittest tests.test_junction_guards -v
+python tests/native_windows_junction_checks.py
+```
+
+The first command also runs on other systems, where a symlink stands in for the
+junction. The second one refuses other hosts. Its four checks show what Windows
+reports, and which files the old check lost.
+
 ## Dialogue package cleanup
 
 The required `windows-owner` job also runs all seven dialogue cleanup checks:

@@ -1258,7 +1258,7 @@ def _valid_book_digest(value):
 
 @_refuse_book_io('Committed book replacement could not be read; recovery evidence was preserved')
 def _verify_committed_stream_targets(rows, targets, budget):
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(budget.cancel_check)
         if row.get('new_sha256') is None:
             if os.path.lexists(target):
@@ -3464,7 +3464,7 @@ def _validate_byte_cleanup_targets(rows, targets, phase, cancel_check=None, inde
     if index is not None:
         _require_cleanup_row_index(index, rows)
         rows, targets = rows[index:index + 1], targets[index:index + 1]
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(cancel_check)
         expected = row['new_sha256'] if phase == 'committed' else row['old_sha256']
         should_exist = expected is not None
@@ -3926,7 +3926,7 @@ def _is_recovered_export_ledger_installed(root, data, targets, cancel_check):
     if list(_book_target_version(ledger)[:2]) != plan['new_file_identity']:
         return False
     _validate_byte_replacement(plan, ledger, cancel_check=cancel_check)
-    originals = [(row, target) for row, target in zip(data['entries'], targets)
+    originals = [(row, target) for row, target in zip(data['entries'], targets, strict=True)
                  if row['path'] != PUBLICATIONS_FILE]
     rows, paths = zip(*originals)
     _validate_byte_cleanup_targets(rows, paths, 'recovered', cancel_check=cancel_check)
@@ -3986,7 +3986,7 @@ def _validate_committed_byte_backups(workspace, rows, targets, cancel_check=None
     This detects changes but cannot exclude writers after the check.
     """
     allowed = set()
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(cancel_check)
         if not isinstance(row, dict):
             raise ValueError('Invalid active-book entry')

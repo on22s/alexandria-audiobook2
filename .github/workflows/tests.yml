@@ -496,6 +496,16 @@ jobs:
         env:
           PYTHONPATH: .
         run: python tests/native_windows_files_in_use_checks.py
+      - name: Verify the app with real Windows junctions
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: .
+        run: python -m unittest tests.test_junction_guards -v
+      - name: Verify what Windows says about a junction and which files the old check lost
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: .
+        run: python tests/native_windows_junction_checks.py
       - name: Verify checkpoint symlink containment without privilege waivers
         if: ${{ !cancelled() }}
         env:

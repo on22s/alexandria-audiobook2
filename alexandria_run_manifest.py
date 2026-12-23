@@ -32,6 +32,19 @@ class RunStateError(ValueError):
     """A preparer run cannot safely reuse its working directory."""
 
 
+def _ensure_app_modules_importable():
+    app_dir = str(Path(__file__).resolve().parent / 'app')
+    if app_dir not in sys.path:
+        sys.path.append(app_dir)
+
+
+def is_link_or_junction(path):
+    """Ask the app's check. The import waits until here, so a copied corpus CLI needs no extra file."""
+    _ensure_app_modules_importable()
+    from link_check import is_link_or_junction as is_app_link_or_junction
+    return is_app_link_or_junction(path)
+
+
 def acquire_run_lock(temp_dir):
     """Lock the shared work directory across the parent and its phase children."""
     lock_path = Path(temp_dir).absolute().with_name('.alexandria_preparer.lock')
@@ -76,9 +89,7 @@ def run_phase_with_lock(command, descriptor):
         environment[LOCK_ENV] = str(descriptor)
         return subprocess.run(command, pass_fds=(descriptor,), env=environment)
     import msvcrt
-    app_dir = str(Path(__file__).resolve().parent / 'app')
-    if app_dir not in sys.path:
-        sys.path.append(app_dir)
+    _ensure_app_modules_importable()
     from windows_subprocess_owner import start_windows_owned_subprocess
     duplicate = os.dup(descriptor)
     process = None
@@ -197,8 +208,8 @@ def get_manifest(temp_dir):
 def ensure_run_manifest(temp_dir, identity, *, fresh):
     """Start a fresh run or require an exact manifest match on resume/phase use."""
     directory = Path(temp_dir)
-    if directory.is_symlink():
-        raise RunStateError(f'Work directory must not be a symlink: {directory}')
+    if is_link_or_junction(directory):
+        raise RunStateError(f'Work directory must not be a symlink or junction: {directory}')
     directory.mkdir(parents=True, exist_ok=True)
     if fresh:
         for child in directory.iterdir():

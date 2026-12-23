@@ -1,4 +1,5 @@
 """Project the finished audiobook's runtime and size from rendered chunks (issue #1330)."""
+from itertools import pairwise
 import math
 
 from project import MP3_BITRATE
@@ -90,7 +91,7 @@ def get_pause_seconds(chunks, pause_ms=DEFAULT_PAUSE_MS,
     """Silence the export puts between consecutive chunks, by the production pause rule."""
     rows = [chunk for chunk in chunks if isinstance(chunk, dict)]
     return sum(get_pause_duration_ms(previous, following, pause_ms, same_speaker_pause_ms)
-               for previous, following in zip(rows, rows[1:])) / 1000.0
+               for previous, following in pairwise(rows)) / 1000.0
 
 
 def get_book_runtime_estimate(chunks, durations, pause_ms=DEFAULT_PAUSE_MS,

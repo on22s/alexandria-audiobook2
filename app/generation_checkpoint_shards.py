@@ -10,6 +10,7 @@ import uuid
 
 from utils import atomic_json_write, file_lock
 from adapter_publication import sync_adapter_directory
+from link_check import is_link_or_junction
 from file_access import explain_long_path
 
 STORAGE = "accepted-chunk-shards-v1"
@@ -28,8 +29,8 @@ def get_generation_shard_directory(path, header):
             or not re.fullmatch(r"[0-9a-f]{32}", name[len(prefix):])):
         raise ValueError("Invalid generation checkpoint shard ownership")
     directory = path.parent / name
-    if directory.is_symlink():
-        raise ValueError("Generation checkpoint shard directory must not be a symlink")
+    if is_link_or_junction(directory):
+        raise ValueError("Generation checkpoint shard directory must not be a symlink or junction")
     return directory
 
 
@@ -82,7 +83,7 @@ def get_generation_checkpoint_artifacts(path):
     for candidate in sorted(path.parent.glob(prefix + "*")):
         if not re.fullmatch(r"[0-9a-f]{32}", candidate.name[len(prefix):]):
             continue
-        if candidate.is_symlink() or not candidate.is_dir():
+        if is_link_or_junction(candidate) or not candidate.is_dir():
             raise ValueError("Invalid generation checkpoint shard ownership")
         artifacts.append(str(candidate))
     return artifacts

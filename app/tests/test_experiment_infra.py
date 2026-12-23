@@ -192,7 +192,7 @@ def stage_index_scripts(tmp):
     # trimmed one that breaks whenever a shared helper is introduced.
     pkg = os.path.join(tmp, "app", "experiments")
     os.makedirs(pkg, exist_ok=True)
-    for name in ("generation_checkpoint_deltas.py", "generation_checkpoint_shards.py",
+    for name in ("generation_checkpoint_deltas.py", "generation_checkpoint_shards.py", "link_check.py",
                  "run_spec_receipt.py", "utils.py", "loaded_module_code.py", "adapter_publication.py",
                  "windows_file_identity.py", "file_access.py", "review_startup.py", "windows_read_only_file.py"):
         shutil.copy2(os.path.join(APP, name), os.path.join(tmp, "app", name))
