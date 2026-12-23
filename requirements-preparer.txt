@@ -16,5 +16,6 @@ silero-vad==6.2.1
 # Security floors for transitive dependencies, so that a rerun of the installer
 # also replaces an old copy in an existing preparer_env.
 certifi>=2026.10.18
+Pillow>=13.0.0; python_version >= "3.11"
 setuptools>=84.1.0
 soupsieve>=2.10

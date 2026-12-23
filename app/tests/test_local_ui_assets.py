@@ -46,7 +46,7 @@ class LocalUiAssetTests(unittest.TestCase):
             '/static/js/app-workbench.js?v=__APP_BUILD__',
             '/static/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js',
             '/static/vendor/bootstrap-5.3.0/bootstrap.min.css',
-            '/static/vendor/dompurify-3.4.16/purify.min.js',
+            '/static/vendor/dompurify-3.5.2/purify.min.js',
             '/static/vendor/font-awesome-6.0.0/css/all.min.css',
             '/static/vendor/marked-12.0.2/marked.umd.min.js',
         }
