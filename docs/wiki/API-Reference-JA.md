@@ -94,9 +94,9 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 | 種類（`type`） | 必須フィールド | 任意フィールド |
 |---|---|---|
 | `custom` | `voice`（例：`"Ryan"`） | `character_style`, `seed` |
-| `builtin_lora` | `lora_path`（同梱アダプター ID） | `character_style`, `seed` |
+| `builtin_lora` | `adapter_id`（同梱アダプター ID）、`adapter_path`（`builtin_lora/<adapter_id>`） | `character_style`, `seed` |
 | `clone` | `ref_audio`, `ref_text` | `seed` |
-| `lora` | `lora_path`（`lora_models/` からの相対パス） | `character_style`, `seed` |
+| `lora` | `adapter_id`（アダプター ID）、`adapter_path`（`lora_models/<adapter_id>`） | `character_style`, `seed` |
 | `design` | `description` | `seed` |
 | `ensemble` | `members`（話者名の配列） | |
 
@@ -205,12 +205,12 @@ curl http://127.0.0.1:4200/api/lora/models
 
 ```bash
 # 結合済みの MP3 をダウンロード
-curl -o audiobook.mp3 http://127.0.0.1:4200/api/download
+curl http://127.0.0.1:4200/api/audiobook --output audiobook.mp3
 
 # Audacity 向け書き出し：開始 → 完了待ち → ZIP ダウンロード
-curl -X POST http://127.0.0.1:4200/api/export/audacity
+curl -X POST http://127.0.0.1:4200/api/export_audacity
 curl http://127.0.0.1:4200/api/status/audacity_export
-curl -o audacity.zip http://127.0.0.1:4200/api/export/audacity/download
+curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
 ```
 
 ## 生成音声の任意の検証
