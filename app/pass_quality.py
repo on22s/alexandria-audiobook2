@@ -1184,6 +1184,9 @@ def _get_single_speeches(text, turns, is_cut):
                         stop, ends = rest, ends if start == opener else ()
             if sure or start not in paragraphs:
                 paragraphs[start] = stop, ends, runs_on
+            if paragraph and _has_speech_inside(marks[text[start]], start, stop):
+                # The speech goes on around it, or it has lost its closer before it (`‘It rained. ‘Go,’ said Mara.`).
+                doubtful.add(start)
             if len(ends) > 1 or ends and runs_on or start in doubtful or not sure and stop > end + 1:
                 reach = stop
             if paragraph:
@@ -1197,7 +1200,7 @@ def _get_single_speeches(text, turns, is_cut):
             first, reopened = start, []
         else:
             reopened.append(start)
-        if runs_on and not ends:
+        if runs_on and not ends and start not in doubtful:
             end = stop
             continue
         if len(ends) == 1 and not runs_on and stop == ends[0] + 1 and start not in doubtful:
@@ -1212,6 +1215,12 @@ def _get_single_speeches(text, turns, is_cut):
     if first is not None:
         speeches.append((first, end, tuple(reopened)))
     return closed, speeches, open_ranges
+
+
+def _has_speech_inside(marks, start, stop):
+    """True when another quotation that ends behind punctuation opens from `start` to `stop`."""
+    kinds = [kind for _, kind in marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (stop,))]]
+    return "open" in kinds and "close" in kinds[kinds.index("open"):]
 
 
 def _get_text_start(text, at):
@@ -5155,15 +5164,15 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                           default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
-                          spoken_openers=()):
+                          spoken_openers=(), keeps_defaults=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     Each `(start, stop, role)` of `open_ranges` is one span too, with that role for its rows. A quotation that opens at
     one of `spoken_openers` is no term. Without a rule it is speech, but a letter that somebody reads stays open, and
     so does a text that a colon in the paragraph before announces without a speech verb.
 
-    The list is empty when all defaults bind and no rule changes the split. `soft_hint_sink` receives the hints of
-    #2928 when nothing else keeps the list.
+    The list is empty when all defaults bind and no rule changes the split, unless `keeps_defaults`. `soft_hint_sink`
+    receives the hints of #2928 when nothing else keeps the list.
     It is None when a single span and a paired one cross.
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
@@ -5262,7 +5271,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     if soft_hints and not changed:
         soft_hint_sink.extend(soft_hints)
         changed = True
-    return result if changed else []
+    return result if changed or keeps_defaults else []
 
 
 def _get_open_speech_roles(text, open_ranges):
@@ -5281,7 +5290,7 @@ def _get_open_speech_roles(text, open_ranges):
 
     def get_settled_speeches(paired, singles):
         guesses = []
-        spans = _get_auto_quote_spans(text, paired, singles, True, "", "", default_sink=guesses) or ()
+        spans = _get_auto_quote_spans(text, paired, singles, True, "", "", default_sink=guesses, keeps_defaults=True) or ()
         return {span[:2] for span in spans if span[2] == "SPOKEN"}.difference(span[:2] for span in guesses)
 
     paired = [pair for pair in _paired_quote_intervals(text, 0, len(text), []) or () if is_inside(*pair)]
@@ -5300,7 +5309,7 @@ def _get_open_speech_roles(text, open_ranges):
         may_narrate = first == start and (not runs_on if not ends else (start, ends[0]) not in nearest
                                           or any(end == ends[0] for _, end, _ in inner)) or bool(
             _AUTO_BARE_READ.search(text, max(0, first - _AUTO_CONTEXT), first) or _is_auto_letter_lead(text[:first]))
-        is_lost = not runs_on and (not ends or stop > ends[-1] + 1)
+        is_lost = not ends or stop > ends[-1] + 1 and not runs_on
         result.append((start, stop, OpenSpeech(ends, runs_on, is_lost, may_narrate, tuple(inner))))
     return result
 
@@ -5473,8 +5482,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             return consume_rest(start) if speech.may_narrate else stopped(start)
         pos = start if current_is_system() and current[0] == source[start] else start + 1
         if speech.is_lost:
+            openers = {span[0] for span in speech.inner}
             for match in words.finditer(source, pos, stop):
-                if current is not None and current[1] == "NARRATOR" and not current_is_system():
+                if current is not None and not current_is_system() and (
+                        current[1] == "NARRATOR" or match.start() in openers and current[0] != source[match.start()]):
                     if match.start() in speech.ends and current[0] != source[match.start()]:
                         return consume_rest(match.end())
                     before = match.start() - 1
