@@ -480,6 +480,8 @@ jobs:
           python -m pip install -c constraints-fastapi.txt -r native-readiness-requirements.txt 'httpx==0.28.1'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import torch, torchaudio, peft; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
+      - name: Verify one Windows file identity for a path and its open file
+        run: python -m unittest tests.test_windows_file_identity -v
       - name: Verify native Windows readiness regressions without skips
         env:
           PYTHONUTF8: '1'

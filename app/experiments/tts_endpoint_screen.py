@@ -22,6 +22,9 @@ import tempfile
 import wave
 
 from experiments.provenance import provenance
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
 
 VERSION = 1
 MAX_MANIFEST_BYTES = 4 * 1024**2
