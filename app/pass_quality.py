@@ -4467,7 +4467,7 @@ def _choose_single_turn_end(source, marks, ends, stop, following, padded=False):
     return first, last, False
 
 
-def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens=False, padded=False):
+def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens=False, padded=False, even_ends=()):
     """-> (first, last, sure): where the turn that is open before `marks[index]` ends.
 
     `low` and `high` are the fewest and the most quotations that can be open, the turn included. The turn can end
@@ -4476,6 +4476,7 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     that starts with the mark can go on with the turn. Without it, only the next one can.
     With `padded`, an apostrophe before the next word ends no paragraph that starts with the turn's mark, when the next
     paragraph reopens the turn or the text ends first (#3784). The paragraph has no other end then.
+    `even_ends` comes from `_get_even_ends`, for typed marks.
     """
     low = high = 1
     typed = 0  # The typed marks that can open a term inside the turn. The mark of `'em` ("word") can't.
@@ -4521,8 +4522,8 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
                     asked = True
                     if padded and source[at] == "'" and kind == "open" and turn >= 0 and not _is_reporting_tag_after(
                             source, marks[ends[-1]][0], stop):
-                        even = _find_even_end(marks, turn, stop)
-                        if even is not None:
+                        even = even_ends[turn + 1]
+                        if even is not None and even < stop:
                             return marks[ends[0]][0], even, False
                     chosen = _choose_single_turn_end(source, marks, ends, stop, kind, padded)
                     if chosen:
@@ -4555,17 +4556,24 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     return first, stop if is_cut and not sure else last, sure
 
 
-def _find_even_end(marks, index, stop):
-    """-> the mark that closes the turn from `marks[index]` when each opener in its paragraph has a closer, or None."""
-    depth = 0
-    for at, kind in itertools.islice(marks, index, None):
-        if at >= stop or depth and kind in ("reopen", "edge"):
-            return None
-        if kind != "word" and (kind != "letter" or depth > 1):  # The marks of `'em` and `goin'` are no quote marks.
-            depth += -1 if kind in ("close", "letter") else 1
-        if not depth:
-            return at
-    return None
+def _get_even_ends(marks):
+    """-> for each place in `marks`, the mark that closes a turn opened right before it when each opener has a closer.
+
+    It is None where that never comes out even in the paragraph. The marks of `'em` ("word") and `goin'` (a "letter"
+    without a term around it) are no quote marks here. One pass from the last mark back finds all of them.
+    """
+    turns, terms = [None] * (len(marks) + 1), [None] * (len(marks) + 1)
+    for index in range(len(marks) - 1, -1, -1):
+        at, kind = marks[index]
+        if kind == "word":
+            turns[index], terms[index] = turns[index + 1], terms[index + 1]
+        elif kind == "open":
+            behind = terms[index + 1]
+            if behind is not None:
+                turns[index], terms[index] = turns[behind + 1], terms[behind + 1]
+        elif kind in ("close", "letter"):
+            turns[index], terms[index] = at if kind == "close" else turns[index + 1], index
+    return turns
 
 
 def _is_opener_in_doubt(source, marks, start, end):
@@ -4621,9 +4629,11 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
         source, shift = " " * len(half) + source[shift + len(half):], 0
     breaks = list(_iter_single_quote_paragraph_ends(source))
     quoted, unclosed = _get_double_quoted_ranges(source)
-    kinds = []
+    kinds, even_ends = [], ()
     for mark in _SINGLE_QUOTE_OPEN_CLOSE:
         marks, stops = _get_single_turn_marks(source, mark, breaks, quoted, padded)
+        if padded and mark == "'":
+            even_ends = _get_even_ends(marks)
         orphans, count, stop = [0] * len(marks), 0, len(stops) - 1
         for index in range(len(marks) - 1, -1, -1):
             at, kind = marks[index]
@@ -4637,7 +4647,8 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
     at = reach = 0
 
     def find_end(marks, orphans, index, stop, reopens=False):
-        first, last, sure = _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens, padded)
+        first, last, sure = _find_single_turn_end(
+            source, marks, orphans, index, stop, complete, reopens, padded, even_ends)
         lost = None if first is None else _find_missing_closer(source, marks, index, first)
         return (first, last, sure) if lost is None else (lost, last, False)
 
@@ -5512,7 +5523,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if (current is None or current[0] != source[end] or current[2] != previous_row
                     or not consume(end, pos, "SPOKEN")):
                 return consume_rest(pos)
-        return None if (speech.runs_on or pos >= stop) and consume(pos, stop, "SPOKEN") else stopped(failed_at)
+        return None if consume(pos, stop, "SPOKEN") else stopped(failed_at)
 
     def consume_quotation(start, end, role, open_end):
         """Read one quotation, whose rows all have the same role. -> as `consume_quotations`."""

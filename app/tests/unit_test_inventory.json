@@ -11790,6 +11790,7 @@
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_a_speech_that_can_end_later_loses_both_marks"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_an_apostrophe_at_the_edge_of_a_row_is_text"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_an_older_quote_policy_reads_a_reply_as_before"
+    , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_last_apostrophe_of_an_open_paragraph_is_text"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_marks_around_a_speech_are_not_saved"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_marks_of_a_pause_stay_with_it"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_run_records_the_marks_it_removes"

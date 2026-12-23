@@ -99,6 +99,13 @@ class KeptSingleMarksTests(unittest.TestCase):
             with self.subTest(chunk=chunk):
                 self.assert_saved(f"{name}\n\n{chunk}", ("-" + name, *rows), ("-" + name, *rows))
 
+    def test_the_last_apostrophe_of_an_open_paragraph_is_text(self):
+        # The speech may have lost its closer, so the last mark can be the apostrophe of the word.
+        for speech in ("We were goin’", "It is the boys’"):
+            with self.subTest(speech=speech):
+                self.assert_saved(f"‘{speech}\n\n‘Swallow’ was her name.", (f"+‘{speech}", "-‘Swallow’ was her name."),
+                                  ("+" + speech, "-‘Swallow’ was her name."))
+
     def test_a_kept_mark_does_not_hide_a_wrong_role(self):
         chunk = "‘Look, a sail!’ said Mara.\n\n‘It is late!’ said Idris."
         self.assertTrue(self.run_step1(chunk, read_rows("+‘Look, a sail!’", "-said Mara.", "+‘It is late!’", "-said Idris."))[1])

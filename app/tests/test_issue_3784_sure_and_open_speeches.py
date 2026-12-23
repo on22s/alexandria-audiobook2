@@ -28,6 +28,9 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read("‘We were goin’\n\n‘Go,’ said Mara.", ("+We were goin’", *GO), ("+We were", "-goin’", *GO))
         self.assert_read("‘Tell the boys’ ’em again.\n\n‘Go,’ said Mara.", ("+Tell the boys’ ’em again.", *GO),
                          ("+Tell the boys ’em again.", *GO), ("+Tell the boys’ em again.", *GO))
+        # The end of the next paragraph is open too.
+        self.assert_read("‘We were goin’\n\n‘The boys’ boat sank. He sat.", ("+We were goin’", "+The boys’ boat sank. He sat."),
+                         ("+We were", "-goin’", "+The boys’ boat sank. He sat."))
         self.assert_read(f"‘{LONG}’ said Mara.\n\n‘It is the boys’’\n\nHe left.",
                          (f"+{LONG}", "-said Mara.", "+It is the boys’", "-He left."),
                          (f"+{LONG}", "-said Mara.", "+It is the boys", "-He left."))
@@ -110,6 +113,12 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         speech = "I would write 'please.' Can you spell 'thorough'?"
         self.assert_read(f"'{speech}'\n\n'Go,' said Mara.", ("+" + speech, *GO),
                          ("+I would write 'please.' Can you", "-spell 'thorough'?'", *GO), spells=(str,))
+        speech = "I told 'em to write 'please.' Can you spell 'thorough'?"
+        self.assert_read(f"'{speech}'\n\n'Go,' said Mara.", ("+" + speech, *GO), spells=(str,))
+        # A tag behind the first mark shows that the speech ended there.
+        self.assert_read("'It rained' he said, 'but the boys' hat is dry.'",
+                         ("+It rained", "-he said,", "+but the boys' hat is dry."),
+                         ("+It rained' he said, 'but the boys' hat is dry.",), spells=(str,))
         # The apostrophe of `goin'` is no closer in that count.
         self.assert_read("'He was goin' home. Well, she'—his hand rose—'she fell.'",
                          ("+He was goin' home. Well, she", "-—his hand rose—", "+she fell."),
@@ -142,7 +151,7 @@ class SureAndOpenSpeechesTests(Step1TestCase):
                 self.assertFalse(self.run_step1(text, read_rows(*rows))[1])
 
     def test_a_long_text_takes_a_time_in_step_with_its_length(self):
-        texts = ("‘The boys’ tide came in. ‘Go,’ said Mara, ‘and it’s late.\n\n", "‘The boys’ tide came in. ",
+        texts = ("‘The boys’ tide came in. ‘Go,’ said Mara, ‘and it’s late.\n\n", "She sat. 'Go,' said Mara. ",
                  "'I would write 'please.' and go. ", "‘It rained. “Go,” she said. The boys’ boat left.\n\n")
 
         def get_seconds(text):
