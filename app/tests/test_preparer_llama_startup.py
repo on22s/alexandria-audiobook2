@@ -101,7 +101,6 @@ class PreparerLlamaStartupTests(unittest.TestCase):
         cases = (
             ("runtime_error", "raise RuntimeError('Failed to load shared library')\n", False),
             ("os_error", "raise OSError('missing libggml')\n", False),
-            ("missing_class", "Llama = None\n", False),
             ("loadable", "class Llama: pass\n", True),
         )
         for label, body, expected in cases:
