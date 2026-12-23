@@ -2,43 +2,68 @@
 
 [日本語ホーム](Home-JA.md) · [English](Voice-Reference.md)
 
-VoiceDesign の **description** は声そのものを、行の **instruct** は感情・読み方・テンポを指定します。このページは使い方と代表的な語彙を説明します。完全な語彙表と比較実験は[英語の正本](Voice-Reference.md)にあります。
+VoiceDesign の `description` 欄は声そのものを、行の `instruct` 欄は感情・話し方・テンポを指定します。このページでは実際に効く書き方、代表的な語彙、実験で分かった注意点を日本語でまとめます。Part 1 の完全な語彙表と Part 2 の全実験テーブルはすべて[英語の Voice reference](Voice-Reference.md)に掲載しています。
 
-## 使い分け
+## 使い分けの基本
 
-| 入力欄 | 記述するもの | 例 |
+| 入力欄 | 書く内容 | 例 |
 |---|---|---|
-| Description / Root Voice Description | 声域、音色、質感など恒常的な特徴 | `female mezzo-soprano, silky even tone, soft rounded edges, gentle clarity` |
-| Instruct / Emotion（データ生成時） | その行の感情、読み方、勢い | `Sharp whispered warning, urgent and hushed.` |
+| **説明** / **ルート音声説明**（`description`） | 声域、音色、質感など声そのものの固定的な特徴 | `female mezzo-soprano, silky even tone, soft rounded edges, gentle clarity` |
+| **演技** / `instruct`（行ごと） | その行だけの感情、話し方、勢い | `Sharp whispered warning, urgent and hushed.` |
 
-英語の語句はモデルに渡す表現として残しています。日本語の訳は意味を理解するための案内です。description に場面・行動・テンポまで混ぜると、声の同一性と演技が競合する場合があります。
+英語の語句はモデルに直接渡す表現としてそのまま示しています。`description` に場面・行動・テンポまで混ぜると、声の同一性と演技がぶつかって声が安定しなくなります。
 
-## 声そのものの語彙
+## 安定した声を作る基本式（解剖学・音響優先）
 
-まず声域（bass、baritone、tenor、alto、mezzo-soprano、soprano）、次に 2–3 個の明確な音色・質感を指定します。
+5 通りの書き方（解剖学・ペルソナ・音響技術語・感情のみ・場面設定、計 40 サンプル）をテストした結果、**声域と音響的な質感から書く方式がもっとも安定する**ことが分かりました。
+
+> **[声域] + [音色・質感の語（2〜3 個）] + [トーンの形容詞]**
+>
+> 入れないもの：動作の動詞（`speaking`、`reading`）、速度語、場面・状況の説明
+
+## 声そのものの代表的な語彙
+
+まず声域（`bass`、`baritone`、`tenor`、`alto`、`mezzo-soprano`、`soprano`）を置き、次に 2〜3 個の明確な音色・質感を添えます。
 
 | 系統 | 英語の例 | 意味の目安 |
 |---|---|---|
-| 粗さ | gravelly、raspy、husky、gruff | ざらつく、かすれる、ハスキー、ぶっきらぼうな響き |
-| 滑らかさ | silky、velvety、mellow、rounded | 滑らか、柔らか、落ち着いた、丸みのある響き |
-| 共鳴 | chesty、full-bodied、deep、resonant | 胸の響き、厚み、深さ、よく響く声 |
-| 軽さ・高さ | airy、breathy、thin、falsetto | 空気感、息の混ざり、細さ、裏声 |
-| 鼻・鋭さ | nasal、twangy、sharp、strident | 鼻にかかる、特徴的な鼻音、鋭い、耳に強い響き |
+| 滑らかさ・整い | `silky`, `even`, `soft`, `rounded`, `velvety`, `mellow` | 滑らか、均一、柔らか、丸み、落ち着いた響き |
+| 明瞭さ・制御 | `precise`, `crystalline`, `balanced`, `crisp` | 正確、澄んだ輪郭、均整が取れた明瞭さ |
+| 共鳴・威厳 | `dark`, `authoritative`, `firm`, `commanding`, `chesty`, `deep`, `resonant` | 重厚、威厳がある、引き締まった響き、胸の響き |
+| 粗さ・地に足がついた響き | `grounded`, `full`, `husky`, `gravelly`, `raspy`, `gruff` | 安定感のある中音域、厚み、ハスキー、ざらつき |
+| 軽さ・空気感 | `airy`, `breathy`, `thin`, `falsetto` | 空気感、息混じり、細さ、裏声 |
+| 鼻・鋭さ | `nasal`, `twangy`, `sharp`, `strident` | 鼻にかかる、鋭い、耳に強く抜ける響き |
 
-英語ガイドの観察では `silky`、`even`、`precise`、`firm` など明確な質感・制御の語が安定に役立ちました。これは試した条件での観察で、全言語・全人物への保証ではありません。
+## 実験で分かった効く語・不安定になる語
 
-## 行の感情と演技
+VoiceDesign モデルでの比較テスト（Round 1・Round 2・Bright Tenor 検証）から、次の傾向が得られています。
 
-感情（cheerful、fearful、somber、seething、defeated）、読み方（whispered、clipped、measured）、声の状態（voice cracking、tight、strained）を必要に応じて組み合わせます。人物の基本音色を毎行変える指示を避けます。
+| 語・組み合わせ | モデルの解釈・傾向 | 実用上の目安 |
+|---|---|---|
+| `silky`, `rounded`, `even` | 高い一貫性と聞きやすさ | ナレーションに最適 |
+| `crystalline`, `precise`, `balanced` | 表現の幅を残しつつ安定 | バランスが最も良い |
+| `dark`, `authoritative`, `firm`, `grounded`, `husky` | 重厚でぶれにくい声質 | 威厳ある男性声・落ち着いた声に向く |
+| `bright`（単独） | 安定した明るい音色 | 単体なら使いやすい |
+| `bright` + `youthful energy` などのエネルギー語 | 感情・ペースが大きく暴れる | **同じ `description` に混ぜない** |
+| `sharp`（`forward-placed` と併用） | いらだった・不機嫌な口調になりやすい | 用途を選んで使う |
+| `hollow`（`instruct` 内で使用） | 感情の空虚さではなく、息混じりのささやき・ため息寄りの音響として解釈される | 落胆を表したいときは `defeated` を使う |
 
-ナレーションは `Neutral, even narration.` から始め、場面ごとに必要な修飾を加えます。体の動き、弱い修飾、同じ意味の重複より、実際に聞こえる声を指定してください。[台本生成](Script-Generation-JA.md#演技指示を書く)にも例があります。
+**重要なポイント：** 単体では安定する 2 つの語でも、**音響的な語（声質）と行動・エネルギーの語（勢い・演技）を `description` 内に混ぜると矛盾して不安定になります**。音色は `description`、感情や勢いは `instruct` に分けてください。また全体として、女性声の方が男性声より一貫性が高い傾向がありました。
 
-## 語の組み合わせに注意する
+## 声の説明を書くときの 7 つのルール
 
-英語ページの bright tenor の比較では、`bright` と `youthful energy` を同じ description に入れた場合に大きなばらつきが観察されました。片方だけなら安定した条件もあり、単語単体の良し悪しと組み合わせの効果は別です。音色は description、行動的な勢いは instruct に分け、試聴して調整します。
+1. **声域を最初に書く**（`bass`、`baritone`、`tenor`、`alto`、`mezzo-soprano`、`soprano`）。
+2. **音色・質感の語を 2〜3 個だけ足す**（音響的な語のみ）。
+3. **`description` に音響の語と行動・感情の語を混ぜない。**
+4. **感情・話し方・ペースはすべて `instruct` に書く。**
+5. **安定させたいときは「エネルギー語」**（`bright`、`sharp`、`piercing`）より**「制御語」**（`silky`、`even`、`precise`、`firm`）を優先する。
+6. **曖昧な語を盛り込みすぎない。** 短く明確な記述の方が安定します（`warm` や `deep` を質感のアンカーなしで並べるとぶれやすくなります）。
+7. **実際に試聴して確認する。** 女性声の方が安定しやすい傾向はありますが、どの声でも生成結果の試聴で判断してください。
 
-`hollow` は感情の空虚さとしても音響的な空洞感としても解釈されるため、落胆を指示したい場合は `defeated` など明確な語も試せます。曖昧な語を増やすより、短く明確にすることが役立つ場合があります。
+## 行の感情と演技（`instruct`）
 
-## 完全な参照表
+行の `instruct` では、感情（`cheerful`、`fearful`、`somber`、`seething`、`defeated`）、話し方（`whispered`、`clipped`、`measured`）、声の状態（`voice cracking`、`tight`、`strained`）を必要最小限で組み合わせます。ナレーションは `Neutral, even narration.` を基準にし、場面が変わるときだけ 1 つ修飾を添えます。体の動作や弱い修飾は避けてください。詳しい例は[台本生成：良い演技指示を書く](Script-Generation-JA.md#良い演技指示を書く)にあります。
 
-[英語ページの Part 1](Voice-Reference.md#part-1-the-directors-vocabulary)には、音色、感情、テンポ、広告・役柄、録音現場の用語、拡張語彙があります。録音現場の指示語がそのまま TTS のパラメーターになるわけではありません。[Part 2](Voice-Reference.md#part-2-what-voicedesign-does-with-these-words)のモデル観察と、実際の音声を分けて確認してください。
+## 完全な語彙表と実験データ
+
+[英語の Voice reference](Voice-Reference.md)には、Part 1 の全 7 セクションの語彙表（音色・感情・配信ペース・業界アーキタイプ・録音現場用語・拡張語彙・声種分類）と、Part 2 の全実験テーブル（Round 1、Round 2、Bright Tenor 検証、語別マッピング）がすべて掲載されています。

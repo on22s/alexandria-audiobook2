@@ -148,6 +148,8 @@ curl -X POST http://127.0.0.1:4200/api/cancel_persona
 
 状态卡表单的编辑使用现有的 revision 保护 `/api/voice_config/save`，保留父条目及其同级版本。`/api/voices/{speaker}/version_timeline` 仍是显式的应用步骤；生成的状态版本必须匹配其当前脚本和确切的分块边界。过期、缺失、歧义或已合并的边界会返回冲突，而不是猜测位置。
 
+对明确未配置的说话人发送空点列表时，只要 `expected_timeline_revision` 与 `GET /api/voices/{speaker}/state_timeline` 返回的 revision 一致，就会在不保存的情况下成功。省略该 revision 返回 422；过期的 revision 返回 409。
+
 两个整配置保存端点也会拒绝无效的生成状态时间线边界，以及删除已应用的版本。保留已有过期时间线的普通编辑仍然支持。通用版本保存在覆盖某个状态 ID 时必须保留当前的生成来源信息；保存基础的新的手动副本不会复制生成状态的来源信息。
 
 
@@ -191,7 +193,12 @@ curl -X POST http://127.0.0.1:4200/api/scripts/save \
 
 curl -X POST http://127.0.0.1:4200/api/scripts/load \
   -H "Content-Type: application/json" -d '{"name": "my-novel"}'
+
+# 只读：被中断的保存或切换、移开的证据以及恢复命令（应用在工作区显示相同摘要）
+curl http://127.0.0.1:4200/api/book/recovery
 ```
+
+`GET /api/book/recovery` 不会修改任何文件。它报告 `status`（`clean`、`pending`、`migration_required` 或 `unreadable`）、事务日志阶段、是否有其他操作持有书籍锁、已移开的文件夹及其回执状态、崩溃残留的数量和字节数，以及按顺序尝试的恢复命令。详见[被中断的书籍保存与切换](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
 
 ## Voice Designer
 

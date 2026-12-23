@@ -13,8 +13,8 @@ solo para enviar una carga creada para un libro anterior.
 
 Todo lo que hace la interfaz web es una llamada HTTP, así que la app se puede programar. Esta página muestra
 las tareas habituales con ejemplos. La **lista generada de la API**, construida a partir de
-`app/api_contract/routes.json`, está en la
-[referencia de la API](../../README.md#api-reference) del README en inglés (y en la
+`app/api_contract/routes.json`, está en la sección
+[Routes](../../README.md#routes) del README en inglés (también enlazada desde la
 [referencia de la API](../../README_ES.md#referencia-de-la-api) del README en español); la documentación interactiva está
 en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
 
@@ -168,6 +168,8 @@ Para regenerar un estado, haz POST a `/api/generate_personas` con `speaker`, `st
 Los endpoints de creación/selección/favorito de candidato y de aprobación/auditoría aceptan campos opcionales `version_id` y `book_token` para actuar sobre una versión de estado. El borrado de candidatos los acepta como parámetros de consulta. Las acciones de estado requieren el token actual y una identidad de origen validada; los selectores de versión omitidos conservan el comportamiento heredado a nivel de personaje. `POST /api/suggest_voices` acepta `state_version`, `book_token` y exactamente un personaje en `characters` para emparejar usando solo la evidencia/persona de ese estado. Guarda/selecciona esas sugerencias mediante los endpoints de candidato con ámbito de versión.
 
 Las ediciones del formulario de una tarjeta de estado usan el `/api/voice_config/save` existente protegido por revisión, conservando la entrada padre y sus versiones hermanas. `/api/voices/{speaker}/version_timeline` sigue siendo un paso de aplicación explícito; las versiones de estado generadas deben coincidir con su guion actual y con un límite de fragmento exacto. Los límites obsoletos, ausentes, ambiguos o combinados devuelven un conflicto en lugar de adivinar una ubicación.
+
+Una lista de puntos vacía para un hablante explícitamente sin configurar tiene éxito sin guardar cuando `expected_timeline_revision` coincide con la revisión de `GET /api/voices/{speaker}/state_timeline`. Omitir la revisión devuelve 422. Una revisión obsoleta devuelve 409.
 
 Ambos endpoints de guardado de configuración completa también rechazan límites de línea de tiempo de estado generado inválidos y la eliminación de una versión aplicada. Las ediciones ordinarias que conservan una línea de tiempo obsoleta existente siguen admitiéndose. Los guardados de versión genéricos deben conservar la procedencia generada actual al sobrescribir un ID de estado; guardar una nueva copia manual de la base no copia la procedencia de estado generado.
 
