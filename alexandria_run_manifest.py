@@ -205,15 +205,36 @@ def get_manifest(temp_dir):
     return manifest
 
 
+def _is_generated_name(name):
+    return name in GENERATED_NAMES or SAMPLE_NAME.fullmatch(name) is not None
+
+
+def _refuse_foreign_work_link(directory):
+    """Refuse a linked work directory, unless a junction leads to a folder of this tool.
+
+    A new run deletes the generated files in this directory. A junction is also the
+    only way to keep it on another drive. So a junction can stay if the folder has
+    a run manifest, or has no files that a run deletes.
+    """
+    if os.path.islink(directory):
+        raise RunStateError(f'Work directory must not be a symlink: {directory}')
+    if not is_link_or_junction(directory) or not directory.is_dir() or (directory / MANIFEST_NAME).is_file():
+        return
+    if any(_is_generated_name(child.name) for child in directory.iterdir()):
+        raise RunStateError(
+            f'Work directory {directory} is a junction to a folder with a dataset that this tool cannot identify. '
+            'A new run would delete that dataset. Move those files to another folder, or remove the junction, '
+            'then start again.')
+
+
 def ensure_run_manifest(temp_dir, identity, *, fresh):
     """Start a fresh run or require an exact manifest match on resume/phase use."""
     directory = Path(temp_dir)
-    if is_link_or_junction(directory):
-        raise RunStateError(f'Work directory must not be a symlink or junction: {directory}')
+    _refuse_foreign_work_link(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if fresh:
         for child in directory.iterdir():
-            if child.name in GENERATED_NAMES or SAMPLE_NAME.fullmatch(child.name):
+            if _is_generated_name(child.name):
                 if child.is_dir() and not child.is_symlink():
                     raise RunStateError(f'Generated path is unexpectedly a directory: {child}')
                 child.unlink()
@@ -234,11 +255,12 @@ def cleanup_run_artifacts(temp_dir, identity):
     ensure_run_manifest(temp_dir, identity, fresh=False)
     directory = Path(temp_dir)
     for child in directory.iterdir():
-        if child.name in GENERATED_NAMES or SAMPLE_NAME.fullmatch(child.name):
+        if _is_generated_name(child.name):
             if child.is_dir() and not child.is_symlink():
                 raise RunStateError(f'Generated path is unexpectedly a directory: {child}')
             child.unlink()
-    if not any(directory.iterdir()):
+    # rmdir() would remove the junction itself, so the next book would use the first drive again.
+    if not is_link_or_junction(directory) and not any(directory.iterdir()):
         directory.rmdir()
 
 

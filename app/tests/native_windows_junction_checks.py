@@ -51,6 +51,17 @@ class NativeWindowsJunctionTests(JunctionCase):
             run_manifest.ensure_run_manifest(work, {}, fresh=True)
         self.assertEqual({'.run_manifest.json'}, set(get_files(dataset)))
 
+    def test_a_work_folder_on_another_drive_keeps_its_junction(self):
+        drive = self.make_folder('drive', {})
+        work = self.make_junction(self.root / 'dataset_temp', drive)
+        for _book in range(2):
+            run_manifest.ensure_run_manifest(work, {}, fresh=True)
+            (work / 'sample_0001.wav').write_bytes(b'speech')
+            self.assertEqual({'.run_manifest.json', 'sample_0001.wav'}, set(get_files(drive)))
+            run_manifest.cleanup_run_artifacts(work, {})
+            self.assertEqual({}, get_files(drive))
+            self.assertTrue(link_check.is_link_or_junction(work))
+
     def test_the_old_check_lost_the_best_candidate(self):
         adapter = self.make_folder('adapter', {'candidates/epoch_003/weights': b'best'})
         best = adapter / 'candidates/epoch_003'
@@ -77,7 +88,7 @@ class NativeWindowsJunctionTests(JunctionCase):
         self.assertFalse(os.path.lexists(adapter / 'linked'))
 
 
-NATIVE_TEST_COUNT = 4
+NATIVE_TEST_COUNT = 5
 
 
 def main():
