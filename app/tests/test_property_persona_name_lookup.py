@@ -26,7 +26,6 @@ import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_card
 from routers import voices as rv
-from speaker_identity import get_main_speaker_identity_key
 from tests import hypothesis_profile
 from tests.test_voice_design_text_range import FakeEngine, run_main
 import tts
@@ -204,17 +203,15 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
     )
     def test_persona_run_gives_at_most_one_new_voice_per_person(self, initial, speakers):
         # Skip inputs that already start with a split person (audio/persona refuses those upfront),
-        # or with two separately configured accent siblings (#2464 A1 intentionally keeps both separate).
+        # or with two separately configured cards for one person (#2464 A1 and test_rejected_persona_aliases).
         try:
             require_one_voice_per_person(initial, speakers, speakers)
         except Exception:
             return
-        configured_main_keys_by_person: dict[tuple, set[str]] = {}
+        configured_by_person: dict[tuple, list[str]] = {}
         for name in initial:
-            configured_main_keys_by_person.setdefault(get_person_key(name), set()).add(
-                get_main_speaker_identity_key(name)
-            )
-        if any(len(keys) > 1 for keys in configured_main_keys_by_person.values()):
+            configured_by_person.setdefault(get_person_key(name), []).append(name)
+        if any(len(names) > 1 for names in configured_by_person.values()):
             return
 
         with tempfile.TemporaryDirectory() as td:

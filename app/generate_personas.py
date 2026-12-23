@@ -226,6 +226,7 @@ def get_safe_persona_alias_proposals(
             isinstance(variant, str)
             and isinstance(canonical, str)
             and canonical in roster_set
+            and canonical not in proposals
             and variant != canonical
             and (person := get_person_key(variant))
             and person == get_person_key(canonical)
