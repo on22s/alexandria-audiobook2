@@ -38,6 +38,13 @@ def get_requirements(path, python):
             if not item.marker or item.marker.evaluate(environment)}
 
 
+def get_installed_version(name):
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
 def get_qwen_tts_installs(text):
     """The commands in a file that install qwen-tts. test_colab_installation runs those of the notebook."""
     text = re.sub(r'\\\r?\n', ' ', text).replace('&&', '\n')
@@ -146,19 +153,17 @@ class TestServerRequirementTests(unittest.TestCase):
 
     def test_nothing_that_the_server_needs_is_missing(self):
         """--no-deps installs no missing package and reports none, so this looks for them."""
-        waiting = list(get_requirements(APP / 'requirements-test-gradio.txt', '3.14'))
-        self.assertIn('gradio', waiting)
-        wrong = []
-        for package in waiting:
-            for requirement in map(Requirement, metadata.requires(package) or ()):
-                if requirement.marker and not requirement.marker.evaluate({'extra': ''}):
-                    continue
-                try:
-                    version = metadata.version(requirement.name)
-                except metadata.PackageNotFoundError:
-                    version = 'missing'
-                if version == 'missing' or version not in requirement.specifier:
-                    wrong.append((package, get_canonical_name(requirement.name), version))
+        packages = get_requirements(APP / 'requirements-test-gradio.txt', '3.14')
+        self.assertIn('gradio', packages)
+        wanted = [('requirements-test-gradio.txt', requirement) for requirement in packages.values()]
+        for package in packages:
+            if get_installed_version(package):
+                wanted += [(package, requirement) for requirement in map(Requirement, metadata.requires(package) or ())
+                           if not requirement.marker or requirement.marker.evaluate({'extra': ''})]
+        wrong = [(source, get_canonical_name(requirement.name), get_installed_version(requirement.name))
+                 for source, requirement in wanted
+                 if not get_installed_version(requirement.name)
+                 or get_installed_version(requirement.name) not in requirement.specifier]
         pillow = metadata.version('pillow')
         self.assertEqual([] if pillow == '12.3.0' else [('gradio', 'pillow', pillow)], wrong)
 
