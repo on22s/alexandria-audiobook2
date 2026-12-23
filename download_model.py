@@ -107,6 +107,7 @@ def download_model():
 
         # Stream the weight file to disk without constructing a model object.
         print("Downloading model and processor files...")
+        # revision pinned via app/model_revisions.json.
         snapshot_download(  # nosec B615
             repo_id=WHISPER_BASE_REPO_ID, local_dir=staged_path,
             allow_patterns=["*.json", "*.txt", "model.safetensors"],

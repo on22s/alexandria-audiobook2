@@ -828,6 +828,7 @@ def _load_diarization_pipeline(hf_token: str, device: str):
         return None
 
     logger.info(f"▶ Initializing pyannote.audio diarization (device={device})...")
+    # revision pinned via app/model_revisions.json.
     pipeline = Pipeline.from_pretrained(  # nosec B615
         DIARIZATION_MODEL_ID, revision=DIARIZATION_MODEL_REVISION, token=hf_token
     )

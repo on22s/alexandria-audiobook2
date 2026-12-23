@@ -225,10 +225,14 @@ class QwenTtsCompatTests(unittest.TestCase):
             captured,
         )
 
-    def test_ensure_compat_is_noop_on_transformers_4(self):
+    def test_ensure_compat_is_noop_on_transformers_4_and_stubbed_qwen_tts(self):
         with (patch.object(qwen_tts_compat, "_APPLIED", False),
               patch.object(qwen_tts_compat, "get_transformers_major_version", return_value=4)):
             self.assertFalse(qwen_tts_compat.is_transformers_v5())
+            self.assertFalse(qwen_tts_compat.ensure_qwen_tts_compat())
+        with (patch.object(qwen_tts_compat, "_APPLIED", False),
+              patch.object(qwen_tts_compat, "get_transformers_major_version", return_value=5),
+              patch.dict(sys.modules, {"qwen_tts": SimpleNamespace(Qwen3TTSModel=object())})):
             self.assertFalse(qwen_tts_compat.ensure_qwen_tts_compat())
 
     def test_native_recovery_contract_accepts_4_57_3_and_5_27_1_only(self):

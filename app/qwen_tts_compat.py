@@ -7,6 +7,7 @@ Transformers 5.25+ Mimi encoder refactor and nested AutoModel `_from_auto` fix.
 """
 import functools
 import re
+import sys
 import threading
 
 _COMPAT_LOCK = threading.Lock()
@@ -178,6 +179,9 @@ def ensure_qwen_tts_compat():
     if _APPLIED:
         return True
     if not is_transformers_v5():
+        return False
+    existing = sys.modules.get("qwen_tts")
+    if existing is not None and not hasattr(existing, "__path__"):
         return False
 
     with _COMPAT_LOCK:

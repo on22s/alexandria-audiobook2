@@ -24200,7 +24200,7 @@
     , "tests.test_transformers5_compat.ModelRevisionsTests.test_tts_cache_lookup_and_download_use_fixed_revision"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_adapt_causal_mask_fn_translates_v4_kwargs_to_v5"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_default_rope_prefers_bare_theta_falls_back_to_rope_parameters_and_rejects_missing"
-    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_ensure_compat_is_noop_on_transformers_4"
+    , "tests.test_transformers5_compat.QwenTtsCompatTests.test_ensure_compat_is_noop_on_transformers_4_and_stubbed_qwen_tts"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_native_recovery_contract_accepts_4_57_3_and_5_27_1_only"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_requirements_split_python_310_and_311_plus_and_clear_pip_audit_exclusions"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_restore_mimi_full_attention_updates_only_mimi_modules"
