@@ -125,14 +125,15 @@ explains how you can help us debug.
 Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. If your installation has an older Python, the next **Update** moves it:
 
 - The installer builds a new environment beside the old one, checks it, and then swaps the two. The check starts the app and calculates on your GPU. If the update stops or the check fails, the app keeps the old environment. Start the app as usual, or run **Update** again.
-- The move downloads up to 5 GB, or up to 13 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Only Linux with an AMD card has `preparer_env`. Without that space, the update keeps your current Python and says how much space it needs.
+- Linux with an AMD card has a second environment, `preparer_env`, for the Preparer. The update moves it in the same way, after the app. If this part fails, the app works, and the Preparer keeps its old environment. The old one stays in `.preparer_env-previous` until the next update. Before you install an older version of the app, go back to this one too: delete `preparer_env`, and rename `.preparer_env-previous` to `preparer_env`.
+- The move downloads up to 5 GB, or up to 8 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Without that space, the update keeps your current Python and says how much space it needs.
 - Your books, voices, and settings are not part of the environment, so the move does not touch them.
 - The old environment stays in `app/.env-previous` until the next update. To go back to it, stop the app, delete `app/env`, and rename `app/.env-previous` to `app/env`. Go back to it before you install an older version of the app, because older versions cannot install on Python 3.14. The next **Update** moves the app to the newer Python again. To stay on the old Python for 30 days, create an empty file named `app/.env-wait` first.
 - If the new environment cannot use your GPU or `llama_cpp` and the old one can, the app keeps the old one. Updates then wait 30 days before they try again.
 - Packages that you installed in `app/env` yourself are not in the new environment. Install them again after the move.
 - The new Python is in the `.python` folder of the app. Do not delete that folder.
 
-If the check fails in a new installation, the installer makes an environment with Python 3.10 and an older PyTorch instead.
+If the check fails in a new installation, the installer tries once more, with Python 3.12 and an older PyTorch. On a Mac with an Intel chip, the second try uses the same versions as the first.
 
 ### Option B: Google Colab (no install)
 

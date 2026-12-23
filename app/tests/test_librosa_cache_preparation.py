@@ -185,7 +185,7 @@ class LibrosaInstallStepTests(unittest.TestCase):
                                  (ROOT / target.get("path", "") / command.removeprefix("python ")).resolve())
                 self.assertEqual(step.get("when"), following.get("when"))
                 prepared.append(environment)
-        self.assertEqual(["app/env", "app/{{local.venv}}", "preparer_env"], prepared)
+        self.assertEqual(["app/env", "app/{{local.venv}}", "app/../preparer_env", "app/{{local.venv}}"], prepared)
 
 
 if __name__ == "__main__":
