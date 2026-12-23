@@ -1,0 +1,395 @@
+"""The text checks of a chunk take time in step with its length (#3807, #3926).
+
+A badly converted file can hold long runs of spaces or dots, or many quotation
+marks that never close. Some checks then tried every way to share such a run
+between two parts of a pattern. A quoted form line with 60 dots stopped a book
+for good.
+
+The loops are checked by counting steps. A pattern has no steps to count, so its
+time at growing lengths is compared, never with a number of seconds. The guards
+that make a pattern fast must not change its matches: each guarded pattern is
+compared with its plain form.
+"""
+import re
+import time
+import unittest
+from unittest.mock import patch
+
+from hypothesis import example, given, strategies as st
+
+import generate_script
+import pass_quality as pq
+from tests import hypothesis_profile  # noqa: F401  (registers the profile)
+
+SPACE_RUNS = (' ', '\n', ' \n', '\u3000')
+GRAMMARS = {id(g): g for g in pq._AUTO_READING_GRAMMARS.values()}.values()
+CLAUSES = {id(c): c for c in [*pq._AUTO_REPORTING_CLAUSES.values(), *pq._AUTO_DISPLAY_CLAUSES.values()]}.values()
+
+
+def get_best_time(call, text):
+    """-> the shortest of up to five runs: another process can only make a run longer."""
+    best, spent = None, 0.0
+    for _ in range(5):
+        start = time.perf_counter()
+        call(text)
+        took = time.perf_counter() - start
+        best, spent = took if best is None else min(best, took), spent + took
+        if spent > 0.05:
+            break
+    return best
+
+
+class GrowthCase(unittest.TestCase):
+    def check_growth(self, call, make, start=250):
+        """Twice the text may take twice the time. Six times that is still accepted.
+
+        Four times the time for twice the text passes that limit after three or
+        four doublings, and the loop stops there. So a failure is quick as well.
+        Another process can slow a measurement down, so only three in a row count.
+        """
+        for factor in (4, 8, 16):
+            ratios = []
+            while not ratios or ratios[-1] >= 6 * factor:
+                self.assertLess(len(ratios), 3, f'{start * factor} characters against {start}: {ratios}')
+                ratios.append(get_best_time(call, make(start * factor)) / get_best_time(call, make(start)))
+
+
+class PatternGrowthTests(GrowthCase):
+    """Each pattern on its own slow text: a run of spaces that no match can follow."""
+
+    def check_runs(self, patterns, before, after='x', how='search', units=SPACE_RUNS):
+        for name, pattern in patterns.items():
+            for unit in units:
+                with self.subTest(pattern=name, before=before, unit=unit):
+                    self.check_growth(getattr(pattern, how), lambda n: before + unit * (n // len(unit)) + after)
+
+    def test_an_optional_mark_after_a_lead(self):
+        for before, names in {'He said': ('_DIALOGUE_QUOTE_PREFIX', '_AUTO_SPEECH_LEAD', '_AUTO_GROUNDED_LEAD'),
+                              'He repeated': ('_MIMICRY_PRONOUN_PREFIX',),
+                              'He called': ('_CALLED_QUOTE_PREFIX', '_ACTIVE_CALLED_QUOTE_PREFIX'),
+                              'The sign reads': ('_AUTO_DISPLAY_LEAD', '_AUTO_BARE_READ'),
+                              'The sign said': ('_PRINTED_LABEL',)}.items():
+            self.check_runs({name: getattr(pq, name) for name in names}, before)
+        self.check_runs({'_AUTO_HINT_SPEECH_VERB': pq._AUTO_HINT_SPEECH_VERB}, 'He said', units=(' ', '\t'))
+        for before in ('He said', 'The sign reads'):
+            self.check_runs({f'clause lead {i}': lead for i, (lead, _) in enumerate(CLAUSES)}, before)
+        self.check_runs({f'grammar lead {i}': g.lead for i, g in enumerate(GRAMMARS)}, 'The sign reads')
+
+    def test_an_optional_mark_before_a_tail(self):
+        self.check_runs({name: getattr(pq, name) for name in (
+            '_DIALOGUE_QUOTE_SUFFIX', '_AUTO_DISPLAY_TAIL', '_AUTO_SPEECH_TAIL', '_AUTO_GROUNDED_TAIL')}, '')
+        self.check_runs({f'clause tail {i}': tail for i, (_, tail) in enumerate(CLAUSES)}, '')
+        self.check_runs({f'grammar tail {i}': g.tail for i, g in enumerate(GRAMMARS)}, '')
+        self.check_runs({f'grammar inverted {i}': g.inverted for i, g in enumerate(GRAMMARS) if g.inverted}, '')
+
+    def test_the_subject_of_a_reading(self):
+        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(GRAMMARS)}, 'the sign')
+        self.check_runs({f'grammar {i}': g.tail for i, g in enumerate(GRAMMARS)}, 'the')
+        self.check_runs({f'grammar {i}': g.inverted for i, g in enumerate(GRAMMARS) if g.inverted}, 'reads the sign', ' (')
+
+    def test_marks_at_a_quote(self):
+        self.check_runs({'_PAUSE_CANDIDATE': pq._PAUSE_CANDIDATE}, '“')
+        self.check_growth(pq._has_internal_clause_break, lambda n: 'a' + '.' * n + 'x')
+        self.check_growth(lambda text: pq._TRAILING_QUOTE_PUNCT.sub('', text), lambda n: 'a' + ', ' * n + 'x')
+
+    def test_line_breaks_before_a_notice_or_a_name(self):
+        self.check_runs({name: getattr(pq, name) for name in ('_WRITTEN_MIMIC_PREFIX', '_MIMICRY_NAMED_PREFIX')},
+                        'a', units=('\n', ' \n', '\n\u3000'))
+
+    def test_a_glossed_term(self):
+        self.check_runs({'_LOCAL_GLOSSED_OBJECT_RE': pq._LOCAL_GLOSSED_OBJECT_RE}, 'Rache')
+
+    def test_a_clause_joint(self):
+        joints = {name: getattr(pq, name) for name in (
+            '_SOURCE_CONTRAST_RE', '_TRAILING_CONCESSION_RE', '_TRAILING_COORD_RE', '_HEARER_FOR_ADJUNCT_RE')}
+        self.check_runs(joints, 'The radio')
+        self.check_runs({'_TRAILING_COORD_RE': pq._TRAILING_COORD_RE}, 'He left and', 'x\ny z')
+        self.check_runs({'_TRAILING_CONCESSION_RE': pq._TRAILING_CONCESSION_RE}, 'He left although', 'x\ny z')
+
+    def test_a_relative_source(self):
+        relative = {'_RELATIVE_SOURCE_CLAUSE_RE': pq._RELATIVE_SOURCE_CLAUSE_RE}
+        self.check_runs(relative, 'The tape', 'played on')
+        self.check_runs(relative, 'The tape from which', 'x\ny z')
+        self.check_growth(pq._RELATIVE_SOURCE_CLAUSE_RE.search, lambda n: 'a, ' * (n // 3) + 'b')
+
+    def test_a_device_clause(self):
+        names = ('_SHUTDOWN_PASSIVE', '_SHUTDOWN_ACTIVE', '_DEVICE_STOPPED', '_SPEAKING_STEP', '_DEVICE_IN_PLACE',
+                 '_DEVICE_MOVE', '_DEVICE_RESUMED', '_DEVICE_RESTART_ACTIVE')
+        self.check_runs({name: getattr(pq, name) for name in names}, 'The radio', how='fullmatch')
+        for before, after, name in (('The radio’s', 'x', '_SHUTDOWN_PASSIVE'), ('Tom muted', 'x\ny', '_SHUTDOWN_ACTIVE'),
+                                    ('Tom turned off', 'x\ny', '_SHUTDOWN_ACTIVE'), ('Tom turned', 'x', '_SHUTDOWN_ACTIVE'),
+                                    ('Tom turned the', 'radio', '_SHUTDOWN_ACTIVE'), ('Tom moved', 'it', '_DEVICE_MOVE'),
+                                    ('Tom moved the', 'radio', '_DEVICE_MOVE'), ('Tom restarted', 'x\ny', '_DEVICE_RESTART_ACTIVE'),
+                                    ('Tom turned', 'x', '_DEVICE_RESTART_ACTIVE'), ('Tom turned the', 'radio', '_DEVICE_RESTART_ACTIVE'),
+                                    ('Tom turned back on', 'x\ny', '_DEVICE_RESTART_ACTIVE')):
+            self.check_runs({name: getattr(pq, name)}, before, after, how='fullmatch')
+
+    def test_an_object_on_display(self):
+        line = "'Look,' he said, holding 'a card' to Ada."
+        self.assertIsNotNone(pq._DISPLAYED_OBJECT.fullmatch(line + '  She read it.'))
+        self.check_runs({'_DISPLAYED_OBJECT': pq._DISPLAYED_OBJECT}, line, '\nx', how='fullmatch', units=(' ', '\t'))
+
+
+class DottedLineTests(GrowthCase):
+    """One row of dots had 2,000 times more ways to be read for each 20 dots more."""
+
+    def test_a_row_of_dots_before_a_word(self):
+        for mark in '.・。':
+            with self.subTest(mark=mark):
+                self.assertTrue(pq._PAUSE_BODY.fullmatch(mark * 40 + '!'))
+                # Longer rows would keep the old pattern busy for minutes.
+                times = [get_best_time(pq._PAUSE_BODY.fullmatch, mark * n + ' name') for n in (16, 28)]
+                self.assertLess(times[1] / times[0], 20)
+
+    def test_a_form_line_in_a_quote(self):
+        def analyze(text):
+            return pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+
+        def make(dots):
+            return f'The form said “Name {"." * dots} here” and Tom laughed.\n\n“{"." * dots} what?” he asked.'
+        analyze(make(3))
+        self.assertLess(get_best_time(analyze, make(44)) / get_best_time(analyze, make(22)), 60)
+        self.assertEqual(['NARRATOR', 'SPOKEN', 'NARRATOR', 'SPOKEN', 'NARRATOR'],
+                         [region['type'] for region in analyze(make(3000))['regions']])
+
+
+class CountedText(str):
+    """A text that counts how often one of its characters is read."""
+    reads = 0
+
+    def __getitem__(self, index):
+        CountedText.reads += 1
+        return str.__getitem__(self, index)
+
+
+def count_reads(call, text):
+    CountedText.reads = 0
+    call(CountedText(text))
+    return CountedText.reads
+
+
+QUOTE_PARTS = ['“', '”', '„', '"', '«', '»', '「', '」', '『', 'a', ' ', '5', '.\n\n', '\n\n', ' Tom asked.\n\n', '!']
+
+
+class QuoteWalkTests(unittest.TestCase):
+    """The walks that pair quotation marks read a mark a fixed number of times."""
+    WALKS = {
+        'strict': lambda text: pq._paired_quote_intervals(text, 0, len(text), unpaired=[]),
+        'continued': lambda text: pq._paired_quote_intervals(text, 0, len(text), [], []),
+        'cut pause': lambda text: pq._paired_quote_intervals(text, 0, len(text), [], [], keep_open_turn=True),
+        'nested': pq._split_nested_quote_segments,
+    }
+
+    @given(st.lists(st.sampled_from(QUOTE_PARTS), max_size=3).map(''.join),
+           st.lists(st.sampled_from(QUOTE_PARTS), min_size=1, max_size=5).map(''.join))
+    @example('', '“a ')
+    @example('', '„“')
+    @example('', '“「a')
+    @example('', '”')
+    @example('『»6"', '5„55„““')
+    @example('', ' “\u3000 Tom asked.\n\n「„')
+    def test_twice_the_marks_take_twice_the_reads(self, head, unit):
+        for name, walk in self.WALKS.items():
+            short, long = (count_reads(walk, head + unit * count) for count in (40, 80))
+            self.assertLessEqual(long, 2.6 * short + 200, name)
+
+    def test_a_mark_that_was_a_closer_before(self):
+        # Each `“` closes a `„` for one walk and opens the next walk, because the single quotes hide the `„`.
+        short, long = (count_reads(pq._split_nested_quote_segments, '‘„’“ ' * count) for count in (200, 400))
+        self.assertLess(long, 3 * short)
+
+    def test_a_run_of_blank_lines_in_a_continued_quote(self):
+        short, long = (count_reads(self.WALKS['continued'], '“a' + ' \n\n' * count + '“b”') for count in (100, 200))
+        self.assertLess(long, 3 * short)
+
+    def test_a_walk_keeps_nested_pairs(self):
+        self.assertEqual([('plain', '« '), ('quote', 'a', '“”'), ('plain', ' b')], pq._split_nested_quote_segments('« “a” b'))
+        self.assertEqual([('plain', '« '), ('quote', 'a „b', '“”'), ('plain', ' c'), ('quote', '„d“', '“”'), ('plain', ' ')],
+                         pq._split_nested_quote_segments('« ‘a „b’ c“ „d“ ” '))
+
+    def test_single_marks_share_what_they_looked_up(self):
+        def count(length):
+            with patch.object(pq, '_walk_single_quote_closer', wraps=pq._walk_single_quote_closer) as walk:
+                pq._split_nested_quote_segments('‘' + ('‘s’ “b”' * length)[:length])
+            return walk.call_count
+        self.assertLess(count(120), 6 * count(60))
+
+    def test_unpaired_stretches_are_merged_in_one_pass(self):
+        class Stretch(tuple):
+            looked_at = 0
+
+            def __getitem__(self, index):
+                Stretch.looked_at += 1
+                return tuple.__getitem__(self, index)
+
+            def __iter__(self):
+                Stretch.looked_at += 1
+                return tuple.__iter__(self)
+
+        def count(size):
+            lists = iter([[Stretch((10 * i, 10 * i + 4)) for i in range(size)], [Stretch((10 * i + 2, 10 * i + 8)) for i in range(size)]])
+            Stretch.looked_at = 0
+            with patch.object(pq, '_paired_quote_intervals', side_effect=lambda *a, unpaired=None, **k:
+                              (a[4] if unpaired is None else unpaired).extend(next(lists))):
+                self.assertEqual([(10 * i + 2, 10 * i + 4) for i in range(size)], pq._get_unpaired_quote_stretches('a'))
+            return Stretch.looked_at
+        self.assertLess(count(80), 3 * count(40))
+
+
+class CutPauseTests(GrowthCase):
+    def test_each_open_quote_does_not_count_all_blank_lines(self):
+        self.check_growth(QuoteWalkTests.WALKS['cut pause'], lambda n: '“a\n\n“b\n\nc\n\n' * (n // 14), start=1000)
+
+
+class ListedQuoteTests(GrowthCase):
+    def test_openers_without_a_closer(self):
+        self.check_growth(lambda text: pq.classify_lexical_quote_regions(text, {'regions': []}), lambda n: '“' * n)
+
+    def test_a_row_without_a_quote_does_not_read_all_quotes(self):
+        def count(size):
+            source = ' '.join(f'“word {i}”' for i in range(size))
+            regions = [{'type': 'SPOKEN', 'text': f'dash line {i}'} for i in range(size)]
+            with patch.object(pq, 'normalize_text', wraps=pq.normalize_text) as normalize:
+                pq.classify_lexical_quote_regions(source, {'regions': regions})
+            return normalize.call_count
+        self.assertLess(count(80), 3 * count(40))
+
+    def test_a_repeated_term_keeps_its_own_place(self):
+        # The second “Fire” is called a word, the first and the third are not.
+        source = '“Fire” he yelled. The word “Fire” burned. “Fire” again.'
+        regions = [{'type': 'SPOKEN', 'text': 'Fire'}, {'type': 'NARRATOR', 'text': 'he yelled.'},
+                   {'type': 'SPOKEN', 'text': 'Fire'}, {'type': 'SPOKEN', 'text': 'Fire'}, {'type': 'SPOKEN', 'text': 'Fire'}]
+        roles = [region.get('quote_role') for region in pq.classify_lexical_quote_regions(source, {'regions': regions})['regions']]
+        self.assertEqual([None, None, 'LEXICAL_QUOTE', None, None], roles)
+
+    def test_a_quote_before_the_last_match_is_not_used(self):
+        # No row has the first “Fire”. The row “Smoke” passes it.
+        source = '“Fire” he yelled. “Smoke” she said. The word “Fire” burned.'
+        regions = [{'type': 'SPOKEN', 'text': 'Smoke'}, {'type': 'SPOKEN', 'text': 'Fire'}]
+        roles = [region.get('quote_role') for region in pq.classify_lexical_quote_regions(source, {'regions': regions})['regions']]
+        self.assertEqual([None, 'LEXICAL_QUOTE'], roles)
+
+    def test_straight_terms_in_a_long_paragraph(self):
+        def check_all(text):
+            return [pq._is_nested_straight_term(text, at, '“') for at in range(0, len(text), 4) if text[at] == '"']
+        self.assertEqual([True, True], check_all('"a" "b" '))
+        self.assertEqual([False], check_all('"a\n\nb" '))
+        self.check_growth(check_all, lambda n: '"a" ' * n)
+
+
+class ContextGrowthTests(GrowthCase):
+    def test_line_breaks_before_a_quote(self):
+        self.check_growth(lambda text: pq._get_auto_event_prefix(text, 240, 480), lambda n: 'He ran. ' * 100 + '\n' * n)
+
+    def test_dash_lines_without_a_blank_line(self):
+        self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: '— Oui.\n' * (n // 7), start=500)
+
+    def test_a_device_named_after_a_run_of_spaces(self):
+        self.check_growth(lambda text: pq._get_device_antecedent(text, 0, [], None), lambda n: 'he read' + ' ' * n + 'x y')
+
+    def test_a_reply_that_stops_in_a_code_block(self):
+        self.assertEqual('[{"a": 1}]', generate_script.clean_json_string('```json \n\n [{"a": 1}]\n```'))
+        self.check_growth(generate_script.clean_json_string, lambda n: '```json' + '\n' * n + '[{"a": 1}', start=1000)
+
+    def test_a_radio_sentence_through_the_step_one_check(self):
+        def check(gap):
+            text = f'The radio clicked{gap}quietly.\n"Hello there," she said.'
+            result = pq.validate_segment_quality(text, [{'type': 'NARRATOR', 'text': text}])
+            return [finding['code'] for finding in result['findings']]
+        self.assertEqual(['mixed_quote_region'], check(' '))
+        self.assertEqual(['mixed_quote_region'], check(' ' * 400))
+        self.check_growth(lambda text: pq._get_playback_transition(text, ''), lambda n: 'The radio clicked' + ' ' * n + 'quietly')
+
+
+# A guard only skips tries that cannot succeed. Guard -> the plain form that has the same matches.
+PLAIN = [(pq._WORDS_TO_GAP, '.+?'), (pq._TO_GAP, ''), (r'(?P<before>\S.*|[^\S\n](?=\n*\s\S))(?:\n\s*|\s)', r'(?P<before>.+)\s+'),
+         (pq._REST_OF_LINE, '.+'), (r'(?m:^)(?P<before>.+?)(?:,\s*|(?<!\s)\s+)', r'(?P<before>.+?)(?:,\s*|\s+)'),
+         (r'(?:(?<!\s)|(?=\s\S))', ''), (r'(?:(?<!\s)|(?!\s))', ''), (r'(?:(?!\s)[\w’' + r"'\s-]+?|\s)", r"[\w’'\s-]+?"),
+         (r'(?:,\s*|(?<!\s)\s+|)', r',?\s*'), (r'(?:,|(?<!\s))\s+', r',?\s+'), (r'(?<![.!?…。！？,;:，、\s])', ''),
+         (r'(?!\.)', ''), ('(?!・)', ''), ('(?!。)', ''), (r'{1,2}\s*)?(?:[…⋯‥]|\.\s*\.', r'{0,2}\s*)(?:[…⋯‥]|\.\s*\.'),
+         *((rf'\s*(?:{mark}\s*)?', rf'\s*{mark}?\s*') for mark in ('[,;:]', '[:,=]', '[:,]', '[:=]', '[,:]', ','))]
+# `~` is a gap. Hypothesis fills it with spaces, line breaks, a comma or a word.
+SENTENCES = {
+    '_SHUTDOWN_PASSIVE': ['The radio~was~already~switched~off', 'The radio~’s~been~muted', 'It~has~been~stopped'],
+    '_SHUTDOWN_ACTIVE': ['Tom~has~muted~the radio', 'Tom~turned~off~the radio', 'Tom~turned~the~radio~off', 'Tom~turned~off'],
+    '_DEVICE_STOPPED': ['The radio~has~suddenly~stopped~playing'],
+    '_SPEAKING_STEP': ['Ada~stepped~forward~to~speak'],
+    '_DEVICE_IN_PLACE': ['The radio~in~the~front~room'],
+    '_DEVICE_MOVE': ['The radio~was~moved~from~the~hall~into~the~attic', 'Tom~moved~the~radio~back~to~the~hall', 'Tom~moved~into~the~hall'],
+    '_DEVICE_RESUMED': ['The radio~did~not~start~playing~again', 'The radio~was~switched~back~on'],
+    '_DEVICE_RESTART_ACTIVE': ['Tom~may~have~restarted~the~radio', 'Tom~turned~the~radio~back~on', 'Tom~turned~back~on~the radio', 'Tom~turned~back~on'],
+    '_RELATIVE_SOURCE_CLAUSE_RE': ['The tape~from~which~she~read', 'a~b~the tape~,~by~whom~it was~read'],
+    '_TRAILING_COORD_RE': ['She left~,~and~the radio~played', 'He sat~,~then~it~stopped'],
+    '_TRAILING_CONCESSION_RE': ['She left~,~even~though~it~played'],
+    '_HEARER_FOR_ADJUNCT_RE': ['It played~,~for~the~guests~to~hear'],
+    '_SOURCE_CONTRAST_RE': ['He left~,~but~she~,~so~they~yet~but~stayed'],
+    '_PAUSE_CANDIDATE': ['He said “~—~…~” and', '‘~?!~.~.~’'],
+    '_PAUSE_BODY': ['~—~....~', '~..~.~', '~...…...!~', '~・・・。。~'],
+    '_TRAILING_QUOTE_PUNCT': ['Stop~.~,~!~', 'Wait~...~what~?'],
+    '_CALLED_QUOTE_PREFIX': ['He~called~,~', 'He~called~:~'],
+    '_DIALOGUE_QUOTE_SUFFIX': ['~,~said~the~old~man', '~he~quietly~said'],
+    '_AUTO_SPEECH_TAIL': ['~,~said~Tom~.', '~Tom~said~,'],
+    '_AUTO_BARE_READ': ['It~read~:~', 'It~reads~,~'],
+}
+GAPS = st.text(alphabet=' \n\t\u3000\u2029', max_size=4) | st.sampled_from([' ', ' ', ' , ', ',', ' x ', '. '])
+
+
+def get_plain_form(pattern):
+    text = pattern.pattern
+    for guard, plain in PLAIN:
+        text = text.replace(guard, plain)
+    return re.compile(text, pattern.flags)
+
+
+def get_matches(pattern, text, how):
+    found = [pattern.fullmatch(text)] if how == 'fullmatch' else pattern.finditer(text)
+    return [match and (match.span(), match.groupdict()) for match in found]
+
+
+class SameMatchTests(unittest.TestCase):
+    FULLMATCH = ('_SHUTDOWN_PASSIVE', '_SHUTDOWN_ACTIVE', '_DEVICE_STOPPED', '_SPEAKING_STEP', '_DEVICE_IN_PLACE', '_DEVICE_MOVE',
+                 '_DEVICE_RESUMED', '_DEVICE_RESTART_ACTIVE', '_PAUSE_BODY')
+
+    def check(self, name, text):
+        pattern = getattr(pq, name)
+        plain = get_plain_form(pattern)
+        self.assertNotEqual(plain.pattern, pattern.pattern, name)
+        how = 'fullmatch' if name in self.FULLMATCH else 'search'
+        if name == '_RELATIVE_SOURCE_CLAUSE_RE':
+            text = text.strip()  # as its caller does
+        self.assertEqual(get_matches(plain, text, how), get_matches(pattern, text, how), (name, text))
+
+    @given(st.data())
+    def test_a_guarded_pattern_has_the_matches_of_its_plain_form(self, data):
+        for name, sentences in SENTENCES.items():
+            sentence = data.draw(st.sampled_from(sentences))
+            self.check(name, ''.join(part + data.draw(GAPS) for part in sentence.split('~')))
+
+    def test_the_sample_sentences_match(self):
+        # Three of them have no object. They match only if a run of spaces leaves one for it.
+        for name, sentences in SENTENCES.items():
+            find = getattr(getattr(pq, name), 'fullmatch' if name in self.FULLMATCH else 'search')
+            for sentence in sentences:
+                self.assertTrue(find(sentence.replace('~', ' ')) or find(sentence.replace('~', '   ')), sentence)
+
+    def test_the_first_space_can_be_the_whole_subject(self):
+        for name, text in (('_DEVICE_STOPPED', '   stopped'), ('_SHUTDOWN_ACTIVE', '  muted it'), ('_DEVICE_IN_PLACE', ' \n in the hall')):
+            self.check(name, text)
+            self.assertIsNotNone(getattr(pq, name).fullmatch(text))
+
+    def test_a_run_without_a_word_leaves_a_space_for_the_object(self):
+        for name, text, group in (('_DEVICE_MOVE', 'Tom moved   into the hall', 'object'), ('_SHUTDOWN_ACTIVE', 'Tom turned   off', 'before'),
+                                  ('_DEVICE_RESTART_ACTIVE', 'Tom turned   back on', 'before'), ('_SHUTDOWN_ACTIVE', 'Tom muted  ', 'object')):
+            self.check(name, text)
+            self.assertEqual(' ', getattr(pq, name).fullmatch(text)[group])
+
+    def test_a_notice_after_a_line_break(self):
+        # Only the start of this match moved, and the callers ask only if there is one.
+        for gap in ('\n', '  \n', '\n \n  ', '. '):
+            for name, words in (('_WRITTEN_MIMIC_PREFIX', 'Posters repeated '), ('_MIMICRY_NAMED_PREFIX', 'Tom repeated ')):
+                self.assertIsNotNone(getattr(pq, name).search('it rained' + gap + words), (name, gap))
+                self.assertIsNone(getattr(pq, name).search('it rained ' + words), name)
+
+
+if __name__ == '__main__':
+    unittest.main()
