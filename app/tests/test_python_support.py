@@ -205,6 +205,8 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
         self.assertIn('<button id="unsupported-python-badge" type="button" onclick="openUnsupportedPythonNotice()" hidden>', after)
         self.assertIn('<span id="unsupported-python-badge-text"></span>', after)
         self.assertNotIn('aria-label', after, 'its text is its name for a screen reader')
+        self.assertRegex((APP / 'static/css/navbar-theme.css').read_text(encoding='utf-8'),
+                         r'#unsupported-python-badge:focus-visible \{\s*outline-color: #fff;', 'the usual ring is too dark on the bar (#3521)')
 
     def test_one_number_everywhere(self):
         def read(name):

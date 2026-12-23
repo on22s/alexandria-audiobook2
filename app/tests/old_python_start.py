@@ -37,7 +37,8 @@ OLD_PYTHON_PROMISE = (
 # The job installs most packages without an exact version, so a new release can stop it too.
 NEW_RELEASE_HINT = (
     "If this pull request changes nothing of that kind, a package may have a new release: compare the versions in the lines "
-    "\"Successfully installed\" of this log with those of the last green run.")
+    "\"Successfully installed\" of this log with those of the last green run. "
+    "If the app only uses an optional package that this check does not install, name it in NOT_INSTALLED in app/tests/old_python_start.py.")
 # What app/requirements.txt does not install on a Linux computer without a GPU. Any other missing package is an error.
 NOT_INSTALLED = {
     "argostranslate": "the user adds it for translated editions",
@@ -56,16 +57,36 @@ NOT_INSTALLED = {
 }
 # The files that need one of these packages to load at all. The others need it only for a part of their work.
 NOT_LOADED = {"llm_enricher.py"}
-MISSING_NAMES = ("import-not-found", "missing-module-member", "missing-attribute", "unknown-argument", "unresolved-reference")
+MISSING_NAMES = ("import-not-found", "missing-module-member", "missing-attribute", "unknown-argument", "unresolved-reference",
+                 "missing-argument", "no-matching-overload")
+# Python 3.12 can run each of these lines, and 3.10 cannot. Each rule above finds one of them. Python 3.11 can run two of them.
+SAMPLE = """import tomllib  # 3.11
+import itertools, pathlib, random, tempfile
+from typing import override
+def sample(path: pathlib.Path):
+    itertools.batched([], 1)
+    path.exists(follow_symlinks=False)
+    ExceptionGroup  # 3.11
+    random.expovariate()
+    tempfile.TemporaryDirectory(delete=False)
+"""
 # Where the app looks for a module of its own, besides the folder of the file that needs it.
 FOLDERS = ("app", ".", "tools/voice_lab")
 PAGES = ("/", "/api/system/stats", "/api/config", "/api/scripts", "/api/voice_library")
 
 
-def get_imports(file):
-    """Return (statement, names) for each import in this file, also inside functions. A name can be a module or something in one."""
-    imports = []
-    for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+def get_imports(file, guarded=True):
+    """Return (statement, names) for each import in this file, also inside functions. A name can be a module or something in one.
+
+    With guarded=False, leave out those in an if statement that asks for the version of Python.
+    """
+    imports, tree = [], ast.parse(file.read_text(encoding="utf-8"))
+    left_out = set() if guarded else {
+        child for node in ast.walk(tree) if isinstance(node, ast.If) and "version_info" in ast.unparse(node.test)
+        for child in ast.walk(node)}
+    for node in ast.walk(tree):
+        if node in left_out:
+            continue
         if isinstance(node, ast.Import):
             imports.append((node, [alias.name for alias in node.names]))
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module != "__future__":
@@ -105,7 +126,7 @@ def get_newer_names(files, root=ROOT):
     found = []
     with tempfile.TemporaryDirectory() as folder:
         sample = Path(folder, "sample.py")
-        sample.write_text("import itertools\ndef sample():\n    itertools.batched([], 1)\n", encoding="utf-8")
+        sample.write_text(SAMPLE, encoding="utf-8")
         for version in (VERSION, "%d.%d" % python_support.OLDEST_PYTHON):
             output = subprocess.run(
                 ["ty", "check", "--exit-zero", "--output-format=concise", "--python-version", version, "--python-platform=all",
@@ -113,14 +134,17 @@ def get_newer_names(files, root=ROOT):
                 cwd=root, stdout=subprocess.PIPE, encoding="utf-8", check=True).stdout
             found.append({line for line in output.splitlines() if ": error[" in line})
     newer = sorted(found[0] - found[1])
-    if not any(sample.name in line for line in newer):
-        raise RuntimeError("ty did not find the sample, so this check would find nothing: " + output)
+    missed = [text for number, text in enumerate(SAMPLE.splitlines(), 1)
+              if not text.startswith(("def ", "import itertools")) and not text.endswith(VERSION) and not any(f"{sample.name}:{number}:" in line for line in newer)]
+    if missed:
+        raise RuntimeError(f"ty did not find {missed}, so this check would miss such a use in the app: {output}")
     return [line for line in newer if sample.name not in line]
 
 
 def load_modules(files, root=ROOT):
     """Load each file, and run each import of a package in it, also inside functions.
 
+    An import behind a check of the Python version runs only while its file loads, so that the check decides. get_newer_names reads both sides.
     Return the files that need each package of NOT_INSTALLED. Any other error goes on, because its traceback says most.
     """
     skipped = defaultdict(set)
@@ -131,7 +155,7 @@ def load_modules(files, root=ROOT):
             folder, name = folder.parent, f"{folder.name}.{name}"
         if str(folder) not in sys.path:
             sys.path.append(str(folder))
-        imports = [compile(ast.Module([statement], []), file, "exec") for statement, names in get_imports(file)
+        imports = [compile(ast.Module([statement], []), file, "exec") for statement, names in get_imports(file, guarded=False)
                    if not get_own_files(names, file, files, root)]
         load_file = partial(importlib.import_module, name)
         for load in (load_file, *(partial(exec, code, {}) for code in imports)):

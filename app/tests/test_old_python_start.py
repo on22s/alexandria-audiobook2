@@ -1,10 +1,13 @@
 """The parts of old_python_start.py that decide what the job on Python 3.10 looks at. The job itself runs the rest."""
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -59,6 +62,14 @@ class OldPythonStartTests(unittest.TestCase):
                     self.assertIn(f'{name}.py', found)
         self.assertRegex(self.load(app='import later', later='\nraise SystemExit("too old")'), r'\nRuntimeError: .*later\.py, line 2, stops')
 
+    def test_code_that_asks_for_the_version_first_can_use_a_newer_name(self):
+        code = 'import sys\nif sys.version_info >= (3, 99):\n    from datetime import name_of_nobody\nelse:\n    import ast'
+        for source in (code, 'def later():\n    ' + code.replace('\n', '\n    ')):
+            with self.subTest(source=source):
+                self.assertEqual('[]\n', self.load(app=source))
+        # The wrong way round, the file itself does not load.
+        self.assertIn('name_of_nobody', self.load(app='import sys\nif sys.version_info < (3, 99):\n    from datetime import name_of_nobody'))
+
     def test_a_file_that_the_finder_does_not_know_is_an_error(self):
         found = self.load(app='import importlib\nimportlib.import_module("hid" + "den")', hidden='')
         self.assertRegex(found, r'The app loads .*hidden\.py, and get_app_files does not find it')
@@ -67,10 +78,24 @@ class OldPythonStartTests(unittest.TestCase):
         files = old_python_start.get_app_files()
         used = {name.partition('.')[0] for file in files for _, names in old_python_start.get_imports(file) for name in names}
         self.assertEqual(set(), set(old_python_start.NOT_INSTALLED) - used)
+        # A file may fail to load only if it needs one of these packages to load at all.
+        for name in old_python_start.NOT_LOADED:
+            file, = (path for path in files if path.name == name)
+            needed = {name for statement, names in old_python_start.get_imports(file) if not statement.col_offset for name in names}
+            self.assertTrue(needed & set(old_python_start.NOT_INSTALLED), file)
         requirements = (ROOT / 'app/requirements.txt').read_text(encoding='utf-8')
         installed = {name.lower().replace('-', '_') for name in re.findall(r'(?m)^([\w-]+)\s*[=<>@;]', requirements)}
         self.assertIn('transformers', installed)
         self.assertEqual(set(), set(old_python_start.NOT_INSTALLED) & installed)
+
+    def test_a_problem_makes_the_job_fail(self):
+        for part, finder in (('app', 'get_problems_of_running_app'), ('names', 'get_newer_names')):
+            for problems in ([], ['a problem']):
+                with self.subTest(part=part, problems=problems), patch.object(old_python_start, finder, return_value=problems), \
+                        patch.object(python_support, 'get_unsupported_python', return_value={'version': '3.10'}), \
+                        redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(bool(problems), bool(old_python_start.main(part)))
+                    self.assertEqual(bool(problems), 'a problem' in output.getvalue())
 
     def test_the_job_says_why_it_exists_and_runs_every_part(self):
         for fact in (python_support.LAST_DAY_OF_OLDER_PYTHON, '/issues/3923', 'Only the owner, on22s'):
@@ -87,6 +112,11 @@ class OldPythonStartTests(unittest.TestCase):
         self.assertEqual(f'::error title=The app must start on Python 3.10::{old_python_start.OLD_PYTHON_PROMISE}', promise)
         for fact in ('If this pull request changes nothing of that kind', '"Successfully installed"', 'the last green run'):
             self.assertIn(fact, hint)
+        # A pull request that changes one of these files cannot skip the job. PyYAML reads the key "on" as True.
+        paths = yaml.safe_load(path.read_text(encoding='utf-8'))[True]['pull_request']['paths']
+        self.assertLessEqual({'**.py', 'app/tests/old_python_start.py', 'app/requirements.txt', 'app/constraints-fastapi.txt',
+                              '.github/workflows/old-python-start.yml'}, set(paths))
+        self.assertEqual(['!app/tests/**'], [name for name in paths if name.startswith('!')])
         # pip prints that line only without --quiet.
         self.assertNotRegex(steps[0]['run'], r'(?m)pip install.* (-q|--quiet)')
         # tests.yml pins the same ty.
