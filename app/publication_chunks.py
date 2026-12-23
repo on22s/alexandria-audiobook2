@@ -19,7 +19,7 @@ from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get
                               validate_published_take_audio)
 from take_retention import get_retained_book_bytes
 from timeline_anchors import resolve_timeline_anchors
-from tts import get_resolved_speaker, voice_category
+from tts import get_render_speaker, voice_category
 
 
 def _matches_publication(manager, row, index, voices, proof):
@@ -44,7 +44,7 @@ def _matches_publication(manager, row, index, voices, proof):
     for choice in choices:
         resolved = manager.get_chunk_render_voice_config(
             voices, speaker, row, index, batch_seed=choice, finalize=version >= 3)
-        selected = resolved.get(get_resolved_speaker(speaker, resolved))
+        selected = resolved.get(get_render_speaker(speaker, voices, resolved))
         if not isinstance(selected, dict) or voice_category(selected) != category:
             continue
         if (deps['voice_sha256'] == get_receipt_voice_digest(version, selected, seed)

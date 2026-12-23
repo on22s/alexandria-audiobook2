@@ -556,7 +556,7 @@ class LongDataFolderTests(RealAppCase):
         lines = [line for line in self.app.get_log().splitlines()
                  if 'The path of the data folder has' in line]
         self.assertEqual(1, len(lines), self.app.get_log()[-2000:])
-        self.assertIn(f'more than {self.LIMIT - 111}', lines[0])
+        self.assertIn(f'more than {self.LIMIT - 107}', lines[0])
         self.assertNotIn(self.data.name, lines[0])
 
 
@@ -602,6 +602,50 @@ class MergeStatusTests(RealAppCase):
             self.assertNotIn(self.data.parent.name, json.dumps(status))
         self.assertEqual(before, self.result.read_bytes())
         self.assertEqual('done', self.merge()['status'])
+
+
+
+class LineFailureTests(RealAppCase):
+    """#3885. The Editor shows why a line failed, and no folder. The saved text stays whole."""
+
+    TEXTS = [  # speaker, saved text, text in the Editor
+        ('NARRATOR', "[Errno 13] Permission denied: '/srv/anna smith/data/voice.wav'", "[Errno 13] Permission denied: 'voice.wav'"),
+        ('NARRATOR', "[WinError 32] In use: 'D:\\\\anna smith\\\\a.tmp' -> 'D:\\\\anna smith\\\\a.mp3'", "[WinError 32] In use: 'a.mp3'"),
+        ('NARRATOR', "Reference clip /srv/anna/voice.wav is gone. Restore the clone reference audio before retrying.",
+         'Reference clip voice.wav is gone. Restore the clone reference audio before retrying.'),
+        ('Guard/Soldier', "Reference audio not found for 'Guard/Soldier': /srv/anna/voice.wav",
+         "Reference audio not found for 'Guard/Soldier': voice.wav"),
+        ('Guard/Soldier', 'Chunk 3 (Guard/Soldier) is silent: /srv/anna/Guard/Soldier/voice.wav',
+         'Chunk 3 (Guard/Soldier) is silent: voice.wav'),
+        ('/', "Permission denied: '/srv/anna/voice.wav'", "Permission denied: 'voice.wav'"),
+        ('NARRATOR', 'CUDA out of memory. Tried to allocate 20.00 MiB.', 'CUDA out of memory. Tried to allocate 20.00 MiB.'),
+        ('NARRATOR', '', ''), ('NARRATOR', None, None),
+    ]
+
+    def setUp(self):
+        # The dash ends an interrupted line, and the Editor suggests a gap only for such a line.
+        script = [{'speaker': speaker, 'text': f'Line {index}—', 'instruct': ''}
+                  for index, (speaker, _, _) in enumerate(self.TEXTS)]
+        (self.data / 'annotated_script.json').write_text(json.dumps(script), encoding='utf-8')
+        self.chunks = self.data / 'chunks.json'
+        self.chunks.write_text(json.dumps([
+            {'id': index, 'uid': f'{index:012x}', 'status': 'error', 'audio_path': None, 'error': error, **script[index]}
+            for index, (_, error, _) in enumerate(self.TEXTS)]), encoding='utf-8')
+
+    def test_no_answer_with_a_failed_line_names_a_folder(self):
+        saved, shown = ([row[column] for row in self.TEXTS] for column in (1, 2))
+        status = self.request('GET', '/api/chunks/status')
+        for answer in (status['chunks'], self.request('GET', '/api/chunks')):
+            self.assertEqual(shown, [row['error'] for row in answer])
+        self.assertEqual(saved, [row['error'] for row in json.loads(self.chunks.read_bytes())])
+
+        query = f"expected_book_token={status['book_token']}&expected_uid={4:012x}"
+        gap = self.request('GET', f'/api/chunks/4/gap_suggestion?{query}')
+        row = self.request('POST', f'/api/chunks/4/gap_suggestion?{query}', json={'expected_revision': gap['revision']})
+        self.assertEqual((shown[4], gap['pause_after']), (row['error'], row['pause_after']))
+        target = f"/api/chunks/0?expected_book_token={status['book_token']}&expected_uid={0:012x}"
+        self.assertEqual(shown[0], self.request('POST', target, json={'pause_after': 500})['error'])
+        self.assertEqual(shown[0], self.request('DELETE', target)['deleted']['error'])
 
 
 if __name__ == '__main__':

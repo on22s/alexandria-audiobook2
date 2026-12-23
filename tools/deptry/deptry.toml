@@ -22,6 +22,7 @@ requirements_files = [
 ]
 requirements_files_dev = [
     "requirements-test.txt",
+    "requirements-test-gradio.txt",
     "requirements-deptry.txt",
     "requirements-lint.txt",
     "requirements-fuzz.txt",
@@ -99,8 +100,11 @@ DEP002 = [
     "certifi",
     "brotli",
     "setuptools",
-    # Pinned so qwen-tts's unpinned gradio cannot drift (#2710).
-    "gradio",
+    # What qwen-tts imports. The installers add qwen-tts with --no-deps.
+    "accelerate",
+    "einops",
+    "onnxruntime",
+    "sox",
     # Loaded by name at run time: spacy.load("en_core_web_sm") and
     # SudachiPy's dictionary lookup.
     "en_core_web_sm",

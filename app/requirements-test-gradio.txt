@@ -1,0 +1,15 @@
+# The gradio server of the external TTS tests, in addition to requirements-test.txt.
+# The app does not install it. gradio keeps Pillow below 13, so install this file
+# last and with --no-deps. It has all that gradio needs and the other files leave out:
+#   python -m pip install --no-deps -r requirements-test-gradio.txt
+# Each gradio release pins one exact gradio_client, and requirements.txt has the one
+# of this release (#2710). gradio 6.18.0+ needs huggingface-hub>=1.2, which
+# transformers==4.57.3 refuses.
+gradio==6.17.3
+groovy==0.1.2
+hf-gradio==0.4.1
+orjson==3.13.0
+pytz==2026.6
+safehttpx==0.1.9
+semantic-version==2.10.0
+tomlkit==0.14.0

@@ -38,10 +38,14 @@ def get_default_workers():
     return 2
 
 
+# Each file with the options that pip needs for it. gradio would replace Pillow.
+UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gradio.txt', '--no-deps '))
+
+
 def get_unit_test_dependency_errors():
-    manifest = Path(__file__).with_name('requirements-test.txt')
     errors = []
-    for line in manifest.read_text(encoding='utf-8').splitlines():
+    for line in [line for name, _ in UNIT_TEST_REQUIREMENTS
+                 for line in Path(__file__).with_name(name).read_text(encoding='utf-8').splitlines()]:
         requirement = line.partition('#')[0].strip()
         if not requirement:
             continue
@@ -748,8 +752,9 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
     dependency_errors = get_unit_test_dependency_errors()
     if dependency_errors:
         raise RuntimeError('Unit test dependencies unavailable: ' + ', '.join(dependency_errors)
-                           + f'. Install with: "{sys.executable}" -m pip install -r '
-                           + '"' + str(Path(__file__).with_name('requirements-test.txt')) + '"')
+                           + '. Install with: ' + ' and '.join(
+                               f'"{sys.executable}" -m pip install {options}-r "{Path(__file__).with_name(name)}"'
+                               for name, options in UNIT_TEST_REQUIREMENTS))
     artifacts = Path(os.path.abspath(report_dir)) if report_dir else get_artifact_root() / uuid.uuid4().hex
     validate_artifact_directory(repo, artifacts)
     if artifacts.exists() and any(artifacts.iterdir()):

@@ -10,6 +10,10 @@ MAX_SYNTHESIS_WINDOWS = 1024
 _SENTENCE_END = frozenset('.!?。！？')
 _CLAUSE_END = frozenset(',;:，；：—–')
 _JOINERS = frozenset("'’ʼ-‐‑")
+_CLOSERS = '’”»›）)]}」』】〉》〕〗〙〛'
+_OPENERS = '‘“‚„«‹（([{「『【〈《〔〖〘〚'
+# Marks that open in one language and close in another: “Yes”, „Ja“, »Ja«, ”Ja”.
+_TWO_WAY_QUOTES = frozenset('‘“«‹’”»›')
 
 
 @dataclass(frozen=True)
@@ -68,8 +72,11 @@ def _base_before(text, end):
 
 
 def _numeric_separator(text, index):
-    return (text[index] in '.,٫٬．，' and 0 < index < len(text) - 1
-            and text[index - 1].isdigit() and text[index + 1].isdigit())
+    """Whether a mark is part of a number, as in 3.14, or in .45 without a zero (#3904)."""
+    if index >= len(text) - 1 or not text[index + 1].isdigit():
+        return False
+    before = text[index - 1] if index else ' '
+    return text[index] in '.,٫٬．，' and before.isdigit() or text[index] == '.' and not before.isalnum()
 
 
 def _word_joiner(text, index):
@@ -77,12 +84,24 @@ def _word_joiner(text, index):
             and _base_before(text, index).isalnum() and text[index + 1].isalnum())
 
 
+def _is_closing_quote(text, index, after_closer):
+    """Whether a two-way quote closes: the spaces beside it tell, and else its usual direction."""
+    usual = text[index] in _CLOSERS
+    before = text[index - 1] if index else ' '
+    after = text[index + 1] if index + 1 < len(text) else ' '
+    if any(unicodedata.east_asian_width(character) in 'WF' for character in before + after):
+        return usual  # “ and ” have one direction each in Chinese, where a space tells nothing.
+    if before.isspace():
+        return usual and not after.isalnum()
+    if before in _JOINERS or before in _OPENERS and not after_closer:
+        return usual
+    return after.isspace() or usual or not after.isalnum() and before not in '—–'
+
+
 def _quote_seams(text):
     """Keep an opening/closing punctuation cluster with its spoken contents."""
     closing = bytearray(len(text))
     forbidden = bytearray(len(text) + 1)
-    directional_closers = '’”»）)]}」』】〉》〕〗〙〛'
-    openers = '‘“«（([{「『【〈《〔〖〘〚'
     ascii_open = {"'": False, '"': False}
     last_nonspace = -1
     pending_open = False
@@ -95,12 +114,16 @@ def _quote_seams(text):
                                  and (index == 0 or text[index - 1].isspace()))
                 is_close = not starts_spoken and (ascii_open[character] or
                     (index > 0 and not text[index - 1].isspace()
-                     and (text[index - 1].isalnum() or text[index - 1] in _SENTENCE_END)))
+                     and (text[index - 1].isalnum() or text[index - 1] in _SENTENCE_END
+                          or index + 1 == len(text) or text[index + 1].isspace())))
                 is_open = not is_close
                 ascii_open[character] = is_open
+            elif character in _TWO_WAY_QUOTES:
+                is_close = _is_closing_quote(text, index, index > 0 and closing[index - 1])
+                is_open = not is_close
             else:
-                is_close = character in directional_closers
-                is_open = character in openers
+                is_close = character in _CLOSERS
+                is_open = character in _OPENERS
         if is_close:
             closing[index] = 1
             for seam in range(last_nonspace + 1, index + 1):

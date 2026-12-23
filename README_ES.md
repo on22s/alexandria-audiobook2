@@ -137,6 +137,8 @@ Si la comprobación falla en una instalación nueva, el instalador lo intenta un
 
 Si instalaste la app en Windows sin Pinokio, consulta [los comandos para pasar a Python 3.14](README.md#windows-without-pinokio-move-to-python-314) (en inglés). Después de `git pull`, la app todavía arranca con Python 3.10 y 3.11, pero ya no se prueban ni reciben soporte. Una versión publicada después del 28 de febrero de 2027 podría necesitar Python 3.12 o más reciente.
 
+Después de cada `git pull` posterior, detén la app y ejecuta [los comandos de actualización del final de esa sección](README.md#windows-without-pinokio-move-to-python-314) (en inglés).
+
 ### Opción B: Google Colab (sin instalación)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)

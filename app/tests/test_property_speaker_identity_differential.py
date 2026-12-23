@@ -456,9 +456,9 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             # stored key main's own identity already grouped with it (main's
             # key first, then a unique accent fold), then follows that entry's
             # alias. Main's exact lookup missed the spelling entirely. A fold
-            # shared by more than one stored key stays unresolved in
+            # shared by stored keys with two voices stays unresolved in
             # `get_voice_config_key`, so no separately configured voice is
-            # chosen for another.
+            # chosen for another (#3698).
             stored = tts.get_voice_config_key(speaker, voices)
             self.assertNotEqual(speaker, stored, (voices, speakers, speaker))
             self.assertEqual(get_speaker_identity_key(stored),

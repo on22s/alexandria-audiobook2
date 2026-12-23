@@ -520,11 +520,7 @@ class TraitCohortTests(unittest.TestCase):
         previous = b"prior report\r\n"
         self.output.write_bytes(previous)
 
-        def fail_write(_value, handle, **_kwargs):
-            handle.write('{"gate":')
-            raise OSError("synthetic report write failure")
-
-        with patch("utils.json.dump", side_effect=fail_write):
+        with patch("utils.os.fsync", side_effect=OSError("synthetic report write failure")):
             with self.assertRaisesRegex(OSError, "synthetic report write failure"):
                 character_traits.run_score(self.args)
         self.assertEqual(self.output.read_bytes(), previous)

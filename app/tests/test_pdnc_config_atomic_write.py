@@ -25,22 +25,21 @@ class PdncConfigAtomicWriteTests(unittest.TestCase):
             self.assertIsNotNone(match)
             command=match.group()
             wrapper=root/'python'
-            bootstrap='''import json,os,sys
+            bootstrap='''import os,sys
 sys.argv=sys.argv[1:]
-if os.environ.get('FAIL_SERIALIZE')=='1':
- def interrupt(value,stream,*args,**kwargs):
-  stream.write('{"torn":');stream.flush()
-  raise KeyboardInterrupt('fixture interruption during serialization')
- json.dump=interrupt
+if os.environ.get('FAIL_SAVE')=='1':
+ def interrupt(handle):
+  raise KeyboardInterrupt('fixture interruption during the save')
+ os.fsync=interrupt
 exec(compile(sys.stdin.read(),'actual campaign config editor','exec'))
 '''
             write_bash_fixture(wrapper,'#!/bin/sh\nexec '+shlex.quote(get_bash_path(sys.executable))+' -c '+shlex.quote(bootstrap)+' "$@"\n')
             program='REPO='+shlex.quote(get_bash_path(root))+'\nPY='+shlex.quote(get_bash_path(wrapper))+'\n'+command+'\nprintf advanced > "$REPO/advanced"\n'
-            env=dict(os.environ,PYTHONPATH=str(REPO/'app'),FAIL_SERIALIZE='1' if fail else '0')
+            env=dict(os.environ,PYTHONPATH=str(REPO/'app'),FAIL_SAVE='1' if fail else '0')
             result=run_bash_fixture(['-c',program],env=env,cwd=root,capture_output=True,text=True,timeout=10)
             return result,original,config.read_bytes(),(root/'advanced').exists(),list((root/'app').glob('.tmp_*'))
 
-    def test_interrupted_serialization_preserves_original_valid_config(self):
+    def test_interrupted_save_preserves_original_valid_config(self):
         result,original,after,advanced,temporary=self.run_edit(True)
         self.assertEqual(original,after,result.stdout+result.stderr)
         self.assertEqual([],temporary)

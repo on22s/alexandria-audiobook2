@@ -6,6 +6,7 @@ tests put one at each folder that the app checks. On Windows it is a real one.
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+import adapter_checkpoint_transaction as checkpoint
 import adapter_naming_transaction as naming
 import alexandria_run_manifest as run_manifest
 import alexandria_zip_publication as zip_publication
@@ -26,6 +28,7 @@ import promote_adapters
 import tight_selection
 from routers import lora, scripts_library
 from tests.junction_support import JunctionMaker, ReparseInfo, get_files
+from tests.test_adapter_checkpoint_transaction import _write as write_voice_version
 from tests.test_support import write_test_adapter
 from tests.test_evaluation_directory_containment import evaluation
 from tests.test_lora_candidate_promotion import _write_real_checkpoint
@@ -312,6 +315,51 @@ class VoiceFolderTests(VoiceFolderCase):
         self.save_naming_journal('collect')  # With the hash that the link itself gives.
         self.assert_refused('naming original bundle is missing or corrupt', (ValueError, OSError), recover)
         self.assertEqual(USER_FILES, get_files(self.models / 'user'))
+
+    def test_a_new_version_of_a_voice_refuses_its_folders(self):
+        same, name = self.root / 'same', '.checkpoint-generation-' + 'a' * 32
+        shutil.copytree(self.models / 'alice', same)
+        same.chmod(0o777)  # The mode of a junction, so that only the link can be the reason of a refusal.
+        digest = checkpoint.get_adapter_bundle_sha256(same)
+        journal = json.dumps({'version': 1, 'adapter': 'bob', 'workspace': name, 'phase': 'publishing',
+                              'existed': True, 'old_sha256': digest, 'new_sha256': digest})
+        before = get_files(same)
+
+        def recover(voice):
+            with checkpoint.ensure_adapter_checkpoint(voice):
+                return 'recovered'
+
+        evidence = 'missing or changed; recovery evidence retained'
+        for number, (relative, has_target, refusal) in enumerate((
+                ('bob', True, 'Unsafe adapter checkpoint directory'), (name, True, 'Unsafe adapter recovery workspace'),
+                (f'{name}/prepared', True, evidence), (f'{name}/previous', True, evidence), (f'{name}/rejected', True, evidence),
+                (f'{name}/prepared', False, evidence), (f'{name}/previous', False, evidence), (f'{name}/rejected', False, evidence))):
+            with self.subTest(folder=relative, has_target=has_target):
+                models = self.make_folder(f'case-{number}', {})
+                link = models / relative
+                if relative != 'bob':
+                    shutil.copytree(same, models / 'bob')
+                    checkpoint.get_adapter_checkpoint_journal(models / 'bob').write_text(journal, encoding='utf-8')
+                if link.parent != models:
+                    link.parent.mkdir()
+                self.make_junction(link, same if has_target else self.make_folder(f'gone-{number}', {}))
+                if not has_target:
+                    (self.root / f'gone-{number}').rmdir()
+                self.assert_refused(refusal, (ValueError, OSError), recover, models / 'bob')
+                self.assertTrue(os.path.lexists(link))
+                self.assertEqual(before, get_files(same))
+
+    def test_the_first_version_of_a_voice_does_not_replace_a_link(self):
+        carol, gone = self.models / 'carol', self.make_folder('gone', {})
+
+        def write(stage):
+            write_voice_version(Path(stage), 1)
+            self.make_junction(carol, gone)
+            gone.rmdir()
+
+        with checkpoint.ensure_adapter_checkpoint(carol) as adapter:
+            self.assert_refused('Adapter target appeared during staging', (ValueError, OSError),
+                                checkpoint.apply_adapter_checkpoint_locked, adapter, write)
 
     def test_a_batch_registration_refuses_its_folders(self):
         source = self.root / 'set.zip'

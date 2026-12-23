@@ -120,3 +120,59 @@ class PairedJsonRecoveryTests(unittest.TestCase):
             finally:
                 if child.poll() is None:child.kill();child.communicate(timeout=5)
                 if thread.is_alive():thread.join(timeout=10)
+
+
+class SavedBytesTests(unittest.TestCase):
+    """A save has the bytes that json.dump() writes, but one write in place of one for each value (#3807)."""
+
+    DATA = {'z': 'Zoë 中文 😀', 'a': [1.0, 1e-07, 0.1 + 0.2, float('nan'), None, True], 'e': [{}, []], 2: 'a\nb'}
+    TEXT = ('{\n  "z": "Zoë 中文 😀",\n  "a": [\n    1.0,\n    1e-07,\n    0.30000000000000004,\n    NaN,\n    null,\n'
+            '    true\n  ],\n  "e": [\n    {},\n    []\n  ],\n  "2": "a\\nb"\n}')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name, 'book.json')
+        self.path.write_bytes(b'{"old":1}')
+
+    def save(self, data, **options):
+        return utils.atomic_json_write(data, str(self.path), **options)
+
+    def save_pair(self, data):
+        utils.atomic_json_write_pair({}, str(self.path.with_name('cast.json')), data, str(self.path))
+
+    def test_the_bytes_of_a_save(self):
+        self.save_pair(self.DATA)
+        self.assertEqual(self.TEXT.replace('\n', os.linesep).encode(), self.path.read_bytes())
+        for newline, end in ((None, os.linesep), ('\n', '\n'), ('', '\n'), ('\r\n', '\r\n')):
+            with self.subTest(newline=newline):
+                expected = (self.TEXT + '\n').replace('\n', end).encode()
+                self.assertEqual(expected, self.save(self.DATA, newline=newline, trailing_newline=True, return_written_bytes=True))
+                self.assertEqual(expected, self.path.read_bytes())
+        self.save({'b': 1, 'a': {'d': 2, 'c': 3}}, sort_keys=True, newline='\n')
+        self.assertEqual(b'{\n  "a": {\n    "c": 3,\n    "d": 2\n  },\n  "b": 1\n}', self.path.read_bytes())
+
+    def test_a_value_that_cannot_be_saved_keeps_the_old_file(self):
+        loop = []
+        loop.append(loop)
+        for bad, error in ((object(), TypeError), (loop, ValueError), ('\ud800', UnicodeEncodeError), ({(1, 2): 3}, TypeError)):
+            for save in (self.save, self.save_pair):
+                with self.subTest(error=error, save=save.__name__):
+                    with self.assertRaises(error):
+                        save({'text': 'x' * 100000, 'rows': [1, bad, 2]})
+                    self.assertEqual({'book.json': b'{"old":1}'}, {path.name: path.read_bytes() for path in self.path.parent.iterdir()})
+
+    def test_a_save_does_not_write_each_value_on_its_own(self):
+        writes, open_stream = [], os.fdopen
+
+        def count_writes(*args, **options):
+            stream = open_stream(*args, **options)
+            write = stream.write
+            stream.write = lambda text: writes.append(text) or write(text)
+            return stream
+
+        for save, files in ((self.save, 1), (self.save_pair, 2)):
+            with self.subTest(save=save.__name__), patch.object(utils.os, 'fdopen', count_writes):
+                writes.clear()
+                save([{'id': index} for index in range(100)])
+                self.assertEqual(files, len(writes))

@@ -51,17 +51,27 @@ def get_spoken_text_spacing(text):
     return re.subn(r"[ \t]+(?=[,;:.!?])", "", text)
 
 
-def has_trailing_punctuation(text, marks):
+# Quotation marks that close speech in one language and open it in another, as in
+# „Ja.“ ‚Ja.‘ »Ja.« ›Ja.‹ ‹Oui.› (#3905).
+TWO_WAY_QUOTES = '“‘«‹›'
+
+
+def has_trailing_punctuation(text, marks, also_closing=''):
     """Recognize a final mark inside supported closing marks and whitespace."""
     end = len(text)
-    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1].isspace()):
+    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1] in also_closing
+                   or text[end - 1].isspace()):
         end -= 1
     return bool(end) and text[end - 1] in marks
 
 
-def is_sentence_terminated(text):
-    """Recognize a sentence end inside supported closing marks and whitespace."""
-    return has_trailing_punctuation(text, '.!?。！？')
+def is_sentence_terminated(text, also_closing=''):
+    """Recognize a sentence end inside supported closing marks and whitespace.
+
+    `project` cuts a book into lines with it. There `TWO_WAY_QUOTES` do not count: a line
+    that is cut in another place loses its finished audio.
+    """
+    return has_trailing_punctuation(text, '.!?。！？', also_closing)
 
 
 UNSPEAKABLE_CATEGORIES = frozenset({"So", "Sm", "Sk", "Co", "Cn", "Cs", "Cc"})
@@ -248,8 +258,10 @@ _EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
 _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
 # What sets a star or an underscore off from the text: a space, a sign, or a bracket around it alone, as in "* 3 *",
 # "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
-# The range holds drawn signs such as "═", "♥" and "❖", but no music note: "*♪ La la! ♪*" is a song.
-_FRAME_SIGN = rf"[-~～〜=+:|\u2500-\u2668\u2670-\u27BF]|{_EMOJI}|{_SIGN}"
+# The ranges hold arrows, "⏳" and drawn signs such as "═", "♥", "❖" and "⭐", but no music note: "*♪ La la! ♪*" is a song.
+# U+FE0F after a sign draws it in color, as in "⚔️" (#3880).
+_FRAME_SIGN = (r"(?:[-~～〜=+:|\u2190-\u21FF\u231A\u231B\u23E9-\u23FA\u2500-\u2668\u2670-\u27BF\u2B00-\u2BFF]"
+               rf"|{_EMOJI}|{_SIGN})[\uFE0E\uFE0F]?")
 _FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|[—–]*\s")
 _FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s[—–]*)$")
 # Italics have none of these at both ends: "*.*" and "* *", "°*°", "****". But "*“_Emma!_”*" and "(*(Emma!)*)" are italics.

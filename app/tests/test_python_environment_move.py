@@ -798,22 +798,23 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
 
     def test_each_python_gets_one_version_of_each_package(self):
         """2.2.6 of numpy and 3.8.14 of spaCy have no build for Python 3.14."""
-        for minor, numpy, spacy, audioop in ((10, '2.2.6', '3.8.14', []), (12, '2.2.6', '3.8.14', []), (14, '2.3.5', '3.8.16', ['0.2.2'])):
-            for file, others in (('app/requirements.txt', ([spacy], audioop)), ('requirements-preparer.txt', ([], []))):
+        for minor, numpy, spacy, audioop, pillow in ((10, '2.2.6', '3.8.14', [], '12.3.0'), (12, '2.2.6', '3.8.14', [], '13.0.0'),
+                                                     (14, '2.3.5', '3.8.16', ['0.2.2'], '13.0.0')):
+            for file, others in (('app/requirements.txt', ([spacy], [pillow], audioop)), ('requirements-preparer.txt', ([], [], []))):
                 with self.subTest(python=minor, file=file):
                     pins = re.findall(r'(?m)^([\w-]+)==([^\s;]+)(?:; python_version (<|>=) "3\.(\d+)")?$', (ROOT / file).read_text())
                     found = {name: [] for name, *_ in pins}
                     for name, version, side, limit in pins:
                         if not side or (minor < int(limit)) == (side == '<'):
                             found[name].append(version)
-                    self.assertEqual(([numpy], *others), (found['numpy'], found.get('spacy', []), found.pop('audioop-lts', [])))
+                    self.assertEqual(([numpy], *others), (found['numpy'], found.get('spacy', []), found.get('Pillow', []), found.pop('audioop-lts', [])))
                     self.assertEqual([], [name for name, versions in found.items() if len(versions) != 1])
 
     def test_packages_wait_for_pytorch(self):
         """Without PyTorch, the packages would install one that does not fit the GPU."""
         for environment, constraints, installed in (
-                ('app', 'torch-constraints.txt', ['uv pip uninstall google-genai', 'uv pip install -r requirements.txt',
-                                                  'uv pip install qwen-tts==0.1.1']),
+                ('app', 'torch-constraints.txt', ['uv pip uninstall google-genai gradio orjson', 'uv pip install -r requirements.txt',
+                                                  'uv pip install --no-deps qwen-tts==0.1.1']),
                 # One command: a second one can replace the numpy of the first (pytorch-metric-learning wants a newer one).
                 ('preparer', '../preparer_env/torch-constraints.txt',
                  ['uv pip install -r ../requirements-preparer.txt -r ../requirements-diarization.txt'])):
