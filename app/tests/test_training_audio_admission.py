@@ -233,6 +233,8 @@ with patch.object(librosa, '__getattr__', side_effect=reject_decoder_resolution)
             self.assertEqual(['clip.m4a'], [sample['text'] for sample in samples])
             self.assertAlmostEqual(.75, samples[0]['duration'], delta=.1)
             self.assertIn('long.m4a (4.0s > 1s)', out.getvalue())
+            # ffmpeg must stop at the limit too, or a long file fills the memory.
+            self.assertEqual(30000, len(train_lora.load_training_audio(str(root / 'long.m4a'), 1.25)[0]))
             codec.assert_called_once()
             self.assertEqual((1, codec.call_args.kwargs['sr']), (codec.call_args.args[0].ndim, 24000))
             middle = codec.call_args.args[0][6000:12000]
