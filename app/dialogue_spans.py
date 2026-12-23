@@ -1605,7 +1605,7 @@ _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝
 _UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？）］｝」』】》〉»؟،۔·")
+_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،۔·")
 _SHAPE_OPEN = 1
 _SHAPE_CLOSE = 2
 _SHAPE_NEUTRAL = 0
@@ -2669,6 +2669,29 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             out.append((a + 1, b))
                     return out
 
+                shapes = [mark_shape(p) for p in seg]
+                if n >= 4 and 2 * shapes.count(_SHAPE_NEUTRAL) > n:
+                    # Unspaced scripts where most straight marks have no reliable
+                    # opener/closer whitespace shape keep positional pairing so one
+                    # OCR-spaced mark cannot shift an entire chapter (#3868, #3871).
+                    out = []
+                    k = 0
+                    while k + 1 < n:
+                        a = seg[k]
+                        j = k + 1
+                        while j < n and (seg[j] in reopens or seg[j] - a <= 1):
+                            j += 1
+                        if j >= n:
+                            k += 1
+                            continue
+                        b = seg[j]
+                        if not is_opener_shaped(text, a) and not _is_unbroken(stops, a, b):
+                            k += 1
+                            continue
+                        out.append((a + 1, b))
+                        k = j + 1
+                    return out
+
                 # Precompute boundary crossings between adjacent marks in O(n).
                 crossed_stop = [False] * n
                 crossed_blank = [False] * n
@@ -2709,7 +2732,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     cur = costs[i]
                     cur_open = opens[i]
                     p = seg[i]
-                    shape = mark_shape(p)
+                    shape = shapes[i]
                     is_reopen = p in reopens
                     opener_ok = is_opener_shaped(text, p)
 
@@ -2751,10 +2774,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         op = cur_open[state]
                         # 1. Reopen outer speech across paragraph / verse / CRLF line break.
                         # After a nested quote already closed inside this speech, only a
-                        # true paragraph break (`paragraph_starts`) can reopen it, not a
-                        # single-newline speaker turn (#3868).
+                        # true paragraph break (`paragraph_starts`) with continuing outer
+                        # text before the break can reopen it, not a paragraph that ended
+                        # on a closing quote or a single-newline speaker turn (#3868).
                         if is_reopen and shape != _SHAPE_CLOSE:
-                            if not nested_outer or p in paragraph_starts:
+                            if not nested_outer or (
+                                    p in paragraph_starts and i > 0
+                                    and bool(text[seg[i - 1] + 1:p].strip())):
                                 relax(i + 1, state, c_val, op, i, state, None)
                         # 2. Open nested quotation inside speech (d1 -> d2). A line-start
                         # opener can nest only when both its closer and the outer closer

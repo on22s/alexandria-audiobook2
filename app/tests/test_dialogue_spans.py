@@ -9425,6 +9425,31 @@ class StraightQuoteDepthIssues3868And3870Tests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
+    def test_paragraph_ending_on_closing_quote_after_nested_quote_does_not_merge_next_paragraph(self):
+        for text, expected in (
+            (
+                '"You call it "luck"--"\n\n"Wait a moment," said Ada.',
+                ['You call it "luck"--', "Wait a moment,"],
+            ),
+            (
+                '"He whispered "run" at the gate."\n\n\n"Let him go," she said.',
+                ['He whispered "run" at the gate.', "Let him go,"],
+            ),
+            (
+                '"She told me "go away" and kept talking.\n\n"Then we walked on."',
+                ['She told me "go away" and kept talking.\n\n"Then we walked on.'],
+            ),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_unspaced_cjk_straight_quotes_with_ocr_spaces_stay_aligned(self):
+        text = '他指着" 甲"字笑道："乙"字好看，" 丙"字更好看．又写了"丁"字。'
+        self.assertEqual(
+            ["甲", "乙", "丙", "丁"],
+            [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
 
 class CjkReportingTagIssues3869And3202Tests(unittest.TestCase):
     """#3869 and #3202: Chinese and Japanese reporting tags require a pronoun or name subject."""
