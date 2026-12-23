@@ -112,11 +112,20 @@ def get_spelling_links(voices, names):
     return links
 
 
+def is_card_shared_by_chance(name, voices):
+    """Whether several cards fit a name by its spelling, and speak for it only because they have one voice now."""
+    if name in NARRATOR_SPELLINGS:  # these two find each other, whatever other cards there are
+        return False
+    unlike = {card: {"voice": card} for card in voices}
+    return get_voice_config_key(name, voices) in voices and get_voice_config_key(name, unlike) not in voices
+
+
 def get_voices_with_kept_names(before, after, names, failed=()):
     """The voices `after`, in which no name loses the voice or the shared card that it has in `before`.
 
-    The renderer finds a name without a card by its spelling, and refuses to choose between two cards.
-    So a card that a program adds can take the voice from other spellings. A link keeps it.
+    The renderer finds a name without a card by its spelling, and refuses to choose between two voices.
+    So a card that a program adds can take the voice from other spellings, at once or when the user
+    gives that card another voice. A link keeps it.
     A name in `failed` got no voice. If it had none, its new text must not become the voice of another name."""
     spoken = [name for name in names if get_speaking_name(name, before)]
     for speaker in {get_speaking_name(name, after) for name in spoken}.intersection(failed):
@@ -126,7 +135,8 @@ def get_voices_with_kept_names(before, after, names, failed=()):
     links = get_spelling_links(before, spoken)
     kept = {name: links.get(name) or before[name] for name in spoken
             if not (speaker := get_speaking_name(name, after))
-            or name not in after and speaker != get_speaking_name(name, before)}
+            or name not in after and (speaker != get_speaking_name(name, before)
+                                      or is_card_shared_by_chance(name, after) and not is_card_shared_by_chance(name, before))}
     after = {**after, **kept}
     for link in links.values():  # two spellings of one name must not link to two names: the save refuses that
         card = after.get(link.get("alias_of"))

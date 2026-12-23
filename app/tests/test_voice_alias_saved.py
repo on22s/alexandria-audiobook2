@@ -164,6 +164,58 @@ class VoiceSpellingResolutionTests(unittest.TestCase):
         self.assertEqual("JOSÊ", get_chunk_render_voice_selection(
             voices, "JOSÊ", {"speaker": "JOSÊ", "text": "Hello."}, 0)[0])
 
+    def test_a_third_spelling_speaks_with_the_one_voice_of_the_others(self):
+        """#3698: the audio start accepts this book, so every line of it must have a voice."""
+        eric = {"type": "custom", "voice": "Eric", "seed": "-1"}
+        older = {**eric, "versions": {"older": {"type": "custom", "voice": "Ryan"}}}
+        for label, speaker, expected, cards in (
+                ("one voice", "Jose", "JOSE", {"jose": eric, "JOSE": eric}),
+                ("an accent apart", "Jose", "JOSÉ", {"José": eric, "JOSÉ": eric}),
+                ("own seed and style", "Jose", "JOSE", {"JOSE": {**eric, "seed": "5"}, "jose": {**eric, "character_style": "calm"}}),
+                ("linked to one card", "Jose", "ANNA", {"JOSE": {"alias_of": "ANNA"}, "jose": {"alias_of": "ANNA"}, "ANNA": eric}),
+                ("linked to each other", "Jose", "jose", {"JOSE": {"alias_of": "jose"}, "jose": eric}),
+                ("both change at line 4", "Jose", "JOSE", {
+                    name: {**older, "version_timeline": [{"from_index": 4, "version_id": "older"}]} for name in ("JOSE", "jose")}),
+                ("one recording", "Jose", "JOSE", {
+                    name: {"type": "clone", "ref_audio": "designed_voices/jose.wav", "ref_text": name} for name in ("JOSE", "jose")}),
+                ("an empty card has no say", "Jose", "jose", {"JOSE": {}, "jose": eric}),
+                ("a damaged card has no say", "Jose", "jose", {"JOSE": ["Eric"], "jose": eric}),
+                ("two empty cards and an accent", "Jose", "JOSÉ", {"JOSE": {}, "jose": {}, "JOSÉ": eric}),
+                ("a narrator", "narrator", "NARRATOR", {"Narrator": eric, "NARRATOR": eric}),
+                ("the card of the same person first", "anna bell", "ANNA BELL", {"ANN ABELL": eric, "ANNA BELL": eric})):
+            for order in (list(cards), list(reversed(cards))):
+                with self.subTest(label, order=order):
+                    voices = {name: cards[name] for name in order}
+                    before = json.dumps(voices)
+                    self.assertEqual(expected, get_resolved_speaker(speaker, voices))
+                    row = {"speaker": speaker, "text": "Hello."}
+                    name, resolved, _ = get_chunk_render_voice_selection(voices, speaker, row, 0)
+                    self.assertEqual((expected, "clone" if label == "one recording" else "custom"), (name, resolved[name]["type"]))
+                    self.assertEqual({expected}, set(get_chunk_voice_inputs(voices, row, 0)))
+                    self.assertEqual(before, json.dumps(voices))
+
+    def test_two_voices_are_never_chosen_between(self):
+        eric, ryan = ({"type": "custom", "voice": voice, "seed": "-1"} for voice in ("Eric", "Ryan"))
+        later = {**eric, "versions": {"older": ryan}, "version_timeline": [{"from_index": 4, "version_id": "older"}]}
+        lora = {"type": "lora", "adapter_id": "tenor", "adapter_path": "lora_models/tenor"}
+        for label, cards in (
+                ("two presets", {"JOSE": eric, "jose": ryan}),
+                ("only one changes later in the book", {"JOSE": eric, "jose": later}),
+                ("they change on other lines", {"JOSE": {**later, "version_timeline": [{"from_index": 5, "version_id": "older"}]},
+                                                "jose": later}),
+                ("two recordings", {"JOSE": {"type": "clone", "ref_audio": "a.wav"}, "jose": {"type": "clone", "ref_audio": "b.wav"}}),
+                ("two trained voices", {"JOSE": lora, "jose": {**lora, "adapter_id": "alto"}}),
+                ("a preset and a trained voice", {"JOSE": {**lora, "adapter_id": "Eric"}, "jose": eric}),
+                ("two descriptions", {"JOSE": {"type": "design", "description": "low"}, "jose": {"type": "design", "description": "high"}}),
+                ("another person", {"JO SE": eric, "JOS E": ryan}),
+                ("no card can speak", {"JOSE": {}, "jose": "broken"}),
+                ("no cards", {})):
+            with self.subTest(label):
+                self.assertEqual("Jose", get_resolved_speaker("Jose", cards))
+        # As with one card for each: capital letters are closer than accents.
+        cards = {"JOSE": eric, "jose": eric, "JOSÉ": ryan}
+        self.assertEqual(["JOSE", "JOSÉ", "Jòse"], [get_resolved_speaker(name, cards) for name in ("Jose", "José", "Jòse")])
+
     def test_invisible_only_legacy_alias_is_ignored_by_render_but_still_invalid(self):
         # #2408: the runtime reads an invisible-only alias as no alias, while
         # the persona/alias registry diagnostic still refuses to save it.

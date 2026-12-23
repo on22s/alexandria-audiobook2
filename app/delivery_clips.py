@@ -80,6 +80,13 @@ def is_delivery_version_id(version_id):
     return isinstance(version_id, str) and version_id.startswith(DELIVERY_VERSION_PREFIX)
 
 
+def get_spoken_version_id(version_id):
+    """The saved version a line speaks with, also while a clip replaces its reference. None: the voice itself."""
+    if is_delivery_version_id(version_id) and version_id.count(":") > 1:
+        version_id = version_id.split(":", 2)[2]
+    return version_id or None
+
+
 def get_validated_delivery_lines(lines):
     """-> stored ``delivery_lines`` as a list, or ValueError when malformed.
 
@@ -334,7 +341,7 @@ def _iter_delivery_lines(voice_config, chunks, indices, *, cached=False):
             # Malformed storage: refuse every line this voice speaks (Rule 8).
             for index, row in enumerate(chunks):
                 if ((wanted is None or index in wanted) and isinstance(row, dict)
-                        and _get_speaker_reason(name, row, voice_config) is None):
+                        and _get_speaker_reason(name, row, timed) is None):
                     yield index, name, None, "lines_invalid"
             continue
         rows = sorted({*plan.applied, *plan.problems})
@@ -343,7 +350,7 @@ def _iter_delivery_lines(voice_config, chunks, indices, *, cached=False):
                 continue
             clip, reason = plan.problems.get(index, (plan.applied.get(index, (None,))[0], None))
             if reason is None:
-                reason = _get_speaker_reason(name, chunks[index], voice_config)
+                reason = _get_speaker_reason(name, chunks[index], timed)
             if reason is None:
                 from tts import get_materialized_voice_entry
                 voice = get_materialized_voice_entry(timed, name, index)
@@ -456,7 +463,7 @@ def _add_suggestions(views, voice_config, chunks, clipped):
         if not isinstance(row, dict) or not isinstance(row.get("speaker"), str):
             continue
         try:
-            name = get_resolved_speaker(row["speaker"], voice_config)
+            name = get_resolved_speaker(row["speaker"], timed)
         except VoiceAliasResolutionError:
             continue
         if name not in clipped:

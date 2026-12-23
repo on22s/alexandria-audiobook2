@@ -115,7 +115,7 @@ def _get_matching_request(manager, engine, index, candidate, proof):
     from project import get_occurrence_speech_projection
     from synthesis_recovery_identity import get_recovery_digest
     from tts import (get_custom_voice_request, get_clone_voice_request,
-                     get_lora_voice_request, get_resolved_speaker, voice_category)
+                     get_lora_voice_request, get_render_speaker, voice_category)
     if not _is_current_engine(engine):
         raise ValueError('The active renderer has no supported native restoration identity.')
     settings = engine.get_model_settings()
@@ -154,7 +154,8 @@ def _get_matching_request(manager, engine, index, candidate, proof):
         raise ValueError('Speech preparation changed during restoration.')
     request = None
     for choice in choices:
-        selected = choice.get(get_resolved_speaker(speaker, choice))
+        name = get_render_speaker(speaker, voices, choice)
+        selected = choice.get(name)
         if not isinstance(selected, dict):
             continue
         digest = get_receipt_voice_digest(proof['version'], selected, proof.get('seed'))
@@ -167,8 +168,7 @@ def _get_matching_request(manager, engine, index, candidate, proof):
                 and proof['dependencies']['voice_sha256'] in (digest, legacy_digest)):
             try:
                 if category == 'custom':
-                    request = get_custom_voice_request(choice, get_resolved_speaker(speaker, choice),
-                                                       prepared['instruct'])
+                    request = get_custom_voice_request(choice, name, prepared['instruct'])
                 elif category == 'clone':
                     request = get_clone_voice_request(selected)
                 else:

@@ -512,11 +512,9 @@ elif os.environ.get('REAL_BUILD') and 'build_' in sys.argv[2]:
     if script.name == 'build_half_arm.py':
         sys.argv.extend(['--full-n', '2'])
     if os.environ.get('REAL_BUILD') == 'interrupt':
-        def interrupt(doc, stream, **kwargs):
-            stream.write('{"seed":')
-            stream.flush()
+        def interrupt(handle):
             raise OSError('interrupted')
-        json.dump = interrupt
+        os.fsync = interrupt
     if os.environ.get('REAL_BUILD') == 'cross_device':
         def fail_replace(*args):
             raise OSError(errno.EXDEV, 'cross-device')

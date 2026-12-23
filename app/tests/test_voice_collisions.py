@@ -15,20 +15,26 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import numpy as np
+import soundfile as sf
 
 import core
 from core import AppError, handle_app_error
+from delivery_clips import get_delivery_clip_problems, get_delivery_clip_views
 import generate_personas as personas
 from project import ProjectManager
 from routers import editor, pronunciation_panel, scripts_library, voice_library, voices as voice_routes
 from speaker_traits import get_persona_state_targets, get_state_version_identity
+from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_delivery_clips import NEUTRAL, SHOUT, WHISPER, alice, bind_clips, line
 from tests.test_state_personas import state_script
+from tests.test_support import apply_test_module_providers
 from timeline_anchors import resolve_timeline_anchors
 import tts
 from utils import atomic_json_write
@@ -948,6 +954,153 @@ class AudioStartTests(RouteCase):
             response = client.post("/api/pronunciation/audition", json={
                 "expected_book_token": token, "index": 2, "expected_uid": "u2", "text": "Yes"})
         self.assert_refused(response, VOICES_DIFFER, people='"Jose", "JOSE"')
+
+
+class ThirdSpellingTests(RouteCase):
+    """#3698: two spellings have a card with one voice, and the script uses a third one."""
+    CARDS = {"Jose": {**ERIC, "character_style": "calm"}, "JOSE": {**ERIC, "seed": 7}}
+
+    def setUp(self):
+        super().setUp()
+        self.rendered = []
+        self.engine = SimpleNamespace(generate_voice=self.generate_voice)
+
+    def generate_voice(self, text, _instruct, speaker, voices, output):
+        self.rendered.append((text, speaker, tts.get_custom_voice_request(voices, speaker, "").voice))
+        sf.write(output, np.full(2400, .5), 24000)
+        return True
+
+    def render(self, voices, speakers):
+        """Start audio as the page does, then render every line -> the manager."""
+        manager = self.open_book(voices, speakers)
+        self.replace(manager, engine=self.engine)
+        self.assert_audio_starts(list(range(len(speakers))))
+        self.rendered.clear()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch("project._export_audio_segment", side_effect=RuntimeError("keep the WAV")):
+            for index in range(len(speakers)):
+                self.assertEqual((True, None), (manager.generate_chunk_audio(index)[0], manager.load_chunks()[index].get("error")))
+        return manager
+
+    def test_every_line_that_audio_starts_with_is_rendered(self):
+        for label, voices, speakers, expected in (
+                ("case", self.CARDS, ["Jose", "jose", "JOSE", "jose"], ["Jose", "JOSE", "JOSE", "JOSE"]),
+                ("accent", self.CARDS, ["JOSÉ", "José"], ["JOSE", "JOSE"]),
+                ("cards in the other order", dict(reversed(self.CARDS.items())), ["jose", "José"], ["JOSE", "JOSE"]),
+                ("linked spellings", {"ANNA": ERIC, "Jose": {"alias_of": "ANNA"}, "JOSE": {"alias_of": "Jose"}}, ["jose"], ["ANNA"]),
+                ("narrator", {"NARRATOR": ERIC, "Narrator": ERIC}, ["narrator"], ["NARRATOR"])):
+            with self.subTest(label):
+                manager = self.render(voices, speakers)
+                self.assertEqual([(name, "Eric") for name in expected], [(name, voice) for _, name, voice in self.rendered])
+                self.assertEqual(voices, json.loads(self.config.read_text(encoding="utf-8")))
+                self.assertTrue(all((self.root / row["audio_path"]).is_file() for row in manager.load_chunks()))
+
+    def test_each_part_of_the_book_uses_its_own_version(self):
+        cards = {name: changed_at(card, 2, "Ryan") for name, card in self.CARDS.items()}
+        manager = self.render(cards, ["jose", "José", "jose", "JOSE"])
+        self.assertEqual(["Eric", "Eric", "Ryan", "Ryan"], [voice for *_, voice in self.rendered])
+
+        requests = []
+        engine = get_engine()
+        engine._init_local_custom = lambda: SimpleNamespace(generate_custom_voice=lambda **request: (
+            requests.extend(zip(request["text"], request["speaker"], strict=True)) or [np.full(4000, .1, dtype="float32")] * len(request["text"]), 16000))
+        manager.save_chunks([{**row, "status": "pending"} for row in manager.load_chunks()])
+        self.replace(manager, engine=engine)
+        with apply_test_module_providers({"torch": get_torch()}), contextlib.redirect_stdout(io.StringIO()):
+            result = manager.generate_chunks_batch([0, 1, 2, 3], batch_size=2)
+        self.assertEqual(([], [0, 1, 2, 3]), (result["failed"], sorted(result["completed"])))
+        self.assertEqual(["Eric", "Eric", "Ryan", "Ryan"], [voice for _, voice in sorted(requests)])
+
+    def test_a_whispered_line_is_no_second_voice(self):
+        """A delivery clip is another take of the same voice, for one line of one card."""
+        for name in (NEUTRAL, WHISPER, SHOUT):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(name.encode())
+        rows = [{"uid": f"u{index}", "speaker": "alice", "text": "Yes."} for index in range(4)]
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}):
+            older = {"versions": {"older": {"type": "custom", "voice": "Ryan"}}}
+            for label, changes, expected, refused in (
+                    ("whispered lines", ({}, {}), "ALICE", []),
+                    ("the voice of both changes on a whispered line", (
+                        {**older, "version_timeline": [{"from_index": 2, "version_id": "older"}]},) * 2, "ALICE", [2]),
+                    ("one voice changes after a whispered line", (
+                        {**older, "version_timeline": [{"from_index": 3, "version_id": "older"}]}, {}), "alice", [0, 1, 2])):
+                with self.subTest(label):
+                    lines = [line(0, uid="u0"), line(1, uid="u1"), line(2, uid="u2")]
+                    voices = bind_clips({"Alice": {**alice(), **changes[0]}, "ALICE": {**alice(delivery_lines=lines), **changes[1]}})
+                    rendered = resolve_timeline_anchors(voices, rows)
+                    self.assertEqual("whisper", tts.get_materialized_voice_entry(rendered, "ALICE", 1).get("delivery_clip"))
+                    self.assertEqual(expected, tts.get_voice_config_key("alice", rendered))
+                    self.assertEqual([0] + [point["from_index"] for change in changes[:1] for point in change.get("version_timeline", [])],
+                                     tts.get_voice_change_lines(rendered))
+                    self.assertEqual(refused, sorted(get_delivery_clip_problems(voices, rows)))
+
+    def test_two_voices_are_still_refused(self):
+        manager = self.open_book(PAIR, ["jose"])
+        self.assert_audio_refused([0], CHOOSE_ONE, speaker='"jose"', members='"Jose", "JOSE"')
+        self.replace(manager, engine=self.engine)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(manager.generate_chunk_audio(0)[0])
+        self.assertEqual([], self.rendered)
+
+    def test_the_page_shows_the_voice_that_the_line_gets(self):
+        clip = clone("designed_voices/jose.wav")
+        manager = self.open_book({"Jose": clip, "JOSE": clip}, ["jose", "ANNA"])
+        views = editor._EditorDeliveryCast(json.loads(self.config.read_text())).ensure_chunk_views(manager.load_chunks())
+        self.assertEqual([True, False], ["clone_ignores_delivery" in view for view in views])
+        for damage in ({"version_timeline": 5}, {"alias_of": 5, "versions": "x"},
+                       {"versions": {"older": {}}, "version_timeline": [{"from_index": 0, "version_id": ["older"]}]},
+                       {"versions": {"delivery:old": {}}, "version_timeline": [{"from_index": 0, "version_id": "delivery:old"}]}):
+            with self.subTest(damage=damage):
+                cast = editor._EditorDeliveryCast({"Jose": clip, "JOSE": {**clip, **damage}, "x": None})
+                try:
+                    view = cast.ensure_chunk_views(manager.load_chunks())[0]
+                except (AttributeError, IndexError, TypeError) as error:
+                    self.fail(f"The damaged card stopped the page: {error!r}")
+                self.assertIn("clone_ignores_delivery", view)
+
+    def test_a_clip_belongs_to_the_line_when_a_saved_position_is_old(self):
+        """The voices change at the row `u1`. One card still has the position from before a row was added."""
+        rows = [{"uid": f"u{index}", "speaker": "alice", "text": "Yes."} for index in range(3)]
+        cards = {name: {**alice(**extra), "versions": {"older": {"ref_audio": "designed_voices/older.wav"}},
+                        "version_timeline": [{"from_index": at, "from_uid": "u1", "version_id": "older"}]}
+                 for name, at, extra in (("ALICE", 0, {"delivery_lines": [line(0, uid="u0")]}), ("Alice", 1, {}))}
+        self.assertNotEqual("ALICE", tts.get_voice_config_key("alice", cards))
+        for path in (NEUTRAL, WHISPER, SHOUT):
+            (self.root / path).parent.mkdir(exist_ok=True)
+            (self.root / path).write_bytes(path.encode())
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}):
+            cards = bind_clips(cards)
+            self.assertEqual({}, get_delivery_clip_problems(cards, rows))
+            rows[0]["instruct"] = "in a whisper"
+            for card in cards.values():
+                card.pop("delivery_lines", None)
+            self.assertEqual({0: {"delivery_clip_suggestion": "whisper"}}, get_delivery_clip_views(cards, rows))
+
+    def test_the_pronunciation_audition_speaks(self):
+        manager = self.open_book(self.CARDS, ["jose"])
+        (self.root / "pronunciation.json").write_text('{"names":{}}')
+        self.replace(manager, engine=self.engine)
+        token = editor.get_snapshot_digest(editor.get_editor_book_identity(str(self.root)))
+        with api_client(pronunciation_panel.router) as client, \
+                patch("pronunciation.get_pronunciation_path", return_value=str(self.root / "pronunciation.json")):
+            response = client.post("/api/pronunciation/audition", json={
+                "expected_book_token": token, "index": 0, "expected_uid": "u0", "text": "Yes"})
+        self.assertEqual((200, [("Yes", "JOSE", "Eric")]), (response.status_code, self.rendered), response.text[:200])
+
+    def test_a_save_that_changes_no_voice_of_the_line_keeps_its_audio(self):
+        manager = self.render(self.CARDS, ["jose", "Jose"])
+        first = manager.load_chunks()
+        for label, cards, reset in (
+                ("another order", dict(reversed(self.CARDS.items())), []),
+                ("a card of somebody else", {**self.CARDS, "ANNA": RYAN}, []),
+                ("a change of the card that does not speak", {**self.CARDS, "Jose": {**ERIC, "character_style": "angry"}}, [1]),
+                ("a new voice for both", {name: RYAN for name in self.CARDS}, [0, 1])):
+            with self.subTest(label):
+                manager.save_chunks(copy.deepcopy(first))
+                manager._apply_voice_timeline_audio_invalidation_locked(self.CARDS, cards)
+                self.assertEqual(reset, [index for index, row in enumerate(manager.load_chunks()) if row["status"] != "done"])
 
 
 if __name__ == "__main__":

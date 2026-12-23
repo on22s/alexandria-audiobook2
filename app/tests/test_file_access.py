@@ -135,12 +135,12 @@ class WindowsAnswers(unittest.TestCase):
                 self.assertEqual('Plain.json' in refusal.message, key != 'error.file.path_too_long')
 
     def test_the_start_warns_only_above_the_limit(self):
-        self.assertIsNone(get_data_folder_warning('C:\\' + 'd' * 145))
-        warning = get_data_folder_warning('C:\\' + 'd' * 146)
-        self.assertIn('has 149 characters', warning)
-        self.assertIn('more than 148', warning)
+        self.assertIsNone(get_data_folder_warning('C:\\' + 'd' * 149))
+        warning = get_data_folder_warning('C:\\' + 'd' * 150)
+        self.assertIn('has 153 characters', warning)
+        self.assertIn('more than 152', warning)
         with patch.object(file_access, 'are_long_windows_paths_enabled', lambda: True):
-            self.assertIsNone(get_data_folder_warning('C:\\' + 'd' * 146))
+            self.assertIsNone(get_data_folder_warning('C:\\' + 'd' * 150))
 
 
 class Catalogs(unittest.TestCase):
@@ -264,10 +264,31 @@ class ShortNames(unittest.TestCase):
             stage._open_windows()
         self.assertLessEqual(len(api.CreateFileW.call_args.args[0]), 57)
 
+    def test_the_copy_of_a_long_external_line_fits(self):
+        import tts
+        names = []
+
+        def copy(source, target):
+            names.append(target)
+            raise OSError('stop here')
+        # A long line on Windows is rendered in parts, each under its own pending name.
+        part = f'.synthesis-render-{"0" * 8}/window-1023.wav.pending.{"0" * 32}'
+        with patch.object(tts.shutil, 'copy', copy), self.assertRaisesRegex(OSError, 'stop here'):
+            tts.TTSEngine._save_external_audio('answer.wav', part)
+        self.assertRegex(names[0][len(part):], r'^\.[0-9a-f]{8}\.tmp$')
+        self.assertLessEqual(len(names[0]), file_access._LONGEST_DATA_NAME)
+
     def test_the_limit_counts_the_longest_name(self):
-        digits = '0' * 32
-        self.assertEqual(file_access._LONGEST_DATA_NAME,
-                         len(f'designed_voices/previews/preview_{digits}.wav.pending.{digits}'))
+        import generation_checkpoint_shards as shards
+        names, replace = [], os.replace
+
+        def record(source, target):
+            names.append(Path(source).relative_to(folder).as_posix())
+            return replace(source, target)
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, 'replace', record):
+            shards.GenerationCheckpointShards(
+                Path(folder, 'annotated_script.json.generation_checkpoint.json'), {}).save_chunks([{'text': 'One.'}])
+        self.assertEqual(file_access._LONGEST_DATA_NAME, max(map(len, names)), names)
 
 
 if __name__ == '__main__':

@@ -82,6 +82,17 @@ class SynthesisWindowTests(unittest.TestCase):
             plan = self.check_plan(text, cap)
             self.assertTrue(any(token in window.text for window in plan.windows))
 
+    def test_the_point_of_a_decimal_without_a_zero_stays_with_its_digits(self):
+        """#3904: the next window would start with `45`."""
+        for text, cap in (('A Colt. .45 fired. Then we ran home.', 9), ('Take .٤٥ now and run.', 6),
+                          ('.45 caliber rounds were there.', 12), ('It was -.5 or $.50 then.', 10)):
+            with self.subTest(text=text):
+                windows = [window.text for window in self.check_plan(text, cap).windows]
+                self.assertGreater(len(windows), 1)
+                self.assertFalse([window for window in windows[:-1] if window.rstrip()[-1] == '.' and not window.rstrip()[-2:-1].isalnum()], windows)
+        # A full stop without a space after it still ends a sentence.
+        self.assertEqual(['He left.', '45 men stayed.'], [window.text for window in self.check_plan('He left.45 men stayed.', 14).windows])
+
     def test_closing_quotes_and_blank_lines_stay_with_correct_seam_class(self):
         plan = self.check_plan("'Hello.' Next.", 9)
         self.assertEqual("'Hello.' ", plan.windows[0].text)
@@ -129,6 +140,39 @@ class SynthesisWindowTests(unittest.TestCase):
                 self.assertEqual(expected_first, plan.windows[0].text)
                 self.assertTrue(all(not w.text.lstrip().startswith(('」', '』', '»', '”', '’'))
                                     for w in plan.windows[1:]))
+
+    def test_the_spaces_beside_a_quote_tell_whether_it_closes(self):
+        """A closing quote started the next window, and » or ” ended the one before its words (#3909)."""
+        for text, cap, first in [
+                # A straight quote whose opening quote is in the line before.
+                ('Well, that was the end of it," she said, and closed the door behind her.', 31,
+                 'Well, that was the end of it," '),
+                ('He was late. "Well, that was the end of it," she said, and closed the door.', 45,
+                 'He was late. '),
+                ('and then he simply left the house—" she said, and closed the door.', 36,
+                 'and then he simply left the house—" '),
+                # The mark that opens in English and French closes in German.
+                ('„Das ist gut.“ Er ging nach Hause.', 14, '„Das ist gut.“'),
+                ('»Das ist gut.« Er ging nach Hause.', 14, '»Das ist gut.«'),
+                ('›Das ist gut.‹ Er ging nach Hause.', 14, '›Das ist gut.‹'),
+                ('Er rief: ‚Das ist gut.‘ Dann ging er.', 24, 'Er rief: ‚Das ist gut.‘ '),
+                ('Er sagte: „Sie rief: ‚Das ist gut!‘“ Dann ging er.', 37, 'Er sagte: „Sie rief: ‚Das ist gut!‘“ '),
+                ('„Das ist sehr gut“, sagte er.', 17, '„Das ist sehr '),
+                ('„Das ist (sehr) gut (ja)“ Er ging nach Hause.', 26, '„Das ist (sehr) gut (ja)“ '),
+                # The mark that closes in English and French opens in German and Swedish.
+                ('Er rief laut: »Das ist gut.«', 15, 'Er rief laut: '),
+                ('Hon ropade: ”Det är bra.”', 13, 'Hon ropade: '),
+                ('It was late, ’tis gone now.', 14, 'It was late, '),
+                # Nothing changes where a quote opened its words before.
+                ('Hi, he said. “Next.” Again.', 14, 'Hi, he said. '),
+                ('He said—“...no.” Again.', 9, 'He said—'),
+                ('Il a lu l’« Avare » hier.', 11, 'Il a lu l’'),
+                ('« Oui, bien sûr », dit-il hier.', 19, '« Oui, bien sûr », '),
+                ('Il a lu cela (« Avare » hier).', 15, 'Il a lu cela '),
+                ('“這倒是了。 ”遂令他回去。', 9, '“這倒是了。 ”'),
+                ('他說：“ 這倒是了。”', 5, '他說：')]:
+            with self.subTest(text=text):
+                self.assertEqual(first, self.check_plan(text, cap).windows[0].text)
 
     def test_repeated_ascii_openers_in_multiline_dialogue_belong_to_the_next_words(self):
         text = '"First paragraph.\n\n"Second paragraph ends."'

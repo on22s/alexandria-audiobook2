@@ -144,11 +144,8 @@ class ScoringSheetArtifactTests(unittest.TestCase):
             output = Path(tmp) / 'scoring.json'
             original = b'{"checked": "Keep the human answers"}'
             output.write_bytes(original)
-            def interrupted(_data, handle, **_kwargs):
-                handle.write('{"partial":')
-                raise OSError('disk failure during JSON serialization')
             argv = ['build_scoring_sheet.py', tmp, 'book', '--output', str(output)]
-            with patch.object(sys, 'argv', argv), patch.object(utils.json, 'dump', side_effect=interrupted), patch.object(utils.time, 'sleep'):
+            with patch.object(sys, 'argv', argv), patch.object(utils.os, 'fsync', side_effect=OSError('disk failure')), patch.object(utils.time, 'sleep'):
                 with self.assertRaises(OSError):
                     sheet.main()
             self.assertEqual(original, output.read_bytes())

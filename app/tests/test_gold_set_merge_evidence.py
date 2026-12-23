@@ -31,12 +31,11 @@ class GoldMergeEvidenceTests(unittest.TestCase):
                         '--filled', str(self.filled), '--answer', 'EMILIA', '--out', str(self.output)]
         self.assertEqual(0, gold.main(rejudge_args))
         self.assertEqual(1, len(json.loads(self.output.read_text())['rows']))
-        def fail(data, handle, **kwargs):
-            handle.write('{"partial":')
-            raise OSError('synthetic write refusal')
+        import utils
+        fault = OSError('synthetic write refusal')
         for args, output in ((build_args, build_output), (rejudge_args, self.output)):
             before = output.read_bytes()
-            with patch.object(gold.json, 'dump', side_effect=fail):
+            with patch.object(utils.os, 'fsync', side_effect=fault):
                 with self.assertRaisesRegex(OSError, 'write refusal'):
                     gold.main(args)
             self.assertEqual(before, output.read_bytes())
@@ -125,23 +124,22 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         self.assertEqual(before, self.output.read_bytes())
         self.assertEqual([], list(self.root.glob('.tmp_*.json')))
 
-    def test_partial_merge_serialization_preserves_prior_fixture_and_creates_no_partial_new_file(self):
+    def test_a_failed_merge_write_preserves_prior_fixture_and_creates_no_partial_new_file(self):
         import gold_set_builder as gold
         self.write_answer('EMILIA')
         args = ['merge', 'book', str(self.filled), '--batches', str(self.batch),
                 '--judged-by', 'synthetic', '--out', str(self.output)]
         self.assertEqual(0, gold.main(args))
         before = self.output.read_bytes()
-        def fail(data, handle, **kwargs):
-            handle.write('{"partial":')
-            raise OSError('synthetic serialization failure')
-        with patch.object(gold.json, 'dump', side_effect=fail):
-            with self.assertRaisesRegex(OSError, 'serialization failure'):
+        import utils
+        fault = patch.object(utils.os, 'fsync', side_effect=OSError('synthetic write failure'))
+        with fault:
+            with self.assertRaisesRegex(OSError, 'write failure'):
                 gold.main(args)
         self.assertEqual(before, self.output.read_bytes())
         self.output.unlink()
-        with patch.object(gold.json, 'dump', side_effect=fail):
-            with self.assertRaisesRegex(OSError, 'serialization failure'):
+        with fault:
+            with self.assertRaisesRegex(OSError, 'write failure'):
                 gold.main(args)
         self.assertFalse(self.output.exists())
         self.assertEqual(0, gold.main(args))
