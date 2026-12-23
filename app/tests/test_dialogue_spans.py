@@ -9450,6 +9450,13 @@ class StraightQuoteDepthIssues3868And3870Tests(unittest.TestCase):
             [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
         )
 
+    def test_exact_tie_prefers_same_line_closer_over_cross_line_neutral_pair(self):
+        text = '他说， "第一句没关\n第二行是旁白。\n他答应了"是"，便走了。'
+        self.assertEqual(
+            ["是"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
 
 class CjkReportingTagIssues3869And3202Tests(unittest.TestCase):
     """#3869 and #3202: Chinese and Japanese reporting tags require a pronoun or name subject."""

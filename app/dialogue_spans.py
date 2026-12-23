@@ -2695,6 +2695,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # Precompute boundary crossings between adjacent marks in O(n).
                 crossed_stop = [False] * n
                 crossed_blank = [False] * n
+                crossed_nl = [False] * n
                 si = bisect_right(stops, seg[0])
                 bi = bisect_right(blank_lines, seg[0])
                 n_stops, n_blanks = len(stops), len(blank_lines)
@@ -2708,6 +2709,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         bi += 1
                     if bi < n_blanks and blank_lines[bi] < cur_p:
                         crossed_blank[idx] = True
+                    if _LINE_BREAK_RE.search(text, prev_p + 1, cur_p):
+                        crossed_nl[idx] = True
 
                 # States:
                 # 0=out
@@ -2716,7 +2719,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # 5=d1(opener-shaped, nested), 6=d1(plain, nested)
                 # 7=d1(opened by closer-shaped mark; cannot nest or cross stops)
                 inf = 1 << 60
-                stride = n + 1
+                stride = 4 * n + 4
                 costs = [[inf] * 8 for _ in range(n + 1)]
                 opens = [[-1] * 8 for _ in range(n + 1)]
                 back = [[None] * 8 for _ in range(n + 1)]
@@ -2803,13 +2806,15 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                                     relax(i + 1, 0, c_val, -1, i, state, (op + 1, p))
                             else:
                                 close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
-                                relax(i + 1, 0, c_val + close_pen * stride, -1, i, state, (op + 1, p))
+                                tie_pen = (1 if shape == _SHAPE_NEUTRAL else 0) + (2 if crossed_nl[i] else 0)
+                                relax(i + 1, 0, c_val + close_pen * stride + tie_pen, -1, i, state, (op + 1, p))
 
                     if c7 < inf:
                         op = cur_open[7]
                         if not is_reopen and p - op > 1:
                             close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
-                            relax(i + 1, 0, c7 + close_pen * stride, -1, i, 7, (op + 1, p))
+                            tie_pen = (1 if shape == _SHAPE_NEUTRAL else 0) + (2 if crossed_nl[i] else 0)
+                            relax(i + 1, 0, c7 + close_pen * stride + tie_pen, -1, i, 7, (op + 1, p))
 
                     for state, c_val, d1_state in ((3, c3, 5), (4, c4, 6)):
                         if c_val >= inf:

@@ -6647,6 +6647,7 @@
     , "tests.test_dialogue_spans.SpanTest.test_unrelated_german_speech_in_the_same_paragraph_keeps_the_token"
     , "tests.test_dialogue_spans.SpanTest.test_what_follows_a_spaced_closing_mark_does_not_swap_the_rest"
     , "tests.test_dialogue_spans.SpanTest.test_when_every_later_closer_is_digit_preceded_the_continuation_decides"
+    , "tests.test_dialogue_spans.StraightQuoteDepthIssues3868And3870Tests.test_exact_tie_prefers_same_line_closer_over_cross_line_neutral_pair"
     , "tests.test_dialogue_spans.StraightQuoteDepthIssues3868And3870Tests.test_missing_closing_quote_does_not_swap_following_speech_and_narration"
     , "tests.test_dialogue_spans.StraightQuoteDepthIssues3868And3870Tests.test_nested_quotation_at_end_of_speech_keeps_later_speech_spoken"
     , "tests.test_dialogue_spans.StraightQuoteDepthIssues3868And3870Tests.test_nested_quotation_at_start_middle_and_adjacent_speeches"
