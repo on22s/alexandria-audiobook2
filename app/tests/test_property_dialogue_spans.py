@@ -322,6 +322,23 @@ class InvariantTests(unittest.TestCase):
         self.assertEqual(4, len(found))
         self.assertTrue(all(label == name for _, label in found))
 
+    @given(
+        direction=st.sampled_from((("«", "»"), ("»", "«"))),
+        padded=st.booleans(),
+        body=st.sampled_from(("… Oui", "... Oui", "…", "...", "?", "!")),
+        space=st.sampled_from((" ", "\xa0")),
+    )
+    @example(direction=("«", "»"), padded=True, body="… Oui", space=" ")
+    @example(direction=("«", "»"), padded=True, body="…", space=" ")
+    def test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply(
+        self, direction, padded, body, space
+    ):
+        opener, closer = direction
+        pad = space if padded else ""
+        text = f"Menu {closer} Chapitre\nElle attend. {opener}{pad}{body}{pad}{closer} dit-elle. Il part."
+        self.assertEqual(direction, get_guillemet_direction(text))
+        self.assertEqual([body], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -330,6 +347,7 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint",
             "InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source",
             "InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized",
+            "InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
             "WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap",
         }

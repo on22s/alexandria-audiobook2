@@ -1530,13 +1530,24 @@ def _count_guillemet_shapes(text, opener, closer):
     A padded pair votes together. A lone mid-line breadcrumb ("Menu »
     Next") casts no vote. Closing punctuation cannot start a speech.
     """
-    # An ellipsis introducing a word belongs to the opening speech.
+    # An ellipsis introducing a word (with optional space) or a lone ellipsis /
+    # exclamation / question reply belongs to the opening speech (#3908). Keep
+    # `closing_punct` strict for `closed` so a trailing ellipsis after a closer
+    # (`» Oui «… Il`) still casts a closing vote.
     closing_punct = r"(?!…\w|\.\.\.\w)[.,;:!?…]"
+    opening_block = (
+        rf"(?!(?:…|\.\.\.)(?:[{HORIZONTAL_SPACE}]*(?:\w|[!?]+{closer})|{closer})"
+        rf"|[!?]+{closer})[.,;:!?…]"
+    )
     opened = re.findall(
         rf"(?m)(?:^[{HORIZONTAL_SPACE}]*{opener}|(?<!\S){opener}(?=\S))"
-        rf"(?![{HORIZONTAL_SPACE}]*{closing_punct})"
-        rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+[^\s{opener}{closer}.,;:!?…]"
-        rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))", text)
+        rf"(?![{HORIZONTAL_SPACE}]*{opening_block})"
+        rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+(?:"
+        rf"(?:(?:…|\.\.\.)[{HORIZONTAL_SPACE}]*)?(?:[^\s{opener}{closer}.,;:!?…]|[!?]+(?=[{HORIZONTAL_SPACE}]+{closer}))"
+        rf"|(?:…|\.\.\.)(?=[{HORIZONTAL_SPACE}]+{closer}))"
+        rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))",
+        text,
+    )
     closed = re.findall(
         rf"(?m)(?<=\S){closer}(?={_CLOSE_FOLLOW}|$)"
         rf"|{closer}(?={closing_punct}|[{HORIZONTAL_SPACE}]*$)", text)

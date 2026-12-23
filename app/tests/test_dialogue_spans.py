@@ -9317,3 +9317,33 @@ class PrintedSpeakerLabelIssue3907Tests(unittest.TestCase):
             speaker_labels("\n".join(f"2nd Guard “Line {i}.”" for i in range(6)), speaker_names=["2ND GUARD"]),
         )
 
+
+class GuillemetEllipsisDirectionIssue3908Tests(unittest.TestCase):
+    """#3908: one stray guillemet must not flip direction when speech starts with ellipsis or punctuation."""
+
+    def test_stray_guillemet_does_not_flip_ellipsis_or_punctuation_speech(self):
+        cases = (
+            ("Menu » Chapitre\nElle attend. « … Oui » dit-elle. Il part.", ("«", "»"), ["… Oui"]),
+            ("Menu » Chapitre\nElle attend. «… Oui» dit-elle. Il part.", ("«", "»"), ["… Oui"]),
+            ("Menu » Chapitre\nElle attend. « ... Oui » dit-elle. Il part.", ("«", "»"), ["... Oui"]),
+            ("Menu » Chapitre\nElle attend. «... Oui» dit-elle. Il part.", ("«", "»"), ["... Oui"]),
+            ("Menu » Chapitre\nElle attend. « … » dit-elle. Il part.", ("«", "»"), ["…"]),
+            ("Menu » Chapitre\nElle attend. «…» dit-elle. Il part.", ("«", "»"), ["…"]),
+            ("Menu » Chapitre\nElle attend. « ... » dit-elle. Il part.", ("«", "»"), ["..."]),
+            ("Menu » Chapitre\nElle attend. « ? » dit-elle. Il part.", ("«", "»"), ["?"]),
+            ("Menu » Chapitre\nElle attend. «!» dit-elle. Il part.", ("«", "»"), ["!"]),
+            ("Menu » Chapitre\n« … Oui » dit-elle.", ("«", "»"), ["… Oui"]),
+            ("Menu « Chapitre\nElle dit: » … Oui « dit-elle. Il part.", ("»", "«"), ["… Oui"]),
+            ("Menu « Chapitre\nElle dit: » … « dit-elle. Il part.", ("»", "«"), ["…"]),
+            ("Menu « Chapitre\nElle dit: » Oui «… Il part.", ("»", "«"), ["Oui"]),
+            ("Menu « Chapitre\n» Oui « … » Non «", ("»", "«"), ["Oui", "Non"]),
+        )
+        for text, expected_dir, expected_spans in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected_dir, dialogue_spans.get_guillemet_direction(text))
+                self.assertEqual(
+                    expected_spans,
+                    [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+                )
+
+
