@@ -6774,6 +6774,7 @@
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_wildcard_copy_is_understood"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_pip_may_change_the_python_of_the_image"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
   ]

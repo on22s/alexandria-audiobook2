@@ -8,7 +8,7 @@ This is an occasional, local run. It is not part of CI and changes nothing in th
 repository's test settings: the unit suite keeps `tests/hypothesis_profile.py`
 (derandomized, no example database). It stays local because its report checks
 each failure under this machine's `app/env`, and a 30-minute fuzz is not a
-check to run on every push. (A hosted runner could install Python 3.11 with
+check to run on every push. (A hosted runner could install Python 3.12 with
 `setup-python`, so Python is not the reason.)
 
 ## Run it
@@ -23,10 +23,9 @@ tools/hyp_fuzz/run.sh selftest                   # planted bug, about 4 minutes
 
 What a run does:
 
-1. Builds (once) a Python 3.11 venv under `/var/tmp/aa2-hypfuzz-venv/` from
-   `app/requirements-hypfuzz.txt`. HypoFuzz needs Hypothesis 6.171 or later, and
-   those releases need Python 3.11, so it cannot use `app/env` (Python 3.10,
-   Hypothesis 6.168.5). Never install it into `app/env`.
+1. Builds (once) a Python 3.12 venv under `/var/tmp/aa2-hypfuzz-venv/` from
+   `app/requirements-hypfuzz.txt`. HypoFuzz needs Hypothesis 6.171 or later, so it
+   cannot use `app/env` (Hypothesis 6.168.5). Never install it into `app/env`.
 2. Copies the tracked files of the chosen commit (`git archive`, without
    `ab_test_runtime/`) into a scratch tree and adds `conftest_fuzz.py` there as
    `app/conftest.py`. That file registers the `fuzz` profile (example database,

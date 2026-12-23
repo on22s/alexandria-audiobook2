@@ -122,6 +122,12 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
                            *((f'README{language}.md', f'badge/Python-{number}%2B-blue') for language in ('', '_CN', '_ES', '_JA'))):
             with self.subTest(name=name):
                 self.assertTrue(line in read(name), line)
+        # A tool on an older Python stops at the first line of the app that needs the new one.
+        fixed = {(path.relative_to(ROOT).as_posix(), found) for folder, pattern, version in (
+            ('.github/workflows', '*.yml', r"python-version: ['\"]([\d.]+)"), ('tools', '*/run.sh', r'uv venv .*--python ([\d.]+)'))
+            for path in (ROOT / folder).glob(pattern) for found in re.findall(version, path.read_text(encoding='utf-8'))}
+        self.assertGreater(len(fixed), 15)
+        self.assertEqual([], sorted(row for row in fixed if tuple(map(int, row[1].split('.'))) < python_support.OLDEST_PYTHON))
         given = json.loads(subprocess.check_output(
             ['node', '-e', 'const file = require(process.argv[1]); console.log(JSON.stringify('
              '[file.OLDER_PYTHON, ...file.computers.map(computer => computer.python)]))', str(ROOT / 'python_environment.js')], text=True))

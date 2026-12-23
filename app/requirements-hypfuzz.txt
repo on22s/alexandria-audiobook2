@@ -2,9 +2,9 @@
 #
 # NOT installed by app/requirements.txt (Pinokio runtime) or app/requirements-test.txt
 # (required CI unit shards), and never into app/env. run.sh installs this file into
-# its own Python 3.11 venv under /var/tmp:
+# its own Python 3.12 venv under /var/tmp:
 # - `hypothesis fuzz` (built in since 6.171) needs Hypothesis >= 6.171, and every
-#   such release needs Python >= 3.11. app/env and CI run Python 3.10 with 6.168.5.
+#   such release needs Python >= 3.11. app/env and CI use Hypothesis 6.168.5.
 # - Upgrading app/env's Hypothesis is a separate decision: 6.171+ draws different
 #   derandomized examples, which turns a CI property test red (#3413).
 #
@@ -16,7 +16,7 @@
 #   fastapi==0.143.3  numpy==2.2.6  soundfile==0.14.0  pydub==0.25.1  httpx2==2.14.0
 #   openai==3.33.0  rapidfuzz==3.14.5  python-multipart==0.0.32  requests==2.34.2
 #   httpx==0.28.1  pillow==12.3.0
-#   uv pip compile <in> --python-version 3.11 -c <constraints> --no-header --no-annotate
+#   uv pip compile <in> --python-version 3.12 -c <constraints> --no-header --no-annotate
 aiofiles==24.1.0
 annotated-doc==0.0.4
 annotated-types==0.7.0

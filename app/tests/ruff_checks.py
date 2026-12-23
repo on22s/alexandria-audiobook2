@@ -194,6 +194,19 @@ class RuffGateTests(unittest.TestCase):
                 self.assertIn("float32", line)
                 self.assertIn("warn", line.lower())
 
+    def test_app_still_starts_on_an_old_python_to_say_what_to_do(self):
+        """No run of CI covers 3.10. Without newer syntax, its user reads the notice of app/python_support.py."""
+        def get_errors(root, paths):
+            # Ruff reports syntax that is too new for the target with any rule set.
+            result = subprocess.run(["ruff", "check", "--isolated", "--no-cache", "--target-version", "py310",
+                                     "--select", "E902", "--output-format", "concise", *paths],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual("", result.stderr)
+            return [line for line in result.stdout.splitlines() if "invalid-syntax" in line]
+        self.script.write_text('print(f"{chr(10)} {"new"}")\n', encoding="utf-8")
+        self.assertIn("added in Python 3.12", "".join(get_errors(self.root, ["tools/new file.py"])))
+        self.assertEqual([], get_errors(ruff_gate.ROOT, ["."]))
+
     def test_repository_matches_baseline(self):
         result = ruff_gate.main()
         self.assertEqual(0, result)
