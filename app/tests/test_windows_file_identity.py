@@ -214,7 +214,7 @@ class ReplacedCallTests(unittest.TestCase):
         kept = rule._KeptCall(stat)
         kept('line_0001.wav', dir_fd=3, follow_symlinks=False)
         self.assertEqual([(('line_0001.wav',), {'dir_fd': 3, 'follow_symlinks': False})], seen)
-        self.assertEqual('stat', kept.__name__)
+        self.assertEqual('stat', getattr(kept, '__name__', None))
 
     def test_a_class_can_store_a_call_like_the_built_in(self):
         with SimulatedWindows():
@@ -225,20 +225,21 @@ class ReplacedCallTests(unittest.TestCase):
 
 class FakeKernel:
     """The two queries of kernel32 for one file. A volume without long IDs refuses the second."""
-    def __init__(self, info, *, id_high=NTFS, long_id=True, zero_id=False):
+    def __init__(self, info, *, id_high=NTFS, long_id=True, zero_id=False, short_id=None):
         self.info, self.id_high, self.long_id, self.zero_id = info, id_high, long_id, zero_id
+        self.short_id = get_short_id(info) if short_id is None else short_id
         self.long_queries = 0
 
     def GetFileInformationByHandle(self, _handle, target):
         found = target._obj
         found.volume, found.links, found.attributes = VOLUME & 0xFFFFFFFF, self.info.st_nlink, 32
-        found.index_high, found.index_low = divmod(get_short_id(self.info), 2**32)
+        found.index_high, found.index_low = divmod(self.short_id, 2**32)
         found.size_high, found.size_low = 0, self.info.st_size
         return 1
 
-    def GetFileInformationByHandleEx(self, _handle, kind, target, size):
+    def GetFileInformationByHandleEx(self, handle, kind, target, size):
         self.long_queries += 1
-        if (kind, size) != (18, 24) or not self.long_id:
+        if (handle, kind, size) != (1, 18, 24) or not self.long_id:
             return 0
         words = ctypes.cast(target, ctypes.POINTER(ctypes.c_uint64))
         words[0] = VOLUME
@@ -271,10 +272,11 @@ class NativeHandleTests(unittest.TestCase):
                 self.assertEqual((32, self.info.st_nlink, 14), (info.attributes, info.links, info.size_low))
 
     def test_every_bit_of_a_long_file_id_is_kept(self):
-        for low, high in ((0x76543210FEDCBA98, REFS), (0, 0x703)):      # A ReFS folder has only the high half.
+        # The last row is a real ReFS folder: only a high half, and a short ID that is not the low half.
+        for low, high, short in ((2**64 - 1, NTFS, None), (2**64 - 1, 2**64 - 1, None), (0, 0x703, 0x3000000000000703)):
             info = SimpleNamespace(st_ino=low, st_nlink=1, st_size=14)
-            with self.subTest(low=low), SimulatedWindows():
-                found = get_native_information(FakeKernel(info, id_high=high))
+            with self.subTest(low=low, high=high), SimulatedWindows():
+                found = get_native_information(FakeKernel(info, id_high=high, short_id=short))
                 self.assertEqual((VOLUME & 0xFFFFFFFF, high << 64 | low), staging._identity(found))
 
     def test_a_volume_without_long_ids_keeps_the_short_numbers(self):
