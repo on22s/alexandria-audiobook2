@@ -177,16 +177,22 @@ class WhisperAssetVerificationTests(unittest.TestCase):
         import time
         from unittest.mock import patch
         pidfile = self.root / 'hook.pid'
+        pidtmp = self.root / 'hook.pid.tmp'
         hook = self.root / 'hook'
-        code = f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(3)'
-        hook.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -c ' + shlex.quote(code) + '\n')
+        # Pure POSIX sh avoids Python startup latency under CPU load and
+        # publishes the PID atomically before exec'ing a long sleep (#3820).
+        hook.write_text(
+            '#!/bin/sh\n'
+            f'printf %s "$$" > {shlex.quote(str(pidtmp))} && mv {shlex.quote(str(pidtmp))} {shlex.quote(str(pidfile))}\n'
+            'exec sleep 30\n'
+        )
         hook.chmod(0o700)
         subprocess.run(['git', '-C', str(self.source), 'config', 'core.fsmonitor', str(hook)], check=True, env=get_isolated_git_environment())
         started = time.monotonic()
-        with patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', .2, create=True):
+        with patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', 2.0, create=True):
             with self.assertRaises(subprocess.TimeoutExpired):
                 self.verifier.verify_whisper_assets(self.root)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 15)
         self.assertTrue(pidfile.exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pidfile.read_text()), 0)
