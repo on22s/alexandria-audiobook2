@@ -255,5 +255,134 @@ class ReadOnlyBookTests(RealAppCase):
         self.assert_library_works('Stuck cleared')
 
 
+class VoiceDeletionTests(RealAppCase):
+    """The list of voices and their files change together (#3837)."""
+
+    FOLDERS = {'clone': 'clone_voices', 'design': 'designed_voices'}
+    ROUTES = {'clone': '/api/clone_voices', 'design': '/api/voice_design'}
+
+    def add_voice(self, kind, name, **fields):
+        """A listed voice whose sound file is in a folder of its own, so Linux can refuse its removal."""
+        folder = self.data / self.FOLDERS[kind]
+        (folder / name).mkdir()
+        sound = folder / name / 'voice.wav'
+        sound.write_bytes(b'RIFF')
+        path = folder / 'manifest.json'
+        rows = json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+        rows.append({'id': name, 'name': name, 'filename': f'{name}/voice.wav', **fields})
+        path.write_text(json.dumps(rows), encoding='utf-8')
+        return sound
+
+    def is_listed(self, kind, name):
+        return name in [row['id'] for row in self.request('GET', self.ROUTES[kind] + '/list')]
+
+    def assert_kept_then_deleted(self, kind, name, blocked, *others):
+        """While `blocked` cannot be removed nothing changes. Then the same deletion works."""
+        files = {path: path.read_bytes() for path in (blocked, *others)}
+        with hold_open(blocked) if WINDOWS else locked_folder(blocked.parent):
+            body = self.request('DELETE', f'{self.ROUTES[kind]}/{name}', 409)
+        self.assert_refused(body, 'error.voice.file_in_use' if WINDOWS else 'error.voice.file_denied')
+        self.assertIn('was not deleted', body['detail'])
+        self.assertTrue(self.is_listed(kind, name))
+        self.assertEqual(files, {path: path.read_bytes() for path in files if path.exists()})
+        self.request('DELETE', f'{self.ROUTES[kind]}/{name}')
+        self.assertFalse(self.is_listed(kind, name))
+        self.assertEqual([], [path for path in files if path.exists()])
+        self.assertEqual([], list(self.data.rglob('.del-*')))
+
+    def test_a_voice_stays_listed_while_its_sound_file_cannot_be_removed(self):
+        for kind in self.ROUTES:
+            with self.subTest(kind=kind):
+                sound = self.add_voice(kind, kind + '-open')
+                self.assert_kept_then_deleted(kind, kind + '-open', sound)
+
+    def test_a_cleaned_voice_keeps_its_cleanup_sources_while_one_cannot_be_removed(self):
+        sound = self.add_voice('clone', 'cleaned', cleanup_receipt={'origin': 'affine-cleanup'})
+        lineage = self.data / 'uploads' / '.reference-cleanup-lineage' / 'cleaned'
+        lineage.mkdir(parents=True)
+        sources = [lineage / 'original.wav', lineage / 'source.wav']
+        for path in sources:
+            path.write_bytes(b'RIFF source')
+        if WINDOWS:
+            self.assert_kept_then_deleted('clone', 'cleaned', sources[1], sources[0], sound)
+        else:
+            # The sound file is refused after the folder of sources was renamed.
+            self.assert_kept_then_deleted('clone', 'cleaned', sound, *sources)
+
+    def test_an_object_that_the_app_did_not_make_is_not_deleted_with_the_voice(self):
+        own = b'a file of the user'
+        for kind in self.ROUTES:
+            with self.subTest(case='a folder in the place of the sound file', kind=kind):
+                sound = self.add_voice(kind, kind + '-folder')
+                sound.unlink()
+                sound.mkdir()
+                (sound / 'own.txt').write_bytes(own)
+                self.request('DELETE', f'{self.ROUTES[kind]}/{kind}-folder', 500)
+                self.assertTrue(self.is_listed(kind, kind + '-folder'))
+                self.assertEqual(own, (sound / 'own.txt').read_bytes())
+        sound = self.add_voice('clone', 'linked', cleanup_receipt={'origin': 'affine-cleanup'})
+        target = self.data / 'own-folder'
+        target.mkdir()
+        (target / 'own.txt').write_bytes(own)
+        lineage = self.data / 'uploads' / '.reference-cleanup-lineage' / 'linked'
+        lineage.parent.mkdir(parents=True, exist_ok=True)
+        with self.subTest(case='a link in the place of the folder of sources'):
+            if WINDOWS:   # a junction needs no special right
+                subprocess.run(['cmd', '/c', 'mklink', '/J', str(lineage), str(target)], check=True, capture_output=True)
+            else:
+                lineage.symlink_to(target, target_is_directory=True)
+            self.request('DELETE', '/api/clone_voices/linked', 500)
+            self.assertTrue(self.is_listed('clone', 'linked'))
+            self.assertTrue(sound.exists())
+            self.assertEqual(own, (target / 'own.txt').read_bytes())
+
+    def test_a_designed_voice_and_its_delivery_clips_go_together(self):
+        sound = self.add_voice('design', 'clips')
+        clip = self.data / 'designed_voices' / 'clips__shout__0123456789ab.wav'
+        clip.write_bytes(b'RIFF clip')
+        if WINDOWS:
+            self.assert_kept_then_deleted('design', 'clips', clip, sound)
+        else:
+            self.assert_kept_then_deleted('design', 'clips', sound, clip)
+
+    def test_a_list_that_cannot_be_saved_keeps_the_files(self):
+        for kind in self.ROUTES:
+            with self.subTest(kind=kind):
+                sound = self.add_voice(kind, kind + '-list')
+                manifest = self.data / self.FOLDERS[kind] / 'manifest.json'
+                with hold_open(manifest) if WINDOWS else locked_folder(manifest.parent):
+                    status, body = self.app.request('DELETE', f'{self.ROUTES[kind]}/{kind}-list')
+                self.assertEqual(409 if WINDOWS else 500, status, body)
+                self.assertTrue(sound.exists())
+                self.assertTrue(self.is_listed(kind, kind + '-list'))
+                self.request('DELETE', f'{self.ROUTES[kind]}/{kind}-list')
+                self.assertFalse(sound.exists())
+
+    def test_a_read_only_sound_file_is_deleted(self):
+        for kind in self.ROUTES:
+            with self.subTest(kind=kind):
+                sound = self.add_voice(kind, kind + '-read-only')
+                set_read_only(sound)
+                self.request('DELETE', f'{self.ROUTES[kind]}/{kind}-read-only')
+                self.assertEqual([], list(sound.parent.iterdir()))
+                self.assertFalse(self.is_listed(kind, kind + '-read-only'))
+
+    def test_a_deletion_that_a_crash_interrupted_is_settled_at_the_next_start(self):
+        listed = {'id': 'listed', 'name': 'Listed', 'filename': 'listed.wav'}
+        manifests = [self.data / folder / 'manifest.json' for folder in self.FOLDERS.values()]
+        for manifest in manifests:
+            # A row that no app wrote must not stop the start.
+            manifest.write_text(json.dumps([listed, {'id': ['odd'], 'filename': None}]), encoding='utf-8')
+            for name in ('listed', 'deleted'):
+                manifest.with_name(f'.del-{name}.wav').write_bytes(b'RIFF ' + name.encode())
+        self.app.close()
+        type(self).app = AppProcess(self.data)
+        for manifest in manifests:
+            with self.subTest(folder=manifest.parent.name):
+                self.assertEqual(['listed.wav'], [path.name for path in manifest.parent.glob('*.wav')])
+                self.assertEqual(b'RIFF listed', manifest.with_name('listed.wav').read_bytes())
+            manifest.write_text(json.dumps([listed]), encoding='utf-8')
+
+
 if __name__ == '__main__':
     unittest.main()

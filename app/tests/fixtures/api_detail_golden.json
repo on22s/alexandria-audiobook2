@@ -822,6 +822,8 @@
     "f'The external TTS server needs a voice design language. Choose one of: {choices}.'",
     "f'The saved voice file {file} is damaged or cannot be read, so this book was not changed. Restore it from a backup, or move it to another folder to start with new voices. Then apply the cast again.'",
     "f'The saved voice settings of {characters} are damaged, so this book was not changed. Restore {file} from a backup, or remove these characters from it and choose their voices again. Then apply the cast again.'",
+    "f'The voice was not deleted, because another program has its file {problem.name} open. Close that program, then try again.'",
+    "f'The voice was not deleted, because the system did not let the app remove its file {problem.name}. Check the permissions of the file and its folder, then try again.'",
     "f'The voices that this cast has for {characters} are damaged, so this book was not changed. Choose other cast voices for these characters, then apply the cast again.'",
     "f'These cast members are now one speaker: {members}. Remove the ones you do not want from the cast, then try again.'",
     "f'Unknown built-in adapter: {adapter_id}'",

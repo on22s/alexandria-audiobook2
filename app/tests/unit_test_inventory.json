@@ -9249,6 +9249,13 @@
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_after_the_user_cleared_the_flag"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_save"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_start"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_cleaned_voice_keeps_its_cleanup_sources_while_one_cannot_be_removed"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_deletion_that_a_crash_interrupted_is_settled_at_the_next_start"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_designed_voice_and_its_delivery_clips_go_together"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_list_that_cannot_be_saved_keeps_the_files"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_read_only_sound_file_is_deleted"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_a_voice_stays_listed_while_its_sound_file_cannot_be_removed"
+    , "tests.test_files_in_use.VoiceDeletionTests.test_an_object_that_the_app_did_not_make_is_not_deleted_with_the_voice"
   ]
   , "test_final_audio_restore": [
     "tests.test_final_audio_restore.FinalAudioRestoreTests.test_head_checks_the_real_download_without_transferring_audio"
@@ -25115,6 +25122,8 @@
     "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_clone_manifest_failure_preserves_audio_then_retry_deletes_both"
     , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_designed_rollback_failure_keeps_original_audio_backup"
     , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_designed_update_audio_or_manifest_failure_preserves_pair_then_retry"
+    , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_read_only_files_of_a_deleted_voice_do_not_stay"
+    , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_the_backup_of_a_read_only_voice_does_not_stay"
   ]
   , "test_voice_autosave_metadata": [
     "tests.test_voice_autosave_metadata.VoiceAutosaveMetadataTests.test_actual_http_save_keeps_server_audit_and_reference_metadata"

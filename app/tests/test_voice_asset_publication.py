@@ -1,4 +1,7 @@
 import json
+import os
+import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydub import AudioSegment
 from routers import voice_design as vd
+from tests.test_windows_read_only_file import refuse_read_only_deletes
+from voice_file_removal import set_files_aside
 
 
 class VoiceAssetPublicationTests(unittest.TestCase):
@@ -68,6 +73,40 @@ class VoiceAssetPublicationTests(unittest.TestCase):
             self.assertEqual(old_audio, backups[0].read_bytes())
             self.assertEqual(before, manifest.read_bytes())
             self.assertEqual(new_audio, wav.read_bytes())
+
+    def test_the_backup_of_a_read_only_voice_does_not_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); previews = root / 'previews'; previews.mkdir()
+            manifest = root / 'manifest.json'; wav = root / 'v1.wav'
+            manifest.write_text(json.dumps([{'id': 'v1', 'filename': wav.name, 'name': 'Old'}]))
+            old_audio = self.write_audio(wav, 123, 2400)
+            new_audio = self.write_audio(previews / 'preview.wav', 321, 4800)
+            wav.chmod(stat.S_IREAD)
+            app = FastAPI(); app.include_router(vd.router)
+            with patch.object(vd, 'DESIGNED_VOICES_DIR', str(root)), \
+                    patch.object(vd, 'DESIGNED_VOICES_MANIFEST', str(manifest)), \
+                    TestClient(app, raise_server_exceptions=False) as client, refuse_read_only_deletes():
+                saved = client.post('/api/voice_design/save', json={
+                    'voice_id': 'v1', 'name': 'New', 'description': 'New', 'sample_text': 'New sample.',
+                    'preview_file': 'preview.wav'}).status_code == 200
+            self.assertEqual([], [path.name for path in root.glob('*.tmp*')])
+            # Windows refuses to replace the read-only file itself. Linux and macOS replace it.
+            self.assertEqual(os.name != 'nt', saved)
+            self.assertEqual(new_audio if saved else old_audio, wav.read_bytes())
+
+    def test_read_only_files_of_a_deleted_voice_do_not_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); sources = root / 'v1'; sources.mkdir()
+            paths = [root / 'v1.wav', sources / 'original.wav', sources / 'source.wav']
+            for path in paths:
+                path.write_bytes(b'RIFF')
+                path.chmod(stat.S_IREAD)
+            # Without folder handles rmtree deletes by path, as it does on Windows.
+            with refuse_read_only_deletes(), patch.object(shutil, '_use_fd_functions', False), \
+                    self.assertNoLogs('AlexandriaUI', 'WARNING'), set_files_aside() as files:
+                files.hide(paths[0])
+                files.hide(sources, folder=True)
+            self.assertEqual([], list(root.iterdir()))
 
     def test_designed_update_audio_or_manifest_failure_preserves_pair_then_retry(self):
         for boundary in ('audio', 'manifest'):

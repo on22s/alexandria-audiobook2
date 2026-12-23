@@ -1851,6 +1851,8 @@
   "error.voice.design.seed_mismatch": "The supplied seed does not match the preview's recorded seed.",
   "error.voice.design.seed_unverified": "This preview has no server receipt, so its seed cannot be verified. Generate a new preview before saving with a seed.",
   "error.voice.disk_full": "The disk is full. Free up space and try again.",
+  "error.voice.file_denied": "The voice was not deleted, because the system did not let the app remove its file {name}. Check the permissions of the file and its folder, then try again.",
+  "error.voice.file_in_use": "The voice was not deleted, because another program has its file {name} open. Close that program, then try again.",
   "error.voice.invalid_adapter_id": "A LoRA adapter ID must be a valid adapter name.",
   "error.voice.library_busy": "The voice library is busy. Try again in a moment.",
   "error.voice.library_unavailable": "The voice library is unavailable. Check the server log and try again.",

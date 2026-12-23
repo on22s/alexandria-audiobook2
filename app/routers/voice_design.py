@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import ExitStack, contextmanager
 import errno
 import filecmp
 import hashlib
@@ -35,6 +36,7 @@ from core import (
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
 from utils import atomic_json_write, file_lock, get_unique_id
+from voice_file_removal import finish_interrupted_removals, get_files_aside, set_files_aside
 from voice_storage import translate_disk_full, translate_voice_storage_errors
 from voice_reference_import import import_reference_audio
 from audio_channel_staging import AudioChannelStaging
@@ -43,6 +45,7 @@ from audio_channels import get_audio_channel_filter, get_audio_channel_count
 from subprocess_ownership import run_owned_capture
 from review_startup import get_path_free_text
 from tts import UnsupportedVoiceBackendError
+from windows_read_only_file import unlink_read_only_file
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -454,7 +457,14 @@ def _save_voice_design(request):
                             f"{rollback_error}") from error
                     raise
                 if new_waveform:
-                    _remove_delivery_clip_files(voice_id, manifest, "designed_voices/" + dest_filename)
+                    with _lock_removable_clip_files(
+                            voice_id, manifest, "designed_voices/" + dest_filename) as clip_paths:
+                        for path in clip_paths:
+                            try:
+                                unlink_read_only_file(path)
+                            except OSError as error:
+                                logger.warning("Could not remove delivery clip file %s: %s",
+                                               os.path.basename(path), error)
             else:
                 os.replace(staging_path, dest_path)
                 manifest.append(entry)
@@ -467,7 +477,7 @@ def _save_voice_design(request):
             if os.path.exists(staging_path):
                 os.remove(staging_path)
             if not retain_backup and os.path.exists(backup_path):
-                os.remove(backup_path)
+                unlink_read_only_file(backup_path)   # a copy keeps the read-only flag
 
     logger.info(f"Designed voice {'updated' if existing else 'saved'}: '{request.name}' as {dest_filename}")
     return {"status": "updated" if existing else "saved", "voice_id": voice_id}
@@ -504,44 +514,42 @@ def _get_listed_filenames(manifest):
     return listed
 
 
-def _remove_delivery_clip_files(row_id, manifest, released_reference):
-    """Delete every clip file a freeze of this row wrote, after the manifest save.
+@contextmanager
+def _lock_removable_clip_files(row_id, manifest, released_reference):
+    """Yield the path of every clip file a freeze of this row wrote and nothing reads.
 
     That is the catalogue's files and the ones a re-freeze left behind. A file
     that a remaining Designer row lists, or that a voice in the active book, a
     saved book or the voice library still reads, is kept; when one of those
-    cannot be read, every file is kept. A failure is logged and leaves an
-    unlisted file.
+    cannot be read, every file is kept.
 
-    The reads and the removals hold the book, saved-book and library locks of
-    the LoRA delete's reference snapshot, so a register or a book switch runs
-    wholly before them (and is read) or wholly after them (and finds the file
-    gone). The caller holds the Designer manifest lock; nothing takes that
-    lock while it holds one of these.
+    The reads and the caller's removals hold the book, saved-book and library
+    locks of the LoRA delete's reference snapshot, so a register or a book
+    switch runs wholly before them (and is read) or wholly after them (and finds
+    the file gone). The caller holds the Designer manifest lock; nothing takes
+    that lock while it holds one of these.
     """
     from routers import voices as voice_routes
     from routers.lora import ensure_lora_reference_snapshot
-    try:
-        names = sorted(name for name in os.listdir(DESIGNED_VOICES_DIR) if is_delivery_clip_filename(row_id, name))
-        if not names:
-            return
-        listed = _get_listed_filenames(manifest)
-        with ensure_lora_reference_snapshot() as documents:
-            used = set()
-            for document in documents.values():
-                used |= get_references_in_use(document, released_reference, voice_routes.get_clone_reference_path)
-            for name in names:
-                path = os.path.join(DESIGNED_VOICES_DIR, name)
-                if name in listed or voice_routes.get_clone_reference_path("designed_voices/" + name) in used:
-                    continue
-                try:
-                    if os.path.isfile(path) and not os.path.islink(path):
-                        os.remove(path)
-                except OSError as error:
-                    logger.warning("Could not remove delivery clip file %s: %s", name, error)
-    except (OSError, ValueError, RecursionError, HTTPException) as error:
-        # HTTPException: a document the snapshot cannot read (409).
-        logger.warning("Kept the delivery clip files of %s: %s", row_id, getattr(error, "detail", error))
+    with ExitStack() as locks:
+        paths = []
+        try:
+            names = sorted(name for name in os.listdir(DESIGNED_VOICES_DIR) if is_delivery_clip_filename(row_id, name))
+            if names:
+                listed = _get_listed_filenames(manifest)
+                used = set()
+                for document in locks.enter_context(ensure_lora_reference_snapshot()).values():
+                    used |= get_references_in_use(document, released_reference, voice_routes.get_clone_reference_path)
+                for name in names:
+                    path = os.path.join(DESIGNED_VOICES_DIR, name)
+                    if (name not in listed and os.path.isfile(path) and not os.path.islink(path)
+                            and voice_routes.get_clone_reference_path("designed_voices/" + name) not in used):
+                        paths.append(path)
+        except (OSError, ValueError, RecursionError, HTTPException) as error:
+            # HTTPException: a document the snapshot cannot read (409).
+            logger.warning("Kept the delivery clip files of %s: %s", row_id, getattr(error, "detail", error))
+            paths = []
+        yield paths
 
 
 @router.delete("/api/voice_design/{voice_id}")
@@ -559,10 +567,13 @@ def _delete_voice_design(voice_id):
             raise HTTPException(status_code=404, detail="Voice not found")
         wav_path = get_voice_asset_path(DESIGNED_VOICES_DIR, entry)
         remaining = [v for v in manifest if v["id"] != voice_id]
-        _save_manifest(DESIGNED_VOICES_MANIFEST, remaining)
-        if os.path.exists(wav_path):
-            os.remove(wav_path)
-        _remove_delivery_clip_files(voice_id, remaining, "designed_voices/" + entry["filename"])
+        # The book locks come first. The wait for them can take seconds, and the
+        # voice is still listed then, so it must still have its sound file.
+        with _lock_removable_clip_files(voice_id, remaining, "designed_voices/" + entry["filename"]) as clip_paths, \
+                set_files_aside() as files:
+            for path in (wav_path, *clip_paths):
+                files.hide(path)
+            _save_manifest(DESIGNED_VOICES_MANIFEST, remaining)
 
     logger.info(f"Designed voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}
@@ -1217,7 +1228,11 @@ async def clone_voices_upload(file: Optional[UploadFile] = File(None),
 @router.delete("/api/clone_voices/{voice_id}")
 async def clone_voices_delete(voice_id: str):
     """Delete an uploaded clone voice."""
-    with file_lock(CLONE_VOICES_MANIFEST):
+    return await asyncio.to_thread(_delete_clone_voice, voice_id)
+
+
+def _delete_clone_voice(voice_id):
+    with file_lock(CLONE_VOICES_MANIFEST), set_files_aside() as files:
         manifest = _load_manifest(CLONE_VOICES_MANIFEST, for_update=True)
         entry = next((v for v in manifest if v["id"] == voice_id), None)
         if not entry:
@@ -1230,11 +1245,24 @@ async def clone_voices_delete(voice_id: str):
                 lineage_base = Path(UPLOADS_DIR) / ".reference-cleanup-lineage"
                 lineage_root = lineage_base / entry_id
                 if lineage_root.parent == lineage_base and lineage_root.exists():
-                    shutil.rmtree(lineage_root)
+                    files.hide(lineage_root, folder=True)
+        files.hide(wav_path)
         _save_manifest(CLONE_VOICES_MANIFEST,
                        [v for v in manifest if v["id"] != voice_id])
-        if os.path.exists(wav_path):
-            os.remove(wav_path)
 
     logger.info(f"Clone voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}
+
+
+def finish_interrupted_voice_deletions():
+    """At startup: undo or finish a voice deletion that a crash interrupted (#3837)."""
+    lineage_dir = os.path.join(UPLOADS_DIR, ".reference-cleanup-lineage")
+    for manifest_path, folders in ((DESIGNED_VOICES_MANIFEST, (DESIGNED_VOICES_DIR,)),
+                                   (CLONE_VOICES_MANIFEST, (CLONE_VOICES_DIR, lineage_dir))):
+        if not any(get_files_aside(folder) for folder in folders):
+            continue
+        with file_lock(manifest_path):
+            manifest = _load_manifest(manifest_path, for_update=True)
+            listed = _get_listed_filenames(manifest) | {str(row.get("id")) for row in manifest}
+            for folder in folders:
+                finish_interrupted_removals(folder, listed)

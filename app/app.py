@@ -130,6 +130,10 @@ def _recover_startup_state():
     except (TimeoutError, OSError, ValueError) as error:
         _skip_startup_recovery('saved_book_recovery', error)
     try:
+        finish_interrupted_voice_deletions()
+    except (TimeoutError, OSError, ValueError) as error:
+        _skip_startup_recovery('voice_deletion_recovery', error)
+    try:
         interrupted = mark_interrupted_runs(RUN_HISTORY_DIR)
     except (TimeoutError, OSError, ValueError) as error:
         _skip_startup_recovery('run_history_recovery', error)
@@ -366,7 +370,7 @@ from routers.casting import router as casting_router
 
 app.include_router(casting_router)
 
-from routers.voice_design import router as voice_design_router
+from routers.voice_design import finish_interrupted_voice_deletions, router as voice_design_router
 
 app.include_router(voice_design_router)
 

@@ -1359,6 +1359,8 @@
   "error.file.path_too_long": "Un archivo que la aplicación debe escribir tendría una ruta de {length} caracteres. Este sistema permite {limit}. Usa un nombre más corto o mueve la aplicación a una carpeta con una ruta más corta.",
   "error.file.path_too_long_unnamed": "El nombre de un archivo o la ruta de una carpeta es demasiado largo para este sistema. Usa un nombre más corto o mueve la aplicación a una carpeta con una ruta más corta.",
   "error.file.read_only": "{name} es de solo lectura. Desmarca «Solo lectura» en las propiedades del archivo y vuelve a intentarlo.",
+  "error.voice.file_denied": "La voz no se eliminó porque el sistema no permitió que la aplicación quitara su archivo {name}. Revisa los permisos del archivo y de su carpeta y vuelve a intentarlo.",
+  "error.voice.file_in_use": "La voz no se eliminó porque otro programa tiene abierto su archivo {name}. Cierra ese programa y vuelve a intentarlo.",
   "error.generation.no_input": "No se ha seleccionado ningún archivo de entrada",
   "error.generation.no_recovery": "No hay una generación de tres pasos fallida o incompleta disponible para reanudar.",
   "error.manual_llm.no_pending_request": "No hay ninguna solicitud esperando una respuesta.",
