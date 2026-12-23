@@ -22,7 +22,8 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import TTSEngine, sanitize_filename, voice_is_set, VERSION_OVERLAY_EXCLUDED
+from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, VoiceAliasResolutionError,
+                 get_resolved_speaker, get_voice_alias, sanitize_filename, voice_is_set)
 from voice_candidates import (
     USED_BY_CATEGORY,
     describe_candidate_transition,
@@ -53,7 +54,7 @@ from speaker_identity import (get_case_folded, is_speaker_merge_allowed, resolve
                               get_main_speaker_identity_key, get_speaker_identity_key)
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
-from voice_collisions import (get_person_key, get_saved_spellings, is_split_person,
+from voice_collisions import (get_person_key, get_saved_spellings, is_one_voice, is_split_person,
                               get_timed_voices, require_one_voice_per_person)
 
 
@@ -130,19 +131,181 @@ def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
     return len(shared) > 1 and any(get_person_key(name) != get_person_key(speaker) for name in shared)
 
 
+def _get_person_words(name: str) -> tuple[str, ...]:
+    """Word tokens of `get_person_key(name)`: punctuation variants (`Pip.`/`pip`, `Mr. Smith`/`Mr Smith`)
+    share words while space-split people (`ANNA BELL`/`ANN ABELL`) differ (#3699)."""
+    return tuple(part for part in get_person_key(name) if any(ch.isalnum() for ch in part))
+
+
+def _alias_target_reaches_or_fails(candidate: str, speaker: str, voice_config: dict) -> bool:
+    """True when the alias chain from `candidate` visits `speaker` or loops (#3846)."""
+    current, seen = candidate, set()
+    for _ in range(16):
+        if current == speaker or current in seen:
+            return True
+        seen.add(current)
+        entry = (voice_config or {}).get(current)
+        if not isinstance(entry, dict):
+            return False
+        alias = get_voice_alias(entry)
+        if alias is None:
+            return False
+        current = alias
+    return True
+
+
+def _is_cross_person_collision(speaker: str, candidate: str, voice_config: dict) -> bool:
+    """True when a spacing-collapsed match would overwrite or choose between separate people (#3699)."""
+    speaker_words = _get_person_words(speaker)
+    if not speaker_words or speaker_words == _get_person_words(candidate):
+        return False
+    if bool(voice_config.get(speaker)) or any(
+        bool(voice_config.get(name)) for name in get_saved_spellings(voice_config, speaker)
+    ):
+        return True
+    folded = get_speaker_identity_key(speaker)
+    shared = [name for name in voice_config if folded and get_speaker_identity_key(name) == folded]
+    return len(shared) > 1 and not is_one_voice(voice_config, shared)
+
+
 def get_exact_alias_proposal(speaker, voice_config):
     """The step-1 alias proposal for one speaker, or None.
 
     This is the one answer the persona path and the differential share: the
-    exact-name heuristic, minus the accent-only claim on a spelling the config
-    already carries (#2464 A1) and minus a person with two saved voices (#3413).
+    exact-name heuristic, preferring same-person spellings first, minus the
+    accent-only claim on a spelling the config already carries (#2464 A1),
+    minus a person with two saved voices (#3413), minus separately configured
+    space-split people (#3699), and minus targets that already point back to
+    `speaker` through `alias` or `alias_of` (#3846).
     """
-    heuristic_alias = get_exact_alias_match(
-        speaker, [name for name in voice_config if name != speaker])
-    if heuristic_alias and (is_split_person(voice_config, heuristic_alias)
-                            or is_fold_only_claim_on_configured_name(speaker, heuristic_alias, voice_config)):
+    speaker_words = _get_person_words(speaker)
+    same_person = [
+        name for name in voice_config
+        if name != speaker and speaker_words and _get_person_words(name) == speaker_words
+    ]
+    heuristic_alias = get_exact_alias_match(speaker, same_person) if same_person else None
+    if not heuristic_alias:
+        heuristic_alias = get_exact_alias_match(
+            speaker, [name for name in voice_config if name != speaker])
+    if heuristic_alias and (
+        is_split_person(voice_config, heuristic_alias)
+        or is_fold_only_claim_on_configured_name(speaker, heuristic_alias, voice_config)
+        or _is_cross_person_collision(speaker, heuristic_alias, voice_config)
+        or _alias_target_reaches_or_fails(heuristic_alias, speaker, voice_config)
+    ):
         return None
     return heuristic_alias
+
+
+def get_safe_persona_alias_proposals(
+    proposals: dict[str, str],
+    roster: list[str],
+    existing_aliases: dict[str, str] | None = None,
+    voice_config: dict | None = None,
+) -> dict[str, str]:
+    """Validate automatic persona aliases, keeping multiple spellings of one person (#3728).
+
+    Delegates to `get_safe_alias_proposals` so every human-key, protected-label,
+    conflict, and cycle rule stays single-sourced, while allowing 2+ spellings of
+    one person (`get_person_key`) to link to the same exact roster target even when
+    the canonical spelling sorts after a variant or 3+ spellings share one person.
+    Also refuses any proposed link that closes a loop with a legacy `alias` (#3846).
+    """
+    existing = {} if existing_aliases is None else existing_aliases
+    roster_set = set(roster)
+    targets_by_fold: dict[str, set[str]] = {}
+    for variant, canonical in proposals.items():
+        if isinstance(variant, str) and isinstance(canonical, str):
+            targets_by_fold.setdefault(get_speaker_identity_key(variant), set()).add(
+                get_speaker_identity_key(canonical)
+            )
+    same_person_proposals: dict[str, str] = {}
+    other_proposals: dict[str, str] = {}
+    for variant, canonical in proposals.items():
+        if (
+            isinstance(variant, str)
+            and isinstance(canonical, str)
+            and canonical in roster_set
+            and variant != canonical
+            and (person := get_person_key(variant))
+            and person == get_person_key(canonical)
+            and len(targets_by_fold.get(get_speaker_identity_key(variant), set())) == 1
+        ):
+            same_person_proposals[variant] = canonical
+        else:
+            other_proposals[variant] = canonical
+    safe = get_safe_alias_proposals([other_proposals], roster, existing) if other_proposals else {}
+    for variant, canonical in same_person_proposals.items():
+        if variant in safe or variant in safe.values():
+            continue
+        single = get_safe_alias_proposals([{variant: canonical}], [canonical], existing)
+        if variant not in single:
+            continue
+        candidate_graph = {**existing, **safe, variant: canonical}
+        try:
+            get_validated_alias_graph(candidate_graph)
+        except ValueError:
+            continue
+        safe[variant] = single[variant]
+    if voice_config:
+        trial = {
+            name: dict(card) if isinstance(card, dict) else card
+            for name, card in voice_config.items()
+        }
+        for variant, target in list(safe.items()):
+            raw_target = proposals.get(variant, target)
+            if _alias_target_reaches_or_fails(raw_target, variant, trial):
+                safe.pop(variant, None)
+                continue
+            prev = trial.get(variant)
+            trial[variant] = {**(prev if isinstance(prev, dict) else {}), "alias_of": raw_target}
+            if _alias_target_reaches_or_fails(raw_target, variant, trial):
+                safe.pop(variant, None)
+                if prev is None:
+                    trial.pop(variant, None)
+                else:
+                    trial[variant] = prev
+    return safe
+
+
+def get_batch_spelling_groups(
+    speakers: list[str],
+    voice_config: dict,
+    original_aliases: dict[str, str],
+    recovered_speaker: str = "",
+) -> tuple[dict[str, str], set[str]]:
+    """Group unsaved spellings of one person so a run designs at most one voice (#3728).
+
+    Returns `(alias_proposals, skipped_protected_duplicates)` where `alias_proposals`
+    links extra unconfigured spellings to their chosen representative and
+    `skipped_protected_duplicates` holds duplicate unconfigured protected spellings
+    (e.g. `NARRATOR` beside `Narrator`) that cannot take `alias_of` but must not be
+    designed a second time.
+    """
+    candidates = get_unique_speakers(speakers, {}, voice_config, original_aliases)
+    by_person: dict[tuple, list[str]] = {}
+    for speaker in candidates:
+        person = get_person_key(speaker)
+        if person:
+            by_person.setdefault(person, []).append(speaker)
+    proposals: dict[str, str] = {}
+    skipped_protected: set[str] = set()
+    for group in by_person.values():
+        if len(group) < 2:
+            continue
+        if recovered_speaker in group:
+            representative = recovered_speaker
+        else:
+            configured = next((name for name in group if name in voice_config), None)
+            representative = configured if configured is not None else group[0]
+        for other in group:
+            if other == representative or other in voice_config:
+                continue
+            if is_speaker_merge_allowed(other, representative):
+                proposals[other] = representative
+            else:
+                skipped_protected.add(other)
+    return proposals, skipped_protected
 
 
 def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
@@ -156,11 +319,26 @@ def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
     already has is never claimed by a fold-only edge. The human-alias guard in
     `get_safe_alias_proposals` may drop a folded proposal for the same spelling;
     the speaker then reaches this filter and is designed, so no voice is lost.
+    An unconfigured speaker that is the terminal target of an alias source
+    (e.g. `JOSÉ -> José` with no saved card for `José`) is not itself an alias
+    and still needs its own voice (#3846).
     """
     known_names = list(voice_config) + list(selected_speakers)
-    return [speaker for speaker in selected_speakers
-            if speaker not in resolved_aliases
-            and resolve_alias_source(speaker, original_aliases, known_names) is None]
+    unique = []
+    for speaker in selected_speakers:
+        if speaker in resolved_aliases:
+            continue
+        source = resolve_alias_source(speaker, original_aliases, known_names)
+        if source is not None:
+            if (
+                speaker not in original_aliases
+                and not voice_config.get(speaker)
+                and _alias_target_reaches_or_fails(source, speaker, voice_config)
+            ):
+                unique.append(speaker)
+            continue
+        unique.append(speaker)
+    return unique
 
 
 def honorifics_are_distinguishing(allowed):
@@ -1584,9 +1762,21 @@ def get_validated_voice_alias_map(voice_config):
     """Return the validated alias graph from a voice configuration."""
     if not isinstance(voice_config, dict):
         raise ValueError("voice configuration must be an object")
-    return get_validated_alias_graph({
+    aliases = {
         speaker: voice["alias_of"] for speaker, voice in voice_config.items()
-        if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
+        if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")
+    }
+    validated = get_validated_alias_graph(aliases)
+    for speaker in validated:
+        # Also refuse exact-key alias_of cycles between same-key spellings (e.g. Jose <-> JOSE).
+        seen: set[str] = set()
+        current: str | None = speaker
+        while current in validated:
+            if current in seen:
+                raise ValueError(f"alias registry contains a cycle reached from {speaker}")
+            seen.add(current)
+            current = validated[current]
+    return validated
 
 
 PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref")
@@ -1658,7 +1848,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     if speaker in alias_proposals:
                         continue
                     merged[speaker] = {key: copy.deepcopy(item) for key, item in value.items()
-                                       if key != "alias_of"}
+                                       if key not in ("alias_of", "alias")}
                     cand_committed = "candidates" in merged[speaker]
                     active_committed = "active_candidate" in merged[speaker]
                     if cand_committed or active_committed:
@@ -1672,6 +1862,15 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     active_committed = False
                     # A mix of two voices is a third one. If the user chose another voice, the run only adds its own to the list.
                     is_replaced = get_voice_source(latest) != get_voice_source(before)
+                    if (
+                        speaker not in failed
+                        and not is_replaced
+                        and "alias" in merged[speaker]
+                        and latest.get("alias") == before.get("alias")
+                        and get_voice_source(value) != get_voice_source(before)
+                        and voice_is_set({k: v for k, v in value.items() if k not in ("alias", "alias_of")})
+                    ):
+                        merged[speaker].pop("alias", None)
                     for field in set(before) | set(value):
                         if field == "alias_of" or (speaker in alias_proposals and field == "seed"):
                             continue
@@ -1710,7 +1909,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 print(f"  [skip] alias proposal for '{speaker}': voice entry changed during generation")
                 continue
             proposals[speaker] = canonical
-        accepted = get_safe_alias_proposals([proposals], list(roster) + list(merged), existing_aliases)
+        accepted = get_safe_persona_alias_proposals(
+            proposals, list(roster) + list(merged), existing_aliases, voice_config=merged
+        )
         for speaker in accepted:  # save the name that the run printed. `accepted` can hold another spelling of it
             voice = merged.setdefault(speaker, {})
             voice["alias_of"] = proposals[speaker]
@@ -1988,6 +2189,19 @@ def main():
                       f"voices differ: {get_member_spelling_list(get_saved_spellings(voice_config, speaker))}")
             remaining_speakers.append(speaker)
 
+    batch_spelling_aliases, skipped_protected_duplicates = get_batch_spelling_groups(
+        remaining_speakers, voice_config, original_aliases,
+        recovered_speaker=args.recovered_speaker,
+    )
+    if batch_spelling_aliases or skipped_protected_duplicates:
+        for speaker, canonical in batch_spelling_aliases.items():
+            print(f"Exact-name alias detected: {speaker} -> {canonical}")
+            resolved_aliases[speaker] = canonical
+        remaining_speakers = [
+            speaker for speaker in remaining_speakers
+            if speaker not in batch_spelling_aliases and speaker not in skipped_protected_duplicates
+        ]
+
     # Step 2: One-shot batch alias resolution for the remaining speakers (if alias-check is enabled)
     if args.alias_check and remaining_speakers:
         print(f"Running one-shot batch alias resolution for {len(remaining_speakers)} candidates...")
@@ -2037,13 +2251,37 @@ def main():
                     resolved_aliases[speaker] = canonical_target
 
     raw_aliases = dict(resolved_aliases)
-    resolved_aliases = get_safe_alias_proposals(
-        [resolved_aliases], list(voice_config) + selected_speakers, original_aliases)
+    resolved_aliases = get_safe_persona_alias_proposals(
+        resolved_aliases, list(voice_config) + selected_speakers, original_aliases, voice_config=voice_config
+    )
     final_alias_proposals = {speaker: raw_aliases[speaker] for speaker in resolved_aliases}
 
     # Step 3: Generate personas for remaining truly unique speakers
-    unique_speakers = get_unique_speakers(
-        selected_speakers, resolved_aliases, voice_config, original_aliases)
+    raw_unique = [
+        speaker for speaker in get_unique_speakers(
+            selected_speakers, resolved_aliases, voice_config, original_aliases)
+        if speaker not in skipped_protected_duplicates
+    ]
+    # Protected duplicate spellings (e.g. Narrator / NARRATOR) cannot take alias_of;
+    # keep only one representative per protected person so a run designs one voice.
+    protected_reps: dict[tuple, str] = {}
+    for speaker in raw_unique:
+        person = get_person_key(speaker)
+        if not person:
+            continue
+        group = [name for name in raw_unique if get_person_key(name) == person]
+        if len(group) < 2 or is_speaker_merge_allowed(group[0], group[1]):
+            continue
+        if person not in protected_reps:
+            if args.recovered_speaker in group:
+                protected_reps[person] = args.recovered_speaker
+            else:
+                configured = next((name for name in group if name in voice_config), None)
+                protected_reps[person] = configured if configured is not None else group[0]
+    unique_speakers = [
+        speaker for speaker in raw_unique
+        if (person := get_person_key(speaker)) not in protected_reps or protected_reps[person] == speaker
+    ]
 
     def save_config(initial, added=()):
         try:

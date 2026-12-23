@@ -12,7 +12,7 @@ from review_startup import get_safe_error
 from speaker_identity import get_validated_alias_graph
 from take_retention import admit_take_history_edit
 from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
-                 get_voice_config_key, resolve_flat_ensemble_members, voice_category)
+                 get_voice_alias, get_voice_config_key, resolve_flat_ensemble_members, voice_category)
 from utils import file_lock
 from voice_candidates import USED_BY_CATEGORY, get_voice_identity
 from voice_manifest import get_resolved_adapter_path
@@ -143,8 +143,24 @@ def get_voices_with_kept_names(before, after, names, failed=()):
         if isinstance(card, dict) and card.get("alias_of"):
             link["alias_of"] = card["alias_of"]
     try:
-        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items() if isinstance(card, dict) and card.get("alias_of")})
-    except ValueError:  # another spelling links to someone else. A copy of the shared card needs no link
+        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items()
+                                   if isinstance(card, dict) and card.get("alias_of")})
+        for name in kept:
+            if name not in links:
+                continue
+            current, seen = name, set()
+            for _ in range(16):
+                if current in seen:
+                    raise ValueError(f"alias cycle reached from {name}")
+                seen.add(current)
+                card = after.get(current)
+                alias = get_voice_alias(card) if isinstance(card, dict) else None
+                if alias is None:
+                    break
+                current = alias
+            else:
+                raise ValueError(f"alias chain exceeded 16 hops from {name}")
+    except ValueError:  # another spelling links to someone else or closes a legacy loop. A copy needs no link
         after.update({name: get_speaking_card(name, before) for name in kept if name in links})
     return after
 
