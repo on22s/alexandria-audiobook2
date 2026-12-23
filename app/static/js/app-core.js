@@ -6913,8 +6913,7 @@
             // this panel is the only place to clear them (#3413).
             const states = voice.traits?.states || [];
             const savedChanges = Array.isArray(config.version_timeline) ? config.version_timeline : [];
-            const damagedChanges = config.version_timeline !== undefined && config.version_timeline !== null && !Array.isArray(config.version_timeline);
-            const changeCount = states.length > 1 ? states.length - 1 : (damagedChanges ? 1 : savedChanges.length);
+            const changeCount = states.length > 1 ? states.length - 1 : savedChanges.length;
             const label = voice.display_name || voice.name;
             const voiceType = config.type || 'custom';
             const reference = getLibraryVoiceReference(config.ref_audio);
@@ -9483,7 +9482,8 @@
                     if (!Object.prototype.hasOwnProperty.call(metadata, 'voice_presentation')) {
                         delete config[name].voice_presentation;
                     }
-                    if (!Object.prototype.hasOwnProperty.call(metadata, 'alias_of')) {
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'alias_of')
+                            && !Object.prototype.hasOwnProperty.call(metadata, 'alias')) {
                         delete config[name].alias_of;
                     }
                     if (!Object.prototype.hasOwnProperty.call(metadata, 'ready')) {
