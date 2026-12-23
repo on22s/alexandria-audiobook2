@@ -16963,6 +16963,7 @@
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_every_workflow_installs_it_after_the_other_packages_and_without_dependencies"
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_nothing_that_the_server_needs_is_missing"
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_the_local_run_names_both_commands"
+    , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_the_other_requirement_files_do_not_bring_the_server"
   ]
   , "test_qwen_worker": [
     "tests.test_qwen_worker.RunAlignmentTests.test_cancel_before_start_launches_nothing"

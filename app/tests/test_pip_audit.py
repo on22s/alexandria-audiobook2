@@ -29,6 +29,10 @@ class PipAuditTests(unittest.TestCase):
         self.assertIn("app/requirements.txt", resolve)
         self.assertNotIn("--no-deps", resolve)
         self.assertIn("--no-deps", resolve_alone)
+        # Each of the two reports must reach the audit, or its packages go unaudited without an error.
+        audit, = [step["run"] for step in steps if "pip install --dry-run" in step.get("run", "")]
+        reports = [words[words.index("--report") + 1] for words in (resolve, resolve_alone)]
+        self.assertIn(f"' {' '.join(reports)} > audit-pins.txt\n", audit)
         exclusions = (ROOT / ".github/pip-audit-exclusions.txt").read_text(encoding="utf-8")
         for name in ("requirements-preparer.txt", "requirements-diarization.txt", "requirements-mlx.txt"):
             self.assertIn(name, exclusions)

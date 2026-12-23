@@ -14,6 +14,7 @@ from unittest.mock import patch
 from packaging.requirements import Requirement
 
 import local_unit_shards
+from tests.test_support import app_python_files
 
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
@@ -111,9 +112,8 @@ class QwenTtsInstallTests(unittest.TestCase):
     def test_the_app_never_imports_what_only_the_test_server_needs(self):
         absent = {get_canonical_name(name) for name in
                   get_requirements(APP / 'requirements-test-gradio.txt', '3.14')} - {'pytz'}
-        files = [path for path in APP.rglob('*.py')
-                 if not {'tests', 'env', 'experiments'} & set(path.relative_to(APP).parts[:-1])
-                 and not any(part.startswith('.') for part in path.relative_to(APP).parts)]
+        files = [path for path in app_python_files(APP)
+                 if not {'tests', 'experiments'} & set(path.relative_to(APP).parts[:-1])]
         self.assertGreater(len(files), 100)
         for path in files:
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
@@ -143,6 +143,12 @@ class TestServerRequirementTests(unittest.TestCase):
                     self.assertLessEqual({'requirements.txt', 'requirements-test.txt'},
                                          {name for command in names[:position] for name in command})
         self.assertEqual(2, found, 'tests.yml and mutation.yml run the tests that need the server')
+
+    def test_the_other_requirement_files_do_not_bring_the_server(self):
+        """pip would then replace Pillow in every test job, and no command would fail."""
+        for name in ('requirements-test.txt', 'requirements-mutation.txt'):
+            with self.subTest(file=name):
+                self.assertNotIn('gradio', get_requirements(APP / name, '3.14'))
 
     def test_the_local_run_names_both_commands(self):
         with patch.object(local_unit_shards.metadata, 'version', return_value='0'), \
