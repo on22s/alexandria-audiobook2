@@ -1,11 +1,12 @@
-# Python 3.12 and CUDA 12.8. PyTorch 2.11 and 2.12 refuse the setuptools of requirements.txt.
-FROM pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
+# Python 3.12 and CUDA 12.6 (supports GTX 900/1000 Pascal sm_61 through Hopper sm_90;
+# RTX 50 sm_120 requires a cuda13.0 image instead).
+FROM pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime
 
 WORKDIR /alexandria
 
-# Install system dependencies for audio processing
+# Install system dependencies for audio processing (soundfile wheels bundle libsndfile).
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
+    apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies. The image uses the Python of Ubuntu, and pip

@@ -128,8 +128,17 @@ class DockerfileRequirementTests(unittest.TestCase):
     def test_pip_may_change_the_python_of_the_image(self):
         """This image has the Python 3.12 of Ubuntu, and pip installs nothing into it without the setting."""
         before = self.dockerfile.partition("RUN pip install")[0]
-        self.assertIn("\nFROM pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime\n", before)
+        self.assertIn("\nFROM pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime\n", before)
         self.assertIn("\nENV PIP_BREAK_SYSTEM_PACKAGES=1\n", before)
+
+    def test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile(self):
+        apt_runs = [text for inst, text, _, _ in get_dockerfile_steps(self.dockerfile, ROOT, self.ignore)
+                    if inst == "RUN" and "apt-get install" in text]
+        self.assertEqual(1, len(apt_runs))
+        tokens = apt_runs[0].split()
+        self.assertIn("ffmpeg", tokens)
+        for redundant in ("libsndfile1", "g++", "make"):
+            self.assertNotIn(redundant, tokens)
 
     def test_a_late_or_missing_copy_is_reported(self):
         install = "RUN pip install -r app/requirements.txt\n"
