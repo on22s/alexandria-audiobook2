@@ -213,6 +213,8 @@ class QwenAsrInstallTests(unittest.TestCase):
                     self.assertRegex(command, r'(?<!\S)--no-deps(?!\S)')
                     self.assertIn('qwen-asr==0.0.6', command)
                     self.assertNotRegex(command, r'(?<!\S)-r(?!\S)')
+            # transformers 4.57.6 refuses huggingface_hub 1.0 and newer.
+            self.assertEqual({'"huggingface_hub[cli]<1"'}, set(re.findall(r'"huggingface_hub[^"]*"', text)), name)
 
 
 if __name__ == '__main__':

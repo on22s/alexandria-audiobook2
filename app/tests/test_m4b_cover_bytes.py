@@ -140,6 +140,16 @@ class M4bCoverBytesTests(unittest.TestCase):
             self.assertIn(result['media_type'], ('image/png', 'image/jpeg'))
             self.assertEqual(hashlib.sha256(result['data']).hexdigest(), result['sha256'])
 
+    def test_the_log_names_the_error_behind_a_refusal(self):
+        """The user reads "damaged picture" for every error, also for one in the program."""
+        with patch('PIL.ImageOps.exif_transpose', side_effect=NameError('converted')), \
+                self.assertLogs('AlexandriaUI', 'WARNING') as log, self.assertRaises(CoverValidationError):
+            get_normalized_cover(self.image('PNG'))
+        self.assertIn('NameError', log.output[0])
+        with self.assertLogs('AlexandriaUI', 'WARNING') as log, self.assertRaises(CoverValidationError):
+            get_normalized_cover(get_picture_too_tall_for_jpeg())
+        self.assertIn('Error', log.output[0])
+
     def test_a_picture_that_cannot_be_saved_as_jpeg_is_refused_like_a_damaged_one(self):
         with self.assertRaisesRegex(CoverValidationError, 'Cover must contain a complete, decodable image'):
             get_normalized_cover(get_picture_too_tall_for_jpeg())

@@ -15,7 +15,7 @@
 #
 # In an existing qwen-env, remove the unused demo packages first:
 #
-#   qwen-env\Scripts\python -m pip uninstall -y gradio gradio_client hf-gradio orjson pillow flask pytz qwen-omni-utils sox
+#   qwen-env\Scripts\python -m pip uninstall -y gradio gradio_client hf-gradio orjson pillow pandas flask pytz qwen-omni-utils sox
 #
 # pip then says that qwen-asr requires gradio, flask, pytz, qwen-omni-utils and
 # sox. That is expected: the aligner never loads them.

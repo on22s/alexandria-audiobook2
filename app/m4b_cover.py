@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import logging
 import re
 
 MAX_COVER_BYTES = 25 * 1024**2
@@ -53,6 +54,12 @@ def ensure_m4b_output_cover(path, expected_sha256, cancel_check=None):
         raise CoverValidationError('M4B changed during cover validation')
     return identity
 
+def _log_refused_cover(error):
+    """Keep the cause: a fault in the program looks like a damaged picture to the user."""
+    from review_startup import get_exception_evidence
+    logging.getLogger('AlexandriaUI').warning('Cover refused: %s', get_exception_evidence(error))
+
+
 def _get_cover_image(raw):
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_COVER_BYTES:
         raise CoverValidationError('Cover must contain at most 25 MiB of image data')
@@ -83,6 +90,7 @@ def _get_cover_image(raw):
     except Exception as error:
         # Pillow's decoders raise many types for damaged bytes: SyntaxError,
         # RuntimeError, IndexError, CalledProcessError and others (#3928).
+        _log_refused_cover(error)
         raise CoverValidationError('Cover must contain a complete, decodable image') from error
     return converted, cover_format, source_format
 
@@ -119,6 +127,7 @@ def get_normalized_cover(raw, *, max_output_bytes=MAX_COVER_BYTES):
         raise
     except Exception as error:
         # JPEG holds at most 65,500 rows, so a longer picture decodes and fails here.
+        _log_refused_cover(error)
         raise CoverValidationError('Cover must contain a complete, decodable image') from error
     finally:
         converted.close()

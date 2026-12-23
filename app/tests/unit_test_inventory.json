@@ -13216,6 +13216,7 @@
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_non_png_image_is_normalized_as_rgb_jpeg"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_pure_normalization_strips_payload_preserves_png_pixels_and_hashes_result"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_small_output_budget_refuses_before_returning_a_cover"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_the_log_names_the_error_behind_a_refusal"
   ]
   , "test_m4b_cover_pixel_budget": [
     "tests.test_m4b_cover_pixel_budget.CoverPixelBudgetTests.test_explicit_budget_is_captured_once_for_both_open_passes"
