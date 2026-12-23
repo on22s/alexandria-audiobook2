@@ -667,9 +667,13 @@ class _HTMLTextExtractor(HtmlFlowParser):
             elif tag != 'br' and self._scene_break_text_seen:
                 # Soft line breaks keep the following paragraph open.
                 self._resolve_pending_scene_break()
-        elif tag == 'option' and self._after_option:
-            self._pending_newline = max(1, self._pending_newline)
-        if tag != 'optgroup':
+        elif tag == 'option':
+            if self._after_option:
+                self._pending_newline = max(1, self._pending_newline)
+            elif (not self._pending_newline and self._paragraph_tail
+                  and not self._paragraph_tail[-1].isspace()):
+                self.parts.append(' ')
+        if tag not in ('optgroup', 'select'):
             self._after_option = False
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
@@ -901,6 +905,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if self._pending_scene_break is not None:
                     self._scene_break_following_text = (
                         self._scene_break_following_text + newlines)[-400:]
+        if self._after_option and not self._pending_newline and data and data[0].isalnum():
+            self.parts.append(' ')
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():

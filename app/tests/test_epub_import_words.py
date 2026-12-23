@@ -1,8 +1,15 @@
 """Regression and property tests for EPUB word-extraction parity and speed."""
+import re
 import time
+import unicodedata
 import unittest
+from unittest.mock import patch
 
+import diagnostics
 import epub_readaloud as reader
+import literal_fidelity
+import script_preflight
+from hypothesis import example, given, settings, strategies as st
 from alexandria_alignment import HtmlFlowParser, _extract_bs4_visible_text, _parse_html_soup, load_epub
 from routers import script
 from routers.script import extract_epub_text
@@ -273,6 +280,235 @@ class ReadaloudRefusalSpeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'partial hint 0\.67'):
             _build(raw, stale_script, qwen=False)
         self.assertLess(time.perf_counter() - t0, 1.0)
+
+
+class LinearTextScansTests(unittest.TestCase):
+    """#3926: linear-time URL credential redaction, source occurrence lookup, and NFC offsets."""
+
+    def test_diagnostics_url_credentials_linear_and_matches_regex(self):
+        legacy = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@?#]+@")
+        # 32k token without :// takes ~0.8s under quadratic backtracking and <0.01s linearly.
+        long_token = 'a' * 32000
+        t0 = time.perf_counter()
+        self.assertEqual(long_token, diagnostics.get_redacted_credentials(long_token))
+        self.assertLess(time.perf_counter() - t0, 0.1)
+        # Adversarial mixed token with trailing URL credential.
+        mixed = 'a0' * 16000 + ' https://alice:secret@example.com/p'
+        t1 = time.perf_counter()
+        self.assertEqual(
+            'a0' * 16000 + ' https://[REDACTED]@example.com/p',
+            diagnostics.get_redacted_credentials(mixed),
+        )
+        self.assertLess(time.perf_counter() - t1, 0.1)
+        for sample in (
+            'https://user:pass@example.com/path',
+            '123http://u:p@host/x',
+            'foo://bar://u@h',
+            'http://a@b://c@d',
+            'https://example.com/?q=a@b',
+            '://@host',
+        ):
+            with self.subTest(sample=sample):
+                expected = legacy.sub(r'\1' + diagnostics.REDACTED + '@', sample)
+                self.assertEqual(expected, diagnostics.get_redacted_credentials(sample))
+
+    @given(
+        st.text(
+            alphabet=st.sampled_from(list('ab01+-.:/@? #')),
+            min_size=0,
+            max_size=40,
+        )
+    )
+    @settings(max_examples=120, deadline=None)
+    @example('123http://u:p@host')
+    @example('a://b://c@d')
+    def test_diagnostics_url_redaction_property_matches_legacy_regex(self, sample):
+        legacy = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@?#]+@")
+        expected = legacy.sub(r'\1' + diagnostics.REDACTED + '@', sample)
+        self.assertEqual(expected, diagnostics._redact_url_credentials(sample))
+
+    def test_script_preflight_source_occurrences_avoids_quadratic_calls(self):
+        src = script_preflight._normalize_words('alpha beta gamma delta epsilon ' * 40)
+        txt = script_preflight._normalize_words('one two ' * 160)
+        base_counter = script_preflight.get_source_phrase_counter(src)
+        calls = 0
+
+        def counting(phrase):
+            nonlocal calls
+            calls += 1
+            return base_counter(phrase)
+
+        self.assertEqual(0, script_preflight.source_occurrences_for_text(src, txt, count_phrase=counting))
+        # Old O(m^3) loop made >50,000 calls here; linear scan with caching makes <=10.
+        self.assertLessEqual(calls, 20)
+
+    @given(
+        st.lists(st.sampled_from(['a', 'b', 'c', 'd']), min_size=1, max_size=25),
+        st.lists(st.sampled_from(['a', 'b', 'c', 'd']), min_size=1, max_size=16),
+    )
+    @settings(max_examples=100, deadline=None)
+    @example(['a', 'b', 'c', 'd', 'a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd', 'a', 'c'])
+    def test_script_preflight_source_occurrences_matches_reference(self, src_tokens, txt_tokens):
+        src = ' '.join(src_tokens)
+        txt = ' '.join(txt_tokens)
+        counter = script_preflight.get_source_phrase_counter(src)
+        # Brute-force reference matching the original algorithm.
+        if len(txt_tokens) < 5:
+            expected = counter(txt)
+        else:
+            expected = 0
+            for size in range(len(txt_tokens), 4, -1):
+                best = 0
+                for start in range(len(txt_tokens) - size + 1):
+                    best = max(best, counter(' '.join(txt_tokens[start:start + size])))
+                if best:
+                    expected = best
+                    break
+        self.assertEqual(expected, script_preflight.source_occurrences_for_text(src, txt, count_phrase=counter))
+
+    def test_literal_fidelity_combining_marks_linear_normalize_work(self):
+        marks = 'a' + '\u0301' * 400
+        real_normalize = unicodedata.normalize
+        total_chars = 0
+
+        def counting_normalize(form, text):
+            nonlocal total_chars
+            total_chars += len(text)
+            return real_normalize(form, text)
+
+        with patch.object(literal_fidelity.unicodedata, 'normalize', side_effect=counting_normalize):
+            normalized, spans = literal_fidelity._normalized_with_offsets(marks)
+        self.assertEqual(real_normalize('NFC', marks), normalized)
+        self.assertEqual([(0, 401)] * len(normalized), spans)
+        # Quadratic loop passed ~80,000 chars to normalize(); linear stays under 2,500.
+        self.assertLess(total_chars, 2500)
+
+        # Hangul Jamo composition, Tibetan nonstarter decomposition, and blocked Jamo.
+        for sample in ('\u1100\u1161\u11a8', 'e\u0f73', '\u1100\u1161\u0301\u11a8', '\u0301a'):
+            with self.subTest(sample=sample):
+                norm, _ = literal_fidelity._normalized_with_offsets(sample)
+                self.assertEqual(real_normalize('NFC', sample), norm)
+
+
+class EpubReadersPropertyTests(unittest.TestCase):
+    """Hypothesis properties across import, alignment, and read-along."""
+
+    @given(
+        media=st.sampled_from([HTML, XHTML]),
+        blocks=st.lists(
+            st.sampled_from([
+                'p', 'div', 'center', 'details', 'form', 'search', 'listing',
+                'inline_split', 'select_options', 'mismatched_heading',
+                'template', 'hidden_attr', 'aria_hidden',
+            ]),
+            min_size=1,
+            max_size=6,
+        ),
+        head_stray=st.booleans(),
+        cut_entity=st.booleans(),
+    )
+    @settings(max_examples=80, deadline=None)
+    @example(media=HTML, blocks=['p'], head_stray=False, cut_entity=True)
+    @example(media=HTML, blocks=['p', 'template', 'p'], head_stray=False, cut_entity=False)
+    @example(media=XHTML, blocks=['p', 'template', 'p'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['center', 'center'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['details', 'form'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['select_options'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['select_options', 'select_options'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['mismatched_heading', 'select_options'], head_stray=False, cut_entity=False)
+    @example(media=HTML, blocks=['mismatched_heading', 'p'], head_stray=False, cut_entity=False)
+    @example(media=XHTML, blocks=['inline_split'], head_stray=False, cut_entity=False)
+    @example(media=XHTML, blocks=['p'], head_stray=True, cut_entity=False)
+    def test_visible_hidden_block_inline_and_reader_agreement(
+        self, media, blocks, head_stray, cut_entity
+    ):
+        expected_words = []
+        hidden_tokens = []
+        parts = []
+        vis_idx = 0
+        hid_idx = 0
+
+        for kind in blocks:
+            if kind in ('template', 'hidden_attr', 'aria_hidden'):
+                tok = f'hidtok{hid_idx}'
+                hid_idx += 1
+                hidden_tokens.append(tok)
+                if kind == 'template':
+                    parts.append(f'<template><p>{tok}</p></template>')
+                elif kind == 'hidden_attr':
+                    parts.append(f'<p hidden="">{tok}</p>')
+                else:
+                    parts.append(f'<p aria-hidden="true">{tok}</p>')
+            elif kind == 'inline_split':
+                left = f'inla{vis_idx}'
+                right = f'inlb{vis_idx}'
+                vis_idx += 1
+                expected_words.append(left + right)
+                parts.append(f'<p><span>{left}</span><span>{right}</span></p>')
+            elif kind == 'details':
+                w1, w2 = f'vis{vis_idx}a', f'vis{vis_idx}b'
+                vis_idx += 1
+                expected_words.extend([w1, w2])
+                parts.append(f'<details><summary>{w1}</summary>{w2}</details>')
+            elif kind == 'form':
+                w1, w2 = f'vis{vis_idx}a', f'vis{vis_idx}b'
+                vis_idx += 1
+                expected_words.extend([w1, w2])
+                parts.append(f'<form><fieldset><legend>{w1}</legend>{w2}</fieldset></form>')
+            elif kind == 'select_options':
+                w1, w2 = f'vis{vis_idx}a', f'vis{vis_idx}b'
+                vis_idx += 1
+                expected_words.extend([w1, w2])
+                parts.append(f'<select><option>{w1}</option><option>{w2}</option></select>')
+            elif kind == 'mismatched_heading':
+                w1, w2 = f'vis{vis_idx}a', f'vis{vis_idx}b'
+                vis_idx += 1
+                expected_words.extend([w1, w2])
+                if media == HTML:
+                    parts.append(f'<h1>{w1}</h2>{w2}')
+                else:
+                    parts.append(f'<h1>{w1}</h1><p>{w2}</p>')
+            else:
+                w = f'vis{vis_idx}'
+                vis_idx += 1
+                expected_words.append(w)
+                parts.append(f'<{kind}>{w}</{kind}>')
+
+        # Always keep at least one visible token so hidden-only refusal is not triggered.
+        if not expected_words:
+            expected_words.append('anchorword')
+            parts.append('<p>anchorword</p>')
+
+        body = ''.join(parts)
+        if media == HTML and cut_entity:
+            expected_words.extend(['tailword', 'am'])
+            doc = f'<html><body>{body}<p>tailword &am'.encode('utf-8')
+            raw = make_epub('', media_type=HTML, raw_document=doc, toc_links=[])
+        elif media == XHTML and head_stray:
+            hidden_tokens.append('headstraytok')
+            doc = (
+                f'<html xmlns="{reader.XHTML_NS}"><head><title>T</title>'
+                f'<p>headstraytok</p></head><body>{body}</body></html>'
+            ).encode('utf-8')
+            raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[])
+        else:
+            raw = make_epub(body, media_type=media, toc_links=[])
+
+        imp_words = reader.get_normalized_words(extract_epub_text('t.epub', archive_bytes=raw))
+        aln_words = reader.get_normalized_words(_load_bytes(raw))
+        self.assertEqual(expected_words, imp_words)
+        self.assertEqual(expected_words, aln_words)
+        for hid in hidden_tokens:
+            self.assertNotIn(hid, imp_words)
+            self.assertNotIn(hid, aln_words)
+        try:
+            ra_words = reader.get_normalized_words(reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+        except ValueError as err:
+            self.assertTrue(str(err).strip())
+        else:
+            self.assertEqual(expected_words, ra_words)
+            for hid in hidden_tokens:
+                self.assertNotIn(hid, ra_words)
 
 
 if __name__ == '__main__':
