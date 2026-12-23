@@ -2166,6 +2166,17 @@ def run_sandbox_selftest(check) -> None:
         a.bind("\0" + abstract)
         a.listen(4)
         listeners.append(a)
+        # A venv of uv, with a Python that names its real base folder (3.11 and later).
+        real, alias, env = base / "python-1.2.3", base / "python-1.2", base / "env"
+        for folder in (real, env):
+            (folder / "bin").mkdir(parents=True)
+        alias.symlink_to(real)
+        (real / "bin/python").write_text(f"#!/bin/sh\nprintf '%s\\n' '{env}' '{real}'\n", encoding="utf-8")
+        (real / "bin/python").chmod(0o755)
+        (env / "bin/python").symlink_to(alias / "bin/python")
+        roots = sb.interpreter_roots([str(env / "bin/python")])
+        check(roots == [str(env), str(real), str(alias)],
+              f"sandbox: the version symlink of a uv interpreter is one of its folders ({roots})")
         ro = [here, str(outside), *sb.interpreter_roots([sys.executable])]
         srv = scratch / "srv"
         srv.mkdir()
