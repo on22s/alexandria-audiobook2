@@ -5166,6 +5166,7 @@ _AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:�
 # #3320 adds `⋯`, `‥`, two or more `・` or `。`, a run of mixed dots,
 # a spaced dash, the horizontal bar and two leading marks (`?!…`).
 # Take each row of dots whole. There are many ways to split one: each four dots more took almost five times longer (#3926).
+# AFTER-PY310: use possessive repeats, `\.{3,}+` instead of `\.{3,}(?!\.)`, the same for `・` and `。` (3.11)
 _PAUSE_BODY = re.compile(
     r"(?P<bare>(?=[\s.…⋯‥]*(?:[…⋯‥]|\.\s*\.))[\s.…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
     r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}(?!\.)|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]{1,2}|[—–―-])?\s*")
