@@ -27,37 +27,37 @@ class OldPythonStartTests(unittest.TestCase):
         self.assertFalse(files & {'app/ruff_gate.py', 'app/verify_release.py', 'app/update_test_inventory.py'})
 
     def load(self, **sources):
-        """Load an app with these files in another process, and return what it prints: the skipped packages and the failures."""
+        """Load an app with these files in another process, and return what it prints: the skipped packages or the error."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             (root / 'app').mkdir()
             for name, source in sources.items():
                 (root / f'app/{name}.py').write_text(source, encoding='utf-8')
             script = ('import sys\nfrom pathlib import Path\nfrom tests.old_python_start import get_app_files, load_modules\n'
-                      'root = Path(sys.argv[1])\nskipped, failed = load_modules(get_app_files(root), root)\n'
-                      'print(sorted(skipped), len(failed), *failed)')
-            return subprocess.run([sys.executable, '-c', script, str(root)], cwd=old_python_start.APP,
-                                  capture_output=True, text=True, timeout=60, check=True).stdout
+                      'root = Path(sys.argv[1])\nprint(sorted(load_modules(get_app_files(root), root)))')
+            done = subprocess.run([sys.executable, '-c', script, str(root)], cwd=old_python_start.APP, capture_output=True, text=True, timeout=60)
+        self.assertEqual(not done.stdout, bool(done.returncode), done.stderr)
+        return done.stdout or done.stderr
 
     def test_only_a_known_package_may_be_missing(self):
-        self.assertEqual('[] 0\n', self.load(app='import json, later', later='import ast'))
-        self.assertEqual("['msvcrt'] 0\n" if sys.platform != 'win32' else '[] 0\n',
-                         self.load(app='def lock():\n    import msvcrt'))
+        self.assertEqual('[]\n', self.load(app='import json, later', later='import ast'))
+        self.assertEqual("['msvcrt']\n" if sys.platform != 'win32' else '[]\n', self.load(app='def lock():\n    import msvcrt'))
         for source, error in (('import package_of_nobody', 'package_of_nobody'),
                               ('try:\n    import package_of_nobody\nexcept ImportError:\n    pass', 'package_of_nobody'),
                               ('from datetime import name_of_nobody', 'name_of_nobody'),
-                              ('raise SystemExit("too old")', 'too old'), ('print(name_of_nobody)', 'name_of_nobody')):
+                              ('raise SystemExit("too old")', 'too old'), ('raise SystemExit(0)', 'stops the app while it loads'),
+                              ('print(name_of_nobody)', 'name_of_nobody')):
             for name in ('imported', 'started'):
                 with self.subTest(source=source, name=name):
                     found = self.load(app='def later():\n    import imported\n    run("started.py")',
                                       **{'imported': '', 'started': '', name: source})
-                    self.assertRegex(found, r'^\[\] 1 ')
+                    self.assertIn('Traceback', found)
                     self.assertIn(error, found)
                     self.assertIn(f'{name}.py', found)
 
     def test_a_file_that_the_finder_does_not_know_is_an_error(self):
         found = self.load(app='import importlib\nimportlib.import_module("hid" + "den")', hidden='')
-        self.assertIn('get_app_files does not find it', found)
+        self.assertRegex(found, r'The app loads .*hidden\.py, and get_app_files does not find it')
 
     def test_the_list_of_missing_packages_names_only_what_a_file_can_use(self):
         files = old_python_start.get_app_files()
@@ -74,7 +74,7 @@ class OldPythonStartTests(unittest.TestCase):
         path = ROOT / '.github/workflows/old-python-start.yml'
         job, = yaml.safe_load(path.read_text(encoding='utf-8'))['jobs'].values()
         steps = [step for step in job['steps'] if 'run' in step]
-        self.assertEqual(['library', 'modules', 'app'], re.findall(r'-m tests\.old_python_start (\w+)', '\n'.join(step['run'] for step in steps)))
+        self.assertEqual(['modules', 'app', 'names'], re.findall(r'-m tests\.old_python_start (\w+)', '\n'.join(step['run'] for step in steps)))
         self.assertEqual('failure()', steps[-1]['if'], 'the last step says why the job exists')
         self.assertNotIn('continue-on-error', path.read_text(encoding='utf-8'))
         done = subprocess.run([sys.executable, *re.fullmatch(r'/usr/bin/python3 (-c) "(.*)"', steps[-1]['run']).groups()],

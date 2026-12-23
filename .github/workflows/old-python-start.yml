@@ -6,8 +6,8 @@ name: start on Python 3.10
 # supported Python. It proves that the app starts, and no test runs here.
 #
 # Nothing here reads the date. The pull request that ends Python 3.10 removes
-# this file. There is no job for 3.11: it has all that 3.10 has, and a package
-# with a build for 3.10 and 3.12 has one for 3.11 too.
+# this file. There is no job for 3.11, which lies between this one and the 3.12
+# of oldest-python.yml.
 #
 # A run takes about three minutes. The pip cache would save less than one of
 # them, and its 0.6 GB would push the caches of the required jobs out.
@@ -46,10 +46,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.10'
-      - name: Look for names that Python 3.10 does not have
-        run: |
-          python -m pip install ty==1.0.0
-          python -m tests.old_python_start library
       # The commands of the README for an environment of your own. Three things
       # differ. PyTorch is the build for the CPU, and 2.14.1 is the last one
       # for Python 3.10. The pip of 3.10 cannot read PyTorch's own index, so
@@ -67,6 +63,11 @@ jobs:
         run: env/bin/python -m tests.old_python_start modules
       - name: Start the app and open its page
         run: env/bin/python -m tests.old_python_start app
+      # Last, because the errors of the other steps say more.
+      - name: Look for names that Python 3.10 does not have
+        run: |
+          python -m pip install ty==1.0.0
+          python -m tests.old_python_start names
       # The Python of the runner, because a change can stop 3.10 here too.
       - name: Say why this check exists
         if: failure()

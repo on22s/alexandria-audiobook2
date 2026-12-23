@@ -1,8 +1,8 @@
 """Start the app on the Python that runs this file. .github/workflows/old-python-start.yml uses Python 3.10.
 
-    python -m tests.old_python_start library   # the app uses nothing that this Python does not have; needs ty
     python -m tests.old_python_start modules   # everything that the app loads or starts can load; needs its packages
     python -m tests.old_python_start app       # app.py opens its page and stops; needs its packages
+    python -m tests.old_python_start names     # the app uses nothing that this Python does not have; needs ty
 
 This proves that the app starts, and nothing about the work it does then.
 """
@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 from urllib.request import urlopen
 
 import python_support
@@ -93,7 +92,7 @@ def get_app_files(root=ROOT):
 def get_newer_names(files, root=ROOT):
     """Return each use of a name or an argument that the oldest supported Python has and this one does not.
 
-    A use inside a function stops the app only when it gets there, so no import shows it.
+    A use inside a function stops the app only when it gets there, so to load the file does not show it.
     """
     found = []
     with tempfile.TemporaryDirectory() as folder:
@@ -114,37 +113,34 @@ def get_newer_names(files, root=ROOT):
 def load_modules(files, root=ROOT):
     """Load each file, and run each import of a package in it, also inside functions.
 
-    Return (skipped, failed): the files for each package of NOT_INSTALLED, and for each error.
+    Return the files that need each package of NOT_INSTALLED. Any other error goes on, because its traceback says most.
     """
-    skipped, failed = defaultdict(list), defaultdict(list)
+    skipped = defaultdict(set)
     sys.path[:0] = [str(root / folder) for folder in FOLDERS]
-
-    def load(file, action, *arguments):
-        try:
-            return action(*arguments)
-        except (Exception, SystemExit) as error:
-            package = error.name.partition(".")[0] if isinstance(error, ModuleNotFoundError) else ""
-            if package in NOT_INSTALLED:
-                skipped[package].append(file)
-            else:
-                failed[traceback.format_exc(limit=-1)].append(file)
-
     for file in files:
         folder, name = file.parent, file.stem
         while (folder / "__init__.py").exists():
             folder, name = folder.parent, f"{folder.name}.{name}"
         if str(folder) not in sys.path:
             sys.path.append(str(folder))
-        load(file, importlib.import_module, name)
-        for statement, names in get_imports(file):
-            if not get_own_files(names, file, files, root):
-                load(file, exec, compile(ast.Module([statement], []), file, "exec"), {})
-    # A way to load a file that get_app_files does not know would leave files out without a word.
+        packages = [statement for statement, names in get_imports(file) if not get_own_files(names, file, files, root)]
+        for load, what in ((importlib.import_module, name), *(
+                (lambda code: exec(code, {}), compile(ast.Module([statement], []), file, "exec")) for statement in packages)):
+            try:
+                load(what)
+            except ModuleNotFoundError as error:
+                package = (error.name or "").partition(".")[0]
+                if package not in NOT_INSTALLED:
+                    raise
+                skipped[package].add(file.name)
+            except SystemExit as error:
+                raise RuntimeError(f"{file} stops the app while it loads") from error
+    # The app can load a file in a way that get_app_files does not know. That must not go unseen.
     for module in list(sys.modules.values()):
         path = Path(vars(module).get("__file__") or "") if hasattr(module, "__dict__") else Path()
         if root in path.parents and not {Path(sys.prefix), root / "app/tests"} & {*path.parents} and path not in files:
-            failed["The app loads this file, and get_app_files does not find it."].append(path)
-    return skipped, failed
+            raise RuntimeError(f"The app loads {path}, and get_app_files does not find it")
+    return skipped
 
 
 def get_problems_of_running_app():
@@ -203,16 +199,16 @@ def get_problems_of_running_app():
 def main(part):
     if not python_support.get_unsupported_python():
         return f"Python {VERSION} is supported. This check is for an older one."
-    files = get_app_files()
-    if part == "library":
-        problems = get_newer_names(files)
-    elif part == "modules":
-        skipped, failed = load_modules(files)
-        for package, users in sorted(skipped.items()):
-            print(f"Skipped {package} ({NOT_INSTALLED[package]}), for {', '.join(sorted({file.name for file in users}))}")
-        problems = [f"{len(users)} files, the first is {users[0]}:\n{error}" for error, users in failed.items()]
-    else:
+    files, problems = get_app_files(), []
+    if part == "modules":
+        with tempfile.TemporaryDirectory() as data:
+            os.environ["ALEXANDRIA_DATA_DIR"] = data
+            for package, users in sorted(load_modules(files).items()):
+                print(f"Skipped {package} ({NOT_INSTALLED[package]}), for {', '.join(sorted(users))}")
+    elif part == "app":
         problems = get_problems_of_running_app()
+    else:
+        problems = get_newer_names(files)
     print(f"Python {VERSION}, {part}: {len(problems)} problems in {len(files)} files of the app", *problems, sep="\n")
     return bool(problems)
 
