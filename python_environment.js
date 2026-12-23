@@ -27,8 +27,8 @@ const computers = [{
   name: "Linux with an AMD card",
   fits: ({ platform, gpu }) => platform === "linux" && gpu === "amd",
   python: "3.14",
-  // Speech and voice training work with this set on an RX 9070 XT (gfx1201),
-  // tested with Python 3.12 on 2026-12-22 (#3676).
+  // Tested on an RX 9070 XT (gfx1201) with Python 3.14, 2026-12-22 (#3676):
+  // speech, voice training, llama_cpp and whisper.cpp work.
   torch: get_rocm_torch("rocm7.2", "2.14.1", "2.11.0", "3.8.0"),
   // Measured on the same card, 2026-07-14: speech was 18 to 21% faster than
   // with PyTorch 2.7.0 and ROCm 6.3.
