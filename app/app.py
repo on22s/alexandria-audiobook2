@@ -13,7 +13,7 @@ from starlette.responses import PlainTextResponse
 from review_startup import record_failure
 from book_placeholder import BookSwitchPlaceholderError
 from adapter_static import AdapterStaticFiles
-from file_access import get_file_refusal
+from file_access import get_data_folder_warning, get_file_refusal
 
 from core import (
     AppError, handle_app_error,
@@ -154,6 +154,9 @@ def _recover_startup_state():
 @asynccontextmanager
 async def lifespan(_app):
     apply_connection_reset_filter(asyncio.get_running_loop())
+    folder_warning = get_data_folder_warning(DATA_DIR)
+    if folder_warning:
+        logger.warning(folder_warning)
     try:
         with ensure_startup_recovery(DATA_DIR) as recovery_allowed:
             if recovery_allowed:

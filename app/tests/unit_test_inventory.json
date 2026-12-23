@@ -9245,7 +9245,10 @@
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_waiting_threads_preserve_all_read_modify_write_updates"
   ]
   , "test_files_in_use": [
-    "tests.test_files_in_use.ReadOnlyBookTests.test_a_load_replaces_read_only_active_files"
+    "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
+    , "tests.test_files_in_use.LongDataFolderTests.test_a_name_that_is_still_too_long_is_refused_with_the_limit"
+    , "tests.test_files_in_use.LongDataFolderTests.test_the_start_names_the_limit_and_no_folder"
+    , "tests.test_files_in_use.ReadOnlyBookTests.test_a_load_replaces_read_only_active_files"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_save_replaces_a_read_only_book"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_after_the_user_cleared_the_flag"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_save"
@@ -22857,7 +22860,9 @@
     , "tests.test_task_reattachment.TaskReattachmentJsTests.test_word_timing_reload_restores_editor_activity_and_cancel_until_retirement"
   ]
   , "test_task_resources": [
-    "tests.test_task_resources.TaskResourceTests.test_body_timeout_is_not_misreported_as_ownership_and_releases_mutation"
+    "tests.test_task_resources.TaskResourceTests.test_an_old_lock_name_that_is_too_long_here_does_not_block"
+    , "tests.test_task_resources.TaskResourceTests.test_an_older_app_beside_this_one_excludes_it_and_is_excluded"
+    , "tests.test_task_resources.TaskResourceTests.test_body_timeout_is_not_misreported_as_ownership_and_releases_mutation"
     , "tests.test_task_resources.TaskResourceTests.test_dead_owner_metadata_is_ignored_and_marker_inode_survives"
     , "tests.test_task_resources.TaskResourceTests.test_large_valid_scope_still_allows_an_unrelated_saved_name"
     , "tests.test_task_resources.TaskResourceTests.test_legacy_unknown_and_malformed_live_scope_refuse_mutation"
@@ -22866,6 +22871,7 @@
     , "tests.test_task_resources.TaskResourceTests.test_normal_and_cpu_tasks_reserve_only_their_declared_scope"
     , "tests.test_task_resources.TaskResourceTests.test_partial_multi_resource_reservation_rolls_back_its_earlier_slots"
     , "tests.test_task_resources.TaskResourceTests.test_serialized_mutation_waits_without_holding_global_task_admission"
+    , "tests.test_task_resources.TaskResourceTests.test_the_lock_name_is_short"
   ]
   , "test_task_start_controls_js": [
     "tests.test_task_start_controls_js.TaskStartControlJsTests.test_export_control_ids_are_wired_to_actual_buttons"

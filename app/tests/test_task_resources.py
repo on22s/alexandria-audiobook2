@@ -1,4 +1,6 @@
 """Native resource leases fence both admission orders without global I/O locks."""
+import errno
+import hashlib
 import json
 import multiprocessing
 import os
@@ -7,10 +9,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
+import task_ownership
 from task_ownership import (TaskOwnershipBusy, acquire_task_lease, acquire_task_slot,
                             ensure_startup_recovery, ensure_task_ownership_directory,
-                            ensure_task_resources_available, get_task_resource_slot)
+                            ensure_task_resources_available, get_task_resource_path, get_task_resource_slot)
 
 
 def try_matching_and_disjoint(root, first, second, result):
@@ -107,6 +111,73 @@ class TaskResourceTests(unittest.TestCase):
             if child.is_alive():
                 child.kill()
                 child.join(5)
+
+    def get_old_slot(self, path):
+        """The name that versions before #3839 lock."""
+        return 'resource_' + hashlib.sha256(os.fsencode(get_task_resource_path(path))).hexdigest()
+
+    def test_the_lock_name_is_short(self):
+        self.assertLessEqual(len('.task_ownership/task-' + get_task_resource_slot(self.first) + '.lock'), 51)
+        self.assertNotEqual(get_task_resource_slot(self.first), get_task_resource_slot(self.second))
+
+    def test_an_older_app_beside_this_one_excludes_it_and_is_excluded(self):
+        directory = ensure_task_ownership_directory(self.root)
+        old = self.get_old_slot(self.first)
+        with acquire_task_slot(directory, old):
+            with self.assertRaises(TaskOwnershipBusy), ensure_task_resources_available(
+                    self.root, ['dataset_builder'], [self.first]):
+                self.fail('a file that an older app changes was admitted')
+            with self.assertRaises(TaskOwnershipBusy):
+                acquire_task_lease(self.root, 'dataset_builder', set(), resources=[self.first])
+            with ensure_task_resources_available(self.root, ['dataset_builder'], [self.second]):
+                pass
+        with ensure_task_resources_available(self.root, ['dataset_builder'], [self.first]):
+            with self.assertRaises(TaskOwnershipBusy):
+                acquire_task_slot(directory, old)
+        # Both locks are free again, and the files that stay do not block.
+        for _attempt in range(2):
+            with acquire_task_lease(self.root, 'dataset_builder', set(), resources=[self.first]):
+                pass
+        acquire_task_slot(directory, old).close()
+
+    def test_an_old_lock_name_that_is_too_long_here_does_not_block(self):
+        directory = ensure_task_ownership_directory(self.root)
+        old = self.get_old_slot(self.first)
+        acquire_task_slot(directory, old).close()  # Left from before the app moved to a deeper folder.
+        real = task_ownership.acquire_task_slot
+
+        def refuse(error):
+            def acquire(folder, name):
+                if len(name) > 60:
+                    raise error
+                return real(folder, name)
+            return patch.object(task_ownership, 'acquire_task_slot', acquire)
+
+        def work():
+            with ensure_task_resources_available(self.root, ['dataset_builder'], [self.first]):
+                with self.assertRaises(TaskOwnershipBusy):
+                    real(directory, get_task_resource_slot(self.first))
+            with acquire_task_lease(self.root, 'dataset_builder', set(), resources=[self.first]):
+                pass
+
+        def start_again():
+            with ensure_startup_recovery(self.root) as allowed:
+                self.assertTrue(allowed)
+        with refuse(OSError(errno.ENAMETOOLONG, 'File name too long')):
+            for step in (work, start_again):
+                try:
+                    step()
+                except OSError as error:
+                    self.fail(f'{step.__name__}: {error.strerror}')
+        with refuse(OSError(errno.EIO, 'Input/output error')):
+            for start in (lambda: ensure_task_resources_available(self.root, ['dataset_builder'], [self.first]),
+                          lambda: ensure_startup_recovery(self.root)):
+                with self.subTest(start=start), self.assertRaisesRegex(OSError, 'Input/output error'):
+                    with start():
+                        self.fail('a lock that could not be read was ignored')
+        # A failed second lock lets the first one go.
+        with ensure_task_resources_available(self.root, ['dataset_builder'], [self.first]):
+            pass
 
     def test_partial_multi_resource_reservation_rolls_back_its_earlier_slots(self):
         with ensure_task_resources_available(self.root, [], [self.second]):

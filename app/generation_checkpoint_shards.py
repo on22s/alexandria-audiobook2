@@ -10,6 +10,7 @@ import uuid
 
 from utils import atomic_json_write, file_lock
 from adapter_publication import sync_adapter_directory
+from file_access import explain_long_path
 
 STORAGE = "accepted-chunk-shards-v1"
 
@@ -108,6 +109,7 @@ class GenerationCheckpointShards:
         self.versions = None
         self.header_version = None
 
+    @explain_long_path()
     def save_chunks(self, chunks):
         with file_lock(self.path):
             stat = self.path.stat() if self.path.exists() else None

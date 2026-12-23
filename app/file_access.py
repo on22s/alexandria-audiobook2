@@ -6,6 +6,7 @@ text holds the full local path. Every place that must tell the user asks here,
 so the same failure gets the same sentence and no message shows a local path
 (#3836 to #3840).
 """
+from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass, field
 import errno
@@ -28,6 +29,9 @@ _MAX_WINDOWS_FOLDER = 247
 # Linux and macOS count bytes, and limit one name as well as the whole path.
 _MAX_POSIX_PATH = 4095 if sys.platform.startswith('linux') else 1023
 _MAX_POSIX_NAME = 255
+# The longest name that the app itself makes in the data folder:
+# designed_voices/previews/preview_<32 digits>.wav.pending.<32 digits>
+_LONGEST_DATA_NAME = 110
 _MAX_FOLDER_ENTRIES = 1000
 
 # tools/i18n/extract_ui_catalog.py reads the English catalog from this table.
@@ -109,6 +113,25 @@ def are_long_windows_paths_enabled():
         return bool(ctypes.WinDLL('ntdll').RtlAreLongPathsEnabled() & 0xFF)
     except (AttributeError, OSError):
         return False
+
+
+def get_data_folder_warning(folder):
+    """-> a sentence for the start of the app if this data folder is too deep, or None.
+
+    Most work still succeeds in such a folder, so this is no refusal (#3839).
+    """
+    if os.name == 'nt':
+        if are_long_windows_paths_enabled():
+            return None
+        length, limit = len(os.path.abspath(folder)), _MAX_WINDOWS_PATH
+    else:
+        length, limit = len(os.fsencode(os.path.abspath(folder))), _MAX_POSIX_PATH
+    longest = limit - _LONGEST_DATA_NAME - 1
+    if length <= longest:
+        return None
+    return (f'The path of the data folder has {length} characters. Some work can fail when it has '
+            f'more than {longest}, because this system allows {limit} characters for the path of a '
+            'file. Move the app to a folder with a shorter path.')
 
 
 def _get_path_excess(path, winerror):
@@ -204,3 +227,19 @@ def get_file_refusal(error, *paths):
     if problem.name is None:
         return _get_refusal('error.file.in_use_unnamed') if problem.kind == IN_USE else None
     return _get_refusal(f'error.file.{problem.kind}', name=problem.name)
+
+
+@contextmanager
+def explain_long_path():
+    """Give the reason and the limit when a worker cannot write a file because its path is too long.
+
+    A worker process prints its error, and "No such file" does not tell the
+    user to move the app. Also a decorator.
+    """
+    try:
+        yield
+    except OSError as error:
+        problem = get_file_problem(error)
+        if problem is None or problem.kind != PATH_TOO_LONG:
+            raise
+        raise OSError(errno.ENAMETOOLONG, get_file_refusal(error).message) from error

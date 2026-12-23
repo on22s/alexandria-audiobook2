@@ -478,5 +478,58 @@ class SettingsFileTests(RealAppCase):
         self.assertEqual('{"tts": ', self.config.read_text(encoding='utf-8'))
 
 
+class LongDataFolderTests(RealAppCase):
+    """#3839. The old lock names, 99 characters below the data folder, do not fit into this one."""
+
+    LIMIT = 259 if WINDOWS else 4095 if sys.platform.startswith('linux') else 1023
+    # Windows: a folder of 200 characters. Elsewhere the folder of a book
+    # switch has a name that is 24 characters longer.
+    ROOM = 58 if WINDOWS else 70
+
+    @classmethod
+    def get_data_folder(cls, base):
+        return build_deep_folder(base, cls.LIMIT - 1 - cls.ROOM)
+
+    def upload(self, name, expected=200):
+        return self.request('POST', '/api/upload', expected,
+                            files={'file': [name, 'The river went down.', 'text/plain']})
+
+    def save(self, name, expected=200):
+        (self.data / 'state.json').unlink(missing_ok=True)  # The upload selected a source without a script.
+        (self.data / 'annotated_script.json').write_text(
+            json.dumps(build_script('The river went down.')), encoding='utf-8')
+        return self.request('POST', '/api/scripts/save', expected, json={'name': name})
+
+    def test_a_book_is_uploaded_saved_and_loaded(self):
+        self.save('Plain')
+        self.save('Plain')
+        self.assertIn('Plain', [row['name'] for row in self.request('GET', '/api/scripts')])
+        self.request('POST', '/api/scripts/load', json={'name': 'Plain'})
+        self.assertIn('stored_filename', self.upload('book.txt'))
+
+    def require_limit(self):
+        from file_access import are_long_windows_paths_enabled
+        if WINDOWS and are_long_windows_paths_enabled():
+            self.skipTest('Long paths are on in this Windows, so no path is too long')
+
+    def test_a_name_that_is_still_too_long_is_refused_with_the_limit(self):
+        self.require_limit()
+        body = self.save('A book with a much longer name', 409)
+        self.assert_refused(body, 'error.file.path_too_long')
+        self.assertEqual(self.LIMIT, body['message_values']['limit'])
+        self.assertGreater(body['message_values']['length'], self.LIMIT)
+        self.assertEqual([], [path.name for path in (self.data / 'scripts').glob('A book*')
+                              if path.suffix != '.lock'])
+        self.save('Plain')
+
+    def test_the_start_names_the_limit_and_no_folder(self):
+        self.require_limit()
+        lines = [line for line in self.app.get_log().splitlines()
+                 if 'The path of the data folder has' in line]
+        self.assertEqual(1, len(lines), self.app.get_log()[-2000:])
+        self.assertIn(f'more than {self.LIMIT - 111}', lines[0])
+        self.assertNotIn(self.data.name, lines[0])
+
+
 if __name__ == '__main__':
     unittest.main()

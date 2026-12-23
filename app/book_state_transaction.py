@@ -225,8 +225,15 @@ _MIGRATION_NAME = re.compile(re.escape(MIGRATION_PREFIX) + r'([0-9a-f]{8})-[0-9a
 _STAGING_LEFTOVER_NAME = re.compile(
     r'\.book-switch-(?:[0-9a-f]{32}|[a-z0-9_]{8})' if os.name == 'nt'
     else r'\.book-switch-[0-9a-f]{32}')
+# Versions before #3839 used 32 digits. Both are leftovers of a stopped write.
 _JOURNAL_TEMPORARY_NAME = re.compile(
-    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL))) + r')\.new-[0-9a-f]{32}')
+    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL)))
+    + r')\.new-(?:[0-9a-f]{8}|[0-9a-f]{32})')
+
+
+def _get_journal_temporary_name(name):
+    """Short, because Windows limits the whole path. An existing file is refused, never replaced."""
+    return f'{name}.new-{uuid.uuid4().hex[:8]}'
 
 
 def _capture_target_parent_identities_path(root, relative):
@@ -1528,7 +1535,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
         return info.st_dev, info.st_ino
 
     if create:
-        temporary = f'{name}.new-{uuid.uuid4().hex}'
+        temporary = _get_journal_temporary_name(name)
         temporary_path = root / temporary
         flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
                  | getattr(os, 'O_BINARY', 0))
@@ -1591,7 +1598,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
             # A failure may follow a successful rename or a foreign edit to
             # either name. Preserve both as evidence; an inode alone cannot
             # prove the file still contains the data this call wrote.
-    temporary = f'{name}.new-{uuid.uuid4().hex}'
+    temporary = _get_journal_temporary_name(name)
     staged_path = root / temporary
 
     def staged_version():
