@@ -15289,6 +15289,7 @@
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_batch_processor_accepts_m4a_and_m4b_extensions"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_corrupt_empty_and_video_only_m4a_are_still_refused"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffmpeg_input_args_passes_ignore_length_only_for_riff_wav"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffprobe_falls_back_to_format_duration_when_stream_duration_is_na"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_m4a_and_m4b_with_cover_validate_and_decode_real_audio"
   ]
   , "test_preparer_metadata_reads": [
