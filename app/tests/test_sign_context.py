@@ -256,6 +256,20 @@ class SignContextTests(unittest.TestCase):
                 self.assertLessEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
                 self.assertIsNone(pauses[-1])
 
+    def test_emoji_and_arrows_make_a_frame(self):
+        """⚔️ ends in U+FE0F, which draws it in color (#3880)."""
+        for sign in ("⚔️", "⚔", "❤️", "⭐", "⭐️", "⏳", "→", "🌸"):
+            for frame in (f"**{sign} {{}} {sign}**", f"_{sign}{{}}{sign}_"):
+                title = frame.format("The Storm")
+                with self.subTest(title=title):
+                    before, middle, after = (get_takes(f"He left.\n{title}\nShe stayed.") + [None] * 2)[:3]
+                    self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], [before, after])
+                    self.assertEqual(EXPLICIT_SILENCE_MS, middle[1])
+                    self.assertIn("The Storm", middle[0])  # The voice reads "→" as "right arrow", with and without a frame.
+        for text in ("**⚔️ The Storm**", "**The Storm ⭐**", "*“Help me!” ❤️*", "*♪️ La la! ♪️*", "**The Storm️**", "*He left → she stayed.*"):
+            with self.subTest(text=text):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{text}\nShe stayed.")])
+
     def test_an_ornament_with_stars_makes_a_frame(self):
         frames = [f"{sign}*{sign} {{}} {sign}*{sign}" for sign in "°^#/✿♥═・"] + [f"*{sign}* {{}} *{sign}*" for sign in ".^✿—–/"]
         frames += ["*.*.* {} *.*.*", "*.*{}*.*", "*...* {} *...*", "*. . .* {} *. . .*", "_._ {} _._", "*—*—* {} *—*—*", "**❖ {} ❖**",

@@ -248,8 +248,10 @@ _EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
 _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
 # What sets a star or an underscore off from the text: a space, a sign, or a bracket around it alone, as in "* 3 *",
 # "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
-# The range holds drawn signs such as "═", "♥" and "❖", but no music note: "*♪ La la! ♪*" is a song.
-_FRAME_SIGN = rf"[-~～〜=+:|\u2500-\u2668\u2670-\u27BF]|{_EMOJI}|{_SIGN}"
+# The ranges hold arrows, "⏳" and drawn signs such as "═", "♥", "❖" and "⭐", but no music note: "*♪ La la! ♪*" is a song.
+# U+FE0F after a sign draws it in color, as in "⚔️" (#3880).
+_FRAME_SIGN = (r"(?:[-~～〜=+:|\u2190-\u21FF\u231A\u231B\u23E9-\u23FA\u2500-\u2668\u2670-\u27BF\u2B00-\u2BFF]"
+               rf"|{_EMOJI}|{_SIGN})[\uFE0E\uFE0F]?")
 _FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|[—–]*\s")
 _FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s[—–]*)$")
 # Italics have none of these at both ends: "*.*" and "* *", "°*°", "****". But "*“_Emma!_”*" and "(*(Emma!)*)" are italics.
