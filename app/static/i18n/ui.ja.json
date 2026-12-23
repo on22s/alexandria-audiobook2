@@ -6832,5 +6832,6 @@
   "error.voice.delivery_clip_seed_unknown": "このデザインした声にはシードが記録されていないため、演技クリップを声に合わせられません。シードを指定したプレビューから声を保存し直してください。",
   "error.voice.delivery_version_reserved": "delivery: で始まるバージョン ID は演技クリップ用に予約されています。",
   "error.voice.version_not_found": "声のバージョンが見つかりません。",
-  "voice.candidate.damaged": "このカードの保存済みの声が壊れています。このキャラクターを編集する前に voice_config.json をバックアップから復元してください。"
+  "voice.candidate.damaged": "このカードの保存済みの声が壊れています。このキャラクターを編集する前に voice_config.json をバックアップから復元してください。",
+  "voice.card.builtin-other": "その他"
 }

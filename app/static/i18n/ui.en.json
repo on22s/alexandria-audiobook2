@@ -6007,6 +6007,7 @@
   "voice.card.builtin-empty": "-- Select built-in voice --",
   "voice.card.builtin-female": "Female",
   "voice.card.builtin-male": "Male",
+  "voice.card.builtin-other": "Other",
   "voice.card.builtin-style-aria": "Built-in LoRA voice style for {name}",
   "voice.card.clone-delete-aria": "Delete uploaded reference voice for {name}",
   "voice.card.clone-delete-title": "Delete uploaded voice",

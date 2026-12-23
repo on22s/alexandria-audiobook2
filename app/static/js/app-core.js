@@ -7020,15 +7020,22 @@
                                                     const models = (window._loraModelsCache || []).filter(m => m.builtin);
                                                     const males = models.filter(m => m.gender === 'male');
                                                     const females = models.filter(m => m.gender === 'female');
+                                                    const others = models.filter(m => m.gender !== 'male' && m.gender !== 'female');
+                                                    const renderOption = m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`;
                                                     let html = '';
                                                     if (males.length) {
                                                         html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-male', 'Male')) + '">';
-                                                        html += males.map(m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`).join('');
+                                                        html += males.map(renderOption).join('');
                                                         html += '</optgroup>';
                                                     }
                                                     if (females.length) {
                                                         html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-female', 'Female')) + '">';
-                                                        html += females.map(m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`).join('');
+                                                        html += females.map(renderOption).join('');
+                                                        html += '</optgroup>';
+                                                    }
+                                                    if (others.length) {
+                                                        html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-other', 'Other')) + '">';
+                                                        html += others.map(renderOption).join('');
                                                         html += '</optgroup>';
                                                     }
                                                     return html + getSavedAdapterOption(voiceType === 'builtin_lora' ? config.adapter_id : '', models);
