@@ -100,7 +100,7 @@ def recover_adapter_checkpoint_locked(adapter_dir):
         return False
     if journal.is_symlink():
         raise ValueError('Unsafe adapter checkpoint journal')
-    data = json.loads(journal.read_text())
+    data = json.loads(journal.read_text(encoding='utf-8'))
     if not isinstance(data, dict):
         raise ValueError('Invalid adapter checkpoint journal')
     name = data.get('workspace')
@@ -187,7 +187,7 @@ def validate_adapter_checkpoint_generation(adapter_dir):
         if path.is_symlink() or not path.is_file():
             raise ValueError('Adapter serving artifact must be a regular file: ' + filename)
     validate_adapter_artifacts(str(adapter), require_training_meta=True)
-    meta = json.loads((adapter / 'training_meta.json').read_text())
+    meta = json.loads((adapter / 'training_meta.json').read_text(encoding='utf-8'))
     json.dumps(meta, allow_nan=False)
     if meta.get('checkpoint_sha256') != get_file_sha256(str(adapter / 'adapter_model.safetensors')):
         raise ValueError('Adapter metadata does not identify its weights')
