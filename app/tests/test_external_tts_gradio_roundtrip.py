@@ -1,9 +1,10 @@
 """The pinned gradio_client against a real local Gradio server (#2710).
 
-gradio pins one exact gradio_client per release, and qwen-tts installs gradio
-unpinned. requirements.txt therefore pins both, and these tests hold the pair
-to what the installed gradio itself declares, then drive a real server through
-the app's own external TTS path.
+gradio pins one exact gradio_client per release. The app installs the client and
+only these tests need the server, so requirements.txt and
+requirements-test-gradio.txt pin one each. These tests hold the pair to what the
+installed gradio itself declares, then drive a real server through the app's own
+external TTS path.
 """
 import importlib.metadata
 import math
@@ -58,9 +59,10 @@ def read_frames(path):
 class GradioPinPairTests(unittest.TestCase):
     def test_requirements_pin_the_client_the_pinned_gradio_declares(self):
         pins = get_exact_pins((APP / "requirements.txt").read_text(encoding="utf-8"))
-        self.assertIn("gradio", pins, "gradio must be pinned exactly; qwen-tts leaves it unpinned")
+        server = get_exact_pins((APP / "requirements-test-gradio.txt").read_text(encoding="utf-8"))
+        self.assertNotIn("gradio", pins, "gradio keeps Pillow below 13, so the app must not install it")
         self.assertIn("gradio-client", pins)
-        self.assertEqual(pins["gradio"], importlib.metadata.version("gradio"))
+        self.assertEqual(server["gradio"], importlib.metadata.version("gradio"))
         declared = get_declared_client_pin(importlib.metadata.requires("gradio"))
         self.assertEqual(declared, pins["gradio-client"])
 

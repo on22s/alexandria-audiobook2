@@ -82,6 +82,19 @@ class Mp3BackpressureTests(unittest.TestCase):
                     self.assertEqual(8, len(pulled)); self.assertLessEqual(max(writes), pcm.PCM_BLOCK_BYTES)
                     self.assertEqual(8 * 65536, sum(len(data) for data in producer.read()))
 
+    def test_a_layout_with_a_missing_field_is_refused(self):
+        """Without the check, the sample width of the longer layout is lost."""
+        whole, short = (1, 24000, 2), (1, 24000)
+        for left, right in ((whole, short), (short, whole)):
+            with self.subTest(left=left), self.assertRaisesRegex(ValueError, r'zip\(\)'):
+                pcm.get_joined_pcm_shape((left, 5), (right, 5))
+        self.assertEqual((whole, 10), pcm.get_joined_pcm_shape((whole, 5), (whole, 5)))
+        with tempfile.TemporaryDirectory() as tmp, pcm.PCMProducer(tmp, lambda: None) as producer:
+            producer.append([b'\1\0' * 5], whole)
+            with self.assertRaisesRegex(ValueError, r'zip\(\)'):
+                producer.append([b'\1\0' * 5], short)
+            self.assertEqual((whole, 10), (producer.layout, producer.byte_count))
+
     def test_short_producer_write_is_refused(self):
         real = tempfile.TemporaryFile
         class ShortWriter:

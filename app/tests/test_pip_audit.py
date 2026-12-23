@@ -24,16 +24,22 @@ class PipAuditTests(unittest.TestCase):
                                "tools/check_pip_audit.py"],
                               job["on"]["push"]["paths"])
         steps = job["jobs"]["audit"]["steps"]
-        resolve, = [line for step in steps for line in step.get("run", "").splitlines()
-                    if "pip install --dry-run" in line]
-        self.assertIn("-r app/requirements.txt", resolve)
+        resolve, resolve_alone = [line.split() for step in steps for line in step.get("run", "").splitlines()
+                                  if "pip install --dry-run" in line]
+        self.assertIn("app/requirements.txt", resolve)
+        self.assertNotIn("--no-deps", resolve)
+        self.assertIn("--no-deps", resolve_alone)
+        # Each of the two reports must reach the audit, or its packages go unaudited without an error.
+        audit, = [step["run"] for step in steps if "pip install --dry-run" in step.get("run", "")]
+        reports = [words[words.index("--report") + 1] for words in (resolve, resolve_alone)]
+        self.assertIn(f"' {' '.join(reports)} > audit-pins.txt\n", audit)
         exclusions = (ROOT / ".github/pip-audit-exclusions.txt").read_text(encoding="utf-8")
         for name in ("requirements-preparer.txt", "requirements-diarization.txt", "requirements-mlx.txt"):
             self.assertIn(name, exclusions)
 
         installer = json.loads(subprocess.check_output(
             ["node", "-p", "JSON.stringify(require('./install.js').run)"], cwd=ROOT, text=True))
-        pins = set()
+        pins, pins_alone = set(), set()
         for step in installer:
             params = step.get("params", {})
             if params.get("venv") not in ("env", "app/env"):
@@ -41,11 +47,16 @@ class PipAuditTests(unittest.TestCase):
             commands = params.get("message", [])
             for command in [commands] if isinstance(commands, str) else commands:
                 if "pip install" in command:
-                    pins.update(re.findall(r"[\w.-]+==[\w.+-]+", command))
+                    alone = "--no-deps" in command.split()
+                    (pins_alone if alone else pins).update(re.findall(r"[\w.-]+==[\w.+-]+", command))
         self.assertTrue(pins)
+        # A package that the installer adds without its dependencies must not bring them into the audit.
+        self.assertEqual({"qwen-tts==0.1.1"}, pins_alone)
+        self.assertLessEqual(pins_alone, set(resolve_alone))
+        self.assertTrue(pins_alone.isdisjoint(resolve))
         for pin in pins:
             with self.subTest(pin=pin):
-                if pin not in resolve.split():
+                if pin not in resolve:
                     self.assertIn(pin.split("==")[0], exclusions)
 
     def test_workflow_checks_unfiltered_report_and_preserves_audit_status(self):
@@ -57,7 +68,7 @@ class PipAuditTests(unittest.TestCase):
         self.assertIn("set -euo pipefail", audit)
         self.assertTrue(audit.rstrip().endswith(
             "status=0\n"
-            "python -m pip_audit --strict --no-deps --aliases -r audit-pins.txt --format json "
+            "python -m pip_audit --strict --no-deps --disable-pip --aliases -r audit-pins.txt --format json "
             "> pip-audit.json || status=$?\n"
             'python tools/check_pip_audit.py .github/pip-audit-exclusions.txt pip-audit.json "$status"'))
         upload, = [step for step in steps if "upload-artifact" in step.get("uses", "")]

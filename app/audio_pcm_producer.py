@@ -79,7 +79,7 @@ def get_joined_pcm_shape(left, right, *, reject_impossible_channels=False):
     """Mirror builder/Pydub promotion, including fresh-state ratecv rounding."""
     if left is None or right is None:
         return None
-    layout = tuple(max(a, b) for a, b in zip(left[0], right[0]))
+    layout = tuple(max(a, b) for a, b in zip(left[0], right[0], strict=True))
     left = get_promoted_pcm_shape(left, layout, reject_impossible_channels=reject_impossible_channels)
     right = get_promoted_pcm_shape(right, layout, reject_impossible_channels=reject_impossible_channels)
     if left is None or right is None:
@@ -368,7 +368,7 @@ class PCMProducer:
 
     def append(self, pieces, layout):
         target = layout if self.layout is None else tuple(
-            max(a, b) for a, b in zip(self.layout, layout))
+            max(a, b) for a, b in zip(self.layout, layout, strict=True))
         if self.layout is not None and self.layout != target:
             replacement = tempfile.TemporaryFile(dir=self.directory)
             try:

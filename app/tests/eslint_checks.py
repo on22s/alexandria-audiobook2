@@ -1155,7 +1155,7 @@ class EslintGateTests(unittest.TestCase):
             self.assertTrue(original.endswith(b"}"))
             for case, token in (
                 ("zero", b"0"), ("NaN", b"NaN"), ("Infinity", b"Infinity"),
-                ("-Infinity", b"-Infinity"), ("deep", b"[" * 2000 + b"]" * 2000),
+                ("-Infinity", b"-Infinity"), ("deep", b"[" * 200000 + b"]" * 200000),
                 ("integer", b"1" + b"0" * 5000),
             ):
                 with self.subTest(manifest=manifest, case=case):

@@ -41,6 +41,7 @@ from adapter_publication import (
     sync_adapter_tree as _sync_tree,
     save_adapter_publication_bytes as _save_bytes,
 )
+from link_check import is_link_or_junction
 from utils import atomic_json_write, file_lock
 from gate_campaign import get_campaign_gate_evidence, get_campaign_gate_evidence_snapshot
 from voice_manifest import get_adapter_id_map_locked, get_resolved_adapter_manifest_rows_locked
@@ -315,14 +316,14 @@ def _recover_publication_locked():
     for name in names:
         _validate_component(name)
     workspace = os.path.join(MODELS, journal["workspace"])
-    if os.path.islink(workspace):
+    if is_link_or_junction(workspace):
         raise ValueError("invalid publication recovery workspace")
     if journal["status"] == "pending":
         if not os.path.isdir(workspace) or not isinstance(journal.get("manifest_present"), bool):
             raise ValueError("invalid publication recovery snapshot")
         for subdir in ("originals", "failed", "staged"):
             directory = os.path.join(workspace, subdir)
-            if not os.path.isdir(directory) or os.path.islink(directory):
+            if not os.path.isdir(directory) or is_link_or_junction(directory):
                 raise ValueError("invalid publication recovery directory")
         manifest = os.path.join(MODELS, "manifest.json")
         snapshot = os.path.join(workspace, "manifest.before")
@@ -338,7 +339,7 @@ def _recover_publication_locked():
         for name in names:
             target = os.path.join(MODELS, name)
             old = os.path.join(workspace, "originals", name)
-            if (os.path.islink(old) or os.path.islink(target)
+            if (is_link_or_junction(old) or is_link_or_junction(target)
                     or not (os.path.isdir(old) or os.path.isdir(target))):
                 raise ValueError(f"invalid publication recovery original: {name}")
             original_path = old if os.path.isdir(old) else target
@@ -414,7 +415,7 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
         try:
             for name in names:
                 live = os.path.join(MODELS, name)
-                if not os.path.isdir(live) or os.path.islink(live):
+                if not os.path.isdir(live) or is_link_or_junction(live):
                     raise ValueError(f"invalid publication adapter: {name}")
                 if is_adapter_checkpoint_recovery_pending(live):
                     raise ValueError(f"checkpoint recovery is required first: {name}")
@@ -699,7 +700,7 @@ def rollback(stamp):
         _recover_publication_locked()
         _validate_component(stamp)
         dest = backup_dir(stamp)
-        if not os.path.isdir(dest) or os.path.islink(dest):
+        if not os.path.isdir(dest) or is_link_or_junction(dest):
             print(f"no backup at {dest}")
             return 1
         names = sorted(os.listdir(dest))
@@ -707,8 +708,8 @@ def rollback(stamp):
         for name in names:
             _validate_component(name)
             source, target = os.path.join(dest, name), os.path.join(MODELS, destinations[name])
-            if (not os.path.isdir(source) or os.path.islink(source)
-                    or not os.path.isdir(target) or os.path.islink(target)):
+            if (not os.path.isdir(source) or is_link_or_junction(source)
+                    or not os.path.isdir(target) or is_link_or_junction(target)):
                 raise ValueError(f"invalid rollback adapter: {name}")
         _apply_publication(list(destinations.values()), stamp, "rollback",
                            lambda _staging: revert_manifest(set(destinations.values()), stamp,

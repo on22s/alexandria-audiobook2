@@ -6,7 +6,7 @@
 
 [![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#動作要件)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue?style=flat-square&logo=python&logoColor=white)](#動作要件)
 [![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
 
@@ -53,12 +53,14 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 
 | GPU | OS | TTS | 注意点 |
 |---|---|---|---|
-| NVIDIA | Windows / Linux | 対応 | `torch.js` で CUDA 版を導入。flash attention を利用し、Preparer 用 whisper.cpp も CUDA でビルド |
-| AMD 単体 GPU | Linux | 対応 | ROCm。RX 9070 XT（RDNA4、ROCm 7.0）で継続的に検証。インストール時に `gfx` ターゲットに合わせて llama-cpp-python と whisper.cpp を HIP でビルド |
+| NVIDIA | Windows / Linux | 対応 | `torch.js` で CUDA 版を導入。Preparer 用 whisper.cpp も CUDA でビルド |
+| AMD 単体 GPU | Linux | 対応 | ROCm。RX 9070 XT（RDNA4、ROCm 7.2）で継続的に検証。インストール時に `gfx` ターゲットに合わせて llama-cpp-python と whisper.cpp を HIP でビルド |
 | AMD APU / 内蔵 GPU | Linux | 対応、低速 | 660M/680M/780M 系の bf16 の問題を避け、TTS は fp32 を使用 |
 | AMD | Windows | CPU のみ | このアプリの ROCm 経路は Linux 用。GPU を使う場合は Linux を使用 |
 | Apple Silicon | macOS | CPU のみ | `auto` では CPU を使います。MPS も明示的に選べますが、M4 では遅く精度も落ちました（#1650）。whisper.cpp は Metal でビルド |
 | Intel | macOS | CPU のみ | 音声生成は CPU で実行 |
+
+開発とテストは、AMD の GPU を搭載した Linux で行っています。NVIDIA の GPU を搭載した Windows 環境で起きる不具合も修正しています。それ以外の環境については、その環境をお持ちの方の協力が必要です。環境ごとにパソコンを用意する費用がないためです。うまく動かない場合は、OS、GPU、操作手順、エラーメッセージの全文を添えて [issue を作成](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)してください。その際、個人情報、書籍の本文、ファイルのパスは事前に削除してください。デバッグへの協力方法は[ステータスページ](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英語）で説明しています。
 
 ## インストール
 
@@ -69,7 +71,22 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 3. **Install** をクリックします。`app/env` を作成し、環境に合う torch を導入・固定して、llama-cpp-python と whisper.cpp を GPU 向けにビルドします。
 4. **Start** → **Open Web UI** をクリックします。
 
-新規の Pinokio 環境では、NVIDIA 用のビルド済み SageAttention / FlashAttention wheel に合わせて CPython 3.10 を使用します。既存の環境は維持されます。別の Python バージョンでこれらのオプション wheel を要求すると、互換性エラーでパッケージ導入前に停止します。
+Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では 3.12）。Python 3.10 と 3.11 は、テストとサポートの対象外になりました。これらのバージョンでもアプリはまだ起動し、通知を表示します。今お使いのバージョンは、これからも起動します。Python 3.12 以降が必要になる可能性があるのは、2027年2月28日より後に公開されるバージョンだけです。古い Python の環境は、次の **Update** で新しい Python に移行します。
+
+- インストーラーは新しい環境を古い環境の隣に作成し、確認してから入れ替えます。確認では、アプリを起動し、GPU で計算を行います。更新が途中で止まった場合や確認に失敗した場合、アプリは古い環境を使い続けます。いつもどおりアプリを起動するか、もう一度 **Update** を実行してください。
+- AMD カード搭載の Linux には、Preparer 用の 2 つ目の環境 `preparer_env` があります。更新は、アプリの後に、同じ方法でこの環境も移行します。この部分が失敗しても、アプリは動作し、Preparer は古い環境を使い続けます。古い環境は、次の更新まで `.preparer_env-previous` に残ります。古いバージョンのアプリをインストールする前に、この環境も古い環境に戻してください。`preparer_env` を削除してから、`.preparer_env-previous` の名前を `preparer_env` に変更します。
+- 移行では最大 5 GB、AMD カード搭載の Linux では最大 8 GB をダウンロードします。`app/env` と `preparer_env` の合計より 20% 多い空きディスク容量が必要です。容量が足りない場合、更新は現在の Python のまま行われ、必要な容量が表示されます。
+- 本、声、設定は環境に含まれないため、移行の影響を受けません。
+- 古い環境は、次の更新まで `app/.env-previous` に残ります。元に戻すには、アプリを停止し、`app/env` を削除してから、`app/.env-previous` の名前を `app/env` に変更します。古いバージョンのアプリは Python 3.14 ではインストールできないため、インストールする前に古い環境に戻してください。その次の **Update** で、アプリは再び新しい Python に移行します。古い Python を 30 日間使い続けるには、先に `app/.env-wait` という名前の空のファイルを作成してください。
+- 古い環境で使えていた GPU または `llama_cpp` が新しい環境で使えない場合、アプリは古い環境を使い続けます。更新は 30 日間待ってから、移行をもう一度試します。古い環境が Python 3.10 または 3.11 の場合は、その前に同じ更新の中で、Python 3.12 と以前の PyTorch でもう一度だけ試します。このとき PyTorch を再度ダウンロードすることがあります。
+- 自分で `app/env` にインストールしたパッケージは、新しい環境には入りません。移行後にもう一度インストールしてください。
+- 新しい Python はアプリの `.python` フォルダーにあります。このフォルダーは削除しないでください。
+
+新規インストールで確認に失敗した場合、インストーラーは Python 3.12 と以前の PyTorch でもう一度だけ試します。Intel チップの Mac では、2 回目も 1 回目と同じバージョンを使用します。
+
+Pinokio を使わずに Windows にインストールした場合は、[Python 3.14 へ移行するコマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を参照してください。`git pull` の後も Python 3.10 と 3.11 でアプリは起動しますが、テストとサポートの対象外です。2027年2月28日より後に公開されるバージョンには、Python 3.12 以降が必要になる可能性があります。
+
+その後に `git pull` を実行するたびに、アプリを停止し、[同じ節の最後にある更新コマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を実行してください。
 
 ### B：Google Colab
 

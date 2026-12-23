@@ -136,7 +136,7 @@ def entries_from_labels(units, types, analyze):
     """Model labels per unit -> [{type,text}] with quote delimiters removed, like the shipped Pass 1 output.
     A unit that mixes quoted and unquoted words keeps the quote parser's own regions (the model gave one label for two kinds of text)."""
     entries = []
-    for unit, label in zip(units, types):
+    for unit, label in zip(units, types, strict=True):
         regions = analyze(unit)["regions"]
         if not regions:
             entries.append({"type": label, "text": unit.strip()})

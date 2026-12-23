@@ -1,3 +1,9 @@
+if __name__ == "__main__":
+    # Before the other imports: one of them can fail on an old Python.
+    from python_support import get_unsupported_python_notice
+    if notice := get_unsupported_python_notice():
+        print(notice, flush=True)
+
 import asyncio
 import logging
 import os
@@ -13,6 +19,7 @@ from starlette.responses import PlainTextResponse
 from review_startup import record_failure
 from book_placeholder import BookSwitchPlaceholderError
 from adapter_static import AdapterStaticFiles
+from file_access import get_data_folder_warning, get_file_refusal
 
 from core import (
     AppError, handle_app_error,
@@ -25,6 +32,7 @@ from core import (
     EVALUATION_REVIEWS_DIR,
     LORA_MODELS_DIR,
     RUN_HISTORY_DIR,
+    SCRIPTS_DIR,
     STATIC_DIR,
     VOICELINES_DIR,
     project_manager,
@@ -32,7 +40,7 @@ from core import (
 from utils import check_basic_auth
 from run_history import mark_interrupted_runs
 import evaluation_reviews
-from book_state_transaction import ensure_book_state
+from book_state_transaction import ensure_book_state, ensure_saved_book_state, get_book_journal_status
 from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
 
@@ -119,6 +127,18 @@ def _recover_startup_state():
             reset_stuck_chunks()
     except (TimeoutError, BookSwitchPlaceholderError, OSError) as error:
         _skip_startup_recovery('book_recovery', error)
+    # A saved book that was interrupted during its replacement has a journal of
+    # its own. The list only reports it, so finish it here (#3836).
+    try:
+        if get_book_journal_status(SCRIPTS_DIR) != 'absent':
+            with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
+                logger.info('Finished an interrupted change of the saved books')
+    except (TimeoutError, OSError, ValueError) as error:
+        _skip_startup_recovery('saved_book_recovery', error)
+    try:
+        finish_interrupted_voice_deletions()
+    except (TimeoutError, OSError, ValueError) as error:
+        _skip_startup_recovery('voice_deletion_recovery', error)
     try:
         interrupted = mark_interrupted_runs(RUN_HISTORY_DIR)
     except (TimeoutError, OSError, ValueError) as error:
@@ -140,6 +160,9 @@ def _recover_startup_state():
 @asynccontextmanager
 async def lifespan(_app):
     apply_connection_reset_filter(asyncio.get_running_loop())
+    folder_warning = get_data_folder_warning(DATA_DIR)
+    if folder_warning:
+        logger.warning(folder_warning)
     try:
         with ensure_startup_recovery(DATA_DIR) as recovery_allowed:
             if recovery_allowed:
@@ -200,7 +223,20 @@ async def handle_http_failure(request, error):
     return await http_exception_handler(request, error)
 
 
+async def handle_file_failure(request, error):
+    """Give the reason when a route meets a file that is in use, read-only or too deep."""
+    refusal = await asyncio.to_thread(get_file_refusal, error)
+    if refusal is None:
+        raise error
+    failure = AppError(409, refusal.message, key=refusal.key, values=refusal.values)
+    failure.__cause__ = error
+    return await handle_http_failure(request, failure)
+
+
 async def handle_request_failure(request, error):
+    # Starlette wraps a failure that has a handler of its own if the response already started.
+    if isinstance(error.__cause__, OSError) and str(error).startswith('Caught handled exception'):
+        error = error.__cause__
     record_failure('http_request_failed', error, task='http', resource=request.url.path,
                    operation=getattr(request.scope.get('route'), 'name', 'unmatched'), status_code=500)
     # This handler is also Starlette's outer ServerErrorMiddleware handler, so
@@ -210,6 +246,7 @@ async def handle_request_failure(request, error):
 
 app.add_exception_handler(AppError, handle_http_failure)
 app.add_exception_handler(StarletteHTTPException, handle_http_failure)
+app.add_exception_handler(OSError, handle_file_failure)
 app.add_exception_handler(Exception, handle_request_failure)
 app.add_middleware(TaskClaimMiddleware)
 
@@ -345,7 +382,7 @@ from routers.casting import router as casting_router
 
 app.include_router(casting_router)
 
-from routers.voice_design import router as voice_design_router
+from routers.voice_design import finish_interrupted_voice_deletions, router as voice_design_router
 
 app.include_router(voice_design_router)
 

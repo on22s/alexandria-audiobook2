@@ -16,6 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import file_access
 import mlx_tts_backend
 from mlx_tts_backend import (DEFAULT_MLX_MODELS, MLXGenerationCancelled, MLXWorkerClient,
                              get_mlx_backend_status, get_mlx_settings)
@@ -258,6 +259,19 @@ class MLXEngineDispatchTests(MLXTestBase):
         self.assertEqual((str(output), 24000), (path, rate))
         sent = self.recorded(output)
         self.assertEqual(('design', 'A calm narrator.', 5), (sent['family'], sent['instruct'], sent['seed']))
+
+    def test_a_designed_preview_is_written_under_a_short_name(self):
+        # file_access._LONGEST_DATA_NAME counts on this: the preview is no longer the longest name.
+        with self.ready(), contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(tts, '_resolve_asset_path', side_effect=lambda path: str(self.root / path)):
+            path, _rate = self.engine().generate_voice_design('A calm narrator.', 'Designed words.', seed=5)
+        preview, written = (Path(name).relative_to(self.root).as_posix()
+                            for name in (path, self.recorded(path)['output']))
+        self.assertRegex(preview, r'^designed_voices/previews/preview_[0-9a-f]{32}\.wav$')
+        self.assertRegex(written[len(preview):], r'^\.pending\.[0-9a-f]{8}$')
+        # The worker writes a second file beside it first.
+        self.assertLessEqual(len(written + '.partial'), file_access._LONGEST_DATA_NAME)
+        self.assertEqual([Path(path).name], [p.name for p in Path(path).parent.iterdir() if p.suffix == '.wav'])
 
     def test_lora_is_served_by_mlx_and_ensemble_is_still_refused(self):
         engine = self.engine()

@@ -36,7 +36,8 @@ class WindowsFfmpegInstallTests(unittest.TestCase):
         for name in INSTALL_WINDOWS_WORKFLOWS:
             with self.subTest(workflow=name):
                 text = (WORKFLOWS / name).read_text(encoding='utf-8')
-                self.assertEqual(1, text.count(INVOCATION))
+                # Two Windows jobs of tests.yml need FFmpeg.
+                self.assertEqual(2 if name == 'tests.yml' else 1, text.count(INVOCATION))
 
     def test_path_filters_trigger_on_the_shared_script(self):
         for name in PATH_FILTERED_WORKFLOWS:

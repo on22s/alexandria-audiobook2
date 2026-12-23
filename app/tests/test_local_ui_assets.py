@@ -46,7 +46,7 @@ class LocalUiAssetTests(unittest.TestCase):
             '/static/js/app-workbench.js?v=__APP_BUILD__',
             '/static/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js',
             '/static/vendor/bootstrap-5.3.0/bootstrap.min.css',
-            '/static/vendor/dompurify-3.4.16/purify.min.js',
+            '/static/vendor/dompurify-3.5.2/purify.min.js',
             '/static/vendor/font-awesome-6.0.0/css/all.min.css',
             '/static/vendor/marked-12.0.2/marked.umd.min.js',
         }
@@ -119,6 +119,17 @@ class LocalUiAssetTests(unittest.TestCase):
                         actual = base64.b64encode(hashlib.sha384(response.content).digest()).decode()
                         self.assertEqual('sha384-' + actual, integrity)
             self.assertEqual(404, client.get('/static/vendor/missing-font.woff2').status_code)
+
+    def test_notices_name_each_library_of_the_page_with_its_version_and_licence(self):
+        notices = (STATIC.parents[1] / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
+        listed = dict(re.findall(r'(?m)^\| \[[^|]+\| ([\d.]+) \|.*\| `app/static/vendor/([^`]+)` \|$', notices))
+        listed = {licence: version for version, licence in listed.items()}
+        loaded = {url.split('/')[3] for url, _ in Resources((STATIC / 'index.html').read_text()).resources
+                  if url.startswith('/static/vendor/')}
+        self.assertEqual({name: name.rpartition('-')[2] for name in loaded},
+                         {licence.split('/')[0]: version for licence, version in listed.items()})
+        for licence in listed:
+            self.assertTrue((STATIC / 'vendor' / licence).is_file(), licence)
 
     def test_all_referenced_fonts_and_pinned_provenance_files_are_delivered(self):
         vendor = STATIC / 'vendor'

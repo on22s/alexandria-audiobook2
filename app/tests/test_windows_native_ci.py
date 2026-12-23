@@ -4848,7 +4848,7 @@ class NativeWindowsCiTests(unittest.TestCase):
             'test_windows_cleanup_preserves_replaced_owned_directory',
             'test_windows_cleanup_refuses_unadmitted_child',
             'test_windows_directory_refusal_still_removes_both_manifests',
-            'test_windows_cleanup_readonly_file_refuses_releases_handles_and_retries',
+            'test_windows_cleanup_removes_only_its_own_read_only_file',
             'test_windows_cleanup_locked_file_refuses_releases_handles_and_retries',
         }, {node.name for node in case.body if isinstance(node, ast.FunctionDef)
             and node.name.startswith('test_')})
@@ -4954,6 +4954,7 @@ class NativeWindowsCiTests(unittest.TestCase):
         self.assertIn('assert sys.executable != sys._base_executable', workflow)
         self.assertIn('.native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py', workflow)
         self.assertIn('run: python -m unittest tests.test_export_staging -v', workflow)
+        self.assertIn('run: python -m unittest tests.test_windows_file_identity -v', workflow)
         self.assertIn('PYTHONPATH: .', workflow)
         self.assertFalse((SCRIPT.parent / 'test_windows_owner_native.py').exists())
 

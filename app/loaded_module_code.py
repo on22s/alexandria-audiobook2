@@ -5,6 +5,10 @@ import struct
 import sys
 from types import CodeType
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()  # Nearly every program loads this module first.
+
 MAX_LOADED_CODE_BYTES = 32 * 1024 * 1024
 MAX_LOADED_CODE_NODES = 65536
 MAX_LOADED_CODE_DEPTH = 128
@@ -75,6 +79,11 @@ def get_loaded_code_identity(code):
                     members.append(member.digest())
                 for member in sorted(members):
                     write(sink, b'member', member)
+        elif kind is slice:
+            # Python 3.14 keeps a constant slice such as x[1:3] as one constant.
+            write(sink, b'slice')
+            for item in (value.start, value.stop, value.step):
+                visit(item, sink, depth + 1)
         elif kind is CodeType:
             write(sink, b'code-v1')
             # Each position has a fixed meaning; missing newer-Python fields

@@ -6,7 +6,7 @@
 
 [![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#requisitos)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue?style=flat-square&logo=python&logoColor=white)](#requisitos)
 [![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
 
@@ -90,12 +90,20 @@ números, los fallos y las recetas están todos en este repositorio.
 
 | GPU | SO | Voz (TTS) | Notas |
 |-----|----|--------------|-------|
-| **NVIDIA** | Windows / Linux | completa | compilación CUDA mediante `torch.js` con flash attention; whisper.cpp compilado con CUDA para el Preparer |
-| **AMD dedicada** | Linux | completa | ROCm; probada a diario en una RX 9070 XT (RDNA4, ROCm 7.0). llama-cpp-python y whisper.cpp se compilan con HIP para tu objetivo `gfx` durante la instalación |
+| **NVIDIA** | Windows / Linux | completa | compilación CUDA mediante `torch.js`; whisper.cpp compilado con CUDA para el Preparer |
+| **AMD dedicada** | Linux | completa | ROCm; probada a diario en una RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python y whisper.cpp se compilan con HIP para tu objetivo `gfx` durante la instalación |
 | **APU AMD / integrada** | Linux | completa, más lenta | el TTS corre en fp32 (bf16 está roto en la clase 660M/680M/780M); todo lo demás es igual |
 | **AMD** | Windows | solo CPU | ROCm no está disponible en Windows; usa Linux para GPU |
 | **Apple Silicon** | macOS | solo CPU | El dispositivo TTS `auto` usa CPU. MPS se puede seleccionar explícitamente, pero en un M4 fue más lento y menos preciso (#1650); whisper.cpp se compila con Metal |
 | **Intel** | macOS | solo CPU | |
+
+Desarrollamos y probamos la app en Linux con una tarjeta gráfica AMD, y también corregimos
+problemas en Windows con una tarjeta NVIDIA. Para cualquier otro sistema necesitamos la ayuda de
+alguien que lo tenga, porque no podemos pagar un ordenador para cada uno. Si la app no te
+funciona, [abre un issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose) con tu sistema, tu tarjeta gráfica, los pasos que seguiste
+y el mensaje de error completo. Antes, quita de él los datos privados, el texto de libros y las rutas de
+archivos. La [página de estado](https://github.com/on22s/alexandria-audiobook2/issues/3775) (en inglés) explica cómo puedes
+ayudarnos a depurar.
 
 > **Más documentación:** la documentación del proyecto explica los [tipos de voz](docs/wiki/Voice-Types-ES.md),
 > el [entrenamiento LoRA](docs/wiki/Training-Guide-ES.md) y la [generación por lotes](docs/wiki/Batch-Generation-ES.md).
@@ -114,7 +122,22 @@ números, los fallos y las recetas están todos en este repositorio.
    - compila llama-cpp-python y whisper.cpp para tu GPU.
 4. Haz clic en **Start** y luego en **Open Web UI**.
 
-Las instalaciones nuevas de Pinokio usan CPython 3.10 para los wheels precompilados de NVIDIA SageAttention/FlashAttention. Los entornos existentes se conservan; pedir esos wheels opcionales desde otra versión de Python se detiene antes de instalar paquetes con un error de compatibilidad.
+Las instalaciones de Pinokio usan Python 3.14, o 3.12 en un Mac con chip Intel. Python 3.10 y 3.11 ya no se prueban ni reciben soporte. La app todavía arranca con ellos y muestra un aviso. La versión que tienes ahora seguirá arrancando. Solo una versión publicada después del 28 de febrero de 2027 podría necesitar Python 3.12 o más reciente. Si tu instalación tiene un Python más antiguo, el próximo **Update** la pasa al nuevo:
+
+- El instalador crea un entorno nuevo junto al antiguo, lo comprueba y después intercambia los dos. La comprobación inicia la app y hace un cálculo en tu GPU. Si la actualización se detiene o la comprobación falla, la app conserva el entorno antiguo. Inicia la app como siempre o ejecuta **Update** otra vez.
+- Linux con una tarjeta AMD tiene un segundo entorno, `preparer_env`, para el Preparer. La actualización lo cambia de la misma manera, después de la app. Si esta parte falla, la app funciona y el Preparer conserva su entorno antiguo. El antiguo queda en `.preparer_env-previous` hasta la próxima actualización. Antes de instalar una versión anterior de la app, vuelve también a este entorno: borra `preparer_env` y cambia el nombre de `.preparer_env-previous` a `preparer_env`.
+- El cambio descarga hasta 5 GB, o hasta 8 GB en Linux con una tarjeta AMD. Necesita un 20 % más de espacio libre en disco que el que ocupan juntos `app/env` y `preparer_env`. Sin ese espacio, la actualización conserva tu Python actual e indica cuánto espacio necesita.
+- Tus libros, voces y ajustes no forman parte del entorno, así que el cambio no los toca.
+- El entorno antiguo queda en `app/.env-previous` hasta la próxima actualización. Para volver a él, detén la app, borra `app/env` y cambia el nombre de `app/.env-previous` a `app/env`. Vuelve a él antes de instalar una versión anterior de la app, porque las versiones anteriores no se pueden instalar con Python 3.14. El próximo **Update** pasará la app al Python nuevo otra vez. Para seguir 30 días con el Python antiguo, crea antes un archivo vacío llamado `app/.env-wait`.
+- Si el entorno nuevo no puede usar tu GPU o `llama_cpp` y el antiguo sí, la app conserva el antiguo. Las actualizaciones esperan entonces 30 días antes de volver a intentarlo. Si el antiguo tiene Python 3.10 o 3.11, la misma actualización lo intenta antes una vez más, con Python 3.12 y un PyTorch más antiguo. Esto puede descargar PyTorch otra vez.
+- Los paquetes que instalaste tú en `app/env` no están en el entorno nuevo. Instálalos otra vez después del cambio.
+- El Python nuevo está en la carpeta `.python` de la app. No borres esa carpeta.
+
+Si la comprobación falla en una instalación nueva, el instalador lo intenta una vez más, con Python 3.12 y un PyTorch más antiguo. En un Mac con chip Intel, el segundo intento usa las mismas versiones que el primero.
+
+Si instalaste la app en Windows sin Pinokio, consulta [los comandos para pasar a Python 3.14](README.md#windows-without-pinokio-move-to-python-314) (en inglés). Después de `git pull`, la app todavía arranca con Python 3.10 y 3.11, pero ya no se prueban ni reciben soporte. Una versión publicada después del 28 de febrero de 2027 podría necesitar Python 3.12 o más reciente.
+
+Después de cada `git pull` posterior, detén la app y ejecuta [los comandos de actualización del final de esa sección](README.md#windows-without-pinokio-move-to-python-314) (en inglés).
 
 ### Opción B: Google Colab (sin instalación)
 

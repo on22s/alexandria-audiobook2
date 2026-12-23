@@ -1,5 +1,5 @@
 {
-  "note": "Exact pinned assets from the original index.html URLs; fonts preserve relative CSS URLs. Licenses from the corresponding pinned npm packages. Pinned JavaScript bundles include an added trailing newline to refresh pre-existing CRLF checkouts; hashes describe the served bytes.",
+  "note": "Exact pinned assets from the original index.html URLs; fonts preserve relative CSS URLs. Licenses from the corresponding pinned npm packages. The Bootstrap and marked JavaScript bundles include an added trailing newline to refresh pre-existing CRLF checkouts; hashes describe the served bytes. DOMPurify is the exact file of the npm package.",
   "assets": [
     {
       "file": "bootstrap-5.3.0/LICENSE",
@@ -20,16 +20,16 @@
       "sha256": "7f1d37f0d90b6385354c2ac10e2bb91563c46bd7a266ed351222ebcac8496c2a"
     },
     {
-      "file": "dompurify-3.4.16/LICENSE",
-      "url": "https://cdn.jsdelivr.net/npm/dompurify@3.4.16/LICENSE",
+      "file": "dompurify-3.5.2/LICENSE",
+      "url": "https://cdn.jsdelivr.net/npm/dompurify@3.5.2/LICENSE",
       "bytes": 11358,
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
     {
-      "file": "dompurify-3.4.16/purify.min.js",
-      "url": "https://cdn.jsdelivr.net/npm/dompurify@3.4.16/dist/purify.min.js",
-      "bytes": 28886,
-      "sha256": "a701508f037a33500e987d2c555e5c9c0ae307bdd41e20b0b8110ef0a4eed07b"
+      "file": "dompurify-3.5.2/purify.min.js",
+      "url": "https://cdn.jsdelivr.net/npm/dompurify@3.5.2/dist/purify.min.js",
+      "bytes": 33266,
+      "sha256": "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9"
     },
     {
       "file": "dotgothic16-1.100/DotGothic16-Regular.ttf",

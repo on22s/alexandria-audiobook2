@@ -39,9 +39,9 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Install CPU transport and audio dependencies
-        run: python -m pip install 'numpy==2.2.6' 'soundfile==0.14.0' 'pydub==0.25.1' 'gradio_client==2.5.0' 'pydantic==2.12.5'
+        run: python -m pip install 'numpy==2.3.5' 'soundfile==0.14.0' 'pydub==0.25.1' 'audioop-lts==0.2.2' 'gradio_client==2.5.0' 'pydantic==2.12.5'
       - name: Detect Linux decoder dependencies
         id: codec-deps
         if: runner.os == 'Linux'

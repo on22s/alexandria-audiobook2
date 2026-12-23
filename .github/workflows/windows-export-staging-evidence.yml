@@ -27,7 +27,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.10"
+          python-version: "3.14"
 
       - name: Run full qualification harness
         id: harness
@@ -150,7 +150,7 @@ jobs:
             "windows_restart_recovery", "windows_live_owner_preserved",
             "windows_parent_replacement_refused", "windows_reparse_point_refused",
             "windows_malformed_marker_preserved", "windows_failed_deletion_preserves_payload",
-            "windows_readonly_deletion_preserved", "windows_native_abi",
+            "windows_readonly_payload_removed", "windows_native_abi",
             "windows_hard_termination_finalization", "windows_restart_finalization",
             "windows_private_retirement_state_machine", "windows_private_retirement_live_owner",
             "windows_private_retirement_malformed_receipt", "windows_private_retirement_failed_deletion",

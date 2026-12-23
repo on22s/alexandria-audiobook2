@@ -47,6 +47,7 @@ from run_history import finish_run, prune_runs, record_artifact, start_run
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskOwnershipBusy)
+from file_access import get_task_failure_text
 from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
                             get_safe_file_name, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -289,6 +290,15 @@ def _get_code_point_text(name: str, first_difference: int) -> str:
     return " ".join((["…"] if start else []) + points + (["…"] if end < len(name) else []))
 
 
+def _get_first_difference(names) -> int:
+    """The position where these names first differ, or the length of the shortest one."""
+    first, last = min(names), max(names)
+    for position, char in enumerate(first):
+        if char != last[position]:
+            return position
+    return len(first)
+
+
 def get_member_spelling_list(names: list) -> str:
     """The `{members}` value of the doubled-member 409 (#2717).
 
@@ -308,7 +318,7 @@ def get_member_spelling_list(names: list) -> str:
         label = json.dumps(text, ensure_ascii=False) + ("…" if text != name else "")
         group = alike[get_look_alike_key(text)]
         if len(group) > 1:
-            first_difference = len(os.path.commonprefix(sorted(group)))
+            first_difference = _get_first_difference(group)
             points = _get_code_point_text(name, first_difference)
             peers = [peer for peer in names[:_MAX_LISTED_MEMBERS]
                      if peer != name and peer in group]
@@ -316,7 +326,7 @@ def get_member_spelling_list(names: list) -> str:
                 # Equal windows can hide a later difference or a repeated
                 # suffix. Show each first mismatch, numbered from 1. An
                 # empty set marks a name that ends before that position.
-                offsets = sorted({len(os.path.commonprefix([name, peer])) for peer in peers})
+                offsets = sorted({_get_first_difference([name, peer]) for peer in peers})
                 points = " ".join(f"{i + 1}=U+{ord(name[i]):04X}" if i < len(name)
                                   else f"{i + 1}=∅" for i in offsets)
             label += " (" + points + ")"
@@ -324,6 +334,59 @@ def get_member_spelling_list(names: list) -> str:
     if len(names) > _MAX_LISTED_MEMBERS:
         labels.append(f"… +{len(names) - _MAX_LISTED_MEMBERS}")
     return ", ".join(labels)
+
+
+def _has_readable_history(member) -> bool:
+    """Whether the known labels and the books of a saved library member can be read."""
+    return (isinstance(member, dict) and isinstance(member.get("known_as") or [], (list, str, dict))
+            and isinstance(member.get("assignments") or {}, dict))
+
+
+def _is_readable_member(member) -> bool:
+    """Whether the lists and the matching can read a saved library member."""
+    if not (_has_readable_history(member) and isinstance(member.get("name") or "", str)):
+        return False
+    config = member.get("config") or {}
+    if not isinstance(config, dict):
+        return False
+    from voice_config_store import ensure_voice_config_storable
+    from voice_manifest import validate_adapter_name
+    try:
+        ensure_voice_config_storable(member)  # an answer cannot carry what a file cannot
+        if config.get("adapter_id") not in (None, ""):
+            validate_adapter_name(config["adapter_id"])
+    except ValueError:
+        return False
+    return True
+
+
+def get_library_member_name(key: str, member) -> str:
+    """The name that the user sees for a library member, also for a damaged one."""
+    name = member.get("name") if isinstance(member, dict) else None
+    return (name if name and isinstance(name, str) else key).encode("utf-8", "replace").decode("utf-8")
+
+
+def is_damaged_cast(cast) -> bool:
+    """Whether a saved cast has no readable set of members."""
+    return not (isinstance(cast, dict) and isinstance(cast.get("members", {}), dict))
+
+
+def require_readable_cast(lib: dict, cast_name: str) -> None:
+    """Refuse to use or change a cast without a readable set of members, and name it (#3743)."""
+    if is_damaged_cast(lib["casts"][cast_name]):
+        raise AppError(409, f'The saved cast "{cast_name}" is damaged. Delete it on the Voices tab, then create it again.',
+                       key="error.voice.cast_settings_damaged", values={"cast": cast_name})
+
+
+def get_library_pool(lib: dict, cast_name: Optional[str] = None) -> Tuple[dict, dict]:
+    """-> (the members that can be read, {key: name} of the damaged ones) of a cast, or of the shared pool.
+
+    Every list and every matching reads the library through this, so that one
+    damaged member never hides the others (#3743)."""
+    cast = {"members": lib.get("shared", {})} if cast_name is None else lib["casts"][cast_name]
+    pool = {} if is_damaged_cast(cast) else cast.get("members", {})
+    readable = {key: member for key, member in pool.items() if _is_readable_member(member)}
+    return readable, {key: get_library_member_name(key, member) for key, member in pool.items() if key not in readable}
 
 
 def get_stored_member_key(pool: dict, key: str) -> str:
@@ -334,7 +397,7 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = get_member_spelling_list([str(pool[k].get("name", k)) for k in found])
+        members = get_member_spelling_list([get_library_member_name(k, pool[k]) for k in found])
         raise AppError(409, f"These cast members are now one speaker: {members}. "
                             "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})
@@ -391,13 +454,16 @@ def get_cast_storage_pool(lib: dict, cast_name: str, name: str,
     return lib["casts"][cast_name].setdefault("members", {})
 
 
-def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=None) -> dict:
-    """Derive LoRA usage from distinct stored cast-member identities."""
+def get_cast_adapter_usage(lib: dict, cast_name: Optional[str], adapter_id_map=None, pools=None) -> dict:
+    """Derive LoRA usage from distinct stored cast-member identities.
+
+    `pools` is the readable part of the shared pool and of the cast, for a caller that has it:
+    get_library_pool checks every member, which is slow for each character of a large cast."""
     usage = {}
     if not cast_name or cast_name not in lib.get("casts", {}):
         return usage
-    members = list(lib.get("shared", {}).items())
-    members += list(lib["casts"][cast_name].get("members", {}).items())
+    shared, own = pools or (get_library_pool(lib)[0], get_library_pool(lib, cast_name)[0])
+    members = [*shared.items(), *own.items()]
     from voice_manifest import get_resolved_adapter_id_mapping
     adapter_ids = [(member.get("config") or {}).get("adapter_id")
                    for _, member in members]
@@ -531,6 +597,11 @@ def _make_library_entry(display_name: str, config: dict, line_count: int,
                         book_id: Optional[str] = None, casting: Optional[dict] = None,
                         existing: Optional[dict] = None) -> dict:
     cfg = get_portable_voice_config(config)  # book-specific parts never enter the library
+    if existing and not _has_readable_history(existing):
+        # A save keeps both, and nobody asked to remove this member (#3743).
+        raise AppError(409, f'The saved voice "{display_name}" is damaged, so nothing was saved. Remove it from the '
+                            "cast on the Voices tab, then save it again.",
+                       key="error.voice.cast_save_damaged", values={"character": display_name})
     entry = dict(existing or {})
     assignments = dict(entry.get("assignments") or {})
     if book_id:
@@ -1885,7 +1956,7 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
             logger.error("Could not start run history for %s: %s", task_name, get_exception_evidence(exc))
         callback()
     except Exception as e:
-        error = str(e)
+        error = get_task_failure_text(e)
         if isinstance(e, WindowsOwnerCleanupError):
             _retain_windows_owner_failure(state, e)
         record_failure('background_task_failed', e, task=task_name, resource=run_id)

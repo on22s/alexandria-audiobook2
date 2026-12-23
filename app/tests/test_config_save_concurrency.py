@@ -120,7 +120,9 @@ class ConfigSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(system.project_manager, 'engine', engine):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url='http://fixture') as client:
                     response = await client.post('/api/config', json={'llm':profile, 'llm_local':profile, 'llm_mode':'local', 'tts':{'mode':'local'}})
-                self.assertEqual(500, response.status_code)
+                # The system refused the replacement, so nothing was saved (#3838).
+                self.assertEqual(409, response.status_code)
+                self.assertIn('were not saved', response.json()['detail'])
                 invalidate.assert_not_called()
                 self.assertIs(engine, system.project_manager.engine)
             self.assertEqual(before, path.read_bytes())

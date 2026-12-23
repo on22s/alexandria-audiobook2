@@ -3,7 +3,7 @@ import contextlib
 import asyncio
 import errno
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 import threading
 import hashlib
@@ -22,6 +22,7 @@ from utils import file_lock
 from adapter_publication import (get_adapter_bundle_sha256, sync_adapter_directory,
                                  save_adapter_publication_bytes)
 from book_placeholder import PLACEHOLDER_SIZE, get_book_placeholder_bytes
+from file_access import get_file_refusal
 from export_file_io import (EXPORT_RETIREMENT_DIRECTORY, PUBLICATION_JOURNAL,
                             PUBLICATION_SET_JOURNAL)
 
@@ -126,6 +127,7 @@ class BookFaultResponse:
     status_code: int
     detail: str
     key: str | None = None
+    values: dict = field(default_factory=dict)
 
 
 def get_book_fault_response(error):
@@ -149,6 +151,9 @@ def get_book_fault_response(error):
         return BookFaultResponse(409, BOOK_EXCHANGE_DIVERGED_DETAIL)
     if isinstance(error, OSError) and _is_disk_full_error(error):
         return BookFaultResponse(507, BOOK_DISK_FULL_DETAIL, BOOK_DISK_FULL_KEY)
+    refusal = get_file_refusal(error)
+    if refusal is not None:
+        return BookFaultResponse(409, refusal.message, refusal.key, refusal.values)
     if isinstance(error, (OSError, RecursionError)):
         return BookFaultResponse(409, BOOK_STORAGE_FAILURE_DETAIL)
     return None
@@ -220,8 +225,15 @@ _MIGRATION_NAME = re.compile(re.escape(MIGRATION_PREFIX) + r'([0-9a-f]{8})-[0-9a
 _STAGING_LEFTOVER_NAME = re.compile(
     r'\.book-switch-(?:[0-9a-f]{32}|[a-z0-9_]{8})' if os.name == 'nt'
     else r'\.book-switch-[0-9a-f]{32}')
+# Versions before #3839 used 32 digits. Both are leftovers of a stopped write.
 _JOURNAL_TEMPORARY_NAME = re.compile(
-    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL))) + r')\.new-[0-9a-f]{32}')
+    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL)))
+    + r')\.new-(?:[0-9a-f]{8}|[0-9a-f]{32})')
+
+
+def _get_journal_temporary_name(name):
+    """Short, because Windows limits the whole path. An existing file is refused, never replaced."""
+    return f'{name}.new-{uuid.uuid4().hex[:8]}'
 
 
 def _capture_target_parent_identities_path(root, relative):
@@ -1105,9 +1117,21 @@ def _bounded_book_digest(path, budget):
     return hashlib.sha256(json.dumps(rows, ensure_ascii=True).encode('utf-8')).hexdigest()
 
 
+def _get_book_path_info(path, *, follow_symlinks=False):
+    """The stat of a path, or None if nothing is there. A path that cannot be read raises.
+
+    exists() and is_symlink() answer False for such a path from Python 3.14 on (#3804).
+    """
+    try:
+        return path.stat() if follow_symlinks else path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 @_refuse_book_io('Book artifact could not be read during stream staging')
 def _validate_stream_target(row, target, old_version, budget):
-    if target.is_symlink() or target.exists() != row['existed']:
+    info = _get_book_path_info(target)
+    if (info is not None) != row['existed'] or (info is not None and stat.S_ISLNK(info.st_mode)):
         raise ValueError('Book artifact changed during stream staging')
     if row['existed']:
         if (_book_target_version(target) != old_version
@@ -1234,7 +1258,7 @@ def _valid_book_digest(value):
 
 @_refuse_book_io('Committed book replacement could not be read; recovery evidence was preserved')
 def _verify_committed_stream_targets(rows, targets, budget):
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(budget.cancel_check)
         if row.get('new_sha256') is None:
             if os.path.lexists(target):
@@ -1370,7 +1394,10 @@ def _get_path(root, relative):
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
         raise ValueError('Invalid book artifact path')
     path = root / relative
-    if '..' in Path(relative).parts or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or path == root:
+    if '..' in Path(relative).parts:
+        raise ValueError('Unsafe book artifact path')
+    info = _get_book_path_info(path)
+    if (info is not None and stat.S_ISLNK(info.st_mode)) or not path.resolve().is_relative_to(root.resolve()) or path == root:
         raise ValueError('Unsafe book artifact path')
     return path
 
@@ -1508,7 +1535,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
         return info.st_dev, info.st_ino
 
     if create:
-        temporary = f'{name}.new-{uuid.uuid4().hex}'
+        temporary = _get_journal_temporary_name(name)
         temporary_path = root / temporary
         flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
                  | getattr(os, 'O_BINARY', 0))
@@ -1571,7 +1598,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
             # A failure may follow a successful rename or a foreign edit to
             # either name. Preserve both as evidence; an inode alone cannot
             # prove the file still contains the data this call wrote.
-    temporary = f'{name}.new-{uuid.uuid4().hex}'
+    temporary = _get_journal_temporary_name(name)
     staged_path = root / temporary
 
     def staged_version():
@@ -2319,6 +2346,12 @@ def _move(source, destination, *, exclusive=False, anchor=None, anchor_identity=
                 except StageDirectoryChanged as error:
                     raise ValueError(
                         'Book artifact changed during its move; recovery evidence was preserved') from error
+                except OSError as error:
+                    # The refusal must say which file another program has open
+                    # (#3836). Only the name: an error text must not hold a folder.
+                    if error.filename is None:
+                        error.filename = Path(source).name
+                    raise
             return
         else:
             with _anchored_mutation(
@@ -3431,7 +3464,7 @@ def _validate_byte_cleanup_targets(rows, targets, phase, cancel_check=None, inde
     if index is not None:
         _require_cleanup_row_index(index, rows)
         rows, targets = rows[index:index + 1], targets[index:index + 1]
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(cancel_check)
         expected = row['new_sha256'] if phase == 'committed' else row['old_sha256']
         should_exist = expected is not None
@@ -3893,7 +3926,7 @@ def _is_recovered_export_ledger_installed(root, data, targets, cancel_check):
     if list(_book_target_version(ledger)[:2]) != plan['new_file_identity']:
         return False
     _validate_byte_replacement(plan, ledger, cancel_check=cancel_check)
-    originals = [(row, target) for row, target in zip(data['entries'], targets)
+    originals = [(row, target) for row, target in zip(data['entries'], targets, strict=True)
                  if row['path'] != PUBLICATIONS_FILE]
     rows, paths = zip(*originals)
     _validate_byte_cleanup_targets(rows, paths, 'recovered', cancel_check=cancel_check)
@@ -3953,7 +3986,7 @@ def _validate_committed_byte_backups(workspace, rows, targets, cancel_check=None
     This detects changes but cannot exclude writers after the check.
     """
     allowed = set()
-    for row, target in zip(rows, targets):
+    for row, target in zip(rows, targets, strict=True):
         _check_stream_cancellation(cancel_check)
         if not isinstance(row, dict):
             raise ValueError('Invalid active-book entry')
@@ -5929,6 +5962,9 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
             if value is not None:
                 with _refuse_book_io(_STAGING_READ_ERROR):
                     mode = stat.S_IMODE(target.stat().st_mode) if existed else 0o600
+                if os.name == 'nt':
+                    # A copied read-only flag blocks the next change of the new file (#3836).
+                    mode |= stat.S_IWRITE
                 staged_name = f'new-{index}'
                 staged_path = workspace / staged_name
                 def record_staged(info, staged_name=staged_name, staged_path=staged_path):
@@ -6418,14 +6454,14 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
     # never an unhandled RecursionError 500: convert only this
     # data-read parse boundary to ValueError.
     try:
-        state = json.loads(state_path.read_bytes()) if state_path.exists() else {}
+        state = json.loads(state_path.read_bytes()) if _get_book_path_info(state_path, follow_symlinks=True) else {}
     except RecursionError as error:
         raise ValueError("Book state JSON is too deeply nested") from error
     script_path = root / "annotated_script.json"
-    script_bytes = script_path.read_bytes() if (include_script and (script_path.exists() or not allow_missing_script)) else None
+    script_bytes = script_path.read_bytes() if (include_script and (not allow_missing_script or _get_book_path_info(script_path, follow_symlinks=True))) else None
     voice_path = root / "voice_config.json"
     try:
-        voices = json.loads(voice_path.read_bytes()) if include_voices and voice_path.exists() else {}
+        voices = json.loads(voice_path.read_bytes()) if include_voices and _get_book_path_info(voice_path, follow_symlinks=True) else {}
     except RecursionError as error:
         raise ValueError("Voice configuration JSON is too deeply nested") from error
     if not isinstance(state, dict) or not isinstance(voices, dict):

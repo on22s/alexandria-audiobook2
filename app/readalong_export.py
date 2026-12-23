@@ -1002,7 +1002,8 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
             live_map = data["live_map"]
             resolved_book_token, resolved_runtime = _resolve_word_runtime(manager, book_token, runtime)
             entries = []
-            for position, ((chunk, segment, start_ms), (start_frame, end_frame)) in enumerate(zip(timeline, bounds)):
+            for position, ((chunk, _segment, _start_ms), (start_frame, end_frame)) in enumerate(
+                    zip(timeline, bounds, strict=True)):
                 ensure_audio_export_active(cancel_check)
                 prepared = get_speech_preparation(chunk.get("text", ""), chunk.get("instruct"))["text"]
                 text = prepared if includes_text else None

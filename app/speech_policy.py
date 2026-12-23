@@ -51,17 +51,27 @@ def get_spoken_text_spacing(text):
     return re.subn(r"[ \t]+(?=[,;:.!?])", "", text)
 
 
-def has_trailing_punctuation(text, marks):
+# Quotation marks that close speech in one language and open it in another, as in
+# „Ja.“ ‚Ja.‘ »Ja.« ›Ja.‹ ‹Oui.› (#3905).
+TWO_WAY_QUOTES = '“‘«‹›'
+
+
+def has_trailing_punctuation(text, marks, also_closing=''):
     """Recognize a final mark inside supported closing marks and whitespace."""
     end = len(text)
-    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1].isspace()):
+    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1] in also_closing
+                   or text[end - 1].isspace()):
         end -= 1
     return bool(end) and text[end - 1] in marks
 
 
-def is_sentence_terminated(text):
-    """Recognize a sentence end inside supported closing marks and whitespace."""
-    return has_trailing_punctuation(text, '.!?。！？')
+def is_sentence_terminated(text, also_closing=''):
+    """Recognize a sentence end inside supported closing marks and whitespace.
+
+    `project` cuts a book into lines with it. There `TWO_WAY_QUOTES` do not count: a line
+    that is cut in another place loses its finished audio.
+    """
+    return has_trailing_punctuation(text, '.!?。！？', also_closing)
 
 
 UNSPEAKABLE_CATEGORIES = frozenset({"So", "Sm", "Sk", "Co", "Cn", "Cs", "Cc"})
@@ -105,8 +115,8 @@ _BRACKETED_SPAN = re.compile(r"<([^<>]{4,300})>")
 # decorative separators rather than content, so they become scene breaks. A run
 # is required: a lone emoji mid-sentence may carry meaning and is reported for
 # review instead of guessed at.
-_EMOJI_RUN = re.compile(
-    r"(?:[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606]\s*){2,}")
+_EMOJI = r"[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606]"
+_EMOJI_RUN = re.compile(rf"(?:{_EMOJI}\s*){{2,}}")
 
 # Folding a run to one scene-break glyph reuses the existing pause handling
 # rather than adding a second path for the same idea.
@@ -201,20 +211,205 @@ def strip_emoji_dividers(text):
     return _EMOJI_RUN.subn(SCENE_BREAK_MARKER, text)
 
 
-_SCENE_BREAK_RE = re.compile(
-    r"\s*(?:[" + re.escape(SPEECH_BREAKS.replace("*", "").replace("_", ""))
-    + r"]+|(?<![\w*_])[*_]+(?![\w*_]))\s*")
+# Marks that belong to the text before them (see get_marks_end).
+WIDE_STOP_MARKS = "。．，、；：！？"
+STOP_MARKS = ".,;:!?…" + WIDE_STOP_MARKS
+CLOSING_MARKS = r"”’»)\]}）」』】》"
+# Right after the text, a stop or a closing mark. `"` and German `“` can open too, unless the word ends there.
+ATTACHED_MARKS_RE = re.compile(rf"""(?<=\S)(?:[{STOP_MARKS}{CLOSING_MARKS}]|["'“‘«](?!\S))+""")
+# After a space, as in French "Va !" or ". . .and", but not the dots of "...and" or ".5". A wide mark never opens a text.
+SPACED_MARKS_RE = re.compile(rf"""(?:\s*[{STOP_MARKS}][{CLOSING_MARKS}"'“‘«]*)+(?:(?!\S)|(?<=\.\s\.\s\.))
+                                 |(?:\s*[{WIDE_STOP_MARKS}][{CLOSING_MARKS}]*)+""", re.VERBOSE)
+ELLIPSIS_RE = re.compile(r"\s*(?:…+|\.\.+)")
+FINISHED_SENTENCE_RE = re.compile(rf"""[.!?…。！？][{CLOSING_MARKS}"'“‘«]*\s*$""")
+
+
+def get_marks_end(text, cut):
+    """Return the end of the marks after ``cut`` that belong to the text before it, or ``cut``."""
+    attached = ATTACHED_MARKS_RE.match(text, cut)
+    if attached:
+        return attached.end()
+    spaced = SPACED_MARKS_RE.match(text, cut)
+    # "He left. … She stayed." An ellipsis after a finished sentence opens the next one.
+    if spaced and not (ELLIPSIS_RE.fullmatch(spaced[0]) and FINISHED_SENTENCE_RE.search(text[:cut])):
+        return spaced.end()
+    return cut
+
+
+# Books write the usual dash with these signs too: "It was─a lamp", "“No──” she said." (#3768).
+DASH_SIGNS = "─━―"
+_DASH_RE = re.compile(f"[{DASH_SIGNS}]+")
+_SIGN = "[" + re.escape(SPEECH_BREAKS.replace("*", "").replace("_", "")) + "]"
+_SCENE_BREAK_RE = re.compile(rf"(?:(?<!\s)\s+)?(?:{_SIGN}+|(?<![\w*_])[*_]+(?![\w*_]))\s*")
+# The same signs and emoji rows, but a run like "* * *" as a whole, with the spaces before it.
+# The spaces after it are only read.
+_ROW = rf"(?:{_EMOJI}(?:\s*{_EMOJI})+|{_SIGN})"
+_SIGN_RUN_RE = re.compile(rf"((?:(?<!\s)\s+)?)({_ROW}(?:\s*{_ROW})*"
+                          r"|(?<![\w*_])[*_]+(?:\s+[*_]+)*(?![\w*_]))(?=(\s*))")
+_CONTEXT_CHARS = 64
+# Outside the dashes of "──No──", these marks belong to speech. Inside them, a comma does.
+_SPEECH_MARKS = STOP_MARKS + "\"'“”‘’«»„‚‹›「」『』"
+_COMMA_RE = re.compile("[,;!?…，、；。！？]")
+_NUMERALS = r"\d〇零一二三四五六七八九十百千两兩"
+_NUMBER_RE = re.compile(rf"\d|第[{_NUMERALS}]")
+# "3.", "III.", "Chapter 3." and "第三章。" are titles. "Not I." and "第二天他就走了。" are speech.
+_NUMBERED_TITLE_RE = re.compile(rf"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{{2,}}|第[{_NUMERALS}]+\w)|[IVXLC])[.。]")
+_EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
+_OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
+# What sets a star or an underscore off from the text: a space, a sign, or a bracket around it alone, as in "* 3 *",
+# "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
+# The ranges hold arrows, "⏳" and drawn signs such as "═", "♥", "❖" and "⭐", but no music note: "*♪ La la! ♪*" is a song.
+# U+FE0F after a sign draws it in color, as in "⚔️" (#3880).
+_FRAME_SIGN = (r"(?:[-~～〜=+:|\u2190-\u21FF\u231A\u231B\u23E9-\u23FA\u2500-\u2668\u2670-\u27BF\u2B00-\u2BFF]"
+               rf"|{_EMOJI}|{_SIGN})[\uFE0E\uFE0F]?")
+_FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|[—–]*\s")
+_FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s[—–]*)$")
+# Italics have none of these at both ends: "*.*" and "* *", "°*°", "****". But "*“_Emma!_”*" and "(*(Emma!)*)" are italics.
+_ENCLOSING = "\"'“”‘’«»„‚‹›「」『』" + r"()\[\]{}<>（）［］【】《》〈〉"
+_ORNAMENT_RE = re.compile(rf"[*_][^\w*_{_ENCLOSING}]+[*_]|([^\w\s*_{_ENCLOSING}])[*_]+\1|([*_])\2{{3}}")
+
+
+def _is_dash_run(run):
+    return not _DASH_RE.sub("", run[2]).strip()
+
+
+def _get_title_dashes(line):
+    """Return where the two runs of dashes around a title start, or nothing: "─ 3 ─", "──Prologue──".
+
+    Speech between dashes ends like a sentence. Without a number, a dash inside
+    the text shows speech too, and so does a comma if only one or two signs
+    touch it: "──Wait, he said──", but "──London, 1932──" and "── Rome, Italy ──".
+    """
+    runs = [run for run in _SIGN_RUN_RE.finditer(line) if _is_dash_run(run)]
+    if len(runs) < 2:
+        return ()
+    first, last = runs[0], runs[-1]
+    around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
+    if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
+            or FINISHED_SENTENCE_RE.search(title) and not _NUMBERED_TITLE_RE.fullmatch(title.strip())):
+        return ()
+    is_set_off = all(space or len(run[2]) > 2 for run, space in ((first, first[3]), (last, last[1])))
+    if (_DASH_RE.search(title) or not is_set_off and _COMMA_RE.search(title)) and not _NUMBER_RE.search(title):
+        return ()
+    return first.start(2), last.start(2)
+
+
+def _get_title_signs(line):
+    """Return where the runs in the frame of a title start, or nothing: "[◆ The Gate ◆]", "~*~ 3 ~*~", "─*─ 3 ─*─"."""
+    every_run = list(_SIGN_RUN_RE.finditer(line))
+    runs = [run for run in every_run if not _is_dash_run(run)]
+    if len(runs) < 2:
+        return ()
+    first, last = runs[0], runs[-1]
+    around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
+    if any(char.isalnum() or char in _SPEECH_MARKS for char in around):
+        return ()
+    letters = [index for index, char in enumerate(line) if char.isalnum()]
+    is_set_off = all(map(_ORNAMENT_RE.search, (line[:letters[0]], line[letters[-1] + 1:])))
+    if not is_set_off and (first[2][-1] in "*_" and not _FRAME_START_RE.match(title)
+                           or last[2][0] in "*_" and not _FRAME_END_RE.search(title)):
+        return ()
+    return tuple(run.start(2) for run in every_run if not letters[0] < run.start(2) < letters[-1])
+
+
+def _has_opener(line, marks, end):
+    """Whether the last ``marks`` before ``end`` open a text, as in "***Stop"."""
+    start = line.rfind(marks, 0, end)
+    return start >= 0 and bool(_OPENED_TEXT_RE.match(line, start + len(marks)))
+
+
+def _get_sign_reading(line, run, title_signs):
+    """Return what to write for a run of signs in a line with words, or None when it is a divider.
+
+    A sign is no divider when a stop or a closing mark after it belongs to the
+    text before it (#3793). Otherwise it depends on the sign:
+
+    - The runs around a title are dividers.
+    - Books write a dash with one or two drawn signs. A longer row is a divider
+      when it stands free at a line edge or after a finished sentence.
+    - Stars and underscores that touch text open or close italics, or point to
+      a note (#3794). Free ones divide unless the sentence runs on after them.
+    - Every other sign divides, unless it stands inside a word or a name.
+    """
+    if run.start(2) in title_signs:
+        return None
+    space, signs, gap = run.groups()
+    is_dash, is_mark = _is_dash_run(run), signs[0] in "*_"
+    before = line[max(0, run.start() - _CONTEXT_CHARS):run.start()].rstrip("*_")  # "_He left!_" ends a sentence
+    after = line[run.end(3):run.end(3) + _CONTEXT_CHARS]
+    if not is_dash and _EMOJI_PAIR_RE.match(before[-1:] + after[:1]):
+        return None  # Without the sign, "★·★" is a row of emoji, and the voice loses both stars.
+    is_free_before, is_free_after = bool(space or not before), bool(gap or not after)
+    is_joined = get_marks_end(before + gap + after, len(before)) > len(before)
+    is_between = not before or not after or bool(FINISHED_SENTENCE_RE.search(before))
+    is_row = len("".join(signs.split())) > 2
+    if is_dash:
+        is_divider = is_row and is_free_before and is_free_after and is_between and not is_joined
+    elif is_mark:
+        # In "_No!_ * * * _Yes!_" the outer marks belong to the italics, and the row between them is free.
+        parts = signs.split()
+        if len("".join(parts[not is_free_before:len(parts) - (not is_free_after)])) > 2:
+            is_free_before = is_free_after = True
+        # "He left.***" closes nothing. "_**" and "**He said *stop!***" close marks that opened at different places.
+        is_closing = (not is_row or "*" in signs and "_" in signs
+                      or _has_opener(line, signs, run.start(2)) or _has_opener(line, signs[0], run.start(2)))
+        is_divider = (is_free_after and not is_joined
+                      and (is_between or not next(filter(str.isalnum, after), "").islower())
+                      and (is_free_before or is_between and not is_closing))
+    else:
+        is_divider = (is_free_before or is_between) and not is_joined
+    if is_divider:
+        return None
+    if is_dash:
+        return space + _DASH_RE.sub("—", signs)
+    # Every reader joins repeated spaces. "Jean·Luc" stays two words.
+    return "" if is_joined else space or ("" if is_mark else " ")
+
+
+def get_inline_sign_text(text):
+    """Read the signs that belong to a sentence, and leave the dividers.
+
+    A drawn dash becomes the usual dash. The other signs are silent. On a line
+    without a letter or a digit every sign is a divider, and the marks around
+    it, as in "[──✦──]", are part of the ornament. "――☆――" stays as it is,
+    because the star has a spoken word.
+    """
+    lines = []
+    for line in text.splitlines(keepends=True):
+        letters = [char for char in line if char.isalnum()]
+        if any(char not in "ﾞﾟ" for char in letters):  # "*:･ﾟ✧" holds no word
+            title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}
+
+            def get_text(run, line=line, title_signs=title_signs):
+                reading = _get_sign_reading(line, run, title_signs)
+                return run[0] if reading is None else reading
+
+            line = _SIGN_RUN_RE.sub(get_text, line)
+        elif _SCENE_BREAK_RE.search(line) and not letters and not any(map(get_spoken_symbol, line)):
+            line = "".join(char for char in line if char in SPEECH_BREAKS or char.isspace())
+        lines.append(line)
+    return "".join(lines)
 
 
 def has_scene_break(text):
-    """Whether the scene-break fold would find a divider in text."""
+    """Whether text holds a sign that can be a divider."""
     return bool(_SCENE_BREAK_RE.search(text) or _EMOJI_RUN.search(text))
 
 
-def get_scene_break_text(text):
-    """Fold decorative runs and contextual dividers to one shared marker."""
+def has_former_scene_break(text):
+    """Whether the rule before #3768 divides text at a sign that belongs to a sentence."""
+    return get_inline_sign_text(text) != text
+
+
+def get_divider_text(text):
+    """Fold every sign to one shared marker. Alone, this is the rule before #3768."""
     value, _ = strip_emoji_dividers(text)
     return _SCENE_BREAK_RE.sub(" " + SCENE_BREAK_MARKER + " ", value)
+
+
+def get_scene_break_text(text):
+    """Read the signs inside sentences, then fold each divider to one shared marker."""
+    return get_divider_text(get_inline_sign_text(text))
 
 
 from loaded_module_code import save_loaded_module_code as _save_loaded_module_code

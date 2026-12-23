@@ -10,7 +10,7 @@ import tempfile
 
 from alexandria_file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
 from alexandria_run_manifest import (RunStateError, sync_run_directory, write_json_atomic,
-                                    get_file_identity)
+                                    get_file_identity, is_link_or_junction)
 
 
 class ZipPublicationError(RunStateError):
@@ -249,7 +249,7 @@ def _validate_evidence(output, document):
     """Inspect every location before recovery is allowed to change any of them."""
     workspace = output.parent / document['workspace']
     phase = document['phase']
-    if workspace.is_symlink() or (workspace.exists() and not workspace.is_dir()):
+    if is_link_or_junction(workspace) or (workspace.exists() and not workspace.is_dir()):
         raise ZipPublicationError(f'Invalid ZIP publication workspace: {workspace}')
     if not workspace.exists() and phase == 'prepared':
         raise ZipPublicationError(f'Missing ZIP publication workspace: {workspace}')
@@ -259,7 +259,7 @@ def _validate_evidence(output, document):
     locations = {}
     for folder, hashes in (('previous', document['originals']), ('next', document['replacements'])):
         directory = workspace / folder
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        if is_link_or_junction(directory) or (directory.exists() and not directory.is_dir()):
             raise ZipPublicationError(f'Invalid ZIP publication evidence directory: {directory}')
         if directory.exists() and any(path.name not in hashes for path in directory.iterdir()):
             raise ZipPublicationError('Unowned ZIP publication evidence entry')

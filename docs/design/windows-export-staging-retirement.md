@@ -191,8 +191,9 @@ safe deletion.
   the name in a delete-pending state until the last handle closes, so the
   protocol must close children/stage handles in order and classify
   `ERROR_DELETE_PENDING`/`ACCESS_DENIED` as a preserved retry state, never as
-  removed. Read-only file attributes are cleared through `FileBasicInfo` before
-  disposition, or the slot is preserved with the attribute recorded.
+  removed. A read-only file is deleted as on POSIX: `FileDispositionInfoEx`
+  ignores the attribute. Where that request is unknown, the attribute is
+  cleared first and put back if the delete fails.
 - **Owner lock:** open the owner file with `GENERIC_READ|GENERIC_WRITE|DELETE` and
   share mode excluding delete. `LockFileEx` requires read/write access and
   `FlushFileBuffers` also needs write access; a DELETE-only handle cannot hold
@@ -281,7 +282,8 @@ Checks:
 | parent replacement / rename denial | POSIX registry parent mismatch | native handle/rename denial |
 | reparse point / symlink refusal | POSIX private slot symlink | native junction |
 | malformed receipts/markers | POSIX truncated/duplicate-key receipt | current Windows marker |
-| failed deletion preserves payload | POSIX fault injection | Python fault injection + native read-only |
+| failed deletion preserves payload | POSIX fault injection | Python fault injection |
+| read-only payload removal | ordinary POSIX behaviour | native read-only attribute |
 | private Windows retirement state machine | unsupported | implemented; native qualification pending |
 | power-loss directory durability | unsupported | unsupported |
 | native handle/delete ABI | unsupported | required open/identity mapping/delete smoke; no rename/lock coverage |
@@ -308,7 +310,7 @@ also pass. Native Windows execution is still required for final qualification.
   receipts; native execution remains pending.
 - The harness's Windows fault injection is a Python mock of
   `remove_contents`; the native read-only-attribute check is a separate
-  preservation probe, not a general ACL/delete-pending qualification.
+  removal probe, not a general ACL/delete-pending qualification.
 - The Windows registry currently uses bounded pathname admission plus the
   private owner lock; ACL enforcement and every handle-relative rename/open
   operation described above still need native qualification before claiming

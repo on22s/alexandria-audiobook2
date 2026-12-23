@@ -30,13 +30,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Measure ordinary-user native ownership prerequisites
         run: python tools/diagnostics/macos_369_native_probe.py > macos-owner-probe.log 2>&1
       - name: Verify production macOS subprocess owner
         run: python tools/diagnostics/macos_369_owner_checks.py > macos-owner-checks.log 2>&1
       - name: Install CPU caller dependencies
-        run: python -m pip install 'fastapi==0.128.0' 'pydantic==2.12.5' 'aiofiles==24.1.0' 'numpy==2.2.6' 'soundfile==0.13.1'
+        run: python -m pip install 'fastapi==0.128.0' 'pydantic==2.12.5' 'aiofiles==24.1.0' 'numpy==2.3.5' 'soundfile==0.13.1'
       - name: Verify actual app and benchmark ownership callers
         run: python tools/diagnostics/macos_369_callers_checks.py > macos-caller-checks.log 2>&1
       - name: Retain actual probe measurements and errors

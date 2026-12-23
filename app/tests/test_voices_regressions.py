@@ -1101,7 +1101,10 @@ class VoiceMetadataIdentityTests(unittest.TestCase):
         deleted = self.client.delete('/api/voices/Hero/candidates/wanted')
         self.assertEqual(200, deleted.status_code, deleted.text)
         stored = json.loads(self.config.read_text())
-        self.assertEqual(['other'], [c['candidate_id'] for c in stored['Hero']['candidates']])
+        # Each save replaced the voice in use, so Use kept that voice under an id of its own.
+        self.assertEqual([None, 'variant 0', 'variant 1', 'variant 2', 'variant 3'],
+                         [c.get('character_style') for c in stored['Hero']['candidates']])
+        self.assertEqual('other', stored['Hero']['candidates'][0]['candidate_id'])
         self.assertNotIn('active_candidate', stored['Hero'])
         self.assertEqual({'voice': 'Dylan'}, stored['Unrelated'])
         self.assertEqual(self.script_bytes, self.script.read_bytes())
@@ -1776,8 +1779,12 @@ class SuggestionSelectionMetadataTests(unittest.TestCase):
                 self.assertEqual('calm', voice['character_style'])
                 self.assertNotIn('active_candidate', voice)
                 self.assertNotIn('active_version', voice)
-                self.assertEqual(history, voice['versions'])
-                self.assertEqual(candidates, voice['candidates'])
+                # The old voice has no seed, and what stays keeps that when the new voice brings one.
+                self.assertEqual({'old-version': {**history['old-version'], 'seed': -1}}, voice['versions'])
+                kept, replaced = voice['candidates']
+                self.assertEqual({**candidates[0], 'seed': -1}, kept)
+                self.assertEqual(('lora', 'old', 'steady', -1),
+                                 tuple(replaced[key] for key in ('type', 'adapter_id', 'description', 'seed')))
                 self.assertEqual('steady', voice['description'])
                 self.assertEqual(other, saved['Other'])
                 if cast:
@@ -2206,6 +2213,17 @@ class MemberSpellingListTests(unittest.TestCase):
                 self.assertIn("U+", labels[0])
                 self.assertIn(points, labels[1])
         self.assertEqual('"Mira", "Mıra"', core_module.get_member_spelling_list(["Mira", "Mıra"]))
+
+    def test_the_first_difference_needs_no_deprecated_path_function(self):
+        # Python 3.15 deprecates os.path.commonprefix(), which gave these positions before.
+        for names, position in (({"abc", "abd", "abca"}, 2), (["Sam", "S\u200bam"], 1), (["Mira", "Mirabel"], 4),
+                                (["x", "a"], 0), ({"same"}, 4), (["", "a"], 0)):
+            with self.subTest(names=names):
+                self.assertEqual(position, core_module._get_first_difference(names))
+        with patch.object(os.path, "commonprefix", side_effect=AssertionError("deprecated")):
+            self.assertIn("U+0131", core_module.get_member_spelling_list(["Mira", "M\u0131\u0307ra"]))
+            self.assertIn("123=U+0307", core_module.get_member_spelling_list(
+                ["Mi" + "\u0307" * count for count in (120, 121)]))
 
     def test_cut_members_show_differences_far_apart_and_missing_suffixes(self):
         first = "A" * 85 + "x" + "B" * 60

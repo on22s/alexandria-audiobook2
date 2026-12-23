@@ -107,28 +107,19 @@ class NativeWindowsDialogueCleanupTests(fixture.DialogueContinuityFixture):
             for payload, stream, original in locked:
                 stream.close()
 
-    def _assert_native_cleanup_obstruction_is_retryable(self, readonly):
+    def test_windows_cleanup_locked_file_refuses_releases_handles_and_retries(self):
         path = self.root / 'staging'
         path.mkdir()
         owned = path / 'owned.wav'
         owned.write_bytes(b'owned audio')
         identity = ev._path_identity(path)
         admitted = {('owned.wav',): ev._path_identity(owned)}
-        stream = None
-        try:
-            if readonly:
-                owned.chmod(stat.S_IREAD)
-            else:
-                stream = owned.open('rb')
+        with owned.open('rb'):
             with self.assertRaisesRegex(ev.ContinuityEvaluationError, 'cleanup refused') as caught:
                 ev._remove_owned_dir(path, identity, admitted)
             self.assertIsInstance(caught.exception.__cause__, OSError)
-            self.assertEqual(5 if readonly else 32, caught.exception.__cause__.winerror)
+            self.assertEqual(32, caught.exception.__cause__.winerror)
             self.assertEqual(b'owned audio', owned.read_bytes())
-        finally:
-            if stream is not None:
-                stream.close()
-            owned.chmod(stat.S_IREAD | stat.S_IWRITE)
         moved = self.root / 'moved-stage'
         path.rename(moved)
         moved.rename(path)
@@ -138,11 +129,26 @@ class NativeWindowsDialogueCleanupTests(fixture.DialogueContinuityFixture):
         ev._remove_owned_dir(path, identity, admitted)
         self.assertEqual([], list(path.iterdir()))
 
-    def test_windows_cleanup_readonly_file_refuses_releases_handles_and_retries(self):
-        self._assert_native_cleanup_obstruction_is_retryable(readonly=True)
-
-    def test_windows_cleanup_locked_file_refuses_releases_handles_and_retries(self):
-        self._assert_native_cleanup_obstruction_is_retryable(readonly=False)
+    def test_windows_cleanup_removes_only_its_own_read_only_file(self):
+        """As on Linux and macOS, the flag protects no file of the cleanup itself (#3836)."""
+        for admits in (True, False):
+            with self.subTest(admits=admits):
+                path = self.root / f'staging-{admits}'
+                path.mkdir()
+                child = path / 'child.wav'
+                child.write_bytes(b'audio')
+                admitted = {('child.wav',): ev._path_identity(child)} if admits else {}
+                child.chmod(stat.S_IREAD)
+                if admits:
+                    ev._remove_owned_dir(path, ev._path_identity(path), admitted)
+                    self.assertEqual([], list(path.iterdir()))
+                    continue
+                with self.assertRaisesRegex(ev.ContinuityEvaluationError, 'cleanup refused') as caught:
+                    ev._remove_owned_dir(path, ev._path_identity(path), admitted)
+                self.assertIn('not admitted', str(caught.exception.__cause__))
+                self.assertEqual(b'audio', child.read_bytes())
+                self.assertFalse(child.stat().st_mode & stat.S_IWRITE)
+                child.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 NATIVE_TEST_COUNT = 7

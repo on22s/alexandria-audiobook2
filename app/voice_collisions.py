@@ -9,30 +9,14 @@ Three other comparisons answer other questions and stay apart:
 `repair_voice_config.voice_signature` (may one entry overwrite another without a review?) and
 `routers.voices._voice_asset_summary` (did this entry's voice just change?).
 """
-import functools
 import os
-import unicodedata
-from itertools import groupby
 
 from core import LORA_MODELS_DIR, AppError, get_member_spelling_list
-from speaker_identity import get_normalized_speaker_label, get_speaker_identity_key
-from timeline_anchors import get_style_timeline_index, resolve_timeline_anchors
-from tts import get_chunk_render_voice_selection, get_ensemble_member_names, voice_category
+from speaker_identity import get_person_key
+from timeline_anchors import resolve_timeline_anchors
+from tts import get_voice_change_lines, get_voice_sound
 from utils import safe_load_json
 from voice_manifest import get_resolved_adapter_ids
-
-
-@functools.lru_cache(maxsize=4096)
-def get_person_key(name):
-    """The words of a name without case and accents, and the text between them unchanged.
-
-    `get_speaker_identity_key` alone also drops spaces and punctuation, so it reads
-    ANNA BELL and ANN ABELL as one name. An empty key names nobody.
-    """
-    runs = groupby(get_normalized_speaker_label(name),
-                   lambda char: char.isalnum() or unicodedata.category(char)[0] in "MC")
-    return tuple(get_speaker_identity_key("".join(run)) if is_word else "".join(run)
-                 for is_word, run in runs)
 
 
 def get_saved_spellings(voices, name):
@@ -44,45 +28,6 @@ def get_saved_spellings(voices, name):
 def get_timed_voices(voices, data_dir):
     """The saved voices with each change at the row it is tied to, as audio reads them."""
     return resolve_timeline_anchors(voices, chunks=safe_load_json(os.path.join(data_dir, "chunks.json"), default=[]))
-
-
-def _get_change_lines(voices):
-    """Line 0 and each line where some entry changes to another saved version."""
-    lines = {0}
-    for entry in voices.values():
-        timeline = entry.get("version_timeline") if isinstance(entry, dict) else None
-        for point in timeline if isinstance(timeline, (list, tuple)) else ():
-            try:
-                lines.add(get_style_timeline_index(point))
-            except (AttributeError, ValueError):
-                continue  # Generation reports a damaged point to its own speaker.
-    return sorted(lines)
-
-
-def _get_sound(voices, name, line):
-    """What `name` renders with at `line`, or None when its entry cannot be used.
-
-    The renderer's own resolver follows aliases, versions and narrator spellings. Each
-    voice type renders from one setting. Style and seed are not part of it, because the
-    app gives every speaker their own.
-    """
-    try:
-        name, voices, _ = get_chunk_render_voice_selection(voices, name, {}, line)
-    except (TypeError, ValueError):
-        return None  # Generation reports a damaged entry or an alias cycle itself.
-    entry = voices.get(name)
-    if not entry or not isinstance(entry, dict):
-        return None
-    category = voice_category(entry)
-    if category == "lora":
-        setting = entry.get("adapter_id") or os.path.basename(str(entry.get("adapter_path")))
-    elif category == "ensemble":
-        setting = sorted(get_ensemble_member_names(entry))
-    elif category == "custom":
-        setting = entry.get("voice") or "Ryan"
-    else:
-        setting = entry.get("ref_audio" if category == "clone" else "description")
-    return category, str(setting)
 
 
 def _is_one_adapter(sounds):
@@ -100,8 +45,8 @@ def is_one_voice(voices, names):
     """Whether these saved names sound the same on every line. An unusable entry has no say."""
     if len(names) < 2:
         return True
-    for line in _get_change_lines(voices):
-        sounds = {_get_sound(voices, name, line) for name in names} - {None}
+    for line in get_voice_change_lines(voices):
+        sounds = {get_voice_sound(voices, name, line) for name in names} - {None}
         if len(sounds) > 1 and not _is_one_adapter(sounds):
             return False
     return True

@@ -562,6 +562,7 @@ class TestInventoryTests(unittest.TestCase):
             shutil.copyfile(app / 'utils.py', root / 'utils.py')
             shutil.copyfile(app.parent / 'gpu_stats.py', root.parent / 'gpu_stats.py')
             shutil.copyfile(app / 'loaded_module_code.py', root / 'loaded_module_code.py')
+            shutil.copyfile(app / 'windows_file_identity.py', root / 'windows_file_identity.py')
             shutil.copyfile(app / 'skip_registry.py', root / 'skip_registry.py')
             shutil.copyfile(Path(__file__), root / 'tests/test_inventory.py')
             shutil.copyfile(Path(__file__).with_name('test_support.py'), root / 'tests/test_support.py')
@@ -952,15 +953,12 @@ class AtomicInventoryWriterTests(unittest.TestCase):
         from unittest.mock import patch
         import update_test_inventory as updater
         import utils
-        def broken_dump(data, handle, **kwargs):
-            handle.write('{"partial":')
-            raise ValueError("serialization interrupted")
         for operation, error in (("serialize", ValueError), ("replace", OSError)):
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp, "inventory.json")
                 prior = b'{"prior": ["retained"]}'
                 path.write_bytes(prior)
-                fault = (patch.object(utils.json, "dump", side_effect=broken_dump)
+                fault = (patch.object(utils.json, "dumps", side_effect=ValueError("serialization interrupted"))
                          if operation == "serialize" else
                          patch.object(utils.os, "replace", side_effect=OSError("disk failure")))
                 with patch.object(updater, "get_unit_test_inventory", return_value={"new": ["complete"]}), fault:

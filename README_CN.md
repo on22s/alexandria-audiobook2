@@ -6,7 +6,7 @@
 
 [![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#系统要求)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue?style=flat-square&logo=python&logoColor=white)](#系统要求)
 [![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
 
@@ -50,12 +50,14 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 
 | GPU | 系统 | TTS | 说明 |
 |-----|-----|--------|-------|
-| **NVIDIA** | Windows / Linux | 完整支持 | 通过 `torch.js` 安装 CUDA 版，含 flash attention；Preparer 用的 whisper.cpp 以 CUDA 编译 |
-| **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.0）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
+| **NVIDIA** | Windows / Linux | 完整支持 | 通过 `torch.js` 安装 CUDA 版；Preparer 用的 whisper.cpp 以 CUDA 编译 |
+| **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.2）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
 | **AMD APU / 核显** | Linux | 完整支持，较慢 | TTS 以 fp32 加载（660M/680M/780M 这一类的 bf16 有问题）；其余相同 |
 | **AMD** | Windows | 仅 CPU | Windows 没有 ROCm；要用 GPU 请用 Linux |
 | **Apple Silicon** | macOS | 仅 CPU | `auto` 设备使用 CPU；可以手动选择 MPS，但在 M4 上更慢、更不准（#1650）；whisper.cpp 以 Metal 编译 |
 | **Intel** | macOS | 仅 CPU | |
+
+我们在配备 AMD 显卡的 Linux 上开发和测试本应用，也会修复配备 NVIDIA 显卡的 Windows 上的问题。其他系统需要有相应设备的用户协助，因为我们无力为每种系统都购置一台电脑。如果应用在你的电脑上无法正常运行，请[提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)，并写明操作系统、显卡、操作步骤和完整的错误信息。提交前，请先删除其中的个人信息、书籍原文和文件路径。[状态页面](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英文）说明了如何协助我们调试。
 
 > **文档：**本项目的文档说明了[声音类型](docs/wiki/Voice-Types-CN.md)、[LoRA 训练](docs/wiki/Training-Guide-CN.md)和[批量生成](docs/wiki/Batch-Generation-CN.md)；本分支与上游不同之处以本 README 和 `RECIPES.md` 为准。
 
@@ -67,6 +69,23 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 2. 在 Pinokio 里点 **Download**，粘贴 `https://github.com/on22s/alexandria-audiobook2`
 3. 点 **Install**——创建 `app/env`，安装与平台匹配的 torch（`torch.js`），并把它钉住，防止后续安装换成 CPU 版；为你的 GPU 编译 llama-cpp-python 和 whisper.cpp
 4. 点 **Start**，然后 **Open Web UI**
+
+用 Pinokio 安装的应用使用 Python 3.14（Intel 芯片的 Mac 使用 3.12）。Python 3.10 和 3.11 已不再测试，也不再受支持。应用仍能用它们启动，并会显示提示。你目前安装的版本今后仍能启动。只有2027年2月28日之后发布的版本才可能需要 Python 3.12 或更高版本。如果你的安装用的是更旧的 Python，下一次 **Update** 会把它换成新的：
+
+- 安装器在旧环境旁边创建新环境，检查通过后再交换两者。检查会启动应用，并在你的 GPU 上做一次计算。如果更新中断或检查失败，应用继续使用旧环境。照常启动应用，或再点一次 **Update**。
+- 使用 AMD 显卡的 Linux 还有第二个环境 `preparer_env`，供 Preparer 使用。更新会在更换应用之后，用同样的方式更换它。如果这一步失败，应用仍能正常使用，Preparer 继续使用旧环境。旧环境保留在 `.preparer_env-previous`，直到下一次更新。安装旧版本的应用之前，请把这个环境也换回旧环境：删除 `preparer_env`，再把 `.preparer_env-previous` 改名为 `preparer_env`。
+- 这次更新最多下载 5 GB；在使用 AMD 显卡的 Linux 上最多下载 8 GB。所需的可用磁盘空间比 `app/env` 和 `preparer_env` 占用的总和多 20%。空间不够时，更新会保留当前的 Python，并告诉你需要多少空间。
+- 你的书、声音和设置不在这个环境里，不受影响。
+- 旧环境保留在 `app/.env-previous`，直到下一次更新。要换回旧环境，先停止应用，删除 `app/env`，再把 `app/.env-previous` 改名为 `app/env`。安装旧版本的应用之前，请先换回旧环境，因为旧版本无法在 Python 3.14 上安装。之后的 **Update** 会再次换成新的 Python。要继续使用旧 Python 30 天，请先创建一个名为 `app/.env-wait` 的空文件。
+- 如果旧环境能使用 GPU 或 `llama_cpp`，而新环境不能，应用会保留旧环境。之后的更新会等 30 天再重试。如果旧环境使用 Python 3.10 或 3.11，同一次更新会先用 Python 3.12 和旧版 PyTorch 再试一次，这可能需要重新下载 PyTorch。
+- 你自己装在 `app/env` 里的软件包不会出现在新环境里。更新后请重新安装。
+- 新的 Python 在应用的 `.python` 文件夹里。不要删除这个文件夹。
+
+如果全新安装时检查失败，安装器会用 Python 3.12 和旧版 PyTorch 再试一次。在 Intel 芯片的 Mac 上，第二次使用的版本与第一次相同。
+
+如果你在 Windows 上没有用 Pinokio 安装，请看[换到 Python 3.14 的命令](README.md#windows-without-pinokio-move-to-python-314)（英文）。`git pull` 之后，应用仍能用 Python 3.10 和 3.11 启动，但这两个版本已不再测试，也不再受支持。2027年2月28日之后发布的版本可能需要 Python 3.12 或更高版本。
+
+以后每次 `git pull` 之后，请停止应用，再运行[同一节末尾的更新命令](README.md#windows-without-pinokio-move-to-python-314)（英文）。
 
 ### 方式 B：Google Colab（无需安装）
 

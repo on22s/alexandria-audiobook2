@@ -43,7 +43,7 @@ from functools import cache, partial
 import hashlib
 from html import unescape
 import io
-from itertools import zip_longest
+from itertools import pairwise, zip_longest
 import json
 import posixpath
 import re
@@ -3614,7 +3614,7 @@ def validate_epub_readaloud(archive_bytes):
         if _parse_clock_ms(unrefined[0].text or '') != sum(per_smil_ms.values()):
             raise ValueError("Built EPUB publication duration must equal overlay sum.")
         clip_events.sort(key=lambda row: (row[0], row[1], row[2]))
-        for prev, cur in zip(clip_events, clip_events[1:]):
+        for prev, cur in pairwise(clip_events):
             if cur[0] == prev[0]:
                 continue
             if cur[1] < prev[2]:

@@ -131,18 +131,23 @@ module.exports = {
     }
 
     // STATE: INSTALLED
+    // An update that stops while it builds a new environment leaves app/env as it was.
+    const moving = info.exists("app/.env-next")
+    const ready = bundledWhisper || moving
+    // The Preparer comes last, when the app and its Whisper are complete.
+    const preparing = bundledWhisper && info.exists(".preparer_env-next")
     const repair = {
       icon: "fa-solid fa-triangle-exclamation",
-      text: "Repair bundled Whisper installation",
+      text: moving ? "Finish the Python update" : preparing ? "Finish installing the Preparer" : "Repair bundled Whisper installation",
       href: "install.js"
     }
     const start = {
-      default: bundledWhisper,
+      default: ready,
       icon: "fa-solid fa-power-off",
       text: "Start",
       href: "start.js"
     }
-    return [...(bundledWhisper ? [start, repair] : [repair, start]), {
+    return [...(ready ? [start, repair] : [repair, start]), {
       icon: "fa-solid fa-flask",
       text: "Run Stage 4 Checkpoint",
       href: "run_stage4_checkpoint.js"

@@ -1514,6 +1514,33 @@
             if (element && element.textContent !== text) { element.textContent = text; }
         }
 
+        // The answer of the server, so that a change of the language can write the texts again.
+        let _unsupportedPython = null;
+        // Once closed, the notice stays closed until the page loads again or the user clicks the badge.
+        let _unsupportedPythonShown = false;
+        function renderUnsupportedPython() {
+            const notice = document.getElementById('unsupported-python-banner'), badge = document.getElementById('unsupported-python-badge');
+            if (!badge) { return; }
+            // A server from before the update gives no day. After its restart it does.
+            badge.hidden = !_unsupportedPython?.last_day;
+            if (badge.hidden) { notice.style.display = 'none'; return; }
+            // The day has no time, so it is formatted in UTC. West of Greenwich, local time would give the day before.
+            const lastDay = dateStyle => new Intl.DateTimeFormat(getIntlUiLocale(), {dateStyle, timeZone: 'UTC'}).format(new Date(_unsupportedPython.last_day));
+            applySystemStatusText('unsupported-python-text', t('safety.shell.unsupported_python', 'Alexandria runs on Python {version} here, which is no longer tested or supported. The version that you have now keeps working. Only an update after {last_day} may need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.', {..._unsupportedPython, last_day: lastDay('long')}));
+            applySystemStatusText('unsupported-python-badge-text', t('safety.shell.unsupported_python_badge', 'Python {version}: updates until {last_day}', {..._unsupportedPython, last_day: lastDay('medium')}));
+            if (!_unsupportedPythonShown) {
+                _unsupportedPythonShown = true;
+                notice.style.display = 'block';
+            }
+        }
+
+        function openUnsupportedPythonNotice() {
+            const notice = document.getElementById('unsupported-python-banner');
+            notice.style.display = 'block';
+            // It is above the bar with the badge, so it can open out of view.
+            notice.scrollIntoView({block: 'nearest'});
+        }
+
         let _systemStatsPending = false;
         async function updateSystemStats() {
             if (_systemStatsPending) { return; }
@@ -1529,6 +1556,8 @@
                     ? t('core.system.build', 'build {revision}', {revision: runtime.short_revision})
                     : t('core.system.build-unknown', 'build unknown'));
                 checkStaleBuild(runtime.short_revision);
+                _unsupportedPython = stats.unsupported_python;
+                renderUnsupportedPython();
                 const packageVersions = Object.entries(runtime.packages || {})
                     .filter(item => item[1])
                     .map(item => `${item[0]} ${item[1]}`)

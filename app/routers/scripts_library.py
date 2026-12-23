@@ -44,6 +44,7 @@ from project_scope_exports import (PUBLICATIONS_FILE,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
 from review_script import _checkpoint_path, clear_checkpoint
+from link_check import is_link_or_junction
 from completed_review_receipt import get_review_receipt_path
 from generate_script import get_generation_checkpoint_path, get_generation_quality_path
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
@@ -171,7 +172,7 @@ def _discard_another_book_proposals():
     """
     path = os.path.join(DATA_DIR, TRANSLATION_PROPOSALS_DIR)
     try:
-        if os.path.islink(path) or os.path.isfile(path):
+        if is_link_or_junction(path) or os.path.isfile(path):
             os.unlink(path)
         elif os.path.isdir(path):
             shutil.rmtree(path)

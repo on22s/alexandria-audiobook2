@@ -798,10 +798,11 @@ class ReviewTests(unittest.TestCase):
     # The same for libraries, as "code: what it changes".
     LIBRARY_CHANGES = {
         'Adds a folder of this repository to the places that Python imports from': (
-            'alexandria_alignment._ensure_head_body_decision: sys.path', 'alexandria_run_manifest.run_phase_with_lock: sys.path',
+            'alexandria_alignment._ensure_head_body_decision: sys.path',
+            'alexandria_run_manifest._ensure_app_modules_importable: sys.path',
             'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
-            'repair_voice_config.<import>: sys.path', 'training_preflight.<import>: sys.path',
-            'voice_reference.<import>: sys.path'),
+            'repair_voice_config.<import>: sys.path', 'repair_voice_config.main: sys.path',
+            'training_preflight.<import>: sys.path', 'voice_reference.<import>: sys.path'),
         'Changes how a crash is printed': (
             'review_script.<import>: _startup_sys.excepthook', 'review_startup.install_path_free_excepthook: sys.excepthook'),
         'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
@@ -811,6 +812,8 @@ class ReviewTests(unittest.TestCase):
             'epub_readaloud._repair_recovered_nav_links: ET.SubElement().text',
             'epub_readaloud.build_epub_readaloud: ET.SubElement().text'),
         'Starts the web server, after every import': ('app.<import>: uvicorn.run()',),
+        'Gives os.stat, os.lstat and os.fstat on Windows the volume number and creation time of Python 3.10': (
+            'windows_file_identity.ensure_windows_file_identity: os.computed',),
     }
     # Importing these changes no other library.
     LIBRARIES = WEB_LIBRARIES | {
@@ -913,10 +916,13 @@ class RenderTrace:
     """Record which app code runs while a render is active."""
 
     AUDIO_TYPES = ('AudioSegment', 'Tensor', 'array', 'memoryview', 'ndarray')
+    # They run in place of os.stat, os.lstat and os.fstat on Windows, and change only a volume number and a time.
+    FILE_CALLS = {'windows_file_identity._KeptCall', 'windows_file_identity.get_kept_stat_result',
+                  'windows_file_identity.get_kept_volume_number'}
 
     def __init__(self):
         self.covered = set(get_app_code().found)
-        self.outside = get_app_code().boundaries | identity._LOG_TEXT_HELPERS | {'an import'}
+        self.outside = get_app_code().boundaries | identity._LOG_TEXT_HELPERS | self.FILE_CALLS | {'an import'}
         self.keys = {}
         self.ran = set()
         self.escaped = {}      # code outside the identity -> the covered code that ran it
@@ -1017,6 +1023,14 @@ class RenderTraceTests(unittest.TestCase):
                 self.assertLessEqual(set(identity._ENTRY_POINTS), trace.ran)
                 self.assertEqual({}, escaped)
                 self.assertEqual(set(), trace.samples)
+
+    def test_a_render_with_the_replaced_file_calls_of_windows_runs_only_covered_code(self):
+        from tests.test_windows_file_identity import SimulatedWindows
+        with SimulatedWindows(with_own_numbers=True):
+            trace, escaped = self.trace_renders('custom')
+        self.assertLessEqual(RenderTrace.FILE_CALLS, {key.removesuffix('.__call__') for key in trace.ran})
+        self.assertEqual({}, escaped)
+        self.assertEqual(set(), trace.samples)
 
     def test_the_trace_reports_code_that_the_identity_misses(self):
         missed = 'speech_text.verbalize_symbols'

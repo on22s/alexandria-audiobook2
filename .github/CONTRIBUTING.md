@@ -114,6 +114,7 @@ from books the project has no right to republish.
 Linux unit shard `1/6` runs ty on the files listed in [ty-pilot.toml](../tools/typecheck/ty-pilot.toml).
 A type error fails the shard and the aggregate `test` check.
 The test requirements in `app/requirements-test.txt` provide `uvx`.
+The external TTS tests also need `python -m pip install --no-deps -r app/requirements-test-gradio.txt`. Without `--no-deps`, that command replaces Pillow with an older version.
 With the app environment active, run this command from the repository root.
 
 ```bash
@@ -164,6 +165,7 @@ Agents write and review most changes in this repository, and yours are welcome. 
 - Find the cause. Read the code that calls the function before you change it.
 - Change as little as you can. Don't rename, reformat, or tidy code that the fix doesn't need.
 - Don't remove or loosen a limit, a retry, or a check. If one is in your way, ask on the issue.
+- Up to and including February 28, 2027, write code that Python 3.10 can run, and keep the app starting on Python 3.10 and 3.11 ([#3923](https://github.com/on22s/alexandria-audiobook2/issues/3923)).
 - Try the cases next to the bug: empty text, other languages, a damaged file, a cancelled run, and a book that was started before the update.
 - Think of the person who listens to the audiobook. Never lose a voice, a script, or finished audio without a message.
 

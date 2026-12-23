@@ -1,4 +1,10 @@
 app/env/
+app/.env-next/
+app/.env-previous/
+.python/
+preparer_env/
+.preparer_env-next/
+.preparer_env-previous/
 app/uploads/
 app/config.json
 app/flash-attention/

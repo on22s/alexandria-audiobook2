@@ -1,4 +1,5 @@
 """Actual cast match/apply handlers retain request, cast and book ownership."""
+import json
 from pathlib import Path
 import subprocess
 import unittest
@@ -6,6 +7,14 @@ SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
 
 
 class CastApplyContextJsTests(unittest.TestCase):
+    def test_both_dialogs_say_that_saved_voices_stay(self):
+        source = SOURCE.read_text(encoding='utf-8')
+        catalog = json.loads((SOURCE.parent.parent / 'i18n/ui.en.json').read_text(encoding='utf-8'))
+        for key in ('safety.voice.cast_apply_note2', 'safety.voice.cast_bulk_note2'):
+            with self.subTest(key):
+                self.assertIn('Their saved candidates are kept', catalog[key])
+                self.assertIn(f't(\'{key}\', "{catalog[key]}")', source)
+
     def test_stale_matches_and_old_panel_submission_are_refused(self):
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');

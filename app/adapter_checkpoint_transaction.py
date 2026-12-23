@@ -18,6 +18,7 @@ from adapter_publication import (CHECKPOINT_SWAP_JOURNAL, get_adapter_bundle_sha
                                  get_adapter_publication_recovery_command, get_adapter_publication_owner,
                                  save_adapter_publication_bytes, sync_adapter_directory,
                                  sync_adapter_tree)
+from link_check import is_link_or_junction
 from lora_evidence import GENERATION_FILES, get_adapter_generation_sha256, get_file_sha256
 from utils import file_lock
 from voice_manifest import get_resolved_adapter_path_locked
@@ -33,7 +34,7 @@ def get_adapter_checkpoint_journal(adapter_dir):
 
 def _get_adapter_path(adapter_dir):
     adapter = Path(os.path.abspath(adapter_dir))
-    if adapter.is_symlink() or not adapter.parent.is_dir() or adapter.name in ('', '.', '..'):
+    if is_link_or_junction(adapter) or not adapter.parent.is_dir() or adapter.name in ('', '.', '..'):
         raise ValueError('Unsafe adapter checkpoint directory')
     if adapter.exists() and not adapter.is_dir():
         raise ValueError('Adapter checkpoint must be a directory')
@@ -53,7 +54,7 @@ def _save_journal(adapter, data):
 
 
 def _require_bundle(path, digest):
-    if path.is_symlink() or not path.is_dir() or get_adapter_bundle_sha256(path) != digest:
+    if is_link_or_junction(path) or not path.is_dir() or get_adapter_bundle_sha256(path) != digest:
         raise ValueError('Adapter generation is missing or changed; recovery evidence retained')
 
 
@@ -100,7 +101,7 @@ def recover_adapter_checkpoint_locked(adapter_dir):
         return False
     if journal.is_symlink():
         raise ValueError('Unsafe adapter checkpoint journal')
-    data = json.loads(journal.read_text())
+    data = json.loads(journal.read_text(encoding='utf-8'))
     if not isinstance(data, dict):
         raise ValueError('Invalid adapter checkpoint journal')
     name = data.get('workspace')
@@ -112,7 +113,7 @@ def recover_adapter_checkpoint_locked(adapter_dir):
             or (data['existed'] and not re.fullmatch(r'[0-9a-f]{64}', str(data.get('old_sha256'))))):
         raise ValueError('Invalid adapter checkpoint journal')
     workspace = adapter.parent / name
-    if workspace.is_symlink():
+    if is_link_or_junction(workspace):
         raise ValueError('Unsafe adapter recovery workspace')
     manifest = _get_checkpoint_manifest(adapter, workspace, data)
     if data['phase'] in ('committed', 'recovered'):
@@ -127,12 +128,12 @@ def recover_adapter_checkpoint_locked(adapter_dir):
     if not workspace.is_dir():
         raise ValueError('Adapter recovery workspace is missing')
     prepared = workspace / 'prepared'
-    if prepared.exists() or prepared.is_symlink():
+    if prepared.exists() or is_link_or_junction(prepared):
         _require_bundle(prepared, data['new_sha256'])
     previous, rejected = workspace / 'previous', workspace / 'rejected'
-    if rejected.exists() or rejected.is_symlink():
+    if rejected.exists() or is_link_or_junction(rejected):
         _require_bundle(rejected, data['new_sha256'])
-    if previous.exists() or previous.is_symlink():
+    if previous.exists() or is_link_or_junction(previous):
         if not data['existed']:
             raise ValueError('Unexpected original adapter generation')
         _require_bundle(previous, data['old_sha256'])
@@ -187,7 +188,7 @@ def validate_adapter_checkpoint_generation(adapter_dir):
         if path.is_symlink() or not path.is_file():
             raise ValueError('Adapter serving artifact must be a regular file: ' + filename)
     validate_adapter_artifacts(str(adapter), require_training_meta=True)
-    meta = json.loads((adapter / 'training_meta.json').read_text())
+    meta = json.loads((adapter / 'training_meta.json').read_text(encoding='utf-8'))
     json.dumps(meta, allow_nan=False)
     if meta.get('checkpoint_sha256') != get_file_sha256(str(adapter / 'adapter_model.safetensors')):
         raise ValueError('Adapter metadata does not identify its weights')
@@ -281,7 +282,7 @@ def apply_adapter_checkpoint_locked(adapter_dir, writer, manifest_entries=None):
         sync_adapter_tree(str(prepared))
         if existed:
             _require_bundle(adapter, old_digest)
-        elif adapter.exists() or adapter.is_symlink():
+        elif adapter.exists() or is_link_or_junction(adapter):
             raise ValueError('Adapter target appeared during staging')
         data = {'version':1, 'adapter':adapter.name, 'workspace':workspace.name,
                 'phase':'publishing', 'existed':existed, 'old_sha256':old_digest,

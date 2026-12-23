@@ -14,6 +14,7 @@ from audio_take_history import _ensure_plain_path, _version
 from editor_poll_snapshot import get_snapshot_digest
 from export_file_io import PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL
 from project_scope_files import capture_scope_file
+from windows_read_only_file import unlink_read_only_file
 
 LEGACY_EXPORTS = ('cloned_audiobook.mp3', 'audiobook.m4b', 'audacity_export.zip', 'chapter_exports')
 SAVED_BOOK_FILE_REMOVALS = LEGACY_EXPORTS[:-1]
@@ -1180,7 +1181,7 @@ def _remove_publication_backup(root, name, sha256, expected=None, *, allow_hardl
             and not _match_proof(proof, _get_version_after_rename(expected))):
         raise ValueError('Export backup changed outside publication.')
     _require_publication_version(root, name, proof, allow_hardlinks=allow_hardlinks)
-    (root / name).unlink()
+    unlink_read_only_file(root / name)
 
 
 def _confirm_single_export_commit(root, record):
@@ -1224,7 +1225,7 @@ def recover_publication_journal(root):
             # A copy still present was proven before any rollback mutation.
             if plan[2] == 'keep' and plan[1] is not None:
                 _require_publication_version(root, record['backup'], plan[1])
-                backup.unlink()
+                unlink_read_only_file(backup)
             sync_parent_directory(root, target_name)
             sync_parent_directory(root)
             (root / PUBLICATION_JOURNAL).unlink()
@@ -1243,7 +1244,7 @@ def recover_publication_journal(root):
         if new_ledger or target is None or not target.is_file():
             os.replace(backup, target)
         else:
-            backup.unlink(missing_ok=True)
+            unlink_read_only_file(backup, missing_ok=True)
     elif (not record['prior_existed'] and target.is_file()
             and ledger_changed and target_proof is not None
             and target_proof['sha256'] == record['staged_sha256']):
@@ -1290,7 +1291,7 @@ def get_saved_book_rollback_receipts(root, rows, target_versions):
     state, _ = _read_export_fence(root)
     records = read_publication_receipts(root)
     eligible = {}
-    for row, version in zip(rows, target_versions):
+    for row, version in zip(rows, target_versions, strict=True):
         name = row['path']
         if name in SAVED_BOOK_FILE_REMOVALS and row['existed'] and row['new_sha256'] is None:
             receipt = _current_publication(root, root / name, state, records, name,

@@ -12,6 +12,10 @@ import threading
 import time
 import weakref
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
+
 _stages = weakref.WeakSet()
 _stages_lock = threading.RLock()
 
@@ -155,7 +159,7 @@ class OwnedSourceUploadStage:
         self._guard = WindowsBookRoot(self.directory, self._root_identity)
         self._guard.__enter__()
         for _ in range(64):
-            path = self.directory / ('.source-upload-' + secrets.token_hex(16) + '.part')
+            path = self.directory / ('.source-upload-' + secrets.token_hex(8) + '.part')
             handle = self._api.CreateFileW(str(path), 0xC0010080, 1, None, 1, 0x00200000, None)
             if handle != ctypes.c_void_p(-1).value:
                 self._accounting_name = path.name

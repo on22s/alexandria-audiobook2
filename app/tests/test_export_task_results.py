@@ -134,7 +134,7 @@ class ExportTaskResultTests(unittest.TestCase):
                     self.assertEqual([chapter['file']], [path.name for path in files])
 
     def test_native_http_success_failure_exception_and_cancellation_have_results(self):
-        cases=[(True,'No complete keyword','done'),(False,'Export complete: deliberately misleading','failed'),(False,'Export cancelled','cancelled'),(RuntimeError('<script>encoding error</script>'),None,'failed')]
+        cases=[(True,'No complete keyword','done'),(False,'Export complete: deliberately misleading','failed'),(False,'Export cancelled','cancelled'),(RuntimeError('<script>encoding error<script>'),None,'failed')]
         with self.fixture() as (_,states,client):
             for task,route,method in [('audacity_export','/api/export_audacity','export_audacity'),('m4b_export','/api/merge_m4b','merge_m4b'),('chapter_export','/api/export_chapters','export_chapters')]:
                 for success,message,status in cases:

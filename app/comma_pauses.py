@@ -13,6 +13,7 @@ over many commas (a voice, a book), never a verdict on one line. English only
 (whisper.cpp Small.en). A clip whose timing is refused is recorded as refused,
 never as a pause of 0 or as a pass.
 """
+from itertools import pairwise
 import re
 import tempfile
 
@@ -47,7 +48,7 @@ def get_mark_pauses(db, text, spans):
     """
     reach = int(round(WINDOW_S / FRAME_S))
     pauses = []
-    for before, after in zip(spans, spans[1:]):
+    for before, after in pairwise(spans):
         between = text[before["to"]:after["from"]]
         mark = MID_LINE_MARK.search(between)
         if not mark:
@@ -66,7 +67,7 @@ def has_mid_line_mark(text):
     """Whether `text` has a mark get_mark_pauses would measure, between two words."""
     from word_timing import get_word_tokens
     words = get_word_tokens(text)
-    return any(MID_LINE_MARK.search(text[before[2]:after[1]]) for before, after in zip(words, words[1:]))
+    return any(MID_LINE_MARK.search(text[before[2]:after[1]]) for before, after in pairwise(words))
 
 
 def get_clip_comma_pauses(audio_path, text, runtime):

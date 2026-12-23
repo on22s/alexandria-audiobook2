@@ -8452,7 +8452,10 @@
                     cast: window._selectedCast || null, suggestions: pending,
                 });
                 if (!result) { return; }
-                Object.values(snapshots).forEach(snapshot => snapshot.reconcile());
+                (result.warnings || []).forEach(warning => showToast(warning, 'warning', 10000));
+                Object.entries(snapshots).forEach(([name, snapshot]) => {
+                    if (!result.applied || result.applied.includes(name)) { snapshot.reconcile(); }
+                });
                 await loadCastLibrary();
                 await loadVoices();
             } catch (e) {
@@ -8761,7 +8764,7 @@
             panel.innerHTML = `
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.apply-heading', 'Apply "{cast}" to this book', {cast: context.cast}))}</div>
-                    <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_apply_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_apply_note2', "rows are fuzzy guesses — confirm or change the target. Applying overwrites those characters' current voices."))}</div>
+                    <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_apply_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_apply_note2', "rows are fuzzy guesses — confirm or change the target. Applying replaces those characters' voices. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
@@ -8889,7 +8892,7 @@
             panel.innerHTML = `
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(res.book_count === 1 ? t('voice.cast.bulk-match-heading.one', 'Apply "{cast}" to {count} selected book', {cast: window._selectedCast, count: res.book_count}) : t('voice.cast.bulk-match-heading.many', 'Apply "{cast}" to {count} selected books', {cast: window._selectedCast, count: res.book_count}))}</div>
-                    <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_bulk_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_bulk_note2', "rows are fuzzy guesses — confirm or change the target. Each book only receives entries for characters that appear in it; applying overwrites those characters' current voices in that book's saved config."))}</div>
+                    <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_bulk_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_bulk_note2', "rows are fuzzy guesses — confirm or change the target. Each book only receives entries for characters that appear in it. Applying replaces those characters' voices in that book's saved config. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
@@ -9399,7 +9402,7 @@
                 // re-send the pre-ACK value (including drafts captured
                 // while the strategy POST was in flight) and silently
                 // revert the acknowledged strategy.
-                for (const key of ['type', 'voice', 'character_style', 'default_style', 'seed', 'ref_audio', 'ref_text', 'adapter_id', 'adapter_path', 'description', 'members', 'alias_of', 'ready', 'narrator_strategy']) {
+                for (const key of [...getVoiceFormKeys('design'), 'alias_of', 'ready', 'narrator_strategy']) {
                     delete preserved[key];
                 }
                 config[name] = { ...preserved, ...config[name], seed: String(card.querySelector('.voice-seed')?.value ?? metadata.seed ?? config[name].seed).trim() || "-1" };
@@ -9418,6 +9421,19 @@
                   if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
                       delete config[name].adapter_generation_sha256;
                   } }
+                // A voice that nobody edited stays as it is saved. The page writes some values in another
+                // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
+                // (#3674). After an edit the page's values count until the next redraw, because an edit
+                // that was saved and then undone has to be saved again.
+                if (!card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name])) {
+                    for (const key of getVoiceFormKeys(type)) {
+                        delete config[name][key];
+                        // A save replaces a whole state version, so that one carries its saved values.
+                        if (card.dataset.version) { config[name][key] = metadata[key]; }
+                    }
+                } else {
+                    card.dataset.voiceEdited = '1';
+                }
             });
             const merged = Object.create(null);
             cards.forEach(card => {
@@ -9428,7 +9444,7 @@
                 if (!card.dataset.version) { return; }
                 const name = card.dataset.voice;
                 const fields = config[getVoiceCardKey(card)];
-                fields.description = getVoiceCardDescription(card);
+                fields.description ??= getVoiceCardDescription(card);
                 delete fields.alias_of;
                 const metadata = getVoiceCardMetadata(card);
                 // Pending cards must not become generated voices merely by rendering.
@@ -9438,6 +9454,28 @@
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
             return merged;
+        }
+
+        // The fields that make a card's voice. Only Voice Design speaks its description.
+        function getVoiceFormKeys(type) {
+            return ['type', 'voice', 'character_style', 'default_style', 'seed', 'ref_audio', 'ref_text',
+                'adapter_id', 'adapter_path', 'members', ...(type === 'design' ? ['description'] : [])];
+        }
+
+        // Does the card show the voice that is saved? The page shows no value as '' (no seed as -1), a
+        // number as text, two lines as one, a preset's old default_style as its style, and ensemble
+        // members in script order. A saved value that cannot be rendered or shown (an empty seed or
+        // adapter path, no preset name, a member who left the book) is not the one on the card.
+        function isSavedVoiceShown(saved, shown) {
+            const getText = value => String(value ?? '').replace(/[\r\n]/g, '');
+            const getMembers = value => JSON.stringify([...new Set(value)].sort());
+            const voice = {...saved, type: saved.type || 'custom'};
+            if (voice.type === 'custom') { voice.character_style ||= voice.default_style; }
+            return getVoiceFormKeys(shown.type).filter(key => key in shown).every(key => {
+                if (key === 'seed') { return String(voice.seed === undefined ? -1 : voice.seed) === shown.seed; }
+                if (key === 'members') { return Array.isArray(voice.members) && getMembers(voice.members) === getMembers(shown.members); }
+                return getText(voice[key]) === getText(shown[key]);
+            });
         }
 
         function onVoiceReadyChange(box) {

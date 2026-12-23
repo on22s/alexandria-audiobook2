@@ -11,7 +11,7 @@
 #   app/env/bin/python -m pip install -r app/requirements-mutation.txt
 #
 # mutmut 2.4.5 itself declares Python >=3.7, but the pinned click==8.4.1 and
-# transitive pony>=0.7.20 require Python >=3.10 (CI and app/env are 3.10.20).
+# transitive pony>=0.7.20 require Python >=3.10.
 # All dependencies are pure Python (click, parso, pony, toml, glob2, junit-xml).
 mutmut==2.4.5
 

@@ -78,6 +78,16 @@ class ConfigTests(unittest.TestCase):
                     loaded["changed"] = True
                     self.assertEqual(expected, config_settings.load_app_config(str(path)))
 
+    def test_an_update_never_starts_from_settings_that_could_not_be_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp, 'config.json')); Path(path).write_text('{"tts": {"language": "German"}}')
+            with patch.object(config_settings, 'open', side_effect=PermissionError(13, 'Access is denied', path),
+                              create=True):
+                self.assertEqual({}, config_settings.load_app_config(path))
+                with self.assertRaises(ValueError) as refused:
+                    config_settings.load_app_config(path, for_update=True)
+            self.assertNotIn(tmp, str(refused.exception))
+
     def test_presegment_quotes_bool_loads_as_the_three_way_mode(self):
         """The pass-1 knob was a bool until 2026-09-18. A saved config keeps
         its meaning (True was the automatic rule, False was always-the-model),

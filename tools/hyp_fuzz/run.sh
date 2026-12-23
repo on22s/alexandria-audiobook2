@@ -13,11 +13,11 @@
 #         the budget, then replays (below). Nothing is written to the repository.
 # replay: replays RUN_DIR's saved example database with pytest (no new examples),
 #         records each shrunk failing example, calls the same example under app/env
-#         (Python 3.10, the CI Hypothesis version) and writes report.md. A copy of
+#         (the CI Hypothesis version) and writes report.md. A copy of
 #         the database is used, so a stored failure can be replayed any number of times.
 #
 # HypoFuzz needs Hypothesis >= 6.171, which needs Python >= 3.11, so the fuzz venv is
-# separate from app/env: Python 3.11 from app/requirements-hypfuzz.txt, built once
+# separate from app/env: Python 3.12 from app/requirements-hypfuzz.txt, built once
 # under /var/tmp. Never install this into app/env (6.171+ changes the derandomized
 # examples the CI profile draws, see #3413).
 #
@@ -166,11 +166,11 @@ ensure_venv() {
   if [ -f "$VENV/.aa2-hypfuzz-complete" ]; then
     return 0
   fi
-  command -v uv >/dev/null || die "uv is required to build the Python 3.11 fuzz venv"
+  command -v uv >/dev/null || die "uv is required to build the Python 3.12 fuzz venv"
   log "building fuzz venv $VENV"
   rm -rf -- "$VENV"
   mkdir -p "$VENV_ROOT"
-  nice -n 19 uv venv -q --python 3.11 "$VENV"
+  nice -n 19 uv venv -q --python 3.12 "$VENV"
   VIRTUAL_ENV="$VENV" nice -n 19 uv pip install -q -r "$REQUIREMENTS"
   "$VENV/bin/hypothesis" --version >/dev/null
   printf '%s\n' "$digest" > "$VENV/.aa2-hypfuzz-complete"

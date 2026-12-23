@@ -18,7 +18,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                 checked.append(path.name)
         self.assertIn("eslint.yml", checked)
         self.assertIn("ruff.yml", checked)
-        self.assertEqual(13, len(checked))
+        self.assertEqual(15, len(checked))
         manual = (ROOT / '.github/workflows/windows-export-staging-evidence.yml').read_text(encoding='utf-8')
         self.assertRegex(manual, r'(?m)^  workflow_dispatch:')
         self.assertNotRegex(manual, r'(?m)^  (pull_request|merge_group):')
@@ -36,6 +36,25 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                                     for line in references), references)
         workflow = (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8')
         self.assertIn("github.event_name == 'merge_group'", workflow)
+
+    def test_the_oldest_python_runs_every_job_too(self):
+        workflows = ROOT / '.github/workflows'
+        tests = (workflows / 'tests.yml').read_text(encoding='utf-8')
+        versions = re.findall(r'(?m)^\s+python-version: (.+)$', tests)
+        self.assertEqual({"${{ inputs.python_version || '3.14' }}"}, set(versions))
+        self.assertIn('python_version:\n        type: string\n        default: "3.14"\n', tests)
+        caller = (workflows / 'oldest-python.yml').read_text(encoding='utf-8')
+        # The job name keeps these checks apart from the required ones, and main always runs them.
+        self.assertRegex(caller, r'\n  oldest-python:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"\n(?!    )')
+        self.assertIn('\n  push:\n    branches: [main]\n', caller)
+        self.assertIn('\npermissions:\n  contents: read\n', caller)
+        self.assertRegex(caller, r"\nconcurrency:\n  group: oldest-python-\$\{\{ github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.ref != 'refs/heads/main' \}\}\n")
+        # A renamed file would leave its pattern behind, and the run would stop without a message.
+        watched = re.findall(r'(?m)^      - (\S+)$', caller)
+        self.assertLessEqual({'app/requirements*.txt', 'app/take_code_identity.py', 'install.js', 'python_environment.js', 'torch.js'}, set(watched))
+        self.assertIn('app/windows_file_identity.py', watched)
+        for pattern in watched:
+            self.assertTrue(list(ROOT.glob(pattern)), pattern)
 
     def test_matrix_checks_have_unambiguous_names(self):
         names = []

@@ -8,8 +8,12 @@ starlette==1.3.1
 uvicorn==0.54.0
 pydantic==2.14.1
 pydub==0.25.1
+# pydub needs audioop, which Python 3.13 removed.
+audioop-lts==0.2.2; python_version >= "3.13"
 # Validate uploaded M4B cover bytes before replacing the current cover.
-Pillow==12.3.0
+# Pillow 13 needs Python 3.11.
+Pillow==12.3.0; python_version < "3.11"
+Pillow==13.0.0; python_version >= "3.11"
 requests==2.34.2
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
@@ -18,13 +22,20 @@ httpx2>=2.12.0,<3
 # imports them itself. httpx2 pins the exact httpcore2 it needs.
 httpcore2>=2.12.0,<3
 h11>=0.16
-# qwen-tts pulls in gradio unpinned, and each gradio release pins one exact
-# gradio_client. Pin both, as the pair gradio declares, so neither drifts (#2710).
-# gradio 6.18.0+ needs huggingface-hub>=1.2, which transformers==4.57.3 refuses.
-gradio==6.17.3
+# The client for external TTS servers. requirements-test-gradio.txt has the
+# server that belongs to it (#2710).
 gradio_client==2.5.0
+# qwen-tts 0.1.1 asks for gradio, which only its demo page uses, and gradio keeps
+# Pillow below 13. So install qwen-tts with --no-deps. These four are what it also
+# needs and no other line names. accelerate has the version that it asks for.
+accelerate==1.12.0
+einops
+onnxruntime
+sox
 soundfile==0.14.0
-numpy==2.2.6
+# 2.2.6 has no build for Python 3.14, and 2.3.5 none for Python 3.10.
+numpy==2.2.6; python_version < "3.14"
+numpy==2.3.5; python_version >= "3.14"
 # Exact word-level edit alignment without repetitive-book SequenceMatcher scans.
 rapidfuzz==3.14.5
 librosa==0.11.0
@@ -64,7 +75,8 @@ mutagen==1.47.0
 # Dependency parse for Auto quote roles (#2625): a role decided before Pass 2
 # stands only when the hand-written rules and this parse pick the same matrix
 # report verb. Without it, every such line is left to Pass 2.
-spacy==3.8.14
+spacy==3.8.14; python_version < "3.14"
+spacy==3.8.16; python_version >= "3.14"
 en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 
 # Security floors for transitive dependencies (published advisories fixed in
@@ -88,5 +100,5 @@ setuptools>=84.1.0
 # ALEXANDRIA_ABS_API_KEY env fallback only) when it is missing, so the app
 # still starts without it — but delivery config must not be assumed usable.
 keyring>=24.3.0
-# Seekable, pre-write bounded muxing for mixed M4B delivery (Python 3.10).
+# Seekable, pre-write bounded muxing for mixed M4B delivery.
 av==17.0.0

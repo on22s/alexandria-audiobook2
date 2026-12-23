@@ -558,7 +558,7 @@ class BusyStoreTests(unittest.TestCase):
                     check_refusal(kind)
                     self.assertEqual(content, config.read_text())
             with self.subTest(content='deeply nested'):
-                config.write_text('[' * 200000 + ']' * 200000)
+                config.write_text('[' * 1000000 + ']' * 1000000)
                 check_refusal(RecursionError)
             config.write_bytes(original)
             scripts = str(root / 'scripts')

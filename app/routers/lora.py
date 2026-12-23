@@ -24,6 +24,7 @@ from config_settings import load_app_config
 
 from dataset_publication import apply_dataset_publication
 from dataset_metadata import get_dataset_metadata, require_dataset_wav
+from link_check import is_link_or_junction
 from book_state_transaction import ensure_book_state
 from voice_storage import _lock_voice_library, translate_book_storage_errors
 from archive_utils import validate_zip_members
@@ -633,7 +634,7 @@ def _promote_lora_candidate(adapter_id: str, models_dir: str,
         _validate_candidate_name(recommended)
         retained = entry.get("evaluation_candidates") or []
         _validate_retained_candidates(retained)
-        if os.path.islink(os.path.join(adapter_dir, "candidates", recommended)):
+        if is_link_or_junction(os.path.join(adapter_dir, "candidates", recommended)):
             raise HTTPException(status_code=409, detail="Recommended candidate cannot be a symlink")
         candidate_dir = _safe_subpath(os.path.join(adapter_dir, "candidates"), recommended)
         if not os.path.isdir(candidate_dir):
@@ -965,7 +966,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         # Check if training produced an adapter
         if os.path.isdir(output_dir) and os.path.exists(os.path.join(output_dir, "training_meta.json")):
             try:
-                with open(os.path.join(output_dir, "training_meta.json"), "r") as f:
+                with open(os.path.join(output_dir, "training_meta.json"), "r", encoding="utf-8") as f:
                     meta = json.load(f)
 
                 with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):

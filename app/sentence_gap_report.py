@@ -64,6 +64,7 @@ import sys
 import tempfile
 import time
 from bisect import bisect_left, bisect_right
+from itertools import pairwise
 from numbers import Integral, Real
 from pathlib import Path
 
@@ -172,7 +173,7 @@ class GapCoordinateMap:
                 raise ValueError('Invalid insertion in coordinate map.')
             rows.append((float(at), float(length)))
         rows.sort()
-        for (a1, _), (a2, _) in zip(rows, rows[1:]):
+        for (a1, _), (a2, _) in pairwise(rows):
             if a2 < a1:
                 raise ValueError('Insertions must be ordered.')
         self.insertions = tuple(rows)

@@ -467,8 +467,14 @@ class SynthesisWorkspaceTests(unittest.TestCase):
         name,_row=self.create(windows=2);space=self.root/workspace.DIRECTORY/name
         (space/'window-0.wav').write_bytes(b'member');(space/('window-1.wav.pending.'+'e'*32)).write_bytes(b'staged')
         self.assertEqual(1,self.cleanup_idle());self.assertFalse(space.exists())
+        # The MLX writer uses eight digits (#3886); a version before that left 32.
+        name,_row=self.create(windows=2);space=self.root/workspace.DIRECTORY/name
+        (space/'window-0.wav.pending.0123abcd').write_bytes(b'staged')
+        (space/('window-1.wav.pending.'+'e'*32)).write_bytes(b'staged by an older version')
+        self.assertEqual(1,self.cleanup_idle());self.assertFalse(space.exists())
         # Lookalikes are not staging of a declared window: everything is kept.
         for odd in ('window-2.wav.pending.'+'e'*32,'window-0.wav.pending.'+'E'*32,'window-0.wav.pending.'+'e'*31,
+                    'window-0.wav.pending.'+'e'*7,'window-0.wav.pending.'+'e'*9,'window-0.wav.pending.'+'E'*8,
                     'window-0.wav.pending.'+'e'*32+'.wav','window-0.wav.tmp.'+'e'*32,'link'):
             with self.subTest(odd=odd):
                 name,_row=self.create(windows=2);space=self.root/workspace.DIRECTORY/name

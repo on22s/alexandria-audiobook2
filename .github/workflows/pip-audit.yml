@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Install pip-audit
         run: python -m pip install pip-audit==2.9.0
       - name: Audit runtime requirements
@@ -32,17 +32,18 @@ jobs:
         run: |
           set -euo pipefail
           cat .github/pip-audit-exclusions.txt
-          # Pin direct requirements first. pip-audit 2.9.0 still runs pip and
-          # includes transitive PyPI dependencies, even with --no-deps.
-          # install.js also pins Qwen TTS and CMake directly in app/env.
-          python -m pip install --dry-run --ignore-installed --no-deps --report resolved.json -r app/requirements.txt qwen-tts==0.1.1 cmake==3.31.10
+          # Resolve what install.js puts into app/env, with all dependencies.
+          # install.js adds Qwen TTS without its dependencies, so it is resolved alone.
+          # Otherwise Gradio and an older Pillow would be audited instead.
+          python -m pip install --dry-run --ignore-installed --report resolved.json -r app/requirements.txt cmake==3.31.10
+          python -m pip install --dry-run --ignore-installed --no-deps --report resolved-qwen.json qwen-tts==0.1.1
           jq -er '.install[].metadata
             | select((.name | ascii_downcase | gsub("[-_.]+"; "-")) != "en-core-web-sm")
-            | "\(.name)==\(.version)"' resolved.json > audit-pins.txt
+            | "\(.name)==\(.version)"' resolved.json resolved-qwen.json > audit-pins.txt
           # Keep all findings visible. --ignore-vuln alone matches IDs and aliases
           # across packages and versions, even after a dependency changes.
           status=0
-          python -m pip_audit --strict --no-deps --aliases -r audit-pins.txt --format json > pip-audit.json || status=$?
+          python -m pip_audit --strict --no-deps --disable-pip --aliases -r audit-pins.txt --format json > pip-audit.json || status=$?
           python tools/check_pip_audit.py .github/pip-audit-exclusions.txt pip-audit.json "$status"
       # Review the affected package and CVE aliases for reachability in AA2
       # before filing an issue or recording a reason it does not apply.

@@ -15,7 +15,7 @@ import soundfile as sf
 from adapter_checkpoint_transaction import (apply_adapter_checkpoint_locked, ensure_adapter_checkpoint,
     get_adapter_checkpoint_journal, get_adapter_generation_sha256, recover_adapter_checkpoint_locked,
     save_adapter_checkpoint, validate_adapter_checkpoint_generation)
-from adapter_publication import CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL
+from adapter_publication import CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL, get_adapter_bundle_sha256
 from lora_evidence import get_file_sha256
 from utils import file_lock
 from tests.test_support import (write_test_adapter, assert_file_lock_released,
@@ -124,6 +124,39 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             self.assertEqual('generation 2',validate_adapter_checkpoint_generation(adapter)['ref_sample_text'])
             self.assertEqual('human auxiliary evidence',(adapter/'notes'/'keep.txt').read_text())
             self.assertFalse(get_adapter_checkpoint_journal(adapter).exists());self.assertFalse(list(adapter.parent.glob('.checkpoint-generation-*')))
+
+    def test_a_voice_from_another_system_is_read_as_utf8_on_every_windows_code_page(self):
+        """Linux and macOS write the text itself, and Windows reads an unnamed encoding in its own code page (#3874)."""
+        read = Path.read_text
+        for page in ('cp1252', 'cp932'):
+            def read_in_code_page(path, encoding=None, errors=None, page=page):
+                return read(path, encoding=encoding or page, errors=errors)
+
+            for text in ('She said, \u201cStay.\u201d', '\u300c\u5f85\u3063\u3066\u300d\u3068\u5f7c\u5973\u306f\u8a00\u3063\u305f\u3002'):
+                with self.subTest(page=page, text=text), tempfile.TemporaryDirectory() as tmp:
+                    adapter = self.fixture(Path(tmp))
+                    meta = json.loads((adapter/'training_meta.json').read_bytes())
+                    (adapter/'training_meta.json').write_bytes(
+                        json.dumps({**meta, 'ref_sample_text': text}, ensure_ascii=False).encode('utf-8'))
+                    with patch.object(Path, 'read_text', read_in_code_page):
+                        self.assertEqual(text, self.get_reading(validate_adapter_checkpoint_generation, adapter)['ref_sample_text'])
+
+            with self.subTest(page=page, file='journal'), tempfile.TemporaryDirectory() as tmp:
+                adapter = self.fixture(Path(tmp)).rename(Path(tmp)/'Zo\u00eb')
+                journal, digest = get_adapter_checkpoint_journal(adapter), get_adapter_bundle_sha256(adapter)
+                journal.write_bytes(json.dumps({
+                    'version': 1, 'adapter': adapter.name, 'workspace': '.checkpoint-generation-' + 'a' * 32,
+                    'phase': 'committed', 'existed': True, 'old_sha256': digest, 'new_sha256': digest},
+                    ensure_ascii=False).encode('utf-8'))
+                with patch.object(Path, 'read_text', read_in_code_page):
+                    self.assertIs(True, self.get_reading(recover_adapter_checkpoint_locked, adapter))
+                self.assertFalse(journal.exists())
+
+    def get_reading(self, action, adapter):
+        try:
+            return action(adapter)
+        except ValueError as error:  # A decoding error is one too.
+            self.fail(f'{type(error).__name__}: {error}')
 
     def test_failed_or_incomplete_staging_preserves_original_bundle_bytes(self):
         for kind in ('writer','weights','meta','reference','link'):

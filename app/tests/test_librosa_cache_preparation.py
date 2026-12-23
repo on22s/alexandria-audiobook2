@@ -171,16 +171,21 @@ class LibrosaInstallStepTests(unittest.TestCase):
         for index, step in enumerate(steps):
             params = step.get("params", {})
             messages = params.get("message", "")
-            messages = [messages] if isinstance(messages, str) else messages
+            messages = messages.split(" && ") if isinstance(messages, str) else messages
             files = [ROOT / params.get("path", "") / message.split(" -r ")[1] for message in messages if " -r " in message]
             if any(line.startswith("librosa=") for file in files for line in file.read_text(encoding="utf-8").splitlines()):
-                following = steps[index + 1]
                 environment = (Path(params.get("path", "")) / params["venv"]).as_posix()
-                self.assertEqual({"venv": environment, "message": "python tools/prepare_librosa_cache.py"},
-                                 following["params"])
+                # Either the last command of the same step does it, or the next step.
+                following, command = step, messages[-1]
+                if " -r " in command:
+                    following, command = steps[index + 1], steps[index + 1]["params"]["message"]
+                target = following["params"]
+                self.assertEqual(environment, (Path(target.get("path", "")) / target["venv"]).as_posix())
+                self.assertEqual((ROOT / "tools/prepare_librosa_cache.py").resolve(),
+                                 (ROOT / target.get("path", "") / command.removeprefix("python ")).resolve())
                 self.assertEqual(step.get("when"), following.get("when"))
                 prepared.append(environment)
-        self.assertEqual(["app/env", "preparer_env"], prepared)
+        self.assertEqual(["app/env", "app/{{local.venv}}", "app/../preparer_env", "app/{{local.venv}}"], prepared)
 
 
 if __name__ == "__main__":

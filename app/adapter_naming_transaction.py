@@ -14,6 +14,7 @@ from adapter_publication import (
     get_adapter_checkpoint_generation_recovery_command,
     save_adapter_publication_bytes, sync_adapter_directory, sync_adapter_tree,
 )
+from link_check import is_link_or_junction
 from utils import atomic_json_write, file_lock, is_path_inside
 
 
@@ -38,13 +39,13 @@ def _get_change_path(models_dir, pair, key):
     if 'rollback_backup' in pair:
         if pair.get('delete') is not True or pair['old'] != pair['new']:
             raise ValueError('rollback backup changes must be deletions')
-        if os.path.islink(path):
+        if is_link_or_junction(path):
             raise ValueError('unsafe rollback adapter path')
         path = _get_child_path(path, 'promotion_backups')
-        if os.path.islink(path):
+        if is_link_or_junction(path):
             raise ValueError('unsafe rollback backup parent')
         path = _get_child_path(path, pair['rollback_backup'])
-        if os.path.islink(path):
+        if is_link_or_junction(path):
             raise ValueError('unsafe rollback backup path')
     return path
 
@@ -73,7 +74,7 @@ def _require_promotion_recovered(models_dir):
 
 
 def _move_bundle(source, target, digest):
-    if os.path.islink(source) or not os.path.isdir(source):
+    if is_link_or_junction(source) or not os.path.isdir(source):
         raise ValueError(f"adapter directory is missing or unsafe: {source}")
     if get_adapter_bundle_sha256(source) != digest:
         raise ValueError(f"adapter bundle changed or is corrupt: {source}")
@@ -129,7 +130,7 @@ def recover_adapter_naming_locked(models_dir, manifest_path):
     if not component.startswith(".naming-"):
         raise ValueError("invalid naming transaction workspace")
     workspace = _get_child_path(models_dir, component)
-    if os.path.islink(workspace):
+    if is_link_or_junction(workspace):
         raise ValueError("unsafe naming workspace")
     pairs = journal.get("pairs")
     if not isinstance(pairs, list) or not pairs:
@@ -148,7 +149,7 @@ def recover_adapter_naming_locked(models_dir, manifest_path):
     history = manifest_path + ".bak." + component[1:]
     if journal["phase"] not in ("committed", "recovered"):
         bundle_dir = _get_child_path(workspace, "adapters")
-        if not os.path.isdir(bundle_dir) or os.path.islink(bundle_dir):
+        if not os.path.isdir(bundle_dir) or is_link_or_junction(bundle_dir):
             raise ValueError("missing naming recovery bundles")
         original_manifest = _get_snapshot(workspace, journal, "manifest")
         original_backup = _get_snapshot(workspace, journal, "backup")
@@ -170,7 +171,7 @@ def recover_adapter_naming_locked(models_dir, manifest_path):
             staged = os.path.join(bundle_dir, str(index))
             fallback = _get_change_path(models_dir, pair, "new" if journal["phase"] == "publish" else "old")
             source = staged if os.path.isdir(staged) else fallback
-            if os.path.islink(source) or not os.path.isdir(source) or get_adapter_bundle_sha256(source) != pair["sha256"]:
+            if is_link_or_junction(source) or not os.path.isdir(source) or get_adapter_bundle_sha256(source) != pair["sha256"]:
                 raise ValueError("naming original bundle is missing or corrupt")
         if journal["phase"] == "publish":
             for index, pair in enumerate(pairs):
@@ -249,7 +250,7 @@ def _apply_adapter_changes_locked(models_dir, manifest_path, new_manifest, chang
     for pair in pairs:
         _validate_name(pair["old"]); _validate_name(pair["new"])
         source, target = (_get_change_path(models_dir, pair, key) for key in ("old", "new"))
-        if not os.path.isdir(source) or os.path.islink(source):
+        if not os.path.isdir(source) or is_link_or_junction(source):
             raise ValueError(f"adapter directory is missing or unsafe: {source}")
         if is_adapter_checkpoint_recovery_pending(source):
             raise ValueError("checkpoint recovery is required before naming")

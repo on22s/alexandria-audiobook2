@@ -1,4 +1,5 @@
-FROM pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime
+# Python 3.12 and CUDA 12.8. PyTorch 2.11 and 2.12 refuse the setuptools of requirements.txt.
+FROM pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
 
 WORKDIR /alexandria
 
@@ -7,10 +8,13 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
     rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
+# Install Python dependencies. The image uses the Python of Ubuntu, and pip
+# changes that one only with this setting. requirements.txt has what qwen-tts
+# needs. Without --no-deps, it brings gradio and an older Pillow.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1
 COPY app/requirements.txt app/constraints-fastapi.txt /alexandria/app/
 RUN pip install --no-cache-dir -r app/requirements.txt && \
-    pip install --no-cache-dir qwen-tts==0.1.1
+    pip install --no-cache-dir --no-deps qwen-tts==0.1.1
 
 # Copy application code
 COPY app/ /alexandria/app/
