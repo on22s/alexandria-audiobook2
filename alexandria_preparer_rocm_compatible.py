@@ -43,6 +43,26 @@ def resolve_cuda_device(torch_module):
             )
     return "cpu"
 
+_GPU_BACKEND_LIBS = (
+    "libggml-hip.so", "ggml-hip.dll",
+    "libggml-cuda.so", "ggml-cuda.dll",
+    "libggml-metal.dylib",
+    "libggml-vulkan.so", "ggml-vulkan.dll",
+)
+
+
+def _llama_supports_gpu_offload(llama_cpp_mod) -> bool:
+    """True when the installed llama_cpp build can offload layers to a GPU."""
+    checker = getattr(llama_cpp_mod, "llama_supports_gpu_offload", None)
+    if callable(checker):
+        return bool(checker())
+    mod_file = getattr(llama_cpp_mod, "__file__", None)
+    if not mod_file:
+        return False
+    lib_dir = os.path.join(os.path.dirname(mod_file), "lib")
+    return any(os.path.exists(os.path.join(lib_dir, name)) for name in _GPU_BACKEND_LIBS)
+
+
 # Force llama_cpp to load first to ensure system ROCm libs are prioritized over torch's bundled ones.
 # Do NOT defer this import — llama_cpp's ggml_cuda_init() must bind to the system HIP libs before
 # torch's bundled copies get loaded, otherwise ROCm detection fails at runtime.
@@ -50,20 +70,21 @@ Llama = None
 _LLAMA_CPP_LOAD_ERROR: str | None = None
 try:
     import llama_cpp as _llama_cpp_mod
-    _llama_lib_dir = os.path.join(os.path.dirname(_llama_cpp_mod.__file__), "lib")
-    _hip_so = os.path.join(_llama_lib_dir, "libggml-hip.so")
-    if not os.path.exists(_hip_so) and system_has_gpu()[0]:
-        # Only warn when there's actually a GPU to offload to - this used to
-        # fire unconditionally, which would also warn on a genuinely
-        # GPU-less dev/test machine where a CPU-only build is correct, not
-        # a problem.
-        import warnings
-        warnings.warn(
-            "\n\n*** llama-cpp-python is a CPU-only build — GPU acceleration disabled! ***\n"
-            "Rebuild llama-cpp-python with ROCm support in this environment.\n"
-            "Annotation will run ~9x slower than expected.\n",
-            RuntimeWarning, stacklevel=2
-        )
+    if not _llama_supports_gpu_offload(_llama_cpp_mod):
+        _has_gpu, _gpu_vendor = system_has_gpu()
+        if _has_gpu:
+            # Only warn when there's actually a GPU to offload to - this used to
+            # fire unconditionally, which would also warn on a genuinely
+            # GPU-less dev/test machine where a CPU-only build is correct, not
+            # a problem.
+            import warnings
+            _gpu_label = _gpu_vendor or "this GPU"
+            warnings.warn(
+                "\n\n*** llama-cpp-python is a CPU-only build — GPU acceleration disabled! ***\n"
+                f"Rebuild llama-cpp-python with GPU support ({_gpu_label}) in this environment.\n"
+                "Annotation will run ~9x slower than expected.\n",
+                RuntimeWarning, stacklevel=2
+            )
     from llama_cpp import Llama
     LLAMA_CPP_AVAILABLE = True
 except ModuleNotFoundError:
@@ -1704,8 +1725,7 @@ def _load_llm(model_path):
         )
     logger.info(f"✓ LLM loaded: {os.path.basename(model_path)}")
     if hasattr(llm, 'n_gpu_layers'):
-        logger.info(f"  ├─ Requested GPU layers: {llm.n_gpu_layers}")
-    logger.info(f"  └─ Reported model device: {llm.metadata.get('device', 'unknown')}")
+        logger.info(f"  └─ Requested GPU layers: {llm.n_gpu_layers}")
 
     # Verify model responsiveness; completion alone does not prove GPU offload.
     logger.debug("Verifying model responsiveness with test prompt...")
