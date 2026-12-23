@@ -47,6 +47,7 @@ from run_history import finish_run, prune_runs, record_artifact, start_run
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskOwnershipBusy)
+from file_access import get_task_failure_text
 from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
                             get_safe_file_name, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -1885,7 +1886,7 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
             logger.error("Could not start run history for %s: %s", task_name, get_exception_evidence(exc))
         callback()
     except Exception as e:
-        error = str(e)
+        error = get_task_failure_text(e)
         if isinstance(e, WindowsOwnerCleanupError):
             _retain_windows_owner_failure(state, e)
         record_failure('background_task_failed', e, task=task_name, resource=run_id)

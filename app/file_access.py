@@ -14,6 +14,7 @@ import os
 import sys
 import time
 
+from review_startup import get_path_free_text, get_safe_error
 from windows_read_only_file import is_windows_read_only
 
 IN_USE, READ_ONLY, DENIED, PATH_TOO_LONG = 'in_use', 'read_only', 'denied', 'path_too_long'
@@ -243,3 +244,13 @@ def explain_long_path():
         if problem is None or problem.kind != PATH_TOO_LONG:
             raise
         raise OSError(errno.ENAMETOOLONG, get_file_refusal(error).message) from error
+
+
+def get_task_failure_text(error):
+    """-> the one sentence for a failed task, in its log and in its `error` status."""
+    refusal = get_file_refusal(error)
+    if refusal is not None:
+        return refusal.message
+    if isinstance(error, OSError) and error.strerror:
+        return get_safe_error(error)
+    return get_path_free_text(error) or type(error).__name__

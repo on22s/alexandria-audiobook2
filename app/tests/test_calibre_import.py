@@ -144,6 +144,14 @@ class CaptureValidateTests(ImportMixin):
                          f"{self.origin}/1.epub")
         self.assertEqual(self.staging_files(), [])  # staged original consumed
 
+    def test_a_file_error_in_a_capture_names_no_folder(self):
+        failure = PermissionError(13, "Permission denied", "/srv/PrivateShelf/capture.part")
+        token = self.browse_preview()
+        with mock.patch.object(opds, "capture_epub", side_effect=failure):
+            status = self.wait_captured(self.service.start_capture(token))
+        self.assertEqual("failed", status["status"])
+        self.assertEqual("PermissionError (Permission denied)", status["error"])
+
     def test_malformed_pk_download_fails_cleanly(self):
         self.server.route("/1.epub", b"PK\x03\x04" + b"not a zip" * 200,
                           headers=dict(EPUB_HEADERS))

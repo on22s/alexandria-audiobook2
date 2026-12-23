@@ -2190,7 +2190,8 @@
     , "tests.test_book_preflight.BookPreflightTests.test_incomplete_sample_is_not_reported_complete"
   ]
   , "test_book_preflight_api": [
-    "tests.test_book_preflight_api.BookPreflightApiTests.test_bad_receipts_cannot_be_reported_complete_by_the_http_worker"
+    "tests.test_book_preflight_api.BookPreflightApiTests.test_a_worker_failure_names_no_folder"
+    , "tests.test_book_preflight_api.BookPreflightApiTests.test_bad_receipts_cannot_be_reported_complete_by_the_http_worker"
     , "tests.test_book_preflight_api.BookPreflightApiTests.test_cancel_refuses_another_script_owner"
     , "tests.test_book_preflight_api.BookPreflightApiTests.test_http_freezes_source_and_config_without_touching_full_book"
     , "tests.test_book_preflight_api.BookPreflightApiTests.test_interrupted_workspace_limit_refuses_without_deleting_files"
@@ -3091,7 +3092,8 @@
     , "tests.test_calibre_catalog.RepairTests.test_username_without_password_refuses_before_fetch"
   ]
   , "test_calibre_import": [
-    "tests.test_calibre_import.CaptureValidateTests.test_big_epub_byte_identity_and_real_authority_import"
+    "tests.test_calibre_import.CaptureValidateTests.test_a_file_error_in_a_capture_names_no_folder"
+    , "tests.test_calibre_import.CaptureValidateTests.test_big_epub_byte_identity_and_real_authority_import"
     , "tests.test_calibre_import.CaptureValidateTests.test_malformed_pk_download_fails_cleanly"
     , "tests.test_calibre_import.CaptureValidateTests.test_validate_rejects_encryption_xml_and_encrypted_members"
     , "tests.test_calibre_import.CaptureValidateTests.test_validate_rejects_pk_only_and_missing_package"
@@ -9234,6 +9236,26 @@
     , "tests.test_field_help.FieldHelpContentTests.test_text_is_plain_and_short"
     , "tests.test_field_help.FieldHelpRenderTests.test_render_uses_direct_delayed_help_without_icons"
   ]
+  , "test_file_access": [
+    "tests.test_file_access.BookFaults.test_the_answer_of_a_book_route_has_the_reason_and_its_values"
+    , "tests.test_file_access.Catalogs.test_every_sentence_is_the_english_catalog_text"
+    , "tests.test_file_access.PosixAnswers.test_a_denied_file_keeps_the_answer_of_the_caller"
+    , "tests.test_file_access.PosixAnswers.test_a_name_and_a_path_have_their_own_limits"
+    , "tests.test_file_access.PosixAnswers.test_a_worker_that_cannot_write_its_checkpoint_gives_the_limit"
+    , "tests.test_file_access.PosixAnswers.test_another_checkpoint_failure_is_not_changed"
+    , "tests.test_file_access.PosixAnswers.test_other_failures_keep_their_reason_without_a_folder"
+    , "tests.test_file_access.ShortNames.test_the_limit_counts_the_longest_name"
+    , "tests.test_file_access.ShortNames.test_the_preview_of_an_external_voice_is_not_the_longest_name"
+    , "tests.test_file_access.ShortNames.test_the_stage_of_an_upload_fits"
+    , "tests.test_file_access.ShortNames.test_the_temporary_files_of_a_book_change_fit_and_old_ones_are_still_found"
+    , "tests.test_file_access.WindowsAnswers.test_a_denied_file_without_a_name_is_not_called_in_use"
+    , "tests.test_file_access.WindowsAnswers.test_a_missing_file_is_too_long_only_past_the_limit"
+    , "tests.test_file_access.WindowsAnswers.test_a_replacement_names_the_file_that_blocks_it"
+    , "tests.test_file_access.WindowsAnswers.test_a_sharing_violation_is_in_use_after_the_other_program_let_go"
+    , "tests.test_file_access.WindowsAnswers.test_the_same_error_number_has_three_reasons"
+    , "tests.test_file_access.WindowsAnswers.test_the_sentences_name_the_file_and_no_folder"
+    , "tests.test_file_access.WindowsAnswers.test_the_start_warns_only_above_the_limit"
+  ]
   , "test_file_lock_ownership": [
     "tests.test_file_lock_ownership.ConcurrentLockCreationTests.test_simultaneous_descriptor_relative_creation_opens_one_file"
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_aged_live_holder_cannot_be_reaped_and_timeout_does_not_remove_lock"
@@ -9248,6 +9270,8 @@
     "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
     , "tests.test_files_in_use.LongDataFolderTests.test_a_name_that_is_still_too_long_is_refused_with_the_limit"
     , "tests.test_files_in_use.LongDataFolderTests.test_the_start_names_the_limit_and_no_folder"
+    , "tests.test_files_in_use.MergeStatusTests.test_a_merge_in_a_folder_without_permission_names_no_folder"
+    , "tests.test_files_in_use.NativeRunnerTests.test_ci_runs_every_native_check_and_other_systems_are_refused"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_load_replaces_read_only_active_files"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_save_replaces_a_read_only_book"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_after_the_user_cleared_the_flag"
@@ -12672,7 +12696,7 @@
     , "tests.test_log_privacy_followups.EditorLogs.test_export_workers_keep_progress_and_terminal_results"
     , "tests.test_log_privacy_followups.EditorLogs.test_outlier_worker_does_not_log_private_paths"
     , "tests.test_log_privacy_followups.EditorLogs.test_render_logs_distinguish_fixed_reasons_and_private_tts_failures"
-    , "tests.test_log_privacy_followups.EditorLogs.test_render_workers_keep_raw_error_only_in_status"
+    , "tests.test_log_privacy_followups.EditorLogs.test_render_workers_keep_the_reason_in_status_without_its_folder"
     , "tests.test_log_privacy_followups.EditorLogs.test_report_failure"
     , "tests.test_log_privacy_followups.EditorLogs.test_restore_refusal_has_frame_evidence_without_a_traceback"
     , "tests.test_log_privacy_followups.EditorLogs.test_the_console_gives_the_same_render_reason_as_the_task_log"
@@ -18896,7 +18920,8 @@
     , "tests.test_roster_source_evidence.RosterSourceEvidenceTests.test_wrong_offsets_never_silently_relocate_a_quote"
   ]
   , "test_run_history": [
-    "tests.test_run_history.RunHistoryTests.test_artifact_records_output_source_and_config_hashes"
+    "tests.test_run_history.RunHistoryTests.test_a_failed_run_keeps_its_reason_without_a_folder"
+    , "tests.test_run_history.RunHistoryTests.test_artifact_records_output_source_and_config_hashes"
     , "tests.test_run_history.RunHistoryTests.test_artifact_size_and_digest_use_the_same_opened_version"
     , "tests.test_run_history.RunHistoryTests.test_failed_summary_write_preserves_previous_record"
     , "tests.test_run_history.RunHistoryTests.test_history_failure_does_not_block_task"

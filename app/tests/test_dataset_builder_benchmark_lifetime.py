@@ -121,7 +121,7 @@ class BuilderBenchmarkLifetimeTests(unittest.TestCase):
                 routes.DATASET_BUILDER_DIR=original_dir;routes.project_manager.get_engine=original_engine
 
     def test_failed_samples_return_failed_report_after_actual_worker_exit(self):
-        def fail(**kwargs):raise RuntimeError('known rejected generation')
+        def fail(**kwargs):raise RuntimeError('known rejected generation of /srv/PrivateShelf/voice.pt')
         with self.fixture(fail) as (payload,states,wav,threads):
             original_dir=routes.DATASET_BUILDER_DIR;original_engine=routes.project_manager.get_engine
             result=benchmark.execute_payload(payload)
@@ -129,6 +129,7 @@ class BuilderBenchmarkLifetimeTests(unittest.TestCase):
             self.assertEqual(0,result['audio_duration_seconds']);self.assertEqual(0,result['audio_seconds_per_second'])
             self.assertTrue(all(not worker.is_alive() for worker in threads))
             self.assertEqual(['error','error'],[output['state']['status'] for output in result['outputs']])
+            self.assertEqual({'known rejected generation of voice.pt'},{output['state']['error'] for output in result['outputs']})
             self.assertTrue(all(output['metrics'] is None for output in result['outputs']))
             self.assertEqual(original_dir,routes.DATASET_BUILDER_DIR);self.assertEqual(original_engine,routes.project_manager.get_engine)
 

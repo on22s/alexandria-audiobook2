@@ -255,6 +255,23 @@ class ReadOnlyBookTests(RealAppCase):
         self.assert_library_works('Stuck cleared')
 
 
+class NativeRunnerTests(unittest.TestCase):
+    """The checks that only Windows can run have a step of their own in CI."""
+
+    def test_ci_runs_every_native_check_and_other_systems_are_refused(self):
+        script = APP_DIR / 'tests' / 'native_windows_files_in_use_checks.py'
+        source = script.read_text(encoding='utf-8')
+        self.assertIn(f"NATIVE_TEST_COUNT = {source.count('    def test_')}", source)
+        workflow = (APP_DIR.parent / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8')
+        self.assertIn('          python -m unittest tests.test_files_in_use tests.test_windows_read_only_file '
+                      'tests.test_file_access -v\n          python tests/native_windows_files_in_use_checks.py\n', workflow)
+        probe = "import runpy,sys; sys.platform='darwin'; runpy.run_path(sys.argv[1],run_name='__main__')"
+        result = subprocess.run([sys.executable, '-B', '-c', probe, str(script)],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn('nothing was verified', result.stderr)
+
+
 class VoiceDeletionTests(RealAppCase):
     """The list of voices and their files change together (#3837)."""
 
@@ -529,6 +546,50 @@ class LongDataFolderTests(RealAppCase):
         self.assertEqual(1, len(lines), self.app.get_log()[-2000:])
         self.assertIn(f'more than {self.LIMIT - 111}', lines[0])
         self.assertNotIn(self.data.name, lines[0])
+
+
+class MergeStatusTests(RealAppCase):
+    """#3840. The status and the log give one reason, and no folder."""
+
+    def setUp(self):
+        voicelines = self.data / 'voicelines'
+        voicelines.mkdir(exist_ok=True)
+        (voicelines / 'line.wav').write_bytes(build_wav().encode('latin-1'))
+        script = build_script('The river went down.')
+        (self.data / 'annotated_script.json').write_text(json.dumps(script), encoding='utf-8')
+        (self.data / 'chunks.json').write_text(json.dumps([
+            {'id': 0, 'uid': 'a1b2c3d4e5f6', 'status': 'done', 'audio_path': 'voicelines/line.wav', **script[0]},
+        ]), encoding='utf-8')
+        self.result = self.data / 'cloned_audiobook.mp3'
+
+    def merge(self):
+        self.confirmation = None
+        status, body = self.app.request('POST', '/api/merge')
+        if status == 409:  # The page asks the user, who has no source file here.
+            self.confirmation = body['detail']['snapshot']
+            self.request('POST', '/api/merge', json={'integrity_confirmation': self.confirmation})
+        return self.request('GET', '/api/status/audio')
+
+    def assert_failed(self, status, reason):
+        self.assertEqual('failed', status['status'], status)
+        self.assertEqual(reason, status['error'])
+        self.assertEqual(f'Merge error: {reason}', status['logs'][-1])
+        self.assertNotIn(str(self.data.parent), json.dumps(status))
+        self.assertNotIn(self.data.parent.name, json.dumps(status))
+
+    @unittest.skipIf(os.name == 'nt', 'Windows does not refuse new files in a read-only folder')
+    def test_a_merge_in_a_folder_without_permission_names_no_folder(self):
+        self.assertEqual('done', self.merge()['status'])
+        before = self.result.read_bytes()
+        with locked_folder(self.data):
+            self.assert_failed(self.merge(), 'PermissionError (Permission denied)')
+            self.request('POST', '/api/merge_m4b', json={
+                'integrity_confirmation': self.confirmation} if self.confirmation else {})
+            status = self.request('GET', '/api/status/m4b_export')
+            self.assertEqual({'status': 'failed', 'message': 'PermissionError (Permission denied)'}, status['result'])
+            self.assertNotIn(self.data.parent.name, json.dumps(status))
+        self.assertEqual(before, self.result.read_bytes())
+        self.assertEqual('done', self.merge()['status'])
 
 
 if __name__ == '__main__':
