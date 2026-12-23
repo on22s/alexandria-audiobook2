@@ -168,21 +168,28 @@ def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
     normalized = normalize_device(device)
     index = get_cuda_device_index(normalized) if normalized.startswith("cuda:") else -1
     code = (
-        "import importlib.util,json,sys,torch; "
-        "idx=int(sys.argv[1]) if len(sys.argv)>1 else -1; "
-        "ok=torch.cuda.is_available(); "
-        "index_ok=True if not ok else (idx<0 or idx<torch.cuda.device_count()); "
-        "mps=bool(getattr(getattr(torch,'backends',None),'mps',None) and torch.backends.mps.is_available()); "
+        "import importlib,importlib.util,json,sys\n"
+        "def _llama_ok():\n"
+        " try:\n"
+        "  return getattr(importlib.import_module('llama_cpp'),'Llama',None) is not None\n"
+        " except (ImportError,OSError,RuntimeError):\n"
+        "  return False\n"
+        "llama_ok=_llama_ok()\n"
+        "import torch\n"
+        "idx=int(sys.argv[1]) if len(sys.argv)>1 else -1\n"
+        "ok=torch.cuda.is_available()\n"
+        "index_ok=True if not ok else (idx<0 or idx<torch.cuda.device_count())\n"
+        "mps=bool(getattr(getattr(torch,'backends',None),'mps',None) and torch.backends.mps.is_available())\n"
         "gpu=(torch.cuda.get_device_name(idx if idx>=0 else 0) if index_ok else None) "
-        "if ok else ('Apple MPS' if mps else None); "
+        "if ok else ('Apple MPS' if mps else None)\n"
         "vram=((torch.cuda.mem_get_info(idx) if idx>=0 else torch.cuda.mem_get_info()) "
-        "if index_ok else None) if ok else None; "
-        "print(json.dumps({'python':__import__('sys').version.split()[0],"
+        "if index_ok else None) if ok else None\n"
+        "deps={n:importlib.util.find_spec(n) is not None for n in ['speechbrain','librosa','peft']}\n"
+        "deps['llama_cpp']=llama_ok\n"
+        "print(json.dumps({'python':sys.version.split()[0],"
         "'torch':torch.__version__,'hip':getattr(torch.version,'hip',None),"
         "'cuda_available':ok,'mps_available':mps,'device_index_ok':index_ok,"
-        "'gpu':gpu,'vram':vram,"
-        "'deps':{n:importlib.util.find_spec(n) is not None for n in "
-        "['speechbrain','librosa','peft','llama_cpp']}}))")
+        "'gpu':gpu,'vram':vram,'deps':deps}))\n")
     try:
         result = subprocess.run([rocm_python, "-c", code, str(index)], capture_output=True,
                                 text=True, timeout=20, check=False,

@@ -47,6 +47,7 @@ def resolve_cuda_device(torch_module):
 # Do NOT defer this import — llama_cpp's ggml_cuda_init() must bind to the system HIP libs before
 # torch's bundled copies get loaded, otherwise ROCm detection fails at runtime.
 Llama = None
+_LLAMA_CPP_LOAD_ERROR: str | None = None
 try:
     import llama_cpp as _llama_cpp_mod
     _llama_lib_dir = os.path.join(os.path.dirname(_llama_cpp_mod.__file__), "lib")
@@ -65,8 +66,12 @@ try:
         )
     from llama_cpp import Llama
     LLAMA_CPP_AVAILABLE = True
-except ImportError:
+except ModuleNotFoundError:
     LLAMA_CPP_AVAILABLE = False
+except (ImportError, OSError, RuntimeError) as _llama_err:
+    Llama = None
+    LLAMA_CPP_AVAILABLE = False
+    _LLAMA_CPP_LOAD_ERROR = f"{type(_llama_err).__name__}: {_llama_err}"
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -248,6 +253,11 @@ except ImportError as e:
 
 if LLAMA_CPP_AVAILABLE:
     logger.info("✓ llama-cpp-python available")
+elif _LLAMA_CPP_LOAD_ERROR:
+    logger.warning(
+        f"llama-cpp-python failed to load ({_LLAMA_CPP_LOAD_ERROR}); "
+        "ASR phase remains available"
+    )
 else:
     logger.info("llama-cpp-python unavailable; ASR phase remains available")
 
