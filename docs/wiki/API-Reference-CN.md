@@ -101,11 +101,11 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 |---|---|---|
 | `type` | 全部 | `custom`、`builtin_lora`、`clone`、`lora`、`design` 或 `ensemble` |
 | `voice` | custom | 内置声音名称（Aiden、Dylan、Eric……） |
-| `character_style` | custom、lora | 随每一行发送的身份锚点 |
-| `style_timeline` | custom、lora | 变化点：`{"from_index": N, "character_style": "..."}` |
+| `character_style` | custom、builtin_lora、lora | 随每一行发送的身份锚点 |
+| `style_timeline` | custom、builtin_lora、lora | 变化点：`{"from_index": N, "character_style": "..."}` |
 | `seed` | 全部 | 随机 seed；`"-1"` 表示随机 |
 | `ref_audio`、`ref_text` | clone | 参考音频及其确切文字稿 |
-| `adapter_id`、`adapter_path` | lora | 适配器 |
+| `adapter_id`、`adapter_path` | builtin_lora、lora | 适配器 ID 与路径（内置为 `builtin_lora/<id>`，自训练为 `lora_models/<id>`） |
 | `description` | design | 基础声音描述 |
 | `members` | ensemble | 一起说话的说话人 |
 | `alias_of` | 任意 | 使用另一个说话人的声音 |
