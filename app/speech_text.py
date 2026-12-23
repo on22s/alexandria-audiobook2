@@ -29,7 +29,10 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
 _UNSPEAKABLE_CATEGORIES = UNSPEAKABLE_CATEGORIES
 
 _SPACE_RE = re.compile(r"[ \t]{2,}")
-_ORPHAN_PUNCT_RE = re.compile(r"(?:\.\s*){2,}")
+# A dot with a space before it and a digit right after it is a decimal point, as in
+# "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
+_ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
+_LEADING_DOTS_RE = re.compile(r"\A(?:[ \t\r\n]|\.(?!\d))+")
 _URL_RE = re.compile(
     r"(?:https?://|https?//|www\.)\S+|\b(?:[a-z0-9-]+\.)+"
     r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?![a-z0-9-])"
@@ -221,7 +224,7 @@ def get_speech_normalization(text):
         # A broken lexicon must never stop a book generating.
         logging.getLogger(__name__).warning(
             "Pronunciation processing failed; continuing without substitutions: %s", error)
-    stripped = normalized.strip(" \t\r\n").lstrip(" .\t\r\n")
+    stripped = _LEADING_DOTS_RE.sub("", normalized.strip(" \t\r\n"))
     # A clause separator is an authored continuation cue. Adding a full stop
     # after it creates malformed TTS input (",." / ";." / ":.").
     appended_period = (bool(stripped) and not is_sentence_terminated(stripped)

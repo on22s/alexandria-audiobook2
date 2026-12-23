@@ -82,6 +82,17 @@ class SynthesisWindowTests(unittest.TestCase):
             plan = self.check_plan(text, cap)
             self.assertTrue(any(token in window.text for window in plan.windows))
 
+    def test_the_point_of_a_decimal_without_a_zero_stays_with_its_digits(self):
+        """#3904: the next window would start with `45`."""
+        for text, cap in (('A Colt. .45 fired. Then we ran home.', 9), ('Take .٤٥ now and run.', 6),
+                          ('.45 caliber rounds were there.', 12), ('It was -.5 or $.50 then.', 10)):
+            with self.subTest(text=text):
+                windows = [window.text for window in self.check_plan(text, cap).windows]
+                self.assertGreater(len(windows), 1)
+                self.assertFalse([window for window in windows[:-1] if window.rstrip()[-1] == '.' and not window.rstrip()[-2:-1].isalnum()], windows)
+        # A full stop without a space after it still ends a sentence.
+        self.assertEqual(['He left.', '45 men stayed.'], [window.text for window in self.check_plan('He left.45 men stayed.', 14).windows])
+
     def test_closing_quotes_and_blank_lines_stay_with_correct_seam_class(self):
         plan = self.check_plan("'Hello.' Next.", 9)
         self.assertEqual("'Hello.' ", plan.windows[0].text)

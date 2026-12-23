@@ -68,8 +68,11 @@ def _base_before(text, end):
 
 
 def _numeric_separator(text, index):
-    return (text[index] in '.,٫٬．，' and 0 < index < len(text) - 1
-            and text[index - 1].isdigit() and text[index + 1].isdigit())
+    """Whether a mark is part of a number, as in 3.14, or in .45 without a zero (#3904)."""
+    if index >= len(text) - 1 or not text[index + 1].isdigit():
+        return False
+    before = text[index - 1] if index else ' '
+    return text[index] in '.,٫٬．，' and before.isdigit() or text[index] == '.' and not before.isalnum()
 
 
 def _word_joiner(text, index):

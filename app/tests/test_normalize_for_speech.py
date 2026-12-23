@@ -132,6 +132,33 @@ class TestLeavesProseAlone(unittest.TestCase):
         self.assertEqual("I thought…", normalize_for_speech("I thought…"))
         self.assertEqual('“I thought…”', normalize_for_speech('“I thought…”'))
 
+    def test_a_decimal_point_without_a_zero_reaches_the_voice(self):
+        """#3904: `.45 caliber` was read as `45 caliber`."""
+        for text, spoken in (
+                (".45 caliber", ".45 caliber."), (" .45 caliber", ".45 caliber."), (".45-caliber rounds.", ".45-caliber rounds."),
+                (".45", ".45."), (".45 or .22?", ".45 or .22?"), ("Colt. .45 caliber, I think.", "Colt. .45 caliber, I think."),
+                ("Rates: 1. .5 percent 2. .25 percent", "Rates: 1. .5 percent 2. .25 percent."),
+                ("... .45 caliber", ".45 caliber."), ("He waited... .45 caliber.", "He waited. .45 caliber."),
+                ("***\n.45 caliber", ".45 caliber."), ("one ■■■ .45 caliber", "one. .45 caliber."),
+                (".٤٥ ملم", ".٤٥ ملم."), (".५ प्रतिशत", ".५ प्रतिशत.")):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+                self.assertEqual(spoken, normalize_for_speech(spoken))
+
+    def test_dots_that_are_no_decimal_point_are_still_removed(self):
+        for text, spoken in (
+                ("...45 men", "45 men."), ("..45 men", "45 men."), (". . . 45 men", "45 men."), (". . .45 men", "45 men."),
+                (". 45 men", "45 men."), (". . 45 men", "45 men."), ("He waited...45 men.", "He waited. 45 men."),
+                ("He waited. . .45 men.", "He waited. 45 men."), ("... and then", "and then."), ("...and then", "and then."),
+                (".and then", "and then."), (".NET is old.", "NET is old."), ("*** ...45 men", "45 men."), ("...", "")):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+
+    def test_other_numbers_with_a_point_stay_as_they_were(self):
+        for text in ("0.45 caliber.", "-.5 degrees.", "“.45 caliber.”", "….45 caliber.", "．４５ caliber.", "Version 1.2.3."):
+            with self.subTest(text=text):
+                self.assertEqual(text, normalize_for_speech(text))
+
     def test_empty_and_none_are_safe(self):
         self.assertEqual(normalize_for_speech(""), "")
         self.assertEqual(normalize_for_speech(None), None)

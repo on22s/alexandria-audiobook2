@@ -14165,10 +14165,13 @@
     , "tests.test_normalize_for_speech.SpeechEvidenceRegressionTests.test_inline_emphasis_is_not_list_evidence_but_bullets_and_tables_are"
     , "tests.test_normalize_for_speech.SpeechFormattingEvidenceTests.test_each_formatting_change_has_specific_evidence_and_second_pass_is_clean"
     , "tests.test_normalize_for_speech.TestIdempotence.test_applying_twice_changes_nothing"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_a_decimal_point_without_a_zero_reaches_the_voice"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_authored_repetition_reaches_the_shared_tts_normalizer_intact"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_dialogue_with_dashes_survives"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_dots_that_are_no_decimal_point_are_still_removed"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_ellipsis_is_preserved"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_empty_and_none_are_safe"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_other_numbers_with_a_point_stay_as_they_were"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_plain_sentence_is_unchanged"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_symbol_only_text_does_not_become_a_bare_period"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_terminal_punctuation_is_not_duplicated"
@@ -16146,6 +16149,14 @@
     , "tests.test_property_speaker_identity_differential.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_split_review_reasons"
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
+  ]
+  , "test_property_speech_punctuation": [
+    "tests.test_property_speech_punctuation.DecimalPointTests.test_a_long_line_is_never_cut_after_the_point"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_point_directly_before_a_digit_stays"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_second_pass_changes_nothing_and_no_digit_is_lost"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_text_without_a_decimal_point_is_prepared_as_before"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
+    , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_prune_chain": [
     "tests.test_prune_chain.PruneChainTests.test_cached_report_without_metadata_fails_package_and_blocks_training"
@@ -22896,6 +22907,7 @@
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_repeated_ascii_openers_in_multiline_dialogue_belong_to_the_next_words"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_sentence_preferences_only_choose_a_feasible_remaining_partition"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_small_ascii_partitions_match_independent_exhaustive_feasibility_oracle"
+    , "tests.test_synthesis_windows.SynthesisWindowTests.test_the_point_of_a_decimal_without_a_zero_stays_with_its_digits"
   ]
   , "test_synthesis_windows_controls_js": [
     "tests.test_synthesis_windows_controls_js.SynthesisWindowControlsTests.test_server_policy_roundtrip_disabled_preservation_errors_and_labels"
