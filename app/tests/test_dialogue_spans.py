@@ -2444,7 +2444,7 @@ class SpanTest(_ScannerTestCase):
             for reply in ("_You_ call that", "*You* call that", "£5 for that", "(Low) Take that", "¿Quién? La", "[He] saw that"):
                 text = f'Ben cried{before}"{reply} "good" horse!" He left.\n"Fine," said Ada.\n"Go," said Ben.'
                 with self.subTest(source=text):
-                    self.assertEqual([reply, "horse!", "Fine,", "Go,"],
+                    self.assertEqual([f'{reply} "good" horse!', "Fine,", "Go,"],
                                      [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_no_stop_of_any_script_begins_a_reply(self):
@@ -2469,18 +2469,18 @@ class SpanTest(_ScannerTestCase):
 
     def test_a_stray_mark_after_a_quotation_inside_a_speech_does_not_swap_the_rest(self):
         text = '"She said "go home" to me," said Ada. The lamb began to bleat" She sat. "One," said Ben. He rose. "Two," he said.'
-        self.assertEqual(["She said", "to me,", "One,", "Two,"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        self.assertEqual(['She said "go home" to me,', "One,", "Two,"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_marks_that_open_a_quotation_inside_a_speech_pair_as_before(self):
         for text, spoken in (
-                ('"She told me "I am going" and then left," said Ada. "Good."', ["She told me", "and then left,", "Good."]),
-                ('"He said:"Stay" and then "Go" to me," said Ada. "Good."', ["He said:", "and then", "to me,", "Good."]),
+                ('"She told me "I am going" and then left," said Ada. "Good."', ['She told me "I am going" and then left,', "Good."]),
+                ('"He said:"Stay" and then "Go" to me," said Ada. "Good."', ['He said:"Stay" and then "Go" to me,', "Good."]),
                 ('She read--"Jack is here"--and then "Come," said Ada.', ["Jack is here", "Come,"]),
                 # A mark before three dots can close or open.
-                ('He said:"...I heard "Go home," and left."', ["...I heard", "and left."]),
-                ('He left" and "she said:"...go," he said.', ["and", "...go,"]),
-                ('The sign" said "closed " and "open " by turns.', ["said", "and"]),
-                ('The door shut" and she said:"Wait," then "Come," and he rose.', ["and she said:", "then"])):
+                ('He said:"...I heard "Go home," and left."', ['...I heard "Go home," and left.']),
+                ('He left" and "she said:"...go," he said.', ["...go,"]),
+                ('The sign" said "closed " and "open " by turns.', ["closed", "open"]),
+                ('The door shut" and she said:"Wait," then "Come," and he rose.', ["Wait,", "Come,"])):
             with self.subTest(source=text):
                 self.assertEqual(spoken, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
@@ -7676,17 +7676,17 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                                  _spoken_texts(source))
 
     def test_a_nested_quote_in_a_wrapped_speech_keeps_the_outer_speech(self):
-        # Round 3 High 1: the old reading is right here and must stay.
+        # Depth pairing keeps the inner quotation inside the outer speech (#3868/#3870).
         for prefix in self.PREFIXES:
             for nl in self.LINE_BREAKS:
                 source = f'{prefix}"I told him{nl}that "run" was all." She left.'
                 with self.subTest(source=source):
-                    self.assertEqual([f"I told him{nl}that", "was all."], _spoken_texts(source))
+                    self.assertEqual([f'I told him{nl}that "run" was all.'], _spoken_texts(source))
         for source, expected in (
             ('He nodded.\n\n"I told him that "run" was all." She left.',
-             ["I told him that", "was all."]),
+             ['I told him that "run" was all.']),
             ('"He said hello\nThen she said "Wait," and left.',
-             ["He said hello\nThen she said"]),
+             ["Wait,"]),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
@@ -7711,7 +7711,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         for source, expected in (
             ('He nodded. "I told him\nthat "run" was all." She left.\n\n'
              '“He said hello" she replied.\n"Wait," he said.',
-             ["I told him\nthat", "was all.", "Wait,"]),
+             ['I told him\nthat "run" was all.', "Wait,"]),
             ("Il hocha la tête.\n\n«Je lui ai dit que le mot\nn'était pas «courir» mais "
              "«marcher»,» dit-elle.\n\n«Bonjour\nPuis elle dit «Adieu» et partit.",
              ["Je lui ai dit que le mot\nn'était pas «courir", "marcher", "Adieu"]),
@@ -7725,7 +7725,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         # wrongly but completely, so a damaged paragraph in the same run must
         # not carry that reading into it.
         consistent = '"You told me\n"never" before," she said,\n"and I believed you."'
-        old_spans = ["You told me", "before,", "and I believed you."]
+        old_spans = ['You told me\n"never" before,', "and I believed you."]
         between = '\n\n"Yes," he said.\n\n"No," she said.'
         for damaged, repaired in (
             ('"Wait for me,\n"Come back," he said.', ['Wait for me,\n"Come back,']),
@@ -7749,7 +7749,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             prefix = f'"You told me{nl}"never" before," she said. "And I was sure of it.'
             for tail in ('Narration here.', '"But then I saw you," she said.'):
                 source = prefix + nl * 2 + tail
-                expected = ['You told me', 'before,']
+                expected = [f'You told me{nl}"never" before,']
                 if tail.startswith('"'):
                     expected.append(f'And I was sure of it.{nl}{nl}"But then I saw you,')
                 with self.subTest(source=source):
@@ -7766,13 +7766,13 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def test_a_nested_term_ends_the_run_of_verse_openers(self):
         source = '"Wait.\n"—she said.\n"Say\n"now" again," he said. "Go'
-        self.assertEqual(['Wait.', 'Say', 'again,'], _spoken_texts(source))
+        self.assertEqual(['Wait.', 'Say\n"now" again,'], _spoken_texts(source))
 
     def test_a_crlf_reopening_keeps_the_first_paragraph_before_another_speech(self):
         speech = 'Then\r\nwe stopped.\r\n\r\n"Then we stopped!'
         for tail, expected in (
                 ('"Bring the lamp “21” before?" St.\r\nClair said.', ['Bring the lamp “21” before?']),
-                ('"Say\r\n"now" again," he said. "Go', ['Say', 'again,'])):
+                ('"Say\r\n"now" again," he said. "Go', ['Say\r\n"now" again,'])):
             source = f'"{speech}" he sang.\r\n{tail}'
             with self.subTest(source=source):
                 self.assertEqual([speech] + expected, _spoken_texts(source))
@@ -7795,7 +7795,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 source = f'{prefix}{middle}\n\n{damaged}\n\n"Go," he said.'
                 with self.subTest(source=source):
                     spoken = _spoken_texts(source)
-                    expected = ["You told me", "before,"]
+                    expected = ['You told me\n"never" before,']
                     expected.append(f'And I was sure of it.{middle}\n\n{damaged[0]}But then I saw you')
                     self.assertEqual(expected + ["Go,"], spoken)
 
@@ -7822,40 +7822,40 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def test_the_tail_itself_cannot_count_as_an_earlier_closer(self):
         source = '"Q\n"R" s. "T\n\n "m” n "o" p'
-        self.assertEqual(['Q', 's.', 'm” n'], _spoken_texts(source))
+        self.assertEqual(['Q\n"R', 'T\n\n "m', 'o'], _spoken_texts(source))
 
     def test_a_straight_mark_claimed_by_a_curly_quote_cannot_start_a_continuation(self):
         source = '"A\n"b" c. "D "e”\n\n "m” n "o" p'
-        self.assertEqual(['A\n"b', 'D "e”\n\n "m” n'], _spoken_texts(source))
+        self.assertEqual(['A\n"b', 'o'], _spoken_texts(source))
 
     def test_the_first_claimed_reopening_stops_the_speech_before_the_second(self):
         source = '"A,\n"n" b," she said. "C.\n\n"Q”\n\n"But” she said.'
-        self.assertEqual(['A,', 'b,', 'C.\n\n"Q'], _spoken_texts(source))
+        self.assertEqual(['A,\n"n" b,', 'C.\n\n"Q'], _spoken_texts(source))
 
     def test_a_final_straight_closer_needs_no_mark_after_it(self):
         # The final straight mark closes the curly quote. Looking for
         # another closer would read past the end of the mark list.
         source = ('a "b\n"c" d "e\n \n"But she said.\n \n'
                   '"V\n"V\n"V" she sang. "T.\n \n“But" x.')
-        self.assertEqual(['b', 'd', 'But she said.\n \n"V\n"V\n"V'], _spoken_texts(source))
+        self.assertEqual(['b\n"c', 'e\n \n"But she said.\n \n"V\n"V\n"V', 'T.\n \n“But'], _spoken_texts(source))
 
     def test_a_nested_line_repair_keeps_the_paragraph_reopening(self):
         source = ('"A first para.\n\n"Second para\n"quoted" end," she said. '
                   '"Third.\n\n"But then” x.\n\n"Go," he said.')
-        self.assertEqual(['A first para.\n\n"Second para', 'end,', 'Third.\n\n"But then', 'Go,'],
+        self.assertEqual(['A first para.\n\n"Second para\n"quoted" end,', 'Third.\n\n"But then', 'Go,'],
                          _spoken_texts(source))
 
     def test_a_nested_line_repair_leaves_earlier_verse_alone(self):
         source = ('"V\n"V\n"V\n\n"You told me\n"never" before," she said. '
                   '"And sure.\n\n"But then” x.\n\n"Go," he said.')
-        self.assertEqual(['V\n"V\n"V\n\n"You told me', 'before,', 'And sure.\n\n"But then', 'Go,'],
+        self.assertEqual(['V\n"V\n"V\n\n"You told me\n"never" before,', 'And sure.\n\n"But then', 'Go,'],
                          _spoken_texts(source))
 
     def test_a_continuation_repair_stops_at_intervening_narration(self):
         # The unclosed C cannot change the completed pairs before it.
         source = ('Narration here.\n \n"A,\n"n" b," she said. "C.\n \n'
                   'Narration here.\n \n"But” she said.\n \n“Q,” he said.')
-        self.assertEqual(['A,', 'b,', 'Q,'], _spoken_texts(source))
+        self.assertEqual(['A,\n"n" b,', 'Q,'], _spoken_texts(source))
 
     def test_a_line_start_closer_can_be_a_reopening(self):
         source = '"x" y\n"a\n"b c. "T.\n\n"But” s.\n\n"Go," he said.'
@@ -7864,7 +7864,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
     def test_a_mid_paragraph_curly_opener_is_not_a_reopening(self):
         # The mid-paragraph curly opener cannot end the earlier pairs.
         source = '"A\n"n" b," she said. "C.\n\n"x “But" she said.\n\n"Go," he said.'
-        self.assertEqual(['A', 'b,', 'C.\n\n"x “But', 'Go,'], _spoken_texts(source))
+        self.assertEqual(['A\n"n" b,', 'C.\n\n"x “But', 'Go,'], _spoken_texts(source))
         rows = [{"text": t, "speaker": "AVA"} for t in ("she said.", "But", "she said.", "Go,")]
         mapped, changes = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
         self.assertEqual(["NARRATOR", "AVA", "NARRATOR", "AVA"], [r["speaker"] for r in mapped])
@@ -7876,7 +7876,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         speech = '"The crane lurched.\n\n"Then I heard “Run!"'
         reply = '\n\n"Step back!" he said.'
         tag = ' she whispered.'
-        self.assertEqual(['A', 'b,', speech[1:-1], 'Step back!'], _spoken_texts(lead + speech + tag + reply))
+        self.assertEqual(['A\n"n" b,', speech[1:-1], 'Step back!'], _spoken_texts(lead + speech + tag + reply))
         # #3384 item 5: without earlier straight pairs, a mixed-mark report
         # releases only for the strict closed pattern (pronoun/title or
         # corroborated name + core verb + terminal punctuation).
@@ -7891,7 +7891,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         fronted_manner = speech + ' In a whisper, Rosa replied.' + '\n\n"Step back!"'
         self.assertEqual([fronted_manner[1:-1]], _spoken_texts(fronted_manner))
         nested = lead + speech + '\n\n"and keep running." she said.'
-        self.assertEqual(['A', 'b,', speech[1:] + '\n\n"and keep running.'], _spoken_texts(nested))
+        self.assertEqual(['A\n"n" b,', speech[1:] + '\n\n"and keep running.'], _spoken_texts(nested))
 
     def test_mixed_close_does_not_vote_in_convention_detection(self):
         base = '"A\n"n" b," she said. "C.\n\n"x “But" she said.\n\n"Go," he said.'
@@ -7958,7 +7958,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 body = speech + " " + suffix + '\n\n"' + reply + '"'
                 source = lead + body + ' he said.'
                 expected = [speech[1:-1], reply] if release else [body[1:-1]]
-                self.assertEqual(["A", "b,"] + expected, _spoken_texts(source))
+                self.assertEqual(['A\n"n" b,'] + expected, _spoken_texts(source))
                 _, row = mark_entries([dict(text=t, speaker="ADA") for t in ("reef", suffix)],
                                       source, "paired_quotes")
                 self.assertIs(row["spoken"], not release)
@@ -8392,7 +8392,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                 # Precision-first: leading manner phrases keep main on mixed quotes too.
                 mixed = f'"A\n"n" b," she said. "C.\n\n"x “But" {tag}\n\n"Go," he said.'
                 spans = spoken_spans(mixed, "paired_quotes", speaker_names=speakers)
-                self.assertEqual(["A", "b,", f'C.\n\n"x “But" {tag}\n\n"Go,'],
+                self.assertEqual(['A\n"n" b,', f'C.\n\n"x “But" {tag}\n\n"Go,'],
                                  [mixed[a:b] for a, b in spans])
 
     def test_owner_rules_and_issue_2705_item_9_turkish_speaker_label(self):
@@ -8911,7 +8911,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             )
             role_src = f'{self._REPLY_LEAD} said the crowd.\n\n"Steady!" she said.'
             self.assertEqual(
-                ['Ah', 'Yes,', 'Wait by the sluice.\n\n"The “padlock', 'Steady!'],
+                ['Ah\n"r" Yes,', 'Wait by the sluice.\n\n"The “padlock', 'Steady!'],
                 [role_src[a:b] for a, b in dialogue_spans.spoken_spans(
                     role_src, "paired_quotes", speaker_names=("THE CROWD",))],
             )
@@ -9063,7 +9063,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         damaged = '"The town was quiet and\n"cold over all" about the hills, said the man.'
         self.assertEqual(['The town was quiet and\n"cold over all'], _spoken_texts(damaged))
         source = f'"We left at dawn, \'go home.\'\n" he said.\n\n{damaged}\n\n"Yes," she said.'
-        self.assertEqual(["We left at dawn, 'go home.'", "The town was quiet and", "Yes,"],
+        self.assertEqual(["We left at dawn, 'go home.'", "cold over all", "Yes,"],
                          _spoken_texts(source))
 
     def test_a_guillemet_reprise_after_a_nested_quote_keeps_the_whole_speech(self):
@@ -9135,8 +9135,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             # An OCR-padded opener is not an unclosed opener to refuse.
             ("She said: “ No.\n“Then “why,” he asked.", ["No.\n“Then “why,"]),
             ("“Wait\n“ Stop. “Go,” she said.", ["Wait\n“ Stop. “Go,"]),
-            # A second reading that pairs no more marks does not replace the first.
-            ('"Wait\n"Stop\n"Listen to "me," she said.', ["Wait", "Listen to"]),
+            # Unclosed line openers before a nested speech leave only the closed speech.
+            ('"Wait\n"Stop\n"Listen to "me," she said.', ["Wait", "me,"]),
             # Stray marks, inches and nesting.
             ('He held a " thing up.\r\n"Go home," she said.', ["Go home,"]),
             ('"Wait\n"Stop\n"Listen to me," she said.', ['Wait\n"Stop\n"Listen to me,']),
@@ -9153,14 +9153,12 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             ("“I told him the word was\nnot “run” but “walk,” she said.", ["run", "walk,"]),
             # A line-start reprise is a reopening, not an unclosed opener.
             ("«Hello\n«Goodbye» she said.", ["Hello\n«Goodbye"]),
-            # The old pairing leaves `"Come` unpaired, but reading the line as
-            # a paragraph pairs no more marks, so its spans stay.
-            ('He said, "Hello.\nShe waited. "Come in," he said.', ["Hello.\nShe waited."]),
-            # Every mark pairs, so nothing marks the run as damaged.
-            ('"A.\n"B." x.\n"C.\n"D." y.', ["A.", "x.", "D."]),
-            # A CRLF wrap before a nested term reads like an LF wrap.
+            # Missing closing straight quotes no longer swap narration into speech (#3868).
+            ('He said, "Hello.\nShe waited. "Come in," he said.', ["Come in,"]),
+            ('"A.\n"B." x.\n"C.\n"D." y.', ['A.\n"B.', 'C.\n"D.']),
+            # A CRLF wrap before a nested term keeps the nested term inside its speech (#3870).
             ('"You told me\r\n"never" before," she said,\r\n"and I believed you."',
-             ['You told me', 'before,', "and I believed you."]),
+             ['You told me\r\n"never" before,', "and I believed you."]),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
@@ -9371,6 +9369,62 @@ class HardWrappedSpacedCjkIssue3871Tests(unittest.TestCase):
             ["第一章", "你过来", "我不走。"],
             [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
         )
+
+
+class StraightQuoteDepthIssues3868And3870Tests(unittest.TestCase):
+    """#3868 (missing closer) and #3870 (nested closer "") via paragraph nesting depth."""
+
+    def test_missing_closing_quote_does_not_swap_following_speech_and_narration(self):
+        text = (
+            'The dog lay by the stove. "Take the lamp, said Clara.\n'
+            'Rain ran down the glass. "Then we wait," said Tom.\n'
+            'The clock had stopped. "Quiet now," said Clara.\n'
+        )
+        self.assertEqual(
+            ["Then we wait,", "Quiet now,"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_two_missing_closers_in_one_paragraph_keep_clean_speeches_spoken(self):
+        text = (
+            'The dog lay still. "Take the lamp, said Clara.\n'
+            'Rain ran down. "Then we wait," said Tom.\n'
+            'The wind rose. "Lock the door, said Clara.\n'
+            'The clock stopped. "Quiet now," said Tom.\n'
+        )
+        self.assertEqual(
+            ["Then we wait,", "Quiet now,"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_nested_quotation_at_end_of_speech_keeps_later_speech_spoken(self):
+        source = '"She told me "go away."" Ada sat down. "Fine," said Ben.' + '\n\n"Yes."' * 5
+        self.assertEqual(
+            ['She told me "go away."', "Fine,", "Yes.", "Yes.", "Yes.", "Yes.", "Yes."],
+            [source[a:b] for a, b in spoken_spans(source, "paired_quotes")],
+        )
+        rows = [
+            ("She told me go away.", "BEN"),
+            ("Ada sat down.", "NARRATOR"),
+            ("Fine,", "BEN"),
+            ("said Ben.", "NARRATOR"),
+            *[("Yes.", "ADA")] * 5,
+        ]
+        rows = [dict(text=t, type="NARRATOR" if s == "NARRATOR" else "SPOKEN", speaker=s) for t, s in rows]
+        entries = apply_dialogue_map(rows, source)["entries"]
+        self.assertEqual(["BEN", "NARRATOR", "BEN", "NARRATOR"], [row["speaker"] for row in entries[:4]])
+
+    def test_nested_quotation_at_start_middle_and_adjacent_speeches(self):
+        for text, expected in (
+            ('""Go away," she told me," said Ben. "Fine."', ['"Go away," she told me,', "Fine."]),
+            ('"She told me "I am going" and then left," said Ada. "Good."', ['She told me "I am going" and then left,', "Good."]),
+            ('"Hello.""Next."', ["Hello.", "Next."]),
+            ('He stared. "..." she replied. "Okay."', ["...", "Okay."]),
+            ('He asked "?" and waited. "Yes."', ["?", "Yes."]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
 
 
 

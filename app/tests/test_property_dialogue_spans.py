@@ -357,6 +357,30 @@ class InvariantTests(unittest.TestCase):
         ]
         self.assertEqual([speech] * 12, found)
 
+    @given(
+        outer_lead=st.sampled_from(("She told me", "He muttered", "Clara shouted")),
+        inner=st.sampled_from(("go away.", "stop now!", "wait here.")),
+        narration=st.sampled_from(("Ada sat down.", "Rain fell.", "The clock stopped.")),
+        later=st.sampled_from(("Fine,", "Quiet now,", "Then we wait,")),
+    )
+    @example(outer_lead="She told me", inner="go away.", narration="Ada sat down.", later="Fine,")
+    def test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech(
+        self, outer_lead, inner, narration, later
+    ):
+        nested_text = f'"{outer_lead} "{inner}"" {narration} "{later}" said Ben.'
+        self.assertEqual(
+            [f'{outer_lead} "{inner}"', later],
+            [nested_text[a:b] for a, b in spoken_spans(nested_text, "paired_quotes")],
+        )
+        missing_closer_text = (
+            f'{narration} "{outer_lead}, said Clara.\n'
+            f'{narration} "{later}" said Ben.\n'
+        )
+        self.assertEqual(
+            [later],
+            [missing_closer_text[a:b] for a, b in spoken_spans(missing_closer_text, "paired_quotes")],
+        )
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -367,6 +391,7 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized",
             "InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply",
             "InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration",
+            "InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
             "WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap",
         }

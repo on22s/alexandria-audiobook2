@@ -1605,6 +1605,12 @@ _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝
 _UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？）］｝」』】》〉»؟،۔·")
+_SHAPE_OPEN = 1
+_SHAPE_CLOSE = 2
+_SHAPE_NEUTRAL = 0
+_DEPTH_SKIP_COST = 2
+_DEPTH_CONTRA_COST = 3
 
 
 def _is_inner_space(char):
@@ -2556,16 +2562,248 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             def has_inner_spaces(start, end):
                 # Chinese and Japanese put no space between words, so a space
                 # after one mark and before the next lies inside the marks.
-                if not (_is_inner_space(text[start + 1]) and _is_inner_space(text[end - 1])):
+                # A hard wrap may place a single line break right beside either
+                # mark or its inner space (#3871).
+                left = start + 1
+                if left < end and text[left] in "\r\n":
+                    left += 2 if text.startswith("\r\n", left) else 1
+                right = end - 1
+                if right > left and text[right] in "\r\n":
+                    right -= 2 if right >= 1 and text[right - 1:right + 1] == "\r\n" else 1
+                if left >= right or not (_is_inner_space(text[left]) and _is_inner_space(text[right])):
                     return False
-                if _UNSPACED.match(text, end + 1):
+                after = end + 1
+                if after < len(text) and text[after] in "\r\n":
+                    after += 2 if text.startswith("\r\n", after) else 1
+                if after < len(text) and _UNSPACED.match(text, after):
                     return True
-                if start > 0 and _UNSPACED.match(text, start - 1):
-                    pos = start + 1
-                    while pos < end and _is_inner_space(text[pos]):
+                prev = start - 1
+                if prev >= 0 and text[prev] in "\r\n":
+                    prev -= 2 if prev >= 1 and text[prev - 1:prev + 1] == "\r\n" else 1
+                if prev >= 0 and _UNSPACED.match(text, prev):
+                    pos = left
+                    while pos < right and (_is_inner_space(text[pos]) or text[pos] in "\r\n"):
                         pos += 1
-                    return pos < end and bool(_UNSPACED.match(text, pos))
+                    return pos <= right and bool(_UNSPACED.match(text, pos))
                 return False
+
+            def is_spaced_punct_pair(start, end):
+                # Spaced non-CJK quote such as `He said," Come here ".` or `Il dit :" Oui ".`
+                if end - start <= 2 or not (_is_inner_space(text[start + 1]) and _is_inner_space(text[end - 1])):
+                    return False
+                left_ok = start == 0 or text[start - 1] in ":([{,*：（［｛" or text[start - 1].isspace()
+                right_ok = (end + 1 == len(text) or text[end + 1] in _CLOSING_STOPS
+                            or text[end + 1] in "—–*_[")
+                return left_ok and right_ok
+
+            def mark_shape(position):
+                # Disjoint opener / closer / neutral shape for the depth solver.
+                if position > 0 and position + 1 < len(text):
+                    before_ch, after_ch = text[position - 1], text[position + 1]
+                    if _UNSPACED.match(after_ch):
+                        # Unspaced CJK has no word spaces around marks: only
+                        # sentence-end marks prove a closer (`？"劉`, `． "鳳`),
+                        # and only whitespace or introducer punctuation proves
+                        # an opener (`："那`, ` "再等`); `□"三` and `問"那` stay neutral.
+                        if before_ch in "。！？．.!?…" or (
+                                before_ch in HORIZONTAL_SPACE and position >= 2 and text[position - 2] == "．"):
+                            return _SHAPE_CLOSE
+                        if before_ch.isspace() or before_ch in ":([{：，、；：（［｛":
+                            return _SHAPE_OPEN
+                        return _SHAPE_NEUTRAL
+                    if _UNSPACED.match(before_ch):
+                        if not after_ch.isspace() and after_ch not in _CLOSING_STOPS:
+                            # `著"□` or `問"那`: glued CJK before a non-space non-stop is neutral.
+                            return _SHAPE_NEUTRAL
+                        if after_ch in "\r\n":
+                            nxt = position + (2 if text.startswith("\r\n", position + 1) else 1)
+                            if nxt < len(text) and _UNSPACED.match(text, nxt):
+                                # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
+                                return _SHAPE_NEUTRAL
+                if (begins_speech(position) or _is_glued_opener_shaped(text, position)
+                        or (position > 0 and position + 1 < len(text)
+                            and not text[position - 1].isalnum()
+                            and text[position + 1] != opener
+                            and _REPLY_START.match(text, position + 1))):
+                    return _SHAPE_OPEN
+                if ends_speech(position):
+                    return _SHAPE_CLOSE
+                nxt = position + 1
+                if nxt < len(text) and text[nxt] in _CLOSING_STOPS:
+                    if text[nxt] in "?!":
+                        scan = nxt
+                        while scan < len(text) and text[scan] in "?!":
+                            scan += 1
+                        if scan < len(text) and text[scan] == opener:
+                            return _SHAPE_OPEN
+                    if not text.startswith("...", nxt):
+                        return _SHAPE_CLOSE
+                return _SHAPE_NEUTRAL
+
+            def pair_segment_by_depth(seg, reopens, stops):
+                """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
+
+                #3868 (missing closer) and #3870 (nested closer `""`) share one
+                rule: track depth 0 (narration), 1 (outer speech) and 2 (nested
+                quotation inside speech), starting and ending at depth 0, and
+                pick the reading of minimum penalty. Skipping a stray/unclosed
+                mark is allowed only at depth 0 (never inside open speech, so
+                narration between speeches is not swallowed).
+                """
+                n = len(seg)
+                if n < 2:
+                    return []
+                if (spacing == 0 and n % 2 == 0
+                        and all(
+                            _is_inner_space(text[seg[k] + 1]) and _is_inner_space(text[seg[k + 1] - 1])
+                            and (is_spaced_punct_pair(seg[k], seg[k + 1])
+                                 or (seg[k] > 0 and seg[k + 1] + 1 < len(text)
+                                     and not (text[seg[k] - 1].isascii() and text[seg[k + 1] + 1].isascii())))
+                            for k in range(0, n, 2)
+                        )):
+                    # Spaced-quote segment with no edge signal (e.g. Thai/CJK/French).
+                    out = []
+                    for k in range(0, n, 2):
+                        a, b = seg[k], seg[k + 1]
+                        if b - a > 1 and (is_opener_shaped(text, a) or _is_unbroken(stops, a, b)):
+                            out.append((a + 1, b))
+                    return out
+
+                # Precompute boundary crossings between adjacent marks in O(n).
+                crossed_stop = [False] * n
+                crossed_blank = [False] * n
+                si = bisect_right(stops, seg[0])
+                bi = bisect_right(blank_lines, seg[0])
+                n_stops, n_blanks = len(stops), len(blank_lines)
+                for idx in range(1, n):
+                    prev_p, cur_p = seg[idx - 1], seg[idx]
+                    while si < n_stops and stops[si] <= prev_p:
+                        si += 1
+                    if si < n_stops and stops[si] < cur_p:
+                        crossed_stop[idx] = True
+                    while bi < n_blanks and blank_lines[bi] <= prev_p:
+                        bi += 1
+                    if bi < n_blanks and blank_lines[bi] < cur_p:
+                        crossed_blank[idx] = True
+
+                # States:
+                # 0=out
+                # 1=d1(opener-shaped, clean), 2=d1(plain, clean)
+                # 3=d2(opener-shaped), 4=d2(plain)
+                # 5=d1(opener-shaped, nested), 6=d1(plain, nested)
+                # 7=d1(opened by closer-shaped mark; cannot nest or cross stops)
+                inf = 1 << 60
+                stride = n + 1
+                costs = [[inf] * 8 for _ in range(n + 1)]
+                opens = [[-1] * 8 for _ in range(n + 1)]
+                back = [[None] * 8 for _ in range(n + 1)]
+                costs[0][0] = 0
+
+                def relax(dst_i, dst_s, cand_cost, open_pos, prev_i, prev_s, span):
+                    if cand_cost < costs[dst_i][dst_s]:
+                        costs[dst_i][dst_s] = cand_cost
+                        opens[dst_i][dst_s] = open_pos
+                        back[dst_i][dst_s] = (prev_i, prev_s, span)
+
+                for i in range(n):
+                    cur = costs[i]
+                    cur_open = opens[i]
+                    p = seg[i]
+                    shape = mark_shape(p)
+                    is_reopen = p in reopens
+                    opener_ok = is_opener_shaped(text, p)
+
+                    # Invalidate depth states that cannot cross the boundary before seg[i].
+                    stop_cut = bool(i and crossed_stop[i])
+                    blank_cut = bool(i and crossed_blank[i])
+                    c0 = cur[0]
+                    c1 = cur[1]
+                    c2 = inf if stop_cut else cur[2]
+                    c3 = inf if blank_cut else cur[3]
+                    c4 = inf if (stop_cut or blank_cut) else cur[4]
+                    c5 = cur[5]
+                    c6 = inf if stop_cut else cur[6]
+                    c7 = inf if stop_cut else cur[7]
+
+                    if c0 < inf:
+                        # 1. Open outer speech (0 -> d1), tried before skip to break ties left-to-right.
+                        if shape == _SHAPE_CLOSE:
+                            relax(i + 1, 7, c0 + _DEPTH_CONTRA_COST * stride, p, i, 0, None)
+                        else:
+                            dst = 1 if opener_ok else 2
+                            relax(i + 1, dst, c0, p, i, 0, None)
+                        # 2. Inner-spaced CJK or spaced-punctuation pair (i -> i + 2 at depth 0, cost 0).
+                        if (i + 1 < n and seg[i + 1] - p > 1
+                                and (has_inner_spaces(p, seg[i + 1]) or is_spaced_punct_pair(p, seg[i + 1]))
+                                and (opener_ok or not crossed_stop[i + 1])):
+                            relax(i + 2, 0, c0, -1, i, 0, (p + 1, seg[i + 1]))
+                        # 3. Skip stray / unclosed mark at depth 0.
+                        relax(i + 1, 0, c0 + _DEPTH_SKIP_COST * stride + 1, -1, i, 0, None)
+
+                    for state, c_val, d2_state, nested_outer in (
+                        (1, c1, 3, False),
+                        (2, c2, 4, False),
+                        (5, c5, 3, True),
+                        (6, c6, 4, True),
+                    ):
+                        if c_val >= inf:
+                            continue
+                        op = cur_open[state]
+                        # 1. Reopen outer speech across paragraph / verse / CRLF line break.
+                        # After a nested quote already closed inside this speech, only a
+                        # true paragraph break (`paragraph_starts`) can reopen it, not a
+                        # single-newline speaker turn (#3868).
+                        if is_reopen and shape != _SHAPE_CLOSE:
+                            if not nested_outer or p in paragraph_starts:
+                                relax(i + 1, state, c_val, op, i, state, None)
+                        # 2. Open nested quotation inside speech (d1 -> d2). A line-start
+                        # opener can nest only when both its closer and the outer closer
+                        # sit on the same line (not when a line break intervenes, which is
+                        # a continuation or a new speaker turn, #3868).
+                        if shape == _SHAPE_OPEN and not is_reopen:
+                            line_nest_ok = (
+                                not line_starts.get(p)
+                                or (not nested_outer and i + 2 < n
+                                    and not _LINE_BREAK_RE.search(text, p, seg[i + 2]))
+                            )
+                            if line_nest_ok:
+                                relax(i + 1, d2_state, c_val, op, i, state, None)
+                        # 3. Close outer speech (d1 -> 0) when non-empty. A mark in `reopens`
+                        # reopens a continued speech and can never close it; a speech that
+                        # already nested depth 2 must close on a real closer.
+                        if not is_reopen and p - op > 1:
+                            if nested_outer:
+                                if shape == _SHAPE_CLOSE:
+                                    relax(i + 1, 0, c_val, -1, i, state, (op + 1, p))
+                            else:
+                                close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
+                                relax(i + 1, 0, c_val + close_pen * stride, -1, i, state, (op + 1, p))
+
+                    if c7 < inf:
+                        op = cur_open[7]
+                        if not is_reopen and p - op > 1:
+                            close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
+                            relax(i + 1, 0, c7 + close_pen * stride, -1, i, 7, (op + 1, p))
+
+                    for state, c_val, d1_state in ((3, c3, 5), (4, c4, 6)):
+                        if c_val >= inf:
+                            continue
+                        # Close nested quotation (d2 -> d1_nested); never close depth 2 on an opener.
+                        if shape != _SHAPE_OPEN:
+                            relax(i + 1, d1_state, c_val, cur_open[state], i, state, None)
+
+                out = []
+                idx, st_now = n, 0
+                while idx > 0:
+                    step = back[idx][st_now]
+                    if step is None:
+                        break
+                    prev_i, prev_s, span = step
+                    if span is not None:
+                        out.append(span)
+                    idx, st_now = prev_i, prev_s
+                out.reverse()
+                return out
 
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
@@ -2575,6 +2813,21 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 non-reopening mark once; the old inner scan restarted at every
                 opener and was quadratic on a straight-quote reprise chain.
                 """
+                if by_shape and spacing <= 0 and positions:
+                    pairs = []
+                    seg_start = 0
+                    ni = bisect_right(narration, positions[0])
+                    n_narr = len(narration)
+                    for idx in range(1, len(positions)):
+                        prev_p, cur_p = positions[idx - 1], positions[idx]
+                        while ni < n_narr and narration[ni] <= prev_p:
+                            ni += 1
+                        if ni < n_narr and narration[ni] < cur_p:
+                            pairs.extend(pair_segment_by_depth(positions[seg_start:idx], reopens, stops))
+                            seg_start = idx
+                    pairs.extend(pair_segment_by_depth(positions[seg_start:], reopens, stops))
+                    return pairs
+
                 next_plain = [len(positions)] * len(positions)
                 last = len(positions)
                 for candidate_index in range(len(positions) - 1, -1, -1):
