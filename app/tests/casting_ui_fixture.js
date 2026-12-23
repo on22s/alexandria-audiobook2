@@ -266,6 +266,17 @@ const input = (el, value) => { el.value = value; el.dispatchEvent({type: 'input'
         eq(notes.map(note => note.textContent), leaves ? [] : ['First note.', '<b>Second</b> note.']);
         eq(told.toasts, leaves ? [['First note.', 'warning', 10000], ['<b>Second</b> note.', 'warning', 10000]] : []);
     }
+    // A damaged voice (#3743) is named above the table and is no option. It still hides the shared voice of the same name.
+    const damaged = setup(), {get: load, post: match} = damaged.w.API;
+    damaged.w.API.get = async url => url !== '/api/voice_library' ? load(url) : {
+        casts: [{name: 'Collection', members: [{key: 'abel', name: 'ABEL'}, {key: 'narrator', name: 'CAST NARRATOR', type: 'damaged', damaged: true}]}],
+        shared: [{key: 'narrator', name: 'SHARED NARRATOR'}, {key: 'x', name: 'SHARED X', type: 'damaged', damaged: true}, {key: 'y', name: 'SHARED Y'}]};
+    damaged.w.API.post = async (url, body) => ({...await match(url, body), warnings: ['<b>These</b> voices are damaged.']});
+    await damaged.w.loadCastingLibrary(); await settle();
+    damaged.get('collection').value = 'Collection'; damaged.get('match-collection').click(); await settle();
+    const damagedReview = damaged.get('collection-review');
+    eq(damagedReview.querySelectorAll('[role="status"]').map(note => note.textContent), ['<b>These</b> voices are damaged.']);
+    eq(damagedReview.querySelectorAll('option').map(option => option.textContent), ['Skip', 'SHARED Y', 'ABEL']);
     let releaseConfirm;
     env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
     env.get('collection-review').querySelector('button').click(); await settle();

@@ -1,0 +1,178 @@
+"""Keep the voice of every name, and reset the lines that a replaced voice spoke, for programs that write
+voice_config.json (#3674).
+
+The routes do this in `routers.voices._apply_book_voice_update`.
+"""
+from contextlib import ExitStack, contextmanager, suppress
+import json
+import os
+
+from project import ProjectManager
+from review_startup import get_safe_error
+from speaker_identity import get_validated_alias_graph
+from take_retention import admit_take_history_edit
+from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
+                 get_voice_config_key, resolve_flat_ensemble_members, voice_category)
+from utils import file_lock
+from voice_candidates import USED_BY_CATEGORY, get_voice_identity
+from voice_manifest import get_resolved_adapter_path
+
+UNREADABLE_LINES = (AttributeError, FileNotFoundError, PermissionError, TypeError, ValueError)
+
+
+class _BookLines(ProjectManager):
+    """The lines of one book, for a caller that holds them. It compares what a line sounds like."""
+    def __init__(self, root):
+        super().__init__(root, create_audio_dir=False)
+        self.lock_error = None  # why the lines could not be locked
+        self._rows = None
+        self._adapters = {}
+        self._busy_folders = set()
+
+    def get_rows(self):
+        if self._rows is None:
+            self._rows = self._get_saved_chunk_rows_locked() if os.path.lexists(self.chunks_path) else []
+        return self._rows
+
+    def get_speakers(self):
+        """Every name that speaks a line. The Editor can give a line a name that the script doesn't have.
+
+        Lines that could not be locked are read too: a list that is a moment old is better than none."""
+        try:
+            return [row["speaker"] for row in self.get_rows() if isinstance(row.get("speaker"), str)]
+        except (*UNREADABLE_LINES, OSError):  # `reset_replaced_voice_lines_locked` prints the warning
+            return []
+
+    def get_chunk_voice_inputs(self, voices, chunk, index):
+        """-> the sound of the voice that speaks the line, then the sounds of an ensemble's members.
+
+        The fields come from the renderer's own reader. A program can move a line to another card,
+        or store a card in another form, with no change to what the listener hears."""
+        root, *members = [self._get_sound(voice) for voice in super().get_chunk_voice_inputs(voices, chunk, index).values()]
+        root.pop("members", None)  # their names; what they sound like follows
+        return [root, *sorted(members, key=lambda sound: repr(sorted(sound.items())))]
+
+    def _get_sound(self, voice):
+        kind = voice_category(voice)
+        used = {field: value for field, value in voice.items()
+                if value is not None and USED_BY_CATEGORY.get(field, kind) == kind}
+        if used.get("adapter_path"):
+            used["adapter_path"] = self._get_adapter(used["adapter_path"])
+            used.pop("adapter_id", None)  # a label; the renderer loads the path
+        return get_voice_identity({"voice": "Ryan", **used, "type": kind})  # Ryan speaks for a preset without a name
+
+    def _get_adapter(self, path):
+        """The folder that the renderer loads. A renamed adapter keeps its old name in saved voices."""
+        if path not in self._adapters:
+            folder = os.path.dirname(path)
+            self._adapters[path] = path
+            if folder not in self._busy_folders:
+                try:
+                    self._adapters[path] = get_resolved_adapter_path(path if os.path.isabs(path) else _resolve_asset_path(path))
+                except TimeoutError:  # one wait for the folder, not one for each of its adapters
+                    self._busy_folders.add(folder)
+                except (OSError, ValueError):  # a rename was interrupted: compare the names as they are
+                    pass
+        return self._adapters[path]
+
+
+def get_speaking_name(name, voices):
+    """The name whose card the renderer speaks a name with: its own, another spelling's or a linked one. None: no voice."""
+    try:
+        speaker = get_resolved_speaker(name, voices)
+        if speaker in NARRATOR_SPELLINGS:  # a link of one spelling speaks for the other one too, if it leads to a voice
+            with suppress(ValueError):
+                speaker = (get_row_narrator_selection(voices, None, 0) or [speaker])[0]
+        card = voices.get(speaker)
+        if voice_category(card) == "ensemble":
+            resolve_flat_ensemble_members(voices, card)
+        return speaker if card else None
+    except ValueError:  # a damaged card, links that form a loop, or an ensemble with a member that has no voice
+        return None
+
+
+def get_speaking_card(name, voices):
+    """The card that the renderer speaks a name with. {}: the name has no voice."""
+    speaker = get_speaking_name(name, voices)
+    card = voices.get(speaker) or {}  # a narrator strategy counts on two spellings only, and a copy could be one of them
+    return card if speaker in NARRATOR_SPELLINGS else {field: value for field, value in card.items() if field != "narrator_strategy"}
+
+
+def get_spelling_links(voices, names):
+    """-> {name: a card that links it to the card that speaks for it}, for each name with a voice and no card."""
+    links = {}
+    for name in names:
+        speaker = get_speaking_name(name, voices)
+        if speaker and name not in voices:
+            target = get_voice_config_key(name, voices)
+            links[name] = {"alias_of": target if target in voices else speaker, "seed": -1}
+            if name == "NARRATOR" and links[name]["alias_of"] != "Narrator":
+                # The link would speak for Narrator too. A copy speaks for this name alone.
+                links[name] = get_speaking_card(name, voices)
+    return links
+
+
+def get_voices_with_kept_names(before, after, names, failed=()):
+    """The voices `after`, in which no name loses the voice or the shared card that it has in `before`.
+
+    The renderer finds a name without a card by its spelling, and refuses to choose between two cards.
+    So a card that a program adds can take the voice from other spellings. A link keeps it.
+    A name in `failed` got no voice. If it had none, its new text must not become the voice of another name."""
+    spoken = [name for name in names if get_speaking_name(name, before)]
+    for speaker in {get_speaking_name(name, after) for name in spoken}.intersection(failed):
+        if not get_speaking_name(speaker, before):
+            after = {name: card for name, card in after.items() if name != speaker}
+            after.update({speaker: before[speaker]} if speaker in before else {})
+    links = get_spelling_links(before, spoken)
+    kept = {name: links.get(name) or before[name] for name in spoken
+            if not (speaker := get_speaking_name(name, after))
+            or name not in after and speaker != get_speaking_name(name, before)}
+    after = {**after, **kept}
+    for link in links.values():  # two spellings of one name must not link to two names: the save refuses that
+        card = after.get(link.get("alias_of"))
+        if isinstance(card, dict) and card.get("alias_of"):
+            link["alias_of"] = card["alias_of"]
+    try:
+        get_validated_alias_graph({name: card["alias_of"] for name, card in after.items() if isinstance(card, dict) and card.get("alias_of")})
+    except ValueError:  # another spelling links to someone else. A copy of the shared card needs no link
+        after.update({name: get_speaking_card(name, before) for name in kept if name in links})
+    return after
+
+
+@contextmanager
+def lock_book_lines(root):
+    """Hold the lines of a book: after its book lock, before the lock of its voice file.
+
+    -> a manager of its own, so the thread lock that guards a shared one is not needed.
+    Lines that are busy or cannot be locked do not stop the program. It keeps the voices it made,
+    and `reset_replaced_voice_lines_locked` prints the warning.
+    """
+    lines = _BookLines(root)
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(admit_take_history_edit(root))
+            locks.enter_context(file_lock(lines.chunks_path))
+        except (OSError, ValueError) as error:  # ValueError: damaged history settings or book journal
+            lines.lock_error = error
+        yield lines
+
+
+def reset_replaced_voice_lines_locked(lines, before, after):
+    """Reset every line that sounds different with the voices `after` than with `before`.
+
+    The caller holds `lock_book_lines` until `after` is saved. Lines or cards that cannot be
+    read reset nothing and print a warning: the program keeps the voices it made, and a damaged
+    line list stays as it is, so that the user can still restore it.
+    """
+    json.dumps(after, ensure_ascii=False).encode("utf-8")  # raises for voices that the caller cannot save
+    error, reset = lines.lock_error, []
+    if error is None:
+        try:
+            reset = lines._apply_voice_timeline_audio_invalidation_locked(before, after, chunks=lines.get_rows())
+        except UNREADABLE_LINES as unreadable:
+            error = unreadable
+    if error is not None:
+        print(f"WARNING: The rendered lines could not be checked: {get_safe_error(error)}. "
+              "Render the lines of every changed voice again.")
+    elif reset:
+        print(f"{len(reset)} lines have a new voice. Render them again.")
