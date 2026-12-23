@@ -122,11 +122,11 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 |---|---|---|
 | `type` | todos | `custom`, `builtin_lora`, `clone`, `lora`, `design` o `ensemble` |
 | `voice` | custom | el nombre de la voz integrada (Aiden, Dylan, Eric, …) |
-| `character_style` | custom, lora | el ancla de identidad que se envía con cada línea |
-| `style_timeline` | custom, lora | puntos de cambio: `{"from_index": N, "character_style": "..."}` |
+| `character_style` | custom, builtin_lora, lora | el ancla de identidad que se envía con cada línea |
+| `style_timeline` | custom, builtin_lora, lora | puntos de cambio: `{"from_index": N, "character_style": "..."}` |
 | `seed` | todos | semilla aleatoria; `"-1"` para aleatoria |
 | `ref_audio`, `ref_text` | clone | el audio de referencia y su transcripción exacta |
-| `adapter_id`, `adapter_path` | lora | el adaptador |
+| `adapter_id`, `adapter_path` | builtin_lora, lora | ID y ruta del adaptador (`builtin_lora/<id>` para integrados, `lora_models/<id>` para entrenados) |
 | `description` | design | la descripción de la voz base |
 | `members` | ensemble | los hablantes que hablan juntos |
 | `alias_of` | cualquiera | usar la voz de otro hablante |

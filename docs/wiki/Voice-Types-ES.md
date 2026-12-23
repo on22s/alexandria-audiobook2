@@ -90,7 +90,7 @@ En lugar de configurar cada hablante a mano, haz clic en **Generar personas**:
 
 Opciones:
 
-- Alcance: por defecto solo los personajes *sin voz todavía*; puedes elegir todos los personajes.
+- **Aplicar a**: por defecto solo los personajes *sin voz todavía*; puedes elegir todos los personajes.
 - **Guardar primero las voces actuales en la biblioteca**: conserva lo que ya tienes.
 - **Avanzado**: fija el tamaño de lote (40 por defecto), para guiones con repartos muy grandes.
 

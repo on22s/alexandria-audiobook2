@@ -27,7 +27,7 @@ una instrucción de interpretación para la voz.
 
 Cada pasada tiene puntos de control. Una ejecución se puede pausar, reanudar tras un fallo o un corte de luz, guardar como
 instantánea de la parte terminada, o empezar de nuevo sin perder tus ajustes. La línea de actividad
-bajo el botón Generar muestra el paso actual, la unidad, el intento y el tiempo restante.
+bajo el botón **Generar guion anotado** muestra el paso actual, la unidad, el intento y el tiempo restante.
 
 Antes de la generación, **Revisar las identidades de los personajes y las citas del texto fuente** te deja
 aprobar identidades de personaje estables, alias y evidencia de origen para el reparto de este libro.
@@ -174,9 +174,9 @@ misma respuesta en cada línea.
 
 ## Revisar un guion
 
-Después de la generación, **Review Script** ejecuta una segunda pasada del modelo que corrige:
+Después de la generación, **Revisar el guion (opcional)** ejecuta una segunda pasada del modelo que corrige:
 
-1. **Etiquetas de atribución dentro del diálogo**: quita "said he", "she replied" y similares.
+1. **Etiquetas de atribución dentro del diálogo**: mueve "said he", "she replied" y similares fuera del diálogo a entradas separadas de NARRATOR sin perder palabras.
 2. **Narración asignada a un personaje**: la separa como NARRATOR.
 3. **Diálogo oculto en la narración**: lo extrae como línea del personaje.
 4. **Narración dividida demasiado finamente**: combina líneas cortas consecutivas del narrador de la misma
@@ -184,7 +184,7 @@ Después de la generación, **Review Script** ejecuta una segunda pasada del mod
 5. **Instrucciones inválidas**: convierte acciones físicas en equivalentes vocales y mantiene las instrucciones
    ricas válidas.
 
-**Contextual Review** procesa el guion en ventanas solapadas (4 líneas a cada lado por
+**Revisión con contexto (±N entradas)** procesa el guion en ventanas solapadas (4 líneas a cada lado por
 defecto), así que el modelo ve las líneas circundantes. Es más preciso para la consistencia de hablante y tono.
 
 **Revisión solo de etiquetas** (opcional: `prompts.review_labels_only: true`, o
@@ -227,7 +227,7 @@ Ver [Prompts y adaptadores](Prompts-and-Adapters-ES.md).
 
 Los prompts por defecto están escritos para inglés. Para otros idiomas, adáptalos a las
 convenciones de ese idioma (comillas francesas « »), corchetes japoneses (「」), las formas habituales de
-atribuir el habla, y ajusta el **Idioma** del TTS para que coincida.
+atribuir el habla, y ajusta **Idioma del TTS** para que coincida.
 
 ## Qué modelo usar
 
@@ -244,7 +244,6 @@ Las recomendaciones medidas, por memoria de GPU y con puntuaciones, están en
 
 Los guiones se guardan y cargan desde la sección **Guiones guardados** de la pestaña **2. Guion**:
 
-- **Guardar** guarda el guion y sus ajustes de voz en `scripts/`.
+- **Guardar el actual** guarda el guion y sus ajustes de voz en `scripts/`.
 - **Cargar** los restaura, para que puedas seguir editando o regenerar líneas concretas.
-- **Reparar** previsualiza correcciones de hablantes o contenido en un guion guardado, y conserva una copia de seguridad del
-  original.
+- **Auditar** comprueba un guion guardado sin modificarlo y muestra los problemas bloqueantes y los elementos para revisión manual.

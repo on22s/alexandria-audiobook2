@@ -9,7 +9,7 @@ escuchar y comprobar cada uno. La pestaña Result exporta el libro terminado.
 
 Cada fragmento muestra:
 
-- **Estado**: Pending (aún sin audio), Done o Error;
+- **Estado**: pendiente (aún sin audio), completada o fallo;
 - **Hablante**: editable;
 - **Texto**: la línea hablada o la narración, editable;
 - **Interpretación** (`instruct` en JSON): la instrucción de interpretación, editable.

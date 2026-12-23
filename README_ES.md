@@ -390,7 +390,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 
 **Motor de voz** (las pausas y la recuperación de síntesis están en **Audio y tiempos** al activar **Ajustes expertos**):
 
-- **Modo de TTS** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **URL del servidor TTS** y **Grupo de servidores (una URL por línea, opcional)** (un cliente bloqueado por worker configurado), **Tiempo de espera de llamada externa (s)**.
+- **Modo de TTS** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **URL del servidor TTS** y **Grupo de servidores (una URL por línea, opcional)** (un cliente bloqueado por cada trabajador configurado), **Tiempo de espera de llamada externa (s)**.
 - **Dispositivo** (**Automático (el mejor disponible)** / **CUDA GPU 0 (primera)** / **CUDA GPU 1 (segunda)** / **CPU**; `mps` se puede configurar en `config.json`), **Idioma del TTS**.
 - **Trabajadores en paralelo**, **Semilla del lote**, **Compilar el códec**, **Optimizar el orden de los lotes**.
 - **Subdivisión de lotes** con **Tamaño mínimo del sublote** y **Relación de longitud**; **Máx. de elementos por lote**;
@@ -607,7 +607,7 @@ Ver [lora_ES.md](docs/guides/lora_ES.md) y [BATCH_PROCESSOR_GUIDE_ES.md](docs/gu
   ([detalles](docs/features/spoken-only-attribution.md)). Otros modelos aún no se han medido,
   y un adaptador de atribución debería conservar el prompt con el que se entrenó.
 - **Pasada de revisión**: una segunda pasada del LLM que:
-  - quita las etiquetas de atribución ("she said") del diálogo;
+  - mueve las etiquetas de atribución ("she said") fuera del diálogo a entradas separadas de NARRATOR sin perder palabras;
   - separa la narración que se asignó por error a un personaje;
   - combina las líneas de narrador que se dividieron demasiado finamente;
   - comprueba las instrucciones de interpretación.

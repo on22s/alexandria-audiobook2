@@ -132,7 +132,7 @@ lora_datasets/{name}/
 | **Alpha de LoRA** | 128 | un factor de escala; la fuerza efectiva es alpha ÷ rank (128/32 = 4×, 128/64 = 2×) |
 | **Tamaño de lote** | 1 | muestras por paso; mantenlo en 1 |
 | **Pasos de acumulación de gradiente** | 8 | simula un lote mayor sin más memoria |
-| **Idioma** | English | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
+| **Idioma** | Inglés | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
 
 ### Elegir el rank
 
@@ -257,9 +257,9 @@ porque la voz nunca aprende a pasar de una frase a la siguiente. Incluye un rang
 Un adaptador entrenado con un idioma lleva el acento de ese idioma. Un adaptador entrenado en inglés
 lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no.
 
-**Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Idioma** de la pestaña Training
-al idioma del conjunto de datos (English, Chinese, Korean, Japanese, French, German,
-Italian, Portuguese, Russian o Spanish). Un desajuste puede hacer que el adaptador pierda la identidad
+**Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Idioma** de la pestaña **Entrenamiento**
+al idioma del conjunto de datos (inglés, chino, coreano, japonés, francés, alemán,
+italiano, portugués, ruso o español). Un desajuste puede hacer que el adaptador pierda la identidad
 del hablante.
 
 ## Solución de problemas

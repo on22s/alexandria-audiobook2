@@ -113,7 +113,7 @@ compilación de códec.
   no la suma.
 - Si te quedas sin memoria, baja **Trabajadores en paralelo** y **Máx. de elementos por lote**.
 - Un modelo de lenguaje en la misma tarjeta quita memoria al TTS. Si el tuyo está alojado en otro sitio,
-  abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No** en **1. Configuración**.
+  en **1. Configuración**, abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No**.
 
 ## Compilación del códec
 
