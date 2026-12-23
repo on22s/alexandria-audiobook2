@@ -802,7 +802,11 @@ class AudioTakeHistory:
                     except (OSError, ValueError):
                         log.warning('Could not discard duplicate pending retired bundle %s.', entry.name)
                     continue
-                os.replace(entry, final_dir)
+                try:
+                    os.replace(entry, final_dir)
+                except OSError:
+                    log.warning('Could not commit pending retired bundle %s.', entry.name)
+                    continue
                 result['committed'].append(bundle_id)
                 changed = True
             if changed:

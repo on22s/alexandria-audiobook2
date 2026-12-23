@@ -116,6 +116,13 @@ class PromptBraceValidationTests(unittest.TestCase):
                 "name": "my-michel", "variant": "michel2_full", "system_prompt": "S",
                 "user_prompt": 'Custom passage instruction returning {"n", "speaker"}.',
             }]),
+            ("custom_named_canonical_preset", {
+                "attribution_preset": "My Step 2",
+                "user_prompt": 'ROSTER: {roster}\nReturn {{"n", "speaker"}}\n{batch}',
+            }, [{
+                "name": "My Step 2", "variant": "default", "system_prompt": "S",
+                "user_prompt": 'ROSTER: {roster}\nReturn {{"n", "speaker"}}\n{batch}',
+            }]),
         )
         for label, prompts, prompt_presets in valid_cases:
             with self.subTest(case=label):

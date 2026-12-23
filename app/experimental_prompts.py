@@ -77,6 +77,16 @@ def _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_prese
     return False
 
 
+def _get_effective_attribution_variant(attribution_preset, prompt_presets=None):
+    if isinstance(prompt_presets, list):
+        for preset in prompt_presets:
+            name = preset.get("name") if isinstance(preset, dict) else getattr(preset, "name", None)
+            if name == attribution_preset:
+                variant = preset.get("variant") if isinstance(preset, dict) else getattr(preset, "variant", None)
+                return variant or "default"
+    return attribution_preset
+
+
 def validate_user_prompt_templates(prompts, *, prompt_presets=None):
     """Validate single-pass, Step 1, and Step 3 user prompt templates at save time (#3925)."""
     if not isinstance(prompts, dict):
@@ -84,7 +94,8 @@ def validate_user_prompt_templates(prompts, *, prompt_presets=None):
     user_prompt = prompts.get("user_prompt")
     if isinstance(user_prompt, str) and user_prompt:
         attribution_preset = prompts.get("attribution_preset") or "michel2_full"
-        if (attribution_preset in _TEMPLATE_ATTRIBUTION_VARIANTS
+        effective_variant = _get_effective_attribution_variant(attribution_preset, prompt_presets)
+        if (effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS
                 and ("{roster}" in user_prompt or "{batch}" in user_prompt)):
             allowed = ("roster", "batch")
         else:
