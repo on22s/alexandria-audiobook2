@@ -52,8 +52,9 @@ class WhisperDownloadStreamTests(unittest.TestCase):
             with self.subTest(missing=missing),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);target=root/'models/whisper-base';target.mkdir(parents=True);(target/'old').write_bytes(b'prior')
                 module=self.load(root)
-                def stream(repo_id,local_dir,allow_patterns,revision=None):
-                    self.assertEqual(module.get_whisper_base_revision(),revision)
+                expected_rev=module.get_whisper_base_revision()
+                def stream(repo_id,local_dir,allow_patterns,revision=None,expected_rev=expected_rev,missing=missing):
+                    self.assertEqual(expected_rev,revision)
                     stage=Path(local_dir)
                     if missing!='config.json':(stage/'config.json').write_text('{}')
                     if missing!='model.safetensors':(stage/'model.safetensors').write_bytes(b'' if missing=='empty_weights' else b'weights')

@@ -114,23 +114,25 @@ def adapt_causal_mask_fn(mask_fn):
 def _wrap_talker_forward(orig_talker_fwd):
     """Wrap Qwen3TTSTalkerForConditionalGeneration.forward without closing over modules."""
     @functools.wraps(orig_talker_fwd)
-    def _talker_forward(self, input_ids=None, attention_mask=None, position_ids=None,
-                        past_key_values=None, inputs_embeds=None, labels=None,
-                        use_cache=None, cache_position=None, *args, **kwargs):
-        if cache_position is None:
+    def _talker_forward(self, *args, **kwargs):
+        if kwargs.get("cache_position") is None and len(args) < 10:
             import torch
-            past_seen = past_key_values.get_seq_length() if past_key_values is not None else 0
+            past_key_values = kwargs.get("past_key_values")
+            if past_key_values is None and len(args) >= 4:
+                past_key_values = args[3]
+            inputs_embeds = kwargs.get("inputs_embeds")
+            if inputs_embeds is None and len(args) >= 5:
+                inputs_embeds = args[4]
+            input_ids = kwargs.get("input_ids")
+            if input_ids is None and len(args) >= 1:
+                input_ids = args[0]
             ref = inputs_embeds if inputs_embeds is not None else input_ids
             if ref is not None:
-                cache_position = torch.arange(
+                past_seen = past_key_values.get_seq_length() if past_key_values is not None else 0
+                kwargs["cache_position"] = torch.arange(
                     past_seen, past_seen + ref.shape[1], device=ref.device
                 )
-        return orig_talker_fwd(
-            self, input_ids=input_ids, attention_mask=attention_mask,
-            position_ids=position_ids, past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds, labels=labels, use_cache=use_cache,
-            cache_position=cache_position, *args, **kwargs,
-        )
+        return orig_talker_fwd(self, *args, **kwargs)
 
     return _talker_forward
 
