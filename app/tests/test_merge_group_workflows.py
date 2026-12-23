@@ -51,7 +51,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         self.assertRegex(caller, r'\nconcurrency:\n  group: python-3\.14-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true\n')
         # A renamed file would leave its pattern behind, and the run would stop without a message.
         watched = re.findall(r'(?m)^      - (\S+)$', caller)
-        self.assertIn('app/take_code_identity.py', watched)
+        self.assertLessEqual({'app/take_code_identity.py', 'install.js', 'python_environment.js', 'torch.js'}, set(watched))
         self.assertIn('app/windows_file_identity.py', watched)
         for pattern in watched:
             self.assertTrue(list(ROOT.glob(pattern)), pattern)

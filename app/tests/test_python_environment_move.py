@@ -293,6 +293,17 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
         children = {str(ROOT / step['params']['uri']) for step in get_install_steps() if step.get('method') == 'script.start'}
         self.assertEqual(('script.stop', children), (stop['method'], set(stop['params']['uri'])))
 
+    def test_card_that_calculates_wrong_does_not_count(self):
+        self.real_environment('env', STUBS)
+        self.real_environment('.env-next', dict(STUBS, torch=STUBS['torch'].replace('self.total *= factor', 'pass')))
+        self.assertIn('could not use the GPU', self.activate()['shown'])
+
+    def test_link_to_a_disk_that_is_gone_makes_way(self):
+        (self.app / 'env').symlink_to(self.root / 'gone')
+        self.environment('.env-next', '3.14')
+        self.assertEqual(self.plan('env'), self.activate().get('value'))
+        self.assertEqual({'env': '3.14'}, self.versions())
+
     def test_failed_child_script_can_run_again(self):
         """Pinokio 8.4 counts a script as running after an error in it, and then skips it."""
         for why, run in (('left by an earlier install', self.select), ('left by this one', self.activate),
@@ -607,6 +618,12 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
                     self.assertEqual({'triton-rocm': triton} if row['name'] == 'Linux with an AMD card'
                                      else {'torchvision': torchvision}, parts)
                     self.assertEqual(1, len(set(re.findall(r'--index-url (\S+)', command))))
+
+    def test_nvidia_card_gets_the_cuda_that_supports_it(self):
+        """CUDA 12.6 has no support for the RTX 50, and CUDA 13.0 none for the GTX 10."""
+        for name, cuda in (('NVIDIA RTX 50 card', 'cu130'), ('NVIDIA card', 'cu126')):
+            for computer in COMPUTERS[name]:
+                self.assertIn(f'/whl/{cuda} ', get_computer(*computer)['torch'])
 
     def test_torch_script_installs_what_the_table_says_and_nothing_else(self):
         step, = run_node('console.log(JSON.stringify(require(process.argv[1]).run))', str(ROOT / 'torch.js'))

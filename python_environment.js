@@ -383,6 +383,8 @@ class PythonEnvironment {
 
   async replace_live(ondata) {
     if (!fs.existsSync(live)) {
+      // A link to a disk that is gone stops the rename.
+      await fs.promises.rm(live, { force: true })
       return rename_folder(next, live)
     }
     if (!await remove_folder(previous, ondata)) {
