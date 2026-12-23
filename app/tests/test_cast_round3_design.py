@@ -293,7 +293,10 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
                     self, source, out, Client(replies), "--incremental", "--source-chars", "18")
             self.assertEqual(0, code)
             saved = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}], saved["cast"])
+            # Contested proper name ALLY stays in its own row (Rule 1: no proper name lost) while ALICE/BOB stay apart.
+            self.assertEqual(
+                [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}, {"name": "ALLY", "aliases": []}],
+                saved["cast"])
             self.assertEqual([{"key": K("ALLY"), "label": "ALLY"}], saved["provenance"]["contested_aliases"])
             reasons = [(row["alias"], row["name"], row["reason"]) for row in saved["provenance"]["dropped_aliases"]]
             self.assertIn(("ALLY", "BOB", "contested in an earlier window"), reasons)
@@ -332,8 +335,14 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
                     self, source, out, Client(replies), "--incremental", "--source-chars", "36", output=stdout)
             self.assertEqual(0, code)
             saved = json.loads(out.read_text(encoding="utf-8"))
-            # S8: ROBERTA[ALLY] must NOT promote contested ALLY into a cast row.
-            self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}], saved["cast"])
+            # S8: ROBERTA[ALLY] must NOT promote contested ALLY (dropped as unattested name's alias);
+            # ALLY itself stays as its own row from window 1's attested claims (Rule 1: no proper name lost).
+            self.assertEqual(
+                [{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []}, {"name": "ALLY", "aliases": []}],
+                saved["cast"])
+            self.assertIn(
+                {"alias": "ALLY", "name": "ROBERTA", "reason": "its character's name is not attested"},
+                saved["provenance"]["dropped_aliases"])
             # S11: provenance contested_aliases must contain ONLY contested ALLY, not NARRATOR or ALICE.
             self.assertEqual([{"key": K("ALLY"), "label": "ALLY"}], saved["provenance"]["contested_aliases"])
             # Line 808: incremental report announces refused unattested name count without leaking ROBERTA.
@@ -1941,7 +1950,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                         client.requests[2]["messages"][0]["content"])
                     saved = json.loads(out.read_bytes())
                     self.assertEqual(
-                        [("ALICE", ()), ("THE GUARDS", ("EVE",))],
+                        [("ALICE", ()), ("CLARA", ()), ("THE GUARDS", ("EVE",))],
                         _rows_summary(saved["cast"]))
                 else:
                     self.assertEqual(1, code)
@@ -2188,9 +2197,8 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
         self.assertEqual(direct_s1, cast_list.merge_cast_window(after_w2, kept_s1, contested_w2))
         code, reqs, saved = run_three_window_cli(w1, w2, w3_ok, s1_parts)
         self.assertEqual((0, 3), (code, reqs))
-        self.assertEqual(direct_s1[0], saved["cast"])
         self.assertEqual([{"name": "ALICE", "aliases": []}, {"name": "BOB", "aliases": []},
-                          {"name": "THE GUARDS", "aliases": ["CLARA"]}], saved["cast"])
+                          {"name": "THE GUARDS", "aliases": ["CLARA"]}, {"name": "MARTA", "aliases": []}], saved["cast"])
         code_bad, reqs_bad, saved_bad = run_three_window_cli(w1, w2, w3_bad, s1_parts)
         self.assertEqual((1, 5, None), (code_bad, reqs_bad, saved_bad))
 
@@ -2240,7 +2248,11 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                             code_f = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                         self.assertEqual(0, code_f)
                         self.assertEqual(1, len(client.requests))
-                        self.assertEqual(direct_f[0], json.loads(out.read_bytes())["cast"])
+                        # Rule 1: contested proper name MARTA is preserved as its own row in both modes.
+                        self.assertEqual(
+                            [*direct_f[0], {"name": "MARTA", "aliases": []}],
+                            json.loads(out.read_bytes())["cast"],
+                        )
 
         self.assertIsNone(cast_list._get_group_rows_refusal_reason(
             fresh_ord, s3_text + " Dora waited.", set()))
@@ -3821,8 +3833,8 @@ GROUP_MENTION_CASTS = {
     "a later claim on the row's own label": ([[(MAN, ["TOM"])], [("TOM", []), ("CLARA", [MAN])]],
                                              {MAN: [], "TOM": [], "CLARA": []}),
     "a later claim and a row": (
-        [[("NORA", [MAN])], [("IVO", [MAN]), (MAN, ["TOM"])]], {"NORA": [], "IVO": [], MAN: ["TOM"]}),
-    "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {MAN: [], "IVO": ["TOM"]}),
+        [[("NORA", [MAN])], [("IVO", [MAN]), (MAN, ["TOM"])]], {"NORA": [], "IVO": [], MAN: [], "TOM": []}),
+    "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {"IVO": ["TOM", MAN]}),
     "one reply lists both": ([[("NORA", [WOMAN]), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
     "a later reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
     "a later reply lists both and a third": (
@@ -3834,20 +3846,19 @@ GROUP_MENTION_CASTS = {
     "a middle reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])], [("TOM", [])]],
                                   {"NORA": [], WOMAN: [], "TOM": []}),
     "an earlier row": ([[(WOMAN, [])], [("NORA", [WOMAN])]], {WOMAN: [], "NORA": []}),
-    # A later window doesn't know about the alias, so the label or the name gets a row of its own.
-    # Two scenes can use one label for two people. No reply says that Clara is Nora.
-    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN]}),
-    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: ["TOM"]}),
-    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: ["TOM"]}),
-    "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [MAN], "IVO": []}),
-    "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
+    # #3798: a second proper name under a group-mention label is never lost; two people stay apart without evidence.
+    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [], WOMAN: [], "CLARA": []}),
+    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: [], "TOM": [], "IVO": []}),
+    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: [], "TOM": [], "IVO": []}),
+    "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [], "IVO": [], MAN: []}),
+    "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": ["CLARA", WOMAN]}),
     "a later row for the name": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", ["DORA"])]],
-                                 {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
+                                 {"CLARA": ["MRS. SMITH", "DORA", MOTHER]}),
     "a later row for the first name": ([[(MOTHER, ["CLARA", "MRS. SMITH"])], [("CLARA", ["DORA"])]],
-                                       {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
+                                       {"CLARA": ["MRS. SMITH", "DORA", MOTHER]}),
     "later rows for two names": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", [])], [("MRS. SMITH", [])]],
-                                 {"MRS. SMITH": [MOTHER], "CLARA": []}),
-    "a later claim by the same person": ([[("NORA", [WOMAN, LEADER])], [(LEADER, [WOMAN])]], {"NORA": [LEADER, WOMAN]}),
+                                 {"CLARA": ["MRS. SMITH", MOTHER]}),
+    "a later claim by the same person": ([[("NORA", [WOMAN, LEADER])], [(LEADER, [WOMAN])]], {"NORA": [WOMAN, LEADER]}),
     "a chain that ends with both": ([[("NORA", [WOMAN])], [(WOMAN, [LEADER])], [("NORA", []), (LEADER, [])]],
                                     {"NORA": [WOMAN], LEADER: []}),
     "a run-together spelling of a group": ([[(MAN, ["THE REST OF THECROWD"])], [("THE REST OF THE CROWD", [])]],

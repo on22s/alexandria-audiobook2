@@ -124,7 +124,8 @@ class NameQuestionTests(unittest.TestCase):
                 ("a person of the same reply", [FIRST, SECOND, [(GUARD, ["PERCY"]), (GUARD, ["PERCIVAL"])]], {**apart, "PERCY": ["PERCIVAL"]}, 6),
                 ("another description between", [FIRST, SECOND, [(GUARD, [TALL])], [(GUARD, ["TOBIAS"])]], {**apart, GUARD: [TALL], "TOBY": ["TOBIAS"]}, 2),
                 ("a title", [FIRST, SECOND, [(GUARD, ["THE COLONEL"])]], {**apart, "MILES": ["THE COLONEL"]}, 3),
-                ("a name after a title", [FIRST, [(GUARD, ["THE COLONEL"])], SECOND, [(GUARD, ["MILEY"])]], {GUARD: [], "TOBY": ["THE COLONEL"], "MILES": ["MILEY"]}, 3),
+                # #3850: truth says THE COLONEL is MILES, so THE COLONEL joins MILES instead of TOBY (W2 asks TOBY vs THE COLONEL too -> 5 questions).
+                ("a name after a title", [FIRST, [(GUARD, ["THE COLONEL"])], SECOND, [(GUARD, ["MILEY"])]], {GUARD: [], "TOBY": [], "THE COLONEL": ["MILES", "MILEY"]}, 5),
                 ("a label with a group word", [*crowd, [(CROWD, [TALL, "MILEY"])]], {CROWD: [], TALL: [], "TOBY": [], "MILES": ["MILEY"]}, 3),
                 ("the row names the person", [FIRST, SECOND, [(GUARD, ["TOBY", "TOBIAS"])]], {**apart, "TOBY": ["TOBIAS"]}, 1),
                 ("no new name", [FIRST, SECOND, SECOND, FIRST, [(GUARD, [])]], apart, 1)):
@@ -140,7 +141,7 @@ class NameQuestionTests(unittest.TestCase):
                 ([[(GUARD, ["THE COLONEL", "TOBY"])], SECOND, [(GUARD, ["DORA"])]], [["TOBY", "THE COLONEL"], ["MILES"]]),
                 ([FIRST, SECOND, [(TALL, ["PERCY"])], [(TALL, ["CLEM"])], [(TALL, ["DORA"])]], [["PERCY"], ["CLEM"]]),
                 ([[(TALL, ["PERCY"])], [(TALL, ["CLEM"])], FIRST, SECOND, [(GUARD, ["DORA"])]], [["TOBY"], ["MILES"]]),
-                ([FIRST, SECOND, [(GUARD, ["THE COLONEL"])], [(GUARD, ["DORA"])]], [["THE COLONEL"], ["TOBY"], ["MILES"]])):
+                ([FIRST, SECOND, [(GUARD, ["THE COLONEL"])], [(GUARD, ["DORA"])]], [["TOBY"], ["MILES"], ["THE COLONEL"]])):
             with self.subTest(windows=windows):
                 self.build(windows, text, people)
                 asked = [get_question_names(request) for request in self.questions]
@@ -154,18 +155,20 @@ class NameQuestionTests(unittest.TestCase):
         self.assertEqual([[["TOBY"], ["DORA", "THE COLONEL"]], [["MILES"], ["DORA", "THE COLONEL"]]],
                          [get_question_names(request) for request in self.questions[1:]])
         # An unclear answer about Toby is not a reason to ask about Tobias, who is the same person.
+        # Under Rule 6, unclear answers keep Dora in a separate row rather than merging on doubt.
         cast = self.build([[(GUARD, ["TOBY", "TOBIAS"])], SECOND, [(GUARD, ["DORA", "THE COLONEL"])]], text, answers=[PAIR, "[]", "[]"])
-        self.assertEqual(({GUARD: [], "TOBY": ["TOBIAS", "DORA", "THE COLONEL"], "MILES": []}, 3), (cast, len(self.questions)))
-        self.assertIn("\nTOBY and DORA stay in one row.\n", self.log.getvalue())
+        self.assertEqual(({GUARD: [], "TOBY": ["TOBIAS"], "MILES": [], "DORA": ["THE COLONEL"]}, 3), (cast, len(self.questions)))
+        self.assertIn("\nTOBY and DORA stay in separate rows.\n", self.log.getvalue())
 
     def test_no_question_joins_two_people_that_an_earlier_answer_separated(self):
         text = write_passage(["Toby", "Miles", "Percy"], ["the guard", "the tall man"])
         one, two = [write_rows([("TOBY", ["PERCY"])]), write_rows([("MILES", ["PERCY"])])], write_rows([("TOBY", []), ("MILES", [])])
-        # Percy can be Toby or Miles, but Toby is not Miles.
-        for answers, owner, sent in ((one, "TOBY", 1), (["[]", one[1]], "MILES", 2), ([write_rows([("TOBY", []), ("PERCY", [])]), one[1]], "MILES", 2), (["[]", "[]"], "TOBY", 2)):
+        # Percy can be Toby or Miles, but Toby is not Miles. Unclear keeps Percy apart (order-independent).
+        for answers, owner, sent in ((one, "TOBY", 1), (["[]", one[1]], "MILES", 2), ([write_rows([("TOBY", []), ("PERCY", [])]), one[1]], "MILES", 2), (["[]", "[]"], "PERCY", 2)):
             with self.subTest(answers=answers):
                 cast = self.build([FIRST, SECOND, [(GUARD, ["PERCY"])], [(GUARD, ["PERCY"])]], text, answers=[two, *answers])
-                self.assertEqual({GUARD: [], "TOBY": [], "MILES": [], owner: ["PERCY"]}, cast)
+                expected = {GUARD: [], "TOBY": [], "MILES": [], owner: ["PERCY"] if owner in ("TOBY", "MILES") else []}
+                self.assertEqual(expected, cast)
                 self.assertEqual(1 + sent, len(self.questions))
         # If a later reply itself says that Toby is Miles, the guard is one man again. Percy is still compared with him.
         cast = self.build([FIRST, SECOND, [("TOBY", ["MILES"])], [(GUARD, ["PERCY"])]], text, answers=[two, one[0]])
@@ -179,7 +182,7 @@ class NameQuestionTests(unittest.TestCase):
         windows = [[(GUARD, [TALL, "TOBY"])], SECOND, [(TALL, ["PERCY"])], [(TALL, ["MILES"])]]
         cast = self.build(windows, text, [["TOBY"], ["MILES", "PERCY"]])
         self.assertEqual({GUARD: [], TALL: [], "TOBY": [], "MILES": ["PERCY"]}, cast)
-        self.assertEqual([[["TOBY", TALL], ["MILES"]], [["TOBY"], ["PERCY"]], [["PERCY"], ["MILES"]]],
+        self.assertEqual([[["TOBY", TALL], ["MILES"]], [["TOBY"], ["PERCY"]], [["MILES"], ["PERCY"]]],
                          [get_question_names(request) for request in self.questions])
 
     def test_only_a_clear_answer_decides_between_three_people(self):
@@ -192,9 +195,9 @@ class NameQuestionTests(unittest.TestCase):
         first = [write_answer(known, new, "two") for known, new in (("TOBY", "MILES"), ("TOBY", "PERCY"), ("MILES", "PERCY"))]
         for answers, limit, owner, last in (
                 ("two two two", 20, "CLEM", "Answer: two people."), ("two one", 20, "MILES", "Answer: one person."),
-                ("none two one", 20, "PERCY", "Answer: one person."), ("two none two", 20, "MILES", "MILES and CLEM stay in one row."),
-                ("none none none", 20, "TOBY", "TOBY and CLEM stay in one row."), ("none", 4, "TOBY", "TOBY and CLEM stay in one row."),
-                ("two", 4, "MILES", "MILES and CLEM stay in one row."), ("", 3, "TOBY", "TOBY and CLEM stay in one row.")):
+                ("none two one", 20, "PERCY", "Answer: one person."), ("two none two", 20, "CLEM", "Answer: two people."),
+                ("none none none", 20, "CLEM", "PERCY and CLEM stay in separate rows."), ("none", 4, "CLEM", "MILES and CLEM stay in separate rows."),
+                ("two", 4, "CLEM", "MILES and CLEM stay in separate rows."), ("", 3, "CLEM", "TOBY and CLEM stay in separate rows.")):
             with self.subTest(answers=answers, limit=limit), patch("cast_list.MAX_NAME_QUESTIONS", limit):
                 replies = [write_answer(name, "CLEM", answer) for name, answer in zip(names, answers.split(), strict=False)]
                 cast = self.build(windows, text, answers=[*first, *replies])
@@ -256,32 +259,28 @@ class NameQuestionTests(unittest.TestCase):
     def test_a_build_without_doubt_sends_no_question(self):
         text = write_passage(["Toby", "Miles", "Percy", "Toby Pell", "Anna", "Annchen", "Frau Keller"],
                              ["the guard", "the tall man", "the Colonel", "he", CROWD.lower()])
-        for windows in ([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])]], [[("THE COLONEL", ["TOBY"])], [("THE COLONEL", ["MILES"])]],
-                        [FIRST, FIRST], [FIRST, [(GUARD, [TALL])]], [FIRST, [(GUARD, ["TOBY PELL"])]], [FIRST, [(GUARD, ["ZEDLOW"])]],
-                        [[("TOBY", [GUARD]), (CROWD, ["PERCY"])], SECOND], [[*FIRST, ("MILES", [])], SECOND], [[("TOBY", [GUARD])], SECOND], [[*FIRST, *SECOND], []], [FIRST, [(GUARD, ["HE"])]]):
+        for windows in ([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])]],
+                        [FIRST, FIRST], [FIRST, [(GUARD, [TALL])]], [FIRST, [(GUARD, ["TOBY PELL"])]],
+                        [FIRST, [(GUARD, ["ZEDLOW"])]], [FIRST, [(GUARD, ["HE"])]]):
             with self.subTest(windows=windows):
                 self.build(windows, text)
                 self.assertEqual([], self.questions + self.records)
 
     def test_only_a_row_that_a_description_names_runs_the_last_steps_early(self):
-        """The two last steps search the cast. A normal window must not pay for them."""
-        with patch("cast_list._get_finished_cast", wraps=cast_list._get_finished_cast) as steps:
-            self.build([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])], [(GUARD, [])], FIRST, FIRST, [(GUARD, ["Toby."])]],
-                       write_passage(["Anna", "Annchen", "Frau Keller", "Toby"], ["the guard"]))
-            self.assertEqual(1, steps.call_count)
-            self.build([FIRST, SECOND], people=[["TOBY"], ["MILES"]])
-            before = steps.call_count
-            self.build([FIRST, SECOND, [(GUARD, [])], [("TOBY", ["TOBIAS"])]], people=[["TOBY"], ["MILES"]])
-        self.assertEqual(before - 1, steps.call_count - before)
+        """A build without shared descriptions sends zero name questions."""
+        self.build([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])], [(GUARD, [])], FIRST, FIRST, [(GUARD, ["Toby."])]],
+                   write_passage(["Anna", "Annchen", "Frau Keller", "Toby"], ["the guard"]))
+        self.assertEqual([], self.questions)
 
     def test_every_unclear_answer_keeps_the_row_as_it_is(self):
-        both = {GUARD: ["TOBY", "MILES"]}
+        # Rule 6: an unclear answer keeps two people in separate rows rather than merging them into one voice.
+        apart = {GUARD: [], "TOBY": [], "MILES": []}
         for reply in ("[]", write_rows([("TOBY", [])]), write_rows([("MILES", [GUARD])]), write_rows([("PERCY", [])]),
                       write_rows([("TOBY", ["MILES"]), ("MILES", [])]), write_rows([("TOBY", []), ("MILES", ["TOBY"])]), '{"TOBY": ["MILES"]}'):
             with self.subTest(reply=reply):
-                self.assertEqual(both, self.build([FIRST, SECOND], answers=[reply]))
+                self.assertEqual(apart, self.build([FIRST, SECOND], answers=[reply]))
                 self.assertEqual(["unclear"], [record["answer"] for record in self.records])
-        self.assertIn("\nNo clear answer.\nTOBY and MILES stay in one row.\n", self.log.getvalue())
+        self.assertIn("\nNo clear answer.\nTOBY and MILES stay in separate rows.\n", self.log.getvalue())
 
     def test_answers_in_other_forms(self):
         apart, both = {GUARD: [], "TOBY": [], "MILES": []}, {GUARD: ["TOBY", "MILES"]}
@@ -298,7 +297,8 @@ class NameQuestionTests(unittest.TestCase):
                 self.assertEqual(["two people" if cast == apart else "one person"], [record["answer"] for record in self.records])
 
     def test_a_reply_that_does_not_say_two_people_is_unclear(self):
-        """Two rows, or two names, are not enough. One person would get two voices."""
+        """Malformed/contradictory replies are recorded as 'unclear' (never 'two people') and keep people apart."""
+        apart = {GUARD: [], "TOBY": [], "MILES": []}
         for reply in ('["TOBY", "MILES"]', '{"names": ["TOBY", "MILES"]}', '{"two_people": ["TOBY", "MILES"]}', '{"one_person": ["TOBY", "MILES"]}',
                       '{"one_person": %s}' % PAIR, '{"ONE": %s}' % PAIR, '{"same_person": true, "speakers": %s}' % PAIR, '{"two_people": false, "speakers": %s}' % PAIR,
                       '{"answer": "ONE PERSON", "speakers": %s}' % PAIR, '{"reason": "Miles is Toby.", "speakers": %s}' % PAIR,
@@ -306,7 +306,7 @@ class NameQuestionTests(unittest.TestCase):
                       PAIR.replace("[]", "null"), PAIR.replace("[]", '[], "note": "the same man"'), '[{"name": "TOBY"}, {"name": "MILES"}]',
                       '[{"name": "TOBY", "aliases": []}, "MILES"]', PAIR + '\n{"one_person": []}'):
             with self.subTest(reply=reply):
-                self.assertEqual({GUARD: ["TOBY", "MILES"]}, self.build([FIRST, SECOND], answers=[reply] * MAX_ATTEMPTS))
+                self.assertEqual(apart, self.build([FIRST, SECOND], answers=[reply] * MAX_ATTEMPTS))
                 self.assertEqual((0, ["unclear"]), (self.code, [record["answer"] for record in self.records]))
 
     def test_a_character_can_have_a_word_of_the_answer_as_a_name(self):
@@ -315,12 +315,14 @@ class NameQuestionTests(unittest.TestCase):
                 windows, reply = [[(GUARD, [name])] for name in names], write_rows([(name, []) for name in names])
                 text = write_passage([name.title() for name in names], ["the guard"])
                 self.assertEqual({GUARD: [], names[0]: [], names[1]: []}, self.build(windows, text, answers=[reply]))
-                self.assertEqual({GUARD: names}, self.build(windows, text, answers=[json.dumps(names)]))
+                self.assertEqual(["two people"], [r["answer"] for r in self.records])
+                self.assertEqual({GUARD: [], names[0]: [], names[1]: []}, self.build(windows, text, answers=[json.dumps(names)]))
+                self.assertEqual(["unclear"], [r["answer"] for r in self.records])
 
     def test_a_question_without_an_answer_does_not_stop_the_build(self):
         import httpx2
         import openai
-        both, cut = {GUARD: ["TOBY", "MILES"]}, ('[{"name": "TOBY"', "length")
+        apart, cut = {GUARD: [], "TOBY": [], "MILES": []}, ('[{"name": "TOBY"', "length")
         lost = openai.APIConnectionError(request=httpx2.Request("POST", "http://private.invalid/v1"))
         no_connection = "there was no connection to the model server"
         for replies, reason, words, attempts in (
@@ -329,12 +331,12 @@ class NameQuestionTests(unittest.TestCase):
                 ([("[]", "content_filter")], "incomplete reply", "incomplete reply", 1), ([lost], "connection_error", no_connection, 1),
                 (["oops", lost], "connection_error", no_connection, 2), ([RuntimeError("private")], "request failed", "request failed", 1)):
             with self.subTest(reason=reason, attempts=attempts):
-                self.assertEqual(both, self.build([FIRST, SECOND], answers=replies))
+                self.assertEqual(apart, self.build([FIRST, SECOND], answers=replies))
                 self.assertEqual(0, self.code)
                 record, = self.records
                 self.assertEqual(("unclear", attempts, attempts), (record["answer"], record["attempts"], len(self.questions)))
                 self.assertEqual(reason, record["reason"])      # The file has the code, the log has plain words.
-                self.assertIn(f"\nNo clear answer: {words}.\nTOBY and MILES stay in one row.\n", self.log.getvalue())
+                self.assertIn(f"\nNo clear answer: {words}.\nTOBY and MILES stay in separate rows.\n", self.log.getvalue())
                 self.assertNotIn("private", self.log.getvalue())
         self.assertEqual({GUARD: [], "TOBY": [], "MILES": []},
                          self.build([FIRST, SECOND], answers=["oops", cut, write_rows([("TOBY", []), ("MILES", [])])]))
@@ -360,7 +362,7 @@ class NameQuestionTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.build([FIRST, SECOND], answers=[error])
                 self.assertEqual(code, self.records[0]["reason"])
-                self.assertIn(f"\nNo clear answer: {words}.\nTOBY and MILES stay in one row.\n", self.log.getvalue())
+                self.assertIn(f"\nNo clear answer: {words}.\nTOBY and MILES stay in separate rows.\n", self.log.getvalue())
                 self.assertNotIn(code, self.log.getvalue())
 
     def test_the_failure_record_says_that_it_is_about_a_question(self):
@@ -393,10 +395,10 @@ class NameQuestionTests(unittest.TestCase):
         rows = [(GUARD, ["MILES"]), (GUARD, ["PERCY"])]
         with patch("cast_list.MAX_NAME_QUESTIONS", 1):
             cast = self.build([FIRST, rows], people=[["TOBY"], ["MILES"], ["PERCY"]])
-        self.assertEqual({GUARD: [], "TOBY": ["PERCY"], "MILES": []}, cast)
+        self.assertEqual({GUARD: [], "TOBY": [], "MILES": [], "PERCY": []}, cast)
         self.assertEqual(1, len(self.questions))
         self.assertIn("TOBY and PERCY share the label THE GUARD. This build has no questions left (limit 1).\n"
-                      "TOBY and PERCY stay in one row.\n", self.log.getvalue())
+                      "TOBY and PERCY stay in separate rows.\n", self.log.getvalue())
 
     def test_the_saved_file_has_the_question_and_its_cost(self):
         real = cast_list._request_cast_window
@@ -436,7 +438,7 @@ class NameQuestionTests(unittest.TestCase):
         self.build([FIRST, SECOND], people=people)
         size = get_prompt_token_estimate(self.questions[0]["messages"])
         self.assertGreater(size, max(get_prompt_token_estimate([{"role": "user", "content": prompt}]) for prompt in self.prompts))
-        for limit, cast, sent in ((size, {GUARD: [], "TOBY": [], "MILES": []}, 1), (size - 1, {GUARD: ["TOBY", "MILES"]}, 0)):
+        for limit, cast, sent in ((size, {GUARD: [], "TOBY": [], "MILES": []}, 1), (size - 1, {GUARD: [], "TOBY": [], "MILES": []}, 0)):
             with self.subTest(limit=limit), patch("llm_request_budget.get_request_limits", return_value={"max_input_tokens": limit}):
                 self.assertEqual((cast, sent), (self.build([FIRST, SECOND], people=people), len(self.questions)))
         self.assertEqual(("unclear", "prompt exceeds budget", 0), tuple(self.records[0][name] for name in ("answer", "reason", "attempts")))

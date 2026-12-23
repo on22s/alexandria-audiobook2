@@ -3377,6 +3377,21 @@
   , "test_cast_identity_collision_ui": [
     "tests.test_cast_identity_collision_ui.CastIdentityCollisionUiTests.test_loaded_and_saved_cast_rows_render_escaped_and_clear_on_clean_load"
   ]
+  , "test_cast_identity_graph": [
+    "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rule_4_description_or_title_joins_nobody_without_evidence"
+    , "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rule_5_graph_order_independence"
+    , "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rules_1_2_3_6_on_incremental_builds"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3796_cjk_descriptions_never_taken_for_names_even_when_frequent"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3798_and_3826_no_proper_name_lost_under_group_mention_or_two_descriptions"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3799_all_three_row_orderings_match_and_ask_once"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3800_contested_third_name_with_own_row_never_bridges"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3827_shared_surname_relatives_ask_while_anna_keller_can_join"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3828_no_chance_join_through_character_with_own_row"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3850_and_3851_titles_under_shared_description"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_biconnected_conflict_breaker_removes_only_conflict_paths"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_held_out_multilingual_cases"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_rule_7_old_saved_cast_and_partial_state_remain_compatible"
+  ]
   , "test_cast_label_warnings": [
     "tests.test_cast_label_warnings.CastLabelWarningTests.test_actual_ui_handlers_show_escaped_warnings_and_success_counts"
     , "tests.test_cast_label_warnings.CastLabelWarningTests.test_bulk_warns_only_committed_books_and_preserves_errors_and_empty_books"

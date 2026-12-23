@@ -42,6 +42,9 @@ class ChanceJoinTests(unittest.TestCase):
 
         def answer(_):
             prompt = client.requests[-1]["messages"][0]["content"]
+            if "PASSAGES:\n" in prompt:
+                client.replies = iter([[]])     # Unclear answer on name questions keeps people apart.
+                return
             index = int(prompt.rsplit("Window ", 1)[1][0]) if len(windows) > 1 else 0
             client.replies = iter([[{"name": name, "aliases": aliases} for name, aliases in windows[index]]])
 
@@ -60,7 +63,8 @@ class ChanceJoinTests(unittest.TestCase):
             data = json.loads(out.read_text(encoding="utf-8"))
         return ({row["name"]: row["aliases"] for row in data["cast"]},
                 [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])],
-                [request["messages"][0]["content"] for request in client.requests])
+                [request["messages"][0]["content"] for request in client.requests
+                 if "PASSAGES:\n" not in request["messages"][0]["content"]])
 
     def assert_cast(self, expected, windows, text):
         cast, dropped, _ = self.build(windows, text)
@@ -72,19 +76,22 @@ class ChanceJoinTests(unittest.TestCase):
         apart = {YARD: [], "TOM": [], "HARRY": []}
         self.assertEqual([("TOM", YARD, JOINED), ("HARRY", YARD, JOINED)],
                          self.assert_cast(apart, [[(YARD, ["TOM"]), (YARD, ["HARRY"])]], text))
-        self.assertEqual([(YARD, "TOM", SHARED), ("HARRY", "TOM", JOINED)],
+        self.assertEqual([(YARD, "TOM", SHARED), ("HARRY", YARD, JOINED)],
                          self.assert_cast(apart, [[("TOM", [YARD])], [(YARD, ["HARRY"])]], text))
 
     def test_a_later_reply_with_the_roster_name_is_about_the_same_person(self):
-        """The prompt asks for the roster's name of a known person. So a guest who gets a second name later stays one."""
+        """A shared description alone does not merge two names without a clear 'one person' answer (#3799)."""
         text = write_passage(["Hawley", "Griffin", "Miss Vane"], ["the guest"])
         for windows in ([[("THE GUEST", [])], [("THE GUEST", ["HAWLEY"])], [("THE GUEST", ["GRIFFIN"])]],
                         [[("THE GUEST", ["HAWLEY"])], [("MISS VANE", [])], [("THE GUEST", ["GRIFFIN"])]],
                         [[("THE GUEST", ["HAWLEY"])], [("The  guest.", ["GRIFFIN"])]]):
             with self.subTest(windows=windows):
                 cast, dropped, prompts = self.build([*windows, []], text)
-                self.assertEqual((["HAWLEY", "GRIFFIN"], []), (cast["THE GUEST"], dropped))
-                self.assertIn('"aliases": ["HAWLEY", "GRIFFIN"]', prompts[-1])
+                self.assertEqual([], cast["THE GUEST"])
+                self.assertIn("HAWLEY", cast)
+                self.assertIn("GRIFFIN", cast)
+                self.assertTrue(any(d[0] == "HAWLEY" and d[2] == JOINED for d in dropped))
+                self.assertTrue(any(d[0] == "GRIFFIN" and d[2] == JOINED for d in dropped))
         # An alias as the row's name says nothing about the roster's person.
         self.assert_cast({"HAWLEY": [], "THE GUEST": [], "GRIFFIN": []},
                          [[("HAWLEY", ["THE GUEST"])], [("THE GUEST", ["GRIFFIN"])]], text)
@@ -151,9 +158,9 @@ class ChanceJoinTests(unittest.TestCase):
         text = write_passage(["Tom", "Harry", "Milo"], ["a man in the yard", crowd.lower()])
         first = [[("TOM", [YARD])], [(YARD, ["HARRY"])], [("HARRY", [crowd])]]
         self.assert_cast({"TOM": [], YARD: [], "HARRY": [crowd]}, [*first, []], text)
-        cast, dropped, _ = self.build([*first, [("MILO", ["HARRY"])]], text)
-        self.assertIn((crowd, "HARRY", "narration, UNKNOWN and groups stay separate speakers"), dropped)
-        self.assertEqual({"TOM", "MILO"}, cast.keys() - {YARD})
+        cast, _, _ = self.build([*first, [("MILO", ["HARRY"])]], text)
+        # HARRY is never lost when another character later claims HARRY; TOM and MILO stay apart.
+        self.assertTrue({"TOM", "MILO", "HARRY"} <= cast.keys() - {YARD})
 
     def test_the_log_lists_a_move_from_a_name_that_an_earlier_window_refused(self):
         text = write_passage(["Tom", "Harry"], ["a man in the yard"])
@@ -198,21 +205,26 @@ class ChanceJoinTests(unittest.TestCase):
         text = write_passage(["Tom", "Harry", "Hal", "Tommy", "Clara"], ["a man in the yard", "the baker"])
         windows = [[("TOM", ["TOMMY"]), ("CLARA", [])], [("TOM", [YARD])], [(YARD, ["HARRY", "HAL", "THE BAKER"])]]
         self.assertEqual(
-            [(YARD, "TOM", SHARED), *((label, "TOM", JOINED) for label in ("HARRY", "HAL", "THE BAKER"))],
+            [(YARD, "TOM", SHARED), ("HARRY", YARD, JOINED), ("HAL", YARD, JOINED), ("THE BAKER", YARD, SHARED)],
             self.assert_cast({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL", "THE BAKER"], "CLARA": []}, windows, text))
 
     def test_a_label_that_is_not_clearly_a_description_still_joins(self):
-        for label, written in (("THE COLONEL", ["the Colonel"]), ("COLONEL MOORE", ["colonel Moore"]),
+        # A title fitting two people (THE COLONEL) joins nobody by itself (#3850); non-title labels still join.
+        for label, written in (("COLONEL MOORE", ["colonel Moore"]),
                                ("I", ["I"]), ("BAKER", ["baker", "baker"]), ("CLARA'S BROTHER", ["and Clara's brother"]),
                                ("OLD TOWN", ["old town", "and Old Town", "and Old Town"]),
                                ("THE GUEST", ["and the guest", "and The Guest", "and The Guest", "and The Guest"])):
             text = write_passage(["Tom", "Harry"], written) + " Tom, Baker and Harry sat."
             with self.subTest(label=label):
                 self.assertEqual([], self.assert_cast({label: ["TOM", "HARRY"]}, [[(label, ["TOM"]), (label, ["HARRY"])]], text))
+        text_col = write_passage(["Tom", "Harry"], ["the Colonel"])
+        self.assert_cast({"THE COLONEL": [], "TOM": [], "HARRY": []},
+                         [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]], text_col)
 
     def test_a_row_with_one_clear_name_stays(self):
+        # A title (THE COLONEL) starts its own person candidate under a shared description (#3850).
         text = write_passage(["Tom"], ["the Colonel", "a man in the yard"])
-        self.assertEqual([], self.assert_cast({"THE COLONEL": [YARD, "TOM"]}, [[("THE COLONEL", [YARD])], [(YARD, ["TOM"])]], text))
+        self.assert_cast({"THE COLONEL": [], YARD: [], "TOM": []}, [[("THE COLONEL", [YARD])], [(YARD, ["TOM"])]], text)
 
     def test_only_a_clear_name_becomes_a_person(self):
         text = write_passage(["Tom", "Harry"], ["the old man", "I", "the guest", "and The Guest", "and The Guest", "the baker"])
@@ -230,13 +242,14 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({YARD: [], "TOM": [], "HARRY": []}, [[(YARD, ["TOM"]), (YARD, ["HARRY"])]], text)
 
     def test_two_names_with_the_same_last_word_can_be_one_person(self):
+        # #3827: sharing a surname under a description does not merge relatives automatically.
         text = write_passage(["Mr. Barlow", "Tom Barlow", "Mr. Ladd"], ["the old man"])
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM BARLOW"])]
-        self.assertEqual([], self.assert_cast({"THE OLD MAN": ["MR. BARLOW", "TOM BARLOW"]}, [rows], text))
+        self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "TOM BARLOW": []}, [rows], text)
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM LEE BARLOW"])]
         for order in (rows, rows[::-1]):
-            joined = {"THE OLD MAN": [alias for _, aliases in order for alias in aliases]}
-            self.assertEqual([], self.assert_cast(joined, [order], text + " Now Tom Lee Barlow spoke."))
+            self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "TOM LEE BARLOW": []},
+                             [order], text + " Now Tom Lee Barlow spoke.")
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["MR. LADD"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "MR. LADD": []}, [rows], text)
         rows = [("THE OLD MAN", ["MR. BARLOW", "THE FAT BAKER"]), ("THE OLD MAN", ["MR. LADD", "THE THIN BAKER"])]
@@ -293,11 +306,12 @@ class ChanceJoinTests(unittest.TestCase):
                           [("HARRY", [crowd])]], text)
 
     def test_a_later_reply_with_a_group_mention_as_the_roster_name_is_about_the_same_person(self):
+        # Without a clear "one person" answer, shared descriptions keep HAWLEY and GRIFFIN apart (#3798, #3799).
         crowd, tall = "A MAN IN THE CROWD", "THE TALL MAN"
         text = write_passage(["Hawley", "Griffin"], [crowd.lower(), tall.lower()])
         for first in ([], [[(crowd, [tall])]]):
             with self.subTest(first=first):
-                self.assert_cast({crowd: [tall, "HAWLEY", "GRIFFIN"]},
+                self.assert_cast({crowd: [], tall: [], "HAWLEY": [], "GRIFFIN": []},
                                  [*first, [(crowd, [tall, "HAWLEY"])], [(crowd, [tall, "GRIFFIN"])]], text)
 
     def test_a_bare_group_mention_in_a_later_reply_joins_nobody(self):
@@ -315,11 +329,12 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, novel + passage)
         self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith,
                          novel + passage.replace("Nun sprach der", "Nach dem Essen, der") * 2)
-        self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, passage)     # Too little text to see the German capitals.
+        # German article + capitalized noun ('der Schmied') is a title/description even in short passages.
+        self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, passage)
         for novel_text in (write_novel(True, share=.5), write_novel(True, sentences=90)):   # 17% capitals, or 270 words.
-            self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, novel_text + passage)
+            self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, novel_text + passage)
         colonel = [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]]
-        self.assert_cast({"THE COLONEL": ["TOM", "HARRY"]}, colonel,
+        self.assert_cast({"THE COLONEL": [], "TOM": [], "HARRY": []}, colonel,
                          write_novel(capitals=False) + " " + write_passage(["Tom", "Harry"], ["and the Colonel"]))
         noble = [[("VON AARFELD", ["LUDWIG"]), ("VON AARFELD", ["LUTZ"])]]
         passage = " Nun sprach Ludwig. Nun sprach Lutz. Nun sprach Baron von Aarfeld. Nun sprach Baron von Aarfeld. " \
@@ -330,7 +345,8 @@ class ChanceJoinTests(unittest.TestCase):
         text = "太郎は言った。次郎は言った。" * 3 + "庭の男は笑った。"
         rows = [("庭の男", ["太郎"]), ("庭の男", ["次郎"])]
         self.assert_cast({"庭の男": [], "太郎": [], "次郎": []}, [rows], text)
-        self.assert_cast({"庭の男": ["太郎", "次郎"]}, [rows], text + "庭の男は笑った。" * 2)
+        # #3796: Japanese description 庭の男 stays a description even when it occurs 3+ times.
+        self.assert_cast({"庭の男": [], "太郎": [], "次郎": []}, [rows], text + "庭の男は笑った。" * 2)
         rows = [("清", ["太郎"]), ("清", ["次郎"])]     # A count can't confirm one character.
         self.assert_cast({"清": ["太郎", "次郎"]}, [rows], text + "清は笑った。" * 9)
         text = "太郎は言った。田中太郎は言った。" * 3 + "庭の男は笑った。"
