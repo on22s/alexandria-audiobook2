@@ -40,14 +40,14 @@ Necesitas **30-120 clips de audio cortos** (de 2-10 segundos cada uno) de la voz
 
 1. Abre **Avanzado** y ve a **Entrenamiento**.
 2. Selecciona tu conjunto de datos en **Configuración del entrenamiento**.
-3. Los valores por defecto de la interfaz son Epochs 5, Learning Rate `1e-6`, Batch Size 1, LoRA Rank 32, LoRA Alpha 128 y Grad Accum Steps 8. Abre **Ajuste del entrenamiento** para ajustar Learning Rate, Batch Size, LoRA Rank, LoRA Alpha y Grad Accum Steps. Para un primer entrenamiento con unas 60 muestras, prueba:
-   - **Epochs:** 9-10
-   - **Learning Rate:** `1e-6` (valor por defecto de la app)
-   - **LoRA Rank:** 64
-   - **LoRA Alpha:** 128
-   - **Grad Accum Steps:** 4
+3. Los valores por defecto de la interfaz son **Épocas** 5, **Tasa de aprendizaje** `1e-6`, **Tamaño de lote** 1, **Rango de LoRA** 32, **Alpha de LoRA** 128 y **Pasos de acumulación de gradiente** 8. Abre **Ajuste del entrenamiento** para ajustar **Tasa de aprendizaje**, **Tamaño de lote**, **Rango de LoRA**, **Alpha de LoRA** y **Pasos de acumulación de gradiente**. Para un primer entrenamiento con unas 60 muestras, prueba:
+   - **Épocas:** 9-10
+   - **Tasa de aprendizaje:** `1e-6` (valor por defecto de la app)
+   - **Rango de LoRA:** 64
+   - **Alpha de LoRA:** 128
+   - **Pasos de acumulación de gradiente:** 4
 4. Haz clic en **Empezar el entrenamiento**.
-5. Observa el número de **Loss**: detén el entrenamiento cuando llegue a **4.1-4.2**.
+5. Observa el número de **Pérdida**: detén el entrenamiento cuando llegue a **4.1-4.2**.
 
 #### Paso 4: usa tu nueva voz
 
@@ -96,12 +96,12 @@ El **Loss** indica qué tan bien está aprendiendo el modelo tu voz:
 
 | Ajuste | Efecto |
 |---------|--------|
-| **Epochs** | Número de pasadas completas por el conjunto de datos. Más = ajuste más estrecho. |
-| **Learning Rate** | Cuánto se ajustan los pesos por paso. Más alto = aprendizaje más rápido pero más arriesgado. |
-| **LoRA Rank (r)** | Capacidad del adaptador (número de dimensiones entrenables). 64 es un buen valor por defecto. |
-| **LoRA Alpha** | Factor de escala. La relación alpha/r controla el peso efectivo del adaptador. 128/64 = 2x es el valor por defecto probado. |
-| **Grad Accumulation** | Simula tamaños de lote mayores. 4 es estable en la mayoría de los casos. |
-| **Batch Size** | Muestras por paso. Mantenlo en 1 (limitado por VRAM). |
+| **Épocas** | Número de pasadas completas por el conjunto de datos. Más = ajuste más estrecho. |
+| **Tasa de aprendizaje** | Cuánto se ajustan los pesos por paso. Más alto = aprendizaje más rápido pero más arriesgado. |
+| **Rango de LoRA** (r) | Capacidad del adaptador (número de dimensiones entrenables). 64 es un buen valor por defecto. |
+| **Alpha de LoRA** | Factor de escala. La relación alpha/r controla el peso efectivo del adaptador. 128/64 = 2x es el valor por defecto probado. |
+| **Pasos de acumulación de gradiente** | Simula tamaños de lote mayores. 4 es estable en la mayoría de los casos. |
+| **Tamaño de lote** | Muestras por paso. Mantenlo en 1 (limitado por VRAM). |
 
 ## Síntomas de sobreajuste
 
@@ -117,7 +117,7 @@ El **Loss** indica qué tan bien está aprendiendo el modelo tu voz:
 
 ### Usar el Dataset Builder (recomendado)
 
-1. Ve a la pestaña **Dataset** de Alexandria
+1. Ve a **Avanzado** y abre **Conjunto de datos** en Alexandria
 2. Escribe una descripción de la voz y añade filas (pares de emoción + texto)
 3. Genera muestras: cada fila produce un WAV mediante VoiceDesign
 4. Elige una línea clara y representativa como **muestra de referencia** (se usa como `ref.wav` para el embedding de hablante durante el entrenamiento)

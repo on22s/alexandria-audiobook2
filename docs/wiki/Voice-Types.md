@@ -44,7 +44,7 @@ loaded into GPU memory.
 | **Clone voice** | Base | a character who needs one specific voice | yes |
 | **LoRA voice** | Base + your LoRA | recurring characters who need a unique, lasting voice | yes |
 | **Voice Design** | VoiceDesign | minor characters with 1–3 lines | no (one line at a time) |
-| **Character ensemble** | the members' own voices | a group speaking at once | not batched |
+| **Character ensemble** | the members' own voices | a group speaking at once | no (one line at a time) |
 
 ## Choosing a type
 

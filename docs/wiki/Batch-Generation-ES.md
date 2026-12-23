@@ -15,9 +15,9 @@ Si generas guiones para varios libros a la vez con el **Modo por lotes** de la p
 | **Apple MLX (en pruebas, Apple Silicon)** (`mlx`) | motor MLX local en Apple Silicon (`mlx_env`); admite voces personalizadas, clonadas, diseñadas y LoRA (los conjuntos necesitan modo local) |
 
 El renderizado por lotes es la ruta rápida: unas 3-6× el tiempo real en una tarjeta de gama media. Usa una
-semilla por llamada nativa al modelo. Con **Batch Seed** vacío o `-1`, cada llamada respeta la semilla de voz
+semilla por llamada nativa al modelo. Con **Semilla del lote** vacío o `-1`, cada llamada respeta la semilla de voz
 efectiva guardada/seleccionada por la versión; una semilla de voz negativa deja esa llamada sin semilla. Una
-**Batch Seed** no negativa anula todas las semillas de voz guardadas y vuelve a sembrar cada sublote
+**Semilla del lote** no negativa anula todas las semillas de voz guardadas y vuelve a sembrar cada sublote
 existente, como antes. La ruta por línea también usa las semillas de voz guardadas y funciona con todos los
 tipos de voz, pero es más lenta.
 
@@ -31,22 +31,22 @@ que renderizar cada línea individualmente, ni una identidad de voz audible a lo
 
 ## El orden en que se renderizan los tipos de voz
 
-1. **Voces Custom** — por lotes de forma nativa (lo más rápido).
-2. **Voces Clone** — por lotes por hablante.
+1. **Voces personalizadas** — por lotes de forma nativa (lo más rápido).
+2. **Voces clonadas** — por lotes por hablante.
 3. **Voces LoRA** — por lotes por adaptador.
-4. **Voice Design** — una línea a la vez, porque cada línea puede tener una descripción distinta.
+4. **Diseño de voz** — una línea a la vez, porque cada línea puede tener una descripción distinta.
 
 Los tipos con más líneas suelen ir primero, así que la mayor parte del libro termina pronto.
 
 ## Cómo se agrupa cada tipo
 
-- **Custom** — se recogen todas las líneas Custom, se ordenan por longitud y se dividen
+- **Voz personalizada** — se recogen todas las líneas personalizadas, se ordenan por longitud y se dividen
   en sublotes. Cada sublote es una llamada con una lista de textos.
-- **Clone** — las líneas se agrupan por **hablante**, ya que cada hablante tiene su propio audio de referencia.
+- **Voz clonada** — las líneas se agrupan por **hablante**, ya que cada hablante tiene su propio audio de referencia.
   El prompt de voz se construye una vez por hablante y se guarda en caché.
 - **LoRA** — las líneas se agrupan por **adaptador**, ya que cada adaptador tiene sus propios pesos. La instrucción
   y el estilo de personaje de cada línea viajan con ella.
-- **Voice Design** — se renderiza una a una después de que terminen todos los tipos por lotes.
+- **Diseño de voz** — se renderiza una a una después de que terminen todos los tipos por lotes.
 
 ## Sublotes
 
@@ -111,13 +111,13 @@ compilación de códec.
 - Antes de que empiece un lote, una comprobación de margen de memoria rechaza un lote que no cabría.
 - Los tipos de voz se renderizan por separado, así que la memoria máxima es la del grupo más grande,
   no la suma.
-- Si te quedas sin memoria, baja **Parallel Workers** y **Max Items/Batch**.
+- Si te quedas sin memoria, baja **Trabajadores en paralelo** y **Máx. de elementos por lote**.
 - Un modelo de lenguaje en la misma tarjeta quita memoria al TTS. Si el tuyo está alojado en otro sitio,
-  abre **Provider request options** y pon **Runs on this machine's GPU?** en **No** en Setup.
+  abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No** en **1. Configuración**.
 
 ## Compilación del códec
 
-Con **Compile Codec** activado, `torch.compile` optimiza el decodificador del códec la primera vez que se
+Con **Compilar el códec** activado, `torch.compile` optimiza el decodificador del códec la primera vez que se
 usa. Eso añade 30-60 segundos una vez, y luego la decodificación es 3-4× más rápida durante el resto de la sesión.
 No recompila en cada lote: solo tras reiniciar la app.
 

@@ -56,9 +56,9 @@ de **Espacio de trabajo** y los códigos de salida.
 
 ### La generación falla o produce basura
 
-- Comprueba que el servidor del modelo de lenguaje está en ejecución y accesible en la **Base URL**; haz clic en
-  **Test Connection** en Setup.
-- Comprueba que **Model Name** coincide con el modelo que el servidor tiene cargado (el botón de refrescar
+- Comprueba que el servidor del modelo de lenguaje está en ejecución y accesible en la **URL base**; haz clic en
+  **Probar conexión** en **1. Configuración**.
+- Comprueba que **Nombre del modelo** coincide con el modelo que el servidor tiene cargado (el botón de refrescar
   los lista).
 - Lee la respuesta real del modelo en `logs/llm_responses.log` (generación) o
   `logs/review_responses.log` (revisión), y la solicitud detrás en el
@@ -68,7 +68,7 @@ de **Espacio de trabajo** y los códigos de salida.
 
 ### Modelos de razonamiento ("thinking")
 
-Los modelos de razonamiento funcionan bien; de hecho, mejor. Pon **Reasoning effort** en *low* y deja que el
+Los modelos de razonamiento funcionan bien; de hecho, mejor. Pon **Esfuerzo de razonamiento** en *low* y deja que el
 servidor limite el presupuesto. **No** añadas `<think>` a los tokens prohibidos: el razonamiento bajo midió
 mejor que el razonamiento desactivado en todos los modelos que razonan.
 
@@ -83,7 +83,7 @@ siempre seguro para tu VRAM. Cuenta el prompt, la respuesta y el presupuesto de 
 - El optimizador de LM Studio usa perfiles protegidos específicos de cada modelo con un respaldo local
   de 8,192 tokens; no siempre selecciona 32k.
 - Sigue [Elegir un tamaño de contexto](Setup-and-Serving-ES.md#elegir-un-tamaño-de-contexto) y luego ejecuta
-  **Test this book with the LLM**. Una muestra que pasa no prueba que todos los fragmentos posteriores quepan.
+  **Probar este libro con el LLM**. Una muestra que pasa no prueba que todos los fragmentos posteriores quepan.
 
 ### "Idle" durante mucho tiempo
 
@@ -95,19 +95,19 @@ modelo, un backoff por límite de tasa, un reintento).
 
 ### Pause está en gris
 
-En Windows la app no puede suspender el proceso worker, así que Pause está desactivado ahí. Cancel y
-**Resume failed run** siguen funcionando.
+En Windows la app no puede suspender el proceso worker, así que Pausar está desactivado ahí. Cancelar y
+**Reanudar la ejecución fallida** siguen funcionando.
 
 ### Los nombres de personajes son inconsistentes
 
 - La lista de reparto se lleva de solicitud en solicitud para que los nombres sean consistentes.
-- Usa **Find Nicknames** y **Edit aliases** para que distintos nombres de una misma persona compartan una voz.
-- Puedes corregir los nombres a mano en el Editor, o con la reparación de hablantes de Saved Scripts.
+- Usa **Buscar apodos** y **Editar alias** para que distintos nombres de una misma persona compartan una voz.
+- Puedes corregir los nombres a mano en el Editor, o con la reparación de hablantes de **Guiones guardados**.
 
 ### Ninguna API
 
-Pon **How requests are sent** en `manual`. La app escribe cada solicitud en
-`manual_llm/pending.json`, y la pestaña Script muestra un panel donde copias el prompt y pegas
+Pon **Cómo se envían las solicitudes** en `manual`. La app escribe cada solicitud en
+`manual_llm/pending.json`, y la pestaña **2. Guion** muestra un panel donde copias el prompt y pegas
 la respuesta.
 
 ## Generación de voz
@@ -133,7 +133,7 @@ la respuesta.
 
 - Lee el primer traceback en `logs/api/audio-latest.log`.
 - Asegúrate de que hay suficiente memoria de GPU (ver [Compatibilidad de GPU](../../README_ES.md#compatibilidad-de-gpu) del README).
-- Como último recurso, pon **Device** en `cpu`, mucho más lento.
+- Como último recurso, pon **Dispositivo** en `cpu`, mucho más lento.
 - En una APU AMD la app usa fp32 automáticamente; si forzaste `bf16`, quítalo.
 
 ### Una voz de clonación no funciona
@@ -172,18 +172,18 @@ y reentrena con una tasa de aprendizaje de 1e-6 (ver la [Guía de entrenamiento]
 
 ### El renderizado es lento
 
-1. Haz clic en **Auto-Configure** en Setup.
-2. Activa **Compile Codec**: 3-4× más rápido tras un calentamiento único de 30-60 s.
-3. Activa **Sub-batching**: menos tiempo de GPU desperdiciado en relleno.
-4. Sube **Parallel Workers** si la memoria lo permite.
+1. Haz clic en **Configuración automática** en **1. Configuración**.
+2. Activa **Compilar el códec**: 3-4× más rápido tras un calentamiento único de 30-60 s.
+3. Activa **Subdivisión de lotes**: menos tiempo de GPU desperdiciado en relleno.
+4. Sube **Trabajadores en paralelo** si la memoria lo permite.
 5. Un modelo de lenguaje en la misma tarjeta reduce a la mitad lo que el TTS puede usar. Si el tuyo está alojado
-   en otro sitio, abre **Provider request options** y pon **Runs on this machine's GPU?** en **No**.
+   en otro sitio, abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No**.
 
 Ver [Generación por lotes](Batch-Generation-ES.md).
 
 ### Sin memoria
 
-- Baja **Parallel Workers** y **Max Items/Batch**.
+- Baja **Trabajadores en paralelo** y **Máx. de elementos por lote**.
 - Cierra otros programas que usen la GPU.
 - La comprobación de memoria rechaza un lote que no cabe, así que quedarse sin memoria a mitad de una
   ejecución normalmente significa que otro proceso tomó la tarjeta después de la comprobación.
@@ -259,7 +259,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 Windows puede bloquear archivos JSON durante lecturas y escrituras en paralelo. La app escribe los archivos de forma atómica
 y reintenta con backoff. Si los errores continúan:
 
-- baja **Parallel Workers**;
+- baja **Trabajadores en paralelo**;
 - cierra editores o exploradores de archivos que tengan abiertos archivos del proyecto.
 
 ## Comprobar tu instalación
