@@ -326,15 +326,19 @@ def get_persona_state_chunk_indices(script_entries, chunks, speaker, *, state_ta
     # Use the same speech preparation as chunk construction, retaining source
     # indices across omitted punctuation and split/verbalized symbols.
     from project import get_speakable_entries
-    prepared = get_speakable_entries([{**entry, "_source_entry_index": index}
-                                    for index, entry in enumerate(script_entries) if isinstance(entry, dict)])
-    source_rows = [(entry["_source_entry_index"], normalize(entry.get("text"))) for entry in prepared
-                   if get_entry_speaker(entry) == speaker]
     chunk_rows = [(index, normalize(chunk.get("text"))) for index, chunk in enumerate(chunks)
                   if isinstance(chunk, dict) and str(chunk.get("speaker") or "").strip() == speaker]
-    if not source_rows or not chunk_rows or any(not text for _, text in source_rows + chunk_rows):
-        return {}
-    if " ".join(text for _, text in source_rows) != " ".join(text for _, text in chunk_rows):
+    # A book saved before #3768 has the breaks of the former rule.
+    for contextual_breaks in (True, False):
+        prepared = get_speakable_entries([{**entry, "_source_entry_index": index}
+                                          for index, entry in enumerate(script_entries) if isinstance(entry, dict)],
+                                         contextual_breaks=contextual_breaks)
+        source_rows = [(entry["_source_entry_index"], normalize(entry.get("text"))) for entry in prepared
+                       if get_entry_speaker(entry) == speaker]
+        if (source_rows and chunk_rows and all(text for _, text in source_rows + chunk_rows)
+                and " ".join(text for _, text in source_rows) == " ".join(text for _, text in chunk_rows)):
+            break
+    else:
         return {}
     offsets = {}
     position = 0
