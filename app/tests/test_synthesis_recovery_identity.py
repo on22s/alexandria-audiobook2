@@ -11,6 +11,10 @@ from unittest.mock import Mock, patch
 import synthesis_recovery_identity as identity
 
 
+# Never closed, so it is invalid with any stack (Python 3.14 refuses depth by stack size) and fits the 1 MiB limit.
+TOO_DEEP = '{"nested":' + '[' * 1000000
+
+
 class RecoveryModelIdentityTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -201,7 +205,7 @@ class RecoveryModelIdentityTests(unittest.TestCase):
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":1e999}',
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":-1e999}',
                     '{"weight_map":{"weight":"'+shard.name+'"},"size":'+'9'*129+'}',
-                    '{"nested":'+'['*500000+'0'+']'*500000+'}'):
+                    TOO_DEEP):
             index.write_text(raw)
             for inspect in (identity.get_model_asset_observation, identity.capture_recovery_model_snapshot):
                 with self.subTest(malformed_index=raw, inspect=inspect.__name__), self.assertRaisesRegex(
@@ -217,7 +221,7 @@ class RecoveryModelIdentityTests(unittest.TestCase):
             for raw in ('{', '{"field":1,"field":2}', '{"field":NaN}',
                         '{"field":1e999}', '{"field":-1e999}',
                         '{"field":'+'9'*129+'}',
-                        '{"nested":'+'['*500000+'0'+']'*500000+'}'):
+                        TOO_DEEP):
                 path.write_text(raw)
                 for inspect in (identity.get_model_asset_observation, identity.capture_recovery_model_snapshot):
                     with self.subTest(malformed_config=raw, inspect=inspect.__name__), self.assertRaisesRegex(
