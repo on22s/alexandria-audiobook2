@@ -9347,3 +9347,30 @@ class GuillemetEllipsisDirectionIssue3908Tests(unittest.TestCase):
                 )
 
 
+class HardWrappedSpacedCjkIssue3871Tests(unittest.TestCase):
+    """#3871: hard-wrapped Chinese/Japanese text with spaces inside straight quotes."""
+
+    def test_hard_wrapped_spaced_cjk_quotes_do_not_swap_roles(self):
+        line = '他说" 你过来 "Tom走了。' * 24
+        for width in (17, 23, 29, 37):
+            for space in (" ", "\xa0", "\u2009", "\u3000"):
+                wrapped = "\n".join(
+                    line.replace(" ", space)[at:at + width]
+                    for at in range(0, len(line), width)
+                )
+                with self.subTest(width=width, space=repr(space)):
+                    spans = [
+                        wrapped[a:b].replace("\n", "").strip(space + " ")
+                        for a, b in spoken_spans(wrapped, "paired_quotes")
+                    ]
+                    self.assertEqual(["你过来"] * 24, spans)
+
+    def test_short_title_above_spaced_cjk_quotes_does_not_swap_roles(self):
+        text = '"第一章"\n他说" 你过来 "Tom走了，她说" 我不走。 "Tom坐下了。'
+        self.assertEqual(
+            ["第一章", "你过来", "我不走。"],
+            [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+
+

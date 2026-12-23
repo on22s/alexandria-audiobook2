@@ -339,6 +339,24 @@ class InvariantTests(unittest.TestCase):
         self.assertEqual(direction, get_guillemet_direction(text))
         self.assertEqual([body], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
+    @given(
+        width=st.integers(min_value=14, max_value=45),
+        space=st.sampled_from((" ", "\xa0", "\u2009", "\u3000")),
+        speech=st.sampled_from(("你过来", "我不走。", "ここに来て")),
+        tail=st.sampled_from(("Tom走了。", "3号走了。", "他走了。")),
+    )
+    @example(width=23, space=" ", speech="你过来", tail="Tom走了。")
+    def test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration(
+        self, width, space, speech, tail
+    ):
+        line = f'他说"{space}{speech}{space}"{tail}' * 12
+        wrapped = "\n".join(line[at:at + width] for at in range(0, len(line), width))
+        found = [
+            wrapped[a:b].replace("\n", "").strip(space + " ")
+            for a, b in spoken_spans(wrapped, "paired_quotes")
+        ]
+        self.assertEqual([speech] * 12, found)
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -348,6 +366,7 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source",
             "InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized",
             "InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply",
+            "InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
             "WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap",
         }

@@ -6382,6 +6382,8 @@
     , "tests.test_dialogue_spans.FullEntrySourceMappingTests.test_long_shared_prefix_uses_full_text_for_speaker_and_raw_span"
     , "tests.test_dialogue_spans.FullEntrySourceMappingTests.test_shared_prefix_cannot_establish_an_unwritten_suffix"
     , "tests.test_dialogue_spans.GuillemetEllipsisDirectionIssue3908Tests.test_stray_guillemet_does_not_flip_ellipsis_or_punctuation_speech"
+    , "tests.test_dialogue_spans.HardWrappedSpacedCjkIssue3871Tests.test_hard_wrapped_spaced_cjk_quotes_do_not_swap_roles"
+    , "tests.test_dialogue_spans.HardWrappedSpacedCjkIssue3871Tests.test_short_title_above_spaced_cjk_quotes_does_not_swap_roles"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_chinese_sentence_is_longer_than_its_characters"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_keeps_the_voice_that_every_row_agrees_on"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_may_hold_a_quotation_and_come_before_another_speech"
@@ -16095,6 +16097,7 @@
   , "test_property_dialogue_spans": [
     "tests.test_property_dialogue_spans.InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source"
     , "tests.test_property_dialogue_spans.InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration"
     , "tests.test_property_dialogue_spans.InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint"
     , "tests.test_property_dialogue_spans.InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply"
     , "tests.test_property_dialogue_spans.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"

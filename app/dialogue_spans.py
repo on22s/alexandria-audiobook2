@@ -1604,15 +1604,24 @@ def is_opener_shaped(text, position):
 _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_)*(?:[^\W_]|(?<=[.…])[\"＂])")
 _UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
+_LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def _is_inner_space(char):
+    """Is `char` horizontal whitespace that can pad the inside of straight quotes?"""
+    return char.isspace() and char not in _LINE_BREAK_CHARS
 
 
 def _get_quote_spacing(text, positions):
     """-> how many more straight quotes have a space inside than have none.
 
     Only a mark at the edge of a line counts: it opens at the start and closes
-    at the end, in every language. 0 when the edges don't tell.
+    at the end, in every language. Count spaced and unspaced edges apart so a
+    hard-wrapped spaced-quote text only reads as unspaced when unspaced edges
+    outnumber spaced ones by more than four to one (#3871). 0 when the edges
+    don't tell.
     """
-    spaced = 0
+    spaced = unspaced = 0
     for at in positions:
         before, after = at, at + 1
         while before and text[before - 1].isspace() and text[before - 1] not in "\r\n":
@@ -1622,8 +1631,13 @@ def _get_quote_spacing(text, positions):
         starts = not before or text[before - 1] in "\r\n"
         ends = after == len(text) or text[after] in "\r\n"
         if starts != ends:
-            spaced += 1 if (after > at + 1 if starts else before < at) else -1
-    return spaced
+            if after > at + 1 if starts else before < at:
+                spaced += 1
+            else:
+                unspaced += 1
+    if unspaced > 4 * spaced:
+        return -(unspaced - spaced)
+    return max(0, spaced - unspaced)
 
 
 def _is_glued_opener_shaped(text, position):
@@ -2542,8 +2556,16 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             def has_inner_spaces(start, end):
                 # Chinese and Japanese put no space between words, so a space
                 # after one mark and before the next lies inside the marks.
-                return (text[start + 1] in _INNER_SPACE and text[end - 1] in _INNER_SPACE
-                        and _UNSPACED.match(text, end + 1))
+                if not (_is_inner_space(text[start + 1]) and _is_inner_space(text[end - 1])):
+                    return False
+                if _UNSPACED.match(text, end + 1):
+                    return True
+                if start > 0 and _UNSPACED.match(text, start - 1):
+                    pos = start + 1
+                    while pos < end and _is_inner_space(text[pos]):
+                        pos += 1
+                    return pos < end and bool(_UNSPACED.match(text, pos))
+                return False
 
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
