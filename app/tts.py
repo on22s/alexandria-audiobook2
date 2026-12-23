@@ -2680,7 +2680,8 @@ class TTSEngine:
 
     def _mlx_render(self, family, text, output_path, request, capture_label):
         """Render one MLX request privately, publish it like local output; reply or None."""
-        staging_path = f"{output_path}.pending.{uuid.uuid4().hex}"
+        # Eight digits: a designed preview has 32 in its own name already (#3886).
+        staging_path = f"{output_path}.pending.{uuid.uuid4().hex[:8]}"
         payload = dict(request, op="generate", family=family, text=text,
                        # A LoRA voice is the clone (Base) model plus an adapter applied in the worker.
                        model=self._mlx_settings["models"]["clone" if family == "lora" else family],
@@ -4247,7 +4248,8 @@ class TTSEngine:
     def _save_external_audio(source_path, output_path, cancelled=None):
         """Validate the copied response before replacing a published render."""
         from audio_validation import validate_generated_audio
-        staging_path = f"{output_path}.{uuid.uuid4().hex}.tmp"
+        # Eight digits: `output_path` has 32 of its own, and Windows limits the whole path (#3886).
+        staging_path = f"{output_path}.{uuid.uuid4().hex[:8]}.tmp"
         try:
             shutil.copy(source_path, staging_path)
             validate_generated_audio(staging_path, "external TTS")

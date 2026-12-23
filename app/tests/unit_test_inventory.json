@@ -9340,6 +9340,7 @@
     , "tests.test_file_access.PosixAnswers.test_a_worker_that_cannot_write_its_checkpoint_gives_the_limit"
     , "tests.test_file_access.PosixAnswers.test_another_checkpoint_failure_is_not_changed"
     , "tests.test_file_access.PosixAnswers.test_other_failures_keep_their_reason_without_a_folder"
+    , "tests.test_file_access.ShortNames.test_the_copy_of_a_long_external_line_fits"
     , "tests.test_file_access.ShortNames.test_the_limit_counts_the_longest_name"
     , "tests.test_file_access.ShortNames.test_the_preview_of_an_external_voice_is_not_the_longest_name"
     , "tests.test_file_access.ShortNames.test_the_stage_of_an_upload_fits"
@@ -13502,7 +13503,8 @@
     , "tests.test_mlx_reference_cache.ReferenceCacheTests.test_transcript_change_reencodes_but_keeps_prepared_audio_and_embedding"
   ]
   , "test_mlx_tts_backend": [
-    "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_lora_lines_go_through_the_worker_not_torch"
+    "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_a_designed_preview_is_written_under_a_short_name"
+    , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_lora_lines_go_through_the_worker_not_torch"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_renders_each_line_through_the_worker"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_clone_reports_worker_cache_counts_to_diagnostics_and_custom_does_not"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_clone_voice_sends_the_resolved_reference"

@@ -35,9 +35,11 @@ _ENCODED_FILES = {'encoded-parent.mp3', 'encoded-parent.wav', 'input.pcm',
 _encoding_outputs = ContextVar('registered_encoding_outputs', default=None)
 LOCAL_CATEGORIES = ('custom', 'clone', 'design', 'lora', 'ensemble')
 _HEX32 = re.compile(r'[0-9a-f]{32}\Z')
-# A writer that publishes through `<output>.pending.<uuid4 hex>` (local design)
-# leaves this beside a declared window or the WAV parent on process death.
-_OUTPUT_STAGING = re.compile(r'(window-[0-9]+\.wav|assembled-parent\.wav)\.pending\.[0-9a-f]{32}\Z')
+# A writer that publishes through `<output>.pending.<uuid4 hex>` leaves this beside
+# a declared window or the WAV parent on process death. Local design uses 32 digits,
+# MLX eight; MLX used 32 as well before #3886.
+_OUTPUT_STAGING = re.compile(
+    r'(window-[0-9]+\.wav|assembled-parent\.wav)\.pending\.(?:[0-9a-f]{8}|[0-9a-f]{32})\Z')
 _HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 _LOG = logging.getLogger(__name__)
 
