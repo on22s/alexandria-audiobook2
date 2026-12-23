@@ -2,8 +2,9 @@ name: oldest Python tests
 
 # All jobs of tests.yml on Python 3.10, the oldest version that the app supports.
 # The usual run is on 3.14, which new installations get. No run covers 3.12,
-# which Intel Macs get. A pull request runs these jobs only when it touches what
-# an interpreter change depends on; main always runs them.
+# which Intel Macs get, and every computer where the check of 3.14 fails. A pull
+# request runs these jobs only when it touches what an interpreter change
+# depends on; main always runs them.
 on:
   pull_request:
     paths:

@@ -25,10 +25,9 @@ class LauncherLlamaAssetTests(unittest.TestCase):
         install=get_descriptor(ROOT/'install.js')
         calls=[step for step in install['run'] if step['method']=='script.start' and step['params']['uri']=='llama_cpp.js']
         self.assertEqual(2,len(calls),'app and AMD preparer must share one llama_cpp installer')
-        app=next(step for step in calls if step['params']['params'].get('path')=='app')
+        app,prep=calls
         self.assertEqual('{{local.venv}}',app['params']['params']['venv']);self.assertNotIn('when',app)
-        prep=next(step for step in calls if step is not app)
-        self.assertEqual('preparer_env',prep['params']['params']['venv']);self.assertIn("gpu === 'amd'",prep['when'])
+        self.assertEqual('{{local.venv}}',prep['params']['params']['venv']);self.assertIn("gpu === 'amd'",prep['when'])
         child=get_descriptor(ROOT/'llama_cpp.js')
         for platform,gpu in (('linux','amd'),('linux','nvidia'),('win32','nvidia'),('darwin','apple'),('linux','cpu'),('win32','amd')):
             script="""const d=require(process.argv[1]);const platform=process.argv[2],gpu=process.argv[3],input={};const out=d.run.filter(s=>!s.when||eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
@@ -96,7 +95,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
                     ('linux','cpu'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',('win32','amd'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF'}
 
     # Pinokio 8.4.1's rules for "when", "next" and "on" (kernel/api/index.js, kernel/shells.js).
-    RUN_CHILD="""const d=require(process.argv[1]),[,,platform,gpu,printed]=process.argv;const args={path:'app',venv:'.env-next',constraints:'c.txt'};
+    RUN_CHILD="""const d=require(process.argv[1]),[,,platform,gpu,printed,venv]=process.argv;const args={path:'app',venv,constraints:'c.txt'};
 const regex=e=>{const m=/^\\/(.+)\\/([a-z]*)$/s.exec(e);return new RegExp(m[1],m[2]+'g')};const ran=[],notices=[];let i=0,input=null,stopped=false;
 while(i!==null&&i<d.run.length){const s=d.run[i];let next=i+1<d.run.length?i+1:null;
  if('when' in s&&!eval(s.when.slice(2,-2))){i=next;input=null;continue}
@@ -109,9 +108,9 @@ while(i!==null&&i<d.run.length){const s=d.run[i];let next=i+1<d.run.length?i+1:n
  i=next}
 process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
 
-    def run_child(self,platform,gpu,printed=''):
+    def run_child(self,platform,gpu,printed='',venv='.env-next'):
         # "node -e script a b" puts "a" at argv[1], so the script file comes first.
-        return json.loads(subprocess.check_output(['node','-e',self.RUN_CHILD,str(ROOT/'llama_cpp.js'),platform,gpu,printed],text=True))
+        return json.loads(subprocess.check_output(['node','-e',self.RUN_CHILD,str(ROOT/'llama_cpp.js'),platform,gpu,printed,venv],text=True))
 
     def run_amd_command(self,ldflags=None,build=0,load=0):
         """Run the AMD command in Bash with stand-ins for uv, rocminfo and the environment's Python."""
@@ -158,6 +157,13 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
                     self.assertIn('did not build or did not load in .env-next.',result['notices'][0])
                     self.assertIn('The LLM Server and the profile stage of Voice Lab need it.',result['notices'][0])
                     self.assertIn('click Reinstall.',result['notices'][0])
+
+    def test_the_notice_says_who_needs_the_package(self):
+        app,preparer='The LLM Server and the profile stage of Voice Lab need it.','The annotation in the Preparer needs it.'
+        for venv,needs,other in (('env',app,preparer),('.env-next',app,preparer),('../preparer_env',preparer,app),('../.preparer_env-next',preparer,app)):
+            with self.subTest(venv=venv):
+                notice,=self.run_child('linux','amd','llama_cpp result: 1',venv)['notices']
+                self.assertIn(needs,notice);self.assertNotIn(other,notice)
 
     def test_the_terminal_echo_of_the_amd_command_is_not_taken_for_its_result(self):
         command=self.run_child('linux','amd')['ran'][0]['message']
