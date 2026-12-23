@@ -1005,7 +1005,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     word-final closer settled because an enclosing pair closes in its
     paragraph, that pair's `(opener, closer)` positions as the walk read them.
     `pieces` maps an opener to `(end, closes)`, as `_get_single_speeches`
-    reads it. Its end stands, and the walk looks for one where it is None (#3784).
+    reads it, and its end stands (#3784).
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
@@ -1013,7 +1013,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     while index < length:
         closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[index])
         piece = pieces.get(index) if pieces else None
-        if closer is None or not (pieces and index in pieces or _is_single_quote_opener(text, index)):
+        if closer is None or not (piece or _is_single_quote_opener(text, index)):
             index += 1
             continue
         if piece:
@@ -1129,7 +1129,8 @@ def _get_single_turn_ends(text, marks, start, stop, runs_on):
     ends, depth = [], 1
     for at, kind in marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (stop + 1,))]:
         if kind in ("close", "letter"):
-            if depth == 1:
+            # The openers inside can be apostrophes in typed text, as in `_find_single_turn_end`.
+            if depth == 1 or text[start] == "'" and kind == "close":
                 ends.append(at)
             depth = max(depth - 1, 1)
         elif kind == "open":
@@ -1153,6 +1154,8 @@ def _get_single_speeches(text, turns, is_cut):
     quoted, source = _get_double_quoted_ranges(text)[0], _get_single_turn_source([text], True)
     marks = {opener: _get_single_turn_marks(source, opener, (), quoted, True)[0] for opener in {text[turn[0]] for turn in turns}}
     closed, speeches, open_ranges, paragraphs, reach = {}, [], [], {}, 0
+    doubtful = {opener for opener, first, last, sure in turns
+                if not sure and first == last and _is_opener_in_doubt(text, marks[text[opener]], opener, first)}
     for opener, first, last, sure in turns:
         if opener < reach:
             continue  # It opens inside a paragraph whose end is open.
@@ -1181,7 +1184,7 @@ def _get_single_speeches(text, turns, is_cut):
                         stop, ends = rest, ends if start == opener else ()
             if sure or start not in paragraphs:
                 paragraphs[start] = stop, ends, runs_on
-            if len(ends) > 1 or ends and runs_on or not sure and stop > end + 1:
+            if len(ends) > 1 or ends and runs_on or start in doubtful or not sure and stop > end + 1:
                 reach = stop
             if paragraph:
                 start = _get_text_start(text, paragraph.end())
@@ -1197,7 +1200,7 @@ def _get_single_speeches(text, turns, is_cut):
         if runs_on and not ends:
             end = stop
             continue
-        if len(ends) == 1 and not runs_on and stop == ends[0] + 1:
+        if len(ends) == 1 and not runs_on and stop == ends[0] + 1 and start not in doubtful:
             closed[start] = ends[0]
             if reopened:
                 speeches.append((first, ends[0], tuple(reopened)))
@@ -2347,8 +2350,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 if at not in closed:
                     stop = next(_iter_single_quote_paragraph_ends(text, at + 1, end), None)
                     pieces[at] = stop.start() if stop else end, False
-        pieces.update({start: None for start, *_ in open_ranges if start not in found})
-        if any(piece is None or found.get(start) != piece[0] for start, piece in pieces.items()):
+        pieces.update({start: (stop, False) for start, stop, *_ in open_ranges if found.get(start, stop) >= stop})
+        if any(found.get(start) != end for start, (end, _) in pieces.items()):
             (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
              _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
                 text, mixed_siblings=mixed_siblings, pieces=pieces)
@@ -4467,6 +4470,7 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     """
     low = high = 1
     ends = []
+    turn = index - 1
     asked = settled = reopened = False
     # The place in `ends` where the paragraph starts, or None when something else than the mark starts it.
     earlier = 0 if padded and index and _is_paragraph_continuation_opener(source, marks[index - 1][0]) else None
@@ -4476,7 +4480,9 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
 
     while index < len(marks) and marks[index][0] < stop:
         at, kind = marks[index]
-        if kind in ("close", "letter"):
+        if kind == "letter" and padded and source[at] == "'" and high > low:
+            high -= 1  # A speech ends behind punctuation, so this one ends a term inside (`'You'd think 'dear' was'`).
+        elif kind in ("close", "letter"):
             if low == 1:
                 ends.append(index)
                 if kind == "close" and high == 1:
@@ -4501,10 +4507,16 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
                     break
                 if not asked and not orphans[ends[-1]]:
                     asked = True
+                    if padded and source[at] == "'" and kind == "open" and turn >= 0 and not _is_reporting_tag_after(
+                            source, marks[ends[-1]][0], stop):
+                        even = _find_even_end(marks, turn, stop)
+                        if even is not None:
+                            return marks[ends[0]][0], even, False
                     chosen = _choose_single_turn_end(source, marks, ends, stop, kind, padded)
                     if chosen:
                         return chosen
-            low += kind == "open"
+            # A typed mark can open a quotation inside the turn or be an apostrophe (`'Oh! go 'long!'`).
+            low += kind == "open" and not (padded and source[at] == "'")
             high += kind != "reopen"
         index += 1
     is_cut = not complete and stop == len(source)
@@ -4526,6 +4538,31 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     if asked and len(best) > 1:
         first, sure = marks[best[0]][0], False
     return first, stop if is_cut and not sure else last, sure
+
+
+def _find_even_end(marks, index, stop):
+    """-> the mark that closes the turn from `marks[index]` when each opener in its paragraph has a closer, or None."""
+    depth = 0
+    for at, kind in itertools.islice(marks, index, None):
+        if at >= stop or depth and kind in ("reopen", "edge"):
+            return None
+        depth += -1 if kind in ("close", "letter") else 1
+        if not depth:
+            return at
+    return None
+
+
+def _is_opener_in_doubt(source, marks, start, end):
+    """True when the typed mark at `start`, in the middle of a paragraph, can be an apostrophe and no opener.
+
+    More marks open than close up to `end`, so one of the openers is an apostrophe. The first one can be it too
+    (`'ere she spoke. 'Go,' he said`).
+    """
+    index = bisect.bisect_left(marks, (start,))
+    if source[start] != "'" or marks[index][1] != "open":
+        return False
+    kinds = [kind for _, kind in marks[index:bisect.bisect_right(marks, (end, "~"))]]
+    return 2 * sum(kind in ("close", "letter") for kind in kinds) < len(kinds)
 
 
 def _find_missing_closer(source, marks, index, first):
@@ -4614,9 +4651,10 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
         if marks[index][1] == "word" and not sure:
             at = start + 1
             continue
+        sure = sure and not (padded and _is_opener_in_doubt(source, marks, start, first))
         turns.append((start, first, last, sure))
         at = last + 1
-        if padded and not sure:
+        if padded and not sure and first != last:
             at, reach = scanned.get(start, last) + 1, max(reach, last)
     found = []
     pair = 0
@@ -5249,7 +5287,7 @@ def _get_open_speech_roles(text, open_ranges):
     paired = [pair for pair in _paired_quote_intervals(text, 0, len(text), []) or () if is_inside(*pair)]
     singles = [(begin + first, begin + first + 1, begin + end, begin + end)
                for begin, stop in ((start + 1, stop) for start, stop, *_ in open_ranges)
-               for first, end, _, sure in _get_single_turns([text[begin:stop]], scanned={}) if sure]
+               for first, end, last, _ in _get_single_turns([text[begin:stop]], scanned={}) if end == last]
     outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
     settled = get_settled_speeches(paired, singles)
     nearest = get_settled_speeches([], [(start, start + 1, ends[0], ends[0]) for start, _, ends, *_ in open_ranges if ends])
@@ -5259,7 +5297,8 @@ def _get_open_speech_roles(text, open_ranges):
         while number < len(outer) and outer[number][0] < stop:
             inner.append((*outer[number], "SPOKEN" if outer[number] in settled else None))
             number += 1
-        may_narrate = first == start and (not runs_on if not ends else (start, ends[0]) not in nearest) or bool(
+        may_narrate = first == start and (not runs_on if not ends else (start, ends[0]) not in nearest
+                                          or any(end == ends[0] for _, end, _ in inner)) or bool(
             _AUTO_BARE_READ.search(text, max(0, first - _AUTO_CONTEXT), first) or _is_auto_letter_lead(text[:first]))
         is_lost = not runs_on and (not ends or stop > ends[-1] + 1)
         result.append((start, stop, OpenSpeech(ends, runs_on, is_lost, may_narrate, tuple(inner))))
