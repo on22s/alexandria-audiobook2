@@ -57,6 +57,8 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 | **Apple Silicon** | macOS | 仅 CPU | `auto` 设备使用 CPU；可以手动选择 MPS，但在 M4 上更慢、更不准（#1650）；whisper.cpp 以 Metal 编译 |
 | **Intel** | macOS | 仅 CPU | |
 
+我们在配备 AMD 显卡的 Linux 上开发和测试本应用，也会修复配备 NVIDIA 显卡的 Windows 上的问题。其他系统需要有相应设备的用户协助，因为我们无力为每种系统都购置一台电脑。如果应用在你的电脑上无法正常运行，请[提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)，并写明操作系统、显卡、操作步骤和完整的错误信息。提交前，请先删除其中的个人信息、书籍原文和文件路径。[状态页面](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英文）说明了如何协助我们调试。
+
 > **文档：**本项目的文档说明了[声音类型](docs/wiki/Voice-Types-CN.md)、[LoRA 训练](docs/wiki/Training-Guide-CN.md)和[批量生成](docs/wiki/Batch-Generation-CN.md)；本分支与上游不同之处以本 README 和 `RECIPES.md` 为准。
 
 ## 安装
