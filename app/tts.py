@@ -1937,6 +1937,11 @@ class TTSEngine:
         if isinstance(result, str):
             # result is the full path to config.json inside the snapshot dir
             return os.path.dirname(result)
+        if revision:
+            # A download from before the revision was fixed has the same weights.
+            result = try_to_load_from_cache(model_id, "config.json")
+            if isinstance(result, str):
+                return os.path.dirname(result)
         return None
 
     @staticmethod

@@ -6,6 +6,7 @@ qwen-tts 0.1.1 depends on, incorporating upstream PR #360/#400 fixes plus the
 Transformers 5.25+ Mimi encoder refactor and nested AutoModel `_from_auto` fix.
 """
 import functools
+import os
 import re
 import sys
 import threading
@@ -111,10 +112,78 @@ def adapt_causal_mask_fn(mask_fn):
     return _adapted
 
 
+def _get_v4_cache_kwargs(kwargs):
+    """Return `kwargs` with the cache under the name that qwen-tts 0.1.1 reads.
+
+    Transformers 5.27 generate() passes `cache`. qwen-tts takes `past_key_values` and
+    swallows an unknown `cache` in **kwargs, so each step would forget the ones before it.
+    """
+    if "cache" not in kwargs:
+        return kwargs
+    kwargs = dict(kwargs)
+    cache = kwargs.pop("cache")
+    if cache is not None:
+        kwargs["past_key_values"] = cache
+    return kwargs
+
+
+def _wrap_talker_logits_processor(orig_get_logits_processor):
+    """Count every generated frame in the repetition penalty again.
+
+    Transformers 5 ignores as many leading `input_ids` as a row has padding. The talker
+    starts from embeddings, so its `input_ids` hold generated frames only: a short line
+    beside a long one would lose the penalty on its first frames.
+    """
+    @functools.wraps(orig_get_logits_processor)
+    def _get_logits_processor(self, *args, **kwargs):
+        from transformers.generation.logits_process import RepetitionPenaltyLogitsProcessor
+        processors = orig_get_logits_processor(self, *args, **kwargs)
+        for processor in processors:
+            if isinstance(processor, RepetitionPenaltyLogitsProcessor):
+                processor.prompt_ignore_length = None
+        return processors
+
+    return _get_logits_processor
+
+
+def ensure_every_weight_loaded(model, folder, key_mapping=None):
+    """Raise when the model and its weight files do not name the same tensors.
+
+    Transformers only logs a missing or unexpected weight and leaves the missing one random.
+    """
+    from pathlib import Path
+    from safetensors import safe_open
+
+    files = sorted(Path(folder).glob("*.safetensors"))
+    if not files:
+        return
+    saved = set()
+    for file in files:
+        with safe_open(str(file), framework="pt") as weights:
+            for name in weights.keys():
+                for old, new in (key_mapping or {}).items():
+                    name = re.sub(old, new, name)
+                saved.add(name)
+    wrong = sorted(saved ^ set(model.state_dict()))
+    if wrong:
+        raise RuntimeError(f"{len(wrong)} voice model weights do not match the installed "
+                           f"transformers version, for example {wrong[0]}")
+
+
+def _wrap_predictor_forward(orig_predictor_fwd):
+    """Wrap the code predictor's forward, which generate() also calls with `cache`."""
+    @functools.wraps(orig_predictor_fwd)
+    def _predictor_forward(self, *args, **kwargs):
+        return orig_predictor_fwd(self, *args, **_get_v4_cache_kwargs(kwargs))
+
+    return _predictor_forward
+
+
 def _wrap_talker_forward(orig_talker_fwd):
     """Wrap Qwen3TTSTalkerForConditionalGeneration.forward without closing over modules."""
     @functools.wraps(orig_talker_fwd)
     def _talker_forward(self, *args, **kwargs):
+        kwargs = _get_v4_cache_kwargs(kwargs)
         if kwargs.get("cache_position") is None and len(args) < 10:
             import torch
             past_key_values = kwargs.get("past_key_values")
@@ -142,6 +211,8 @@ def _wrap_model_from_pretrained(orig_model_fp):
     @functools.wraps(orig_model_fp)
     def _model_from_pretrained(cls, *args, **kwargs):
         model = orig_model_fp(cls, *args, **kwargs)
+        # The speech tokenizer is not a submodule: its own wrapper checks it.
+        ensure_every_weight_loaded(model, args[0] if args else kwargs["pretrained_model_name_or_path"])
         restore_rope_buffers(model)
         return model
 
@@ -156,6 +227,8 @@ def _wrap_tokenizer_from_pretrained(orig_tok_fp, mimi_refactored):
         if mimi_refactored and "key_mapping" not in kwargs:
             kwargs["key_mapping"] = dict(_MIMI_ENCODER_KEY_MAPPING)
         inst = orig_tok_fp(cls, *args, **kwargs)
+        ensure_every_weight_loaded(inst.model, args[0] if args else kwargs["pretrained_model_name_or_path"],
+                                   kwargs.get("key_mapping"))
         restore_rope_buffers(inst.model)
         restore_mimi_full_attention(inst.model)
         return inst
@@ -180,15 +253,21 @@ def ensure_qwen_tts_compat():
     global _APPLIED
     if _APPLIED:
         return True
-    if not is_transformers_v5():
+    # An imported module has a __spec__. One without it is a stand-in from a test. Look
+    # for it first: transformers 5 cannot be imported next to a stand-in for torch.
+    if any(name.partition(".")[0] == "qwen_tts" and module is not None and getattr(module, "__spec__", None) is None
+           for name, module in list(sys.modules.items())):
         return False
-    existing = sys.modules.get("qwen_tts")
-    if existing is not None and not hasattr(existing, "__path__"):
+    if not is_transformers_v5():
         return False
 
     with _COMPAT_LOCK:
         if _APPLIED:
             return True
+
+        # Transformers 5 replaces layers of a model on a GPU with compiled code that it
+        # downloads from the Hub, from a branch that can change, and fails offline.
+        os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
         import transformers.utils as tf_utils
         import transformers.utils.generic as tf_generic
@@ -245,6 +324,12 @@ def ensure_qwen_tts_compat():
         # 3. Derive cache_position in Qwen3TTSTalkerForConditionalGeneration.forward when None.
         qmod.Qwen3TTSTalkerForConditionalGeneration.forward = _wrap_talker_forward(
             qmod.Qwen3TTSTalkerForConditionalGeneration.forward
+        )
+        qmod.Qwen3TTSTalkerForConditionalGeneration._get_logits_processor = _wrap_talker_logits_processor(
+            qmod.Qwen3TTSTalkerForConditionalGeneration._get_logits_processor
+        )
+        qmod.Qwen3TTSTalkerCodePredictorModelForConditionalGeneration.forward = _wrap_predictor_forward(
+            qmod.Qwen3TTSTalkerCodePredictorModelForConditionalGeneration.forward
         )
 
         # 4. Transformers 5.25+ Mimi refactor: MimiModel.upsample and decoder_transformer

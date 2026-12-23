@@ -145,8 +145,16 @@ def resolve_training_base(model_name):
         kwargs = {"revision": revision} if revision else {}
         # user-chosen base; known repos use the pinned revision, and the resolved
         # snapshot commit is recorded in training_meta.
-        folder = Path(snapshot_download(  # nosec B615
-            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES], **kwargs))
+        patterns = [f"*{ext}" for ext in _BASE_SUFFIXES]
+        try:
+            folder = Path(snapshot_download(  # nosec B615
+                repo_id=model_name, allow_patterns=patterns, **kwargs))
+        except Exception:
+            if not revision:
+                raise
+            # Offline with a download from before the revision was fixed: same weights.
+            folder = Path(snapshot_download(  # nosec B615
+                repo_id=model_name, allow_patterns=patterns, local_files_only=True))
     return folder
 
 

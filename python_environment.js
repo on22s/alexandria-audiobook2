@@ -181,6 +181,14 @@ def check(name, works):
         found[name] = False
     print(json.dumps({"version": "%d.%d" % sys.version_info[:2], "works": found}), flush=True)
 def loads(name):
+    if name == "qwen_tts" and os.path.isfile(os.path.join(sys.argv[1], "qwen_tts_compat.py")):
+        # The app loads it through this file, which makes it work with transformers 5.
+        sys.path.insert(0, sys.argv[1])
+        try:
+            compat = importlib.import_module("qwen_tts_compat")
+        finally:
+            sys.path.remove(sys.argv[1])
+        compat.ensure_qwen_tts_compat()
     importlib.import_module(name)
     return True
 def program_starts():

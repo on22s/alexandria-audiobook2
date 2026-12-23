@@ -1,4 +1,5 @@
 """Tests for Transformers 5.x compatibility, qwen-tts shims, and pinned model revisions."""
+import ast
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,52 @@ class ModelRevisionsTests(unittest.TestCase):
             tts.TTSEngine._load_model_attempt(fake_cls, repo_id, {"dtype": "fp32"})
         snap_dl.assert_called_once_with(repo_id=repo_id, revision=expected_rev)
         self.assertEqual([("/snap/pinned", {"dtype": "fp32"})], loaded_from)
+
+    def test_a_damaged_download_is_completed_at_the_fixed_revision(self):
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        loaded_from = []
+
+        def load(source, **_kwargs):
+            loaded_from.append(source)
+            if source == "/snap/damaged":
+                raise OSError("a file is missing")
+            return SimpleNamespace()
+
+        with (patch.object(tts.TTSEngine, "_resolve_local_model_path", return_value="/snap/damaged"),
+              patch("huggingface_hub.snapshot_download", return_value="/snap/pinned") as snap_dl):
+            tts.TTSEngine._load_model_attempt(SimpleNamespace(from_pretrained=load), repo_id, {"dtype": "fp32"})
+        snap_dl.assert_called_once_with(repo_id=repo_id, revision=model_revisions.get_model_revision(repo_id))
+        self.assertEqual(["/snap/damaged", "/snap/pinned"], loaded_from)
+
+    def test_a_download_from_before_the_fixed_revision_is_used_offline(self):
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+
+        def cached(_model_id, _name, revision=None):
+            return None if revision else "/snap/older/config.json"
+
+        with patch("huggingface_hub.try_to_load_from_cache", side_effect=cached):
+            self.assertEqual("/snap/older", tts.TTSEngine._resolve_local_model_path(repo_id))
+
+        def download(repo_id, allow_patterns, revision=None, local_files_only=False):
+            if revision:
+                raise OSError("offline")
+            return "/snap/older"
+
+        with patch("huggingface_hub.snapshot_download", side_effect=download):
+            self.assertEqual(Path("/snap/older"), train_lora.resolve_training_base(repo_id))
+
+    def test_speaker_models_load_a_fixed_revision(self):
+        found = 0
+        for path in (ROOT / "alexandria_preparer_rocm_compatible.py", *sorted((ROOT / "tools").rglob("*.py")),
+                     *sorted((APP / "experiments").glob("*.py"))):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                wanted = {"Pipeline.from_pretrained": "revision", "EncoderClassifier.from_hparams": "fetch_config"}.get(
+                    ast.unparse(node.func) if isinstance(node, ast.Call) else None)
+                if wanted:
+                    found += 1
+                    with self.subTest(file=path.name, line=node.lineno):
+                        self.assertIn(wanted, [keyword.arg for keyword in node.keywords])
+        self.assertGreaterEqual(found, 4)
 
     def test_train_lora_resolve_training_base_passes_fixed_revision(self):
         repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"

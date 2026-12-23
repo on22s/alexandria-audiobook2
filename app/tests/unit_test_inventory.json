@@ -16993,6 +16993,19 @@
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_valid_windows_pass"
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_wrong_char_scope_fails"
   ]
+  , "test_qwen_tts_real_code": [
+    "tests.test_qwen_tts_real_code.ImportOrderTests.test_app_code_calls_the_compatibility_layer_before_it_imports_qwen_tts"
+    , "tests.test_qwen_tts_real_code.ImportOrderTests.test_update_finds_that_the_new_environment_can_use_qwen_tts"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_a_failed_import_can_be_tried_again"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_a_weight_that_is_missing_or_unknown_stops_the_load"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_each_step_knows_the_steps_before_it"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_every_weight_in_the_model_is_the_one_from_the_file"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_no_layer_runs_compiled_code_from_the_hub"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_one_line_a_batch_and_a_sampled_line_give_the_codes_of_transformers_4"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_the_codec_hears_and_makes_the_sound_of_transformers_4"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_the_restore_digest_holds_the_compatibility_layer"
+    , "tests.test_qwen_tts_real_code.RealQwenTtsCodeTests.test_transformers_gets_its_own_functions_back"
+  ]
   , "test_qwen_tts_without_gradio": [
     "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_only_python_310_keeps_the_older_pillow"
@@ -24193,9 +24206,12 @@
     , "tests.test_training_ui_contract.TrainingUiContractTests.test_test_audio_url_remains_one_src_attribute"
   ]
   , "test_transformers5_compat": [
-    "tests.test_transformers5_compat.ModelRevisionsTests.test_install_js_pins_mlx_snapshot_downloads_from_model_revisions_json"
+    "tests.test_transformers5_compat.ModelRevisionsTests.test_a_damaged_download_is_completed_at_the_fixed_revision"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_a_download_from_before_the_fixed_revision_is_used_offline"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_install_js_pins_mlx_snapshot_downloads_from_model_revisions_json"
     , "tests.test_transformers5_compat.ModelRevisionsTests.test_offline_cache_lookup_finds_existing_snapshot_at_pinned_revision"
     , "tests.test_transformers5_compat.ModelRevisionsTests.test_single_source_revisions_cover_every_app_model_with_40_hex_shas"
+    , "tests.test_transformers5_compat.ModelRevisionsTests.test_speaker_models_load_a_fixed_revision"
     , "tests.test_transformers5_compat.ModelRevisionsTests.test_train_lora_resolve_training_base_passes_fixed_revision"
     , "tests.test_transformers5_compat.ModelRevisionsTests.test_tts_cache_lookup_and_download_use_fixed_revision"
     , "tests.test_transformers5_compat.QwenTtsCompatTests.test_adapt_causal_mask_fn_translates_v4_kwargs_to_v5"

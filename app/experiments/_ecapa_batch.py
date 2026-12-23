@@ -37,9 +37,9 @@ def main():
     import numpy as np
     import soundfile as sf
     import torch
-    ecapa_revision = json.loads(
-        open(os.path.join(REPO, "app", "model_revisions.json"), encoding="utf-8").read()
-    )["speechbrain/spkrec-ecapa-voxceleb"]
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "model_revisions.json"), encoding="utf-8") as handle:
+        ecapa_revision = json.load(handle)["speechbrain/spkrec-ecapa-voxceleb"]
     # CPU deliberately. The sibling environment runs an older ROCm build whose
     # device-string parsing core-dumped here ("Could not parse CUDA device
     # string 'cuda'"), and this is a scoring pass over a few hundred short

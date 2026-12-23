@@ -75,6 +75,8 @@ os.environ["PYTORCH_HIP_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["HSA_ENABLE_SDMA"] = "0"
 os.environ["GPU_MAX_HW_QUEUES"] = "2"
+# Transformers 5 otherwise downloads compiled code for a model on a GPU, and fails offline.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 import argparse
 import bisect
