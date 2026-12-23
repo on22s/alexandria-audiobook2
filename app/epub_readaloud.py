@@ -151,7 +151,7 @@ _HTML_FOREIGN_NAMES = {name.translate(_ASCII_LOWER): name for name in """
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
 _FLOW_BLOCKS = _BLOCK | _CONTAINER
-_EXCLUDE = {"script", "style"}
+_EXCLUDE = HTML_SKIPPED_TAGS - {"title"}
 _XHTML_HEAD = f"{{{XHTML_NS}}}head"
 _EXCLUDE_METADATA = _EXCLUDE | {_XHTML_HEAD}
 _XHTML_EXCLUDE = HTML_SKIPPED_TAGS | {_XHTML_HEAD}
@@ -774,11 +774,13 @@ def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=
 def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
     # origin/main counted any block descendant, including one inside
     # script/style (those subtrees are only skipped when narrating, not when
-    # deciding whether a block is a segment root). Metadata and hidden
-    # subtrees are outside the visible flow.
+    # deciding whether a block is a segment root). Metadata, hidden, and
+    # skipped <template> subtrees are outside the visible flow.
     for child in node:
         tag = _flow_name(child.tag, excluded)
-        if _is_head_element(child.tag, excluded) or _is_hidden_element(child, excluded):
+        if (_is_head_element(child.tag, excluded)
+                or _is_hidden_element(child, excluded)
+                or (tag == 'template' and _is_excluded_tag(child.tag, excluded))):
             continue
         if tag in _BLOCK or _has_block_descendant(child, excluded):
             return True

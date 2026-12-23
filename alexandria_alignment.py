@@ -1168,7 +1168,7 @@ codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 # adds to the tokenizer's raw-text elements (``_HTMLTextExtractor.RCDATA_TAGS``,
 # ``html_rcdata=True``). The extractor in the router imports both from here,
 # so the decision and the readers share one copy (#2449, Rule 15).
-HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
+HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title', 'template'})
 HTML_RCDATA_TAGS = frozenset({'title', 'textarea'})
 # XHTML extraction's cut hint and DOCTYPE hint, which the router imports
 # (#2711, Rule 15): an internal subset, or an identifier that could open a
@@ -3814,7 +3814,7 @@ class XmlSubtreeCut(NamedTuple):
     dropped_text_line: int | None = None
 
 
-_NONSPOKEN_TAGS = frozenset({'script', 'style'})
+_NONSPOKEN_TAGS = frozenset({'script', 'style', 'template'})
 _HTML_CDATA_KEPT = HTML_FOREIGN_ROOTS | HTML_SKIPPED_TAGS | HTML_RCDATA_TAGS
 _FOREIGN_NAMESPACES = (_SVG_NS, 'http://www.w3.org/1998/Math/MathML')
 # Read-aloud has a rule of its own for each of these names.

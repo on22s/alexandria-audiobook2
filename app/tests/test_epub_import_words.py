@@ -6,6 +6,7 @@ from alexandria_alignment import HtmlFlowParser, _extract_bs4_visible_text, _par
 from routers import script
 from routers.script import extract_epub_text
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
+from tests.test_epub_readaloud_title_prefix import _build, _clips
 
 XHTML = 'application/xhtml+xml'
 HTML = 'text/html'
@@ -67,6 +68,59 @@ class CutEntityAtEofTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, r'unclosed <script>'):
             extract_epub_text('t.epub', archive_bytes=raw_script)
+
+
+class TemplateSkippedTests(unittest.TestCase):
+    """#3764: <template> content is skipped by import, alignment, and read-along."""
+
+    def test_template_skipped_across_all_readers_html_and_xhtml(self):
+        for media in (HTML, XHTML):
+            with self.subTest(media=media):
+                raw = make_epub(
+                    '<p>One.</p><template><p>Model.</p></template><p>Two.</p>',
+                    media_type=media,
+                    toc_links=[('ch1.xhtml', 'One')],
+                )
+                self.assertEqual('One.\n\nTwo.', extract_epub_text('t.epub', archive_bytes=raw))
+                self.assertEqual('One. Two.', ' '.join(_load_bytes(raw).split()))
+                self.assertEqual('One.\nTwo.', reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                for qwen in (False, True):
+                    output, _ = _build(raw, ['One.', 'Two.'], qwen=qwen)
+                    reader.validate_epub_readaloud(output)
+                    rows, _ = _clips(output)
+                    self.assertEqual(['One.', 'Two.'], [r[1] for r in rows])
+
+    def test_inline_and_nested_template_do_not_split_paragraph_or_leak(self):
+        for media in (HTML, XHTML):
+            with self.subTest(media=media):
+                raw = make_epub(
+                    '<p>One <template><p>Outer <template>Inner</template> tail</p></template>two.</p>',
+                    media_type=media,
+                    toc_links=[('ch1.xhtml', 'One')],
+                )
+                self.assertEqual('One two.', extract_epub_text('t.epub', archive_bytes=raw))
+                self.assertEqual('One two.', ' '.join(_load_bytes(raw).split()))
+                self.assertEqual('One two.', reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                for qwen in (False, True):
+                    output, _ = _build(raw, ['One two.'], qwen=qwen)
+                    reader.validate_epub_readaloud(output)
+
+    def test_foreign_template_in_xhtml_stays_narrated_while_html_template_is_skipped(self):
+        raw_foreign = make_epub(
+            '<p>One <s:template xmlns:s="urn:x">Model</s:template> two.</p>',
+            media_type=XHTML,
+            toc_links=[],
+        )
+        self.assertEqual('One Model two.', extract_epub_text('t.epub', archive_bytes=raw_foreign))
+        self.assertEqual('One Model two.', ' '.join(_load_bytes(raw_foreign).split()))
+        self.assertEqual('One Model two.', reader.get_xhtml_segments(raw_foreign, 'OEBPS/ch1.xhtml')[2])
+        raw_hidden_only = make_epub(
+            '<p hidden="">Secret.</p><template><p>Model.</p></template>',
+            media_type=XHTML,
+            toc_links=[],
+        )
+        with self.assertRaisesRegex(ValueError, r'no readable text after omitting HTML hidden elements'):
+            _load_bytes(raw_hidden_only)
 
 
 if __name__ == '__main__':

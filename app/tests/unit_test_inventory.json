@@ -7655,6 +7655,9 @@
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_at_eof_preserves_trailing_words"
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_hidden_element_stays_hidden"
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_unclosed_ruby_stays_in_ruby"
+    , "tests.test_epub_import_words.TemplateSkippedTests.test_foreign_template_in_xhtml_stays_narrated_while_html_template_is_skipped"
+    , "tests.test_epub_import_words.TemplateSkippedTests.test_inline_and_nested_template_do_not_split_paragraph_or_leak"
+    , "tests.test_epub_import_words.TemplateSkippedTests.test_template_skipped_across_all_readers_html_and_xhtml"
   ]
   , "test_epub_navigation_document": [
     "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_a_nav_only_book_whose_nav_member_is_absent_is_not_navigation_only"

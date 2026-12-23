@@ -630,6 +630,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_start(self, tag, attrs):
         tag = tag.lower()
+        if tag in self.SKIP_TAGS:
+            self._skip_stack.append(tag)
+            return
+        if self._skip_stack:
+            return
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
         if self._ruby is not None:
@@ -653,9 +658,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
             # would also put silence between the text and its own notes.
             if self._pending_scene_break is not None and not self._scene_break_text_seen:
                 self._drop_pending_scene_break()
-        if tag in self.SKIP_TAGS:
-            self._skip_stack.append(tag)
-        elif tag in self.BLOCK_TAGS:
+        if tag in self.BLOCK_TAGS:
             self._after_block = None
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
@@ -678,6 +681,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_end(self, tag):
         tag = tag.lower()
+        if self._skip_stack:
+            if tag in self.SKIP_TAGS:
+                self._skip_stack.pop()
+            return
         # Malformed XHTML can close a marker's container before the marker.
         # A self-closing void tag has no corresponding entry to unwind.
         if tag not in HTML_VOID_TAGS:
@@ -688,8 +695,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._after_option = True
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
-        if tag in self.SKIP_TAGS and self._skip_stack:
-            self._skip_stack.pop()
         if tag in self.HEADING_TAGS and self._heading_depth:
             self._heading_depth -= 1
         if self._footnote_stack:
