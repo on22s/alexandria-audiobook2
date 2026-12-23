@@ -187,6 +187,15 @@ class LauncherRepairMenuTests(unittest.TestCase):
         self.assertIn('Python', menu[1]['text'])
         self.assertIn('Whisper', self.menu(['app/env', 'app/.whisper-install-pending'])[0]['text'])
 
+    def test_unfinished_preparer_offers_to_finish_and_hides_no_whisper_repair(self):
+        whisper = ['models/whisper.cpp/ggml-small.en.bin', 'whisper.cpp/build/bin/whisper-cli']
+        menu = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg', *whisper])
+        self.assertEqual(['start.js', 'install.js'], [item['href'] for item in menu[:2]])
+        self.assertEqual('Finish installing the Preparer', menu[1]['text'])
+        broken = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg'])
+        self.assertEqual('install.js', broken[0]['href'])
+        self.assertIn('Whisper', broken[0]['text'])
+
     @unittest.skipIf(os.name == 'nt', 'POSIX executable permissions')
     def test_non_executable_legacy_binary_offers_repair(self):
         binary = 'whisper.cpp/build/bin/whisper-cli'

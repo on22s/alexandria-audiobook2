@@ -71,14 +71,15 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 用 Pinokio 安装的应用使用 Python 3.14（Intel 芯片的 Mac 使用 3.12）。如果你的安装用的是更旧的 Python，下一次 **Update** 会把它换成新的：
 
 - 安装器在旧环境旁边创建新环境，检查通过后再交换两者。检查会启动应用，并在你的 GPU 上做一次计算。如果更新中断或检查失败，应用继续使用旧环境。照常启动应用，或再点一次 **Update**。
-- 这次更新最多下载 5 GB；在使用 AMD 显卡的 Linux 上最多下载 13 GB。所需的可用磁盘空间比 `app/env` 和 `preparer_env` 占用的总和多 20%。只有使用 AMD 显卡的 Linux 才有 `preparer_env`。空间不够时，更新会保留当前的 Python，并告诉你需要多少空间。
+- 使用 AMD 显卡的 Linux 还有第二个环境 `preparer_env`，供 Preparer 使用。更新会在应用之后用同样的方式更换它。如果这一步失败，应用仍能正常使用，Preparer 继续使用旧环境。旧环境保留在 `.preparer_env-previous`，直到下一次更新。安装旧版本的应用之前，请把这个环境也换回旧的。
+- 这次更新最多下载 5 GB；在使用 AMD 显卡的 Linux 上最多下载 8 GB。所需的可用磁盘空间比 `app/env` 和 `preparer_env` 占用的总和多 20%。空间不够时，更新会保留当前的 Python，并告诉你需要多少空间。
 - 你的书、声音和设置不在这个环境里，不受影响。
 - 旧环境保留在 `app/.env-previous`，直到下一次更新。要换回旧环境，先停止应用，删除 `app/env`，再把 `app/.env-previous` 改名为 `app/env`。安装旧版本的应用之前，请先换回旧环境，因为旧版本无法在 Python 3.14 上安装。之后的 **Update** 会再次换成新的 Python。要继续使用旧 Python 30 天，请先创建一个名为 `app/.env-wait` 的空文件。
 - 如果旧环境能使用 GPU 或 `llama_cpp`，而新环境不能，应用会保留旧环境。之后的更新会等 30 天再重试。
 - 你自己装在 `app/env` 里的软件包不会出现在新环境里。更新后请重新安装。
 - 新的 Python 在应用的 `.python` 文件夹里。不要删除这个文件夹。
 
-如果全新安装时检查失败，安装器会改用 Python 3.10 和旧版 PyTorch 创建环境。
+如果全新安装时检查失败，安装器会用 Python 3.12 和旧版 PyTorch 再试一次。在 Intel 芯片的 Mac 上，第二次使用的版本与第一次相同。
 
 如果你在 Windows 上没有用 Pinokio 安装，请看[换到 Python 3.14 的命令](README.md#windows-without-pinokio-move-to-python-314)（英文）。`git pull` 之后，Python 3.10 仍然可以使用。
 
