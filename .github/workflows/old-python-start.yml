@@ -9,8 +9,8 @@ name: start on Python 3.10
 # this file. There is no job for 3.11, which lies between this one and the 3.12
 # of oldest-python.yml.
 #
-# A run takes about three minutes. The pip cache would save less than one of
-# them, and its 0.6 GB would push the caches of the required jobs out.
+# A run takes three to four minutes (an estimate). The pip cache would save less
+# than one, and its 0.6 GB would push out the caches of the required jobs.
 on:
   pull_request:
     paths:
