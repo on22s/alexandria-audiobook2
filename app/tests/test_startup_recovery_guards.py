@@ -121,6 +121,22 @@ class StartupRecoveryGuardTests(unittest.TestCase):
                 self.assertEqual(1, len(found))
                 self._assert_bounded(found[0], 'run_history_recovery')
 
+    def test_an_unreadable_saved_book_or_voice_list_does_not_stop_the_start(self):
+        for step, operation in (('get_book_journal_status', 'saved_book_recovery'),
+                                ('finish_interrupted_voice_deletions', 'voice_deletion_recovery')):
+            for error in (TimeoutError('held'), PermissionError('denied'), ValueError('damaged')):
+                with self.subTest(step=step, error=type(error).__name__), tempfile.TemporaryDirectory() as root, \
+                        patch.object(app_module, step, side_effect=error), \
+                        patch.object(app_module, 'mark_interrupted_runs', return_value=[]) as later:
+                    try:
+                        record = self._drive(root)
+                    except (OSError, ValueError) as stopped:
+                        self.fail(f'The start stopped: {stopped!r}')
+                    later.assert_called_once()
+                    found = _failures(record, operation)
+                    self.assertEqual(1, len(found))
+                    self._assert_bounded(found[0], operation)
+
 
 if __name__ == '__main__':
     unittest.main()

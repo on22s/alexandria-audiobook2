@@ -2976,7 +2976,8 @@
     , "tests.test_bracket_soxr_bundle.SoundDesignSoxrShortCueTests.test_ultra_short_high_rate_cues_succeed_on_soxr_and_swr3"
   ]
   , "test_bug_report_logging": [
-    "tests.test_bug_report_logging.BugReportLoggingTests.test_background_failure_retains_history_and_releases_state"
+    "tests.test_bug_report_logging.BugReportLoggingTests.test_a_file_failure_after_the_answer_started_is_recorded_as_itself"
+    , "tests.test_bug_report_logging.BugReportLoggingTests.test_background_failure_retains_history_and_releases_state"
     , "tests.test_bug_report_logging.BugReportLoggingTests.test_current_review_correlation_is_retained"
     , "tests.test_bug_report_logging.BugReportLoggingTests.test_diagnostic_disk_failure_still_has_safe_console_evidence"
     , "tests.test_bug_report_logging.BugReportLoggingTests.test_empty_tab_probes_keep_responses_without_reporting_failures"
@@ -3121,6 +3122,7 @@
     , "tests.test_calibre_import.TamperLifecycleTests.test_tampered_staged_file_refused_before_authority"
     , "tests.test_calibre_import.TamperLifecycleTests.test_ttl_expires_unconfirmed_capture"
     , "tests.test_calibre_import.TamperLifecycleTests.test_wrong_digest_then_duplicate_import_refused"
+    , "tests.test_calibre_import.TruthfulStatusTests.test_a_refused_file_of_an_import_is_named_without_its_folder"
     , "tests.test_calibre_import.TruthfulStatusTests.test_discard_race_does_not_pop_importing_confirmation"
     , "tests.test_calibre_import.TruthfulStatusTests.test_success_importing_then_imported"
     , "tests.test_calibre_import.TruthfulStatusTests.test_tamper_marks_failed_not_imported"
@@ -9345,6 +9347,7 @@
     , "tests.test_file_access.WindowsAnswers.test_a_replacement_names_the_file_that_blocks_it"
     , "tests.test_file_access.WindowsAnswers.test_a_sharing_violation_is_in_use_after_the_other_program_let_go"
     , "tests.test_file_access.WindowsAnswers.test_the_same_error_number_has_three_reasons"
+    , "tests.test_file_access.WindowsAnswers.test_the_search_for_an_open_file_in_a_folder_has_a_limit"
     , "tests.test_file_access.WindowsAnswers.test_the_sentences_name_the_file_and_no_folder"
     , "tests.test_file_access.WindowsAnswers.test_the_start_warns_only_above_the_limit"
   ]
@@ -22098,6 +22101,7 @@
   ]
   , "test_startup_recovery_guards": [
     "tests.test_startup_recovery_guards.StartupRecoveryGuardTests.test_admission_lock_timeout_skips_all_recovery_and_starts"
+    , "tests.test_startup_recovery_guards.StartupRecoveryGuardTests.test_an_unreadable_saved_book_or_voice_list_does_not_stop_the_start"
     , "tests.test_startup_recovery_guards.StartupRecoveryGuardTests.test_book_lock_timeout_skips_book_recovery_and_starts"
     , "tests.test_startup_recovery_guards.StartupRecoveryGuardTests.test_placeholder_value_error_preserves_chunks_and_starts"
     , "tests.test_startup_recovery_guards.StartupRecoveryGuardTests.test_run_history_failure_preserves_records_and_starts"
@@ -25371,7 +25375,11 @@
     , "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_valid_delete_removes_only_requested_voice_and_unknown_voice_is_404"
   ]
   , "test_voice_asset_publication": [
-    "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_clone_manifest_failure_preserves_audio_then_retry_deletes_both"
+    "tests.test_voice_asset_publication.InterruptedDeletionTests.test_a_file_that_still_cannot_be_deleted_does_not_stop_the_others"
+    , "tests.test_voice_asset_publication.InterruptedDeletionTests.test_a_list_that_cannot_be_trusted_deletes_nothing"
+    , "tests.test_voice_asset_publication.InterruptedDeletionTests.test_a_listed_file_that_is_in_its_place_is_not_replaced"
+    , "tests.test_voice_asset_publication.InterruptedDeletionTests.test_the_cleanup_sources_of_a_listed_voice_get_their_folder_back"
+    , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_clone_manifest_failure_preserves_audio_then_retry_deletes_both"
     , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_designed_rollback_failure_keeps_original_audio_backup"
     , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_designed_update_audio_or_manifest_failure_preserves_pair_then_retry"
     , "tests.test_voice_asset_publication.VoiceAssetPublicationTests.test_read_only_files_of_a_deleted_voice_do_not_stay"

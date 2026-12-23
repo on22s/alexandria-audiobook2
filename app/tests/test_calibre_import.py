@@ -6,6 +6,7 @@ the happy path (only its DATA_DIR/UPLOADS_DIR are pointed at a tmp dir).
 No live catalog, no private books.
 """
 import asyncio
+import errno
 import hashlib
 import io
 import os
@@ -495,6 +496,21 @@ class RedirectReviewTests(ImportMixin):
 
 
 class TruthfulStatusTests(ImportMixin):
+    def test_a_refused_file_of_an_import_is_named_without_its_folder(self):
+        for error, expected in ((PermissionError(errno.EACCES, "Permission denied", "/synthetic/data/uploads/book.epub"),
+                                 "PermissionError"),
+                                (OSError(errno.ENAMETOOLONG, "File name too long", "/synthetic/data/" + "n" * 300),
+                                 "Use a shorter name")):
+            with self.subTest(expected=expected):
+                job = self.service.start_capture(self.browse_preview())
+                status = self.wait_captured(job)
+                with self.assertRaises(OSError):
+                    self.service.import_confirmed(status["confirmation_token"], status["sha256"],
+                                                  mock.Mock(side_effect=error))
+                shown = self.service.get_capture_status(job)["error"]
+                self.assertIn(expected, shown)
+                self.assertNotIn("/synthetic", shown)
+
     def test_uploader_failure_marks_failed_not_imported(self):
         token = self.browse_preview()
         job = self.service.start_capture(token)

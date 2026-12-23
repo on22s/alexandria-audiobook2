@@ -43,6 +43,9 @@ class FakeKernel:
         info._obj.attributes = 0x1 if self.is_read_only() else 0x80
         return 1
 
+    def GetFileInformationByHandleEx(self, *_arguments):
+        return 0                                 # No long file ID, as on a FAT32 drive.
+
     def refuse(self, code):
         self.error = code
         return 0

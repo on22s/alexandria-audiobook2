@@ -58,8 +58,8 @@ public-stage finalization path remain unqualified.
 
 ## Files in use, read-only files and long folders
 
-The same `windows-owner` job runs the real app in a process of its own, while
-the test holds its files open or makes them read-only:
+The required `windows-portability` job runs the real app in a process of its
+own, while the test holds its files open or makes them read-only:
 
 ```text
 cd app

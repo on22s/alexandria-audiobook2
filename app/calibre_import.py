@@ -522,7 +522,7 @@ class CalibreImportService:
             error = str(exc)
             raise
         except Exception as exc:
-            error = f"Import failed: {type(exc).__name__}: {exc}"
+            error = f"Import failed: {type(exc).__name__}: {get_task_failure_text(exc)}"
             raise
         else:
             return {"upload": result, "provider": payload["provider"],

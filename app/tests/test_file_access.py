@@ -89,6 +89,16 @@ class WindowsAnswers(unittest.TestCase):
         with patch.object(file_access, 'are_long_windows_paths_enabled', lambda: True):
             self.assertIsNone(get_file_problem(missing(300, 2)))
 
+    def test_the_search_for_an_open_file_in_a_folder_has_a_limit(self):
+        names = [f'{number}.wav' for number in range(5)]
+        with patch.object(file_access, '_is_open_elsewhere', side_effect=lambda path: path.endswith('4.wav')) as asked, \
+                patch.object(file_access.os, 'walk', return_value=[(FOLDER, [], names)]):
+            self.assertEqual('4.wav', file_access._find_open_file(FOLDER)[-5:])
+            asked.reset_mock()
+            with patch.object(file_access, '_MAX_FOLDER_ENTRIES', 3):
+                self.assertIsNone(file_access._find_open_file(FOLDER))
+        self.assertEqual(4, asked.call_count)    # The folder itself and three files.
+
     def test_the_sentences_name_the_file_and_no_folder(self):
         cases = [(build_error(PermissionError, 13, BOOK, 32), 'error.file.in_use'),
                  (build_error(PermissionError, 13, BOOK, 5), 'error.file.denied'),

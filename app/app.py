@@ -228,6 +228,9 @@ async def handle_file_failure(request, error):
 
 
 async def handle_request_failure(request, error):
+    # Starlette wraps a failure that has a handler of its own if the response already started.
+    if isinstance(error.__cause__, OSError) and str(error).startswith('Caught handled exception'):
+        error = error.__cause__
     record_failure('http_request_failed', error, task='http', resource=request.url.path,
                    operation=getattr(request.scope.get('route'), 'name', 'unmatched'), status_code=500)
     # This handler is also Starlette's outer ServerErrorMiddleware handler, so
