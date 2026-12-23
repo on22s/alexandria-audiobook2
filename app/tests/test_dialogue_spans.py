@@ -2342,6 +2342,164 @@ class SpanTest(_ScannerTestCase):
                     found = [form[a:b] for a, b in spoken_spans(form, "paired_quotes")]
                     self.assertEqual(spoken, [t.replace("\r\n", "\n").replace("＂", '"') for t in found])
 
+    STRAY_MARK = ('The lamb was warm and began to bleat"\n'
+                  'She sat by the fire. "One more hour," said Ada.\n'
+                  'He lay down. "Then wake me," said Ben.\n'
+                  'She nodded. "I will," said Ada.\n'
+                  'He closed his eyes. "Good night," said Ben.\n'
+                  'The clock struck two. "Wake up," said Ada.\n')
+    GLUED_MARK = '"Wait here.\n\nThe tide turned. He said:"...come on ", and left. "Now," she said.'
+
+    def test_a_stray_closing_mark_does_not_swap_speech_and_narration(self):
+        # #3691: marks were paired by position, so one stray mark called every
+        # later line of narration speech.
+        speech = ["One more hour,", "Then wake me,", "I will,", "Good night,", "Wake up,"]
+        lead = '"Hush." He listened. "Come in," she said.\n'
+        last = 'The lamb began to bleat"\nHe sat up. "Come," he said.'
+        self.assertEqual(["Come,"], [last[a:b] for a, b in spoken_spans(last, "paired_quotes")])
+        for text, spoken in ((self.STRAY_MARK, speech), (lead + self.STRAY_MARK, ["Hush.", "Come in,", *speech])):
+            for form in (text, text.replace("\n", "\r\n"), text.replace('"', "＂")):
+                with self.subTest(source=form):
+                    self.assertEqual(spoken, [form[a:b] for a, b in spoken_spans(form, "paired_quotes")])
+        # The same holds in a book that prints its speech after dashes.
+        dashes = "— Come in.\n— Not yet.\n— Then wait.\n\n" + self.STRAY_MARK
+        found = [dashes[a:b].strip() for a, b in dialogue_spans.get_other_speech_spans(dashes, "dash_lines")]
+        self.assertEqual(speech, found)
+
+    def test_a_space_inside_a_quotation_does_not_swap_the_rest(self):
+        # No mark is missing here. A closer with a space before it and a stop
+        # after it looks like an opener.
+        tail = 'Elle posa la lampe et dit : " Pas encore ". Il ferma la porte et dit : " Il est tard ".'
+        for text, spoken in (
+                (f'Paul rit (" Jamais ! ") et sortit. Ada le suivit (" Demain ! ") puis revint. {tail}',
+                 ["Jamais !", "Demain !", "Pas encore", "Il est tard"]),
+                (f'Il dit :" Jamais ". Ada sortit et dit :" Demain ". {tail}', ["Jamais", "Demain", "Pas encore", "Il est tard"]),
+                ('He said," Come here ". She left. He said," Wait there ", and sat. "Fine," she said.',
+                 ["Come here", "Wait there", "Fine,"])):
+            for form in (text, text.replace(". ", ".\n"), text.replace('"', "＂"), text.replace('" ', '"\xa0')):
+                with self.subTest(source=form):
+                    self.assertEqual(spoken, [form[a:b].strip() for a, b in spoken_spans(form, "paired_quotes")])
+        # A reply that begins with an ellipsis is still an opener.
+        text = 'The lamb began to bleat"\nHe sat up. "...come," he said.'
+        self.assertEqual(["...come,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_what_follows_a_spaced_closing_mark_does_not_swap_the_rest(self):
+        # No mark is missing here either. The space lies inside the marks.
+        def get_found(text):
+            return [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")]
+        spoken = ["Viens ici", "Jamais", "Pas encore"]
+        for before in (":", "(", ",", "*"):
+            for after in (".", ",", ";", ":", "!", "?", ")", "]", "}", "...", "…", "— ", "*", "_", "**, "):
+                text = "".join(f'{lead}{before}" {speech} "{after} et sortit. ' for lead, speech in zip(("Il cria", "Elle dit", "Paul rit"), spoken, strict=True))
+                with self.subTest(source=text):
+                    self.assertEqual(spoken, get_found(text))
+        text = "".join(f'{lead}:" {speech} "[{n}] et sortit. ' for n, (lead, speech) in enumerate(zip(("Il cria", "Elle dit", "Paul rit"), spoken, strict=True)))
+        self.assertEqual(spoken, get_found(text))
+        spoken = ["你过来", "我不走。", "灯在哪里？"]
+        for before in ("：", "，", ""):
+            for after in ("。", "，", "；", "！", "？", "）", "、", "……", "……他", "他"):
+                for space in (" ", "\xa0", "\u3000"):
+                    text = "".join(f'{lead}{before}"{space}{speech}{space}"{after}走了。\n' for lead, speech in zip(("他说", "她回答", "他问"), spoken, strict=True))
+                    with self.subTest(source=text):
+                        self.assertEqual(spoken, get_found(text))
+        text = '彼は言った。" ここに来て "と。彼女は座った。" 行かない。 "\n雨がやんだ。" どこ？ "と彼は聞いた。'
+        self.assertEqual(["ここに来て", "行かない。", "どこ？"], get_found(text))
+
+    def test_a_space_inside_every_quotation_never_swaps_the_rest(self):
+        # No mark is missing. What follows the closing mark does not matter,
+        # and neither does the kind of space or the language.
+        speeches = ["过来", "我不走。", "灯在哪里？"]
+        for after in ("Tom走了", "3号走了", "ﾄﾑ走了", "𠮷田走了", "</i>走了", "<br>走了", "他走了"):
+            for space in (" ", "\u2009", "\u3000"):
+                for gap in ("。", "。\n", "。\n\n"):
+                    text = gap.join(f'他又说了一句"{space}{speech}{space}"{after}' for speech in speeches) + "。"
+                    with self.subTest(source=text):
+                        self.assertEqual(speeches, [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        # A lost mark at the end leaves an odd count, but the lines show the spacing.
+        for line in ('" {0} "Tom说。他又说" {0} "Tom走了，还说" {0} "Tom走了', '　　" {0} "Tom说。他又说" {0} "Tom走了，还说" {0} "Tom走了',
+                     '他说" {0} "Tom走了，又说" {0} "Tom走了，还说" {0} "'):
+            text = "\n".join(line.format(speech) for speech in speeches) + '\n他说" 走吧。'
+            with self.subTest(source=text):
+                self.assertEqual([speech for speech in speeches for _ in range(3)],
+                                 [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        text = '他说" 过来 "Tom走了，又说" 过来 "Tom走了。\n" 我不走。 "Tom说。\n" 灯在哪里？ "Tom说。\n他说" 走吧。'
+        self.assertEqual(["过来", *speeches], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+        text = 'เขาพูดว่า" มานี่ "แล้วเธอตอบว่า" ฉันไม่ไป "แล้วเดินออกไป'
+        self.assertEqual(["มานี่", "ฉันไม่ไป"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_stray_marks_are_found_with_and_without_marks_at_line_edges(self):
+        # An even count, but the line ends show quotes without a space inside.
+        text = 'The lamb bleated"\nShe sat. "One," said Ada.\nThe dog barked"\nHe sat. "Two," said Ben.\n'
+        self.assertEqual(["One,", "Two,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+        # No mark at a line edge, and an odd count in each paragraph.
+        text = 'The lamb bleated" and ran. She sat. "One," said Ada. He rose. "Two," said Ben.'
+        for source, count in ((text, 1), (text + "\n\n" + text, 2)):
+            with self.subTest(source=source):
+                self.assertEqual(["One,", "Two,"] * count, [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+
+    def test_a_mark_glued_to_its_reply_is_not_stray(self):
+        # The opening mark follows a dash or a comma, and the speech holds a
+        # quotation in the same marks. No mark is missing.
+        for before in ("—", "--", ",", "/"):
+            for reply in ("_You_ call that", "*You* call that", "£5 for that", "(Low) Take that", "¿Quién? La", "[He] saw that"):
+                text = f'Ben cried{before}"{reply} "good" horse!" He left.\n"Fine," said Ada.\n"Go," said Ben.'
+                with self.subTest(source=text):
+                    self.assertEqual([reply, "horse!", "Fine,", "Go,"],
+                                     [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_no_stop_of_any_script_begins_a_reply(self):
+        # A mark before a stop or a closing bracket closes a speech.
+        for stop in ".,;:!?)]}。，、；：！？）］｝」』】》〉»؟،۔·":
+            with self.subTest(stop=stop):
+                self.assertIsNone(dialogue_spans._REPLY_START.match(stop + "word"))
+        for start in ("word", "话", "كلمة", "...word", "—word", "¿word"):
+            with self.subTest(start=start):
+                self.assertIsNotNone(dialogue_spans._REPLY_START.match(start))
+
+    def test_a_reply_after_a_stray_mark_can_begin_with_a_mark(self):
+        for reply in ("...come,", "…come,", "...", "…", "—come,", "'Tis late,", "’Tis late,", "¿Dónde?", "*Go* now,", "_Go_ now,", "(low) Yes,", "$5,", "5,"):
+            text = f'The lamb began to bleat"\nHe sat up. "{reply}" he said. "Fine," she said.'
+            with self.subTest(source=text):
+                self.assertEqual([reply, "Fine,"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+        # A space on one side only: before a Chinese reply, or after the stray mark.
+        for text in ('羊羔叫了起来"，她坐在火边。 "再等一个小时。"\n他躺下了。 "到时候叫醒我。"\n雨停了。',
+                     '羊羔叫了起来" 她坐在火边。\n"再等一个小时。"\n他躺下了。\n"到时候叫醒我。"\n雨停了。'):
+            with self.subTest(source=text):
+                self.assertEqual(["再等一个小时。", "到时候叫醒我。"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_stray_mark_after_a_quotation_inside_a_speech_does_not_swap_the_rest(self):
+        text = '"She said "go home" to me," said Ada. The lamb began to bleat" She sat. "One," said Ben. He rose. "Two," he said.'
+        self.assertEqual(["She said", "to me,", "One,", "Two,"], [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_marks_that_open_a_quotation_inside_a_speech_pair_as_before(self):
+        for text, spoken in (
+                ('"She told me "I am going" and then left," said Ada. "Good."', ["She told me", "and then left,", "Good."]),
+                ('"He said:"Stay" and then "Go" to me," said Ada. "Good."', ["He said:", "and then", "to me,", "Good."]),
+                ('She read--"Jack is here"--and then "Come," said Ada.', ["Jack is here", "Come,"]),
+                # A mark before three dots can close or open.
+                ('He said:"...I heard "Go home," and left."', ["...I heard", "and left."]),
+                ('He left" and "she said:"...go," he said.', ["and", "...go,"]),
+                ('The sign" said "closed " and "open " by turns.', ["said", "and"]),
+                ('The door shut" and she said:"Wait," then "Come," and he rose.', ["and she said:", "then"])):
+            with self.subTest(source=text):
+                self.assertEqual(spoken, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_mark_glued_to_a_colon_opens_the_next_speech(self):
+        # #3712: after a missing closing mark, `:"` was taken for the closer.
+        for form in (self.GLUED_MARK, self.GLUED_MARK.replace("\n", "\r\n"), self.GLUED_MARK.replace('"', "＂")):
+            with self.subTest(source=form):
+                self.assertEqual(["...come on", "Now,"], [form[a:b] for a, b in spoken_spans(form, "paired_quotes")])
+
+    def test_raw_bounds_and_the_pair_count_ignore_the_shape_of_the_marks(self):
+        # Chunk cuts, saved checkpoints and preflight read these.
+        for text, raw in (
+                (self.STRAY_MARK, ["\nShe sat by the fire. ", " said Ada.\nHe lay down. ", " said Ben.\nShe nodded. ",
+                                   " said Ada.\nHe closed his eyes. ", " said Ben.\nThe clock struck two. "]),
+                (self.GLUED_MARK, [", and left. "])):
+            with self.subTest(source=text):
+                self.assertEqual(raw, [text[a:b] for a, b in spoken_spans(text, "paired_quotes", strip_edges=False)])
+                self.assertEqual(len(raw), dialogue_spans._count_convention_pairs(text))
+
     def test_other_marks_after_a_broken_straight_quote_pair_as_before(self):
         for rest, spoken in (
                 # The second mark opens the next speech, or the third closes it.
@@ -2550,6 +2708,31 @@ class UnclosedOpenerTest(_ScannerTestCase):
         return ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 90)))
                 for _ in range(count)]
 
+    def test_a_mark_that_closes_a_german_speech_opens_nothing(self):
+        # #3692: the pair crosses a blank line, so it is refused. Its closer
+        # then opened an unclosed speech, and the tag after it was in doubt.
+        speech = "Ich komme morgen.\n\nIch bringe das Buch mit."
+        for text, expected in ((f"„{speech}“ sagte er.", ["Ich komme morgen."]),
+                               (f"„{speech}“ sagte er.\n\n„Gut.“", ["Ich komme morgen."]),
+                               # An opener that nothing closes still counts.
+                               (f"„{speech}", ["Ich komme morgen."]),
+                               (f"„Gut.“ “{speech}", ["Ich komme morgen."]),
+                               (f"“{speech}“ he said.", ["Ich komme morgen.", " he said."])):
+            for form in (text, text.replace("\n", "\r\n")):
+                with self.subTest(source=form):
+                    self.assertEqual(expected, [form[a:b] for a, b in get_other_speech_spans(form, "paired_quotes")])
+        source = f"„{speech}“ sagte er."
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (*speech.split("\n\n"), "sagte er.")]
+        after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
+        self.assertEqual(["ADA", "NARRATOR", "NARRATOR"], [row["speaker"] for row in after])
+
+    def test_an_english_speech_after_an_unclosed_german_one_keeps_its_voice(self):
+        source = "„Gut.\n\n“It's late.\n\n“We wait here.”" + "\n\n„Ja.“" * 5
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in ("Gut.", "It's late.", "We wait here.", *["Ja."] * 5)]
+        for form in (source, source.replace("\n", "\r\n")):
+            with self.subTest(source=form):
+                self.assertEqual({"ADA"}, {row["speaker"] for row in apply_dialogue_map(rows, form)["entries"]})
+
     def test_non_empty_spans_are_byte_identical_to_origin_main(self):
         # Differential against a frozen origin/main original. Only spans whose
         # paragraph body is empty or whitespace-only may disappear; every other
@@ -2562,9 +2745,11 @@ class UnclosedOpenerTest(_ScannerTestCase):
             if _owns_intentional_difference(text):
                 # #2395/#2399 inputs, owned by their dedicated tests above.
                 continue
+            # Main opened a speech at the closer of a refused German pair (#3692).
+            closers = dialogue_spans._ambiguous_mark_roles(text)[0]
             expected = [(start, end)
                         for start, end in _main_get_other_speech_spans(text, "paired_quotes")
-                        if _has_paragraph_body(text, start, end)]
+                        if _has_paragraph_body(text, start, end) and start - 1 not in closers]
             actual = get_other_speech_spans(text, "paired_quotes")
             self.assertEqual(expected, actual, f"text #{index}: {text!r}")
 
@@ -3215,8 +3400,8 @@ class MarkEntriesTest(_ScannerTestCase):
         for index, row in enumerate(rows):
             start = source.index(row["text"])
             located = dict(row, source_span=[start, start + len(row["text"])])
-            # An unclosed “ or 「 still opens speech. A straight mark may be a closer.
-            if keep or (not index and marks != '""'):
+            # An unclosed “ or 「 still opens speech. A straight mark or a « may be a closer.
+            if keep or (not index and marks not in ('""', "«»")):
                 marked.append(dict(located, dialogue_ambiguity="other_convention"))
                 after.append(marked[-1])
             else:
@@ -3470,7 +3655,13 @@ class MarkEntriesTest(_ScannerTestCase):
                 ("", "", True), ("", " he said.", True), ("", " antwortete Rosa.", True),
                 ("", ' he said.\n"Fourth."', True), ("", ' he said. "Fourth."', True),
                 ("", " Then the door closed.", False), ("", " She said nothing.", False),
-                ("", ".", False), ("", "…", False), ("She began: ", "", False)):
+                ("", ".", False), ("", "…", False), ("She began: ", "", False),
+                # The same paragraph runs on to the next line (#3712).
+                ("", "\nhe said.", True), ("", "\nThen the door closed.", False),
+                # The next speech must be whole.
+                ("", " “Yes.”", True), ("", " “Yes.", False), ("", " “Yes.\n\nNo.”", False),
+                # A German or French verb with no speaker is no proof of a tag.
+                ("", " sagte.", False), ("", " rief", False), ("", " dit.", False)):
             for marks in ("「」", "“”", '""'):
                 with self.subTest(prefix=prefix, tail=tail, marks=marks):
                     self._assert_continuation_map(parts, keep, prefix, marks, tail)
@@ -3480,6 +3671,208 @@ class MarkEntriesTest(_ScannerTestCase):
         after, _ = apply_source_narration(mark_entries(rows, source, "paired_quotes"))
         self.assertEqual([("ELI", None)] * 3 + [("NARRATOR", False), ("ELI", True)],
                          [(row["speaker"], row.get("spoken")) for row in after])
+
+    def test_an_apostrophe_or_a_colon_in_the_words_does_not_end_a_long_speech(self):
+        # #3710
+        first, last = "Listen to me now, because I will say this only once.", "Stay away from there until the winter is over."
+        for middle, keep in (
+                ("It's the northern channel that took your father and both of his brothers.", True),
+                ("The harbour master gave one order before the winter: keep the northern channel shut.", True),
+                ("Our boats don’t leave the harbour, and they haven’t left it since the bridge fell.", True),
+                ("C'est l'écluse du nord qui a emporté ton père et les deux frères de l'aubergiste.", True),
+                ("È l’acqua del canale vecchio che s’è portata via tuo padre e i suoi due fratelli.", True),
+                ("El capitán del puerto dio una sola orden antes del invierno: cerrar el canal del norte.", True),
+                # One short line may be a report between two damaged quotes.
+                ("Rosa didn't look at him.", False), ("One order: shut the gate.", False),
+                # These marks belong to a second speech, not to the words.
+                ("'Not tonight,' the old sailor told the whole harbour before he left.", False),
+                ("ROSA: The northern channel took your father and both of his brothers.", False),
+                ("Then the harbour master turned back to the whole crew and shouted:", False),
+                ("The northern channel took your father (and both of his brothers) last winter.", False)):
+            for marks in ("“”", '""', "«»", "「」"):
+                with self.subTest(middle=middle, marks=marks):
+                    self._assert_continuation_map((first, middle, last), keep, marks=marks)
+        # A full-width colon does the same in Chinese.
+        for middle, keep in (("去年春天我一共欠了三家的钱：磨坊、铁匠铺，还有隔壁山谷里的那位大夫。", True),
+                             ("去年春天我一共欠了三家的钱，磨坊、铁匠铺，还有隔壁山谷里的那位大夫：", False)):
+            with self.subTest(middle=middle):
+                self._assert_continuation_map(("你问我那笔钱都到哪里去了。", middle, "这就是全部的实情。"), keep, marks="“”")
+        # Curly single marks hold a quotation of their own, which stays in doubt.
+        parts = (first, "‘Not tonight,’ the old sailor told the whole harbour before he left.", last)
+        after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t in parts],
+                                   '"' + "\n\n".join(parts) + '"\n\n"One." "Two." "Three." "Four." "Five."')["entries"]
+        self.assertEqual("NARRATOR", after[2]["speaker"])
+        # An introduced quotation may also be the last paragraph.
+        self._assert_continuation_map((first, "The northern channel took your father and both of his brothers.",
+                                       "Then the harbour master turned back to the whole crew and shouted:"), False)
+
+    def test_a_chinese_sentence_is_longer_than_its_characters(self):
+        # #3711: a Chinese sentence needs about a third of the characters of
+        # the same sentence in English.
+        first, last = "在大桥建成之前，我哥哥在渡口撑了整整三十年的船。", "可是现在镇上却打算把码头卖给外面来的旅馆老板。"
+        for middle, keep in (("就算是那年发大水的晚上，他也从来没有耽误过傍晚的那一趟。", True),
+                             ("那盏灯在码头的门边亮了一整个晚上。", True), ("那盏灯在码头的门边亮了整晚。", True),
+                             ("那盏灯在码头的门边亮了一晚", False),
+                             ("灯灭了。门还开着。船都走了。没有人在。", False), ("灯灭了。门还开着。船都走了。人也不在了。", True),
+                             ("罗莎把灯放在窗台上，转过身来看着他。", False), ("他低声答道，连你都不看一眼。", False)):
+            for marks in ("“”", "「」"):
+                with self.subTest(middle=middle, marks=marks):
+                    self._assert_continuation_map((first, middle, last), keep, marks=marks)
+        # Kana or hangul anywhere in the speech means the text is not Chinese.
+        self._assert_continuation_map((first, "那盏灯在码头的门边亮了一整个晚上。", "船はもう出た。"), False)
+        self._assert_continuation_map((first, "那盏灯在码头的门边亮了一整个晚上。", "배가 떠났다."), False)
+
+    def test_a_long_speech_may_hold_a_quotation_and_come_before_another_speech(self):
+        # #3692: each speech keeps its voice, and the tag goes to the narrator.
+        first, last = "Listen to me now, because I will say this only once.", "Stay away from there until the winter is over."
+        plain = "The northern channel took your father and both of his brothers."
+        for marks, inner in (('""', '""'), ("“”", '""'), ("«»", "“”"), ("「」", "『』")):
+            named = f"The sailors call the channel {inner[0]}the throat{inner[1]} because it swallowed both of his brothers."
+            edge = f"{inner[0]}The throat{inner[1]} is the name of the channel that swallowed both of his brothers."
+            yes = f"{marks[0]}Yes.{marks[1]}"
+            # A short middle line with a quotation stays in doubt, even in plain words.
+            parts = ("You can wait here.", f"You can say {inner[0]}yes{inner[1]} now.", "We can go now.")
+            after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t in parts],
+                                       marks[0] + "\n\n".join(parts) + marks[1] + '\n\n"One." "Two." "Three." "Four." "Five."')["entries"]
+            self.assertEqual("NARRATOR", after[2]["speaker"])
+            # The whole speech may not begin with a quotation either.
+            parts = (edge, plain, last)
+            after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t in parts],
+                                       marks[0] + "\n\n".join(parts) + marks[1] + '\n\n"One." "Two." "Three." "Four." "Five."')["entries"]
+            self.assertEqual(["NARRATOR"] * 2, [row["speaker"] for row in after[1:]])
+            for middle, tail, keep in (
+                    (plain, f" {yes}", True), (plain, f" he said. {yes}", True), (plain, f" Then he left. {yes}", False),
+                    (named, "", True), (named, " he said.", True), (named, f" he said.\n{yes}", True), (named, f" {yes}", True),
+                    # A row that begins or ends with a quotation may be another speech.
+                    (edge, " he said.", False), (f"His brothers gave the northern channel the name of {inner[0]}the throat.{inner[1]}", "", False),
+                    (f"They call it {inner[0]}the throat{inner[1]} here.", "", False)):
+                tag = next((t for t in ("he said.", "Then he left.") if t in tail), None)
+                rows = [(first, keep), (middle, keep), (last, keep), *([(tag, False)] if tag else []), *([("Yes.", True)] if yes in tail else [])]
+                source = marks[0] + "\n\n".join((first, middle, last)) + marks[1] + tail + '\n\n"One." "Two." "Three." "Four." "Five."'
+                with self.subTest(marks=marks, middle=middle, tail=tail):
+                    after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t, _ in rows], source)["entries"]
+                    voices = [row["speaker"] for row in after]
+                    if keep:
+                        self.assertEqual(["ADA" if spoken else "NARRATOR" for _, spoken in rows], voices)
+                    else:
+                        self.assertEqual("NARRATOR", voices[2])
+
+    # Speech and narration share the nouns here. Only the small words differ.
+    NOUNS = ("lamp", "rope", "ledger", "kettle", "ladder", "map", "anchor", "barrel", "letter", "net")
+    PLACES = ("quay", "mill", "tower", "harbour", "lock", "bridge", "cellar", "chapel", "market", "ferry")
+
+    def _get_book(self, count):
+        return "".join(f"“You know I need my {noun} at your {place}, so why won't you tell me?”\n\n"
+                       f"Rosa hadn't answered. She carried the {noun} past the {place} and set it down there.\n\n"
+                       for noun in self.NOUNS for place in self.PLACES[:count])
+
+    def test_the_words_of_the_book_settle_a_long_speech(self):
+        first, last = "Open the gate now.", "Bring me the key."
+        speech = "You won't tell me why I need my kettle at your chapel, so you know my answer: I won't go."
+        narration = "She hadn't carried the kettle past the chapel. She set it down there and carried the anchor past the mill."
+        # Main keeps this voice, so the words are not asked.
+        clean = "She carried the kettle past the chapel. She set it down there and carried the anchor past the mill."
+        for count, middle, keep in ((10, speech, True), (10, narration, False), (10, clean, True), (3, narration, True)):
+            for marks in ("“”", '""'):
+                with self.subTest(count=count, middle=middle, marks=marks):
+                    source = self._get_book(count) + marks[0] + "\n\n".join((first, middle, last)) + marks[1]
+                    rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (first, middle, last)]
+                    after = apply_dialogue_map(rows, source)["entries"]
+                    self.assertEqual(["ADA" if keep else "NARRATOR"] * 2, [row["speaker"] for row in after[1:]])
+        # Main also refused a pair with another speech after it, so that shape asks too.
+        for middle, tail, keep in ((clean, "", True), (clean, " she said.", True), (clean, " “Yes.”", False),
+                                   ("I need my kettle at your chapel. You know my answer, so tell me why.", " “Yes.”", True)):
+            with self.subTest(middle=middle, tail=tail):
+                source = self._get_book(10) + "“" + "\n\n".join((first, middle, last)) + "”" + tail
+                rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (first, middle, last)]
+                after = apply_dialogue_map(rows, source)["entries"]
+                self.assertEqual(["ADA" if keep else "NARRATOR"] * 2, [row["speaker"] for row in after[1:]])
+        # Words that only this speech, or another kind of quotation, holds are not narration.
+        swans = "You know I won't go: seven swans swam south, seven swans swam south, seven swans swam south."
+        for lead in ("", "‘Seven swans swam south, and seven swans swam south again.’\n\n" * 3):
+            with self.subTest(lead=lead):
+                source = lead + self._get_book(10) + "“" + "\n\n".join((first, swans, last)) + "”"
+                rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (first, swans, last)]
+                self.assertEqual({"ADA"}, {row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]})
+        # Main also refused a Chinese line of this length.
+        chinese = "".join(f"“你知道我要把{noun}放在{place}，为什么不告诉我呢？”\n\n罗莎没有回答。她拿着{noun}走过{place}，把它放在了那里。\n\n"
+                          for noun in ("油灯", "绳子", "账本", "水壶", "梯子", "地图", "船锚", "木桶")
+                          for place in ("码头", "磨坊", "塔楼", "港口", "船闸", "石桥", "地窖", "教堂", "集市", "渡口"))
+        for middle, keep in (("你知道我为什么要把水壶放在教堂里，不告诉我呢。", True), ("她没有回答，拿着水壶走过了教堂和那座石桥。", False)):
+            with self.subTest(middle=middle):
+                parts = ("你把门打开。", middle, "你把钥匙拿来给我。")
+                after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t in parts],
+                                           chinese + "“" + "\n\n".join(parts) + "”")["entries"]
+                self.assertEqual(["ADA" if keep else "NARRATOR"] * 2, [row["speaker"] for row in after[1:]])
+        # The first and last paragraphs hold the marks, so they prove nothing about the middle.
+        for parts, keep in (((speech, narration, speech), False), ((first, speech, narration, narration, last), False)):
+            with self.subTest(parts=parts):
+                source = self._get_book(10) + "“" + "\n\n".join(parts) + "”"
+                after = apply_dialogue_map([dict(text=t, type="SPOKEN", speaker="ADA") for t in parts], source)["entries"]
+                self.assertEqual({"ADA" if keep else "NARRATOR"}, {row["speaker"] for row in after[1:]})
+        # The middle paragraphs are judged together.
+        source = self._get_book(10) + "“" + "\n\n".join((first, speech, narration, speech, last)) + "”"
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in (first, speech, narration, speech, last)]
+        self.assertEqual({"ADA"}, {row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]})
+
+    def test_each_long_speech_is_judged_alone(self):
+        first, last = "Open the gate now.", "Bring me the key."
+        speech = "You won't tell me why I need my kettle at your chapel, so you know my answer: I won't go."
+        narration = "She hadn't carried the kettle past the chapel. She set it down there and carried the anchor past the mill."
+        # Short plain lines keep their voice as before. The words are not asked.
+        short = ("You can wait.", "We must go past the mill there.", "I will stay.")
+        speeches = ((first, narration, last), short, (first, speech, last))
+        source = self._get_book(10) + "\n\n".join("“" + "\n\n".join(parts) + "”" for parts in speeches)
+        rows = [dict(text=t, type="SPOKEN", speaker="ADA") for parts in speeches for t in parts]
+        after = [row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]]
+        self.assertEqual(["ADA", "NARRATOR", "NARRATOR"] + ["ADA"] * 6, after)
+
+    def test_the_words_of_a_book_are_counted_by_side(self):
+        text = "“Don’t go,” she said. “GO now.” E\u0301t\xe9 12 他说好。去 "
+        spoken = [(text.index("Don"), text.index("”")), (text.index("GO"), text.index(".”"))]
+        said, told = dialogue_spans._count_voice_words(text, spoken, [])
+        self.assertEqual({"don": 1, "t": 1, "go": 2, "now": 1}, dict(said))
+        self.assertEqual({"she": 1, "said": 1, "\xe9t\xe9": 1, "他说": 1, "说好": 1, "去": 1}, dict(told))
+        # A doubtful range counts on neither side.
+        unknown = [(text.index("she"), text.index("“GO"))]
+        self.assertEqual({"\xe9t\xe9": 1, "他说": 1, "说好": 1, "去": 1}, dict(dialogue_spans._count_voice_words(text, spoken, unknown)[1]))
+
+    def test_too_few_words_settle_nothing(self):
+        from collections import Counter
+        reads = dialogue_spans._reads_as_narration
+        for said, told, expected in ((1000, 1000, True), (999, 1000, False), (1000, 999, False)):
+            with self.subTest(said=said, told=told):
+                self.assertIs(expected, reads(["He went."], Counter(you=said), Counter(he=told)))
+        many = Counter(you=5000), Counter(he=5000)
+        self.assertFalse(reads(["You went."], *many))
+        # Words the book never uses, or uses the same on both sides, settle nothing.
+        self.assertFalse(reads(["Lanterns burn."], *many))
+        self.assertFalse(reads(["Lanterns burn."], Counter(you=9000), Counter(he=2000)))
+        self.assertFalse(reads([], *many))
+        self.assertFalse(reads(["The end."], Counter(the=5000), Counter(the=5000)))
+        # The larger side does not win by its size.
+        self.assertFalse(reads(["The end."], Counter(the=100, you=900), Counter(the=500, he=9500)))
+
+    def test_a_long_speech_needs_its_own_opener_and_all_of_its_words(self):
+        parts = ("Two of them came to the gate.", "The road to the marsh was closed before noon that day.", "Nobody has come back since then.")
+        for source, texts, keep in (
+                ("“" + "\n\n".join(parts) + "”", parts, True),
+                # The first mark opened a speech that these paragraphs go on with.
+                ("“One of them stayed at home.\n\n“" + "\n\n".join(parts) + "”", parts, False),
+                # The last row holds only part of its paragraph.
+                ("“" + "\n\n".join(parts) + " Then the bell rang.”", parts, False)):
+            with self.subTest(source=source):
+                marked = mark_entries([dict(text=t, type="SPOKEN", speaker="ELI") for t in texts], source, "paired_quotes")
+                self.assertEqual([None if keep else False] * 2, [row.get("spoken") for row in marked[1:]])
+
+    def test_a_row_of_the_narrator_type_ends_a_long_speech(self):
+        # Its speaker still names the character (#3712).
+        parts = ("You can wait here.", "I will stay inside.", "We can go now.")
+        for kinds, keep in ((("SPOKEN", "SPOKEN", "SPOKEN"), True), (("SPOKEN", "NARRATOR", "SPOKEN"), False)):
+            with self.subTest(kinds=kinds):
+                rows = [dict(text=t, type=k, speaker="ELI") for t, k in zip(parts, kinds, strict=True)]
+                marked = mark_entries(rows, "“" + "\n\n".join(parts) + "”", "paired_quotes")
+                self.assertEqual([None if keep else False] * 2, [row.get("spoken") for row in marked[1:]])
 
     def test_the_generated_script_keeps_a_continued_speech(self):
         import contextlib
@@ -3495,6 +3888,8 @@ class MarkEntriesTest(_ScannerTestCase):
                 (speech, "", [("MR. HALL", None)] * 3),
                 (("You can wait here.", "I will stay inside.", "We can go now."), ' he said.\n"Fourth."',
                  [("MR. HALL", None)] * 3 + [("NARRATOR", False), ("MR. HALL", True)]),
+                (("Listen to me now.", "It's the northern channel that took your father and both of his brothers.", "Stay away."),
+                 ' "Fourth."', [("MR. HALL", None)] * 3 + [("MR. HALL", True)]),
                 (("Open the gate.", "The guard bawled his reply.", "Bring the key."), "", [("NARRATOR", False)] * 3)):
             with self.subTest(parts=parts), contextlib.redirect_stdout(io.StringIO()):
                 source = 'Mr. Hall turned to the guard.\n\n"' + "\n\n".join(parts) + '"' + tail + padding
@@ -7490,6 +7885,9 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         fronted = speech + ' Rosa replied.' + '\n\n"Step back!"'
         self.assertEqual([speech[1:-1], 'Step back!'],
                          [fronted[a:b] for a, b in spoken_spans(fronted, "paired_quotes", speaker_names=("Rosa",))])
+        # Raw bounds read the same names.
+        self.assertEqual(spoken_spans(fronted, "paired_quotes", speaker_names=("Rosa",)),
+                         spoken_spans(fronted, "paired_quotes", speaker_names=("Rosa",), strip_edges=False))
         fronted_manner = speech + ' In a whisper, Rosa replied.' + '\n\n"Step back!"'
         self.assertEqual([fronted_manner[1:-1]], _spoken_texts(fronted_manner))
         nested = lead + speech + '\n\n"and keep running." she said.'
