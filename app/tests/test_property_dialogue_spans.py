@@ -381,6 +381,36 @@ class InvariantTests(unittest.TestCase):
             [missing_closer_text[a:b] for a, b in spoken_spans(missing_closer_text, "paired_quotes")],
         )
 
+    @given(
+        subject=st.sampled_from(("他", "她", "罗莎", "妈妈", "马威", "老张")),
+        verb=st.sampled_from(("说", "说道", "问", "问道", "答道", "笑道", "低声说", "輕聲說")),
+        end=st.sampled_from(("。", "！", "")),
+    )
+    @example(subject="她", verb="说", end="。")
+    @example(subject="罗莎", verb="说", end="。")
+    @example(subject="他", verb="问道", end="。")
+    def test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not(
+        self, subject, verb, end
+    ):
+        self.assertTrue(is_quote_reporting_tag(f"{subject}{verb}{end}"))
+        self.assertFalse(is_quote_reporting_tag(f"明天继续{verb}{end}"))
+        self.assertFalse(is_quote_reporting_tag(f"有人{verb}{end}"))
+        self.assertFalse(is_quote_reporting_tag(f"我{verb}{end}"))
+
+    @given(
+        subject=st.sampled_from(("彼", "彼女", "母", "父", "花子", "太郎", "アリス")),
+        particle=st.sampled_from(("は", "が")),
+        verb=st.sampled_from(("言った", "答えた", "尋ねた", "聞いた", "叫んだ", "言いました")),
+    )
+    @example(subject="彼", particle="は", verb="言った")
+    @example(subject="母", particle="は", verb="言った")
+    def test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person(
+        self, subject, particle, verb
+    ):
+        self.assertTrue(is_quote_reporting_tag(f"と{subject}{particle}{verb}。"))
+        self.assertFalse(is_quote_reporting_tag(f"と私たち{particle}{verb}。"))
+        self.assertFalse(is_quote_reporting_tag(f"と{subject}{particle}そうは{verb}。"))
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -392,6 +422,8 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply",
             "InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration",
             "InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech",
+            "InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not",
+            "InvariantTests.test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
             "WellFormedDialogueTests.test_a_single_newline_is_a_soft_wrap",
         }

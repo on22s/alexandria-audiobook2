@@ -3391,12 +3391,120 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
 
 
+_ZH_THIRD_PERSON_SUBJECTS = frozenset(("他", "她", "他们", "她们", "他們", "她們"))
+_ZH_FORBIDDEN_SUBJECT_CHARS = frozenset("我你您咱它他她对對向给給")
+_ZH_FORBIDDEN_SUBJECT_WORDS = frozenset((
+    "大家", "大伙", "大众", "有人", "无人", "無人", "没人", "沒人", "人人",
+    "别人", "別人", "人家", "各位", "诸位", "諸位", "众人", "眾人",
+    "明天", "今天", "昨天", "当时", "當時", "那时", "那時", "现在", "現在",
+    "以后", "以後", "以前", "刚才", "剛才", "后来", "後來", "回头", "回頭",
+    "最好", "可以", "应该", "應該", "必须", "必須", "需要", "能够", "能夠",
+    "坐下", "站起", "过来", "過來", "回去", "回家", "往下", "差不多",
+    "其实", "其實", "当然", "當然",
+    "确实", "確實", "真的", "本来", "本來", "原来", "原來", "实在", "實在",
+    "总算", "總算", "终于", "終於", "结果", "結果", "不过", "不過", "但是",
+    "可是", "虽然", "雖然", "因为", "因為", "所以", "如果", "要是", "只要",
+    "只有", "除非", "不管", "无论", "無論", "既然", "而且", "并且", "或者",
+    "还是", "還是", "甚至", "尤其", "特别", "特別", "非常", "十分", "稍微",
+    "有点", "一点", "一起", "一块", "一样", "一直", "一定", "一般", "一下",
+    "一边", "一面", "一时", "一会", "一再", "一共", "一切", "所有", "全部",
+    "任何", "多少", "怎么", "怎麼", "什么", "什麼", "哪里", "哪儿", "这里",
+    "这儿", "那里", "那儿", "这么", "那么", "这样", "那样", "彼此", "互相",
+    "自己", "亲自", "直接", "顺便", "随便", "故意", "特意", "特地", "专门",
+    "只好", "只能", "只得", "不必", "不用", "不能", "不要", "不得", "不敢",
+    "不肯", "不想", "不会", "不是", "没有", "沒有", "从未", "从来", "从不",
+    "永远", "始终", "仍然", "依然", "依旧", "刚刚", "正好", "刚好", "恰好",
+    "幸好", "还好", "几乎", "差点", "大概", "大约", "也许", "或许", "可能",
+    "肯定", "必然", "必定", "居然", "竟然", "果然", "难道", "究竟", "到底",
+    "干脆", "索性", "简直", "根本", "完全", "绝对", "的确", "实话", "老实",
+    "坦白", "简单", "按理", "照理", "按说", "据说", "听说", "常言", "俗话",
+    "古人", "何况", "况且", "否则", "不然", "于是", "因此", "因而", "从而",
+    "进而", "反而", "宁可", "与其", "不如", "就算", "哪怕", "即使", "纵然",
+    "尽管", "说话", "讲话", "废话", "实情", "真相", "道理", "原因", "事情",
+    "问题", "声音", "的话", "接着", "继续", "大声", "小声", "轻声", "低声",
+    "高声",
+))
+_ZH_FORBIDDEN_LEAD_CHARS = frozenset(
+    "不没沒别別莫勿非无無未可能应應必须須要会會得敢肯想愿願请請让讓"
+    "被把给給向对對跟和与與为為以从從在到去来來再又也都就才还還只很"
+    "太最更越怎谁誰何啥哪这這那每各全凡自己某有当當如若虽雖但而且或"
+    "既因所于於其此彼却卻竟总總已曾将將刚剛"
+)
+_ZH_FORBIDDEN_TAIL_CHARS = frozenset(
+    "的地得着著了过過不也都就才还還只又再能会會要声聲话話"
+)
+# Longest reporting verbs first so manner+verb phrases split cleanly from the subject.
+_ZH_REPORTING_TAG_RE = re.compile(
+    r"^([\u4e00-\u9fffA-Za-z·]{1,5}?)"
+    r"(低声答道|低聲答道|轻声答道|輕聲答道|淡淡地说|淡淡地說|冷冷地说|冷冷地說"
+    r"|低声说|低聲說|轻声说|輕聲說|小声说|小聲說|大声说|大聲說"
+    r"|低声道|低聲道|轻声道|輕聲道|小声道|小聲道|低声问|低聲問|轻声问|輕聲問"
+    r"|笑着说|笑著說|笑着问|笑著問|笑着答|笑著答"
+    r"|说道|說道|问道|問道|答道|回答|回道|笑道|喊道|叫道|叹道|嘆道|歎道"
+    r"|嚷道|怒道|喝道|骂道|罵道|劝道|勸道|催道|应道|應道|接道|补道"
+    r"|说|說|问|問|答|道)$"
+)
+_JA_FORBIDDEN_SUBJECT_PREFIXES = (
+    "私", "僕", "俺", "自分", "我", "吾", "貴方", "貴様", "お前", "君",
+    "皆", "誰", "何", "一人", "誰か", "誰も", "何か", "何も",
+)
+_JA_REPORTING_TAG_RE = re.compile(
+    r"^と([おご]?[\u4e00-\u9fff\u30a0-\u30ff々ー・]{1,8}"
+    r"(?:さん|くん|ちゃん|さま|様|君|氏|先生|殿|たち|達|ら)?)"
+    r"[はがも]"
+    r"(言いました|答えました|尋ねました|聞きました|叫びました|云いました"
+    r"|言った|言う|言います|云った|云う|答えた|答える|尋ねた|尋ねる"
+    r"|聞いた|訊いた|訊ねた|問うた|問う|叫んだ|囁いた|ささやいた"
+    r"|呟いた|つぶやいた|笑った|怒鳴った|続けた|繰り返した|付け加えた|反論した)$"
+)
+
+
+def _is_cjk_reporting_tag(clause):
+    """Is `clause` a Chinese or Japanese reporting tag with a pronoun or name subject?
+
+    Requires an explicit third-person pronoun or name/role subject (#3869, #3202)
+    so ordinary Chinese/Japanese speech clauses (`明天继续说。`, `有人小声说。`,
+    `とりあえずは答えた。`, `と私たちは答えた。`, `と花子はそうは言った。`)
+    return False.
+    """
+    end, _ = _dash_tag_clause_end(clause, 0, len(clause), quote=True)
+    first = clause[:end].strip().rstrip("。！？，、；：.!?…")
+    if not first or not any("\u3040" <= ch <= "\u9fff" for ch in first):
+        return False
+    ja_match = _JA_REPORTING_TAG_RE.match(first)
+    if ja_match:
+        subject = ja_match.group(1)
+        return not any(subject.startswith(prefix) for prefix in _JA_FORBIDDEN_SUBJECT_PREFIXES)
+    zh_match = _ZH_REPORTING_TAG_RE.match(first)
+    if not zh_match:
+        return False
+    subject, verb = zh_match.group(1), zh_match.group(2)
+    if subject in _ZH_THIRD_PERSON_SUBJECTS:
+        return True
+    if len(subject) < 2 or not any("\u4e00" <= ch <= "\u9fff" for ch in subject):
+        return False
+    if verb == "道" and subject[-1] in "知之":
+        return False
+    if verb in ("说", "說") and subject[-1] in "小下":
+        return False
+    if (subject in _ZH_FORBIDDEN_SUBJECT_WORDS
+            or subject[0] in _ZH_FORBIDDEN_LEAD_CHARS
+            or subject[-1] in _ZH_FORBIDDEN_TAIL_CHARS
+            or any(ch in _ZH_FORBIDDEN_SUBJECT_CHARS for ch in subject)
+            or any(subject.startswith(word) or subject.endswith(word)
+                   for word in _ZH_FORBIDDEN_SUBJECT_WORDS)):
+        return False
+    return True
+
+
 def is_quote_reporting_tag(tail, *, allow_bare=False):
     """Check a clause beside a quote with the dash reader's verb and subject rules."""
-    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
+    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—、，；：")
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
+        return True
+    if _is_cjk_reporting_tag(clause):
         return True
     return _dash_tag_evidence(clause, 0, len(clause), ",")
 

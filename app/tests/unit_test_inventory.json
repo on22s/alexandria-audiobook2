@@ -6275,6 +6275,8 @@
   ]
   , "test_dialogue_spans": [
     "tests.test_dialogue_spans.AhoCorasickMatchPositionsTests.test_suffix_failure_links_and_repeated_needles_exact_positions"
+    , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_cjk_speech_clauses_and_first_person_are_not_reporting_tags"
+    , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_long_chinese_and_japanese_speeches_keep_voice_before_reporting_tags"
     , "tests.test_dialogue_spans.ConventionTest.test_a_script_style_label_is_recognised"
     , "tests.test_dialogue_spans.ConventionTest.test_a_text_with_no_convention_says_so"
     , "tests.test_dialogue_spans.ConventionTest.test_an_em_dash_convention_is_recognised"
@@ -16100,8 +16102,10 @@
   ]
   , "test_property_dialogue_spans": [
     "tests.test_property_dialogue_spans.InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not"
     , "tests.test_property_dialogue_spans.InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized"
     , "tests.test_property_dialogue_spans.InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person"
     , "tests.test_property_dialogue_spans.InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech"
     , "tests.test_property_dialogue_spans.InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint"
     , "tests.test_property_dialogue_spans.InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply"

@@ -9426,5 +9426,42 @@ class StraightQuoteDepthIssues3868And3870Tests(unittest.TestCase):
                 self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
 
+class CjkReportingTagIssues3869And3202Tests(unittest.TestCase):
+    """#3869 and #3202: Chinese and Japanese reporting tags require a pronoun or name subject."""
+
+    def test_long_chinese_and_japanese_speeches_keep_voice_before_reporting_tags(self):
+        parts = (
+            "你问我那笔钱都到哪里去了。",
+            "我们先还了磨坊的账，又还了铁匠铺的账，因为他们两家都有年纪很小的孩子。",
+            "这就是全部的实情，我已经不想再说第二遍了。",
+        )
+        for tag in ("她说。", "罗莎说。", "他问道。", "妈妈说。", "她說。", "马威问。", "他低声答道。"):
+            with self.subTest(tag=tag):
+                self.assertTrue(dialogue_spans.is_quote_reporting_tag(tag))
+                source = "“" + "\n\n".join(parts) + "”" + tag + "\n\n“一。”“二。”“三。”“四。”“五。”"
+                rows = [dict(text=t, type="SPOKEN", speaker="ADA") for t in parts]
+                spks = [row["speaker"] for row in apply_dialogue_map(rows, source)["entries"]]
+                self.assertEqual(["ADA", "ADA", "ADA"], spks)
+
+        for tag in ("と彼は言った。", "と母は言った。", "と花子は答えた。", "とアリスは尋ねた。", "と父は言いました。"):
+            with self.subTest(tag=tag):
+                self.assertTrue(dialogue_spans.is_quote_reporting_tag(tag))
+
+    def test_cjk_speech_clauses_and_first_person_are_not_reporting_tags(self):
+        for non_tag in (
+            "明天继续说。", "回头接着说。", "大家继续说。", "可以接着说。",
+            "应该大声说。", "必须大声说。", "最好小声说。", "有人小声说。",
+            "无人大声说。", "坐下继续说。", "当时他轻声说。", "各位继续说。",
+            "我说。", "你说。", "我们说。", "听说。", "据说。", "别说。", "门关上了。",
+            "とりあえずは答えた。", "ともだちが答えた。", "となりが答えた。",
+            "としよりが言った。", "とくにかれが答えた。", "と私たちは答えた。",
+            "と僕たちは言った。", "と花子はそうは言った。", "と言った。",
+        ):
+            with self.subTest(non_tag=non_tag):
+                self.assertFalse(dialogue_spans.is_quote_reporting_tag(non_tag))
+                self.assertFalse(dialogue_spans._has_reporting_clause(non_tag))
+
+
+
 
 
