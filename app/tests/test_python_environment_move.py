@@ -462,12 +462,14 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
         self.environment('env', '3.10')
         wait = self.app / '.env-wait'
 
-        def touch():
+        def touch(minutes):
             self.environment('.env-next', '3.14', NO_GPU)
             self.assertTrue(self.activate()['value']['again'])
             self.assertEqual(self.plan('.env-next', '3.12', fallback=True), self.select()['value'], 'nobody touched the file')
-            os.utime(wait, (time.time() - 60,) * 2)
-        for why, make in (('empty', wait.touch), ('touched', touch), ('text', lambda: wait.write_text('ECHO is on.')),
+            python, made = wait.read_text().split()
+            wait.write_text(f'{python} {int(made) - minutes * 60000}')
+        for why, make in (('empty', wait.touch), ('touched a minute later', lambda: touch(1)),
+                          ('older than its text', lambda: touch(-1)), ('text', lambda: wait.write_text('ECHO is on.')),
                           ('a version only', lambda: wait.write_text('3.14')), ('damaged', lambda: wait.write_bytes(b'\xff\xfe\0\0')),
                           ('cannot be read', wait.mkdir)):
             with self.subTest(why=why):
@@ -945,6 +947,7 @@ class PreparerEnvironmentMoveTests(EnvironmentCase):
         self.environment(self.NEXT, '3.14', dict(self.working, llama_cpp=False))
         self.assertEqual(self.plan(self.NEXT, '3.12', fallback=True, again=True), self.activate()['value'])
         self.assertEqual((True, False), ((self.root / '.preparer_env-wait').exists(), (self.app / '.env-wait').exists()))
+        self.assertIn('create an empty file named .preparer_env-wait.', self.confirm(python='3.12')['shown'])
         self.assertEqual(self.plan(self.LIVE, '3.10'), self.select('3.10')['value'], 'the user went back to the old Python of the app')
 
     def test_move_that_fails_keeps_the_old_preparer_and_says_so(self):
