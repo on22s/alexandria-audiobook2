@@ -119,7 +119,8 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
 ''' % before
         done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params or {}), gpu],
                               capture_output=True, text=True, timeout=30, check=True)
-        answer = json.loads(done.stdout)
+        # Node ends without an answer if the method never gives one.
+        answer = json.loads(done.stdout or '{"stopped": [], "value": "no answer"}')
         self.stopped = answer.pop('stopped')
         return answer
 
@@ -289,9 +290,9 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
 
     def test_stop_also_ends_the_scripts_that_the_installer_started(self):
         """Pinokio stops only the shells of install.js. A download that goes on writes into the next environment."""
-        stop = run_node('console.log(JSON.stringify(require(process.argv[1]).on.stop))', str(ROOT / 'install.js'))
+        stop = run_node('console.log(JSON.stringify(require(process.argv[1]).on?.stop ?? {}))', str(ROOT / 'install.js'))
         children = {str(ROOT / step['params']['uri']) for step in get_install_steps() if step.get('method') == 'script.start'}
-        self.assertEqual(('script.stop', children), (stop['method'], set(stop['params']['uri'])))
+        self.assertEqual(('script.stop', children), (stop.get('method'), set(stop.get('params', {}).get('uri', []))))
 
     def test_card_that_calculates_wrong_does_not_count(self):
         self.real_environment('env', STUBS)
@@ -303,6 +304,24 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
         self.environment('.env-next', '3.14')
         self.assertEqual(self.plan('env'), self.activate().get('value'))
         self.assertEqual({'env': '3.14'}, self.versions())
+
+    def test_check_of_a_stopped_installation_does_not_judge_the_folder_of_the_next_one(self):
+        """Pinokio cannot stop a check. The next installation removes the checked folder and makes a new one."""
+        swap = """import pathlib
+folder = pathlib.Path(__file__).parents[1]
+folder.rename(folder.parents[1] / 'gone')
+folder.mkdir()
+(folder / 'version').write_text('half done')
+"""
+        for old in ((), ('env',)):
+            with self.subTest(old=old):
+                for name in old:
+                    self.environment(name, '3.10', dict(WORKING, llama_cpp=False))
+                self.real_environment('.env-next', dict(STUBS, llama_cpp=swap))
+                self.assertEqual('no answer', self.activate()['value'])
+                self.assertEqual(dict({name: '3.10' for name in old}, **{'.env-next': 'half done'}), self.versions())
+                shutil.rmtree(self.app / '.env-next')
+                shutil.rmtree(self.root / 'gone')
 
     def test_failed_child_script_can_run_again(self):
         """Pinokio 8.4 counts a script as running after an error in it, and then skips it."""
@@ -618,6 +637,10 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
                     self.assertEqual({'triton-rocm': triton} if row['name'] == 'Linux with an AMD card'
                                      else {'torchvision': torchvision}, parts)
                     self.assertEqual(1, len(set(re.findall(r'--index-url (\S+)', command))))
+
+    def test_rows_with_a_gpu_need_one(self):
+        self.assertEqual({'Linux with an AMD card', 'NVIDIA RTX 50 card', 'NVIDIA card'},
+                         {name for name, computers in COMPUTERS.items() if get_computer(*computers[0]).get('gpu')})
 
     def test_nvidia_card_gets_the_cuda_that_supports_it(self):
         """CUDA 12.6 has no support for the RTX 50, and CUDA 13.0 none for the GTX 10."""

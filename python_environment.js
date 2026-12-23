@@ -178,6 +178,13 @@ async function run_probe(folder, probe, ondata) {
   return answers.length ? JSON.parse(answers.pop()) : null
 }
 
+// Stop cannot end a check that runs. If the user then starts the installation
+// again, the folder that was checked is gone, or a new one has its name.
+function get_folder_id(folder) {
+  const found = fs.statSync(folder, { throwIfNoEntry: false })
+  return found && `${found.ino} ${found.birthtimeMs}`
+}
+
 const get_current = async () => fs.existsSync(live) ? run_probe(live, environmentProbe) : null
 
 async function remove_folder(folder, ondata) {
@@ -321,9 +328,14 @@ class PythonEnvironment {
       return plan
     }
     ondata({ raw: "Checking the new environment. This can take a few minutes.\r\n" })
+    const checked = get_folder_id(next)
     const old = fs.existsSync(live) ? await run_probe(live, capabilityProbe) : null
     const before = old && old.works.torch ? old.works : null
     const after = (await run_probe(next, capabilityProbe, ondata) || { works: {} }).works
+    if (get_folder_id(next) !== checked) {
+      // Another installation goes on. This one never answers, so it does nothing more.
+      return new Promise(() => {})
+    }
     // The packages are installed only if PyTorch is there.
     const complete = after.torch
     const lost = complete ? get_lost(before, after, computer.gpu) : []
