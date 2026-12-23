@@ -32,11 +32,12 @@ BOOK = FOLDER + '\\Plain.json'
 LIMIT = 4095 if sys.platform.startswith('linux') else 1023
 
 
-def build_error(kind, number, filename=None, winerror=None, filename2=None):
+def build_error(kind, number, filename=None, winerror=None, filename2=None, cause=None):
     error = kind(number, 'Access is denied') if filename is None else kind(
         number, 'Access is denied', filename, None, filename2)
     if winerror is not None:
         error.winerror = winerror
+    error.__cause__ = cause
     return error
 
 
@@ -72,15 +73,31 @@ class WindowsAnswers(unittest.TestCase):
         self.assert_problem(IN_USE, BOOK, refused)
         # export_file_io then tries ReplaceFileW, which gives a number and no name.
         for kind, number, winerror in ((PermissionError, 13, 32), (OSError, 22, 1175)):
-            unnamed = build_error(kind, number, winerror=winerror)
-            unnamed.__cause__ = refused
-            self.assert_problem(IN_USE, BOOK, unnamed)
+            self.assert_problem(IN_USE, BOOK, build_error(kind, number, winerror=winerror, cause=refused))
+        # The other program let go, or this user may not change the file. The app's own new version is not named.
+        self.open_files.clear()
+        for winerror, kind in ((32, IN_USE), (5, DENIED)):
+            self.assert_problem(kind, BOOK, build_error(PermissionError, 13, winerror=winerror, cause=refused))
+        # Unless that new version is the open one.
+        self.open_files.add(BOOK + '.tmp')
+        self.assert_problem(IN_USE, BOOK + '.tmp', build_error(PermissionError, 13, winerror=32, cause=refused))
 
     def test_a_sharing_violation_is_in_use_after_the_other_program_let_go(self):
         self.assert_problem(IN_USE, BOOK, build_error(PermissionError, 13, BOOK, 32))
         nameless = build_error(PermissionError, 13, winerror=32)
         self.assert_problem(IN_USE, None, nameless)
         self.assertEqual('error.file.in_use_unnamed', get_file_refusal(nameless).key)
+        # A cleanup that failed too must not give its file name to a full disk or to another refusal.
+        cleanup = build_error(PermissionError, 13, BOOK, 32)
+        self.open_files.add(BOOK)
+        self.assert_problem(IN_USE, BOOK, build_error(OSError, 22, BOOK, 1224))      # Mapped into memory.
+        self.assertIsNone(get_file_problem(build_error(OSError, 28, BOOK, 112)))     # A full disk, whatever is open.
+        gone = build_error(FileNotFoundError, 2, BOOK + '.tmp', 2, BOOK)
+        for cause in (cleanup, gone):
+            self.assertIsNone(get_file_problem(build_error(OSError, 28, winerror=112, cause=cause)))
+        self.assert_problem(IN_USE, None, build_error(PermissionError, 13, winerror=32, cause=cleanup))
+        other = build_error(PermissionError, 13, BOOK + '.tmp', 5, BOOK)
+        self.assert_problem(DENIED, 'C:\\own.json', build_error(PermissionError, 13, 'C:\\own.json', 5, cause=other))
 
     def test_a_denied_file_without_a_name_is_not_called_in_use(self):
         self.assertIsNone(get_file_refusal(build_error(PermissionError, 13, winerror=5)))
