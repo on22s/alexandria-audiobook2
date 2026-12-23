@@ -1,11 +1,9 @@
 name: Python 3.14 tests
 
-# The Linux jobs of tests.yml on Python 3.14, which new installations get. The
-# usual run is on 3.10. No run covers 3.12, which only Intel Macs get. A pull
-# request runs these jobs only when it touches what an interpreter change
-# depends on; main always runs them.
-# The Windows jobs wait for #3812: Windows file identities differ since 3.12.
-# Remove linux_only with that fix.
+# All jobs of tests.yml on Python 3.14, which new installations get. The usual
+# run is on 3.10. No run covers 3.12, which only Intel Macs get. A pull request
+# runs these jobs only when it touches what an interpreter change depends on;
+# main always runs them.
 on:
   pull_request:
     paths:
@@ -17,6 +15,7 @@ on:
       - python_environment.js
       - torch.js
       - app/loaded_module_code.py
+      - app/windows_file_identity.py
       - app/take_code_identity.py
       - app/review_startup.py
   push:
@@ -37,4 +36,3 @@ jobs:
     uses: ./.github/workflows/tests.yml
     with:
       python_version: "3.14"
-      linux_only: true
