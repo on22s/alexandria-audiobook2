@@ -69,6 +69,7 @@ jobs:
           python -m pip install ty==1.0.0
           python -m tests.old_python_start names
       # The Python of the runner, because a change can stop 3.10 here too.
+      # GitHub shows %0A as a new line.
       - name: Say why this check exists
         if: failure()
-        run: /usr/bin/python3 -c "from tests.old_python_start import OLD_PYTHON_PROMISE; print('::error title=The app must start on Python 3.10::' + OLD_PYTHON_PROMISE)"
+        run: /usr/bin/python3 -c "from tests.old_python_start import NEW_RELEASE_HINT, OLD_PYTHON_PROMISE; print('::error title=The app must start on Python 3.10::' + OLD_PYTHON_PROMISE + '%0A' + NEW_RELEASE_HINT)"

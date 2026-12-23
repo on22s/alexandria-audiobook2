@@ -83,7 +83,12 @@ class OldPythonStartTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', path.read_text(encoding='utf-8'))
         done = subprocess.run([sys.executable, *re.fullmatch(r'/usr/bin/python3 (-c) "(.*)"', steps[-1]['run']).groups()],
                               cwd=old_python_start.APP, capture_output=True, text=True, timeout=60, check=True)
-        self.assertEqual(f'::error title=The app must start on Python 3.10::{old_python_start.OLD_PYTHON_PROMISE}\n', done.stdout)
+        promise, _, hint = done.stdout.rstrip('\n').partition('%0A')
+        self.assertEqual(f'::error title=The app must start on Python 3.10::{old_python_start.OLD_PYTHON_PROMISE}', promise)
+        for fact in ('If this pull request changes nothing of that kind', '"Successfully installed"', 'the last green run'):
+            self.assertIn(fact, hint)
+        # pip prints that line only without --quiet.
+        self.assertNotRegex(steps[0]['run'], r'(?m)pip install.* (-q|--quiet)')
         # tests.yml pins the same ty.
         versions = {version for file in path.parent.glob('*.yml')
                     for version in re.findall(r'\bty(?:@|==)([\d.]+)', file.read_text(encoding='utf-8'))}

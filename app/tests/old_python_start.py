@@ -34,6 +34,10 @@ OLD_PYTHON_PROMISE = (
     "The app tells its users that day. Take this change out, or write it so that Python 3.10 can run it. "
     "After that day, change or remove this check in the pull request that works through the list in "
     "https://github.com/on22s/alexandria-audiobook2/issues/3923. Only the owner, on22s, can move the day. ")
+# The job installs most packages without an exact version, so a new release can stop it too.
+NEW_RELEASE_HINT = (
+    "If this pull request changes nothing of that kind, a package may have a new release: compare the versions in the lines "
+    "\"Successfully installed\" of this log with those of the last green run.")
 # What app/requirements.txt does not install on a Linux computer without a GPU. Any other missing package is an error.
 NOT_INSTALLED = {
     "argostranslate": "the user adds it for translated editions",
