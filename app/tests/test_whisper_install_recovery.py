@@ -192,6 +192,8 @@ class LauncherRepairMenuTests(unittest.TestCase):
         menu = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg', *whisper])
         self.assertEqual(['start.js', 'install.js'], [item['href'] for item in menu[:2]])
         self.assertEqual('Finish installing the Preparer', menu[1]['text'])
+        both = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', '.preparer_env-next/pyvenv.cfg', *whisper])
+        self.assertEqual('Finish the Python update', both[1]['text'])
         broken = self.menu(['app/env', '.preparer_env-next/pyvenv.cfg'])
         self.assertEqual('install.js', broken[0]['href'])
         self.assertIn('Whisper', broken[0]['text'])
