@@ -80,7 +80,10 @@ class _Handle:
     def delete(self):
         delete = ctypes.c_ubyte(1)
         if not self.api.SetFileInformationByHandle(self.handle, 4, ctypes.byref(delete), 1):
-            raise ctypes.WinError(ctypes.get_last_error())
+            error = ctypes.WinError(ctypes.get_last_error())
+            from windows_read_only_file import delete_read_only_object
+            if error.winerror != 5 or not delete_read_only_object(self):
+                raise error
 
 
 def _identity(info):

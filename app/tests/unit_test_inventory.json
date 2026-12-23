@@ -9243,6 +9243,13 @@
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_process_death_releases_kernel_ownership_without_reaping"
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_waiting_threads_preserve_all_read_modify_write_updates"
   ]
+  , "test_files_in_use": [
+    "tests.test_files_in_use.ReadOnlyBookTests.test_a_load_replaces_read_only_active_files"
+    , "tests.test_files_in_use.ReadOnlyBookTests.test_a_save_replaces_a_read_only_book"
+    , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_after_the_user_cleared_the_flag"
+    , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_save"
+    , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_start"
+  ]
   , "test_final_audio_restore": [
     "tests.test_final_audio_restore.FinalAudioRestoreTests.test_head_checks_the_real_download_without_transferring_audio"
     , "tests.test_final_audio_restore.FinalAudioRestoreTests.test_native_result_tab_restores_download_and_rejects_stale_missing_or_failed_checks"
@@ -26077,6 +26084,18 @@
     , "tests.test_windows_owner_lifecycle.WindowsOwnerAdmissionTests.test_unknown_job_membership_retains_supervisor_until_descendants_exit"
     , "tests.test_windows_owner_lifecycle.WindowsOwnerAdmissionTests.test_untrusted_supervisor_override_is_refused_before_launch_or_job_creation"
     , "tests.test_windows_owner_lifecycle.WindowsOwnerAdmissionTests.test_worker_admission_occurs_after_kernel_assignment"
+  ]
+  , "test_windows_read_only_file": [
+    "tests.test_windows_read_only_file.ReadOnlyBackupTests.test_a_changed_backup_is_kept"
+    , "tests.test_windows_read_only_file.ReadOnlyBackupTests.test_a_journal_of_an_older_version_is_finished"
+    , "tests.test_windows_read_only_file.ReadOnlyBackupTests.test_a_missing_file_is_refused_unless_the_caller_allows_it"
+    , "tests.test_windows_read_only_file.ReadOnlyBackupTests.test_an_export_that_stopped_before_its_replacement_is_undone"
+    , "tests.test_windows_read_only_file.ReadOnlyBackupTests.test_the_backup_of_a_read_only_export_is_removed"
+    , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_a_failed_delete_puts_the_flag_back"
+    , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_a_read_only_file_is_deleted_without_a_change_of_its_flag"
+    , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_a_writable_file_is_deleted_as_before"
+    , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_an_old_file_system_gets_the_flag_cleared_first"
+    , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_another_refusal_is_reported_as_it_is"
   ]
   , "test_windows_subprocess_job": [
     "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_close_waits_for_an_inflight_job_query"
