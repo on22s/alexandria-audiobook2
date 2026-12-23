@@ -471,8 +471,6 @@ def clean_json_string(text):
     skipping bracketed preamble notes that cannot hold the answer."""
     def fix_control_chars(match):
         s = match.group(0)
-        if not match.group(1):
-            return s  # the reply stops inside this string
         # Replace unescaped control characters
         s = s.replace('\n', '\\n')
         s = s.replace('\r', '\\r')
@@ -481,9 +479,7 @@ def clean_json_string(text):
 
     def escape_control_characters(value):
         # Escape literal newlines/tabs inside JSON strings (common LLM issue).
-        # The closing mark is optional, so a cut string is read once and not again
-        # from each escaped quote in it (#3807).
-        return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*("?)', fix_control_chars, value)
+        return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', fix_control_chars, value)
 
     def parse_array_span(value):
         # Judge the span the same way the final payload is parsed: control
@@ -756,7 +752,7 @@ def _safe_cut_points(piece, convention=None, weak_dash=None):
 _RELOCATION_RANKS = ("cmdr",)
 _RANK_AND_NAME = re.compile(
     rf"\b(?:{'|'.join(_RELOCATION_RANKS)})\.(?=\s+([^\W\d_][\w'’‐‑-]*))", re.I)
-_RELOCATION_TAIL = r"(?<![a-z])[a-z]{3,}[.!?]"
+_RELOCATION_TAIL = r"[a-z]{3,}[.!?]"
 _RELOCATION_END = re.compile(_RELOCATION_TAIL + "$")
 # Preserve the planner's existing sentence-tail filter except for an explicit
 # stop after a configured rank. The whole-source quote and sentence gates still apply.

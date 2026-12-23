@@ -1914,9 +1914,10 @@ def _is_nested_straight_term(text, index, outer_opener):
     """
     if outer_opener == text[index] or not _is_straight_opener_shaped(text, index):
         return False
-    paragraph = _BLANK_LINE.search(text, index + 1)
-    end = len(text) if paragraph is None else paragraph.start()
-    return _get_straight_term_close(text, index, end) is not None
+    # Look for the paragraph's end only up to the next mark, not to the end of a long paragraph (#3926).
+    closer = text.find(text[index], index + 1)
+    return (closer >= 0 and _BLANK_LINE.search(text, index + 1, closer) is None
+            and _get_straight_term_close(text, index, closer + 1) is not None)
 
 
 def _get_straight_term_close(text, index, end):
@@ -3196,16 +3197,19 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     regions = []
     # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
     quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
+    waiting = {}  # the words of a quote -> its places not yet passed, the first one last
+    for match in reversed(quoted):
+        waiting.setdefault(normalize_text(match.group(1)), []).append(match)
     quote_cursor = 0
     for region in quote_analysis.get("regions", []):
         updated = dict(region)
         if region.get("type") == "SPOKEN":
             target = normalize_text(region.get("text") or "")
-            for match in quoted:
-                if match.start() < quote_cursor:
-                    continue
-                if normalize_text(match.group(1)) != target:
-                    continue
+            places = waiting.get(target, [])
+            while places and places[-1].start() < quote_cursor:
+                places.pop()
+            if places:
+                match = places.pop()
                 prefix = source_text[max(0, match.start() - 100):match.start()]
                 suffix = source_text[match.end():match.end() + 100]
                 quote_role = _get_quote_role(prefix, match.group(1), suffix, title_context=title_context)
@@ -3213,7 +3217,6 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                     updated["type"] = "NARRATOR"
                     updated["quote_role"] = quote_role
                 quote_cursor = match.end()
-                break
         regions.append(updated)
     return {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
 
@@ -3684,7 +3687,8 @@ def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjac
             seek -= 1
         while seek and context[seek - 1] in '"”’»)]':
             seek -= 1
-    for match in _AUTO_SENTENCE_START.finditer(context, seek):
+    # Stop at the last word: no sentence starts in the spaces after it (#3926).
+    for match in _AUTO_SENTENCE_START.finditer(context, seek, len(context.rstrip())):
         if match.end() < floor:
             continue
         word = re.search(r"([^\W\d_]+)\W*$", context[max(0, match.start() - 32):match.start()])
@@ -13208,7 +13212,7 @@ _DISPLAYED_OBJECT = re.compile(
     r"(?P<action>holding(?: up)?) "
     r"(?P<object_open>['‘])(?P<object_body>[^'‘’\r\n]{2,80})(?P<object_close>['’])"
     r" to (?P<target>[^.\r\n]{2,120})\."
-    r"(?P<trailing>(?:[ \t]+[^\r\n\u2028\u2029]+)?))")
+    r"(?P<trailing>(?:[ \t][^\r\n\u2028\u2029]+)?))")
 _SIBLING_TAG_LEADING_PUNCT = re.compile(r"^[ \t]*[,;:][ \t]*")
 _SIBLING_TAG_VERB_RE = re.compile(rf"\b(?P<verb>{_SOURCE_TAG_VERBS})\b", re.IGNORECASE)
 _SIBLING_TAG_VERB_FIRST_RE = re.compile(
