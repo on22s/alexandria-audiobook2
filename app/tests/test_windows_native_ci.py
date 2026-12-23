@@ -4848,7 +4848,7 @@ class NativeWindowsCiTests(unittest.TestCase):
             'test_windows_cleanup_preserves_replaced_owned_directory',
             'test_windows_cleanup_refuses_unadmitted_child',
             'test_windows_directory_refusal_still_removes_both_manifests',
-            'test_windows_cleanup_readonly_file_refuses_releases_handles_and_retries',
+            'test_windows_cleanup_removes_only_its_own_read_only_file',
             'test_windows_cleanup_locked_file_refuses_releases_handles_and_retries',
         }, {node.name for node in case.body if isinstance(node, ast.FunctionDef)
             and node.name.startswith('test_')})

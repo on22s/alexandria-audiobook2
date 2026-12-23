@@ -56,6 +56,21 @@ their Linux results do not qualify Windows behavior. Private Windows creation/re
 recovery checks in this gate. Power-loss directory durability and the legacy
 public-stage finalization path remain unqualified.
 
+## Files in use, read-only files and long folders
+
+The required `windows-portability` job runs the real app in a process of its
+own, while the test holds its files open or makes them read-only:
+
+```text
+cd app
+python -m unittest tests.test_files_in_use tests.test_windows_read_only_file tests.test_file_access -v
+python tests/native_windows_files_in_use_checks.py
+```
+
+The second command holds the four checks that have no Linux counterpart. It
+refuses other hosts. Hosted Windows runners can have long paths turned on; the
+two checks of the path limit then skip and say so.
+
 ## Dialogue package cleanup
 
 The required `windows-owner` job also runs all seven dialogue cleanup checks:
@@ -73,8 +88,9 @@ pin the seven test names, required workflow step, count and zero-skip guards.
 
 The fixtures preserve swapped-in files and nonempty directories, reject unadmitted
 children, and remove both independent manifests even when a payload is locked.
-Real read-only and no-delete-sharing files verify loud refusal, preserved bytes,
-released cleanup handles and successful retry after removing the obstruction.
+Real no-delete-sharing files verify loud refusal, preserved bytes, released
+cleanup handles and successful retry after removing the obstruction. An admitted
+read-only file is removed, and an unadmitted one is refused.
 Portable dialogue workflow and cleanup tests remain in Linux unit discovery.
 
 ## Adapter publication file flushing

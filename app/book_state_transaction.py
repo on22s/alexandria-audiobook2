@@ -3,7 +3,7 @@ import contextlib
 import asyncio
 import errno
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 import threading
 import hashlib
@@ -22,6 +22,7 @@ from utils import file_lock
 from adapter_publication import (get_adapter_bundle_sha256, sync_adapter_directory,
                                  save_adapter_publication_bytes)
 from book_placeholder import PLACEHOLDER_SIZE, get_book_placeholder_bytes
+from file_access import get_file_refusal
 from export_file_io import (EXPORT_RETIREMENT_DIRECTORY, PUBLICATION_JOURNAL,
                             PUBLICATION_SET_JOURNAL)
 
@@ -126,6 +127,7 @@ class BookFaultResponse:
     status_code: int
     detail: str
     key: str | None = None
+    values: dict = field(default_factory=dict)
 
 
 def get_book_fault_response(error):
@@ -149,6 +151,9 @@ def get_book_fault_response(error):
         return BookFaultResponse(409, BOOK_EXCHANGE_DIVERGED_DETAIL)
     if isinstance(error, OSError) and _is_disk_full_error(error):
         return BookFaultResponse(507, BOOK_DISK_FULL_DETAIL, BOOK_DISK_FULL_KEY)
+    refusal = get_file_refusal(error)
+    if refusal is not None:
+        return BookFaultResponse(409, refusal.message, refusal.key, refusal.values)
     if isinstance(error, (OSError, RecursionError)):
         return BookFaultResponse(409, BOOK_STORAGE_FAILURE_DETAIL)
     return None
@@ -220,8 +225,15 @@ _MIGRATION_NAME = re.compile(re.escape(MIGRATION_PREFIX) + r'([0-9a-f]{8})-[0-9a
 _STAGING_LEFTOVER_NAME = re.compile(
     r'\.book-switch-(?:[0-9a-f]{32}|[a-z0-9_]{8})' if os.name == 'nt'
     else r'\.book-switch-[0-9a-f]{32}')
+# Versions before #3839 used 32 digits. Both are leftovers of a stopped write.
 _JOURNAL_TEMPORARY_NAME = re.compile(
-    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL))) + r')\.new-[0-9a-f]{32}')
+    r'(?:' + '|'.join(map(re.escape, (JOURNAL, *_BOOK_INTENTS, _SCRIPT_STARTUP_CANCEL)))
+    + r')\.new-(?:[0-9a-f]{8}|[0-9a-f]{32})')
+
+
+def _get_journal_temporary_name(name):
+    """Short, because Windows limits the whole path. An existing file is refused, never replaced."""
+    return f'{name}.new-{uuid.uuid4().hex[:8]}'
 
 
 def _capture_target_parent_identities_path(root, relative):
@@ -1523,7 +1535,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
         return info.st_dev, info.st_ino
 
     if create:
-        temporary = f'{name}.new-{uuid.uuid4().hex}'
+        temporary = _get_journal_temporary_name(name)
         temporary_path = root / temporary
         flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
                  | getattr(os, 'O_BINARY', 0))
@@ -1586,7 +1598,7 @@ def _write_book_journal(root, name, data, *, expected_version=None, create=False
             # A failure may follow a successful rename or a foreign edit to
             # either name. Preserve both as evidence; an inode alone cannot
             # prove the file still contains the data this call wrote.
-    temporary = f'{name}.new-{uuid.uuid4().hex}'
+    temporary = _get_journal_temporary_name(name)
     staged_path = root / temporary
 
     def staged_version():
@@ -2334,6 +2346,12 @@ def _move(source, destination, *, exclusive=False, anchor=None, anchor_identity=
                 except StageDirectoryChanged as error:
                     raise ValueError(
                         'Book artifact changed during its move; recovery evidence was preserved') from error
+                except OSError as error:
+                    # The refusal must say which file another program has open
+                    # (#3836). Only the name: an error text must not hold a folder.
+                    if error.filename is None:
+                        error.filename = Path(source).name
+                    raise
             return
         else:
             with _anchored_mutation(
@@ -5944,6 +5962,9 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
             if value is not None:
                 with _refuse_book_io(_STAGING_READ_ERROR):
                     mode = stat.S_IMODE(target.stat().st_mode) if existed else 0o600
+                if os.name == 'nt':
+                    # A copied read-only flag blocks the next change of the new file (#3836).
+                    mode |= stat.S_IWRITE
                 staged_name = f'new-{index}'
                 staged_path = workspace / staged_name
                 def record_staged(info, staged_name=staged_name, staged_path=staged_path):

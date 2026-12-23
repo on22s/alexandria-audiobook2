@@ -734,9 +734,8 @@ def check_windows_readonly_deletion(platform):
         payload = stage / 'payload.bin'
         os.chmod(payload, stat.S_IREAD)
         reclaimed = reclaim_export_staging([root])
-        assert not reclaimed['removed'], reclaimed
-        assert reclaimed['errors'] or str(stage) in reclaimed['preserved'], reclaimed
-        assert payload.exists(), 'read-only deletion failure removed payload'
+        assert reclaimed['removed'] and not reclaimed['errors'], reclaimed
+        assert not stage.exists(), 'read-only payload kept its stage'
         return {'stage': str(stage), 'result': reclaimed}
 
 
@@ -941,7 +940,7 @@ def main(argv=None):
               lambda: check_windows_malformed_marker('windows'), required=True)
     run_check('windows_failed_deletion_preserves_payload', 'windows',
               lambda: check_windows_failed_deletion('windows'), required=True)
-    run_check('windows_readonly_deletion_preserved', 'windows',
+    run_check('windows_readonly_payload_removed', 'windows',
               lambda: check_windows_readonly_deletion('windows'), required=True)
     run_check('windows_native_abi', 'windows',
               lambda: check_native_abi('windows'), required=True)

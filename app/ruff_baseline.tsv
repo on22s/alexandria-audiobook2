@@ -103,7 +103,7 @@ app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until
 app/core.py	BLE001	02acae45566c3c67	_llm_summarize_report - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	41a3f12137bfca6a	_reader - Best-effort stream termination notification.
 app/core.py	BLE001	3bd0410fdec6b235	_reader - Boundary reports failure or records an unavailable result.
-app/core.py	BLE001	4f4331d9785af3f3 cf4ef7ad5f4c2b03 67b49f2e07e3d82d 0cd0d437d67a0ff5	_run_claimed_background_task - Boundary reports failure or records an unavailable result.
+app/core.py	BLE001	4f4331d9785af3f3 a0ce8026794294bf 67b49f2e07e3d82d 0cd0d437d67a0ff5	_run_claimed_background_task - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	55ea7f14de8bb018	_save_upload_limited - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	1a58be9c157fb45f	_stream_subprocess_to_logs - Boundary reports failure or records an unavailable result.
 app/core.py	BLE001	c7634287751a79fa	is_llm_on_this_gpu - Boundary reports failure or records an unavailable result.
@@ -469,14 +469,14 @@ app/review_startup.py	BLE001	6fdf71537e0c0dbd	report_diagnostic_sink_failure - L
 app/review_startup.py	S110	e62582b9a556fb71	report_diagnostic_sink_failure - Last-resort diagnostic output must not mask the primary error.
 app/routers/character_roster.py	B905	bb3084b67c09f0f0	Preserve zip truncation until input lengths are checked.
 app/routers/dataset_builder.py	B007	8d751c7b573d33fc	Retain the existing loop unpacking.
-app/routers/dataset_builder.py	BLE001	5b036f56fd0a5000 266a48a8986ec5c3	task - Boundary reports failure or records an unavailable result.
+app/routers/dataset_builder.py	BLE001	85cf5c2e644d006f 266a48a8986ec5c3	task - Boundary reports failure or records an unavailable result.
 app/routers/editor.py	B008	a3290e0b5b597a3c	Preserve definition-time initialization.
 app/routers/editor.py	B904	3150d99fa7a9dc2e	Preserve exception chains and existing error reporting.
 app/routers/editor.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
 app/routers/editor.py	BLE001	6f86b8fe43133793	_start_readaloud_epub - Boundary reports failure or records an unavailable result.
 app/routers/editor.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
-app/routers/editor.py	BLE001	b654cf4c3af1e6f3	run - Boundary reports failure or records an unavailable result.
-app/routers/editor.py	BLE001	753a8cf121584ab6 ea9fbccecd029222 e53c7964a84de64b 76c82e58aef8bfa4 394e24be9d4af89e 6cc089ba32bb50c4 6cc089ba32bb50c4	task - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	BLE001	30616ad1f79b0dc5	run - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	BLE001	53a5a595a002bb0c ea9fbccecd029222 e53c7964a84de64b 389c651b2bc941f9 138ed049fcfaa897 2e2a0ec2a792a87b 2e2a0ec2a792a87b	task - Boundary reports failure or records an unavailable result.
 app/routers/lora.py	B008	318bad1856e97728	Preserve definition-time initialization.
 app/routers/lora.py	BLE001	4c12f35b2130f7df	_get_promotion_serving_identity - Lookup returns unavailable. Preserve caller policy.
 app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
@@ -488,7 +488,7 @@ app/routers/script.py	B905	00f225449d26e0e5 e9ccb47910e7ad42 5ddd381e3070cd57 5c
 app/routers/script.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
 app/routers/script.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
 app/routers/script.py	BLE001	cffce0a11bed3517	record_recovery_refusal - Boundary reports failure or records an unavailable result.
-app/routers/script.py	BLE001	34445312c2c907a9	run - Boundary reports failure or records an unavailable result.
+app/routers/script.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
 app/routers/script.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
 app/routers/script.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
 app/routers/script.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.

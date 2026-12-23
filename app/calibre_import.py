@@ -38,6 +38,7 @@ import zipfile
 import calibre_opds
 from calibre_catalog import CatalogError
 from calibre_opds import CancelledError, CrossOriginReviewRequired, OpdsError
+from file_access import get_task_failure_text
 
 _GLOBAL_STAGING_CAP = 200 * 1024 * 1024
 _DEFAULT_TTL = 600.0
@@ -328,7 +329,7 @@ class CalibreImportService:
                 self._release_live(job_token)
                 return
             except (OpdsError, OSError) as exc:
-                self._set_status(job_token, "failed", error=str(exc) or "Capture failed.")
+                self._set_status(job_token, "failed", error=get_task_failure_text(exc))
                 self._release_live(job_token)
                 return
             # Verify, validate, then re-check cancellation/revision before
@@ -521,7 +522,9 @@ class CalibreImportService:
             error = str(exc)
             raise
         except Exception as exc:
-            error = f"Import failed: {type(exc).__name__}: {exc}"
+            # The text of a file error is a sentence or already starts with its type.
+            kind = "" if isinstance(exc, OSError) else f"{type(exc).__name__}: "
+            error = f"Import failed: {kind}{get_task_failure_text(exc)}"
             raise
         else:
             return {"upload": result, "provider": payload["provider"],

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import core
@@ -229,6 +229,28 @@ class BugReportLoggingTests(unittest.TestCase):
             raise HTTPException(403, PRIVATE, headers={'X-Fixture': 'kept'})
 
         return application
+
+    def test_a_file_failure_after_the_answer_started_is_recorded_as_itself(self):
+        import app as api
+        application = self.make_http_app()
+        application.add_exception_handler(OSError, api.app.exception_handlers[OSError])
+
+        @application.get('/late')
+        def answer_then_fail(tasks: BackgroundTasks):
+            tasks.add_task(Path(PRIVATE + '/missing').read_text)
+            return 'started'
+
+        with TestClient(application, raise_server_exceptions=False) as client, \
+                self.capture_failure('http_request_failed', 'http', error_type='FileNotFoundError'):
+            self.assertEqual(200, client.get('/late').status_code)
+
+        @application.get('/own')
+        def fail_with_a_file_failure_as_the_cause():
+            raise RuntimeError('The voice could not be put back.') from OSError('disk')
+
+        with TestClient(application, raise_server_exceptions=False) as client, \
+                self.capture_failure('http_request_failed', 'http', error_type='RuntimeError'):
+            self.assertEqual(500, client.get('/own').status_code)
 
     def test_http_refusal_records_no_request_or_detail_payload(self):
         application = self.make_http_app()

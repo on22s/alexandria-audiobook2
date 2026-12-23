@@ -1,4 +1,7 @@
 import json
+import os
+import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +11,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydub import AudioSegment
 from routers import voice_design as vd
+from tests.test_windows_read_only_file import refuse_read_only_deletes
+import voice_file_removal
+from voice_file_removal import get_files_aside, set_files_aside
 
 
 class VoiceAssetPublicationTests(unittest.TestCase):
@@ -69,6 +75,40 @@ class VoiceAssetPublicationTests(unittest.TestCase):
             self.assertEqual(before, manifest.read_bytes())
             self.assertEqual(new_audio, wav.read_bytes())
 
+    def test_the_backup_of_a_read_only_voice_does_not_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); previews = root / 'previews'; previews.mkdir()
+            manifest = root / 'manifest.json'; wav = root / 'v1.wav'
+            manifest.write_text(json.dumps([{'id': 'v1', 'filename': wav.name, 'name': 'Old'}]))
+            old_audio = self.write_audio(wav, 123, 2400)
+            new_audio = self.write_audio(previews / 'preview.wav', 321, 4800)
+            wav.chmod(stat.S_IREAD)
+            app = FastAPI(); app.include_router(vd.router)
+            with patch.object(vd, 'DESIGNED_VOICES_DIR', str(root)), \
+                    patch.object(vd, 'DESIGNED_VOICES_MANIFEST', str(manifest)), \
+                    TestClient(app, raise_server_exceptions=False) as client, refuse_read_only_deletes():
+                saved = client.post('/api/voice_design/save', json={
+                    'voice_id': 'v1', 'name': 'New', 'description': 'New', 'sample_text': 'New sample.',
+                    'preview_file': 'preview.wav'}).status_code == 200
+            self.assertEqual([], [path.name for path in root.glob('*.tmp*')])
+            # Windows refuses to replace the read-only file itself. Linux and macOS replace it.
+            self.assertEqual(os.name != 'nt', saved)
+            self.assertEqual(new_audio if saved else old_audio, wav.read_bytes())
+
+    def test_read_only_files_of_a_deleted_voice_do_not_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); sources = root / 'v1'; sources.mkdir()
+            paths = [root / 'v1.wav', sources / 'original.wav', sources / 'source.wav']
+            for path in paths:
+                path.write_bytes(b'RIFF')
+                path.chmod(stat.S_IREAD)
+            # Without folder handles rmtree deletes by path, as it does on Windows.
+            with refuse_read_only_deletes(), patch.object(shutil, '_use_fd_functions', False), \
+                    self.assertNoLogs('AlexandriaUI', 'WARNING'), set_files_aside() as files:
+                files.hide(paths[0])
+                files.hide(sources, folder=True)
+            self.assertEqual([], list(root.iterdir()))
+
     def test_designed_update_audio_or_manifest_failure_preserves_pair_then_retry(self):
         for boundary in ('audio', 'manifest'):
             with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as tmp:
@@ -105,3 +145,65 @@ class VoiceAssetPublicationTests(unittest.TestCase):
                     self.assertEqual(200, client.post('/api/voice_design/save', json=packet).status_code)
                     self.assertEqual(new_audio, wav.read_bytes())
                     self.assertEqual('New description', json.loads(manifest.read_text())[0]['description'])
+
+
+class InterruptedDeletionTests(unittest.TestCase):
+    """What the next start does with the files that a stopped deletion renamed (#3837)."""
+
+    def start(self, root, rows, files):
+        """Settle the clone voices in `root` that has these files. -> the text of each file after it."""
+        manifest = root / 'clones' / 'manifest.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(rows if isinstance(rows, str) else json.dumps(rows), encoding='utf-8')
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding='utf-8')
+        with patch.object(vd, 'CLONE_VOICES_DIR', str(manifest.parent)), \
+                patch.object(vd, 'CLONE_VOICES_MANIFEST', str(manifest)), \
+                patch.object(vd, 'UPLOADS_DIR', str(root / 'uploads')), \
+                patch.object(vd, 'DESIGNED_VOICES_DIR', str(root / 'designs')), \
+                patch.object(vd, 'DESIGNED_VOICES_MANIFEST', str(root / 'designs' / 'manifest.json')):
+            try:
+                vd.finish_interrupted_voice_deletions()
+            finally:
+                self.left = {path.relative_to(root).as_posix(): path.read_text(encoding='utf-8')
+                             for path in root.rglob('*') if path.is_file() and path.suffix == '.wav'}
+
+    def test_the_cleanup_sources_of_a_listed_voice_get_their_folder_back(self):
+        sources = 'uploads/.reference-cleanup-lineage/'
+        with tempfile.TemporaryDirectory() as tmp:
+            self.start(Path(tmp), [{'id': 'kept', 'filename': 'sound.wav'}],
+                       {sources + '.del-kept/original.wav': 'kept', sources + '.del-gone/original.wav': 'gone'})
+        self.assertEqual({sources + 'kept/original.wav': 'kept'}, self.left)
+
+    def test_a_listed_file_that_is_in_its_place_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.start(Path(tmp), [{'id': 'v1', 'filename': 'v1.wav'}],
+                       {'clones/v1.wav': 'new', 'clones/.del-v1.wav': 'old'})
+        self.assertEqual({'clones/v1.wav': 'new'}, self.left)
+
+    def test_a_list_that_cannot_be_trusted_deletes_nothing(self):
+        for rows in ('{bad', '{}', '[1]', ''):
+            with self.subTest(rows=rows), tempfile.TemporaryDirectory() as tmp:
+                try:
+                    self.start(Path(tmp), rows, {'clones/.del-v1.wav': 'only copy'})
+                except (OSError, ValueError):
+                    pass                         # The start reports it and goes on.
+                self.assertEqual({'clones/.del-v1.wav': 'only copy'}, self.left)
+
+    def test_a_file_that_still_cannot_be_deleted_does_not_stop_the_others(self):
+        def refuse_the_first(path, **_options):
+            if path.endswith('.del-a.wav'):
+                raise PermissionError(13, 'Permission denied', path)
+            os.unlink(path)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(voice_file_removal, 'unlink_read_only_file', refuse_the_first), \
+                patch.object(voice_file_removal, 'get_files_aside', lambda folder: sorted(get_files_aside(folder))):
+            try:
+                with self.assertLogs('AlexandriaUI', 'WARNING') as logs:
+                    self.start(Path(tmp), [], {'clones/.del-a.wav': 'a', 'clones/.del-b.wav': 'b'})
+            except OSError as stopped:
+                self.fail(f'The cleanup stopped: {stopped!r}')
+            self.assertNotIn(tmp, ''.join(logs.output))
+        self.assertEqual({'clones/.del-a.wav': 'a'}, self.left)

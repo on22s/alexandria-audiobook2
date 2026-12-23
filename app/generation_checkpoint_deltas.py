@@ -7,6 +7,7 @@ import uuid
 
 from generation_checkpoint_shards import (
     get_generation_shard_directory, _get_shard_versions)
+from file_access import explain_long_path
 from run_spec_receipt import CHECKPOINT_DIGEST
 from utils import atomic_json_write, file_lock
 
@@ -190,6 +191,7 @@ class GenerationCheckpointDeltas:
         self.header_version = None
         self.digest = None
 
+    @explain_long_path()
     def save_checkpoint(self, data, *, compact=False):
         if not isinstance(data, dict):
             raise ValueError("Checkpoint must be an object")

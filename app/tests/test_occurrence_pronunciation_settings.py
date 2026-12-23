@@ -10,10 +10,12 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 import core
+from config_settings import AppConfigLoadResult
 from project import get_chunk_generation_inputs
 from routers import system
 from task_ownership import acquire_task_lease, TaskOwnershipBusy
 from tests import test_occurrence_pronunciation_panel as panel_fixtures
+from tests.test_files_in_use import WINDOWS, hold_open, locked_folder
 from tests.test_occurrence_pronunciation_generation import rule
 from tests.test_support import use_private_cpu_fixture_lock
 
@@ -109,6 +111,50 @@ class OccurrenceSettingsTests(unittest.TestCase):
         self.assertEqual(before[1], after[1]); self.assertEqual('pending', after[0]['status'])
         self.assertNotEqual(get_chunk_generation_inputs(before[0]), get_chunk_generation_inputs(after[0]))
         lease = acquire_task_lease(str(self.root), 'audio', (), cpu_only=True); lease.close()
+
+    def test_settings_that_cannot_be_read_at_any_step_of_a_save_are_not_replaced(self):
+        load, config = system.load_app_config_result, Path(self.pm.config_path)
+        config.write_text(json.dumps({'tts': {'mode': 'local', 'language': 'English'}})); self.pm.reset_engine()
+        rows, saved, steps = self.seed({'language': 'English'}), config.read_bytes(), []
+        for step in range(1, 9):
+            reads = []
+            def read(path, reads=reads, step=step):
+                reads.append(path)
+                if len(reads) != step: return load(path)
+                return AppConfigLoadResult({}, (), read_error=PermissionError(13, 'Access is denied', str(config)))
+            with patch.object(system, 'load_app_config_result', read):
+                answer = self.save_config(language='Japanese')
+            if len(reads) < step: break
+            with self.subTest(step=step):
+                self.assertEqual(409, answer.status_code, answer.text)
+                self.assertIn('were not saved', answer.json()['detail'])
+                self.assertEqual(saved, config.read_bytes()); self.assertEqual(rows, self.pm.get_saved_chunks())
+            steps.append(step)
+        self.assertEqual([1, 2, 3, 4], steps); self.assertEqual(200, answer.status_code, answer.text)
+
+    def test_a_damaged_file_that_cannot_be_kept_names_no_folder(self):
+        config = Path(self.pm.config_path); config.write_text('{"tts": ')
+        failure = OSError(28, 'No space left on device', '/srv/PrivateShelf/config.json.damaged-1')
+        with patch.object(system, 'backup_damaged_app_config', side_effect=failure):
+            answer = self.save_config()
+        self.assertEqual(500, answer.status_code); self.assertIn('No space left on device', answer.json()['detail'])
+        self.assertNotIn('PrivateShelf', answer.text); self.assertEqual('{"tts": ', config.read_text())
+
+    def test_a_settings_file_that_cannot_be_replaced_keeps_the_audio_of_every_line(self):
+        folder = self.root/'settings'; folder.mkdir()
+        config = folder/'config.json'; config.write_bytes(Path(self.pm.config_path).read_bytes())
+        for obj, name in ((system, 'CONFIG_PATH'), (self.pm, 'config_path')):
+            active = patch.object(obj, name, str(config)); active.start(); self.addCleanup(active.stop)
+        before = self.seed({'language': 'English'}); saved = config.read_bytes()
+        (folder/'config.json.lock').touch()
+        with hold_open(config) if WINDOWS else locked_folder(folder):
+            refused = self.save_config(language='Japanese')
+        self.assertEqual(409, refused.status_code, refused.text)
+        self.assertIn('were not saved', refused.json()['detail'])
+        self.assertEqual(before, self.pm.get_saved_chunks()); self.assertEqual(saved, config.read_bytes())
+        accepted = self.save_config(language='Japanese')
+        self.assertEqual(200, accepted.status_code, accepted.text)
+        self.assertEqual('pending', self.pm.get_saved_chunks()[0]['status'])
 
     def test_conditional_save_holds_admission_through_engine_reset(self):
         self.seed({'language': 'English'}); entered = threading.Event(); release = threading.Event()

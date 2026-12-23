@@ -491,7 +491,7 @@ class VoiceStorageTests(unittest.TestCase):
 
     def test_book_busy_uses_the_fault_detail_and_key(self):
         import book_state_transaction as books
-        fault = SimpleNamespace(status_code=409, detail="Synthetic retry.", key="error.synthetic.retry")
+        fault = SimpleNamespace(status_code=409, detail="Synthetic retry.", key="error.synthetic.retry", values={})
         with design_book() as book, patch.object(books, "get_book_fault_response", return_value=fault), \
                 patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("private path")):
             response = book.preview()
@@ -1538,7 +1538,7 @@ class DesignerLifecycleTests(unittest.TestCase):
             self.assertEqual(200, book.freeze(book.preview_file()).status_code)
             clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
             at_lock, outcome = threading.Event(), {}
-            real_ensure, real_remove = voice_routes.ensure_book_state, os.remove
+            real_ensure, real_replace = voice_routes.ensure_book_state, os.replace
             @contextmanager
             def ensure(*args, **kwargs):
                 at_lock.set()
@@ -1552,14 +1552,15 @@ class DesignerLifecycleTests(unittest.TestCase):
                 except Exception as error:
                     outcome["error"] = error
             registrar = threading.Thread(target=register)
-            def remove(path, *args, **kwargs):
+            def replace(path, *args, **kwargs):
+                # The first step of a delete: the file gets another name (#3837).
                 if os.path.basename(os.fspath(path)) == clip.name and not registrar.is_alive() and not outcome:
                     registrar.start()
                     self.assertTrue(at_lock.wait(timeout=10))
                     registrar.join(timeout=1)  # without the book locks, the register completes here
-                return real_remove(path, *args, **kwargs)
+                return real_replace(path, *args, **kwargs)
             with patch.object(voice_routes, "ensure_book_state", ensure), \
-                    patch.object(os, "remove", side_effect=remove):
+                    patch.object(os, "replace", side_effect=replace):
                 response = book.client.delete(f"/api/voice_design/{ROW_ID}")
                 registrar.join(timeout=30)
             self.assertEqual(200, response.status_code, response.text)
@@ -1876,7 +1877,7 @@ class LockOrderTests(unittest.TestCase):
             self.assertEqual(200, book.freeze(book.preview_file()).status_code)
             clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
             preview = book.preview_file("shout")
-            f_in_book, d_waiting = threading.Event(), threading.Event()
+            f_in_book, d_waiting, has_sound = threading.Event(), threading.Event(), []
             real_require, real_ensure, paused, results = voice_routes._require_script_speaker, \
                 lora_routes.ensure_book_state, [], {}
 
@@ -1890,6 +1891,7 @@ class LockOrderTests(unittest.TestCase):
 
             @contextmanager
             def ensure(*a, **k):
+                has_sound.append((book.designed / "ada_1.wav").exists())
                 d_waiting.set()
                 with real_ensure(*a, **k) as root:
                     yield root
@@ -1911,8 +1913,14 @@ class LockOrderTests(unittest.TestCase):
                 elapsed = time.perf_counter() - start
             self.assertLess(elapsed, 5)
             self.assertEqual(200, results["D"].status_code, results["D"].text)
-            self.assertEqual(422, results["F"].status_code, results["F"].text)  # its row is gone
+            # The freeze reads the list without a lock, just before or just after the delete saves it.
+            self.assertIn((results["F"].status_code, results["F"].json()["message_key"]),
+                          {(422, "error.voice.delivery_clip_not_designed"),
+                           (409, "error.voice.delivery_clip_design_changed")})
+            self.assertEqual({True}, set(has_sound))  # the voice is whole while the delete waits
+            self.assertEqual([], book.rows())
             self.assertFalse(clip.exists())
+            self.assertEqual([], [path.name for path in book.designed.glob("ada_1*.wav")])
 
     def test_the_manifest_lock_is_never_taken_under_a_book_lock(self):
         # Every manifest-lock acquisition (freeze, Designer delete and its sweep) happens with no
