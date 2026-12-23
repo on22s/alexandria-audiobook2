@@ -11621,6 +11621,15 @@
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_marks_of_a_pause_stay_with_it"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_run_records_the_marks_it_removes"
   ]
+  , "test_issue_3803_turn_after_a_pause": [
+    "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_book_that_stopped_before_this_change_resumes"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_double_quoted_speech_after_the_pause_ends_the_search"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_speech_after_the_pause_is_not_the_one_that_the_reading_left_open"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_speech_that_opens_later_is_not_the_one_that_runs_in"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_story_that_opens_after_the_pause_is_no_narration"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_replies_after_the_pause"
+    , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_the_search_goes_on_for_the_speech_that_the_pause_leads_into"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

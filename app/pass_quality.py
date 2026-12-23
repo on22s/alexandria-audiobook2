@@ -2082,7 +2082,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             single_turns = _get_chunk_turns(_get_single_turns(
                 [text, next_head], before=previous_tail,
                 opener=initial_outer_opener if carries_single else None, complete=not allow_open_end), 0, len(text))
-        if carries_single and single_turns and single_turns[0][1] is not None:
+        # A first turn that opens later in the chunk is another one (#3803). Then the search knows of none that runs in.
+        if (carries_single and single_turns and single_turns[0][1] is not None
+                and (earlier_reading or single_turns[0][0] <= 0)):
             return _get_single_turn_analysis(text, single_turns, context)
     single_turns = single_turns or ()
     if cut_prefix and enclosing_speech is None:
@@ -4622,6 +4624,16 @@ def _get_reopened_turn_start(text, turns):
                  if first is not None and last >= len(text) and _BLANK_LINE.search(text, start)), None)
 
 
+def _is_pause_leading_into_turn(text, leading, turns):
+    """Does the cut pause that ends with `leading` belong to the single-quoted turn that runs out of `text`? (#3803)
+
+    The turn surrounds the pause, starts right after it, or is the one that a later paragraph reopens.
+    """
+    start = next((start for start, _, last, _ in turns if last >= len(text)), None)
+    return start is not None and (start < 0 or not text[len(leading):start].strip()
+                                  or start == _get_reopened_turn_start(text, turns))
+
+
 def _agrees_with_open_turn(regions, enclosing):
     """False when a turn is `enclosing` the cut pause, and a misread closer gives its next words to the narrator."""
     return not enclosing or next((region["type"] == "SPOKEN" for region in regions if tokens(region["text"])), True)
@@ -6993,7 +7005,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `after_pause` says that a pause cut by a chunk edge leads into the quotation that is open where the chunks start.
-    Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before (#3368).
+    Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before, also
+    one that opens later in the chunk where the pause ends (#3368, #3803).
     """
     html = None
     if bracket_roles and bracket_roles.get("angle", "narration") != "narration":
@@ -7012,7 +7025,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         enclosing, chunk_turns, cut_prefix, closes_later = False, (), "", True
         if auto_quote_roles is True:
             if before and _LEADING_PAUSE_HALF.match(chunk) and _TRAILING_PAUSE_HALF.search(before):
-                cut_prefix, _ = _get_pause_across_cut(before, chunk)
+                cut_prefix, cut_leading = _get_pause_across_cut(before, chunk)
             after_pause = bool(cut_prefix or after_pause and depth == 1 and outer_opener in _SINGLE_QUOTE_OPEN_CLOSE)
             if after_pause:
                 if turns is None:
@@ -7023,6 +7036,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                 chunk_turns = _get_chunk_turns(turns, offset, len(chunk))
             if cut_prefix:
                 enclosing = _is_enclosing_cut_speech(before, cut_prefix, chunk_turns, prev_depth, prev_opener, prev_turns)
+                after_pause = earlier_reading or _is_pause_leading_into_turn(chunk, cut_leading, chunk_turns)
             if (index + 1 < len(chunks) and (cut_prefix or carry_cut_roles)
                     and not any(last >= len(chunk) for _, _, last, _ in chunk_turns)):
                 if doubles is None:
