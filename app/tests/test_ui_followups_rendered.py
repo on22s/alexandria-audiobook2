@@ -298,12 +298,12 @@ class RenderedUiFollowupTests(unittest.TestCase):
         scripts += '\n' + workbench[workbench.index('function applySystemStatusText('):workbench.index('let _systemStatsPending')]
         scripts += r'''
         (async()=>{
-            const rows=[],nav=document.querySelector('nav.navbar'),badge=document.getElementById('unsupported-python-badge');
+            const rows=[],nav=document.querySelector('nav.navbar'),badge=document.getElementById('unsupported-python-badge'),toggler=nav.querySelector('.navbar-toggler');
             const box=element=>{const r=element.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];};
             const others=()=>[...nav.querySelectorAll('.navbar-brand,.navbar-toggler,.me-auto>.nav-item,#theme-toggle,.status-cluster')].filter(element=>element.getClientRects().length);
-            document.getElementById('app-build-badge').textContent='dd02ced4 · main';
             for(const width of [360,768,992,1280,1400,1920]){
                 frameElement.style.width=width+'px';
+                document.getElementById('app-build-badge').textContent=width===360?'dd02ced4 · feature/a-branch-with-a-long-name':'dd02ced4 · main';
                 for(const theme of ['light','night']){
                     if(theme==='light'){document.documentElement.removeAttribute('data-theme');}else{document.documentElement.dataset.theme=theme;}
                     for(const locale of ['en','zh-CN','ja','es-419']){
@@ -316,7 +316,8 @@ class RenderedUiFollowupTests(unittest.TestCase):
                         rows.push({locale,theme,width:innerWidth,hidden,scroll:document.documentElement.scrollWidth,left,right,height:bottom-top,
                                    moved:JSON.stringify(before)!==JSON.stringify(others().map(element=>box(element)[0])),
                                    overlaps:others().filter(element=>{const r=box(element);return Math.min(r[2],right)-Math.max(r[0],left)>.5&&Math.min(r[3],bottom)-Math.max(r[1],top)>.5;}).map(element=>element.className),
-                                   cut:text.scrollWidth>text.clientWidth+1||shown[2]>right+.5||shown[3]>bottom+.5,under:top>=box(document.getElementById('app-build-badge'))[3]});
+                                   cut:text.scrollWidth>text.clientWidth+1||shown[2]>right+.5||shown[3]>bottom+.5,under:top>=box(document.getElementById('app-build-badge'))[3],
+                                   menuBeside:!toggler.getClientRects().length||box(toggler)[0]>=right});
                     }
                 }
             }
@@ -333,7 +334,7 @@ class RenderedUiFollowupTests(unittest.TestCase):
                 self.assertTrue(row['hidden'], 'on a supported Python it takes no space')
                 self.assertEqual([], row['overlaps'], row)
                 self.assertFalse(row['moved'] or row['cut'], row)
-                self.assertTrue(row['under'], row)
+                self.assertTrue(row['under'] and row['menuBeside'], row)
                 self.assertGreaterEqual(row['left'], 0, row)
                 self.assertLessEqual(row['right'], row['width'], row)
                 self.assertLessEqual(row['scroll'], row['width'], row)

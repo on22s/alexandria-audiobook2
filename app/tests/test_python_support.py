@@ -199,7 +199,7 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
     def test_the_badge_is_a_button_beside_the_link_with_the_build_number(self):
         page = (APP / 'static/index.html').read_text(encoding='utf-8')
         block = page[page.index('<div class="navbar-brand-block'):]
-        link, after = block[:block.index('</div>')].split('</a>')
+        link, _, after = block[:block.index('</div>')].partition('</a>')
         self.assertIn('id="app-build-badge"', link)
         self.assertNotIn('unsupported-python-badge', link, 'a click on it would follow the link')
         self.assertIn('<button id="unsupported-python-badge" type="button" onclick="openUnsupportedPythonNotice()" hidden>', after)
