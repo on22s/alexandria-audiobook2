@@ -4555,7 +4555,8 @@ def _find_even_end(marks, index, stop):
     for at, kind in itertools.islice(marks, index, None):
         if at >= stop or depth and kind in ("reopen", "edge"):
             return None
-        depth += -1 if kind in ("close", "letter") else 1
+        if kind != "letter" or depth > 1:  # Without a term around it, the mark of `goin'` closes nothing.
+            depth += -1 if kind in ("close", "letter") else 1
         if not depth:
             return at
     return None

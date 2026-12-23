@@ -113,6 +113,31 @@ class CommaQuotesTests(unittest.TestCase):
                 self.assertEqual(([pq.QUOTE_PRESEGMENTED], 0), (labels, calls))
                 self.assertIn("SPOKEN", [row["type"] for row in rows[:-2]])
 
+    def test_a_speech_verb_in_the_sentence_before_the_quote_binds_it(self):
+        speech = "“We must leave.” Then she sat."
+        leads = [f"She {verb}, " for verb in ("screamed", "gasped", "sighed", "mumbled", "groaned", "uttered", "went", "went on")]
+        for paragraph in [lead + speech for lead in (*leads, "Saying, ", "She said to him in a low voice, ", "She said to him ")] + [
+                "“You said,” he went on, “that we never close.”", "“You said,” said Mr. Hale, “that we never close.”",
+                "“Now!” cried Mrs. Hale, quickly, “we must leave.”", "*“We must leave.”* Then she sat."]:
+            chunk = paragraph + "\n\n" + TAG
+            start = paragraph.rindex("“")
+            narrated = [{"type": "NARRATOR", "text": paragraph}] + TAIL
+            with self.subTest(paragraph=paragraph):
+                self.assertNotEqual(narrated, self.run_step1(chunk, narrated)[0])
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                spans = pq.get_auto_quote_reply_spans(chunk, analysis, True) or [(start, chunk.index("”", start), "SPOKEN")]
+                self.assertIn((start, chunk.index("”", start), "SPOKEN"), spans)
+
+    def test_the_model_decides_a_lead_without_a_listed_verb(self):
+        # The parser reads `She began, “…”` and `She wrote, “…”` alike, and only the first one is speech.
+        for lead in ("She began, ", "She proceeded, ", "She concluded, ", "She wrote, ", "The letter began, ",
+                     "Mara shouted. Over the door ran the old motto, ", "Mr. Hale said nothing. The words, "):
+            paragraph = lead + "“We must leave” in the end."
+            for role in ("NARRATOR", "SPOKEN"):
+                reply = split_rows(paragraph, role) + TAIL
+                with self.subTest(lead=lead, role=role):
+                    self.assertEqual((reply, ["clean"], 1), self.run_step1(paragraph + "\n\n" + TAG, reply))
+
     def test_the_quote_before_must_end_with_a_comma_to_bind_the_next_one(self):
         for lead in ("“We rest,” she said. The board, ", "“We rest!” and the porter shrugged, "):
             chunk = lead + "“that we never close”\n\n" + TAG
