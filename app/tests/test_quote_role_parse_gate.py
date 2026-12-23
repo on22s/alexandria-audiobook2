@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1254,7 +1255,8 @@ class ParseGateChunkTests(unittest.TestCase):
 class ParseGatePolicyTests(unittest.TestCase):
     def test_the_requirements_pin_the_parser_the_policy_records(self):
         requirements = (APP / "requirements.txt").read_text(encoding="utf-8")
-        spacy = re.search(r"^spacy==(\S+)$", requirements, re.M)[1]
+        side = ">=" if sys.version_info >= (3, 14) else "<"
+        spacy = re.search(rf'^spacy==(\S+); python_version {side} "3\.14"$', requirements, re.M)[1]
         model = re.search(r"^en_core_web_sm @ https://github\.com/explosion/spacy-models/releases/download/"
                           r"en_core_web_sm-(\S+)/en_core_web_sm-\1-py3-none-any\.whl$", requirements, re.M)[1]
         identity = f"spacy=={spacy};en_core_web_sm=={model}"

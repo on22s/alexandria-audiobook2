@@ -39,7 +39,7 @@ module.exports = {
       when: "{{platform === 'linux' && gpu === 'amd' && input.event}}",
       method: "notify",
       params: {
-        html: "The AMD version of llama_cpp did not build or did not load in {{args.venv}}. The installation goes on, and the app works without it. {{args.venv === 'env' ? 'The LLM Server and the profile stage of Voice Lab need it.' : 'The annotation in the Preparer needs it.'}} The installer log shows the reason. To try again, click Reinstall."
+        html: "The AMD version of llama_cpp did not build or did not load in {{args.venv}}. The installation goes on, and the app works without it. {{args.path === 'app' ? 'The LLM Server and the profile stage of Voice Lab need it.' : 'The annotation in the Preparer needs it.'}} The installer log shows the reason. To try again, click Reinstall."
       }
     },
     step("{{gpu === 'nvidia'}}", { CMAKE_ARGS: "-DGGML_CUDA=ON" }),

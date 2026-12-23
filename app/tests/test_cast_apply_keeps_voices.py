@@ -432,7 +432,7 @@ class DamagedFileTests(ApplyCase):
         self.write_library(anna=TENOR)
         for label, raw in (("cut", b'{"ANNA": {"type": "custom"}, "BEN": {"ty'), ("empty", b""), ("a list", b"[]"),
                            ("null", b"null"), ("text", b'"x"'), ("not UTF-8", b"\xff\xfe{}"),
-                           ("too deep", b'{"BEN": ' + b"[" * 100000 + b"]" * 100000 + b"}")):
+                           ("too deep", b'{"BEN": ' + b"[" * 1000000 + b"]" * 1000000 + b"}")):
             with self.subTest(label):
                 self.save_book("one", {"BEN": ERIC}, ["ANNA", "BEN"])
                 self.save_book("two", {}, ["ANNA", "BEN"])

@@ -271,10 +271,6 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("break: true", start)
         self.assertIn('method: "script.return"', start_llm)
         self.assertIn("triton-rocm", install)
-        torch_script = (root / "torch.js").read_text(encoding="utf-8")
-        for rocm_pin in ("torch==2.10.0", "torchaudio==2.10.0",
-                         "triton-rocm==3.6.0", "/whl/rocm7.0"):
-            self.assertIn(rocm_pin, torch_script)
 
         readme = (root / "README.md").read_text(encoding="utf-8")
         for diagnostic in ("logs/api/start.js/latest", "logs/sessions/",

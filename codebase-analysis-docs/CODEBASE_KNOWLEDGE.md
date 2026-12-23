@@ -94,7 +94,7 @@ It is **not** a multi-tenant SaaS. It has no database, no job-queue service, and
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.10, FastAPI, Starlette, Uvicorn, Pydantic v2 |
+| Backend | Python 3.14, FastAPI, Starlette, Uvicorn, Pydantic v2 |
 | LLM protocol | OpenAI-compatible HTTP (`openai` client), llama.cpp/LM Studio/Ollama/DeepSeek/OpenAI/OpenRouter/Thunder-compute endpoints |
 | TTS | Qwen3-TTS via local PyTorch, or external Gradio clients; LoRA/PEFT adapters |
 | Audio DSP | pydub, soundfile, librosa, numpy, ffmpeg, parselmouth, speechbrain/ECAPA, pyannote (optional) |
@@ -1050,7 +1050,7 @@ This is a UX layer over existing facts, not a new workflow engine.
 3. **AMD on Windows is CPU-only.** ROCm is unavailable; do not enable GPU paths based on the presence of a Radeon card alone.
 4. **Apple Silicon is CPU-only for Qwen3-TTS.** MPS is not supported by the model; whisper.cpp may use Metal.
 5. **AMD APUs run TTS in fp32.** bf16 is broken on the 660M/680M/780M class.
-6. **The app is tested on Python 3.10.** Prebuilt NVIDIA SageAttention/FlashAttention wheels target 3.10; a different version stops before package installation.
+6. **The app is tested on Python 3.10 and 3.14.** The table in `python_environment.js` gives each kind of computer its Python and its PyTorch: 3.14, or 3.12 on a Mac with an Intel chip. The same file moves an older `app/env` during an update. It builds `app/.env-next`, compares what both environments can do (load the packages, start the app, calculate on the GPU), and swaps them. The old one stays in `app/.env-previous` until the next update. If the move fails, the app keeps the old environment, and the rest of the update finishes. A new installation that fails the check gets Python 3.10 and the older PyTorch of the table. A new environment that lost the GPU or `llama_cpp` leaves `app/.env-wait`, and updates then wait 30 days before the next try. The Python of new environments is in `.python/`. `preparer_env` stays on 3.10, because its packages have no builds for 3.14.
 
 ### 4.7 Security
 

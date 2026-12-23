@@ -15,8 +15,9 @@ import core
 from routers import voices
 
 
-def nested_documents(depth=100_000):
-    # Python 3.10 and 3.11 refuse about 1,000 levels, 3.12 and 3.13 about 10,000, 3.14 about 65,000.
+def nested_documents(depth=1_000_000):
+    # Python 3.10 and 3.11 refuse about 1,000 levels, 3.12 and 3.13 about 10,000.
+    # 3.14 refuses by stack size: about 65,000 levels at 8 MB, 130,000 at 16 MB and 520,000 at 64 MB.
     return (b'[' * depth + b'0' + b']' * depth, b'{"x":' * depth + b'0' + b'}' * depth)
 
 
