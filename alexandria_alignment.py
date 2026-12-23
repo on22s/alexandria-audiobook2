@@ -2163,7 +2163,7 @@ def _get_epub_item_content(item):
         raw = _HTML5_SHORT_COMMENT_RE.sub(rb'<!-- \1>', item.content)
         try:
             html_tree = parse_html_string(raw)
-        except Exception:
+        except (etree.LxmlError, ValueError, TypeError):
             return b''
         body = html_tree.find('body')
         if body is None:

@@ -587,6 +587,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
     def __init__(self, anchor_ids=None, *, html_rcdata=False):
         super().__init__(html_rcdata=html_rcdata)
         self._pending_newline = 0
+        self._pending_option_space = False
         self._after_block = None
         self._after_option = False
         self._at_divider = False
@@ -660,6 +661,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 self._drop_pending_scene_break()
         if tag in self.BLOCK_TAGS:
             self._after_block = None
+            self._pending_option_space = False
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
             if tag == 'hr' and not (page or self._page_stack or self._at_divider):
@@ -672,7 +674,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 self._pending_newline = max(1, self._pending_newline)
             elif (not self._pending_newline and self._paragraph_tail
                   and not self._paragraph_tail[-1].isspace()):
-                self.parts.append(' ')
+                self._pending_option_space = True
         if tag not in ('optgroup', 'select'):
             self._after_option = False
         if not self._skip_stack and self._anchor_ids:
@@ -905,6 +907,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if self._pending_scene_break is not None:
                     self._scene_break_following_text = (
                         self._scene_break_following_text + newlines)[-400:]
+        if self._pending_option_space:
+            self._pending_option_space = False
+            if not self._pending_newline and data and not data[0].isspace():
+                self.parts.append(' ')
         if self._after_option and not self._pending_newline and data and data[0].isalnum():
             self.parts.append(' ')
         self._pending_newline = 0
