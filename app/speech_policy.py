@@ -51,17 +51,27 @@ def get_spoken_text_spacing(text):
     return re.subn(r"[ \t]+(?=[,;:.!?])", "", text)
 
 
-def has_trailing_punctuation(text, marks):
+# Quotation marks that close speech in one language and open it in another, as in
+# „Ja.“ ‚Ja.‘ »Ja.« ›Ja.‹ ‹Oui.› (#3905).
+TWO_WAY_QUOTES = '“‘«‹›'
+
+
+def has_trailing_punctuation(text, marks, also_closing=''):
     """Recognize a final mark inside supported closing marks and whitespace."""
     end = len(text)
-    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1].isspace()):
+    while end and (text[end - 1] in '\"\'”’»」』)）]】' or text[end - 1] in also_closing
+                   or text[end - 1].isspace()):
         end -= 1
     return bool(end) and text[end - 1] in marks
 
 
-def is_sentence_terminated(text):
-    """Recognize a sentence end inside supported closing marks and whitespace."""
-    return has_trailing_punctuation(text, '.!?。！？')
+def is_sentence_terminated(text, also_closing=''):
+    """Recognize a sentence end inside supported closing marks and whitespace.
+
+    `project` cuts a book into lines with it. There `TWO_WAY_QUOTES` do not count: a line
+    that is cut in another place loses its finished audio.
+    """
+    return has_trailing_punctuation(text, '.!?。！？', also_closing)
 
 
 UNSPEAKABLE_CATEGORIES = frozenset({"So", "Sm", "Sk", "Co", "Cn", "Cs", "Cc"})

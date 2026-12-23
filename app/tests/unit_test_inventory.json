@@ -14194,9 +14194,12 @@
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_runs_of_marks_collapse"
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_standalone_asterisk_and_underscore_scene_breaks_still_work"
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_the_measured_defect"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_a_damaged_line_that_ends_in_an_opening_mark_goes_by_its_words"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_authored_terminal_marks_survive_with_closing_marks_and_second_pass_is_clean"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_existing_full_stop_is_retained_and_not_reported_as_new"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_marks_that_close_speech_in_one_language_and_open_it_in_another"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_prepared_tts_input_preserves_measured_source_fragments"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_these_marks_do_not_change_how_a_book_is_cut_into_lines"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_clause_separator_with_whitespace_is_trimmed_without_period"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_colon_remains_an_authored_continuation"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_comma_and_semicolon_remain_authored_continuations"
@@ -16151,7 +16154,8 @@
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
   ]
   , "test_property_speech_punctuation": [
-    "tests.test_property_speech_punctuation.DecimalPointTests.test_a_long_line_is_never_cut_after_the_point"
+    "tests.test_property_speech_punctuation.ClosingMarkTests.test_quotes_never_decide_whether_a_full_stop_is_added"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_long_line_is_never_cut_after_the_point"
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_point_directly_before_a_digit_stays"
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_second_pass_changes_nothing_and_no_digit_is_lost"
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_text_without_a_decimal_point_is_prepared_as_before"

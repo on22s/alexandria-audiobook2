@@ -18,6 +18,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tts import normalize_for_speech
+from speech_policy import is_sentence_terminated
 from speech_text import get_speech_normalization, get_speech_preparation, get_speech_risks
 
 
@@ -186,6 +187,32 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
                 self.assertFalse(first['changed'])
                 self.assertEqual([], first['transformations'])
                 self.assertEqual(first, get_speech_normalization(first['text']))
+
+    def test_marks_that_close_speech_in_one_language_and_open_it_in_another(self):
+        """#3905: German, Danish and Swiss closing quotes were read as text, and a full stop was added."""
+        for text in ('„Wirklich?“', '‚Wirklich?‘', '»Wirklich?«', '›Wirklich!‹', '‹Vraiment ?›', '„Er sagte: ‚Komm!‘“',
+                     '»Ich gehe,«', '„Ich gehe …“', '„Wer sagt: ‚Ja‘?“', '„Ja.“ '):
+            with self.subTest(text=text):
+                result = get_speech_normalization(text)
+                self.assertEqual(text.strip(), result['text'])
+                self.assertFalse(any(change.get('appended_period') for change in result['transformations']))
+        for text in ('„Ein Titel“', '‚Ja‘', '»Ein Titel«', '›Ja‹', '‹Oui›', '„Wer?“, fragte er'):
+            with self.subTest(text=text):
+                self.assertEqual(text + '.', normalize_for_speech(text))
+
+    def test_a_damaged_line_that_ends_in_an_opening_mark_goes_by_its_words(self):
+        """The mark itself is silent. What stands before it says whether a full stop is missing."""
+        for text, spoken in (('Wait. “', 'Wait. “'), ('She said, “', 'She said, “'), ('Attends ! «', 'Attends ! «'),
+                             ('Wait “', 'Wait “.'), ('Attends «', 'Attends «.'), ('Er rief „', 'Er rief „.')):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+
+    def test_these_marks_do_not_change_how_a_book_is_cut_into_lines(self):
+        """A line cut in another place would lose its finished audio. `is_sentence_terminated` decides that."""
+        from project import _is_structural_text
+        for text in ('„Wirklich?“', '»Wirklich?«', '›Wirklich?‹'):
+            with self.subTest(text=text):
+                self.assertEqual((False, True), (is_sentence_terminated(text), _is_structural_text(text)))
 
     def test_whitespace_trim_reports_no_added_period_for_terminated_question(self):
         result = get_speech_normalization('  Why? \n')

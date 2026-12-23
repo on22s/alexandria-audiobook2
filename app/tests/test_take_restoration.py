@@ -344,7 +344,7 @@ class TakeRestorationTests(unittest.TestCase):
                 return NativeRecoveryServingIdentity(take_code_identity.get_take_code_sha256(),'c'*64,'d'*64)
 
         saving=get_release()
-        ends="has_trailing_punctuation(text, '.!?。！？')"
+        ends="has_trailing_punctuation(text, '.!?。！？', also_closing)"
         audio_edit=get_release(('speech_policy',ends,ends.replace('？','？…')))
         other_edits=get_release(
             ('speech_policy','def is_sentence_terminated','# A new comment.\ndef get_new_value():\n    return 1\n\n\n'

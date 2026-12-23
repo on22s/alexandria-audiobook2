@@ -56,10 +56,22 @@ class DecimalPointTests(unittest.TestCase):
             self.assertNotRegex(text[:window.end][-2:] + text[window.end:][:1], r"\A\W?\.\d\Z")
 
 
+QUOTES = ("“”", "‘’", "„“", "‚‘", "»«", "«»", "›‹", "‹›", "””", "’’", "「」", "『』", "\"\"", "''", "()", "（）", "[]", "【】")
+
+
+class ClosingMarkTests(unittest.TestCase):
+    @example(quotes=["„“"], words="Wirklich", stop="?", space="")
+    @given(quotes=st.lists(st.sampled_from(QUOTES), max_size=3), words=st.sampled_from(("Wirklich", "Ja, gut", "はい", "a “b” c")),
+           stop=st.sampled_from(("", ".", "!", "?", "。", "！", "？", ",", ";", ":", "…")), space=st.sampled_from(("", " ", "\u202f")))
+    def test_quotes_never_decide_whether_a_full_stop_is_added(self, quotes, words, stop, space):
+        text = "".join(quote[0] for quote in quotes) + words + stop + "".join(space + quote[1] for quote in reversed(quotes))
+        self.assertEqual(text + ("" if stop else "."), normalize_for_speech(text))
+
+
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(5, len(configured))
+        self.assertEqual(6, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

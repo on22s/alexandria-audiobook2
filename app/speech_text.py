@@ -12,7 +12,7 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            get_spoken_text_spacing, get_scene_break_text, get_inline_sign_text,
                            extract_delivery_cues, SCENE_BREAK_MARKER,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
-                           REPLACEMENT_CHARACTER, has_trailing_punctuation,
+                           REPLACEMENT_CHARACTER, TWO_WAY_QUOTES, has_trailing_punctuation,
                            is_sentence_terminated)
 
 # Unicode categories with no spoken form at all: symbols, private use,
@@ -226,9 +226,10 @@ def get_speech_normalization(text):
             "Pronunciation processing failed; continuing without substitutions: %s", error)
     stripped = _LEADING_DOTS_RE.sub("", normalized.strip(" \t\r\n"))
     # A clause separator is an authored continuation cue. Adding a full stop
-    # after it creates malformed TTS input (",." / ";." / ":.").
-    appended_period = (bool(stripped) and not is_sentence_terminated(stripped)
-                       and not has_trailing_punctuation(stripped, ',;:…'))
+    # after it creates malformed TTS input (",." / ";." / ":."). At the end of a damaged
+    # line a two-way quote opens nothing, so the words before it decide here too.
+    appended_period = (bool(stripped) and not is_sentence_terminated(stripped, TWO_WAY_QUOTES)
+                       and not has_trailing_punctuation(stripped, ',;:…', TWO_WAY_QUOTES))
     bounded = stripped + "." if appended_period else stripped
     if bounded != normalized:
         transformations.append({"type": "normalized_sentence_boundary",
