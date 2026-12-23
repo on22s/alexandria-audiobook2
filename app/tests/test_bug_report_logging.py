@@ -244,6 +244,14 @@ class BugReportLoggingTests(unittest.TestCase):
                 self.capture_failure('http_request_failed', 'http', error_type='FileNotFoundError'):
             self.assertEqual(200, client.get('/late').status_code)
 
+        @application.get('/own')
+        def fail_with_a_file_failure_as_the_cause():
+            raise RuntimeError('The voice could not be put back.') from OSError('disk')
+
+        with TestClient(application, raise_server_exceptions=False) as client, \
+                self.capture_failure('http_request_failed', 'http', error_type='RuntimeError'):
+            self.assertEqual(500, client.get('/own').status_code)
+
     def test_http_refusal_records_no_request_or_detail_payload(self):
         application = self.make_http_app()
         with TestClient(application) as client, self.capture_failure('http_request_refused', 'http', error_type='HTTPException'):

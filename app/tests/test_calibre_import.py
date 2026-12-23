@@ -509,6 +509,7 @@ class TruthfulStatusTests(ImportMixin):
                                                   mock.Mock(side_effect=error))
                 shown = self.service.get_capture_status(job)["error"]
                 self.assertIn(expected, shown)
+                self.assertNotIn("Error: ", shown)   # The type is there once, or not at all.
                 self.assertNotIn("/synthetic", shown)
 
     def test_uploader_failure_marks_failed_not_imported(self):

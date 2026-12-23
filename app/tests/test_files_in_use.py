@@ -263,8 +263,15 @@ class NativeRunnerTests(unittest.TestCase):
         source = script.read_text(encoding='utf-8')
         self.assertIn(f"NATIVE_TEST_COUNT = {source.count('    def test_')}", source)
         workflow = (APP_DIR.parent / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8')
-        self.assertIn('          python -m unittest tests.test_files_in_use tests.test_windows_read_only_file '
-                      'tests.test_file_access -v\n          python tests/native_windows_files_in_use_checks.py\n', workflow)
+        # PowerShell would report only the last command, so a failed first one would pass.
+        step = ('      - name: Verify the app with Windows files in use, read-only files and a long folder\n'
+                '        shell: bash\n        env:\n          PYTHONPATH: .\n        run: |\n'
+                '          python -m unittest tests.test_files_in_use tests.test_windows_read_only_file '
+                'tests.test_file_access -v\n          python tests/native_windows_files_in_use_checks.py\n')
+        self.assertIn(step, workflow)
+        before = workflow[:workflow.index(step)]
+        # The merge checks need FFmpeg, which this job must install first.
+        self.assertIn('install_ffmpeg_windows.ps1', before[before.rindex('\n  windows-'):])
         probe = "import runpy,sys; sys.platform='darwin'; runpy.run_path(sys.argv[1],run_name='__main__')"
         result = subprocess.run([sys.executable, '-B', '-c', probe, str(script)],
                                 capture_output=True, text=True, timeout=20)

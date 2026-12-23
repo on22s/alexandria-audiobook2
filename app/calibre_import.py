@@ -522,7 +522,9 @@ class CalibreImportService:
             error = str(exc)
             raise
         except Exception as exc:
-            error = f"Import failed: {type(exc).__name__}: {get_task_failure_text(exc)}"
+            # The text of a file error is a sentence or already starts with its type.
+            kind = "" if isinstance(exc, OSError) else f"{type(exc).__name__}: "
+            error = f"Import failed: {kind}{get_task_failure_text(exc)}"
             raise
         else:
             return {"upload": result, "provider": payload["provider"],
