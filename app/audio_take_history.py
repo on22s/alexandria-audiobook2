@@ -29,6 +29,7 @@ MAX_METADATA_DEPTH = 64
 RETIRED_HISTORY_DIR = 'retired_take_history'
 MAX_RETIRED_BUNDLES = 512
 _VERSION = re.compile(r'[0-9a-f]{32}')
+_PENDING_BUNDLE = re.compile(r'^\.pending-([0-9a-f]{32})$')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg'}
 
@@ -661,6 +662,152 @@ class AudioTakeHistory:
         except BaseException:
             staged.abort()
             raise
+
+    @staticmethod
+    def _is_plain_pending_dir(entry, root):
+        info = entry.lstat()
+        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        if (stat.S_ISLNK(info.st_mode)
+                or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)
+                or not stat.S_ISDIR(info.st_mode)):
+            return False
+        _ensure_plain_path(entry, root)
+        return True
+
+    @classmethod
+    def _remove_plain_pending_dir(cls, entry, root):
+        if not cls._is_plain_pending_dir(entry, root):
+            raise ValueError('Pending retired bundle is not a plain directory.')
+        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        children = list(entry.iterdir())
+        for child in children:
+            child_info = child.lstat()
+            if (stat.S_ISLNK(child_info.st_mode)
+                    or (reparse and getattr(child_info, 'st_file_attributes', 0) & reparse)
+                    or not stat.S_ISREG(child_info.st_mode)):
+                raise ValueError('Pending retired bundle contains an unexpected non-regular entry.')
+        for child in children:
+            child.unlink()
+        entry.rmdir()
+
+    def has_pending_retired_bundles(self):
+        """Return True when retired_take_history contains any .pending-<id> entry."""
+        if not os.path.lexists(self.retired_directory):
+            return False
+        _ensure_plain_path(self.retired_directory, self.root)
+        if not self.retired_directory.is_dir():
+            return False
+        return any(_PENDING_BUNDLE.fullmatch(entry.name) for entry in self.retired_directory.iterdir())
+
+    def _verify_pending_retired_bundle(self, pending_dir, bundle_id):
+        manifest_path = pending_dir / 'manifest.json'
+        stream, info = _open_regular(manifest_path, self.root, MAX_MANIFEST_BYTES)
+        with stream:
+            data = stream.read(info.st_size + 1)
+            if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
+                raise ValueError('Pending retired bundle manifest changed while reading.')
+        document = self._validate_retired_manifest(json.loads(data), bundle_id)
+        if not document['records']:
+            raise ValueError('Pending retired bundle contains no records.')
+        expected_names = {'manifest.json'} | {
+            row['version'] + row['suffix'] for row in document['records']
+        }
+        actual_names = {child.name for child in pending_dir.iterdir()}
+        if actual_names != expected_names:
+            raise ValueError('Pending retired bundle files do not match its manifest.')
+        for row in document['records']:
+            audio_path = pending_dir / (row['version'] + row['suffix'])
+            audio_stream, _ = _open_regular(audio_path, self.root, MAX_AUDIO_BYTES)
+            with audio_stream:
+                if _hash(audio_stream, MAX_AUDIO_BYTES) != (row['sha256'], row['bytes']):
+                    raise ValueError('Pending retired bundle audio digest mismatch.')
+        return document
+
+    def _is_bundle_still_active(self, document, active_book_token, active_rows):
+        """True only when every retired record is still live and byte-identical in the active book."""
+        if (not active_book_token or document['book_token'] != active_book_token
+                or not isinstance(active_rows, list)):
+            return False
+        by_uid: dict[str, dict] = {}
+        for row in active_rows:
+            if not isinstance(row, dict):
+                continue
+            uid = row.get('uid')
+            if type(uid) is not str or not uid:
+                continue
+            if uid in by_uid:
+                return False
+            by_uid[uid] = row
+        for record in document['records']:
+            active = by_uid.get(record['uid'])
+            if (active is None or active.get('status') != 'done'
+                    or type(active.get('audio_path')) is not str or not active['audio_path']):
+                return False
+            try:
+                source_stream, _ = _open_regular(
+                    self.root / active['audio_path'], self.root, MAX_AUDIO_BYTES)
+                with source_stream:
+                    if _hash(source_stream, MAX_AUDIO_BYTES) != (record['sha256'], record['bytes']):
+                        return False
+            except (OSError, ValueError):
+                return False
+        return True
+
+    def reconcile_pending_retired_bundles(self, *, active_book_token=None, active_rows=None):
+        """Commit or clean up crash-leftover .pending-<id> retired bundles (#3913).
+
+        Caller holds the book-operation lock after book recovery finishes.
+        Complete verified bundles whose recordings are no longer live in the
+        active book are committed atomically; complete duplicates of still-live
+        takes (crash before book save) and incomplete leftovers are removed.
+        """
+        result: dict[str, list[str]] = {'committed': [], 'discarded': [], 'removed_incomplete': []}
+        if not self.has_pending_retired_bundles():
+            return result
+        log = logging.getLogger(__name__)
+        changed = False
+        with self._retired_lock():
+            entries = sorted(self.retired_directory.iterdir(), key=lambda item: item.name)
+            for entry in entries:
+                match = _PENDING_BUNDLE.fullmatch(entry.name)
+                if not match:
+                    continue
+                bundle_id = match.group(1)
+                try:
+                    if not self._is_plain_pending_dir(entry, self.root):
+                        log.warning('Skipping non-directory pending retired bundle %s.', entry.name)
+                        continue
+                except (OSError, ValueError):
+                    log.warning('Skipping invalid pending retired bundle %s.', entry.name)
+                    continue
+                try:
+                    document = self._verify_pending_retired_bundle(entry, bundle_id)
+                except (OSError, ValueError, RecursionError):
+                    try:
+                        self._remove_plain_pending_dir(entry, self.root)
+                        result['removed_incomplete'].append(bundle_id)
+                        changed = True
+                    except (OSError, ValueError):
+                        log.warning('Could not remove incomplete pending retired bundle %s.', entry.name)
+                    continue
+                final_dir = self.retired_directory / bundle_id
+                if os.path.lexists(final_dir):
+                    log.warning('Skipping pending retired bundle %s because target already exists.', entry.name)
+                    continue
+                if self._is_bundle_still_active(document, active_book_token, active_rows):
+                    try:
+                        self._remove_plain_pending_dir(entry, self.root)
+                        result['discarded'].append(bundle_id)
+                        changed = True
+                    except (OSError, ValueError):
+                        log.warning('Could not discard duplicate pending retired bundle %s.', entry.name)
+                    continue
+                os.replace(entry, final_dir)
+                result['committed'].append(bundle_id)
+                changed = True
+            if changed:
+                sync_adapter_directory(str(self.retired_directory))
+        return result
 
     def list_retired_bundles(self, book_token=None, uid=None):
         """List committed read-only retired-take history bundles, newest first."""

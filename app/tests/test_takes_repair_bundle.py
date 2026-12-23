@@ -1102,6 +1102,132 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             self.assertTrue(all(n == 1 for n in before_seen))
             self.assertEqual(1, len(AudioTakeHistory(root3).list_retired_bundles()))
 
+    def test_ensure_book_state_recovers_committed_and_aborted_pending_retired_bundles(self):
+        from book_state_transaction import apply_book_input_selection, ensure_book_state
+        # Case 1: commit fails after book switch -> next ensure_book_state commits pending bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav_bytes = _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'second.txt').write_text('Chapter 1.\nSecond story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            (root / 'chunks.json').write_text(json.dumps([{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]), encoding='utf-8')
+            with patch('audio_take_history._StagedRetiredBundle.commit', side_effect=OSError('simulated crash')):
+                apply_book_input_selection(str(root), str(root / 'second.txt'), 'second')
+            pending = list((root / RETIRED_HISTORY_DIR).glob('.pending-*'))
+            self.assertEqual(1, len(pending))
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            # recover=False must leave pending untouched.
+            with ensure_book_state(str(root), recover=False):
+                pass
+            self.assertEqual(1, len(list((root / RETIRED_HISTORY_DIR).glob('.pending-*'))))
+            # recover=True reconciles and lists the retired recording.
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            bundles = AudioTakeHistory(root).list_retired_bundles()
+            self.assertEqual(1, len(bundles))
+            rec = bundles[0]['records'][0]
+            self.assertEqual('u0', rec['uid'])
+            stream, _, _ = AudioTakeHistory(root).open(rec['version'], rec['sha256'], uid='u0')
+            with stream:
+                self.assertEqual(wav_bytes, stream.read())
+
+        # Case 2: crash before book save (old book still active with matching bytes) -> discard duplicate.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav_bytes = _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            rows = [{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]
+            (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+            token = get_book_operation_token(str(root))
+            staged = AudioTakeHistory(root).stage_retired_takes(rows, token, book_label='first', reason='source_change')
+            self.assertIsNotNone(staged)
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            self.assertEqual(wav_bytes, (root / 'voicelines' / 'one.wav').read_bytes())
+
+        # Case 3: same-book script publication replaced chunks.json before commit -> keep retired bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            rows = [{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]
+            (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+            token = get_book_operation_token(str(root))
+            AudioTakeHistory(root).stage_retired_takes(rows, token, book_label='first', reason='script_publication')
+            (root / 'chunks.json').write_text(json.dumps([{
+                'id': 0, 'uid': 'u-new', 'status': 'pending', 'audio_path': None,
+                'text': 'New line.', 'speaker': 'NARRATOR',
+            }]), encoding='utf-8')
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            bundles = AudioTakeHistory(root).list_retired_bundles()
+            self.assertEqual(['u0'], [r['uid'] for b in bundles for r in b['records']])
+
+        # Case 4: incomplete/corrupt pending bundle is removed; outside symlink is skipped safely.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'project'
+            root.mkdir()
+            outside = Path(tmp) / 'outside_dir'
+            outside.mkdir()
+            sentinel = outside / 'keep.txt'
+            sentinel.write_text('keep', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({'active_book_id': 'b1', 'book_generation': 'g1'}))
+            bad_pending = root / RETIRED_HISTORY_DIR / ('.pending-' + 'c' * 32)
+            bad_pending.mkdir(parents=True)
+            (bad_pending / 'manifest.json').write_text('{broken', encoding='utf-8')
+            tampered_rows = [{
+                'id': 0, 'uid': 'u-bad', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/bad.wav', 'text': 'Line.', 'speaker': 'NARRATOR',
+            }]
+            _write_wav(root / 'voicelines' / 'bad.wav')
+            staged_bad = AudioTakeHistory(root).stage_retired_takes(
+                tampered_rows, 'd' * 64, book_label='b', reason='book_load')
+            audio_files = [p for p in staged_bad.staging.iterdir() if p.suffix == '.wav']
+            audio_files[0].write_bytes(b'corrupted-bytes')
+            symlink_pending = root / RETIRED_HISTORY_DIR / ('.pending-' + 'e' * 32)
+            symlink_created = False
+            try:
+                os.symlink(outside, symlink_pending, target_is_directory=True)
+                symlink_created = True
+            except OSError:
+                pass
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertFalse(bad_pending.exists())
+            self.assertFalse(staged_bad.staging.exists())
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            self.assertTrue(sentinel.exists())
+            if symlink_created:
+                self.assertTrue(os.path.lexists(symlink_pending))
+
 
 class ContentRepairDeadlineTests(unittest.TestCase):
     """#2752: content-repair lock deadline is 1.0 s, busy book still refuses."""
