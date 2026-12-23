@@ -384,5 +384,99 @@ class VoiceDeletionTests(RealAppCase):
             manifest.write_text(json.dumps([listed]), encoding='utf-8')
 
 
+class SettingsFileTests(RealAppCase):
+    """Settings that cannot be saved are reported as not saved, for the right reason (#3838)."""
+
+    def setUp(self):
+        self.config = self.data / 'config.json'
+        self.config.write_text('{}', encoding='utf-8')
+        self.settings = self.save(language='English')
+        self.addCleanup(lambda: [path.unlink() for path in self.data.glob('config.json.damaged-*')])
+
+    def get_settings(self):
+        body = self.request('GET', '/api/config')
+        return {key: body[key] for key in ('llm', 'llm_local', 'llm_remote', 'llm_mode', 'tts', 'prompts', 'generation')
+                if key in body}
+
+    def save(self, expected=200, **tts):
+        settings = getattr(self, 'settings', None) or self.get_settings()
+        settings = {**settings, 'tts': {**settings['tts'], **tts}}
+        body = self.request('POST', '/api/config', expected, json=settings)
+        return settings if expected == 200 else body
+
+    def assert_not_saved(self, block, key):
+        before = self.config.read_bytes()
+        with block:
+            body = self.save(409, language='German')
+        self.assert_refused(body, key)
+        self.assertIn('were not saved', body['detail'])
+        self.assertIn('config.json', body['detail'])
+        self.assertNotIn('damaged', body['detail'])
+        self.assertEqual(before, self.config.read_bytes())
+        self.assertEqual([], list(self.data.glob('config.json.damaged-*')))
+        self.save(language='German')
+        self.assertEqual('German', json.loads(self.config.read_text(encoding='utf-8'))['tts']['language'])
+
+    @contextlib.contextmanager
+    def unreadable(self):
+        if WINDOWS:
+            with hold_open(self.config, share=0):
+                yield
+        else:
+            self.config.chmod(0)
+            try:
+                yield
+            finally:
+                self.config.chmod(0o600)
+
+    def test_a_settings_file_that_cannot_be_replaced_is_not_saved(self):
+        self.assert_not_saved(hold_open(self.config) if WINDOWS else locked_folder(self.data),
+                              'error.settings.file_in_use' if WINDOWS else 'error.settings.file_denied')
+
+    def test_a_settings_file_that_cannot_be_read_is_not_called_damaged(self):
+        self.assert_not_saved(self.unreadable(),
+                              'error.settings.file_in_use' if WINDOWS else 'error.settings.file_denied')
+
+    def test_the_page_does_not_show_defaults_for_settings_it_could_not_read(self):
+        self.save(language='German')
+        with self.unreadable():
+            shown = self.request('GET', '/api/config', 409)
+            preview = self.request('POST', '/api/config/preview', 409, json=self.settings)
+        for body in (shown, preview):
+            self.assert_refused(body, 'error.file.in_use' if WINDOWS else 'error.settings.unreadable')
+        self.assertEqual('German', self.request('GET', '/api/config')['tts']['language'])
+
+    def test_a_read_only_settings_file(self):
+        """Windows refuses to replace it. Linux and macOS replace it, as before."""
+        if WINDOWS:
+            @contextlib.contextmanager
+            def read_only():
+                set_read_only(self.config)
+                try:
+                    yield
+                finally:
+                    set_read_only(self.config, False)
+            self.assert_not_saved(read_only(), 'error.settings.file_read_only')
+        else:
+            set_read_only(self.config)
+            self.save(language='German')
+            self.assertEqual('German', self.request('GET', '/api/config')['tts']['language'])
+
+    def test_a_damaged_settings_file_is_kept_and_replaced(self):
+        self.config.write_text('{"tts": ', encoding='utf-8')
+        self.assertTrue(self.request('GET', '/api/config')['config_needs_backup'])
+        self.save(language='German')
+        copies = list(self.data.glob('config.json.damaged-*'))
+        self.assertEqual(['{"tts": '], [path.read_text(encoding='utf-8') for path in copies])
+
+    @unittest.skipIf(os.name == 'nt', 'Windows does not refuse new files in a read-only folder')
+    def test_a_damaged_file_that_cannot_be_copied_names_no_folder(self):
+        self.config.write_text('{"tts": ', encoding='utf-8')
+        with locked_folder(self.data):
+            body = self.save(409, language='German')
+        self.assert_refused(body, 'error.settings.file_denied')
+        self.assertEqual('{"tts": ', self.config.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

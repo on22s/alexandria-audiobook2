@@ -4883,7 +4883,8 @@
     "tests.test_config_refresh_reuse_js.ConfigRefreshReuseTests.test_actual_callback_success_and_independent_retry"
   ]
   , "test_config_regressions": [
-    "tests.test_config_regressions.ConfigTests.test_app_config_loader_ignores_invalid_legacy_values_without_writing"
+    "tests.test_config_regressions.ConfigTests.test_an_update_never_starts_from_settings_that_could_not_be_read"
+    , "tests.test_config_regressions.ConfigTests.test_app_config_loader_ignores_invalid_legacy_values_without_writing"
     , "tests.test_config_regressions.ConfigTests.test_app_config_loader_returns_fresh_shape_safe_data"
     , "tests.test_config_regressions.ConfigTests.test_config_api_rejects_out_of_range_values_without_writing"
     , "tests.test_config_regressions.ConfigTests.test_config_models_accept_documented_boundaries"
@@ -9249,6 +9250,12 @@
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_after_the_user_cleared_the_flag"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_save"
     , "tests.test_files_in_use.ReadOnlyBookTests.test_a_stuck_library_recovers_at_the_next_start"
+    , "tests.test_files_in_use.SettingsFileTests.test_a_damaged_file_that_cannot_be_copied_names_no_folder"
+    , "tests.test_files_in_use.SettingsFileTests.test_a_damaged_settings_file_is_kept_and_replaced"
+    , "tests.test_files_in_use.SettingsFileTests.test_a_read_only_settings_file"
+    , "tests.test_files_in_use.SettingsFileTests.test_a_settings_file_that_cannot_be_read_is_not_called_damaged"
+    , "tests.test_files_in_use.SettingsFileTests.test_a_settings_file_that_cannot_be_replaced_is_not_saved"
+    , "tests.test_files_in_use.SettingsFileTests.test_the_page_does_not_show_defaults_for_settings_it_could_not_read"
     , "tests.test_files_in_use.VoiceDeletionTests.test_a_cleaned_voice_keeps_its_cleanup_sources_while_one_cannot_be_removed"
     , "tests.test_files_in_use.VoiceDeletionTests.test_a_deletion_that_a_crash_interrupted_is_settled_at_the_next_start"
     , "tests.test_files_in_use.VoiceDeletionTests.test_a_designed_voice_and_its_delivery_clips_go_together"
@@ -14091,7 +14098,9 @@
     , "tests.test_occurrence_pronunciation_panel.OccurrencePanelTests.test_unsupported_phonetic_hint_bypasses_or_applies_explicit_fallback"
   ]
   , "test_occurrence_pronunciation_settings": [
-    "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_conditional_save_holds_admission_through_engine_reset"
+    "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_a_damaged_file_that_cannot_be_kept_names_no_folder"
+    , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_a_settings_file_that_cannot_be_replaced_keeps_the_audio_of_every_line"
+    , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_conditional_save_holds_admission_through_engine_reset"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_config_write_failure_keeps_audio_and_conservative_input_fence"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_dependency_comparison_uses_actual_active_engine_settings"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_equal_effective_words_bypassed_rules_drafts_and_unrelated_settings_keep_takes"
@@ -14100,6 +14109,7 @@
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_new_approval_cannot_observe_old_engine_after_unconditional_config_write"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_pending_owner_blocks_conditional_setting_change_but_unrelated_save_keeps_existing_policy"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_same_saved_settings_reset_invalidates_words_from_different_active_engine"
+    , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_settings_that_cannot_be_read_at_any_step_of_a_save_are_not_replaced"
     , "tests.test_occurrence_pronunciation_settings.OccurrenceSettingsTests.test_unchanged_speech_context_keeps_unrelated_save_policy_with_damaged_chunks"
   ]
   , "test_one_serving_harness": [
