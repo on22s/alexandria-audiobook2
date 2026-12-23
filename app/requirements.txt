@@ -3,8 +3,10 @@
 # machines it would pull a CUDA build from PyPI and break GPU detection.
 # (peft below requires torch, but torch.js has already satisfied it.)
 -c constraints-fastapi.txt
-fastapi==0.143.3
-starlette==1.3.1
+fastapi==0.143.3; python_version < "3.11"
+fastapi==0.168.4; python_version >= "3.11"
+starlette==1.3.1; python_version < "3.11"
+starlette==1.11.2; python_version >= "3.11"
 uvicorn==0.54.0
 pydantic==2.14.1
 pydub==0.25.1
@@ -66,7 +68,8 @@ huggingface_hub==0.36.2
 tokenizers==0.22.2
 # word_timing.py imports psutil unguarded on the ASR timing path.
 psutil==7.2.2
-python-multipart==0.0.32
+python-multipart==0.0.32; python_version < "3.11"
+python-multipart==0.0.37; python_version >= "3.11"
 aiofiles==24.1.0
 # Only consumed by alexandria_preparer_rocm_compatible.py's WAV tagging, which
 # runs in the Voice Lab "rocm_python" interpreter env - install it there too

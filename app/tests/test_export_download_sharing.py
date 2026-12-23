@@ -275,3 +275,38 @@ class ExportDownloadSharingTests(unittest.TestCase):
             for backup in (False, True):
                 with self.subTest(route=route, backup=backup), tempfile.TemporaryDirectory() as directory:
                     asyncio.run(exercise(Path(directory), route, backup))
+
+    def test_pinned_stream_never_reopens_unlinked_path(self):
+        # Starlette 1.11+ FileResponse.__call__ opens self.path before dispatch.
+        # ExportFileResponse must serve only its pinned descriptor even after
+        # the path is unlinked, for both GET and HEAD range requests.
+        from export_download import ExportFileResponse
+        from export_file_io import open_export_reader
+        async def exercise(root, method, requested_range):
+            path = root / 'export.mp3'
+            payload = b'0123456789abcdefghij'
+            path.write_bytes(payload)
+            stream = open_export_reader(path)
+            path.unlink()
+            response = ExportFileResponse(path, filename='export.mp3', media_type='audio/mpeg', stream=stream)
+            messages = []
+            async def send(message):
+                messages.append(message)
+            async def receive():
+                raise AssertionError('Unexpected receive')
+            headers = [] if requested_range is None else [(b'range', requested_range.encode())]
+            await response({'type': 'http', 'method': method, 'headers': headers}, receive, send)
+            self.assertTrue(stream.closed)
+            body = b''.join(m.get('body', b'') for m in messages[1:])
+            if method == 'HEAD':
+                self.assertEqual(b'', body)
+            elif requested_range:
+                self.assertEqual(206, messages[0]['status'])
+                self.assertEqual(payload[2:7], body)
+            else:
+                self.assertEqual(200, messages[0]['status'])
+                self.assertEqual(payload, body)
+        for method, requested_range in (('GET', None), ('GET', 'bytes=2-6'), ('HEAD', 'bytes=2-6')):
+            with self.subTest(method=method, requested_range=requested_range), \
+                    tempfile.TemporaryDirectory() as directory:
+                asyncio.run(exercise(Path(directory), method, requested_range))
