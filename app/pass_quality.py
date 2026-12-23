@@ -1634,7 +1634,7 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
     # rest of the text again (#3926). Below the top level the walk looks only at
     # the innermost open mark, so an inner opener always ends at the same place.
     # At the top level it also looks at the kind of the outer opener.
-    inner_ends = {}  # inner opener -> (the mark that ends its level or None, does that mark break the walk)
+    inner_ends = {}  # inner opener -> the mark that ends its level, or None
     open_states = {}  # (mark, outer opener) -> (paragraphs reopened from there on, is only one level open at the end)
     blank_lines = None
     begin = start
@@ -1737,18 +1737,14 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
                 if pos not in inner_ends:
                     inner.append(pos)
                 else:
-                    closing, broken = inner_ends[pos]
-                    if closing is None:
+                    if inner_ends[pos] is None:
                         break
-                    pos = closing
-                    if not broken:
-                        stack.pop()
-                        continue
-                    unpaired.append((outer_open, pos + 1))
+                    pos = inner_ends[pos]
+                    stack.pop()
+                    continue
             elif depth > 1 and len(stack) < depth:
-                inner_ends[inner.pop()] = (pos, False)
+                inner_ends[inner.pop()] = pos
             if broken:
-                inner_ends.update((opener, (pos, True)) for opener in inner)
                 inner.clear()
                 stack.clear()
                 outer_open = -1
@@ -1782,7 +1778,7 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
             return intervals
         if unpaired is None:
             return None
-        inner_ends.update((opener, (None, False)) for opener in inner)
+        inner_ends.update(dict.fromkeys(inner))
         reopened_count, only_level = later or (0, len(stack) == 1)
         reopened_count += len(reopened)
         open_states.update(((at, text[outer_open]), (reopened_count - before, only_level)) for at, before in seen)
@@ -3042,7 +3038,7 @@ _REPORTING_SUBJECT = (
 )
 _DIALOGUE_QUOTE_PREFIX = re.compile(
     rf"\b{_REPORTING_VERBS}\b(?:\s+[\w’'-]+ly)?"
-    rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*[,;:]?\s*$", re.IGNORECASE)
+    rf"(?:\s+(?:the\s+)?{_LEXICAL_LABEL})?\s*(?:[,;:]\s*)?$", re.IGNORECASE)
 _PERSONAL_PRONOUN_SUBJECT = r"(?i:i|you|he|she|we|they)"
 _PROPER_NAME_SUBJECT = r"[A-Z][\w’'-]*(?:\s+[A-Z][\w’'-]*){0,3}"
 _WRITTEN_MIMIC_PLURAL_NOUN = (
@@ -3102,10 +3098,13 @@ _WRITTEN_MIMIC_ABBREV_GUARD = (
     r"(?<!\b[A-Z])(?<!\b[A-Z][a-z])(?<!\b[A-Z][a-z]{2})"
     r"(?<!\b[A-Z][a-z]{3})(?<!\b[A-Z][a-z]{4})(?<!\b[A-Z][a-z]{5})"
 )
+# A line break, read from the first space of its run: each break of a long run would
+# read the rest of the run again (#3926). The callers ask only if there is a match.
+_SPACES_WITH_BREAK = r"(?<!\s)[^\S\n]*\n"
 _WRITTEN_MIMIC_SENT_BOUNDARY = (
-    rf"(?:^|[!?\n]\s*|{_WRITTEN_MIMIC_ABBREV_GUARD}\.\s+)"
+    rf"(?:^|(?:[!?]|{_SPACES_WITH_BREAK})\s*|{_WRITTEN_MIMIC_ABBREV_GUARD}\.\s+)"
 )
-_WRITTEN_MIMIC_CLAUSE_BOUNDARY = r"(?:^|[.!?;,:\n])\s*"
+_WRITTEN_MIMIC_CLAUSE_BOUNDARY = rf"(?:^|[.!?;,:]|{_SPACES_WITH_BREAK})\s*"
 _WRITTEN_PREP_PHRASE = (
     r"(?:\s+(?:along|on|by|in|at|over|near|above|across|around|outside|inside|beside|behind|beneath|under|from|of|for)"
     r"(?:\s+[a-z’'-]+){1,4})?"
@@ -3113,11 +3112,11 @@ _WRITTEN_PREP_PHRASE = (
 _MIMICRY_VERB_PHRASE = (
     r"(?:\s+[\w’'-]+ly)?"
     r"\s+(?i:repeated|echoed|mimicked)(?:\s+[\w’'-]+ly)?"
-    r"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*[,;:]?\s*$"
+    r"(?:\s+(?i:(?:the\s+)?(?:words?|term|phrase)))?\s*(?:[,;:]\s*)?$"
 )
 _MIMICRY_PRONOUN_PREFIX = re.compile(rf"\b{_PERSONAL_PRONOUN_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _MIMICRY_NAMED_PREFIX = re.compile(
-    rf"(?:^|[.!?;,:\n])\s*(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
+    rf"{_WRITTEN_MIMIC_CLAUSE_BOUNDARY}(?!The\b|Each\b|Every\b|This\b|That\b|These\b|Those\b|His\b|Her\b|Their\b|Its\b|My\b|Our\b|Your\b|A\b|An\b)"
     rf"{_PROPER_NAME_SUBJECT}{_MIMICRY_VERB_PHRASE}")
 _WRITTEN_MIMIC_PREFIX = re.compile(
     rf"(?:"
@@ -3133,10 +3132,10 @@ _WRITTEN_MIMIC_PREFIX = re.compile(
 )
 _ACTIVE_CALLED_QUOTE_PREFIX = re.compile(
     rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|{_PROPER_NAME_SUBJECT})"
-    r"(?:\s+[\w’'-]+ly)?\s+called\s*[,;:]?\s*$")
-_CALLED_QUOTE_PREFIX = re.compile(r"\bcalled\s*[,;:]?\s*$", re.IGNORECASE)
+    r"(?:\s+[\w’'-]+ly)?\s+called\s*(?:[,;:]\s*)?$")
+_CALLED_QUOTE_PREFIX = re.compile(r"\bcalled\s*(?:[,;:]\s*)?$", re.IGNORECASE)
 _DIALOGUE_QUOTE_SUFFIX = re.compile(
-    rf"^\s*[,;:]?\s*(?:{_REPORTING_SUBJECT}\s+"
+    rf"^\s*(?:[,;:]\s*)?(?:{_REPORTING_SUBJECT}\s+"
     rf"(?:[\w’'-]+ly\s+)?(?i:{_REPORTING_VERBS})\b|"
     rf"(?i:{_REPORTING_VERBS})\s+{_REPORTING_SUBJECT}\b)")
 _LEXICAL_RELATION_CONTEXT = re.compile(
@@ -3155,7 +3154,7 @@ _LEXICAL_USAGE_CONTEXT = re.compile(
 _LEXICAL_QUOTE_SUFFIX = re.compile(
     r"^[ \t]+(?:magic|skill|spell|ability|technique|concept)\b")
 _QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
-_TRAILING_QUOTE_PUNCT = re.compile(r"[.!?…。！？,;:，、\s]+$")
+_TRAILING_QUOTE_PUNCT = re.compile(r"(?<![.!?…。！？,;:，、\s])[.!?…。！？,;:，、\s]+$")
 _INTERNAL_SPEECH_BREAK = re.compile(r"[;!?！？…]\s+\S|\b[a-z]{2,}\.\s+\S+\s+\S")
 
 
@@ -3195,7 +3194,8 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
 def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True):
     """Classify only strongly signalled quoted reference terms as narration."""
     regions = []
-    quoted = list(re.finditer(r'["“「『]([^"”」』\n]+)["”」』]', source_text))
+    # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
+    quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
     quote_cursor = 0
     for region in quote_analysis.get("regions", []):
         updated = dict(region)
@@ -3286,10 +3286,10 @@ _AUTO_DISPLAY_SUBJECT = (
     r"(?:[\w’'-]+\s+){0,2}[\w’'-]+)?")
 _AUTO_DISPLAY_VERB = r"(?:reads?|bore|display(?:ed|s)|show(?:ed|s)|listed)"
 _AUTO_DISPLAY_LEAD = re.compile(
-    rf"(?:^|[.!?;,:])\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}\s*[:,=]?\s*$", re.I)
+    rf"(?:^|[.!?;,:])\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}\s*(?:[:,=]\s*)?$", re.I)
 _AUTO_DISPLAY_TAIL = re.compile(
-    rf"^\s*[,]?\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
-_AUTO_BARE_READ = re.compile(r"\breads?\s*[:,]?\s*$", re.I)
+    rf"^\s*(?:,\s*)?{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
+_AUTO_BARE_READ = re.compile(r"\breads?\s*(?:[:,]\s*)?$", re.I)
 _AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
 _AUTO_TERM_PREDICATE = re.compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
 
@@ -3414,8 +3414,8 @@ def _compile_auto_display_clauses(attachment):
         rf"{_AUTO_DISPLAY_DETERMINER}\s+(?P<noun>{_AUTO_NOMINAL})"
         rf"{attachment}{_AUTO_ADVERBS}"
         rf"(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?\s+(?P<verb>{_AUTO_DISPLAY_VERB})")
-    return (re.compile(rf"(?:^|[.!?;,:])\s*{clause}\s*[:,=]?\s*$", re.I),
-            re.compile(rf"^\s*,?\s*{clause}(?=\s*[.!?;]|\s*$)", re.I))
+    return (re.compile(rf"(?:^|[.!?;,:])\s*{clause}\s*(?:[:,=]\s*)?$", re.I),
+            re.compile(rf"^\s*(?:,\s*)?{clause}(?=\s*[.!?;]|\s*$)", re.I))
 
 
 _AUTO_DISPLAY_CLAUSES = {
@@ -3789,7 +3789,7 @@ def _has_ambiguous_low_high_pair(text, paired, german_closes):
 # Cheap candidates only. Pairing and the whole body decide whether the
 # marks belong to a pause. A cut can leave just one dot on either side.
 _PAUSE_OPENER = "[‘'" + re.escape("".join(QUOTE_MARKS)) + "]"
-_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*[—–―?!？！-]{0,2}\s*(?:[…⋯‥]|\.\s*\.|・・|。。)")
+_PAUSE_CANDIDATE = re.compile(_PAUSE_OPENER + r"\s*(?:[—–―?!？！-]{1,2}\s*)?(?:[…⋯‥]|\.\s*\.|・・|。。)")
 _PAUSE_HALF = r"[\s.…⋯‥・。—–―?!？！-]+"
 _LEADING_PAUSE_HALF = re.compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
 _TRAILING_PAUSE_HALF = re.compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
@@ -5137,9 +5137,10 @@ _AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:�
 # With other punctuation require an ellipsis or three dots (#3292, #3305).
 # #3320 adds `⋯`, `‥`, two or more `・` or `。`, a run of mixed dots,
 # a spaced dash, the horizontal bar and two leading marks (`?!…`).
+# Take each row of dots whole. Every way to split a row of 60 dots would take hours (#3926).
 _PAUSE_BODY = re.compile(
     r"(?P<bare>(?=[\s.…⋯‥]*(?:[…⋯‥]|\.\s*\.))[\s.…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
-    r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}|・{2,}|。{2,})+(?:[?!？！]{1,2}|[—–―-])?\s*")
+    r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}(?!\.)|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]{1,2}|[—–―-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
@@ -6004,7 +6005,7 @@ _MARKING = r"(?:badge|label|card|plaque|plate|sign|nameplate|tablet|roster|inscr
 _MARKED_SUBJECT = rf"(?:the|an?|{_POSSESSIVE})\s+(?:[\w'-]+\s+)?{_MARKING}"
 _PRINTED_LABEL = re.compile(
     rf"{_STATEMENT_START}(?P<surface>{_MARKED_SUBJECT})\s+"
-    r"(?:read|bore|displayed|proclaimed|listed|showed|said)\s*[:=]?\s*$", re.I)
+    r"(?:read|bore|displayed|proclaimed|listed|showed|said)\s*(?:[:=]\s*)?$", re.I)
 _EXPLICIT_NAME = re.compile(
     rf"{_STATEMENT_START}(?:{_POSSESSIVE}\s+(?:full\s+)?name\s+(?:was|is)|"
     rf"{_MARKED_SUBJECT}(?:\s+on\s+{_MARKED_SUBJECT})?\s+(?:clearly\s+)?(?:gave|listed|recorded|identified|named)\s+"
@@ -10127,12 +10128,12 @@ _SOURCE_TAG_VERBS = (
 # The subject and reporting verb must belong to this quotation; a tag in a
 # preceding sentence or beside a neighbouring quote cannot lend its role.
 _AUTO_SPEECH_LEAD = re.compile(
-    rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*[,:]?\s*$")
+    rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*(?:[,:]\s*)?$")
 _AUTO_REPORTING_VERB = rf"(?:{_SOURCE_TAG_VERBS}|yelled|yells)"
 _AUTO_REPORTED_LEAD = re.compile(
     rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})\s*[,:]\s*$")
 _AUTO_SPEECH_TAIL = re.compile(
-    rf"^\s*[,;:]?\s*(?:{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})"
+    rf"^\s*(?:[,;:]\s*)?(?:{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})"
     rf"|(?i:{_AUTO_REPORTING_VERB})\s+{_REPORTING_SUBJECT})(?=\s*[,.;:!?]|\s*$)")
 # Unicode words and explicit nominal subjects share the same bounded tag
 # grammar on both sides of the quote. Require the verb at the clause edge.
@@ -10142,9 +10143,9 @@ _AUTO_READING = (r"reads?\s+(?:(?:the|an?|his|her|their)\s+(?:[\w’'-]+\s+){1,3
                  r"(?:aloud|out\s+loud)(?:\s+from\s+(?:the|an?)\s+[\w’'-]+)?")
 _AUTO_TAG_VERB = rf"(?i:{_AUTO_REPORTING_VERB}|{_AUTO_READING})"
 _AUTO_SUBJECT_VERB = rf"(?P<subject>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB}\s+{_AUTO_TAG_VERB}{_AUTO_TAG_ADVERB}"
-_AUTO_GROUNDED_LEAD = re.compile(rf"\b{_AUTO_SUBJECT_VERB}\s*[:,]?\s*$")
+_AUTO_GROUNDED_LEAD = re.compile(rf"\b{_AUTO_SUBJECT_VERB}\s*(?:[:,]\s*)?$")
 _AUTO_GROUNDED_TAIL = re.compile(
-    rf"^\s*[,;:]?\s*(?:{_AUTO_SUBJECT_VERB}|{_AUTO_TAG_VERB}\s+(?P<inverted>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB})"
+    rf"^\s*(?:[,;:]\s*)?(?:{_AUTO_SUBJECT_VERB}|{_AUTO_TAG_VERB}\s+(?P<inverted>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB})"
     rf"(?=\s*[,.;:!?]|\s*$)")
 # A modifier has a following noun, which can itself govern a finite verb.
 # A finite predicate directly after the closing mark instead has a quoted subject.
@@ -10271,7 +10272,7 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
                                   reader_event=False, adjacent=False):
     nominal = _AUTO_CLAUSE_NOMINAL
     determiner = rf"(?:{_AUTO_DISTINCT_READER}|one|{_AUTO_DETERMINER})" if adjacent else _AUTO_DETERMINER
-    subject_start = rf"{determiner}\s+[\w’'\s-]+?"
+    subject_start = rf"{determiner}\s+(?:(?!\s)[\w’'\s-]+?|\s)"
     participle = rf"(?:{_AUTO_FINITE_VERB}|[\w'-]+ing)"
     if bound:
         excluded = (
@@ -10336,11 +10337,12 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
         if bound else rf"(?:\s+(?P<manner>{manner}))?"
     )
     statement = (
-        rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)"
+        # The subject can hold spaces, but inside a run of them the verb was already tried (#3926).
+        rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?:(?<!\s)|(?=\s\S))"
         rf"(?:\s+both)?(?P<adverbs>{_AUTO_ADVERBS})(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?"
         rf"\s+(?P<verb>{_AUTO_DISPLAY_VERB}){manner_part}")
-    lead = re.compile(rf"(?:^|[.!?;,:])\s*{statement}\s*[:,=]?\s*$", re.I)
-    tail = re.compile(rf"^\s*,?\s*{statement}(?=\s*[.!?;]|\s*$)", re.I)
+    lead = re.compile(rf"(?:^|[.!?;,:])\s*{statement}\s*(?:[:,=]\s*)?$", re.I)
+    tail = re.compile(rf"^\s*(?:,\s*)?{statement}(?=\s*[.!?;]|\s*$)", re.I)
     sound_adv = (
         rf"(?:{_AUTO_MODIFIER}|never|soon|seldom|already|no\s+longer|just|only|even)"
         if bound else rf"(?:{_AUTO_MODIFIER}|never|soon)"
@@ -10354,8 +10356,8 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
             rf"^\s+{location}(?:\s+{location}){{0,2}}(?=\s*(?:[.!?;,]|$)|"
             r"\s+(?:but|and|until|as|while|when|before|after|where|though|because)\b)", re.I)
         inverted = re.compile(
-            rf"^\s*,?\s*(?P<verb>reads?){manner_part}\s+"
-            rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?=\s*[.!?;]|\s*$)", re.I)
+            rf"^\s*(?:,\s*)?(?P<verb>reads?){manner_part}\s+"
+            rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?:(?<!\s)|(?!\s))(?=\s*[.!?;]|\s*$)", re.I)
     return _AutoReadingGrammar(lead, tail, subject, sound, inverted, audible_location)
 
 
@@ -12341,8 +12343,8 @@ def _get_auto_sound_role(tail, policy):
 
 def _compile_auto_reporting_clauses(subject, attachment, location, *, inverted=None):
     subject_verb = rf"(?P<subject>{subject}){attachment}{_AUTO_ADVERBS}\s+{_AUTO_TAG_VERB}"
-    lead = rf"\b{subject_verb}{_AUTO_ADVERBS}(?:\s+{location})?\s*[:,]?\s*$"
-    tail = (rf"^\s*[,;:]?\s*(?:{subject_verb}{_AUTO_ADVERBS}|"
+    lead = rf"\b{subject_verb}{_AUTO_ADVERBS}(?:\s+{location})?\s*(?:[:,]\s*)?$"
+    tail = (rf"^\s*(?:[,;:]\s*)?(?:{subject_verb}{_AUTO_ADVERBS}|"
             rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject}){_AUTO_ADVERBS})"
             rf"(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
     return re.compile(lead), re.compile(tail)
@@ -12974,12 +12976,12 @@ _LOCAL_DEICTIC_LABELED_OBJECT_RE = re.compile(
     re.IGNORECASE,
 )
 _LOCAL_GLOSSED_OBJECT_RE = re.compile(
-    rf"\b(?P<term>{_EVIDENCE_WORD_PAT})\s*"
-    r"(?:,?\s*which\s+(?:means|denotes|signifies|translates\s+(?:as|to))\s+|"
+    rf"\b(?P<term>{_EVIDENCE_WORD_PAT})"
+    r"(?:\s*(?:,\s*)?which\s+(?:means|denotes|signifies|translates\s+(?:as|to))\s+|"
     r"\s+(?:means|denotes|signifies|translates\s+(?:as|to))\s+|"
     rf"\s+(?:is|was)\s+(?:(?:only|just|merely|simply)\s+)?(?:a|an|the)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,3}}|"
-    rf",\s+(?:a|an|the)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,3}}|"
-    rf"\(\s*(?:(?:a|an|the)\s+)?(?:{_EVIDENCE_WORD_PAT}\s+){{0,3}})"
+    rf"\s*,\s+(?:a|an|the)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,3}}|"
+    rf"\s*\(\s*(?:(?:a|an|the)\s+)?(?:{_EVIDENCE_WORD_PAT}\s+){{0,3}})"
     rf"[“\"«「『'‘]?(?P<gloss>{_EVIDENCE_WORD_PAT})",
     re.IGNORECASE,
 )
@@ -13692,10 +13694,15 @@ _EPISTEMIC_POSSIBILITY_MODAL_RE = re.compile(
     r"\b(?:may|might|could(?!['’]t\b|\s+(?:not|never)\b))\b",
     re.IGNORECASE,
 )
+# `.+` after `\s+`: it starts at the first word of the line, not at each space of a
+# long run. A run at the end of the text leaves its last space (#3807).
+_REST_OF_LINE = r"(?:\S.*|.)"
+# A line has one place where `before` can start, and a run of spaces has one place where
+# `before` can end. The text never starts with a space: the caller strips it (#3807).
 _RELATIVE_SOURCE_CLAUSE_RE = re.compile(
-    r"(?P<before>.+?)(?:,\s*|\s+)"
+    r"(?m:^)(?P<before>.+?)(?:,\s*|(?<!\s)\s+)"
     r"(?P<prep>from|by|over|through|on|in)\s+(?P<rel>which|whom)\s+"
-    r"(?P<body>.+)$",
+    rf"(?P<body>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
 _RELATIVE_SOURCE_BODY_RE = re.compile(
@@ -13801,7 +13808,7 @@ _PICTURED_QUOTE = re.compile(
     re.IGNORECASE,
 )
 _HEARER_FOR_ADJUNCT_RE = re.compile(
-    rf",?\s+for\s+{_SOURCE_ARGUMENT}\s+to\s+(?:hear|listen(?:\s+to)?|read|see|watch)$",
+    rf"(?:,|(?<!\s))\s+for\s+{_SOURCE_ARGUMENT}\s+to\s+(?:hear|listen(?:\s+to)?|read|see|watch)$",
     re.IGNORECASE,
 )
 _LIVE_SPEECH_OR_OVERRIDE_RE = re.compile(
@@ -14340,30 +14347,35 @@ _SHUTDOWN_MANNER = (
     r"permanently|positively|promptly|quickly|quietly|since|slowly|successfully|suddenly|temporarily|then|"
     r"unambiguously|undoubtedly|unequivocally)\s+)*"
 )
+# Long runs of spaces in the patterns below (#3926). `.+?` before a gap can stop at each
+# space of a run, but the first one settles what follows the run. After `\s+`, an operand
+# starts at the first word: only a run with no word after it leaves a space for the operand.
+_TO_GAP = r"(?:(?<!\s)|(?<=\A.))"
+_WORDS_TO_GAP = r"(?:\S.*?(?<!\s)|[^\S\n](?=\n*\s\S))"
 _SHUTDOWN_PASSIVE = re.compile(
-    rf"(?P<target>.+?)(?:\s+(?:is|was|got|(?:has|had)\s+{_SHUTDOWN_MANNER}been)|['’]s\s+(?:{_SHUTDOWN_MANNER}been)?)\s*"
+    rf"(?P<target>.+?)(?:{_TO_GAP}\s+(?:is|was|got|(?:has|had)\s+{_SHUTDOWN_MANNER}been)\s*|['’]s\s+(?:{_SHUTDOWN_MANNER}been\s*)?)"
     rf"{_SHUTDOWN_MANNER}(?:silenced|muted|unplugged|disconnected|stopped|(?:switched|turned|shut|powered)\s+off)", re.I,
 )
 _SHUTDOWN_ACTIVE = re.compile(
-    rf"(?P<actor>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:{_SHUTDOWN_VERB}\s+(?P<object>.+)"
-    rf"|{_POWER_VERB}\s+(?:off\s+(?P<after>.+)|(?P<before>.+)\s+off))", re.I,
+    rf"(?P<actor>.+?){_TO_GAP}\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:{_SHUTDOWN_VERB}\s+(?P<object>{_REST_OF_LINE})"
+    rf"|{_POWER_VERB}\s+(?:off\s+(?P<after>{_REST_OF_LINE})|(?P<before>\S.*|[^\S\n](?=\n*\s\S))(?:\n\s*|\s)off))", re.I,
 )
 _DEVICE_STOPPED = re.compile(
-    rf"(?P<target>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
+    rf"(?P<target>.+?){_TO_GAP}\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
 )
-_SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
+_SPEAKING_STEP = re.compile(rf"(?P<actor>.+?){_TO_GAP}\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
 # A room modifier can distinguish devices with the same head noun.
 _DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "gallery", "kitchen", "library", "lobby"})
 _DEVICE_PLACE = rf"{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}}"
-_DEVICE_IN_PLACE = re.compile(rf"(?P<device>.+?)\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
+_DEVICE_IN_PLACE = re.compile(rf"(?P<device>.+?){_TO_GAP}\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
 # Prefer the shortest complete origin before the directional phrase.
 # "back into" starts the direction, whereas "back room into" finishes the room.
 _DEVICE_ORIGIN = _DEVICE_PLACE + "?"
 _DEVICE_TRANSPORT = r"(?:moved|carried|wheeled|rolled|transported|transferred|relocated|brought)"
 _DEVICE_MOVE = re.compile(
-    rf"(?:(?P<subject>.+?)\s+(?:is|was|has\s+been|had\s+been)\s+(?:{_DEVICE_TRANSPORT}|taken)|"
-    rf"(?P<agent>.+?)\s+(?:{_DEVICE_TRANSPORT}|moves?|carr(?:y|ies)|wheels?|rolls?|transports?|"
-    rf"transfers?|relocates?|brings?|takes?|took)\s+(?P<object>.+?))"
+    rf"(?:(?P<subject>.+?){_TO_GAP}\s+(?:is|was|has\s+been|had\s+been)\s+(?:{_DEVICE_TRANSPORT}|taken)|"
+    rf"(?P<agent>.+?){_TO_GAP}\s+(?:{_DEVICE_TRANSPORT}|moves?|carr(?:y|ies)|wheels?|rolls?|transports?|"
+    rf"transfers?|relocates?|brings?|takes?|took)\s+(?P<object>{_WORDS_TO_GAP}))"
     rf"\s+(?:from\s+the\s+(?P<origin>{_DEVICE_ORIGIN})\s+)?(?:back\s+)?(?:into|to)\s+the\s+(?P<place>{_DEVICE_PLACE})",
     re.I,
 )
@@ -14375,7 +14387,7 @@ _RESTART_AUXILIARY = (
     r"cannot|can['’]t|won['’]t)\s+(?:have\s+)?|(?P<asserted_aux>does|did|has|had)\s+)?"
 )
 _DEVICE_RESUMED = re.compile(
-    rf"(?P<target>.+?)\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}"
+    rf"(?P<target>.+?){_TO_GAP}\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}"
     r"(?:(?:resume[sd]?|start(?:s|ed)?|began|begins?|begun)\s+"
     r"(?:(?:playing|to\s+play)(?:\s+again)?|again)|(?:came|comes?)\s+back\s+on|"
     r"(?:was|is|(?P<nonfinite>be|been))\s+(?:(?P<passive_negative>not|never)\s+)?"
@@ -14383,8 +14395,8 @@ _DEVICE_RESUMED = re.compile(
     r"(?:switched|turned)\s+on\s+again|switched\s+back\s+on|turned\s+back\s+on))", re.I,
 )
 _DEVICE_RESTART_ACTIVE = re.compile(
-    rf"(?P<actor>.+?)\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}(?:(?:unmute[sd]?|restart(?:ed|s)?)\s+(?P<object>.+)"
-    r"|(?:switch(?:ed|es)?|turn(?:ed|s)?)\s+(?:(?P<before>.+?)\s+back\s+on|back\s+on\s+(?P<after>.+)))", re.I,
+    rf"(?P<actor>.+?){_TO_GAP}\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}(?:(?:unmute[sd]?|restart(?:ed|s)?)\s+(?P<object>{_REST_OF_LINE})"
+    rf"|(?:switch(?:ed|es)?|turn(?:ed|s)?)\s+(?:(?P<before>{_WORDS_TO_GAP})\s+back\s+on|back\s+on\s+(?P<after>{_REST_OF_LINE})))", re.I,
 )
 # A stated intention to speak is only prospective. Its actor can still
 # withdraw it: silence, a negated speech act or a change of mind.
@@ -14889,11 +14901,11 @@ _EXPLICIT_CLAUSE_SUBJECT_START_RE = re.compile(
 )
 _QUOTE_CONTENT_NP_START_RE = re.compile(rf"^{_QUOTE_CONTENT_NP}\b", re.IGNORECASE)
 _TRAILING_CONCESSION_RE = re.compile(
-    r",?\s+\b(?P<conj>although|though|even\s+though)\b\s+(?P<tail>.+)$",
+    rf"(?:,|(?<!\s))\s+\b(?P<conj>although|though|even\s+though)\b\s+(?P<tail>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
 _TRAILING_COORD_RE = re.compile(
-    r"(?:,?\s+\b(?P<conj>while|as|and)\b|,\s*then)\s+(?P<tail>.+)$",
+    rf"(?:(?:,|(?<!\s))\s+\b(?P<conj>while|as|and)\b|,\s*then)\s+(?P<tail>{_REST_OF_LINE})$",
     re.IGNORECASE,
 )
 _SUBJECT_MODAL_RE = re.compile(
@@ -15362,7 +15374,7 @@ def _get_device_antecedent(statement, offset, owners, preceding):
     # An oblique phrase or purpose infinitive does not introduce the
     # subject of the following naming clause.
     matrix = _SOURCE_PREP_BOUNDARY_RE.split(statement, 1)[0].rstrip()
-    obj = re.search(r"\s+(?:the|an?|this|that|another)\s+(\w+)$", matrix, re.I)
+    obj = re.search(r"(?<!\s)\s+(?:the|an?|this|that|another)\s+(\w+)$", matrix, re.I)
     return (_get_device_owner(matrix, obj.start(1), obj[1], offset, owners, preceding) if obj else None), True
 
 
@@ -16823,7 +16835,7 @@ def _get_live_override_actor(sentence, full_context, *, before_delivery=False):
     return last_override
 
 
-_SOURCE_CONTRAST_RE = re.compile(r",?\s*\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", re.I)
+_SOURCE_CONTRAST_RE = re.compile(r"(?:,\s*|(?<!\s)\s+|)\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", re.I)
 _DREAM_SETTING_RE = re.compile(r"\bin\s+(?:a|the|my|your|his|her|our|their)\s+(?:dreams?|nightmares?)\b", re.I)
 
 
