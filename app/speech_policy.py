@@ -240,16 +240,21 @@ _CONTEXT_CHARS = 64
 # Outside the dashes of "──No──", these marks belong to speech. Inside them, a comma does.
 _SPEECH_MARKS = STOP_MARKS + "\"'“”‘’«»„‚‹›「」『』"
 _COMMA_RE = re.compile("[,;!?…，、；。！？]")
-_NUMBER_RE = re.compile(r"\d|第[一二三四五六七八九十百千]")
+_NUMERALS = r"\d〇零一二三四五六七八九十百千两兩"
+_NUMBER_RE = re.compile(rf"\d|第[{_NUMERALS}]")
 # "3.", "III.", "Chapter 3." and "第三章。" are titles. "Not I." and "第二天他就走了。" are speech.
-_NUMBERED_TITLE_RE = re.compile(r"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{2,}|第[\d〇零一二三四五六七八九十百千两兩]+\w)|[IVXLC])[.。]")
+_NUMBERED_TITLE_RE = re.compile(rf"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{{2,}}|第[{_NUMERALS}]+\w)|[IVXLC])[.。]")
 _EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
 _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
 # What sets a star or an underscore off from the text: a space, a sign, or a bracket around it alone, as in "* 3 *",
 # "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
-_FRAME_SIGN = rf"[-~～〜=+:|]|{_EMOJI}|{_SIGN}"
-_FRAME_START_RE = re.compile(rf"{_FRAME_SIGN}|[)\]}}>】]|[—–]*\s")
-_FRAME_END_RE = re.compile(rf"(?:{_FRAME_SIGN}|[(\[{{<【]|\s[—–]*)$")
+# The range holds drawn signs such as "═", "♥" and "❖", but no music note: "*♪ La la! ♪*" is a song.
+_FRAME_SIGN = rf"[-~～〜=+:|\u2500-\u2668\u2670-\u27BF]|{_EMOJI}|{_SIGN}"
+_FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|[—–]*\s")
+_FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s[—–]*)$")
+# Italics have none of these at both ends: "*.*" and "* *", "°*°", "****". But "*“_Emma!_”*" and "(*(Emma!)*)" are italics.
+_ENCLOSING = "\"'“”‘’«»„‚‹›「」『』" + r"()\[\]{}<>（）［］【】《》〈〉"
+_ORNAMENT_RE = re.compile(rf"[*_][^\w*_{_ENCLOSING}]+[*_]|([^\w\s*_{_ENCLOSING}])[*_]+\1|([*_])\2{{3}}")
 
 
 def _is_dash_run(run):
@@ -285,11 +290,13 @@ def _get_title_signs(line):
         return ()
     first, last = runs[0], runs[-1]
     around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
-    if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
-            or first[2][-1] in "*_" and not _FRAME_START_RE.match(title)
-            or last[2][0] in "*_" and not _FRAME_END_RE.search(title)):
+    if any(char.isalnum() or char in _SPEECH_MARKS for char in around):
         return ()
     letters = [index for index, char in enumerate(line) if char.isalnum()]
+    is_set_off = all(map(_ORNAMENT_RE.search, (line[:letters[0]], line[letters[-1] + 1:])))
+    if not is_set_off and (first[2][-1] in "*_" and not _FRAME_START_RE.match(title)
+                           or last[2][0] in "*_" and not _FRAME_END_RE.search(title)):
+        return ()
     return tuple(run.start(2) for run in every_run if not letters[0] < run.start(2) < letters[-1])
 
 
@@ -327,6 +334,10 @@ def _get_sign_reading(line, run, title_signs):
     if is_dash:
         is_divider = is_row and is_free_before and is_free_after and is_between and not is_joined
     elif is_mark:
+        # In "_No!_ * * * _Yes!_" the outer marks belong to the italics, and the row between them is free.
+        parts = signs.split()
+        if len("".join(parts[not is_free_before:len(parts) - (not is_free_after)])) > 2:
+            is_free_before = is_free_after = True
         # "He left.***" closes nothing. "_**" and "**He said *stop!***" close marks that opened at different places.
         is_closing = (not is_row or "*" in signs and "_" in signs
                       or _has_opener(line, signs, run.start(2)) or _has_opener(line, signs[0], run.start(2)))
@@ -355,7 +366,7 @@ def get_inline_sign_text(text):
     for line in text.splitlines(keepends=True):
         letters = [char for char in line if char.isalnum()]
         if any(char not in "ﾞﾟ" for char in letters):  # "*:･ﾟ✧" holds no word
-            title_signs = _get_title_dashes(line) + _get_title_signs(line)
+            title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}
 
             def get_text(run, line=line, title_signs=title_signs):
                 reading = _get_sign_reading(line, run, title_signs)

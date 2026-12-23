@@ -256,6 +256,31 @@ class SignContextTests(unittest.TestCase):
                 self.assertLessEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
                 self.assertIsNone(pauses[-1])
 
+    def test_an_ornament_with_stars_makes_a_frame(self):
+        frames = [f"{sign}*{sign} {{}} {sign}*{sign}" for sign in "°^#/✿♥═・"] + [f"*{sign}* {{}} *{sign}*" for sign in ".^✿—–/"]
+        frames += ["*.*.* {} *.*.*", "*.*{}*.*", "*...* {} *...*", "*. . .* {} *. . .*", "_._ {} _._", "*—*—* {} *—*—*", "**❖ {} ❖**",
+                   "*♡{}♡*", "**═══ {} ═══**", "*.: {} :.*", "****“{}”****", "____[{}]____", "* * *“{}”* * *", "*** *“{}”* ***", "* *“{}”* *"]
+        for frame in frames:
+            with self.subTest(frame=frame):
+                takes = get_takes(f"He left.\n{frame.format('The Gate')}\nShe stayed.")
+                self.assertEqual([EXPLICIT_SILENCE_MS] * 2, [pause for _, pause in takes if pause])
+                self.assertEqual("She stayed.", takes[-1][0][-11:])
+
+    def test_a_row_of_stars_beside_italics_stays_a_scene_break(self):
+        for text in ("He cried _No!_ * * * She left.", "He cried *No!* *** She left.", "_No!_ * * * _“Yes!”_", "*“No!”* * * * *“Yes!”*", "**“No!”** *** **“Yes!”**",
+                     "He left. * * * *“Yes!”*", "_No!_ * * *\nShe left.", "He left.\n* * * _“Yes!”_"):
+            with self.subTest(text=text):
+                self.assertEqual([EXPLICIT_SILENCE_MS, None], [pause for _, pause in get_takes(text)])
+        for text in ("He cried *No!* * She left.", "_No!_ * * She left.", "*“No!”* *“Yes!”*", "**“No!”** **“Yes!”**", "“No!” ***“Yes!”***", "“No!” ** *“Yes!”*"):
+            with self.subTest(text=text):  # one or two marks beside the italics are no row
+                self.assertEqual([None], [pause for _, pause in get_takes(text)])
+
+    def test_quotation_marks_and_brackets_between_stars_open_italics(self):
+        for text in ("*”_Emma!_”*", "*°_Emma!_*", "/*…Emma!…*/", "~*“Emma!”*~", "°*° Emma!*", "*Emma! °*°", "* *“Emma!”*", "__**“Emma!”**__", "***_“Emma!”_***", "*“_Emma!_”*", "_(“*Emma!*”)_", "**“*Emma!*”**", "*'_Emma!_'*", '*"_Emma!_"*', "(*(Emma!)*)", "[_[Emma!]_]", "<*<Emma!>*>",
+                     "***“Emma!”***", "*♥ Emma!*", "*Emma! ♥*", "*.No!.*", "°*“Emma!”*", "*.*“Emma!”*", "*“Emma!”*.*", "****“Emma!”*", "*“Emma!”****", "*“Emma!” °*° No! °*°", "°*° Emma! °*° No!*"):
+            with self.subTest(text=text):
+                self.assertNotIn(EXPLICIT_SILENCE_MS, [pause for _, pause in get_takes(f"He left.\n{text}\nShe stayed.")])
+
     def test_every_sign_in_a_frame_is_left_out_of_the_title(self):
         for frame in ("*-* {} *-*", "─*─ {} ─*─", "◆─◆ {} ◆─◆"):
             with self.subTest(frame=frame):
@@ -275,7 +300,7 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual([EXPLICIT_SILENCE_MS, None], [pause for _, pause in get_takes(f"He left.\n{text}\nShe stayed.")])
 
     def test_a_numbered_title_with_a_stop_keeps_its_pauses(self):
-        for title in ("3.", "III.", "I.", "Chapter 3.", "CHAPTER III.", "第三章。", "Глава 3."):
+        for title in ("3.", "III.", "I.", "Chapter 3.", "CHAPTER III.", "第三章。", "第12章。", "第十二章。", "第一百〇三章。", "第千零一夜。", "第两百回。", "第兩百回。", "Глава 3."):
             for frame in ("──{}──", "― {} ―"):
                 takes = get_takes(f"He left.\n{frame.format(title)}\nShe stayed.")
                 self.assertEqual(["He left.", title, "She stayed."], [take for take, _ in takes])
@@ -327,7 +352,7 @@ class SignContextTests(unittest.TestCase):
             self.assertEqual((text, True), (row["text"], row["chapter_origin"]["is_heading"]), title)
 
     def test_a_very_long_line_is_read_in_one_pass(self):
-        lines = ["a ─ b *, " * 12000, "◆." * 50000, "He.*** " * 14000, " " * 60000 + "x", "─ x " * 25000]
+        lines = ["a ─ b *, " * 12000, "◆." * 50000, "He.*** " * 14000, " " * 60000 + "x", "─ x " * 25000, "─*" * 25000 + " x " + "*─" * 25000]
         started = time.perf_counter()
         for line in lines:
             get_inline_sign_text(line)
