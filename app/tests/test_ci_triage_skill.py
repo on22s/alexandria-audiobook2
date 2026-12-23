@@ -46,7 +46,7 @@ class JobFailureParsingTests(unittest.TestCase):
             "FAIL: test_seed (tests.test_b.B) (seed=-1, speaker='GROUP')",
             DASH, "AssertionError: second subtest detail is not used",
             SEP,
-            "ERROR: test_preview (tests.test_c.C)",
+            "ERROR: test_preview (tests.test_c.C.test_preview)",  # Python 3.11 and later
             DASH, "TypeError: preview() got an unexpected keyword argument 'preview_path'",
             DASH, "Ran 3173 tests in 666.563s", "", "FAILED (failures=6, errors=5)",
             "ValueError: a later stray line outside any block")

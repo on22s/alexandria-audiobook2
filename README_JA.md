@@ -60,6 +60,8 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 | Apple Silicon | macOS | CPU のみ | `auto` では CPU を使います。MPS も明示的に選べますが、M4 では遅く精度も落ちました（#1650）。whisper.cpp は Metal でビルド |
 | Intel | macOS | CPU のみ | 音声生成は CPU で実行 |
 
+開発とテストは、AMD の GPU を搭載した Linux で行っています。NVIDIA の GPU を搭載した Windows 環境で起きる不具合も修正しています。それ以外の環境については、その環境をお持ちの方の協力が必要です。環境ごとにパソコンを用意する費用がないためです。うまく動かない場合は、OS、GPU、操作手順、エラーメッセージの全文を添えて [issue を作成](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)してください。その際、個人情報、書籍の本文、ファイルのパスは事前に削除してください。デバッグへの協力方法は[ステータスページ](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英語）で説明しています。
+
 ## インストール
 
 ### A：Pinokio（推奨）

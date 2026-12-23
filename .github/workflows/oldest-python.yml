@@ -1,0 +1,39 @@
+name: oldest Python tests
+
+# All jobs of tests.yml on Python 3.10, the oldest version that the app supports.
+# The usual run is on 3.14, which new installations get. No run covers 3.12,
+# which Intel Macs get. A pull request runs these jobs only when it touches what
+# an interpreter change depends on; main always runs them.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/tests.yml
+      - .github/workflows/oldest-python.yml
+      - app/requirements*.txt
+      - app/constraints-fastapi.txt
+      - install.js
+      - python_environment.js
+      - torch.js
+      - app/loaded_module_code.py
+      - app/windows_file_identity.py
+      - app/take_code_identity.py
+      - app/review_startup.py
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push covers the older one, so only the newest run on a branch goes on.
+# On main the current run finishes first. Frequent merges would stop every run.
+concurrency:
+  group: oldest-python-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  oldest-python:
+    uses: ./.github/workflows/tests.yml
+    with:
+      python_version: "3.10"
