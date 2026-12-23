@@ -12719,6 +12719,7 @@
     "tests.test_local_ui_assets.LocalUiAssetTests.test_all_referenced_fonts_and_pinned_provenance_files_are_delivered"
     , "tests.test_local_ui_assets.LocalUiAssetTests.test_notices_name_each_library_of_the_page_with_its_version_and_licence"
     , "tests.test_local_ui_assets.LocalUiAssetTests.test_page_dependencies_are_local_and_integrity_matches_served_bytes"
+    , "tests.test_local_ui_assets.LocalUiAssetTests.test_vendored_marked_fixes_tab_tables_image_alt_and_quadratic_hangs"
   ]
   , "test_local_unit_shards": [
     "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_change_during_the_git_call_is_not_stored"
