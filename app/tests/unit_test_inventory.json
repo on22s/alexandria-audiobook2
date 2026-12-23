@@ -13412,8 +13412,8 @@
   , "test_merge_group_workflows": [
     "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_every_pr_workflow_also_runs_for_merge_groups"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_matrix_checks_have_unambiguous_names"
-    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_python_3_14_runs_every_job_with_its_own_python"
     , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_queue_checkouts_use_the_event_ref_and_hints_use_its_base"
+    , "tests.test_merge_group_workflows.MergeGroupWorkflowTests.test_the_oldest_python_runs_every_job_too"
   ]
   , "test_merge_integrity": [
     "tests.test_merge_integrity.MergeIntegrityAdmission.test_active_binding_catches_replaced_saved_script_without_blocking_editor_diffs"
