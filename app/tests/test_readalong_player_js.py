@@ -57,6 +57,7 @@ from pathlib import Path
 STUBS = r"""
 var _NodeCrypto = require('crypto');
 var _realSetTimeout = require('timers').setTimeout;
+var _realClearTimeout = require('timers').clearTimeout;
 var _pendingTimers = [];
 var setTimeout = function(fn, ms) { _pendingTimers.push(fn); return _pendingTimers.length; };
 function _flushTimers() { var fns = _pendingTimers.splice(0); for (var i = 0; i < fns.length; i++) { fns[i](); } }
@@ -68,9 +69,21 @@ var URL = {
   revokeObjectURL: function(u) { _revokedUrls.push(u); }
 };
 var Blob = function(parts, opts) { this.parts = parts || []; this.type = (opts && opts.type) || ''; };
-var _windowCrypto = _NodeCrypto.webcrypto;
+var _rawWebCrypto = _NodeCrypto.webcrypto;
+var _pendingDigests = new Set();
+var _wrappedSubtle = {
+  digest: function() {
+    var promise = _rawWebCrypto.subtle.digest.apply(_rawWebCrypto.subtle, arguments);
+    var tracked = Promise.resolve(promise);
+    _pendingDigests.add(tracked);
+    tracked.then(function() { _pendingDigests.delete(tracked); }, function() { _pendingDigests.delete(tracked); });
+    return promise;
+  }
+};
+var _windowCrypto = { subtle: _wrappedSubtle };
 var window = { crypto: _windowCrypto };
-global.crypto = _windowCrypto;
+var crypto = _windowCrypto;
+Object.defineProperty(global, 'crypto', { value: _windowCrypto, writable: true, configurable: true });
 function _makeClassList(classSet) {
   return {
     toggle: function(name, force) {
@@ -188,12 +201,35 @@ var File = function() {};
 
 HELPERS = r"""
 function ok(cond, msg) { if (!cond) { console.error('FAIL: ' + msg); process.exit(1); } }
-function flush() {
-  return new Promise(function(r) { _realSetTimeout(r, 0); }).then(function() {
-    return new Promise(function(r) { _realSetTimeout(r, 0); });
-  }).then(function() {
-    return new Promise(function(r) { _realSetTimeout(r, 0); });
-  });
+function _nextTurn() {
+  return new Promise(function(r) { _realSetTimeout(r, 0); });
+}
+async function flush() {
+  var deadline = Date.now() + 15000;
+  for (var pass = 0; pass < 3; pass++) {
+    await _nextTurn();
+    while (_pendingDigests.size > 0) {
+      var remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error('flush timed out waiting for subtle.digest');
+      }
+      var batch = Array.from(_pendingDigests);
+      var timerId;
+      try {
+        await Promise.race([
+          Promise.all(batch.map(function(p) { return p.then(function() {}, function() {}); })),
+          new Promise(function(_, rej) {
+            timerId = _realSetTimeout(function() {
+              rej(new Error('flush timed out waiting for subtle.digest'));
+            }, remaining);
+          })
+        ]);
+      } finally {
+        _realClearTimeout(timerId);
+      }
+      await _nextTurn();
+    }
+  }
 }
 function shaHex(str) { return _NodeCrypto.createHash('sha256').update(str).digest('hex'); }
 function makeDeferred() {
