@@ -117,6 +117,23 @@ class SummaryTest(unittest.TestCase):
     def test_no_per_line_data_means_no_summary(self):
         self.assertIsNone(st.get_speaker_trait_summary([{"speaker": "X", "text": "hi"}]))
 
+    def test_noisy_or_missing_other_trait_does_not_block_settling(self):
+        later = ([_line("male", "adult")] * 9 + [_line("male", "teen")]) * 3
+        for opening_gender in ("unknown", "female"):
+            with self.subTest(opening_gender=opening_gender):
+                lines = [_line(opening_gender, "adult")] * st.PERSIST_LINES + later
+                summary = st.get_speaker_trait_summary(lines)
+                self.assertEqual({"gender": "male", "age_group": "adult"}, summary["current"])
+                self.assertEqual("male, adult", st.get_established_traits(lines)["X"])
+        alternating_gender = [_line("male", "adult"), _line("female", "adult")] * 10
+        age_from_alt = st.get_speaker_trait_summary(
+            [_line("male", "child")] * st.PERSIST_LINES + alternating_gender)
+        self.assertEqual({"gender": "male", "age_group": "adult"}, age_from_alt["current"])
+        with_unknown_age = ([_line("male", "adult")] * 8 + [_line("male", "unknown")]) * 2
+        age_with_unknown = st.get_speaker_trait_summary(
+            [_line("male", "child")] * st.PERSIST_LINES + with_unknown_age)
+        self.assertEqual({"gender": "male", "age_group": "adult"}, age_with_unknown["current"])
+
 
 class PromptTest(unittest.TestCase):
     def test_off_sends_the_builtin(self):

@@ -16173,6 +16173,11 @@
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_split_review_reasons"
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
   ]
+  , "test_property_speaker_traits": [
+    "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_ages_never_block_gender_settling"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_genders_and_unknown_ages_never_block_age_settling"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_property_tests_use_the_shared_profile"
+  ]
   , "test_property_speech_punctuation": [
     "tests.test_property_speech_punctuation.ClosingMarkTests.test_quotes_never_decide_whether_a_full_stop_is_added"
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_long_line_is_never_cut_after_the_point"
@@ -21952,6 +21957,7 @@
     , "tests.test_speaker_traits.SummaryTest.test_children_get_no_age_anchor_adults_and_teens_do"
     , "tests.test_speaker_traits.SummaryTest.test_established_traits_are_the_settled_current_state"
     , "tests.test_speaker_traits.SummaryTest.test_no_per_line_data_means_no_summary"
+    , "tests.test_speaker_traits.SummaryTest.test_noisy_or_missing_other_trait_does_not_block_settling"
     , "tests.test_speaker_traits.SummaryTest.test_persistent_known_traits_fill_initial_unknowns_without_accepting_short_noise"
     , "tests.test_speaker_traits.SummaryTest.test_stray_labels_never_become_a_state"
     , "tests.test_speaker_traits.SummaryTest.test_unknowns_do_not_break_or_start_states"
