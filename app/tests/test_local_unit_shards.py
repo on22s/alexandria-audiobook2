@@ -47,6 +47,7 @@ class LocalAggregationTests(unittest.TestCase):
             self.assertIn('EbookLib==0.20 (installed: missing)', errors)
             self.assertTrue(any('beautifulsoup4==' in error for error in errors))
             self.assertTrue(any('uv==' in error for error in errors))
+            self.assertTrue(any(error.startswith('gradio==') for error in errors))
             with self.assertRaisesRegex(RuntimeError, 'Unit test dependencies unavailable:.*EbookLib'):
                 self.local.run_local_unit_tests(APP.parent, workers=2)
         start.assert_not_called()

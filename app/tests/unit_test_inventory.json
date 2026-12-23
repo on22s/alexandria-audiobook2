@@ -4626,7 +4626,7 @@
   , "test_colab_installation": [
     "tests.test_colab_installation.ColabInstallationTests.test_cleanup_error_does_not_replace_the_original_output_error"
     , "tests.test_colab_installation.ColabInstallationTests.test_existing_checkout_updates_before_installing"
-    , "tests.test_colab_installation.ColabInstallationTests.test_fresh_clone_installs_one_joint_requirement_set_in_kernel_python"
+    , "tests.test_colab_installation.ColabInstallationTests.test_fresh_clone_installs_the_requirements_then_qwen_tts_alone_in_kernel_python"
     , "tests.test_colab_installation.ColabInstallationTests.test_git_failure_stops_before_pip_and_completion"
     , "tests.test_colab_installation.ColabInstallationTests.test_interrupt_kills_and_reaps_the_running_child"
     , "tests.test_colab_installation.ColabInstallationTests.test_pip_failure_is_not_followed_by_other_installs_or_success"
@@ -16951,6 +16951,16 @@
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_touching_timestamp_bins_use_worker_frame_arithmetic"
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_valid_windows_pass"
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_wrong_char_scope_fails"
+  ]
+  , "test_qwen_tts_without_gradio": [
+    "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_only_python_310_keeps_the_older_pillow"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_readmes_install_the_requirements_first_and_remove_gradio_on_an_update"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_requirements_name_what_qwen_tts_needs_except_gradio"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_the_app_never_imports_what_only_the_test_server_needs"
+    , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_every_workflow_installs_it_after_the_other_packages_and_without_dependencies"
+    , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_nothing_that_the_server_needs_is_missing"
+    , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_the_local_run_names_both_commands"
   ]
   , "test_qwen_worker": [
     "tests.test_qwen_worker.RunAlignmentTests.test_cancel_before_start_launches_nothing"
