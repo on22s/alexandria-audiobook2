@@ -41,6 +41,17 @@ class NumberedChapterBoundariesTests(unittest.TestCase):
                                  manager._chapter_groups(chunks, False))
                 self.assertEqual(before, rows)
 
+    def test_an_export_refuses_rows_that_moved_or_were_read_again(self):
+        manager = ProjectManager.__new__(ProjectManager)
+        book = group_into_chunks(get_script())
+        first, second, third, fourth = book
+        self.assertEqual([(0, "CHAPTER I.", 0, 0, 1), (1, "CHAPTER II.", 1, 2, 0)],
+                         manager._get_book_chapter_groups(book, [first, third, fourth], False))
+        self.assertEqual([], manager._get_book_chapter_groups(book, [], False))
+        for rows in ([third, first], [first, first], [first, third, second], [first, dict(second)]):
+            with self.subTest(rows=[row["text"] for row in rows]), self.assertRaisesRegex(ValueError, "Chapter rows changed"):
+                manager._get_book_chapter_groups(book, rows, False)
+
     def test_embedded_heading_lines_preserve_source_rows_context_and_pause(self):
         text = "Before.\r\n\r\nCHAPTER II.\r\nThe next room was empty."
         rows = [{"speaker": "NARRATOR", "text": text, "instruct": "calm",

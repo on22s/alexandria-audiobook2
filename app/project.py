@@ -19,7 +19,7 @@ import gc
 import math
 import unicodedata
 import uuid
-from itertools import takewhile
+from itertools import pairwise, takewhile
 from review_startup import get_safe_error, get_safe_file_name
 from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pronunciation_context,
                            get_occurrence_pronunciation_inputs, get_pronunciation_text_digest,
@@ -3836,7 +3836,7 @@ class ProjectManager:
         """
         positions = {id(row): position for position, row in enumerate(book)}
         located = [positions.get(id(row)) for row in chunks]
-        if None in located or any(b <= a for a, b in zip(located, located[1:])):
+        if None in located or any(b <= a for a, b in pairwise(located)):
             raise ValueError("Chapter rows changed during export. Retry the export.")
         present = set(located)
         groups, cursor = [], 0

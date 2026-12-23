@@ -13693,7 +13693,8 @@
     , "tests.test_morning_chain.MorningChainTests.test_success_commits_only_each_generated_output_preserving_other_sessions_index_and_work"
   ]
   , "test_mp3_backpressure": [
-    "tests.test_mp3_backpressure.Mp3BackpressureTests.test_custom_sources_keep_legacy_compatibility_path"
+    "tests.test_mp3_backpressure.Mp3BackpressureTests.test_a_layout_with_a_missing_field_is_refused"
+    , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_custom_sources_keep_legacy_compatibility_path"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_mastering_uses_final_encoded_file_and_preserves_old_file_on_failure"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_mp3_cancel_reaps_real_encoder_tree_and_preserves_previous_output"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_pcm_artifact_matches_native_promotion_trimming_and_pause_rules"
@@ -14199,6 +14200,7 @@
   ]
   , "test_numbered_chapter_boundaries": [
     "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_a_heading_inside_an_open_single_quote_still_stays_joined"
+    , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_an_export_refuses_rows_that_moved_or_were_read_again"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_apostrophes_before_a_heading_do_not_block_the_split"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_balanced_context_away_from_heading_keeps_its_boundary"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_balanced_single_quotes_before_a_heading_still_split"
