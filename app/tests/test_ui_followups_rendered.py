@@ -99,10 +99,12 @@ def get_fixture_timeout_message(result, page_requested, exit_status, timeout):
     return prefix + f': page loaded but the fixture reported no progress stage {wait}'
 
 
-def get_browser_result(source, width, timeout=30):
+def get_browser_result(source, width, timeout=30, startup_timeout=None):
+    if startup_timeout is None:
+        startup_timeout = max(timeout, 90) if timeout > 0 else timeout
     completed = threading.Event()
     result = {}
-    state = {'page_requested': False}
+    state = {'page_requested': False, 'fixture_started_at': None}
     diagnostics = '''<script>
     window.addEventListener('error', event => {
         fetch('/results', {method: 'POST', body: JSON.stringify({error: event.message})});
@@ -126,6 +128,8 @@ def get_browser_result(source, width, timeout=30):
         def do_GET(self):
             if self.path == '/':
                 state['page_requested'] = True
+                if state['fixture_started_at'] is None:
+                    state['fixture_started_at'] = time.monotonic()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(document)))
@@ -135,6 +139,8 @@ def get_browser_result(source, width, timeout=30):
         def do_POST(self):
             if self.path == '/progress':
                 result['stage'] = self.rfile.read(int(self.headers['Content-Length'])).decode('utf-8')
+                if state['fixture_started_at'] is None:
+                    state['fixture_started_at'] = time.monotonic()
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
@@ -167,15 +173,27 @@ def get_browser_result(source, width, timeout=30):
                         start_new_session=os.name == 'posix', termination_grace=1,
                         exit_notice_path=str(exit_notice))
                     try:
-                        deadline = time.monotonic() + timeout
-                        while not completed.wait(max(0.0, min(0.25, deadline - time.monotonic()))):
+                        # Measure browser startup separately from fixture run time
+                        # so a slow headless Chromium launch does not consume the
+                        # page's own deadline (#3792).
+                        started = time.monotonic()
+                        while True:
+                            fixture_started = state['fixture_started_at']
+                            active_timeout = timeout if fixture_started is not None else startup_timeout
+                            anchor = fixture_started if fixture_started is not None else started
+                            remaining = anchor + active_timeout - time.monotonic()
+                            if completed.wait(max(0.0, min(0.25, remaining))):
+                                return result['data']
                             exit_notice_error = None
                             try:
                                 exit_status = get_browser_exit_status(browser, exit_notice)
                             except (OSError, ValueError) as error:
                                 exit_status = None
                                 exit_notice_error = error
-                            if exit_status is None and time.monotonic() < deadline:
+                            fixture_started = state['fixture_started_at']
+                            active_timeout = timeout if fixture_started is not None else startup_timeout
+                            anchor = fixture_started if fixture_started is not None else started
+                            if exit_status is None and time.monotonic() < anchor + active_timeout:
                                 continue
                             # A result already on the wire may land just as the
                             # browser exits or the deadline passes.
@@ -185,13 +203,13 @@ def get_browser_result(source, width, timeout=30):
                             diagnostics = errors.read().decode('utf-8', errors='replace')[-2000:]
                             label = ('browser stderr' if exit_status is not None
                                      else 'browser stderr (D-Bus warnings are advisory)')
+                            reported_timeout = timeout if state['fixture_started_at'] is not None else startup_timeout
                             message = get_fixture_timeout_message(
-                                result, state['page_requested'], exit_status, timeout)
+                                result, state['page_requested'], exit_status, reported_timeout)
                             if exit_notice_error is not None:
                                 message += f'; browser exit notice unavailable: {exit_notice_error}'
                             raise RuntimeError(
                                 message + '; ' + label + ': ' + diagnostics) from exit_notice_error
-                        return result['data']
                     finally:
                         try:
                             stop_owned_subprocess(browser, timeout=3, force_after_grace=True)
@@ -489,6 +507,48 @@ class RenderedUiFollowupTests(unittest.TestCase):
                 self.assertIsInstance(raised.exception.__cause__, cause)
                 stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
                 browser._alexandria_control.close.assert_called_once_with()
+
+    def test_slow_browser_startup_gets_its_own_budget_while_stalled_page_still_times_out(self):
+        for post_result in (True, False):
+            with self.subTest(post_result=post_result):
+                browser = Mock()
+                browser._alexandria_control = Mock()
+                browser.poll.return_value = None
+                worker_errors = []
+
+                def start(command, browser=browser, send_result=post_result, errors=worker_errors, **kwargs):
+                    url = command[-1]
+
+                    def delayed(target=url, send=send_result, caught=errors):
+                        try:
+                            time.sleep(0.35)
+                            with urlopen(target, timeout=5) as response:
+                                self.assertEqual(200, response.status)
+                            if send:
+                                time.sleep(0.05)
+                                request = Request(target + 'results', data=b'{"finished": true}', method='POST')
+                                with urlopen(request, timeout=5) as response:
+                                    self.assertEqual(204, response.status)
+                        except (OSError, AssertionError) as error:
+                            caught.append(error)
+
+                    threading.Thread(target=delayed, daemon=True).start()
+                    return browser
+
+                with patch(__name__ + '.find_browser', return_value='fixture-browser'), \
+                     patch(__name__ + '.start_owned_subprocess', side_effect=start), \
+                     patch(__name__ + '.stop_owned_subprocess', side_effect=lambda *a, **k: None):
+                    if post_result:
+                        self.assertEqual(
+                            {'finished': True},
+                            get_browser_result('', 500, timeout=0.2, startup_timeout=2.0),
+                        )
+                    else:
+                        with self.assertRaisesRegex(
+                                RuntimeError,
+                                r'page loaded but the fixture reported no progress stage within 0\.2s'):
+                            get_browser_result('', 500, timeout=0.2, startup_timeout=2.0)
+                self.assertEqual([], worker_errors)
 
     def test_browser_waits_for_async_fixture_completion(self):
         source = """<script>
