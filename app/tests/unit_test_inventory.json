@@ -11799,6 +11799,7 @@
     , "tests.test_junction_guards.LinkCheckTests.test_a_onedrive_folder_is_still_a_real_folder"
     , "tests.test_junction_guards.LinkCheckTests.test_the_check_sees_a_junction_and_a_symlink_and_nothing_else"
     , "tests.test_junction_guards.NativeRunnerTests.test_ci_runs_the_junction_checks_on_windows_and_other_systems_are_refused"
+    , "tests.test_junction_guards.NativeRunnerTests.test_the_junction_checks_find_their_modules_the_way_ci_starts_them"
     , "tests.test_junction_guards.PreparerTests.test_a_file_in_use_does_not_make_the_run_a_foreign_dataset"
     , "tests.test_junction_guards.PreparerTests.test_a_new_run_keeps_the_dataset_behind_its_work_folder"
     , "tests.test_junction_guards.PreparerTests.test_a_symlinked_work_folder_is_still_refused"
