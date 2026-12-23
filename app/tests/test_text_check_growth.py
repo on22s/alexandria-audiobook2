@@ -61,7 +61,7 @@ class PatternGrowthTests(GrowthCase):
         for name, pattern in patterns.items():
             for unit in units:
                 with self.subTest(pattern=name, before=before, unit=unit):
-                    self.check_growth(getattr(pattern, how), lambda n: before + unit * (n // len(unit)) + after, start)
+                    self.check_growth(getattr(pattern, how), lambda n, unit=unit: before + unit * (n // len(unit)) + after, start)
 
     def test_an_optional_mark_after_a_lead(self):
         for before, names in {'He said': ('_DIALOGUE_QUOTE_PREFIX', '_AUTO_SPEECH_LEAD', '_AUTO_GROUNDED_LEAD'),
