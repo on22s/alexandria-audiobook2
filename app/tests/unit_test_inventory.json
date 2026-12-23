@@ -7650,6 +7650,12 @@
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_text_html_wholly_hidden_book_is_refused_by_alignment"
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_well_formed_text_html_hidden_is_omitted_by_every_reader"
   ]
+  , "test_epub_import_words": [
+    "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_accessor_and_feed_only_controls"
+    , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_at_eof_preserves_trailing_words"
+    , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_hidden_element_stays_hidden"
+    , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_unclosed_ruby_stays_in_ruby"
+  ]
   , "test_epub_navigation_document": [
     "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_a_nav_only_book_whose_nav_member_is_absent_is_not_navigation_only"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_a_navigation_document_missing_from_the_archive_is_advisory"

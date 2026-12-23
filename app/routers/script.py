@@ -855,9 +855,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
         HTMLParser never synthesizes the closing tag at EOF, so a <ruby> left
         open dropped its base text even though a browser shows it (#2383).
+        Flush any trailing cut-entity text first so text held inside an open
+        ruby reaches the collector before it closes (#3759).
         This is deliberately not HTMLParser.close(): extraction keeps
         feed-only semantics for every other incomplete EOF element.
         """
+        self._finalize_pending_rcdata()
         self._flush_ruby()
 
     def on_text(self, data):
@@ -914,20 +917,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if word_seen:
                     self._scene_break_word_seen = True
 
-    def _finalize_pending_rcdata(self):
-        # html.parser buffers RCDATA that is still open at EOF and its close()
-        # intentionally will not flush it while cdata_elem is set. Finalise
-        # ONLY that buffer, through handle_data so entities are decoded once
-        # and the same dispatch applies. Without this, a readable <textarea>
-        # left open at EOF silently loses its whole suffix. Unrelated
-        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
-        # elements (title/script/style) keep their feed-only contracts.
-        if self.cdata_elem != 'textarea':
-            return
+    def _consume_pending_rawdata(self):
         pending = self.rawdata
         self.rawdata = ''
         # Python 3.14 buffers short trailing feeds in _pending instead of rawdata.
-        # A chunked feed can leave the RCDATA suffix there, so include it too;
+        # A chunked feed can leave the trailing suffix there, so include it too;
         # on older versions there is no _pending and rawdata already has it all.
         buffered = getattr(self, '_pending', None)
         if buffered:
@@ -937,9 +931,35 @@ class _HTMLTextExtractor(HtmlFlowParser):
             # consistent if a caller feeds again after a text accessor.
             if hasattr(self, '_pending_len'):
                 self._pending_len = 0
-        if pending:
-            self.handle_data(pending)
-        self.cdata_elem = None
+        return pending
+
+    def _finalize_pending_rcdata(self):
+        # html.parser buffers RCDATA that is still open at EOF and its close()
+        # intentionally will not flush it while cdata_elem is set. Finalise
+        # ONLY that buffer, through handle_data so entities are decoded once
+        # and the same dispatch applies. Without this, a readable <textarea>
+        # left open at EOF silently loses its whole suffix. Unrelated
+        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
+        # elements (title/script/style) keep their feed-only contracts.
+        if self.cdata_elem == 'textarea':
+            pending = self._consume_pending_rawdata()
+            if pending:
+                self.handle_data(pending)
+            self.cdata_elem = None
+            return
+        # #3759: HTMLParser.goahead(0) holds plain text back at EOF when it
+        # ends in a cut entity reference (e.g. "tail &am" or "tail &"). Flush
+        # only pure text (no '<' markup opener), decoding references once just
+        # as HTMLParser.goahead(1) does.
+        if self.cdata_elem is None:
+            buffered = getattr(self, '_pending', None)
+            if self.rawdata or buffered:
+                peek = self.rawdata + (''.join(buffered) if buffered else '')
+                if '&' in peek and '<' not in peek:
+                    pending = self._consume_pending_rawdata()
+                    if self.convert_charrefs and getattr(self, '_escapable', True):
+                        pending = unescape(pending)
+                    self.handle_data(pending)
 
     def _ensure_skipped_elements_closed(self):
         # Balance is validated here, in the text accessors, rather than by
