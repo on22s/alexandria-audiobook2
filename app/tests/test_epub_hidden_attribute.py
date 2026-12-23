@@ -1235,12 +1235,39 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             _load_bytes(raw_hidden)
 
         # A DOCTYPE internal subset can never contain the document body.
+        # Because <body hidden=""> makes the DTD itself invalid XML, Expat
+        # rejects the prolog before EndDoctypeDeclHandler (#3036), so both
+        # extract_epub_text and load_epub (EbookLib 0.21 keeps body.text)
+        # keep the visible text and agree on the trailing ']>' token.
         doctype_subset = (
             '<!DOCTYPE html [ <!ENTITY foo "bar"> <body hidden=""> ]>'
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Visible.</p>'
             '</body></html>')
         raw_subset = make_epub('', raw_document=doctype_subset, toc_links=[])
-        self.assertEqual('Visible.', _normalised(_load_bytes(raw_subset)))
+        expected_subset = _normalised(
+            extract_epub_text('synthetic.epub', archive_bytes=raw_subset))
+        self.assertEqual(']> Visible.', expected_subset)
+        self.assertEqual(expected_subset, _normalised(_load_bytes(raw_subset)))
+
+    def test_load_epub_omits_complete_doctype_subset_and_keeps_body_text_on_malformed_xhtml(self):
+        # A real book with a valid DOCTYPE internal subset and a malformed
+        # XHTML body (unclosed <br>) must never leak ']>' into load_epub
+        # now that EbookLib 0.21 preserves body.text (#3036, EbookLib #387).
+        valid_subset = (
+            '<!DOCTYPE html [ <!ENTITY nbsp "&#160;"> ]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<p>Line 1<br>Visible.</p></body></html>')
+        raw_valid = make_epub('', raw_document=valid_subset, toc_links=[])
+        self.assertEqual('Line 1 Visible.', _normalised(
+            extract_epub_text('synthetic.epub', archive_bytes=raw_valid)))
+        self.assertEqual('Line 1 Visible.', _normalised(_load_bytes(raw_valid)))
+
+        # Genuine leading bare body.text on malformed XHTML is preserved.
+        leading_body = (
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            'Lead text.<p>Line 1<br>Visible.</p></body></html>')
+        raw_lead = make_epub('', raw_document=leading_body, toc_links=[])
+        self.assertEqual('Lead text. Line 1 Visible.', _normalised(_load_bytes(raw_lead)))
 
     def test_hidden_body_is_a_subtree_and_keeps_visible_siblings(self):
         # Review 8 finding 1: a hidden <body> (or any hidden element) cuts

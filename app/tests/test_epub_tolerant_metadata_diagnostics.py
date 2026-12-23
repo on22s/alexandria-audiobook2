@@ -174,7 +174,7 @@ class TolerantDiagnosticReaderTests(unittest.TestCase):
 ONE_LINK = '<a href="one.xhtml">One</a>'
 ONE_ITEM = f'<ol><li>{ONE_LINK}</li></ol>'
 # A navigation document whose toc or page-list nav has no direct ``<ol>``
-# child. EbookLib 0.20 calls ``findall`` on the missing list (#2556).
+# child. EbookLib 0.21 calls ``iterchildren`` on the missing list (#2556).
 NAVS_WITHOUT_ORDERED_LIST = {
     'toc_without_ol': f'<nav epub:type="toc">{ONE_LINK}</nav>',
     'toc_ol_inside_div': f'<nav epub:type="toc"><div>{ONE_ITEM}</div></nav>',
@@ -207,7 +207,7 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
         for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
             with self.subTest(name=name):
                 path = self.write_book(nav)
-                with self.assertRaisesRegex(AttributeError, 'findall'):
+                with self.assertRaisesRegex(AttributeError, 'iterchildren'):
                     alignment.epub.read_epub(str(path), options={'ignore_ncx': True})
 
     def test_metadata_naming_recovers_the_opf_title_and_author(self):

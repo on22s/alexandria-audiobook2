@@ -18,7 +18,7 @@ silero-vad==6.2.1
 # Also in requirements-test.txt for the EPUB fixture tests; the extractor
 # comparisons in app/experiments import them directly.
 beautifulsoup4==4.15.0
-EbookLib==0.20
+EbookLib==0.21
 
 # Japanese and Chinese language tools. app/experiments/language_packages.py tells
 # a person how to install the one that is missing. requirements-test.txt repeats
