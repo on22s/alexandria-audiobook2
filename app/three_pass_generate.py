@@ -76,7 +76,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
-                          get_system_quote_analysis,
+                          get_range_reach, get_system_quote_analysis, get_undecided_speech_ranges,
                           get_earlier_quote_analysis, is_same_quote_reading, is_segment_quality_accepted,
                           validate_segment_for_controls, is_turn_after_pause,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
@@ -1755,6 +1755,35 @@ def _is_row_mark_paragraph_final_closer(chunk, row, index, predicate=None):
     return True
 
 
+def _strip_kept_speech_marks(chunk, entries, reading):
+    """-> (entries, numbers) without the outer delimiters that speech rows kept, and the numbers of those rows (#3786).
+
+    The source shows which marks are delimiters: the opener and the closer of an outer quotation, and a mark that opens
+    a later paragraph of it. An apostrophe at the edge of a row is none of them, so it stays. So do the marks of a
+    pause, which the gate compares. A row inside one pair of other marks has its own repair.
+    """
+    undecided = get_undecided_speech_ranges(reading)
+    openers, closers, get_reach = {start for start, _ in undecided}, set(), get_range_reach(undecided)
+    for start, end, reopened in reading.get("outer_quote_pairs", ()):
+        # A quotation inside a speech keeps its marks, also where the marks don't prove that speech's end.
+        if not is_nonverbal_text(chunk[start + 1:end]) and start >= get_reach(start):
+            openers.update((start, *reopened))
+            closers.add(end)
+    rows, numbers, cursor = [], set(), 0
+    for number, entry in enumerate(entries, 1):
+        text = str(entry.get("text") or "").strip()
+        at = chunk.find(text, cursor) if text else -1
+        if at >= 0:
+            cursor = at + len(text)
+            if entry.get("type") == "SPOKEN" and (text[0], text[-1]) not in PAIRED:
+                body = text[at in openers:len(text) - (cursor - 1 in closers)].strip()
+                if body != text:
+                    entry = {**entry, "text": body}
+                    numbers.add(number)
+        rows.append(entry)
+    return rows, numbers
+
+
 @apply_script_split_policy()
 def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                   label, max_retries, near_miss_sink, validate=None,
@@ -1808,6 +1837,11 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         if is_model_system_allowed(params):
             reading = get_system_quote_analysis(chunk, repaired["entries"], reading,
                                                 auto_quote_roles=policy)
+        stripped = ()
+        if policy is True:
+            repaired["entries"], stripped = _strip_kept_speech_marks(chunk, repaired["entries"], reading)
+            repaired.setdefault("changes", []).extend(
+                {"entry_number": number, "code": "stripped_dialogue_delimiters"} for number in sorted(stripped))
         spans = get_auto_quote_reply_spans(reading.get("system_masked_source", chunk), reading, policy)
         if spans and policy and matches_auto_quote_roles(
                 chunk, repaired["entries"], spans, reading.get("auto_quote_continuations", ())):
@@ -1875,12 +1909,12 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                         repaired.setdefault("changes", []).append({
                             "entry_number": number, "code": "split_mixed_quote_regions"})
                         continue
-            elif (entry.get("type") == "SPOKEN" and not nested and len(text) >= 2
+            elif (entry.get("type") == "SPOKEN" and not nested and len(text) >= 2 and number not in stripped
                   and (text[0], text[-1]) in PAIRED):
                 entry = {**entry, "text": text[1:-1]}
                 repaired.setdefault("changes", []).append({
                     "entry_number": number, "code": "stripped_dialogue_delimiters"})
-            if entry.get("type") == "SPOKEN" and reading:
+            if entry.get("type") == "SPOKEN" and reading and number not in stripped:
                 # A source boundary can supply the missing half of a quote.
                 # Remove only the visible outer delimiter; the state-aware
                 # fidelity gate still rejects wrong typing or missing words.

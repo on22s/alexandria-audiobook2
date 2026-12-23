@@ -3680,7 +3680,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         for tail, wrongs in (
             # A second speech in the closing chunk is no narration.
             ([("at the gate!’ Idris whispered. ‘Come in,’ he said.",
-               ("+at the gate!’", "-Idris whispered.", "+‘Come in,’", "-he said."))],
+               ("+at the gate!’", "-Idris whispered.", "+Come in,", "-he said."))],
              [(2, ("+at the gate!’", "-Idris whispered. ‘Come in,’ he said.")),
               (2, ("+at the gate!’", "-Idris whispered.", "-‘Come in,’", "-he said.")),
               (2, ("+at the gate!’ Idris whispered.", "+‘Come in,’", "-he said."))]),
@@ -3722,7 +3722,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved, resolutions = self.get_worker_batches(
                         chunks, good, system=style == "straight", retry=answer(rows), retry_index=at)
                     self.assertEqual(good, saved)
-                    self.assert_worker_recovery(chunks, saved, resolutions, exact=style != "bare")
+                    # A single-quoted speech is saved without its marks (#3786), so only its run controls can vouch for it.
+                    self.assert_worker_recovery(chunks, saved, resolutions,
+                                                exact=style != "bare" and "‘Come in" not in tail[0][0])
                     analyses = list(pq.iter_chunk_quote_analyses(chunks))
                     for at, rows in wrongs:
                         wrong = answer(rows)
@@ -4130,12 +4132,12 @@ class AutoQuoteGateTests(unittest.TestCase):
             chunks = ["«…", f"—» Then {left}Stay quiet.\n\n{left}Meet me", "by the old gate. Idris nodded.", f"{left}Look,{right} she said."]
             for rows in (("+by the old gate.", "-Idris nodded."), ("+by the old gate. Idris nodded.",)):
                 replies = [read_reply("+«…"), read_reply("+—»", "-Then", f"+{keep}Stay quiet.", f"+{keep}Meet me"), read_reply(*rows),
-                           read_reply("+‘Look,’" if keep else "+Look,", "-she said.")]
+                           read_reply("+Look,", "-she said.")]
                 for system in (False, True):
                     with self.subTest(left=left, rows=rows, system=system):
                         saved, resolutions = self.get_worker_batches(chunks, replies, system=system)
                         self.assertEqual(replies, saved)
-                        self.assert_worker_recovery(chunks, saved, resolutions)
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=not keep)
 
     def test_marks_that_show_where_a_speech_over_a_chunk_edge_ends(self):
         # `|` is a chunk edge. With a closer in its paragraph, or with only the rest of a clause, the end is certain.
@@ -4382,7 +4384,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                     saved, resolutions = self.get_worker_batches(
                         chunks, [*opening, read_reply(*rows), narrated(tail)], system=system)
                     self.assertEqual(read_reply(*rows), saved[2])
-                    self.assert_worker_recovery(chunks, saved, resolutions)
+                    # Read as main reads it, the opening keeps no marks (#3786), so only its run controls vouch for it.
+                    self.assert_worker_recovery(chunks, saved, resolutions, exact="boys" in text)
         self.params.model_system = False
         # What Auto settles after the last possible end is still checked.
         text = "by the guards’ gate and the boys’ room. “Come in,” Idris said."
