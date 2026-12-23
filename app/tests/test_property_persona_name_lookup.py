@@ -1,0 +1,261 @@
+"""Property tests for voice spelling lookup, alias chains, and one-voice-per-person persona runs.
+
+Covers the invariants of #3729/#3752, #3772, #3841, #3846, #3699, and #3728 on the real
+production functions:
+1. Opening Voices, unedited saving, or recovering a state never changes the voice of a
+   person who already has one under any spelling (case, accent, NFC/NFD, spaces).
+2. Every alias chain ends at a card or is refused; legacy `alias` links never trap a new
+   voice or form an undetected loop.
+3. A persona run gives at most one new voice per person (get_person_key) and never joins
+   separately configured space-split people.
+
+Synthetic names only. Deterministic and bounded via `tests/hypothesis_profile.py`.
+"""
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from hypothesis import example, given, strategies as st
+
+import book_state_transaction as bst
+import generate_personas as gp
+from project import ProjectManager
+from replaced_voice_lines import get_speaking_card
+from routers import voices as rv
+from speaker_identity import get_main_speaker_identity_key
+from tests import hypothesis_profile
+from tests.test_voice_design_text_range import FakeEngine, run_main
+import tts
+from voice_collisions import get_person_key, require_one_voice_per_person
+
+SPELLINGS = (
+    "Jose",
+    "JOSE",
+    "JOSÉ",
+    "José",
+    "Jose\u0301",
+    "Maria",
+    "MARIA",
+    "María",
+    "Narrator",
+    "NARRATOR",
+    "Pip",
+    "PIP",
+    "ANNA BELL",
+    "Anna Bell",
+    "ANN ABELL",
+)
+VOICES = (
+    {"type": "custom", "voice": "Ryan"},
+    {"type": "custom", "voice": "Vivian"},
+    {"type": "lora", "adapter_id": "warm_tenor", "adapter_path": "lora_models/warm_tenor", "seed": 7},
+    {"type": "lora", "adapter_id": "dark_alto", "adapter_path": "lora_models/dark_alto", "seed": 7},
+)
+LINES = [
+    "Bring the second lantern before the wind rises.",
+    "The tide is late again tonight.",
+    "Leave the gate open for the carter.",
+]
+
+
+@st.composite
+def saved_casts(draw):
+    names = draw(st.lists(st.sampled_from(SPELLINGS), min_size=1, max_size=4, unique=True))
+    voices = {name: dict(draw(st.sampled_from(VOICES))) for name in names}
+    speaker = draw(st.sampled_from(SPELLINGS))
+    return voices, speaker
+
+
+@st.composite
+def alias_graphs(draw):
+    names = draw(st.lists(st.sampled_from(SPELLINGS[:8]), min_size=1, max_size=4, unique=True))
+    voices = {}
+    for name in names:
+        kind = draw(st.sampled_from(("voice", "alias_of", "alias")))
+        match kind:
+            case "voice":
+                voices[name] = dict(draw(st.sampled_from(VOICES)))
+            case "alias_of":
+                voices[name] = {"alias_of": draw(st.sampled_from(names))}
+            case "alias":
+                voices[name] = {"alias": draw(st.sampled_from(names))}
+    target = draw(st.sampled_from(names))
+    return voices, target
+
+
+class PersonaNameLookupPropertyTests(unittest.TestCase):
+    @example(data=({"Jose": {"type": "custom", "voice": "Ryan"}}, "JOSÉ"))
+    @example(data=({"NARRATOR": VOICES[2]}, "Narrator"))
+    @example(data=({"PIP": VOICES[2]}, "Pip"))
+    @example(data=({"José": VOICES[2]}, "Jose\u0301"))
+    @example(data=({"ANNA BELL": VOICES[1], "ANN ABELL": VOICES[0]}, "ANNA BELL"))
+    @given(data=saved_casts())
+    def test_opening_page_or_recovering_state_preserves_saved_voice(self, data):
+        voices, speaker = data
+        expected_card = get_speaking_card(speaker, voices)
+        expected_sound = tts.get_voice_sound(voices, speaker, 0)
+        rows = rv.get_voice_rows([{"speaker": speaker, "text": "Hello."}], voices)
+        row = rows[0]
+
+        if expected_card and expected_sound is not None:
+            # Opening Voices shows a non-empty config with the same voice as the renderer.
+            self.assertTrue(row["config"])
+            self.assertEqual(expected_sound, tts.get_voice_sound({speaker: row["config"]}, speaker, 0))
+
+            # An unedited Voices page save never changes the speaker's resolved voice.
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / "annotated_script.json").write_text(
+                    json.dumps([{"speaker": speaker, "text": "Hello."}]), encoding="utf-8"
+                )
+                (root / "voice_config.json").write_text(json.dumps(voices), encoding="utf-8")
+                pm = ProjectManager(td)
+                with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch.object(rv, "project_manager", pm):
+                    snap = rv._ensure_voice_snapshot()
+                    echo = {speaker: rv.VoiceConfigItem.model_validate({"voice_presentation": "", "alias_of": None, "ready": False})}
+                    rv._apply_voice_save(echo, snap["revision"], snap["book_token"])
+                after_save = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+                self.assertEqual(expected_sound, tts.get_voice_sound(after_save, speaker, 0))
+
+            # Recovering a state persona keeps the person's base voice.
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                script = (
+                    [{"speaker": speaker, "text": f"Young line {i}.", "speaker_gender": "male", "speaker_age_group": "teen"} for i in range(15)]
+                    + [{"speaker": speaker, "text": f"Old line {i}.", "speaker_gender": "male", "speaker_age_group": "adult"} for i in range(15)]
+                )
+                (root / "annotated_script.json").write_text(json.dumps(script), encoding="utf-8")
+                (root / "voice_config.json").write_text(json.dumps(voices), encoding="utf-8")
+                pm = ProjectManager(td)
+                with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch.object(rv, "project_manager", pm):
+                    tok = bst.get_book_snapshot_token(
+                        bst.get_book_snapshot(td, allow_missing_script=True, include_voices=False)
+                    )
+                    vid = [t["version_id"] for t in rv.get_persona_state_targets(script)[speaker] if t["age_group"] == "adult"][0]
+                    req = rv.PersonaRecoveryRequest(
+                        speaker=speaker,
+                        state_version=vid,
+                        book_token=tok,
+                        persona_json=json.dumps({"description": "Warm adult voice.", "ref_text": "Hello friend."}),
+                        resume=False,
+                    )
+                    asyncio.run(rv.recover_persona(rv.BackgroundTasks(), req))
+                after_recover = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+                self.assertEqual(expected_sound, tts.get_voice_sound(after_recover, speaker, 0))
+
+    @example(data=({"JOSÉ": {"alias": "José"}}, "José"))
+    @example(data=({"TOM": VOICES[0], "PIP": {"alias": "TOM"}}, "PIP"))
+    @example(data=({"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}, "Jose"))
+    @given(data=alias_graphs())
+    def test_alias_chains_end_at_a_card_or_are_refused(self, data):
+        voices, target = data
+        try:
+            validated = gp.get_validated_voice_alias_map(voices)
+        except ValueError:
+            return
+
+        # Every alias_of-only chain in a validated map terminates without a cycle.
+        alias_of_only = {
+            name: {k: v for k, v in card.items() if k != "alias"}
+            for name, card in voices.items()
+        }
+        for name in validated:
+            resolved = tts.get_resolved_speaker(name, alias_of_only, match_script_spelling=False)
+            self.assertNotIn(resolved, validated)
+
+        # An exact-alias proposal must never close a loop back to target (even through legacy `alias`).
+        proposal = gp.get_exact_alias_proposal(target, voices)
+        if proposal is not None:
+            combined = {name: dict(card) for name, card in voices.items()}
+            combined[target] = {**combined.get(target, {}), "alias_of": proposal}
+            try:
+                tts.get_resolved_speaker(target, combined, match_script_spelling=False)
+            except tts.VoiceAliasResolutionError:
+                self.fail(f"Proposal {target!r} -> {proposal!r} created an alias cycle in {voices!r}")
+
+        # Saving a newly generated voice onto `target` clears legacy `alias` so `target` uses it.
+        if target in voices and tts.get_voice_alias(voices[target]) and "alias" in voices[target] and "alias_of" not in voices[target]:
+            with tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "voice_config.json"
+                path.write_text(json.dumps(voices), encoding="utf-8")
+                generated = {target: {**voices[target], "type": "clone", "ref_audio": "new.wav", "ref_text": "Hi."}}
+                gp.save_generated_voice_config(str(path), generated, voices, list(voices), {})
+                after = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(target, tts.get_resolved_speaker(target, after))
+
+    @example(
+        initial={"ANNA BELL": VOICES[1], "ANN ABELL": VOICES[0]},
+        speakers=["ANNA BELL", "ANN ABELL"],
+    )
+    @example(initial={}, speakers=["Maria", "MARIA"])
+    @example(initial={}, speakers=["Maria", "MARIA", "María"])
+    @example(initial={}, speakers=["Jose", "JOSÉ", "Jose\u0301"])
+    @given(
+        initial=st.dictionaries(st.sampled_from(SPELLINGS[:10]), st.sampled_from(VOICES[:2]), max_size=2),
+        speakers=st.lists(st.sampled_from(SPELLINGS), min_size=1, max_size=4, unique=True),
+    )
+    def test_persona_run_gives_at_most_one_new_voice_per_person(self, initial, speakers):
+        # Skip inputs that already start with a split person (audio/persona refuses those upfront),
+        # or with two separately configured accent siblings (#2464 A1 intentionally keeps both separate).
+        try:
+            require_one_voice_per_person(initial, speakers, speakers)
+        except Exception:
+            return
+        configured_main_keys_by_person: dict[tuple, set[str]] = {}
+        for name in initial:
+            configured_main_keys_by_person.setdefault(get_person_key(name), set()).add(
+                get_main_speaker_identity_key(name)
+            )
+        if any(len(keys) > 1 for keys in configured_main_keys_by_person.values()):
+            return
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            script = [{"speaker": s, "text": line} for s in speakers for line in LINES]
+            (root / "annotated_script.json").write_text(json.dumps(script), encoding="utf-8")
+            (root / "voice_config.json").write_text(json.dumps(initial), encoding="utf-8")
+            (root / "state.json").write_text(
+                json.dumps({"active_book_id": "book", "book_generation": "one"}), encoding="utf-8"
+            )
+            (root / "config.json").write_text("{}", encoding="utf-8")
+            engine = FakeEngine(td)
+            designed_by_person: dict[tuple, list[str]] = {}
+
+            def fake_reply(_client, _model, _system, _build_prompt, _evidence, _params, label):
+                name = label.removeprefix("PERSONA ")
+                designed_by_person.setdefault(get_person_key(name), []).append(name)
+                return {"description": "Bright clear voice.", "ref_text": LINES[0]}
+
+            run_main(td, [], engine=engine, reply=fake_reply)
+            saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+
+            for person, designed in designed_by_person.items():
+                self.assertLessEqual(len(designed), 1, f"Designed multiple voices for {person!r}: {designed}")
+
+            # Separately configured space-split people never get aliased onto each other.
+            if "ANNA BELL" in initial and "ANN ABELL" in initial:
+                self.assertNotEqual(
+                    tts.get_resolved_speaker("ANNA BELL", saved),
+                    tts.get_resolved_speaker("ANN ABELL", saved),
+                )
+
+            # A clean run never leaves a split person that audio would refuse.
+            require_one_voice_per_person(saved, speakers, speakers)
+
+    def test_the_shared_profile_is_in_force(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual(3, len(configured))
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

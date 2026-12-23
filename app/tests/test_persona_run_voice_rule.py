@@ -457,10 +457,14 @@ class PersonaRunCaseTests(unittest.TestCase):
     def test_a_voice_that_the_user_gives_a_speaker_during_the_run_does_not_stop_the_save(self):
         """JOSE is linked to José, and Jose gets a voice from the user. jose shared it, and a link from jose to Jose would give one name two targets."""
         names = ("Bob", "JOSE", "jose", "Jose")
-        for arguments, outcomes in (([], ("works", "preview", "works")), (["--advanced"], ("works", "preview", "works")), (["--speakers", "Bob,JOSE"], ("works",))):
+        saved = self.check(("Bob", "JOSE"), {"José": TRAINED}, names, ["--speakers", "Bob,JOSE"], ("works",), edits=[(1, "Jose", CLONE)])
+        self.assertEqual(("clone", "José", CLONE, CLONE), (saved["Bob"]["type"], saved["JOSE"]["alias_of"], saved["Jose"], saved["jose"]))
+        # When all spellings are in the run (#3728), both JOSE and jose link to José while Jose keeps the user's mid-run edit.
+        for arguments in ([], ["--advanced"]):
             with self.subTest(arguments=arguments):
-                saved = self.check(("Bob", "JOSE"), {"José": TRAINED}, names, arguments, outcomes, edits=[(1, "Jose", CLONE)])
-                self.assertEqual(("clone", "José", CLONE, CLONE), (saved["Bob"]["type"], saved["JOSE"]["alias_of"], saved["Jose"], saved["jose"]))
+                saved = self.check(("Bob", "JOSE", "jose"), {"José": TRAINED}, names, arguments, ("works",), edits=[(1, "Jose", CLONE)])
+                self.assertEqual(("clone", "José", CLONE, "José"),
+                                 (saved["Bob"]["type"], saved["JOSE"]["alias_of"], saved["Jose"], saved["jose"]["alias_of"]))
 
     def test_a_link_to_a_name_that_keeps_its_voice_speaks_with_it(self):
         """The model links A to B and B to C. The preview of C fails, so B keeps its voice, and A must speak with it too."""
@@ -470,12 +474,12 @@ class PersonaRunCaseTests(unittest.TestCase):
                 self.assertEqual((set(), "Bob", TRAINED), (get_faults(result), result["saved"]["Ann"]["alias_of"], result["saved"]["Bob"]))
 
     def test_a_new_voice_of_a_card_with_an_old_link_is_saved(self):
-        """ANN and Sue have the link field of older books. The run links Ann! to ANN, and makes a voice for Sue."""
+        """ANN and Sue have the link field of older books. Ann! avoids looping onto ANN (#3846), and Sue clears its old link to use its new voice (#3841)."""
         old = {"alias": "Ann!"}
-        saved = self.check((), {"Ann!": TRAINED, "ANN": old, "Sue": old}, ("Ann!", "Sue"))
-        self.assertEqual((TRAINED["adapter_id"], "clone"), (saved["Ann!"].get("adapter_id"), saved["Sue"].get("type")))
-        saved = self.check((), {"Ann!": {"alias": "Sue"}, "Sue": CLONE, "SUE": CLONE}, ("Sue", "SUE", "Ann!"), edits=[(1, "SUE", None)])
-        self.assertEqual((CLONE, "clone"), (saved["Sue"], saved["Ann!"].get("type")))  # Sue is linked to the card that the user deletes, and keeps its own
+        saved = self.check(("Ann!", "Sue"), {"Ann!": TRAINED, "ANN": old, "Sue": old}, ("Ann!", "Sue"))
+        self.assertEqual(("clone", "clone", None), (saved["Ann!"].get("type"), saved["Sue"].get("type"), saved["Sue"].get("alias")))
+        saved = self.check(("Ann!",), {"Ann!": {"alias": "Sue"}, "Sue": CLONE, "SUE": CLONE}, ("Sue", "SUE", "Ann!"), edits=[(1, "SUE", None)])
+        self.assertEqual((CLONE, "clone", None), (saved["Sue"], saved["Ann!"].get("type"), saved["Ann!"].get("alias")))  # Sue keeps its own; Ann! uses its new voice
 
     def test_a_card_that_became_plain_text_does_not_stop_the_rule(self):
         """PIP shares the card of Pip., and a broken file edit leaves text there. The save must go on."""

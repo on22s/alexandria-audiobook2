@@ -381,7 +381,7 @@ class PersonaScriptTests(unittest.TestCase):
                 ("another speaker selected", untouched, list(untouched), ("--speaker", "ANNA"), ["ANNA"], {}),
                 ("the pair already has voices", {"Jose": clone("a.wav"), "JOSE": clone("b.wav")},
                  ["Jose", "JOSE", "ANNA"], ("--new-only",), ["ANNA"], {}),
-                ("nothing saved", {}, ["MARIA", "Maria"], (), ["MARIA", "Maria"], {}),
+                ("nothing saved", {}, ["MARIA", "Maria"], (), ["MARIA"], {"Maria": "MARIA"}),
                 ("one saved spelling", {"JOSÉ": ERIC}, ["JOSE"], (), [], {"JOSE": "JOSÉ"}),
                 ("one fold, two people", {"ANNA BELL": RYAN, "ANN ABELL": ERIC}, ["ÁNNA BELL"], (), ["ÁNNA BELL"], {}),
                 ("one fold, two people, one voice", {"ANNA BELL": RYAN, "ANN ABELL": RYAN}, ["ÁNNA BELL"], (),

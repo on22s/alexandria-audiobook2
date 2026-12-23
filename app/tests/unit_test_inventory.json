@@ -14952,6 +14952,33 @@
     , "tests.test_persona_grounding.PersonaGroundingTests.test_source_and_merge_receive_same_rules_and_literal_sample"
     , "tests.test_persona_grounding.PersonaGroundingTests.test_source_cues_keep_literal_independent_ids_and_leave_input_unchanged"
   ]
+  , "test_persona_name_lookup": [
+    "tests.test_persona_name_lookup.HeldOutSpellingAndAliasTests.test_cyrillic_and_greek_accented_spellings_share_one_voice_in_rows_and_main"
+    , "tests.test_persona_name_lookup.HeldOutSpellingAndAliasTests.test_four_spellings_and_multiword_accent_vs_space_split"
+    , "tests.test_persona_name_lookup.HeldOutSpellingAndAliasTests.test_three_hop_legacy_alias_chain_and_nfd_state_recovery"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_exact_alias_proposal_skips_multihop_legacy_chain_to_speaker"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_kept_names_avoids_cycle_with_legacy_alias"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_main_breaks_no_loop_on_legacy_alias_and_designs_target_speaker"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_main_clears_legacy_alias_so_designed_voice_is_used"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_save_generated_voice_config_clears_legacy_alias_for_new_voice"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_save_generated_voice_config_keeps_legacy_alias_when_preview_fails"
+    , "tests.test_persona_name_lookup.LegacyAliasPersonaTests.test_validated_alias_map_and_save_refuse_same_key_and_legacy_cycles"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_batch_run_designs_one_voice_for_two_and_three_spellings"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_distinct_people_still_get_separate_voices_in_batch_run"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_exact_alias_proposal_prefers_same_person_and_keeps_mary_ann_control"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_new_only_after_partial_run_links_remaining_spellings_with_zero_designs"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_protected_narrator_duplicate_spellings_get_at_most_one_new_voice"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_resumed_recovered_speaker_is_chosen_as_group_representative"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_space_split_configured_people_keep_separate_voices"
+    , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_suggest_voices_shares_adapter_for_one_person_and_splits_two_people"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_base_without_resume_keeps_lora_voice"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_split_person_never_overwrites_saved_cards"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_state_follows_alias_on_alternate_spelling"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_state_keeps_uppercase_lora_voice"
+    , "tests.test_persona_name_lookup.VoicesPageSpellingLookupTests.test_accent_spelling_keeps_saved_preset_and_audio_on_open_and_save"
+    , "tests.test_persona_name_lookup.VoicesPageSpellingLookupTests.test_narrator_case_spelling_keeps_lora_and_finished_audio_on_unedited_save"
+    , "tests.test_persona_name_lookup.VoicesPageSpellingLookupTests.test_nfd_spelling_and_split_person_behavior_in_voice_rows"
+  ]
   , "test_persona_provenance": [
     "tests.test_persona_provenance.PersonaProvenanceTests.test_actual_saved_book_switch_restores_reference_and_preview"
     , "tests.test_persona_provenance.PersonaProvenanceTests.test_shared_object_call_retains_raw_payload_and_compile_normalizes_it"
@@ -16127,6 +16154,12 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_numeric_host_aliases_without_count_noun_always_redact"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_overlap_user_names_never_split_origin_main_hosts"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
+  ]
+  , "test_property_persona_name_lookup": [
+    "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_alias_chains_end_at_a_card_or_are_refused"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_opening_page_or_recovering_state_preserves_saved_voice"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_persona_run_gives_at_most_one_new_voice_per_person"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_quote_seams": [
     "tests.test_property_quote_seams.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
