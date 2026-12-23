@@ -77,6 +77,8 @@ class LauncherLlamaAssetTests(unittest.TestCase):
                 root=Path(tmp);binary=root/'bin';binary.mkdir()
                 uv=binary/'uv';write_bash_fixture(uv,'#!'+sys.executable+'\nimport json,os,sys;print(json.dumps({"args":sys.argv[1:],"cmake":os.environ.get("CMAKE_ARGS"),"ldflags":os.environ.get("LDFLAGS"),"uv_constraint":os.environ.get("UV_CONSTRAINT"),"pip_constraint":os.environ.get("PIP_CONSTRAINT")}))\n')
                 rocminfo=binary/'rocminfo';write_bash_fixture(rocminfo,'#!/bin/sh\nprintf "Name: gfx1201\\nName: gfx1100\\n"\n')
+                # The Python that runs the tests can have a llama_cpp. The environment here has none.
+                write_bash_fixture(binary/'python','#!/bin/sh\nexit 1\n')
                 script="const d=require(process.argv[1]),platform=process.argv[2],gpu=process.argv[3];process.stdout.write(JSON.stringify(d.run.find(s=>eval(s.when.slice(2,-2))).params));"
                 selected=json.loads(subprocess.check_output(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],text=True))
                 env=dict(os.environ,PATH=str(binary)+os.pathsep+os.environ['PATH'])
@@ -112,19 +114,21 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
         # "node -e script a b" puts "a" at argv[1], so the script file comes first.
         return json.loads(subprocess.check_output(['node','-e',self.RUN_CHILD,str(ROOT/'llama_cpp.js'),platform,gpu,printed,venv],text=True))
 
-    def run_amd_command(self,ldflags=None,build=0,load=0):
+    def run_amd_command(self,ldflags=None,build=0,load=0,old='',own=False):
         """Run the AMD command in Bash with stand-ins for uv, rocminfo and the environment's Python."""
         command=self.run_child('linux','amd')['ran'][0]['message']
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);calls=root/'calls'
             write_bash_fixture(root/'uv','#!/bin/bash\necho "uv $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$2" != install ] || { [ "$BUILD" = 0 ] || echo "collect2: error: ld returned 1 exit status [Errno 2]"; exit "$BUILD"; }\n')
-            write_bash_fixture(root/'python','#!/bin/bash\necho "python $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$LOAD" = 0 ] || echo "RuntimeError: Failed to load shared library"\nexit "$LOAD"\n')
+            write_bash_fixture(root/'python','#!/bin/bash\ncase "$2" in *dir_info*) exit "$OWN";; *__version__*) echo "$OLD"; exit;; esac\n'
+                '[ -z "$PYTHONPATH" ] || { [ -d "$PYTHONPATH" ] && echo "$PYTHONPATH" >> "$CALLS.trial"; }\necho "python $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$LOAD" = 0 ] || echo "RuntimeError: Failed to load shared library"\nexit "$LOAD"\n')
             write_bash_fixture(root/'rocminfo','#!/bin/sh\nprintf "Name: gfx1201\\n"\n')
-            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],CALLS=str(calls),BUILD=str(build),LOAD=str(load))
-            env.pop('LDFLAGS',None)
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],CALLS=str(calls),BUILD=str(build),LOAD=str(load),OLD=old,OWN=str(int(not own)))
+            env.pop('LDFLAGS',None);env.pop('PYTHONPATH',None)
             if ldflags is not None:env['LDFLAGS']=ldflags
             result=run_bash_fixture(['-c',command],cwd=root,env=env,capture_output=True,text=True,check=True)
-            return calls.read_text().splitlines(),result.stdout
+            trial=Path(str(calls)+'.trial');self.trials=trial.read_text().split() if trial.exists() else []
+            return [call.replace(self.trials[0],'TRIAL') if self.trials else call for call in calls.read_text().splitlines()],result.stdout
 
     def test_other_backends_keep_their_exact_command_and_environment(self):
         for (platform,gpu),cmake in self.OTHER_BACKENDS.items():
@@ -157,6 +161,29 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
                     self.assertIn('did not build or did not load in .env-next.',result['notices'][0])
                     self.assertIn('The LLM Server and the profile stage of Voice Lab need it.',result['notices'][0])
                     self.assertIn('click Reinstall.',result['notices'][0])
+
+    def test_an_older_version_that_loads_stays_until_the_new_one_has_loaded(self):
+        load='python -c import llama_cpp';trial=self.COMMAND+' --target '
+        for build,loads,expected in ((0,0,[trial+'TRIAL',load,self.COMMAND,load]),(0,1,[trial+'TRIAL',load]),(1,0,None)):
+            with self.subTest(build=build,load=loads):
+                calls,printed=self.run_amd_command(build=build,load=loads,old='0.3.23')
+                calls=[call.partition(' | ')[0] for call in calls]
+                if expected is None:
+                    self.assertEqual(1,len(calls));self.assertTrue(calls[0].startswith(trial),calls)
+                else:
+                    self.assertEqual(expected,calls);self.assertFalse(Path(self.trials[0]).exists(),'the trial folder must go')
+                result=self.run_child('linux','amd',printed)
+                self.assertEqual(int(bool(build or loads)),len(result['notices']))
+                for notice in result['notices']:self.assertIn('An older version that loads stays.',notice)
+
+    def test_the_same_version_is_not_built_for_a_trial(self):
+        calls,_=self.run_amd_command(old='0.3.38')
+        self.assertEqual([self.COMMAND,'python -c import llama_cpp'],[call.partition(' | ')[0] for call in calls])
+
+    def test_a_build_from_a_folder_of_the_user_stays(self):
+        calls,printed=self.run_amd_command(old='0.3.23',own=True)
+        self.assertEqual(['uv pip install llama-cpp-python[server] --no-binary llama-cpp-python'],[call.partition(' | ')[0] for call in calls])
+        self.assertEqual([],self.run_child('linux','amd',printed)['notices'])
 
     def test_the_notice_says_who_needs_the_package(self):
         app,preparer='The LLM Server and the profile stage of Voice Lab need it.','The annotation in the Preparer needs it.'
