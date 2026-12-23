@@ -6833,5 +6833,9 @@
   "error.voice.delivery_version_reserved": "Los ID de versión que empiezan por delivery: están reservados para los clips de actuación.",
   "error.voice.version_not_found": "No se encontró la versión de voz.",
   "voice.candidate.damaged": "Las voces guardadas de esta tarjeta están dañadas. Restaura voice_config.json desde una copia de seguridad antes de editar este personaje.",
-  "voice.card.builtin-other": "Otras"
+  "voice.card.builtin-other": "Otras",
+  "voice.states.load-damaged-clearable": "Los cambios de voz guardados de {speaker} están dañados. Bórralos para restablecer los cambios de voz (primero se guarda una copia de seguridad) o restaura voice_config.json.",
+  "voice.states.load-damaged": "No se pudieron leer los cambios de voz guardados porque voice_config.json está dañado. Restaura voice_config.json desde una copia de seguridad y vuelve a intentarlo.",
+  "voice.states.load-refused": "No se pudieron cargar los cambios de voz (error del servidor {status}). Vuelve a cargar Voces y reintenta.",
+  "voice.states.cleared-backup": "{speaker} usa la voz principal en todo. Se guardó una copia de seguridad del archivo voice_config.json anterior como {backup}. Las líneas afectadas quedan pendientes; usa Renderizar pendientes en el Editor."
 }

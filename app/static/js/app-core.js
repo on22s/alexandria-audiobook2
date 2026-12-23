@@ -6913,7 +6913,8 @@
             // this panel is the only place to clear them (#3413).
             const states = voice.traits?.states || [];
             const savedChanges = Array.isArray(config.version_timeline) ? config.version_timeline : [];
-            const changeCount = states.length > 1 ? states.length - 1 : savedChanges.length;
+            const damagedChanges = config.version_timeline !== undefined && config.version_timeline !== null && !Array.isArray(config.version_timeline);
+            const changeCount = states.length > 1 ? states.length - 1 : (damagedChanges ? 1 : savedChanges.length);
             const label = voice.display_name || voice.name;
             const voiceType = config.type || 'custom';
             const reference = getLibraryVoiceReference(config.ref_audio);
@@ -9090,6 +9091,7 @@
             }
             const wasDisabled = button.disabled;
             const empty = !target.innerHTML.trim();
+            const canReplaceError = empty || target.innerHTML.includes('data-voice-states-error="1"');
             pendingVoiceStateLoads.set(target, true);
             button.disabled = true;
             button.setAttribute('aria-busy', 'true');
@@ -9109,9 +9111,32 @@
             } catch (e) {
                 console.debug('Could not load voice changes:', e);
                 if (!isCurrent()) { return; }
-                const message = t('voice.states.load-failed', 'Voice changes could not be loaded. Check that Alexandria is running, then retry.');
-                if (empty && getVoiceStateEditorSnapshot(target) === snapshot) {
-                    target.innerHTML = `<div class="small text-warning" role="status">${escapeHtml(message)} <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openVoiceStates(this)">${t('voice.states.retry', 'Retry voice changes')}</button></div>`;
+                const isDamaged = e?.messageKey === 'error.voice.timeline_malformed'
+                    || e?.messageKey === 'error.voice.timeline_invalid_voice_data';
+                const canClear = isDamaged && e?.data?.can_clear === true
+                    && typeof e?.data?.timeline_revision === 'string' && e.data.timeline_revision.length > 0;
+                let message;
+                if (canClear) {
+                    window._voiceStateSuggestions = window._voiceStateSuggestions || {};
+                    window._voiceStateSuggestions[speaker] = {
+                        timeline_revision: e.data.timeline_revision,
+                        damaged: true,
+                    };
+                    message = t('voice.states.load-damaged-clearable', 'Saved voice changes for {speaker} are damaged. Clear them to reset voice changes (a backup copy is saved first), or restore voice_config.json.', {speaker});
+                } else if (isDamaged) {
+                    message = t('voice.states.load-damaged', 'Saved voice changes could not be read because voice_config.json is damaged. Restore voice_config.json from a backup, then retry.');
+                } else if (typeof e?.status === 'number') {
+                    const described = (typeof e.messageKey === 'string' && e.messageKey && typeof describeApiError === 'function')
+                        ? describeApiError(e) : '';
+                    message = described || t('voice.states.load-refused', 'Voice changes could not be loaded (server error {status}). Reload Voices and retry.', {status: e.status});
+                } else {
+                    message = t('voice.states.load-failed', 'Voice changes could not be loaded. Check that Alexandria is running, then retry.');
+                }
+                if (canReplaceError && getVoiceStateEditorSnapshot(target) === snapshot) {
+                    const clearBtn = canClear
+                        ? ` <button type="button" class="btn btn-sm btn-outline-danger" aria-label="${escapeHtml(t('voice.states.clear-aria', 'Clear voice changes for {speaker}', {speaker}))}" onclick="clearVoiceStates(this)">${t('voice.states.clear', 'Clear')}</button>`
+                        : '';
+                    target.innerHTML = `<div class="small text-warning" role="status" data-voice-states-error="1">${escapeHtml(message)}${clearBtn} <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openVoiceStates(this)">${t('voice.states.retry', 'Retry voice changes')}</button></div>`;
                 }
                 showToast(message, 'warning');
             } finally {
@@ -9278,10 +9303,13 @@
                 await applyVoiceStateSave(button, speaker, t('voice.states.clearing', 'Clearing…'), async (isCurrent, bookToken) => {
                     if (!revision) { throw new Error(t('voice.states.reload-first', 'Reload Voices before saving changes for this book.')); }
                     const query = new URLSearchParams({book_token: bookToken, expected_timeline_revision: revision});
-                    await API.del(`/api/voices/${encodeURIComponent(speaker)}/version_timeline?${query}`);
+                    const result = await API.del(`/api/voices/${encodeURIComponent(speaker)}/version_timeline?${query}`);
                     if (!isCurrent()) { return; }
                     await loadVoices();
-                    showToast(t('voice.states.cleared', '{speaker} uses the main voice throughout. Affected lines are pending; use Render Pending in the Editor.', {speaker}), 'success');
+                    const message = result?.backup
+                        ? t('voice.states.cleared-backup', '{speaker} uses the main voice throughout. A backup of the previous voice_config.json was saved as {backup}. Affected lines are pending; use Render Pending in the Editor.', {speaker, backup: result.backup})
+                        : t('voice.states.cleared', '{speaker} uses the main voice throughout. Affected lines are pending; use Render Pending in the Editor.', {speaker});
+                    showToast(message, 'success');
                 }, formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker}));
             } catch (e) { showActionError(t('voice.states.clear-failed', 'Could not clear voice changes'), e, t('voice.states.clear-recovery', 'Reload Voices to check whether the saved changes were cleared before trying again.')); }
         }

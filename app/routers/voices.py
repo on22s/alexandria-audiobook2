@@ -357,7 +357,8 @@ def _get_book_voice_manager(config_path, *, read_only=False):
 
 
 def _apply_book_voice_update(transform, expected_revision=None, config_path=None, *,
-                             publish=None, timeline_edit=False):
+                             publish=None, timeline_edit=False,
+                             clear_damaged_speaker=None, backup_holder=None):
     """Publish voice changes while fencing affected renders under chunk locks.
 
     Timeline transforms receive the saved rows and may assign a missing UID
@@ -368,8 +369,15 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
     from take_retention import admit_take_history_edit
     with admit_take_history_edit(manager.root_dir), manager._chunks_lock, file_lock(manager.chunks_path):
         def update(current):
+            damaged_clear = False
             if timeline_edit:
-                _validate_editable_timeline_document(current)
+                if (clear_damaged_speaker is not None
+                        and _is_damaged_version_timeline(current.get(clear_damaged_speaker))):
+                    _validate_editable_timeline_document(
+                        current, skip_version_timeline_for=clear_damaged_speaker)
+                    damaged_clear = True
+                else:
+                    _validate_editable_timeline_document(current)
                 chunks = _get_authoritative_chunks_locked(manager)
                 old_uids = [row.get("uid") for row in chunks or []]
                 updated = transform(current, chunks)
@@ -386,11 +394,25 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
             # (which re-validates before writing), preserving
             # conservative fencing on publication I/O failure.
             ensure_voice_config_storable(updated)
+            if damaged_clear and backup_holder is not None and os.path.exists(config_path):
+                backup_path = f"{config_path}.bak-{time.time_ns()}"
+                if os.path.lexists(backup_path):
+                    raise FileExistsError(f"Voice config backup already exists: {backup_path}")
+                shutil.copy2(config_path, backup_path)
+                backup_holder["path"] = backup_path
+            before_for_invalidation = current
+            if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
+                # Damaged version_timeline entries (e.g. non-integer from_index) raise
+                # ValueError inside active_version_id during invalidation; replace with a
+                # sentinel so chunks voiced by this speaker (and aliases/ensembles) reset safely.
+                before_for_invalidation = copy.deepcopy(current)
+                before_for_invalidation[clear_damaged_speaker].pop("version_timeline", None)
+                before_for_invalidation[clear_damaged_speaker]["seed"] = f"__damaged_timeline_cleared_{time.time_ns()}__"
             if not timeline_edit:
-                manager._apply_voice_timeline_audio_invalidation_locked(current, updated)
+                manager._apply_voice_timeline_audio_invalidation_locked(before_for_invalidation, updated)
             elif chunks is not None:
                 manager._apply_voice_timeline_audio_invalidation_locked(
-                    current, updated, chunks=chunks,
+                    before_for_invalidation, updated, chunks=chunks,
                     uids_added=old_uids != [row.get("uid") for row in chunks])
             return updated
         try:
@@ -415,6 +437,7 @@ class _TimelineMutation:
     apply: Callable
     expected_book_token: Optional[str] = None
     replay_unconfigured: bool = False
+    clear_damaged_version_timeline: bool = False
 
     def __call__(self, entry, chunks=None):
         self.apply(entry, chunks)
@@ -430,7 +453,8 @@ def _require_book_token(root, book_token):
             raise AppError(409, 'Active book changed; reload voices before saving', key='safety.voice.book_changed_before_save')
 
 
-def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_changes=False, publish=None):
+def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_changes=False, publish=None,
+                             backup_holder=None):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
     with translate_voice_storage_errors(book=True), ensure_book_state(root):
@@ -464,7 +488,10 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
                     "Restore the saved voice configuration before continuing."))
             mutator(config.setdefault(speaker, {}), *args)
             return config
-        config = _apply_book_voice_update(update, publish=publish, timeline_edit=timeline_edit)
+        clear_damaged_speaker = speaker if (timeline_edit and mutator.clear_damaged_version_timeline) else None
+        config = _apply_book_voice_update(
+            update, publish=publish, timeline_edit=timeline_edit,
+            clear_damaged_speaker=clear_damaged_speaker, backup_holder=backup_holder)
         revision = get_voice_config_revision(config)
         if include_seed_changes:
             return config[speaker], revision, get_unseeded_voice_seed_changes(config)
@@ -1431,9 +1458,18 @@ async def get_voice_state_timeline(speaker: str):
                 _refuse_invalid_timeline_voice_document(exc)
             except VoiceConfigReadError as exc:
                 _refuse_timeline_voice_read(exc)
-            _validate_editable_timeline_document(voice_config)
+            _validate_timeline_voice_document(voice_config)
             entry = _get_timeline_voice_entry(voice_config, name) or {}
-            _get_replayable_version_timeline(entry)
+            try:
+                _get_replayable_version_timeline(entry)
+            except AppError as exc:
+                # When only this speaker's version_timeline is damaged, verify the rest
+                # of voice_config and attach timeline_revision + can_clear so the page can
+                # offer Clear via DELETE /api/voices/{speaker}/version_timeline (#3731).
+                _validate_editable_timeline_document(voice_config, skip_version_timeline_for=name)
+                exc.data = {**exc.data, "timeline_revision": _get_version_timeline_revision(entry), "can_clear": True}
+                raise
+            _validate_editable_timeline_document(voice_config)
             chunks = _get_authoritative_chunks_locked(manager) or []
             applied = _with_display_index(entry.get("version_timeline", []), build_uid_index(chunks))
             if before != get_input_versions(manager):
@@ -1583,11 +1619,18 @@ async def clear_version_timeline(
         if "version_timeline" not in current:
             raise _NoOpEcho()
         current.pop("version_timeline", None)
+    backup_holder = {}
     try:
-        await asyncio.to_thread(_mutate_book_voice_entry, speaker, _TimelineMutation(clear), book_token)
+        await asyncio.to_thread(
+            _mutate_book_voice_entry, speaker,
+            _TimelineMutation(clear, clear_damaged_version_timeline=True), book_token,
+            backup_holder=backup_holder)
     except _NoOpEcho:
         pass
-    return {"status": "cleared", "speaker": speaker}
+    response = {"status": "cleared", "speaker": speaker}
+    if backup_holder.get("path"):
+        response["backup"] = os.path.basename(backup_holder["path"])
+    return response
 
 
 DeliveryClipName = Literal[DELIVERY_CLIP_NAMES]
@@ -2451,7 +2494,7 @@ def _validate_timeline_voice_document(data):
         _refuse_invalid_timeline_voice_document(exc)
 
 
-def _validate_editable_timeline_document(data):
+def _validate_editable_timeline_document(data, *, skip_version_timeline_for=None):
     _validate_timeline_voice_document(data)
     for name, entry in data.items():
         versions = _require_versions_dict(name, entry)
@@ -2461,7 +2504,20 @@ def _validate_editable_timeline_document(data):
                 if isinstance(version, dict):
                     _get_lora_adapter_id(get_voice_config_for_version(entry, version_id), status_code=400)
             for key in TIMELINE_KEYS:
+                if key == "version_timeline" and name == skip_version_timeline_for:
+                    continue
                 _get_stored_timeline(entry, key)
+
+
+def _is_damaged_version_timeline(entry):
+    """Whether a speaker entry holds a version_timeline that fails replay validation."""
+    if not isinstance(entry, dict) or "version_timeline" not in entry:
+        return False
+    try:
+        _get_replayable_version_timeline(entry)
+    except AppError:
+        return True
+    return False
 
 
 def _get_timeline_voice_entry(data, speaker):

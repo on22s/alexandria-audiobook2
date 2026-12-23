@@ -6833,5 +6833,9 @@
   "error.voice.delivery_version_reserved": "delivery: で始まるバージョン ID は演技クリップ用に予約されています。",
   "error.voice.version_not_found": "声のバージョンが見つかりません。",
   "voice.candidate.damaged": "このカードの保存済みの声が壊れています。このキャラクターを編集する前に voice_config.json をバックアップから復元してください。",
-  "voice.card.builtin-other": "その他"
+  "voice.card.builtin-other": "その他",
+  "voice.states.load-damaged-clearable": "{speaker} の保存済みの声の変化が壊れています。声の変化をリセットするにはクリアする（先にバックアップが保存されます）か、voice_config.json を復元してください。",
+  "voice.states.load-damaged": "voice_config.json が壊れているため、保存済みの声の変化を読み込めませんでした。voice_config.json をバックアップから復元してから再試行してください。",
+  "voice.states.load-refused": "声の変化を読み込めませんでした（サーバーエラー {status}）。声を再読み込みして再試行してください。",
+  "voice.states.cleared-backup": "{speaker} は全体でメインの声を使用します。以前の voice_config.json のバックアップは {backup} として保存されました。影響を受ける行は保留中です。エディターの「保留分をレンダリング」を使用してください。"
 }

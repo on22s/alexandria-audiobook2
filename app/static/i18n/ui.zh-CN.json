@@ -6833,5 +6833,9 @@
   "error.voice.delivery_version_reserved": "以 delivery: 开头的版本 ID 保留给演绎片段使用。",
   "error.voice.version_not_found": "未找到声音版本。",
   "voice.candidate.damaged": "此卡片的已保存声音已损坏。编辑此角色前，请先从备份恢复 voice_config.json。",
-  "voice.card.builtin-other": "其他"
+  "voice.card.builtin-other": "其他",
+  "voice.states.load-damaged-clearable": "{speaker} 的已保存声音变化已损坏。可点击清除以重置声音变化（会先保存一份备份），或恢复 voice_config.json。",
+  "voice.states.load-damaged": "由于 voice_config.json 已损坏，无法读取已保存的声音变化。请从备份恢复 voice_config.json，然后重试。",
+  "voice.states.load-refused": "无法加载声音变化（服务器错误 {status}）。请重新加载声音后重试。",
+  "voice.states.cleared-backup": "{speaker} 全程使用主声音。先前的 voice_config.json 已备份为 {backup}。受影响的台词处于待处理状态；请在编辑器中使用渲染待处理项。"
 }
