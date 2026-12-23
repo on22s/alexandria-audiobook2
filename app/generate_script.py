@@ -6,6 +6,7 @@ import argparse
 from bisect import bisect_left
 from functools import partial
 import hashlib
+import itertools
 import uuid
 from typing import Literal
 from chunk_status_journal import is_active_script_output
@@ -566,7 +567,7 @@ def clean_json_string(text):
         parsed_spans = [parse_array_span(item) for item in spans]
         if any(item is None for item in parsed_spans):
             parsed_spans = []
-        for left_entries, right_entries in zip(parsed_spans, parsed_spans[1:]):
+        for left_entries, right_entries in itertools.pairwise(parsed_spans):
             overlap = _get_boundary_overlap(left_entries, right_entries)
             if overlap:
                 raise AdjacentArrayOverlapError(" ".join(overlap))

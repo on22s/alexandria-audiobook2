@@ -1236,7 +1236,7 @@ def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=())
     # A confirmed sibling also anchors a plain lead whose own closer was
     # recovered across a scene ornament. Adopt it as one partitionable region.
     confirmed = set(confirmed)
-    scene_leads = [first for first, second in zip(spans, spans[1:])
+    scene_leads = [first for first, second in itertools.pairwise(spans)
                    if second in confirmed and _SCENE_BREAK_RE.search(text, first[1], first[2])]
     return sorted(set(adopted).union(confirmed, scene_leads))
 
@@ -13896,7 +13896,7 @@ def _extract_governing_np(phrase, context=""):
     operand = _QUOTED_NAME_OPERAND.match(phrase.strip())
     if operand:
         return {"det": None, "tokens": tuple(operand[1].split()), "quoted_name": True}
-    head_clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", phrase.strip(), 1)[0]
+    head_clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", phrase.strip(), maxsplit=1)[0]
     raw_tokens = _CLAUSE_TOKEN_RE.findall(head_clause)
     if not raw_tokens:
         return None
@@ -14889,7 +14889,7 @@ def _is_known_subject_head_noun(word, context):
 
 def _extract_clause_subject_np(clause, full_context):
     """Extract the leading grammatical subject NP from a full clause (stopping before its verb)."""
-    head_clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", clause.strip(), 1)[0]
+    head_clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", clause.strip(), maxsplit=1)[0]
     for pattern in (_PLAYBACK_ACTIVE_RE, _INANIMATE_DELIVERY_ACTIVE_RE):
         match = pattern.search(head_clause)
         if match and match.start() > 0:
@@ -15818,7 +15818,7 @@ def _has_named_inanimate_evidence(nfc, term_tokens, *, _quote_spans=None, includ
 
 def _extract_postposed_appositive_np(comma_rest, full_context):
     """Return the appositive NP after `Name, ` when `comma_rest` starts with a pure NP appositive."""
-    appos_seg = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", comma_rest.strip(), 1)[0].strip()
+    appos_seg = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", comma_rest.strip(), maxsplit=1)[0].strip()
     if not appos_seg:
         return None
     if not re.match(r"^(?:the|a|an|this|that|our|my|his|her|their)\b", appos_seg, re.I):
@@ -15853,7 +15853,7 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
     """Classify the explicit `<source>` argument of an upcoming-quote origin/surface clause."""
     # Strip trailing negated contrast (`, not the display`) so only the affirmed source stays.
     affirmed = re.split(r",\s*not\b", source_phrase.strip(), maxsplit=1, flags=re.I)[0].strip()
-    clause_body = re.split(r"[.;:!?()\[\]—–\r\n\u2028\u2029]", affirmed, 1)[0].strip()
+    clause_body = re.split(r"[.;:!?()\[\]—–\r\n\u2028\u2029]", affirmed, maxsplit=1)[0].strip()
     head_clause = clause_body.split(",", 1)[0].strip()
     if not head_clause:
         return {"kind": "unresolved"}
@@ -17280,7 +17280,7 @@ def _matches_depicted_role(text, start_pos, target_stem, distinct_mods):
     """Match the depicted NP against the independently attested reporting role."""
     tail = text[start_pos:]
     # Stop at the first clause punctuation delimiter.
-    clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", tail, 1)[0]
+    clause = re.split(r"[,.;:!?()\[\]—–\r\n\u2028\u2029]", tail, maxsplit=1)[0]
     tokens = _CLAUSE_TOKEN_RE.findall(clause)
     if not tokens:
         return False
