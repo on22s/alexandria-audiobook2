@@ -8138,12 +8138,16 @@
 
         // One suggestion -> saved candidate conversion for base and state cards
         // (#1040 review C40): an unknown adapter path stays null, never guessed.
+        // Trained catalog rows carry no path field (#3678), so a known trained
+        // LoRA entry resolves to lora_models/<id> while unknown adapters stay null.
         function getSuggestionCandidateConfig(suggestion, adapterId, rank, modelsById = getLoraModelsById()) {
-            const model = modelsById.get(adapterId) || {};
+            const entry = modelsById.get(adapterId);
+            const model = entry || {};
+            const type = model.builtin ? 'builtin_lora' : (suggestion.type || 'lora');
             return {
-                type: model.builtin ? 'builtin_lora' : (suggestion.type || 'lora'),
+                type,
                 adapter_id: adapterId,
-                adapter_path: model.path || model.adapter_path || null,
+                adapter_path: model.path || model.adapter_path || (entry && !model.builtin && type === 'lora' && adapterId ? `lora_models/${adapterId}` : null),
                 description: model.description || '',
                 age_group: model.age_group || suggestion.voice_age_group || 'unknown',
                 gender: model.gender || suggestion.voice_gender || 'unknown',

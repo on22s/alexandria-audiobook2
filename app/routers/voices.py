@@ -1082,6 +1082,10 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
         # the previous one); a state version keeps its own identity fields.
         archived = dict(entry)
         selected = get_entry_using_candidate(entry, candidate, _get_candidate_kept_fields(request.version_id, entry, candidate))
+        if selected.get("type") == "lora" and not selected.get("adapter_path"):
+            adapter_id = _get_lora_adapter_id(selected)
+            if adapter_id:
+                selected["adapter_path"] = f"lora_models/{adapter_id}"
         _validate_candidate_use(speaker, entry, selected)
         entry.clear()
         entry.update(selected)
