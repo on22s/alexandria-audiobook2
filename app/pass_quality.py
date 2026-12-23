@@ -1005,27 +1005,23 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     word-final closer settled because an enclosing pair closes in its
     paragraph, that pair's `(opener, closer)` positions as the walk read them.
     `pieces` maps an opener to `(end, closes)`, as `_get_single_speeches`
-    reads it, and its end stands (#3784). Where `closes` is None, the scan
-    reads the marks up to `end` itself, and no quotation there goes further.
+    reads it, and its end stands (#3784). With `pieces`, a mark right behind
+    a word opens nothing here either.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
     memo = {}
-    reach = 0
 
-    def get_limit(at):
-        limit = _single_quote_span_limit(text, at)
-        return min(limit, reach) if at < reach else limit
+    def is_opener(at):
+        return _is_single_quote_opener(text, at) and (pieces is None or not _GLUED_APOSTROPHE.match(text, at))
 
     while index < length:
         closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[index])
         piece = pieces.get(index) if pieces else None
-        if closer is None or not (piece or _is_single_quote_opener(text, index)):
+        if closer is None or not (piece or is_opener(index)):
             index += 1
             continue
-        if piece and piece[1] is None:
-            reach = piece[0]
-        elif piece:
+        if piece:
             end, closes = piece
             if closes:
                 spans.append((index, index + 1, end, end))
@@ -1033,7 +1029,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
                 failed_ranges.append((index, end))
             index = max(end + closes, index + 1)  # Always forward, or a wrong piece would keep the scan here for good.
             continue
-        limit = get_limit(index)
+        limit = _single_quote_span_limit(text, index)
         stack = [(index, closer)]
         cursor = index + 1
         closed = False
@@ -1065,8 +1061,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
                     break
             else:
                 inner_closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[cursor])
-                if (inner_closer is not None
-                        and _is_single_quote_opener(text, cursor)):
+                if inner_closer is not None and is_opener(cursor):
                     stack.append((cursor, inner_closer))
             cursor += 1
         if not closed:
@@ -1088,7 +1083,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
             if len(stack) > 1:
                 nested_index = stack[-1][0]
                 failed_ranges.append(
-                    (nested_index, get_limit(nested_index)))
+                    (nested_index, _single_quote_span_limit(text, nested_index)))
             # No span starting inside a failed range can be adopted,
             # so resume after the range instead of scanning
             # every opener inside it. Without this an adversarial all-opener
@@ -2375,11 +2370,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 if at not in closed:
                     stop = next(_iter_single_quote_paragraph_ends(text, at + 1, end), None)
                     pieces[at] = stop.start() if stop else end, False
-        pieces.update({start: (stop, None if found.get(start, stop) < stop else False) for start, stop, *_ in open_ranges})
-        if any(found.get(start) != end for start, (end, _) in pieces.items()):
-            (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
-             _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
-                text, mixed_siblings=mixed_siblings, pieces=pieces)
+        pieces.update({start: (stop, False) for start, stop, *_ in open_ranges if found.get(start, stop) >= stop})
+        (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
+         _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
+            text, mixed_siblings=mixed_siblings, pieces=pieces)
         # The search has read every mark in these speeches, so the scan's doubt about one of them is settled.
         get_read_reach = get_range_reach([*closed.items(), *((start, end) for start, end, *_ in (*single_speeches, *open_ranges))])
         _ambiguous_single_marks = [mark for mark in _ambiguous_single_marks if mark > get_read_reach(mark + 1)]
@@ -4367,8 +4361,9 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
                                          before in _FOOTNOTE_LEAD or before.isalpha()
                                          or before.isspace() and source[at - 2:at - 1] == "”"))
         if opens and closes:
-            # A straight mark between punctuation marks opens only where a quotation can start.
-            opens = before.isspace() or before in "([{«»“”„\""
+            # A straight mark between punctuation marks opens only where a quotation can start, or right before italics (`—'_Go_`).
+            opens = (before.isspace() or before in "([{«»“”„\""
+                     or padded and re.match(r"[_*]{1,2}[^\W_]", source[at + 1:at + 4]) is not None)
         if opens:
             lead = at
             while lead and source[lead - 1].isspace():
@@ -5132,7 +5127,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         known = {at for start, _, reopened in speeches for at in (start, *reopened)} | {start for start, *_ in open_ranges}
         single_spans = [*(span for span in single_spans if span[0] not in known),
                         *((start, start + 1, end, end) for start, end, _ in speeches)]
-        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges),
+        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges, single_spans),
                               spoken_openers=known.union(_get_settled_nested_openers(text, adopted)))
     reopened_marks = [at for *_, reopened in speeches for at in reopened]
     strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
@@ -5326,8 +5321,22 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     return result if changed or keeps_defaults else []
 
 
-def _get_open_speech_roles(text, open_ranges):
-    """-> [(start, stop, OpenSpeech)] for the `open_ranges` of `_get_single_speeches`.
+def _can_open_nothing(text, start, closers):
+    """True when the mark at `start`, in the middle of a paragraph that never closes it, can be an apostrophe.
+
+    A mark behind a word can (`on the 'phone.`), and one before a listed elision. Any other mark behind punctuation can as
+    long as no speech has ended in its paragraph. After one it opens the next speech (`'No,' he said. 'It rained.`).
+    `closers` are the places where speeches end.
+    """
+    if _is_paragraph_continuation_opener(text, start) or not _is_apostrophe_shaped_opener(text, start):
+        return False
+    number = bisect.bisect_left(closers, start)
+    return (_is_single_opener_behind_word(text, start) or _STRAIGHT_SINGLE_ELISION.match(text, start + 1) is not None
+            or not number or _BLANK_LINE.search(text, closers[number - 1], start) is not None)
+
+
+def _get_open_speech_roles(text, open_ranges, single_spans):
+    """-> [(start, stop, OpenSpeech)] for the `open_ranges` of `_get_single_speeches`, beside the closed `single_spans`.
 
     The quotations inside a range count behind the speech. A rule can settle that one is speech. All other ones are
     left to the reply.
@@ -5335,6 +5344,7 @@ def _get_open_speech_roles(text, open_ranges):
     if not open_ranges:
         return []
     starts = [start for start, *_ in open_ranges]
+    closers = sorted(end for *_, end in single_spans if not text[end - 1].isalnum())
 
     def is_inside(start, end):
         number = bisect.bisect_left(starts, start) - 1
@@ -5359,11 +5369,9 @@ def _get_open_speech_roles(text, open_ranges):
         while number < len(outer) and outer[number][0] < stop:
             inner.append((*outer[number], "SPOKEN" if outer[number] in settled else None))
             number += 1
-        # Behind other text of its paragraph, a mark without a closer can be an apostrophe (`on the 'phone.`).
         may_narrate = first == start and (
             (start, ends[0]) not in nearest or any(end == ends[0] for _, end, _ in inner) if ends else
-            not runs_on or not _is_paragraph_continuation_opener(text, start) and _is_apostrophe_shaped_opener(text, start)
-            and (start, stop) not in nearest) or bool(
+            not runs_on or (start, stop) not in nearest and _can_open_nothing(text, start, closers)) or bool(
             _AUTO_BARE_READ.search(text, max(0, first - _AUTO_CONTEXT), first) or _is_auto_letter_lead(text[:first]))
         is_lost = not ends or stop > ends[-1] + 1 and not runs_on
         result.append((start, stop, OpenSpeech(ends, runs_on, is_lost, may_narrate, tuple(inner))))

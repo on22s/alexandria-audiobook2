@@ -180,10 +180,14 @@ class SureAndOpenSpeechesTests(Step1TestCase):
     def test_an_apostrophe_in_the_narration_opens_no_speech(self):
         for text in ("He saw the _Tern_'s crew.", "Smith & Co.'s boat sank.", "Mr. B—'s boat sank.", "_He_'ll go, he thought.",
                      "He wrote the I.O.U.‘s then.", "He rang on the 'phone. Mara sat.", "It is from the 'eighties, at least.",
-                     "He set a light to ‘em. Mara sat.", "He sat. ‘Twas plain that she knew."):
+                     "He set a light to ‘em. Mara sat.", "He sat. ‘Twas plain that she knew.", "He sat, 'stead of going.",
+                     "He saw the 'Tern', 'mid the hills."):
             for go in ("‘Go,’ said Mara.", "'Go,' said Mara."):
                 self.assert_read(f"{text}\n\n{go}", ("-" + text, *GO), spells=(str,))
             self.assert_read(text, ("-" + text,), spells=(str,))
+        # The scan must not read `'s watched … and 'pumped` as the start of a quotation.
+        self.assert_read("The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.", ("-The Q.C.'s watched and 'pumped into' them.", *GO),
+                         ("-The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.",), spells=(str,))
 
     def test_a_later_end_does_not_prove_the_opener(self):
         # `boys'` makes the end of the speech sure, but it says nothing about the mark of `'phone`.
@@ -194,6 +198,12 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read(f"{text}\n\n‘The boys’ hats fell,’ said Mara.", ("-He sat.", "+It was late.", "+The boys’ hats fell,", "-said Mara."),
                          ("-" + text, "+The boys’ hats fell,", "-said Mara."), spells=(str,))
 
+    def test_the_second_speech_of_a_paragraph_is_no_narration(self):
+        # The next paragraph explains the missing closer.
+        for lead, tag in (("‘It rained,’ he went on.", "-he went on."), ("‘It rained,’ he went on,", "-he went on,")):
+            self.assert_read(f"{lead} ‘Then it stopped.\n\n‘And we left.’", ("+It rained,", tag, "+Then it stopped.", "+And we left."),
+                             ("+It rained,", f"{tag} ‘Then it stopped.", "+And we left."))
+
     def test_the_mark_of_a_dropped_letter_opens_nothing_inside_a_speech(self):
         # `rained,'` ends the first speech for sure, so the next paragraph goes on with the second one.
         self.assert_read("'It is late.\n\n'I told the boys' 'em it rained,' he went on. 'Then it stopped.\n\n'And we left.'",
@@ -203,6 +213,17 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         # The scan reads `'s the _Tern_'` as a quotation, and its next one would hide the last speech from the gate.
         self.assert_read("'I told the boys' 'em the _Tern_'s the _Tern_'s crew,' said Mara, 'and nobody came.'",
                          ("+I told the boys' 'em the _Tern_'s the _Tern_'s crew,", "-said Mara,", "+and nobody came."), spells=(str,))
+
+    def test_an_apostrophe_behind_a_speech_opens_no_speech(self):
+        no = ("+No,", "-said Tom.")
+        for text, *rows in (("'No,' said Tom.\n\nHe sat, 'stead of going.", *no, "-He sat, 'stead of going."),
+                            ("‘No,’ said Tom. ‘Twas plain that she knew.", no[0], "-said Tom. ‘Twas plain that she knew."),
+                            ("'No,' said Tom on the 'phone. Mara sat.", no[0], "-said Tom on the 'phone. Mara sat.")):
+            self.assert_read(f"{text}\n\n'Go,' said Mara." if "'" in text else f"{text}\n\n‘Go,’ said Mara.", (*rows, *GO), spells=(str,))
+
+    def test_a_typed_mark_between_a_dash_and_italics_opens(self):
+        self.assert_read("It was 'more' than that—'_and then it stopped._' 'Go,' said Mara.",
+                         ("-It was 'more' than that—", "+_and then it stopped._", *GO), spells=(str,))
 
     def test_a_speech_that_a_verb_announces_is_no_narration(self):
         for lead in ("She said,", "Mara turned to me and said:"):

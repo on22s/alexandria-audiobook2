@@ -11775,7 +11775,9 @@
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_tag_behind_a_lost_closer_is_the_model_s_to_find"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_term_behind_a_word_does_not_go_on_in_the_next_paragraph"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_term_that_ends_like_a_speech_leaves_two_ends"
+    , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_typed_mark_between_a_dash_and_italics_opens"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_typed_quote_inside_a_speech_opens_a_word_or_stands_for_a_letter"
+    , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_an_apostrophe_behind_a_speech_opens_no_speech"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_an_apostrophe_in_the_narration_opens_no_speech"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_an_apostrophe_inside_a_sure_speech_is_no_border"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_an_apostrophe_is_never_lost"
@@ -11787,6 +11789,7 @@
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_the_next_paragraph_can_explain_a_missing_closer"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_the_scan_never_goes_back"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_the_second_speech_of_a_paragraph_can_go_on_in_the_next_one"
+    , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_the_second_speech_of_a_paragraph_is_no_narration"
     , "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_two_speeches_without_a_space_are_two_speeches"
   ]
   , "test_issue_3786_kept_single_marks": [
