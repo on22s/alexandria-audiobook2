@@ -24058,6 +24058,7 @@
   , "test_training_audio_admission": [
     "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_actual_decoder_bound_rejects_underreported_reference_without_embedding"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_actual_decoder_bound_skips_underreported_sample"
+    , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_audio_that_soundfile_cannot_read_still_trains"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_cold_discovery_does_not_resolve_native_decoder"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_cold_native_registrations_survive_scoped_provider_then_real_pitch_analysis"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_invalid_duration_limits_refuse_before_audio_allocation"
@@ -24066,7 +24067,6 @@
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_oversized_reference_refuses_before_decoder_or_embedding"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_oversized_sample_is_skipped_before_decoder_and_exact_boundary_is_accepted"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_reference_exact_native_limit_survives_resampling_frame_rounding"
-    , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_same_audioread_fallback_supplies_duration_and_bounded_pcm"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_skipped_audio_logs_names_and_reasons_without_folders"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_standalone_compressed_audio_keeps_native_duration_admission"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_stereo_first_sample_and_explicit_later_reference_keep_the_matching_transcript"
