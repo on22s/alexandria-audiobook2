@@ -58,12 +58,11 @@ class PythonSupportTests(unittest.TestCase):
     def test_the_app_receives_the_versions_for_its_notice(self):
         app = FastAPI()
         app.include_router(system.router)
-        for version, answer in ((OLD, {'version': '3.10', 'oldest': '3.12'}), (OLDEST, None)):
-            with self.subTest(version=version), patch.object(python_support.sys, 'version_info', version), \
+        for answer in ({'version': '3.10', 'oldest': '3.12'}, None):
+            with self.subTest(answer=answer), patch.object(system, 'get_unsupported_python', return_value=answer), \
                     patch.object(system, 'get_gpu_stats', return_value=None), \
                     patch.object(system, 'system_has_gpu', return_value=(False, None)):
-                report = system.get_system_stats()
-                self.assertEqual(answer, report['unsupported_python'])
+                self.assertEqual(answer, system.get_system_stats().get('unsupported_python', 'no answer'))
         with TestClient(app) as client:
             self.assertIn('unsupported_python', client.get('/api/system/stats').json())
 
@@ -101,6 +100,7 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
 
     def test_the_bar_links_to_the_steps_and_can_be_closed(self):
         page = (APP / 'static/index.html').read_text(encoding='utf-8')
+        self.assertIn('<div id="unsupported-python-banner"', page)
         bar = page[page.index('<div id="unsupported-python-banner"'):]
         bar = bar[:bar.index('</div>')]
         self.assertIn('style="display:none;" role="alert"', bar)
