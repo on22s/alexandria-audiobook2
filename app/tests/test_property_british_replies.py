@@ -23,12 +23,13 @@ import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests import hypothesis_profile  # noqa: F401  (loads the bounded profile)
 
-WORDS = ("Mara", "went", "to", "the boys’", "the Smiths’", "goin’", "’em", "o’", "it’s", "late", "home")
+WORDS = ("Mara", "went", "to", "the boys’", "the Smiths’", "goin’", "’em", "o’", "it’s", "late", "home", "the _Tern_’s")
 sentences = st.lists(st.sampled_from(WORDS), min_size=2, max_size=5).map(lambda words: "Now " + " ".join(words) + " again")
 tags = st.sampled_from(("said Mara.", "asked Idris.", "said the old man, and he sat down."))
 ASIDES = ((",’ said Mara, ‘", ",", "said Mara,"), ("’—she looked at Idris—‘", "", "—she looked at Idris—"),
           ("’ — she looked up — ‘", "", "— she looked up —"), (".’ Mara looked up. ‘", ".", "Mara looked up."))
-NARRATION = ("The tide came in.", "The boys’ boat was old.", "He sat on the boys’ wall. It was late.")
+NARRATION = ("The tide came in.", "The boys’ boat was old.", "He sat on the boys’ wall. It was late.",
+             "The _Tern_'s crew sat.", "Smith & Co.'s boat was old.", "Mr. B—'s boat sank.", "He rang on the 'phone. It was late.")
 
 
 @st.composite
@@ -46,6 +47,15 @@ def interrupted_speeches(draw):
     marks, end, told = draw(st.sampled_from(ASIDES))
     first, last = draw(sentences), draw(st.sampled_from(("and nobody came home.", "never came home!", "I said “no” and left.")))
     return f"‘{first}{marks}{last}’", [("SPOKEN", first + end), ("NARRATOR", told), ("SPOKEN", last)]
+
+
+@st.composite
+def continued_speeches(draw):
+    """-> (text, rows) of a speech whose middle paragraph holds a tag and then opens a second speech"""
+    first, second, third, last = (draw(sentences) for _ in range(4))
+    tag = draw(st.sampled_from(("he went on.", "said Mara.")))
+    return (f"‘{first}.\n\n‘{second},’ {tag} ‘{third}.\n\n‘{last}.’",
+            [("SPOKEN", first + "."), ("SPOKEN", second + ","), ("NARRATOR", tag), ("SPOKEN", third + "."), ("SPOKEN", last + ".")])
 
 
 narration = st.sampled_from(NARRATION).map(lambda text: (text, [("NARRATOR", text)]))
@@ -76,7 +86,7 @@ def get_rows(cases):
 
 
 class BritishReplyPropertyTests(unittest.TestCase):
-    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), narration, mentions), min_size=1, max_size=7), st.booleans())
+    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), continued_speeches(), narration, mentions), min_size=1, max_size=7), st.booleans())
     def test_right_rows_pass_and_are_saved_whole(self, cases, straight):
         rows = get_rows(cases)
         self.assertEqual([(role, straighten(text)) for role, text in rows] if straight else rows, run_step1(cases, rows, straight))

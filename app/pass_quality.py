@@ -1005,18 +1005,27 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     word-final closer settled because an enclosing pair closes in its
     paragraph, that pair's `(opener, closer)` positions as the walk read them.
     `pieces` maps an opener to `(end, closes)`, as `_get_single_speeches`
-    reads it, and its end stands (#3784).
+    reads it, and its end stands (#3784). Where `closes` is None, the scan
+    reads the marks up to `end` itself, and no quotation there goes further.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
     memo = {}
+    reach = 0
+
+    def get_limit(at):
+        limit = _single_quote_span_limit(text, at)
+        return min(limit, reach) if at < reach else limit
+
     while index < length:
         closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[index])
         piece = pieces.get(index) if pieces else None
         if closer is None or not (piece or _is_single_quote_opener(text, index)):
             index += 1
             continue
-        if piece:
+        if piece and piece[1] is None:
+            reach = piece[0]
+        elif piece:
             end, closes = piece
             if closes:
                 spans.append((index, index + 1, end, end))
@@ -1024,7 +1033,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
                 failed_ranges.append((index, end))
             index = max(end + closes, index + 1)  # Always forward, or a wrong piece would keep the scan here for good.
             continue
-        limit = _single_quote_span_limit(text, index)
+        limit = get_limit(index)
         stack = [(index, closer)]
         cursor = index + 1
         closed = False
@@ -1079,7 +1088,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
             if len(stack) > 1:
                 nested_index = stack[-1][0]
                 failed_ranges.append(
-                    (nested_index, _single_quote_span_limit(text, nested_index)))
+                    (nested_index, get_limit(nested_index)))
             # No span starting inside a failed range can be adopted,
             # so resume after the range instead of scanning
             # every opener inside it. Without this an adversarial all-opener
@@ -1125,20 +1134,26 @@ class OpenSpeech(NamedTuple):
 
 
 def _get_single_turn_ends(text, marks, start, stop, runs_on):
-    """-> the marks from `start` to `stop` that can end the single-quoted speech that `start` opens or reopens."""
-    ends, depth = [], 1
+    """-> (ends, sure): the marks from `start` to `stop` that can end the single-quoted speech that `start` opens or reopens.
+
+    With `sure` the speech goes no further than the last of them: that mark stands behind punctuation, and no quotation
+    can be open inside the speech there.
+    """
+    ends, depth, most = [], 1, 1
     for at, kind in marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (stop + 1,))]:
         if kind in ("close", "letter"):
             # The openers inside can be apostrophes in typed text, as in `_find_single_turn_end`.
             if depth == 1 or text[start] == "'" and kind == "close":
                 ends.append(at)
-            depth = max(depth - 1, 1)
+            if kind == "close" and most == 1:
+                return tuple(ends), True
+            depth, most = max(depth - 1, 1), most - (kind == "close")
         elif kind == "open":
-            depth += 1
+            depth, most = depth + 1, most + 1
     if runs_on and _is_paragraph_continuation_opener(text, start):
         # The missing closer has a reason, and so has an apostrophe. The speech goes on.
         ends = [at for at in ends if not _is_apostrophe_before_word(text, at, stop)]
-    return tuple(ends)
+    return tuple(ends), False
 
 
 def _get_single_speeches(text, turns, is_cut):
@@ -1164,9 +1179,9 @@ def _get_single_speeches(text, turns, is_cut):
             stop = paragraph.start() if paragraph else end
             runs_on = paragraph is not None or is_cut and not sure and end >= len(text)
             if sure:
-                ends = () if paragraph else (end,)
+                ends, has_sure_end = () if paragraph else (end,), True
             else:
-                ends = _get_single_turn_ends(text, marks[text[start]], start, stop, runs_on)
+                ends, has_sure_end = _get_single_turn_ends(text, marks[text[start]], start, stop, runs_on)
                 # A term stands right behind a word (`the ‘Tern’ and`), and it never goes on in the next paragraph.
                 runs_on = runs_on and not (ends and _is_single_opener_behind_word(text, start))
             if ends and not runs_on:
@@ -1175,16 +1190,17 @@ def _get_single_speeches(text, turns, is_cut):
                     rest = next(_iter_single_quote_paragraph_ends(text, stop), None)
                     after = _get_text_start(source, rest.end()) if rest else -1
                     rest = rest.start() if rest else len(text)
-                    if (after, "reopen") in marks[text[start]]:
+                    if (after, "reopen") in marks[text[start]] and not has_sure_end:
                         # The next paragraph explains a missing closer.
-                        stop, ends, runs_on = rest, _get_single_turn_ends(text, marks[text[start]], start, rest, True), True
+                        stop, ends, runs_on = rest, _get_single_turn_ends(text, marks[text[start]], start, rest, True)[0], True
                     # Every mark can be an apostrophe here, so the closer can be lost (`‘Is that James’ hat? asked Mara.`).
                     # One of them can also end a term (`‘Fivers’ melted`), but not where a speech goes on.
                     elif all(_is_apostrophe_before_word(text, at, rest) for at in ends):
                         stop, ends = rest, ends if start == opener else ()
             if sure or start not in paragraphs:
                 paragraphs[start] = stop, ends, runs_on
-            if paragraph and _has_speech_inside(marks[text[start]], start, stop):
+            if paragraph and (_has_speech_inside(marks[text[start]], start, stop)
+                              or start == opener and _is_unclosed_opener_in_doubt(text, marks[text[start]], start, stop)):
                 # The speech goes on around it, or it has lost its closer before it (`‘It rained. ‘Go,’ said Mara.`).
                 doubtful.add(start)
             if len(ends) > 1 or ends and runs_on or start in doubtful or not sure and stop > end + 1:
@@ -2359,7 +2375,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 if at not in closed:
                     stop = next(_iter_single_quote_paragraph_ends(text, at + 1, end), None)
                     pieces[at] = stop.start() if stop else end, False
-        pieces.update({start: (stop, False) for start, stop, *_ in open_ranges if found.get(start, stop) >= stop})
+        pieces.update({start: (stop, None if found.get(start, stop) < stop else False) for start, stop, *_ in open_ranges})
         if any(found.get(start) != end for start, (end, _) in pieces.items()):
             (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
              _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
@@ -4315,6 +4331,9 @@ def _has_certain_double_end(text, at, ranges, open_ranges):
 _FOOTNOTE_LEAD = _SENTENCE_END | {","}
 # A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
 _PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
+# A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
+# name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`).
+_GLUED_APOSTROPHE = re.compile(r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])")
 
 
 def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
@@ -4339,6 +4358,7 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
         before = source[at - 1] if at else " "
         # `‘Go.’‘Run!’` holds two speeches without a space between them.
         opens = (char == opener and not _LOCAL_ELISION.match(source, at)
+                 and not (padded and _GLUED_APOSTROPHE.match(source, at))
                  and (_is_single_quote_opener(source, at)
                       or char == "‘" and before == "’" and not source[at + 1:at + 2].isspace()
                       or padded and _PADDED_SINGLE_OPENER.match(source, at)))
@@ -4576,17 +4596,31 @@ def _get_even_ends(marks):
     return turns
 
 
-def _is_opener_in_doubt(source, marks, start, end):
-    """True when the typed mark at `start`, in the middle of a paragraph, can be an apostrophe and no opener.
+def _is_apostrophe_shaped_opener(source, start):
+    """True when the opener at `start` can be an apostrophe: a typed mark (`on the 'phone`), or `‘` before a listed elision (`to ‘em`)."""
+    return source[start] == "'" or _STRAIGHT_SINGLE_ELISION.match(source, start + 1) is not None
 
-    More marks open than close up to `end`, so one of the openers is an apostrophe. The first one can be it too
-    (`'ere she spoke. 'Go,' he said`).
+
+def _is_opener_in_doubt(source, marks, start, end):
+    """True when the mark at `start`, in the middle of a paragraph, can be an apostrophe: more marks open than close up to `end`.
+
+    One of the openers is an apostrophe then, and the first one can be it too (`'ere she spoke. 'Go,' he said`).
     """
     index = bisect.bisect_left(marks, (start,))
-    if source[start] != "'" or marks[index][1] != "open":
+    if marks[index][1] != "open" or not _is_apostrophe_shaped_opener(source, start):
         return False
     kinds = [kind for _, kind in marks[index:bisect.bisect_right(marks, (end, "~"))] if kind != "word"]
     return 2 * sum(kind in ("close", "letter") for kind in kinds) < len(kinds)
+
+
+def _is_unclosed_opener_in_doubt(source, marks, start, stop):
+    """True when the mark at `start`, in the middle of a paragraph, can be an apostrophe: none up to `stop` can close it.
+
+    That is the end of its paragraph. The end of a later one proves nothing here.
+    """
+    index = bisect.bisect_left(marks, (start,))
+    return marks[index][1] == "open" and _is_apostrophe_shaped_opener(source, start) and not any(
+        kind in ("close", "letter") for _, kind in marks[index:bisect.bisect_left(marks, (stop,))])
 
 
 def _find_missing_closer(source, marks, index, first):
@@ -5317,15 +5351,19 @@ def _get_open_speech_roles(text, open_ranges):
                for first, end, last, _ in _get_single_turns([text[begin:stop]], scanned={}) if end == last]
     outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
     settled = get_settled_speeches(paired, singles)
-    nearest = get_settled_speeches([], [(start, start + 1, ends[0], ends[0]) for start, _, ends, *_ in open_ranges if ends])
+    nearest = get_settled_speeches([], [(start, start + 1, end, end) for start, stop, ends, *_ in open_ranges
+                                        for end in (ends[0] if ends else stop,)])
     result, number = [], 0
     for start, stop, ends, runs_on, first in open_ranges:
         inner = []
         while number < len(outer) and outer[number][0] < stop:
             inner.append((*outer[number], "SPOKEN" if outer[number] in settled else None))
             number += 1
-        may_narrate = first == start and (not runs_on if not ends else (start, ends[0]) not in nearest
-                                          or any(end == ends[0] for _, end, _ in inner)) or bool(
+        # Behind other text of its paragraph, a mark without a closer can be an apostrophe (`on the 'phone.`).
+        may_narrate = first == start and (
+            (start, ends[0]) not in nearest or any(end == ends[0] for _, end, _ in inner) if ends else
+            not runs_on or not _is_paragraph_continuation_opener(text, start) and _is_apostrophe_shaped_opener(text, start)
+            and (start, stop) not in nearest) or bool(
             _AUTO_BARE_READ.search(text, max(0, first - _AUTO_CONTEXT), first) or _is_auto_letter_lead(text[:first]))
         is_lost = not ends or stop > ends[-1] + 1 and not runs_on
         result.append((start, stop, OpenSpeech(ends, runs_on, is_lost, may_narrate, tuple(inner))))
