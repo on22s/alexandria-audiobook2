@@ -138,6 +138,44 @@ class PreparerTests(JunctionCase):
         self.assertIsNone(self.get_refusal(refused, run_manifest.cleanup_run_artifacts, work, {}))
         self.assertTrue(link_check.is_link_or_junction(work), 'The next book would use the first drive again.')
 
+    def test_a_file_in_use_does_not_make_the_run_a_foreign_dataset(self):
+        # Windows lists the manifest first. Without it, the next run would refuse its own old files.
+        old, new = {'content': 1}, {'content': 2}
+        real_iterdir, real_unlink = Path.iterdir, Path.unlink
+
+        def unlink(path, *args, **options):
+            if path.name == 'sample_0001.wav':
+                raise PermissionError('in use')
+            return real_unlink(path, *args, **options)
+
+        actions = (lambda: run_manifest.ensure_run_manifest(work, new, fresh=True),
+                   lambda: run_manifest.cleanup_run_artifacts(work, old))
+        for number, action in enumerate(actions):
+            with self.subTest(number=number):
+                drive = self.make_folder(f'drive-{number}', {})
+                work = self.make_junction(self.root / f'dataset_temp-{number}', drive)
+                run_manifest.ensure_run_manifest(work, old, fresh=True)
+                for name in ('asr_segments.json', 'sample_0001.wav', 'sample_0002.wav'):
+                    (work / name).write_bytes(b'old')
+                with patch.object(Path, 'iterdir', lambda path: iter(sorted(real_iterdir(path)))), \
+                     patch.object(Path, 'unlink', unlink):
+                    self.assertEqual('in use', self.get_refusal(PermissionError, action))
+                self.assertEqual({'.run_manifest.json', 'sample_0001.wav', 'sample_0002.wav'}, set(get_files(drive)))
+                self.assertIsNone(self.get_refusal(run_manifest.RunStateError, run_manifest.ensure_run_manifest,
+                                                   work, new, fresh=True))
+                self.assertEqual({'.run_manifest.json'}, set(get_files(drive)))
+
+    def test_a_work_folder_on_a_missing_drive_says_so(self):
+        drive = self.make_folder('drive', {})
+        work = self.make_junction(self.root / 'dataset_temp', drive)
+        drive.rmdir()
+        for fresh in (True, False):
+            with self.subTest(fresh=fresh):
+                self.assert_refused('is a junction to a folder that this tool cannot open',
+                                    (run_manifest.RunStateError, OSError),
+                                    run_manifest.ensure_run_manifest, work, {}, fresh=fresh)
+        self.assertTrue(os.path.lexists(work))
+
     def test_a_work_folder_without_a_link_still_goes_away_after_a_run(self):
         work = self.root / 'dataset_temp'
         run_manifest.ensure_run_manifest(work, {}, fresh=True)

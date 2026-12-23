@@ -218,7 +218,13 @@ def _refuse_foreign_work_link(directory):
     """
     if os.path.islink(directory):
         raise RunStateError(f'Work directory must not be a symlink: {directory}')
-    if not is_link_or_junction(directory) or not directory.is_dir() or (directory / MANIFEST_NAME).is_file():
+    if not is_link_or_junction(directory):
+        return
+    if not directory.is_dir():
+        raise RunStateError(
+            f'Work directory {directory} is a junction to a folder that this tool cannot open. '
+            'Connect its drive, or remove the junction, then start again.')
+    if (directory / MANIFEST_NAME).is_file():
         return
     if any(_is_generated_name(child.name) for child in directory.iterdir()):
         raise RunStateError(
@@ -227,17 +233,26 @@ def _refuse_foreign_work_link(directory):
             'then start again.')
 
 
+def _delete_generated_files(directory):
+    """Delete the files of a run, its manifest last.
+
+    A file can be open in another program. The manifest then still shows that
+    the remaining files belong to this tool, and the next run can start.
+    """
+    generated = [child for child in directory.iterdir() if _is_generated_name(child.name)]
+    for child in sorted(generated, key=lambda child: child.name == MANIFEST_NAME):
+        if child.is_dir() and not child.is_symlink():
+            raise RunStateError(f'Generated path is unexpectedly a directory: {child}')
+        child.unlink()
+
+
 def ensure_run_manifest(temp_dir, identity, *, fresh):
     """Start a fresh run or require an exact manifest match on resume/phase use."""
     directory = Path(temp_dir)
     _refuse_foreign_work_link(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if fresh:
-        for child in directory.iterdir():
-            if _is_generated_name(child.name):
-                if child.is_dir() and not child.is_symlink():
-                    raise RunStateError(f'Generated path is unexpectedly a directory: {child}')
-                child.unlink()
+        _delete_generated_files(directory)
         manifest = {'identity': identity, 'artifacts': {}}
         write_json_atomic(manifest, directory / MANIFEST_NAME)
         return manifest
@@ -254,11 +269,7 @@ def cleanup_run_artifacts(temp_dir, identity):
     """Remove only this run's generated files after successful orchestration."""
     ensure_run_manifest(temp_dir, identity, fresh=False)
     directory = Path(temp_dir)
-    for child in directory.iterdir():
-        if _is_generated_name(child.name):
-            if child.is_dir() and not child.is_symlink():
-                raise RunStateError(f'Generated path is unexpectedly a directory: {child}')
-            child.unlink()
+    _delete_generated_files(directory)
     # rmdir() would remove the junction itself, so the next book would use the first drive again.
     if not is_link_or_junction(directory) and not any(directory.iterdir()):
         directory.rmdir()

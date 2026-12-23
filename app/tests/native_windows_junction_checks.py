@@ -62,6 +62,16 @@ class NativeWindowsJunctionTests(JunctionCase):
             self.assertEqual({}, get_files(drive))
             self.assertTrue(link_check.is_link_or_junction(work))
 
+    def test_a_file_in_use_does_not_stop_the_next_run_on_another_drive(self):
+        drive = self.make_folder('drive', {})
+        work = self.make_junction(self.root / 'dataset_temp', drive)
+        run_manifest.ensure_run_manifest(work, {}, fresh=True)
+        (work / 'sample_0001.wav').write_bytes(b'speech')
+        with open(work / 'sample_0001.wav', 'rb'), self.assertRaises(PermissionError):
+            run_manifest.cleanup_run_artifacts(work, {})
+        run_manifest.ensure_run_manifest(work, {}, fresh=True)
+        self.assertEqual({'.run_manifest.json'}, set(get_files(drive)))
+
     def test_the_old_check_lost_the_best_candidate(self):
         adapter = self.make_folder('adapter', {'candidates/epoch_003/weights': b'best'})
         best = adapter / 'candidates/epoch_003'
@@ -88,7 +98,7 @@ class NativeWindowsJunctionTests(JunctionCase):
         self.assertFalse(os.path.lexists(adapter / 'linked'))
 
 
-NATIVE_TEST_COUNT = 5
+NATIVE_TEST_COUNT = 6
 
 
 def main():
