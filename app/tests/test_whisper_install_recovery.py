@@ -180,6 +180,13 @@ class LauncherRepairMenuTests(unittest.TestCase):
         self.assertEqual('install.js', menu[0]['href'])
         self.assertFalse(any(item.get('default') for item in menu))
 
+    def test_unfinished_python_move_starts_as_usual_and_offers_to_finish(self):
+        menu = self.menu(['app/env', 'app/.env-next/pyvenv.cfg', 'app/.whisper-install-pending'])
+        self.assertEqual(['start.js', 'install.js'], [item['href'] for item in menu[:2]])
+        self.assertTrue(menu[0]['default'])
+        self.assertIn('Python', menu[1]['text'])
+        self.assertIn('Whisper', self.menu(['app/env', 'app/.whisper-install-pending'])[0]['text'])
+
     @unittest.skipIf(os.name == 'nt', 'POSIX executable permissions')
     def test_non_executable_legacy_binary_offers_repair(self):
         binary = 'whisper.cpp/build/bin/whisper-cli'
@@ -213,7 +220,7 @@ class LauncherRepairMenuTests(unittest.TestCase):
         steps = json.loads(subprocess.check_output(
             ['node', '-p', 'JSON.stringify(require(process.argv[1]).run)', str(ROOT / 'install.js')], text=True))
         builds = {step['params']['message'].split()[-1]: step['params'] for step in steps
-                  if 'tools/build_whisper.py' in str(step['params'].get('message', ''))}
+                  if 'tools/build_whisper.py' in str(step.get('params', {}).get('message', ''))}
         # Pinokio ends the script at these two texts unless a step says otherwise.
         self.assertEqual([{'event': '/error:/i', 'break': False}, {'event': '/errno /i', 'break': False}], builds.pop('hip').get('on'))
         self.assertEqual({name: {'venv': 'app/env', 'message': 'python tools/build_whisper.py ' + name}

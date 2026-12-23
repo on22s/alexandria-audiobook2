@@ -152,7 +152,12 @@ time.sleep(60)
                 for label,payload in cases.items():
                     with self.subTest(report=label,registered=settings is not None):
                         report.write_text(payload);fallback=RuntimeError('original encoder failure')
-                        self.assertIs(fallback,audio_export.get_encoder_exception(report,fallback,settings))
+                        error=audio_export.get_encoder_exception(report,fallback,settings)
+                        if label=='deep' and sys.version_info>=(3,14):
+                            # Python 3.14 reads this depth, and the byte limit allows no deeper report.
+                            self.assertIsInstance(error,ValueError);str(error)
+                        else:
+                            self.assertIs(fallback,error)
                 report.write_text(json.dumps({'module':'builtins','type':'ValueError','args':['ordinary encoder error']}))
                 error=audio_export.get_encoder_exception(report,RuntimeError('fallback'),settings)
                 self.assertIsInstance(error,ValueError);self.assertEqual(('ordinary encoder error',),error.args)

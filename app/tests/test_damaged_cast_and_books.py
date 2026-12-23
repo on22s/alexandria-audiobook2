@@ -195,7 +195,7 @@ class DamagedMemberTests(LibraryCase):
 
 class DamagedBookTests(LibraryCase):
     SCRIPTS = {"cut": b'[{"speaker": "ANNA", "te', "empty": b"", "an object": b"{}", "null": b"null", "not UTF-8": b"\xff[]",
-               "too deep": b"[" * 100000 + b"]" * 100000}
+               "too deep": b"[" * 1000000 + b"]" * 1000000}
 
     def setUp(self):
         super().setUp()

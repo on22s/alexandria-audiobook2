@@ -234,7 +234,7 @@ class DeepMetadataTests(unittest.TestCase):
         from tests.test_qwen_review_v2_native_symlinks import _model
         with tempfile.TemporaryDirectory() as tmp:
             model = _model(tmp)
-            output = SimpleNamespace(returncode=0, stdout=b"[" * 100000 + b"0" + b"]" * 100000)
+            output = SimpleNamespace(returncode=0, stdout=b"[" * 1000000 + b"0" + b"]" * 1000000)
             with patch.object(qr, "get_qwen_python_candidates", return_value=[sys.executable]), \
                     patch.object(qr, "get_qwen_model_candidates", return_value=[str(model)]), \
                     patch.object(qr, "run_owned_capture", return_value=output):

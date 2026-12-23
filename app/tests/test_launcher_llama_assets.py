@@ -26,7 +26,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
         calls=[step for step in install['run'] if step['method']=='script.start' and step['params']['uri']=='llama_cpp.js']
         self.assertEqual(2,len(calls),'app and AMD preparer must share one llama_cpp installer')
         app=next(step for step in calls if step['params']['params'].get('path')=='app')
-        self.assertEqual('env',app['params']['params']['venv']);self.assertNotIn('when',app)
+        self.assertEqual('{{local.venv}}',app['params']['params']['venv']);self.assertNotIn('when',app)
         prep=next(step for step in calls if step is not app)
         self.assertEqual('preparer_env',prep['params']['params']['venv']);self.assertIn("gpu === 'amd'",prep['when'])
         child=get_descriptor(ROOT/'llama_cpp.js')
@@ -96,7 +96,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
                     ('linux','cpu'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',('win32','amd'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF'}
 
     # Pinokio 8.4.1's rules for "when", "next" and "on" (kernel/api/index.js, kernel/shells.js).
-    RUN_CHILD="""const d=require(process.argv[1]),[,,platform,gpu,printed]=process.argv;const args={path:'app',venv:'env',constraints:'c.txt'};
+    RUN_CHILD="""const d=require(process.argv[1]),[,,platform,gpu,printed]=process.argv;const args={path:'app',venv:'.env-next',constraints:'c.txt'};
 const regex=e=>{const m=/^\\/(.+)\\/([a-z]*)$/s.exec(e);return new RegExp(m[1],m[2]+'g')};const ran=[],notices=[];let i=0,input=null,stopped=false;
 while(i!==null&&i<d.run.length){const s=d.run[i];let next=i+1<d.run.length?i+1:null;
  if('when' in s&&!eval(s.when.slice(2,-2))){i=next;input=null;continue}
@@ -155,7 +155,7 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
                 failed=bool(build or imported)
                 self.assertEqual(int(failed),len(result['notices']))
                 if failed:
-                    self.assertIn('did not build or did not load in env.',result['notices'][0])
+                    self.assertIn('did not build or did not load in .env-next.',result['notices'][0])
                     self.assertIn('The LLM Server and the profile stage of Voice Lab need it.',result['notices'][0])
                     self.assertIn('click Reinstall.',result['notices'][0])
 

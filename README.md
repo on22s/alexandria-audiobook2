@@ -90,8 +90,8 @@ numbers, the failures and the recipes are all in this repository.
 
 | GPU | OS | Speech (TTS) | Notes |
 |-----|----|--------------|-------|
-| **NVIDIA** | Windows / Linux | full | CUDA build via `torch.js` with flash attention; whisper.cpp built with CUDA for the Preparer |
-| **AMD discrete** | Linux | full | ROCm; tested daily on an RX 9070 XT (RDNA4, ROCm 7.0). llama-cpp-python and whisper.cpp are built with HIP for your `gfx` target during install |
+| **NVIDIA** | Windows / Linux | full | CUDA build via `torch.js`; whisper.cpp built with CUDA for the Preparer |
+| **AMD discrete** | Linux | full | ROCm; tested daily on an RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python and whisper.cpp are built with HIP for your `gfx` target during install |
 | **AMD APU / integrated** | Linux | full, slower | TTS runs in fp32 (bf16 is broken on the 660M/680M/780M class); everything else is the same |
 | **AMD** | Windows | CPU only | ROCm is not available on Windows; use Linux for GPU |
 | **Apple Silicon** | macOS | CPU only | The `auto` TTS device uses CPU. MPS can be selected explicitly, but on an M4 it was slower and less accurate (#1650); whisper.cpp is built with Metal |
@@ -122,7 +122,17 @@ explains how you can help us debug.
    - builds llama-cpp-python and whisper.cpp for your GPU.
 4. Click **Start**, then **Open Web UI**.
 
-Fresh Pinokio installations use CPython 3.10 for the prebuilt NVIDIA SageAttention/FlashAttention wheels. Existing environments are preserved; requesting those optional wheels from a different Python version stops before package installation with a compatibility error.
+Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. If your installation has an older Python, the next **Update** moves it:
+
+- The installer builds a new environment beside the old one, checks it, and then swaps the two. The check starts the app and calculates on your GPU. If the update stops or the check fails, the app keeps the old environment. Start the app as usual, or run **Update** again.
+- The move downloads up to 5 GB, or up to 13 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Only Linux with an AMD card has `preparer_env`. Without that space, the update keeps your current Python and says how much space it needs.
+- Your books, voices, and settings are not part of the environment, so the move does not touch them.
+- The old environment stays in `app/.env-previous` until the next update. To go back to it, stop the app, delete `app/env`, and rename `app/.env-previous` to `app/env`. Go back to it before you install an older version of the app, because older versions cannot install on Python 3.14. The next **Update** moves the app to the newer Python again. To stay on the old Python for 30 days, create an empty file named `app/.env-wait` first.
+- If the new environment cannot use your GPU or `llama_cpp` and the old one can, the app keeps the old one. Updates then wait 30 days before they try again.
+- Packages that you installed in `app/env` yourself are not in the new environment. Install them again after the move.
+- The new Python is in the `.python` folder of the app. Do not delete that folder.
+
+If the check fails in a new installation, the installer makes an environment with Python 3.10 and an older PyTorch instead.
 
 ### Option B: Google Colab (no install)
 
@@ -152,6 +162,39 @@ docker compose up --build
 > binds `0.0.0.0`, because Docker needs that for forwarding. If you publish the host port
 > on `0.0.0.0`, also set `ALEXANDRIA_AUTH_PASSWORD` — see
 > [Authentication](#authentication-optional).
+
+### Windows without Pinokio: move to Python 3.14
+
+This section is for an installation that you made yourself with `python -m venv`. Python 3.10 keeps working after `git pull`, and nothing moves your installation for you.
+
+1. Install Python 3.14 from [python.org](https://www.python.org/downloads/windows/). Do not use 3.14.1, because torchvision does not support it.
+2. Stop the app.
+3. Open a Command Prompt in the `app` folder and make the new environment. The old one stays in `.env-previous`.
+
+   ```bat
+   ren env .env-previous
+   py -3.14 -m venv env
+   env\Scripts\python -m pip install torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu126
+   env\Scripts\python -m pip install -r requirements.txt
+   env\Scripts\python -m pip install qwen-tts==0.1.1
+   env\Scripts\python ..\tools\prepare_librosa_cache.py
+   ```
+
+   `cu126` is for NVIDIA cards from the GTX 900 to the RTX 40. For an RTX 50, use `cu130`.
+4. Check that PyTorch can calculate on your card. This command must print the name of the card and `8.0`:
+
+   ```bat
+   env\Scripts\python -c "import torch; print(torch.cuda.get_device_name(0), torch.ones(8, device='cuda').sum().item())"
+   ```
+
+5. Start the app with `env\Scripts\python app.py`. If it works, you can delete `.env-previous`.
+
+To go back at any time, stop the app and run these commands in the `app` folder:
+
+```bat
+rmdir /s /q env
+ren .env-previous env
+```
 
 ## First launch: what to expect
 

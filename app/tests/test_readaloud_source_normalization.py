@@ -1270,7 +1270,7 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                 scripts_dir, changes, entries)
             meta_path = scripts_dir / "book.meta.json"
             nested = ('{"book_id": "book-book", "x": '
-                      + "[" * 100000 + "]" * 100000 + "}")
+                      + "[" * 1000000 + "]" * 1000000 + "}")
             meta_path.write_text(nested, encoding="utf-8")
             repaired = [dict(reversed(list(row.items()))) for row in entries]
             with patch.object(scripts_library, "DATA_DIR", str(root)), \
