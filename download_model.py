@@ -7,6 +7,12 @@ import shutil
 import tempfile
 import json
 import stat
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent / "app"))
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()  # The recovery receipt keeps a folder's identity.
 
 # Try to import with proper error handling
 try:
