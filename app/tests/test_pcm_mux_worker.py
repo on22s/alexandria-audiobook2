@@ -206,7 +206,8 @@ class PCMMuxWorkerTests(unittest.TestCase):
 
         class FakePacket:
             def __init__(self, discard):
-                self.size = 64
+                self.size = 0 if discard == 'end' else 64
+                discard = None if discard == 'end' else discard
                 self._side = FakeSideData(discard) if discard is not None else None
             def has_sidedata(self, kind):
                 return kind == 'skip_samples' and self._side is not None
@@ -230,9 +231,25 @@ class PCMMuxWorkerTests(unittest.TestCase):
             ('Lavf63.16.100', (63, 16, 100), [None, 200, 300], [None, 200, 300]),
             ('Lavf63.16.100', (62, 3, 100), [None, 200, 300], [None, 200, 500]),
             ('Lavf62.3.100', (63, 16, 100), [None, 200, 300], [None, 0, 300]),
+            # PyAV ends every demux with an empty packet; the last count must survive it.
+            ('Lavf62.3.100', (63, 16, 100), [None, 200, 300, 'end'], [None, 0, 300, None]),
+            ('Lavf62.3.100', (63, 16, 100), [None, 300, 'end'], [None, 300, None]),
+            ('Lavf63.16.100', (62, 3, 100), [None, 200, 300, 'end'], [None, 200, 500, None]),
         ]
         for encoder, muxer_lavf, discards, expected in cases:
             with self.subTest(encoder=encoder, muxer_lavf=muxer_lavf):
                 native = FakeNative(encoder, discards)
                 out = list(pcm_mux_worker.iter_mux_packets(native, 'mp3', muxer_lavf=muxer_lavf))
                 self.assertEqual(expected, [p.discard for p in out])
+
+    def test_every_python_installs_the_pyav_its_mux_profile_names(self):
+        from packaging.requirements import Requirement
+        import m4b_mux_profile
+
+        text = (Path(__file__).parent.parent / 'requirements.txt').read_text(encoding='utf-8')
+        pins = [Requirement(line) for line in text.splitlines() if line.startswith('av==')]
+        for minor in range(10, 15):
+            with self.subTest(python=f'3.{minor}'), patch.object(m4b_mux_profile.sys, 'version_info', (3, minor, 0)):
+                chosen = [str(pin.specifier) for pin in pins
+                          if pin.marker is None or pin.marker.evaluate({'python_version': f'3.{minor}'})]
+                self.assertEqual(['==' + m4b_mux_profile.get_m4b_mux_profile()['muxer'].removeprefix('pyav-')], chosen)
