@@ -9887,14 +9887,14 @@
     , "tests.test_gold_set_builder.ValidationTest.test_unanswered_rows_are_reported"
   ]
   , "test_gold_set_merge_evidence": [
-    "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_build_and_rejudge_preserve_prior_output_on_partial_serialization"
+    "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_a_failed_merge_write_preserves_prior_fixture_and_creates_no_partial_new_file"
+    , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_build_and_rejudge_preserve_prior_output_on_partial_serialization"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_fallback_fsync_failure_is_not_success"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_fallback_records_a_diagnostic"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_merge_refusal_preserves_fixture_without_copy_fallback"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_custom_build_run_is_inferred_at_merge_and_root_provides_book_evidence"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_explicit_source_accepts_whole_book_name_and_preserves_custom_run"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_full_multiword_name_is_required_and_rejection_preserves_prior_artifact"
-    , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_partial_merge_serialization_preserves_prior_fixture_and_creates_no_partial_new_file"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_run_conflicts_and_unreadable_explicit_source_do_not_publish"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_shared_writer_default_cross_device_fallback_still_publishes"
   ]
@@ -14480,6 +14480,9 @@
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_failed_second_replace_restores_prior_files_or_absence_and_cleans_own_artifacts"
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_interrupt_between_replacements_restores_pair_and_propagates"
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_serialization_failure_leaks_no_stage_and_never_changes_targets"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_a_save_does_not_write_each_value_on_its_own"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_a_value_that_cannot_be_saved_keeps_the_old_file"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_the_bytes_of_a_save"
   ]
   , "test_paragraph_followups": [
     "tests.test_paragraph_followups.ParagraphFollowupTests.test_cancel_after_skipped_whitespace_preserves_old_cast"
@@ -14774,7 +14777,7 @@
   ]
   , "test_pdnc_config_atomic_write": [
     "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_edit_stops_campaign_before_next_operation"
-    , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_serialization_preserves_original_valid_config"
+    , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_save_preserves_original_valid_config"
     , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_success_changes_both_models_and_preserves_unrelated_settings"
   ]
   , "test_pdnc_context_completion": [
@@ -20959,8 +20962,8 @@
     , "tests.test_single_voice_js.SingleVoiceJsTests.test_zero_line_speaker_modal_copy_is_honest"
   ]
   , "test_snapshot_atomic_write": [
-    "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_failed_replacement_preserves_old_snapshot_and_cleans_temporary_file"
-    , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_partial_serialization_failure_preserves_old_snapshot"
+    "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_a_full_disk_preserves_old_snapshot"
+    , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_failed_replacement_preserves_old_snapshot_and_cleans_temporary_file"
     , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_snapshot_bytes_preserve_deterministic_format"
   ]
   , "test_snapshot_publication_source": [

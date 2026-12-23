@@ -28,15 +28,12 @@ class SnapshotAtomicWriteTests(unittest.TestCase):
             self.assertEqual(original, path.read_bytes())
             self.assertEqual([path], list(Path(tmp).iterdir()))
 
-    def test_partial_serialization_failure_preserves_old_snapshot(self):
+    def test_a_full_disk_preserves_old_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'snapshot.json')
             original = b'{"old": true}\n'
             path.write_bytes(original)
-            def fail_dump(data, stream, **kwargs):
-                stream.write('{"partial":')
-                raise OSError(errno.ENOSPC, 'fixture disk full')
-            with patch.object(utils.json, 'dump', side_effect=fail_dump):
+            with patch.object(utils.os, 'fsync', side_effect=OSError(errno.ENOSPC, 'fixture disk full')):
                 with self.assertRaises(OSError):
                     write_json_snapshot(path, {'new': True})
             self.assertEqual(original, path.read_bytes())

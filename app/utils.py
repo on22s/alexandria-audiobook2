@@ -511,7 +511,8 @@ def atomic_json_write(data, target_path, max_retries=5, *, sort_keys=False, trai
     written_bytes = None
     try:
         with os.fdopen(fd, "w+" if return_written_bytes else "w", encoding="utf-8", newline=newline) as f:
-            json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=sort_keys, cls=encoder)
+            # dump() makes one write for each value. dumps() gives the same text in one.
+            f.write(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=sort_keys, cls=encoder))
             if trailing_newline:
                 f.write("\n")
             f.flush()
@@ -633,7 +634,7 @@ def atomic_json_write_pair(first_data, first_path, second_data, second_path):
             fd, tmp = tempfile.mkstemp(prefix=".pair-", suffix=".json", dir=directory)
             staged.append(tmp)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2, ensure_ascii=False)
+                handle.write(json.dumps(data, indent=2, ensure_ascii=False))
                 handle.flush()
                 os.fsync(handle.fileno())
             existed = os.path.exists(path)

@@ -126,10 +126,7 @@ class ComparisonArtifactSafetyTests(unittest.TestCase):
             original = b'{"checked": "Keep previous scoring"}'
             output.write_bytes(original)
             argv = ['compare_attribution_arms.py', str(left), str(right), '--output', str(output)]
-            def interrupted(_value, handle, **_kwargs):
-                handle.write('{"partial":')
-                raise OSError('disk failure')
-            with patch.object(sys, 'argv', argv), patch.object(utils.json, 'dump', side_effect=interrupted):
+            with patch.object(sys, 'argv', argv), patch.object(utils.os, 'fsync', side_effect=OSError('disk failure')):
                 with self.assertRaises(OSError):
                     compare.main()
             self.assertEqual(original, output.read_bytes())
