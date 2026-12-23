@@ -12,7 +12,7 @@ interrupción y qué hacer cuando la app no puede terminar el trabajo sola.
 Antes de cada operación del libro que lo lee o lo cambia, la app busca un
 cambio interrumpido: un diario llamado `.active_book_transaction.json` en la
 carpeta de datos, con su carpeta de trabajo `.book-switch-<id>/` al lado. (La lectura
-de estado de la página Home es la excepción: no recupera, así que puede mostrar un
+de estado de **Espacio de trabajo** es la excepción: no recupera, así que puede mostrar un
 cambio que `finish` todavía completaría.)
 
 - **La recuperación termina o revierte el cambio** cuando cada archivo está donde el
@@ -27,7 +27,7 @@ cambio que `finish` todavía completaría.)
   cuando cambió un archivo del libro, se intercambió una carpeta o el diario está
   dañado. La app no adivinará qué versión es la correcta.
 
-Cuando un libro no se puede abrir por este motivo, la página Home nombra los comandos
+Cuando un libro no se puede abrir por este motivo, **Espacio de trabajo** nombra los comandos
 de abajo, en el orden en que hay que probarlos: `inspect`, luego `finish`, y solo si `finish`
 se niega, `quarantine --accept-current-files`.
 
@@ -74,7 +74,7 @@ la que maneja ese caso.
   `.active_book_transaction.json.new-<id>` a medio escribir. Todos los archivos del libro están intactos.
 - Siguiente apertura: no hay nada que deshacer, así que el libro se abre tal como estaba. `inspect` lista la
   carpeta bajo `orphaned_staging` y el archivo a medio escribir bajo
-  `journal_temporaries`; la página Home muestra su recuento y tamaño. No se
+  `journal_temporaries`; **Espacio de trabajo** muestra su recuento y tamaño. No se
   borra nada por ti. [`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - Tú: cuando estés seguro de que no hay ningún cambio en marcha, bórralos a mano si quieres
   recuperar el espacio.

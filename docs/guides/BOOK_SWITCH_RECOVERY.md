@@ -12,8 +12,8 @@ interruption, and what to do when the app cannot finish the job by itself.
 
 Before every book operation that reads or changes the book, the app looks for
 an interrupted switch: a journal named `.active_book_transaction.json` in the
-data folder, with its working folder `.book-switch-<id>/` beside it. (The Home
-page's status reading is the exception: it does not recover, so it can show a
+data folder, with its working folder `.book-switch-<id>/` beside it. (The **Workspace**
+status reading is the exception: it does not recover, so it can show a
 switch that `finish` would still complete.)
 
 - **Recovery finishes or rolls back the switch** when every file is where the
@@ -28,7 +28,7 @@ switch that `finish` would still complete.)
   when a book file itself changed, a folder was swapped, or the journal is
   damaged. The app will not guess which version is right.
 
-When a book cannot open for this reason, the Home page names the commands
+When a book cannot open for this reason, **Workspace** names the commands
 below, in the order to try them: `inspect`, then `finish`, and only if `finish`
 refuses, `quarantine --accept-current-files`.
 
@@ -75,7 +75,7 @@ the one that handles that case.
   `.active_book_transaction.json.new-<id>`. Every book file is untouched.
 - Next open: nothing to undo, so the book opens as it was. `inspect` lists the
   folder under `orphaned_staging` and the half-written file under
-  `journal_temporaries`; the Home page shows their count and size. Nothing is
+  `journal_temporaries`; **Workspace** shows their count and size. Nothing is
   deleted for you. [`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - You: once you are sure no switch is running, delete them by hand if you want
   the space back.

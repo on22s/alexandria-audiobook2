@@ -456,7 +456,7 @@ El flujo de trabajo que se deduce de esto:
 
 > **La app no puede ayudarte aquí.** No hay integración de API de facturación/saldo
 > en ningún lugar de este código. El prompt `confirmIfRemote()` de
-> `static/index.html` (antes de `batch_review` / generación de guiones por lotes) es un sustituto
+> `app/static/js/app-core.js` (antes de `batch_review` / generación de guiones por lotes) es un sustituto
 > deliberado: **avisa del coste, no lo calcula.** Nada te dirá
 > que una instancia sigue en ejecución. Eso depende de ti.
 

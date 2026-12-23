@@ -6,13 +6,13 @@
 
 ## 自动完成的处理
 
-在每次读取或修改这本书的操作之前，应用会查找被中断的切换：数据文件夹里名为 `.active_book_transaction.json` 的事务日志，以及旁边的工作文件夹 `.book-switch-<id>/`。（Home 页的状态读取是例外：它不执行恢复，所以可能显示一个 `finish` 仍能完成的切换。）
+在每次读取或修改这本书的操作之前，应用会查找被中断的切换：数据文件夹里名为 `.active_book_transaction.json` 的事务日志，以及旁边的工作文件夹 `.book-switch-<id>/`。（**工作区**的状态读取是例外：它不执行恢复，所以可能显示一个 `finish` 仍能完成的切换。）
 
 - **恢复会完成或回滚切换**，前提是每个文件都在事务日志记录的位置，且字节与记录一致。这是常见情况，你什么也看不到。
 - **自动隔离**适用于每个书籍文件仍与事务日志一致、但工作文件夹不一致的情况：暂存文件被改动、出现了未知文件，或清理中途停止。工作文件夹和事务日志会被移入 `.book-switch-quarantine-<journal hash>-<nonce>/`，书照常打开。不会删除任何内容。
 - **其他情况会拒绝切换**，书不会打开。这发生在书籍文件本身被改动、文件夹被替换，或事务日志损坏时。应用不会猜测哪个版本是对的。
 
-当书因为这个原因无法打开时，Home 页会按尝试顺序列出下面的命令：`inspect`，然后 `finish`，只有在 `finish` 拒绝时才用 `quarantine --accept-current-files`。
+当书因为这个原因无法打开时，**工作区**会按尝试顺序列出下面的命令：`inspect`，然后 `finish`，只有在 `finish` 拒绝时才用 `quarantine --accept-current-files`。
 
 ## 崩溃留下的残留
 
@@ -39,7 +39,7 @@
 
 **在事务日志存在之前（第 1 或第 2 步期间）。**
 - 磁盘上：一个 `.book-switch-<id>/` 文件夹，可能还有一个写了一半的 `.active_book_transaction.json.new-<id>`。所有书籍文件都未被改动。
-- 下次打开：没有需要撤销的东西，书按原样打开。`inspect` 把该文件夹列在 `orphaned_staging` 下，把写了一半的文件列在 `journal_temporaries` 下；Home 页显示它们的数量和大小。不会替你删除任何东西。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
+- 下次打开：没有需要撤销的东西，书按原样打开。`inspect` 把该文件夹列在 `orphaned_staging` 下，把写了一半的文件列在 `journal_temporaries` 下；**工作区**显示它们的数量和大小。不会替你删除任何东西。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - 需要你做的：确认没有切换在运行后，如果想收回空间，就手动删除它们。
 
 **事务日志存在之后、尚未换入任何文件之前。**
