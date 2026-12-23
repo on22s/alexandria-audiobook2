@@ -623,7 +623,8 @@ class LineFailureTests(RealAppCase):
     ]
 
     def setUp(self):
-        script = [{'speaker': speaker, 'text': f'Line {index}.', 'instruct': ''}
+        # The dash ends an interrupted line, and the Editor suggests a gap only for such a line.
+        script = [{'speaker': speaker, 'text': f'Line {index}—', 'instruct': ''}
                   for index, (speaker, _, _) in enumerate(self.TEXTS)]
         (self.data / 'annotated_script.json').write_text(json.dumps(script), encoding='utf-8')
         self.chunks = self.data / 'chunks.json'
@@ -638,6 +639,10 @@ class LineFailureTests(RealAppCase):
             self.assertEqual(shown, [row['error'] for row in answer])
         self.assertEqual(saved, [row['error'] for row in json.loads(self.chunks.read_bytes())])
 
+        query = f"expected_book_token={status['book_token']}&expected_uid={4:012x}"
+        gap = self.request('GET', f'/api/chunks/4/gap_suggestion?{query}')
+        row = self.request('POST', f'/api/chunks/4/gap_suggestion?{query}', json={'expected_revision': gap['revision']})
+        self.assertEqual((shown[4], gap['pause_after']), (row['error'], row['pause_after']))
         target = f"/api/chunks/0?expected_book_token={status['book_token']}&expected_uid={0:012x}"
         self.assertEqual(shown[0], self.request('POST', target, json={'pause_after': 500})['error'])
         self.assertEqual(shown[0], self.request('DELETE', target)['deleted']['error'])

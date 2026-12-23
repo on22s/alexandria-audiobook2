@@ -1186,8 +1186,8 @@ async def get_gap_suggestion_endpoint(index: int,
 async def apply_gap_suggestion_endpoint(index: int, request: GapSuggestionRequest,
         expected_book_token: Annotated[str, Query(min_length=64, max_length=64)],
         expected_uid: Annotated[str, Query(min_length=1, max_length=128)]):
-    return await asyncio.to_thread(_apply_chunk_edit, apply_editor_gap, index,
-        expected_book_token, expected_uid, request.expected_revision)
+    return _get_path_free_row(await asyncio.to_thread(_apply_chunk_edit, apply_editor_gap, index,
+        expected_book_token, expected_uid, request.expected_revision))
 
 
 def apply_chunk_insertion(index, expected_book_token=None, expected_uid=None):

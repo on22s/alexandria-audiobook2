@@ -16,7 +16,8 @@ import tts
 from voice_collisions import is_one_voice
 
 NAMES = ("JOSE", "Jose", "José", "JOSÉ", "Jo se", "ANN ABELL", "ANNA BELL", "NARRATOR", "Narrator")
-SPEAKERS = NAMES + ("jose", "josé", "anna bell", "narrator", "ZOE", "", "\u200b")
+THIRD = ("jose", "josé", "anna bell", "narrator")
+SPEAKERS = NAMES + THIRD * 2 + ("ZOE", "", "\u200b")
 LINES = range(4)
 
 
@@ -33,15 +34,15 @@ def get_only_match(speaker, voices):
 
 @st.composite
 def cards(draw):
-    kind = draw(st.sampled_from(("custom", "custom", "clone", "alias", "empty", "damaged")))
+    kind = draw(st.sampled_from(("custom",) * 6 + ("clone", "clone", "alias", "empty", "damaged")))
     if kind in ("empty", "damaged"):
         return {} if kind == "empty" else draw(st.sampled_from(("text", ["Eric"], 5)))
     if kind == "alias":
         return {"alias_of": draw(st.sampled_from(NAMES))}
-    card = ({"type": "custom", "voice": draw(st.sampled_from(("Eric", "Eric", "Ryan")))} if kind == "custom"
+    card = ({"type": "custom", "voice": draw(st.sampled_from(("Eric",) * 5 + ("Ryan",)))} if kind == "custom"
             else {"type": "clone", "ref_audio": "designed_voices/a.wav"})
     card["seed"] = draw(st.integers(0, 3))
-    if draw(st.booleans()):
+    if draw(st.integers(0, 3)) == 3:
         card["versions"] = {"older": {"type": "custom", "voice": "Dylan"}}
         card["version_timeline"] = [
             {"from_index": line, "version_id": version} for line, version in draw(st.lists(
@@ -49,10 +50,15 @@ def cards(draw):
     return card
 
 
-CASTS = st.dictionaries(st.sampled_from(NAMES), cards(), max_size=5)
+# Half of the casts have several cards for one person, the case of #3698. A free draw of names seldom gives it.
+CASTS = (st.dictionaries(st.sampled_from(NAMES), cards(), max_size=5)
+         | st.dictionaries(st.sampled_from(NAMES[:4]), cards(), min_size=2, max_size=3))
 ERIC = {"type": "custom", "voice": "Eric"}
 LATER = {**ERIC, "versions": {"older": {"type": "custom", "voice": "Dylan"}},
          "version_timeline": [{"from_index": 2, "version_id": "older"}]}
+# Dylan speaks from line 1 on, and in BRIEF on line 1 only. The renderer sorts the points, so their order in the file says nothing.
+LONG = {**LATER, "version_timeline": [{"from_index": 1, "version_id": "older"}]}
+BRIEF = {**LATER, "version_timeline": [{"from_index": 2, "version_id": None}, {"from_index": 1, "version_id": "older"}]}
 
 
 class SharedVoiceTests(unittest.TestCase):
@@ -64,6 +70,7 @@ class SharedVoiceTests(unittest.TestCase):
 
     @example(voices={"JOSE": ERIC, "Jose": {**ERIC, "seed": 3}}, speaker="jose")
     @example(voices={"JOSE": LATER, "Jose": ERIC}, speaker="jose")
+    @example(voices={"JOSE": BRIEF, "Jose": LONG}, speaker="jose")
     @example(voices={"ANN ABELL": ERIC, "ANNA BELL": ERIC}, speaker="anna bell")
     @given(voices=CASTS, speaker=st.sampled_from(SPEAKERS))
     def test_cards_speak_for_a_spelling_when_they_have_one_voice(self, voices, speaker):
@@ -76,9 +83,10 @@ class SharedVoiceTests(unittest.TestCase):
         closest = [name for name in candidates if get_main_speaker_identity_key(name) == get_main_speaker_identity_key(speaker)]
         usable = [[name for name in names if all(tts.get_voice_sound(voices, name, line) for line in LINES)]
                   for names in (closest, candidates)]
-        expected = next((names for names, group in zip(usable, (closest, candidates), strict=True)
-                         if names and is_one_voice(voices, group)), [speaker])
-        self.assertIn(found, expected)
+        one_voice = [all(len({tts.get_voice_sound(voices, name, line) for name in names} - {None}) < 2 for line in LINES)
+                     for names in (closest, candidates)]
+        self.assertEqual(one_voice, [is_one_voice(voices, names) for names in (closest, candidates)])
+        self.assertIn(found, next((names for names, same in zip(usable, one_voice, strict=True) if names and same), [speaker]))
 
     @example(voices={"JOSE": LATER, "Jose": LATER}, speaker="jose")
     @given(voices=CASTS, speaker=st.sampled_from(SPEAKERS))
