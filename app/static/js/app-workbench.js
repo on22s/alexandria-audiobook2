@@ -1520,6 +1520,7 @@
         let _unsupportedPythonShown = false;
         function renderUnsupportedPython() {
             const notice = document.getElementById('unsupported-python-banner'), badge = document.getElementById('unsupported-python-badge');
+            if (!badge) { return; }
             // A server from before the update gives no day. After its restart it does.
             badge.hidden = !_unsupportedPython?.last_day;
             if (badge.hidden) { notice.style.display = 'none'; return; }
