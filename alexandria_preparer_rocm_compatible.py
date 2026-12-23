@@ -432,7 +432,7 @@ def _probe_audio_with_ffprobe(path) -> tuple[int, float, int]:
             "-show_entries", "stream=sample_rate,channels,duration:format=duration",
             "-of", "json", str(path),
         ],
-        capture_output=True, text=True, timeout=30, check=True,
+        capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True,
     )
     data = json.loads(result.stdout)
     streams = data.get("streams") if isinstance(data, dict) else None
@@ -444,9 +444,18 @@ def _probe_audio_with_ffprobe(path) -> tuple[int, float, int]:
     channels = int(stream["channels"])
     if sample_rate <= 0 or not 1 <= channels <= 65535:
         raise ValueError("Invalid audio stream sample rate or channel count")
-    raw_duration = stream.get("duration") or fmt.get("duration")
-    duration = float(raw_duration)
-    if not math.isfinite(duration) or duration <= 0:
+    duration = None
+    for candidate in (stream.get("duration"), fmt.get("duration")):
+        if candidate is None:
+            continue
+        try:
+            parsed = float(candidate)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(parsed) and parsed > 0:
+            duration = parsed
+            break
+    if duration is None:
         raise ValueError("Invalid audio duration")
     return sample_rate, duration, channels
 
@@ -583,7 +592,7 @@ def validate_inputs(args):
             return true_dur
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
         return info.duration
-    except Exception as sf_err:
+    except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
         try:
             samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as probe_err:

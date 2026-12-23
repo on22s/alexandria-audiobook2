@@ -75,7 +75,7 @@ class PreparerM4aInputTests(unittest.TestCase):
                 self.assertEqual(["-i", str(sample)], args)
 
     def test_m4a_and_m4b_with_cover_validate_and_decode_real_audio(self):
-        for name, with_cover in (("synthetic.m4a", False), ("synthetic.m4b", True)):
+        for name, with_cover in (("synthetic.m4a", False), ("synthetic.m4b", True), ("日本語_café.m4a", False)):
             with self.subTest(name=name, with_cover=with_cover), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 audio = root / name
@@ -189,6 +189,12 @@ class PreparerM4aInputTests(unittest.TestCase):
             processor = batch.BatchProcessor(str(model))
             valid = processor.validate_files([str(m4a), str(m4b)])
             self.assertEqual([str(m4a), str(m4b)], valid)
+
+    def test_ffprobe_falls_back_to_format_duration_when_stream_duration_is_na(self):
+        payload = '{"streams":[{"sample_rate":"44100","channels":2,"duration":"N/A"}],"format":{"duration":"12.5"}}'
+        fake = subprocess.CompletedProcess(["ffprobe"], 0, stdout=payload, stderr="")
+        with patch.object(preparer.subprocess, "run", return_value=fake):
+            self.assertEqual((44100, 12.5, 2), preparer._probe_audio_with_ffprobe("fixture.m4b"))
 
 
 if __name__ == "__main__":
