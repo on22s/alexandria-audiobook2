@@ -58,6 +58,23 @@ class LocalAggregationTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertTrue(all('installed: 0.0.0' in error for error in errors))
 
+    def test_python_version_markers_in_test_requirements_select_active_pin_only(self):
+        manifest = 'soupsieve==2.10; python_version < "3.11"\nsoupsieve==4.1.6; python_version >= "3.11"\n'
+        for version_info, expected in (((3, 10, 20), '2.10'), ((3, 14, 8), '4.1.6')):
+            with self.subTest(python=version_info):
+                with patch.object(Path, 'read_text', side_effect=[manifest, '']), \
+                     patch.object(self.local, 'sys', SimpleNamespace(version_info=version_info)), \
+                     patch.object(self.local.metadata, 'version', return_value=expected):
+                    self.assertEqual([], self.local.get_unit_test_dependency_errors())
+                with patch.object(Path, 'read_text', side_effect=[manifest, '']), \
+                     patch.object(self.local, 'sys', SimpleNamespace(version_info=version_info)), \
+                     patch.object(self.local.metadata, 'version', return_value='0.0.0'):
+                    errors = self.local.get_unit_test_dependency_errors()
+                    self.assertEqual([f'soupsieve=={expected} (installed: 0.0.0)'], errors)
+        with patch.object(Path, 'read_text', side_effect=['soupsieve==2.10; os_name == "posix"\n', '']):
+            with self.assertRaisesRegex(ValueError, 'Unsupported unit test dependency marker'):
+                self.local.get_unit_test_dependency_errors()
+
     def test_windows_environment_keeps_hidden_drive_state_and_clears_git_routing(self):
         import windows_subprocess_owner
         environment = {'=C:': r'C:\original', 'Path': 'native-path',
