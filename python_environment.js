@@ -88,6 +88,9 @@ const get_name = folder => get_relative(__dirname, folder)
 const WAIT_DAYS = 30
 const get_wait_days = ({ wait }) => fs.existsSync(wait)
   ? Math.max(0, Math.ceil(WAIT_DAYS - (Date.now() - fs.statSync(wait).mtimeMs) / 86400000)) : 0
+// The newer set failed, and the older one did not get to its end: a Stop, or a download that broke.
+const is_older_left = ({ wait }, version) => get_wait_days({ wait }) > 0 && is_older(version, OLDER_PYTHON) &&
+  ![OLDER_PYTHON, ""].includes(fs.readFileSync(wait, "utf8").trim())
 // A new environment needs a little more room than the one that it replaces.
 const get_needed = ({ size }) => size * 1.2
 const get_environment = (folder, name, rest) => ({
@@ -97,6 +100,7 @@ const get_environment = (folder, name, rest) => ({
   previous: path.join(folder, `.${name}-previous`),
   // Written when a complete new environment cannot use the GPU or llama_cpp. The
   // same download would fail again, so the next updates wait before they retry.
+  // The file names the Python that failed. A user can also make it, and then it is empty.
   wait: path.join(folder, `.${name}-wait`),
   ...rest
 })
@@ -304,7 +308,7 @@ class PythonEnvironment {
     const computer = get_computer(kernel)
     // The Preparer gets the Python that the app has now, and so the same PyTorch.
     // An update then downloads it once.
-    const wanted = req.params.python || computer.python
+    let wanted = req.params.python || computer.python
     let current = await get_current(place)
     if (fs.existsSync(previous) && !(current && current.torch) && await remove_folder(live, ondata)) {
       // The last install stopped between its two renames. If the app was started
@@ -314,7 +318,11 @@ class PythonEnvironment {
     }
     // An unfinished environment can hold half a package that looks complete.
     const cleared = await remove_folder(next, ondata)
-    const move = get_plan(computer, get_venv(next), wanted, wanted === computer.python)
+    const older = current && current.torch && wanted === computer.python && is_older_left(place, current.version)
+    if (older) {
+      wanted = OLDER_PYTHON
+    }
+    const move = get_plan(computer, get_venv(next), wanted, older || wanted === computer.python)
     if (!current) {
       if (!cleared) {
         throw new Error(`Delete the folder ${get_name(next)}, then run ${place.button} again.`)
@@ -334,7 +342,7 @@ class PythonEnvironment {
       show_result(stay + `To move to Python ${wanted}, delete the folder ${get_name(stuck)} and run Update again.`, ondata)
       return keep
     }
-    const days = get_wait_days(place)
+    const days = is_older_left(place, current.version) ? 0 : get_wait_days(place)
     if (days) {
       show_result(stay + `The last move to Python ${wanted} did not work, so the update tries again in ` +
         `${days} days. To try now, delete the file ${get_name(wait)} and run Update again.`, ondata)
@@ -413,7 +421,7 @@ class PythonEnvironment {
       problem = ""
     }
     if (waits && problem) {
-      fs.writeFileSync(wait, "")
+      fs.writeFileSync(wait, python)
     }
     if (!problem) {
       try {
@@ -428,6 +436,10 @@ class PythonEnvironment {
     }
     if (problem) {
       return this.give_up(place, plan, problem, "Check the log, then run Update again.", ondata, kernel, waits)
+    }
+    if (python !== computer.python && fs.existsSync(wait)) {
+      // The older set has done its part. Who goes back to the old Python now wants to stay on it.
+      fs.writeFileSync(wait, "")
     }
     if (before) {
       show_result(`${capitalize(user)} now uses Python ${python}. Your books, voices and settings are the same. ` +
@@ -446,17 +458,19 @@ class PythonEnvironment {
     const cleared = await remove_folder(place.next, ondata)
     const current = await get_current(place)
     const try_older = fallback => {
-      show_result(`${problem}The ${current ? "update" : "installer"} tries once more, with Python ${OLDER_PYTHON}. ` +
+      show_result(`${problem}The ${current ? "update" : "installer"} tries once more, with Python ${OLDER_PYTHON} for ${place.user}. ` +
         "This can download PyTorch again.", ondata)
       return get_plan(computer, get_venv(place.next), OLDER_PYTHON, fallback, true)
     }
     if (current && current.torch) {
-      if (waits && cleared && plan.python !== OLDER_PYTHON && is_older(current.version, OLDER_PYTHON) &&
-          current.free >= get_needed(current)) {
-        return try_older(true)
-      }
+      const needed = get_needed(current)
       const days = get_wait_days(place)
-      if (days) {
+      if (waits && cleared && plan.python !== OLDER_PYTHON && is_older(current.version, OLDER_PYTHON)) {
+        if (current.free >= needed) {
+          return try_older(true)
+        }
+        advice = `Python ${OLDER_PYTHON} may work, but it needs ${get_gigabytes(needed)} GB of free disk space. Free some space and run Update again.`
+      } else if (days && !is_older_left(place, current.version)) {
         advice = `Check the log. The update tries again in ${days} days. To try sooner, delete the file ${get_name(place.wait)} and run Update again.`
       }
       show_result(`${capitalize(place.user)} keeps Python ${current.version} and works as before. ${problem}${advice}`, ondata)

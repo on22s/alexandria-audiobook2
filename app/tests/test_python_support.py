@@ -106,6 +106,7 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
         self.assertIn('style="display:none;" role="alert"', bar)
         self.assertIn('<span id="unsupported-python-text"></span>', bar)
         self.assertIn(f'href="{python_support.README_STEPS}" target="_blank" rel="noopener"', bar)
+        self.assertIn('text-reset', bar, "Bootstrap's own link colour is dark brown, also on the dark bars of the dark themes")
         self.assertIn("document.getElementById('unsupported-python-banner').style.display='none'", bar)
         heading = python_support.README_STEPS.split('#')[1]
         headings = re.findall(r'^#+ (.*)$', (ROOT / 'README.md').read_text(encoding='utf-8'), re.MULTILINE)

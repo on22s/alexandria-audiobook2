@@ -393,14 +393,15 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
 
     def test_unsupported_python_gets_the_older_set_if_the_newer_one_cannot_use_the_card(self):
         """Without it, a card that PyTorch 2.14 does not support keeps its owner on Python 3.10."""
-        for version, lacking in (('3.10', NO_GPU), ('3.11', dict(WORKING, llama_cpp=False)), ('3.9', NO_GPU)):
+        for version, lacking in (('3.10', NO_GPU), ('3.11', dict(WORKING, llama_cpp=False)), ('3.9', NO_GPU),
+                                 ('3.12 candidate', NO_GPU)):
             with self.subTest(version=version):
                 self.environment('env', version)
                 self.environment('.env-next', '3.14', lacking)
                 chosen = self.activate()
                 self.assertEqual(self.plan('.env-next', '3.12', fallback=True, again=True), chosen['value'])
                 for text in (chosen['log'], chosen['shown']):
-                    self.assertIn('The update tries once more, with Python 3.12', text)
+                    self.assertIn('The update tries once more, with Python 3.12 for the app.', text)
                     self.assertNotIn('keeps', text)
                 self.assertEqual({'env': version}, self.versions())
                 self.environment('.env-next', '3.12')
@@ -426,9 +427,35 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                 self.environment('.env-next', '3.12', broken)
                 kept = (self.activate if broken else self.confirm)(python='3.12')
                 self.assertEqual(self.plan('env', '3.10'), kept['value'])
-                for fact in (why, 'keeps Python 3.10 and works as before', 'tries again in 30 days', 'delete the file app/.env-wait'):
+                for fact in (why, 'keeps Python 3.10 and works as before', 'Update again'):
                     self.assertIn(fact, kept['shown'])
                 self.assertEqual({'env': '3.10'}, self.versions())
+                # Only a finished 3.12 that cannot use the card has to wait.
+                waits = why == 'could not use the GPU'
+                self.assertEqual(waits, 'tries again in 30 days' in kept['shown'] and 'delete the file app/.env-wait' in kept['shown'])
+                self.assertEqual(self.plan('env', '3.10') if waits else self.plan('.env-next', '3.12', fallback=True), self.select()['value'])
+
+    def test_stop_in_the_second_try_costs_no_wait_and_no_other_download_of_the_newer_set(self):
+        self.environment('env', '3.10')
+        self.environment('.env-next', '3.14', NO_GPU)
+        self.assertTrue(self.activate()['value']['again'])
+        self.environment('.env-next', '3.12', None)
+        later = self.select()
+        self.assertEqual(self.plan('.env-next', '3.12', fallback=True), later['value'])
+        self.assertIn('moves the app from Python 3.10 to Python 3.12', later['shown'])
+        self.assertEqual({'env': '3.10'}, self.versions(), 'half an environment is never used')
+        wait = self.app / '.env-wait'
+        wait.write_text('')
+        self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the user asked for 30 days with the old Python')
+        wait.write_text('3.14')
+        self.environment('.env-next', '3.12')
+        self.assertEqual(self.plan('env', '3.12'), self.activate(python='3.12')['value'])
+        shutil.rmtree(self.app / 'env')
+        (self.app / '.env-previous').rename(self.app / 'env')
+        self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the user went back to the old Python')
+        wait.write_text('3.14')
+        os.utime(wait, (time.time() - 31 * 86400,) * 2)
+        self.assertEqual(self.plan('.env-next', '3.14', fallback=True), self.select()['value'], 'the newer set gets its next try')
 
     def test_older_set_is_no_help_for_these(self):
         fits = {'size': 10, 'free': 12}
@@ -442,6 +469,7 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                 kept = self.activate()
                 self.assertEqual(self.plan('env', version), kept['value'])
                 self.assertIn(f'keeps Python {version}', kept['shown'])
+                self.assertEqual(why == 'no room for it', 'Python 3.12 may work, but it needs 12 GB of free disk space' in kept['shown'])
                 shutil.rmtree(self.app / 'env')
         self.environment('env', '3.10', **fits)
         self.environment('.env-next', '3.14', NO_GPU)

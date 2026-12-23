@@ -1,6 +1,6 @@
 """Schemathesis route check helper: route scan, schema filter, changed routes, triage.
 
-Standard library only, so it runs under app/env or any Python 3.10+.
+Standard library only, so it runs under app/env or any Python 3.12+.
 tools/api_fuzz/run.sh drives it; see tools/api_fuzz/README.md.
 
 Subcommands:

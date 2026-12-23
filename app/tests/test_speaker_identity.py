@@ -34,8 +34,8 @@ def _entry(speaker):
 
 # Unicode 15.0 assigned U+0CF3 KANNADA SIGN COMBINING ANUSVARA ABOVE RIGHT and
 # the Kawi block (U+11F00 SIGN CANDRABINDU, U+11F01 SIGN ANUSVARA). An
-# interpreter older than Unicode 15.0 - CI runs Python 3.10 / Unicode 13.0 -
-# reports those code points as unassigned (Cn) and cannot classify them. This
+# interpreter older than Unicode 15.0 (Python 3.10 and 3.11, not the versions
+# in CI) reports those code points as unassigned (Cn) and cannot classify them. This
 # is the complete exemption for the nasal-sign table test: any other Cn row is
 # a table defect, not an interpreter limitation, and must fail rather than be
 # skipped.

@@ -16294,6 +16294,7 @@
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_short_lock_on_a_folder_does_not_stop_the_move"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_stop_also_ends_the_scripts_that_the_installer_started"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_stop_between_the_two_renames_brings_the_old_environment_back"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_stop_in_the_second_try_costs_no_wait_and_no_other_download_of_the_newer_set"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_stopped_run_changes_nothing_and_never_goes_on"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_test_version_of_python_is_not_the_real_one"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_the_user_reads_what_the_move_does_before_it_starts"
