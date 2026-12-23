@@ -8622,6 +8622,7 @@
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_every_japanese_result_names_its_package"
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_two_packages_in_one_folder_are_refused"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_every_package_an_experiment_asks_for_has_a_pin"
+    , "tests.test_experiment_language_packages.RequirementFilesTest.test_experiments_and_preparer_pins_support_python_314_and_stay_aligned"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_the_app_does_not_install_them"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_the_tests_use_the_versions_the_experiments_use"
   ]
