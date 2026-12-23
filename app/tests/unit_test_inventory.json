@@ -9364,7 +9364,8 @@
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_waiting_threads_preserve_all_read_modify_write_updates"
   ]
   , "test_files_in_use": [
-    "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
+    "tests.test_files_in_use.LineFailureTests.test_no_answer_with_a_failed_line_names_a_folder"
+    , "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
     , "tests.test_files_in_use.LongDataFolderTests.test_a_name_that_is_still_too_long_is_refused_with_the_limit"
     , "tests.test_files_in_use.LongDataFolderTests.test_the_start_names_the_limit_and_no_folder"
     , "tests.test_files_in_use.MergeStatusTests.test_a_merge_in_a_folder_without_permission_names_no_folder"

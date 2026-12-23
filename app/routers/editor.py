@@ -15,11 +15,13 @@ from task_ownership import ensure_startup_recovery
 from windows_subprocess_owner import WindowsOwnerCleanupError
 import asyncio
 import copy
+import functools
 import hashlib
 import pronunciation
 import logging
 import json
 import os
+import re
 import soundfile
 import shutil
 import subprocess
@@ -737,7 +739,7 @@ def _get_editor_chunk_views(chunks, book_token):
         view.pop('clone_ignores_delivery', None)
         for field in DELIVERY_VIEW_FIELDS:
             view.pop(field, None)
-        views.append(view)
+        views.append(_get_path_free_row(view))
     return views
 
 
@@ -1424,7 +1426,7 @@ async def update_chunk(index: int, update: ChunkUpdate,
     if not chunk:
         raise HTTPException(status_code=404, detail="Chunk not found")
     logger.info("Chunk %s updated, instruct chars=%s", index, len(chunk.get("instruct") or ""))
-    return chunk
+    return _get_path_free_row(chunk)
 
 @router.post("/api/chunks/{index}/insert")
 async def insert_chunk(index: int,
@@ -1467,7 +1469,7 @@ async def delete_chunk(index: int,
     if result is None:
         raise HTTPException(status_code=400, detail="Cannot delete chunk (invalid index or last remaining chunk)")
     deleted, chunks, token = result
-    return {"status": "ok", "deleted": deleted, "undo_token": token, "total": len(chunks)}
+    return {"status": "ok", "deleted": _get_path_free_row(deleted), "undo_token": token, "total": len(chunks)}
 
 @router.post("/api/chunks/{index}/generate")
 async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks,
@@ -2047,6 +2049,23 @@ def _get_render_error(message):
         if message.endswith(" " + action):
             return f"{get_path_free_text(message[:-len(action) - 1])} {action}"
     return get_path_free_text(message)
+
+
+@functools.lru_cache(maxsize=2 ** 15)  # more than the lines of a long book
+def _get_line_error(error, speaker):
+    """-> the saved failure text of a line, without folders. Each poll asks again for every failed line."""
+    if "/" not in speaker and "\\" not in speaker:
+        return _get_render_error(error)
+    mask = "\ue000"  # "Guard/Soldier" is a name, not a path, unless it stands inside one.
+    masked = re.sub(rf"(?<![\w/\\]){re.escape(speaker)}(?![\w/\\])", mask, error)
+    return _get_render_error(masked).replace(mask, speaker)
+
+
+def _get_path_free_row(row):
+    """-> a line for the browser (#3885). The saved line keeps the whole text of its failure."""
+    if not row.get("error") or not isinstance(row["error"], str):
+        return row
+    return {**row, "error": _get_line_error(row["error"], str(row.get("speaker") or ""))}
 
 
 def _get_render_log_reason(message):

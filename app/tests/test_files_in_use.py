@@ -604,5 +604,44 @@ class MergeStatusTests(RealAppCase):
         self.assertEqual('done', self.merge()['status'])
 
 
+
+class LineFailureTests(RealAppCase):
+    """#3885. The Editor shows why a line failed, and no folder. The saved text stays whole."""
+
+    TEXTS = [  # speaker, saved text, text in the Editor
+        ('NARRATOR', "[Errno 13] Permission denied: '/srv/anna smith/data/voice.wav'", "[Errno 13] Permission denied: 'voice.wav'"),
+        ('NARRATOR', "[WinError 32] In use: 'D:\\\\anna smith\\\\a.tmp' -> 'D:\\\\anna smith\\\\a.mp3'", "[WinError 32] In use: 'a.mp3'"),
+        ('NARRATOR', "Reference clip /srv/anna/voice.wav is gone. Restore the clone reference audio before retrying.",
+         'Reference clip voice.wav is gone. Restore the clone reference audio before retrying.'),
+        ('Guard/Soldier', "Reference audio not found for 'Guard/Soldier': /srv/anna/voice.wav",
+         "Reference audio not found for 'Guard/Soldier': voice.wav"),
+        ('Guard/Soldier', 'Chunk 3 (Guard/Soldier) is silent: /srv/anna/Guard/Soldier/voice.wav',
+         'Chunk 3 (Guard/Soldier) is silent: voice.wav'),
+        ('/', "Permission denied: '/srv/anna/voice.wav'", "Permission denied: 'voice.wav'"),
+        ('NARRATOR', 'CUDA out of memory. Tried to allocate 20.00 MiB.', 'CUDA out of memory. Tried to allocate 20.00 MiB.'),
+        ('NARRATOR', '', ''), ('NARRATOR', None, None),
+    ]
+
+    def setUp(self):
+        script = [{'speaker': speaker, 'text': f'Line {index}.', 'instruct': ''}
+                  for index, (speaker, _, _) in enumerate(self.TEXTS)]
+        (self.data / 'annotated_script.json').write_text(json.dumps(script), encoding='utf-8')
+        self.chunks = self.data / 'chunks.json'
+        self.chunks.write_text(json.dumps([
+            {'id': index, 'uid': f'{index:012x}', 'status': 'error', 'audio_path': None, 'error': error, **script[index]}
+            for index, (_, error, _) in enumerate(self.TEXTS)]), encoding='utf-8')
+
+    def test_no_answer_with_a_failed_line_names_a_folder(self):
+        saved, shown = ([row[column] for row in self.TEXTS] for column in (1, 2))
+        status = self.request('GET', '/api/chunks/status')
+        for answer in (status['chunks'], self.request('GET', '/api/chunks')):
+            self.assertEqual(shown, [row['error'] for row in answer])
+        self.assertEqual(saved, [row['error'] for row in json.loads(self.chunks.read_bytes())])
+
+        target = f"/api/chunks/0?expected_book_token={status['book_token']}&expected_uid={0:012x}"
+        self.assertEqual(shown[0], self.request('POST', target, json={'pause_after': 500})['error'])
+        self.assertEqual(shown[0], self.request('DELETE', target)['deleted']['error'])
+
+
 if __name__ == '__main__':
     unittest.main()
