@@ -12712,6 +12712,7 @@
   ]
   , "test_local_ui_assets": [
     "tests.test_local_ui_assets.LocalUiAssetTests.test_all_referenced_fonts_and_pinned_provenance_files_are_delivered"
+    , "tests.test_local_ui_assets.LocalUiAssetTests.test_notices_name_each_library_of_the_page_with_its_version_and_licence"
     , "tests.test_local_ui_assets.LocalUiAssetTests.test_page_dependencies_are_local_and_integrity_matches_served_bytes"
   ]
   , "test_local_unit_shards": [
@@ -16958,6 +16959,7 @@
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_readmes_install_the_requirements_first_and_remove_gradio_on_an_update"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_requirements_name_what_qwen_tts_needs_except_gradio"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_the_app_never_imports_what_only_the_test_server_needs"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_the_other_files_that_pin_pillow_have_the_same_version"
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_every_workflow_installs_it_after_the_other_packages_and_without_dependencies"
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_nothing_that_the_server_needs_is_missing"
     , "tests.test_qwen_tts_without_gradio.TestServerRequirementTests.test_the_local_run_names_both_commands"

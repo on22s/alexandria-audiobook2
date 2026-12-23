@@ -39,4 +39,5 @@ Earlier tags (`v0.1` through `v1.5`) come from pre-rewrite history rather than G
 
 - Added Host and Origin/Referer middleware in `app/request_origin.py` to block DNS-rebinding and cross-site requests (`GHSA-vp9p-437w-q5x9`).
 - Kept optional HTTP Basic Auth (`ALEXANDRIA_AUTH_PASSWORD`), default loopback binding (`ALEXANDRIA_HOST=127.0.0.1`), and baseline security headers (`X-Content-Type-Options`, `Referrer-Policy`, and report-only CSP).
+- Updated Pillow to 13.0.0 (Python 3.10 keeps 12.3.0) and DOMPurify to 3.5.2. The installers no longer add `gradio` and `orjson`, which the app does not use, and an update removes them.
 - Removed casting and EPUB read-aloud path leaks from error messages and aligned export admission faults (`#3557`).

@@ -93,6 +93,14 @@ class QwenTtsInstallTests(unittest.TestCase):
                 preparer = get_requirements(ROOT / 'requirements-preparer.txt', python).get('pillow')
                 self.assertEqual('>=13.0.0' if python != '3.10' else None, preparer and str(preparer.specifier))
 
+    def test_the_other_files_that_pin_pillow_have_the_same_version(self):
+        current = str(get_requirements(APP / 'requirements.txt', '3.14')['pillow'].specifier)
+        files = [*(ROOT / '.github/workflows').glob('*.yml'), *APP.glob('requirements-*.txt')]
+        pins = {path.name: set(re.findall(r'(?i)(?<![\w-])pillow(==[\d.]+)', path.read_text(encoding='utf-8'))) for path in files}
+        self.assertLessEqual({'tests.yml', 'sound-assets.yml', 'qwen-readalong.yml', 'requirements-hypfuzz.txt'},
+                             {name for name, versions in pins.items() if versions})
+        self.assertEqual({}, {name: versions for name, versions in pins.items() if versions - {current}})
+
     def test_the_app_never_imports_what_only_the_test_server_needs(self):
         absent = {get_canonical_name(name) for name in
                   get_requirements(APP / 'requirements-test-gradio.txt', '3.14')} - {'pytz'}

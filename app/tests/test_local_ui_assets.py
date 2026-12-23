@@ -120,6 +120,17 @@ class LocalUiAssetTests(unittest.TestCase):
                         self.assertEqual('sha384-' + actual, integrity)
             self.assertEqual(404, client.get('/static/vendor/missing-font.woff2').status_code)
 
+    def test_notices_name_each_library_of_the_page_with_its_version_and_licence(self):
+        notices = (STATIC.parents[1] / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
+        listed = dict(re.findall(r'(?m)^\| \[[^|]+\| ([\d.]+) \|.*\| `app/static/vendor/([^`]+)` \|$', notices))
+        listed = {licence: version for version, licence in listed.items()}
+        loaded = {url.split('/')[3] for url, _ in Resources((STATIC / 'index.html').read_text()).resources
+                  if url.startswith('/static/vendor/')}
+        self.assertEqual({name: name.rpartition('-')[2] for name in loaded},
+                         {licence.split('/')[0]: version for licence, version in listed.items()})
+        for licence in listed:
+            self.assertTrue((STATIC / 'vendor' / licence).is_file(), licence)
+
     def test_all_referenced_fonts_and_pinned_provenance_files_are_delivered(self):
         vendor = STATIC / 'vendor'
         manifest = json.loads((vendor / 'provenance.json').read_text())['assets']
