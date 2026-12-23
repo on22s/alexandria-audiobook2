@@ -16195,6 +16195,11 @@
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_multiline_native_value_normalization_preserves_unedited_raw_rules"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_replacement_audition_sends_original_and_draft_rule_together"
   ]
+  , "test_property_british_replies": [
+    "tests.test_property_british_replies.BritishReplyPropertyTests.test_kept_marks_are_taken_off_and_no_apostrophe_is"
+    , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
+    , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
+  ]
   , "test_property_dialogue_spans": [
     "tests.test_property_dialogue_spans.InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source"
     , "tests.test_property_dialogue_spans.InvariantTests.test_spans_stay_inside_the_source_in_order_and_disjoint"

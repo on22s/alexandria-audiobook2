@@ -4478,6 +4478,7 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     paragraph reopens the turn or the text ends first (#3784). The paragraph has no other end then.
     """
     low = high = 1
+    typed = 0  # The typed marks that can open a term inside the turn. The mark of `'em` ("word") can't.
     ends = []
     turn = index - 1
     asked = settled = reopened = False
@@ -4489,9 +4490,11 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
 
     while index < len(marks) and marks[index][0] < stop:
         at, kind = marks[index]
-        if kind == "letter" and padded and source[at] == "'" and high > low:
+        if kind == "letter" and typed:
+            typed -= 1
             high -= 1  # A speech ends behind punctuation, so this one ends a term inside (`'You'd think 'dear' was'`).
         elif kind in ("close", "letter"):
+            typed -= kind == "close" and typed > 0
             if low == 1:
                 ends.append(index)
                 if kind == "close" and high == 1:
@@ -4525,7 +4528,10 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
                     if chosen:
                         return chosen
             # A typed mark can open a quotation inside the turn or be an apostrophe (`'Oh! go 'long!'`).
-            low += kind == "open" and not (padded and source[at] == "'")
+            if padded and kind == "open" and source[at] == "'":
+                typed += 1
+            else:
+                low += kind == "open"
             high += kind != "reopen"
         index += 1
     is_cut = not complete and stop == len(source)
@@ -4555,7 +4561,7 @@ def _find_even_end(marks, index, stop):
     for at, kind in itertools.islice(marks, index, None):
         if at >= stop or depth and kind in ("reopen", "edge"):
             return None
-        if kind != "letter" or depth > 1:  # Without a term around it, the mark of `goin'` closes nothing.
+        if kind != "word" and (kind != "letter" or depth > 1):  # The marks of `'em` and `goin'` are no quote marks.
             depth += -1 if kind in ("close", "letter") else 1
         if not depth:
             return at
@@ -4571,7 +4577,7 @@ def _is_opener_in_doubt(source, marks, start, end):
     index = bisect.bisect_left(marks, (start,))
     if source[start] != "'" or marks[index][1] != "open":
         return False
-    kinds = [kind for _, kind in marks[index:bisect.bisect_right(marks, (end, "~"))]]
+    kinds = [kind for _, kind in marks[index:bisect.bisect_right(marks, (end, "~"))] if kind != "word"]
     return 2 * sum(kind in ("close", "letter") for kind in kinds) < len(kinds)
 
 
@@ -5502,9 +5508,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if not consume(pos, end, "SPOKEN"):
                 return stopped(failed_at)
             pos = end + 1
-            if current is None or current[0] != source[end] or current[2] != previous_row:
+            # The mark of the next word (`boys ’em`) is not this one.
+            if (current is None or current[0] != source[end] or current[2] != previous_row
+                    or not consume(end, pos, "SPOKEN")):
                 return consume_rest(pos)
-            consume(end, pos, "SPOKEN")
         return None if (speech.runs_on or pos >= stop) and consume(pos, stop, "SPOKEN") else stopped(failed_at)
 
     def consume_quotation(start, end, role, open_end):

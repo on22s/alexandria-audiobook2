@@ -1,0 +1,118 @@
+"""Property tests for replies to British text: ‘…’ or '…' speech with apostrophes of its own (#3784, #3786, #2928).
+
+Each case is a text that the test builds together with its right rows.
+
+- The right rows pass, with the quote marks kept or left out, whatever stands in the paragraphs beside them.
+- They are saved with every letter and apostrophe.
+- Where the marks show the speech, rows with a moved border, a lost apostrophe or a swapped role are refused or repaired.
+
+Known limits, which the texts leave out: a speech whose last word ends in an apostrophe right before the closing mark
+without punctuation (`‘It is the boys’ he said.`), and a speech without a tag, which the narrator may read by main's rule.
+
+The text is invented; no book text is used.
+"""
+import contextlib
+import io
+import unittest
+from unittest.mock import patch
+
+from hypothesis import assume, given, strategies as st
+
+import pass_quality as pq
+import three_pass_generate as worker
+from generate_script import LLMGenParams
+from tests import hypothesis_profile  # noqa: F401  (loads the bounded profile)
+
+WORDS = ("Mara", "went", "to", "the boys’", "the Smiths’", "goin’", "’em", "o’", "it’s", "late", "home")
+sentences = st.lists(st.sampled_from(WORDS), min_size=2, max_size=5).map(lambda words: "Now " + " ".join(words) + " again")
+tags = st.sampled_from(("said Mara.", "asked Idris.", "said the old man, and he sat down."))
+ASIDES = ((",’ said Mara, ‘", ",", "said Mara,"), ("’—she looked at Idris—‘", "", "—she looked at Idris—"),
+          ("’ — she looked up — ‘", "", "— she looked up —"), (".’ Mara looked up. ‘", ".", "Mara looked up."))
+NARRATION = ("The tide came in.", "The boys’ boat was old.", "He sat on the boys’ wall. It was late.")
+
+
+@st.composite
+def told_speeches(draw):
+    """-> (text, rows) of one speech with a tag, over one to three paragraphs"""
+    ends = st.sampled_from((".", "!", " goin’", " to the Smiths’", " at the end o’", " “Go home.”"))
+    parts = draw(st.lists(st.tuples(sentences, ends).map("".join), max_size=2))
+    parts.append(draw(sentences) + draw(st.sampled_from((",", "!", "?"))))
+    tag = draw(tags)
+    return "\n\n".join("‘" + part for part in parts) + f"’ {tag}", [*(("SPOKEN", part) for part in parts), ("NARRATOR", tag)]
+
+
+@st.composite
+def interrupted_speeches(draw):
+    marks, end, told = draw(st.sampled_from(ASIDES))
+    first, last = draw(sentences), draw(st.sampled_from(("and nobody came home.", "never came home!", "I said “no” and left.")))
+    return f"‘{first}{marks}{last}’", [("SPOKEN", first + end), ("NARRATOR", told), ("SPOKEN", last)]
+
+
+narration = st.sampled_from(NARRATION).map(lambda text: (text, [("NARRATOR", text)]))
+mentions = st.sampled_from(("The ‘Swallow’ was an old boat.", "It was the ‘Swallow’—an old boat.")).map(
+    lambda text: (text, [("NARRATOR", text)]))
+
+
+def run_step1(cases, rows, straight):
+    """-> the saved [(role, text)], or None where Step 1 refuses the rows"""
+    chunk = "\n\n".join(text for text, _ in cases)
+    if straight:
+        chunk, rows = straighten(chunk), [(role, straighten(text)) for role, text in rows]
+    sent = {}
+    with patch.object(worker, "call_llm_for_entries", side_effect=lambda *args, **kwargs: sent.update(kwargs)), \
+            contextlib.redirect_stdout(io.StringIO()):
+        worker.segment_chunk(None, "stub", chunk, LLMGenParams(segmentation="auto"),
+                             quote_analysis=next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True)))
+        saved = sent["transform_entries"]([{"type": role, "text": text} for role, text in rows])["entries"]
+        return [(row["type"], row["text"]) for row in saved] if sent["validate_entries"](saved)["passed"] else None
+
+
+def straighten(text):
+    return text.replace("‘", "'").replace("’", "'")
+
+
+def get_rows(cases):
+    return [row for _, rows in cases for row in rows]
+
+
+class BritishReplyPropertyTests(unittest.TestCase):
+    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), narration, mentions), min_size=1, max_size=7), st.booleans())
+    def test_right_rows_pass_and_are_saved_whole(self, cases, straight):
+        rows = get_rows(cases)
+        self.assertEqual([(role, straighten(text)) for role, text in rows] if straight else rows, run_step1(cases, rows, straight))
+
+    @given(told_speeches(), st.booleans())
+    def test_kept_marks_are_taken_off_and_no_apostrophe_is(self, case, straight):
+        text, rows = case
+        kept = [(role, "‘" + part if role == "SPOKEN" else part) for role, part in rows]
+        kept[-2] = "SPOKEN", kept[-2][1] + "’"
+        self.assertEqual([(role, straighten(part)) for role, part in rows] if straight else rows, run_step1([case], kept, straight), text)
+
+    @given(st.lists(st.one_of(told_speeches(), narration), max_size=2), told_speeches(), st.data())
+    def test_wrong_rows_are_never_saved_where_the_marks_show_the_speech(self, before, case, data):
+        text, right = case
+        index = data.draw(st.integers(0, len(right) - 1), label="row")
+        role, part = right[index]
+        rows, change = list(right), data.draw(st.sampled_from(("role", "border", "apostrophe")), label="change")
+        if change == "role":
+            rows[index] = "NARRATOR" if role == "SPOKEN" else "SPOKEN", part
+        elif change == "border":
+            words = part.split(" ")
+            cut = data.draw(st.integers(1, len(words) - 1), label="cut")
+            rows[index:index + 1] = [(role, " ".join(words[:cut])), ("NARRATOR" if role == "SPOKEN" else "SPOKEN", " ".join(words[cut:]))]
+        else:
+            # The last mark of a paragraph can also be the closer (`‘We were goin’`), so the reply may leave it out.
+            marks = [at for at, char in enumerate(part[:-1]) if char == "’"]
+            assume(marks)
+            at = data.draw(st.sampled_from(marks), label="mark")
+            rows[index] = role, part[:at] + part[at + 1:]
+        straight = data.draw(st.booleans(), label="straight")
+        cases = [*before, case]
+        whole = get_rows(cases)
+        saved = run_step1(cases, get_rows(before) + rows, straight)
+        if saved is not None:
+            self.assertEqual([(role, straighten(part)) for role, part in whole] if straight else whole, saved, (text, rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

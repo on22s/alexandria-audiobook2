@@ -26,6 +26,8 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read("‘’Tis late.\n\n‘Go,’ said Mara.", ("+’Tis late.", *GO), ("+Tis late.", *GO))
         # The last mark can also be the closer, so the row without it is the reply's own reading.
         self.assert_read("‘We were goin’\n\n‘Go,’ said Mara.", ("+We were goin’", *GO), ("+We were", "-goin’", *GO))
+        self.assert_read("‘Tell the boys’ ’em again.\n\n‘Go,’ said Mara.", ("+Tell the boys’ ’em again.", *GO),
+                         ("+Tell the boys ’em again.", *GO), ("+Tell the boys’ em again.", *GO))
         self.assert_read(f"‘{LONG}’ said Mara.\n\n‘It is the boys’’\n\nHe left.",
                          (f"+{LONG}", "-said Mara.", "+It is the boys’", "-He left."),
                          (f"+{LONG}", "-said Mara.", "+It is the boys", "-He left."))
@@ -96,6 +98,8 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read("'We can't stop,' said Mara, 'and I won't. He thinks we're 'fraid.'",
                          ("+We can't stop,", "-said Mara,", "+and I won't. He thinks we're 'fraid."),
                          ("+We can't stop,", "-said Mara,", "+and I won't. He thinks we're", "-'fraid."), spells=only)
+        self.assert_read("'Now o' 'em again'—she looked up—'and go.'", ("+Now o' 'em again", "-—she looked up—", "+and go."),
+                         ("+Now o'", "-'em again'—she looked up—", "+and go."), spells=only)
         # The first mark stands for a letter, and it hides no speech behind it.
         self.assert_read("She paused, 'ere the door shut. 'Go,' said Mara. She left.",
                          ("-She paused, 'ere the door shut.", *GO[:1], "-said Mara. She left."),
