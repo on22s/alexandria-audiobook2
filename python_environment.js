@@ -20,11 +20,13 @@ const get_rocm_torch = (index, torch, torchaudio, triton) =>
 // - python, torch: what a new environment gets.
 // - older: the PyTorch for an environment with another Python. A new
 //   installation gets it with OLDER_PYTHON if the first choice does not work.
+// - gpu: PyTorch must find a GPU.
 // - gigabytes: the download of an update that moves to the new environment.
 // It is in this file because Pinokio reloads a file only if that file changed.
 const OLDER_PYTHON = "3.10"
 const computers = [{
   name: "Linux with an AMD card",
+  gpu: true,
   fits: ({ platform, gpu }) => platform === "linux" && gpu === "amd",
   python: "3.14",
   // Tested on an RX 9070 XT (gfx1201) with Python 3.14, 2026-12-22 (#3676):
@@ -38,6 +40,7 @@ const computers = [{
 }, {
   // CUDA 12.6 has no support for these cards, and CUDA 13 only for the GTX 16 and later.
   name: "NVIDIA RTX 50 card",
+  gpu: true,
   fits: ({ gpu, gpu_target }) => gpu === "nvidia" && gpu_target === "sm_120",
   python: "3.14",
   torch: get_torch("cu130", "2.14.1", "0.29.1", "2.11.0"),
@@ -46,6 +49,7 @@ const computers = [{
 }, {
   // From the GTX 900 to the RTX 40.
   name: "NVIDIA card",
+  gpu: true,
   fits: ({ gpu }) => gpu === "nvidia",
   python: "3.14",
   torch: get_torch("cu126", "2.14.1", "0.29.1", "2.11.0"),
@@ -151,9 +155,10 @@ check("llama_cpp", lambda: loads("llama_cpp"))
 
 // What the new environment lost against the old one. Without an old one, all
 // must work that the app needs. llama_cpp is not needed, and a computer without
-// a GPU has none to lose.
-const get_lost = (before, after) => CHECKS.filter(name => !after[name] &&
-  (before ? before[name] : name !== "llama_cpp" && after[name] !== null))
+// a GPU has none to lose. PyTorch also finds no GPU if the driver is too old for
+// it, so a computer of a GPU row has one to lose.
+const get_lost = (before, after, hasGpu) => CHECKS.filter(name => !after[name] &&
+  (before ? before[name] : name !== "llama_cpp" && (hasGpu || after[name] !== null)))
 
 const get_gigabytes = bytes => Math.ceil(bytes / 1e9)
 
@@ -221,8 +226,17 @@ function show_result(text, ondata) {
 const get_plan = ({ python: wanted, torch, older }, venv, python, fallback, again = false) =>
   ({ venv, python, torch: python === wanted ? torch : older, older, fallback, again })
 
+// After an error or a Stop in a child script, Pinokio still counts it as running.
+// script.start then skips it without an error until Pinokio starts again.
+async function stop_children(kernel) {
+  for (const name of ["torch.js", "llama_cpp.js"]) {
+    await kernel.api.stop({ params: { uri: path.join(__dirname, name) } })
+  }
+}
+
 class PythonEnvironment {
   async select(req, ondata, kernel) {
+    await stop_children(kernel)
     const computer = get_computer(kernel)
     const wanted = computer.python
     let current = await get_current()
@@ -299,6 +313,7 @@ class PythonEnvironment {
 
   // Puts the finished environment in place of the old one.
   async activate(req, ondata, kernel) {
+    await stop_children(kernel)
     const { venv, python, fallback } = req.params
     const computer = get_computer(kernel)
     const plan = get_plan(computer, venv, python, fallback)
@@ -311,7 +326,7 @@ class PythonEnvironment {
     const after = (await run_probe(next, capabilityProbe, ondata) || { works: {} }).works
     // The packages are installed only if PyTorch is there.
     const complete = after.torch
-    const lost = complete ? get_lost(before, after) : []
+    const lost = complete ? get_lost(before, after, computer.gpu) : []
     let problem = complete ? "" : "The new environment is not complete. A download that stopped is the usual cause. "
     if (lost.length) {
       problem = `The new environment could not use ${lost.join(", ")}. `

@@ -1,3 +1,4 @@
+const path = require("path")
 const whisperAssets = require("./whisper_assets.json")
 
 // Pin torch/torchaudio/torchvision/triton to exactly what torch.js just
@@ -57,6 +58,14 @@ const plan = { venv: "{{local.venv}}", python: "{{local.python}}", fallback: "{{
 module.exports = {
   requires: {
     bundle: "ai"
+  },
+  // Stop ends the shells of this script only. Without this, a download in a child
+  // script goes on, and it writes to the folder of the next installation.
+  on: {
+    stop: {
+      method: "script.stop",
+      params: { uri: ["torch.js", "llama_cpp.js"].map(name => path.join(__dirname, name)) }
+    }
   },
   run: [{
     method: "fs.write",

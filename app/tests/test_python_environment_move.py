@@ -105,26 +105,29 @@ class PythonEnvironmentMoveTests(unittest.TestCase):
         python.write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(site))} exec {shlex.quote(sys.executable)} -S "$@"\n')
         python.chmod(0o755)
 
-    def call(self, method, params=None, before=''):
+    def call(self, method, params=None, before='', gpu='nvidia'):
         script = '''
 const Environment = require(process.argv[1] + '/python_environment.js');
 const fs = require('fs');
 let log = '', shown = '';
+const stopped = [], api = {stop: async ({params}) => { stopped.push(require('path').relative(process.argv[1], params.uri)) }};
 %s
 new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part, type) => {
   if (type === 'notify') { shown += part.html } else { log += part.raw }
-}, {platform: 'linux', gpu: 'nvidia', arch: 'x64'}).then(value => console.log(JSON.stringify({value, log, shown})),
-        error => console.log(JSON.stringify({error: error.message, log, shown})));
+}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
+        error => console.log(JSON.stringify({error: error.message, log, shown, stopped})));
 ''' % before
-        done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params or {})],
+        done = subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params or {}), gpu],
                               capture_output=True, text=True, timeout=30, check=True)
-        return json.loads(done.stdout)
+        answer = json.loads(done.stdout)
+        self.stopped = answer.pop('stopped')
+        return answer
 
     def select(self, before=''):
         return self.call('select', before=before)
 
-    def activate(self, before='', venv='.env-next', python='3.14', fallback=True):
-        return self.call('activate', {'venv': venv, 'python': python, 'fallback': fallback}, before)
+    def activate(self, before='', venv='.env-next', python='3.14', fallback=True, gpu='nvidia'):
+        return self.call('activate', {'venv': venv, 'python': python, 'fallback': fallback}, before, gpu)
 
     def confirm(self, venv='.env-next', python='3.14', fallback=True):
         return self.call('confirm', {'venv': venv, 'python': python, 'fallback': fallback})
@@ -272,10 +275,31 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
 
     def test_computer_without_a_gpu_has_none_to_lose(self):
         self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
-        self.assertEqual('', self.activate()['shown'])
+        self.assertEqual('', self.activate(gpu='none')['shown'])
         self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
-        self.assertIn('now uses Python', self.activate()['shown'])
+        self.assertIn('now uses Python', self.activate(gpu='none')['shown'])
         self.assertFalse((self.app / '.env-wait').exists())
+
+    def test_first_install_with_a_driver_too_old_for_the_new_pytorch_gets_the_older_one(self):
+        """PyTorch then reports no card at all, and Pinokio reports the card."""
+        self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
+        chosen = self.activate()
+        self.assertEqual(self.plan('.env-next', '3.10', again=True), chosen['value'])
+        self.assertIn('could not use the GPU', chosen['shown'])
+
+    def test_stop_also_ends_the_scripts_that_the_installer_started(self):
+        """Pinokio stops only the shells of install.js. A download that goes on writes into the next environment."""
+        stop = run_node('console.log(JSON.stringify(require(process.argv[1]).on.stop))', str(ROOT / 'install.js'))
+        children = {str(ROOT / step['params']['uri']) for step in get_install_steps() if step.get('method') == 'script.start'}
+        self.assertEqual(('script.stop', children), (stop['method'], set(stop['params']['uri'])))
+
+    def test_failed_child_script_can_run_again(self):
+        """Pinokio 8.4 counts a script as running after an error in it, and then skips it."""
+        for why, run in (('left by an earlier install', self.select), ('left by this one', self.activate),
+                         ('preparer_env needs torch.js too', lambda: self.activate(venv='env'))):
+            with self.subTest(why=why):
+                run()
+                self.assertEqual(['torch.js', 'llama_cpp.js'], self.stopped)
 
     def test_package_that_crashes_the_old_python_does_not_let_an_empty_environment_in(self):
         """A crash must not read as an environment that could do nothing."""
