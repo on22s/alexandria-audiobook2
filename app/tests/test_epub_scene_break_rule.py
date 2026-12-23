@@ -393,10 +393,10 @@ class SceneBreakPauseTests(unittest.TestCase):
         # the rule's marker. Both independent breaks keep their pauses.
         for run in ('🐉 🐉 🐉', '* * *'):
             for body in (
-                    '<p>Scene one.</p><hr/><p>He saw ' + run
-                    + ' then ran.</p><p>Scene two.</p>',
-                    '<p>Scene one.</p><p>He saw ' + run
-                    + ' then ran.</p><hr/><p>Scene two.</p>'):
+                    '<p>Scene one.</p><hr/><p>He ran. ' + run
+                    + ' She stayed.</p><p>Scene two.</p>',
+                    '<p>Scene one.</p><p>He ran. ' + run
+                    + ' She stayed.</p><hr/><p>Scene two.</p>'):
                 with self.subTest(run=run, body=body):
                     text = extract(body)
                     self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
@@ -404,8 +404,8 @@ class SceneBreakPauseTests(unittest.TestCase):
                         whole_entry(text), EXPLICIT_SILENCE_MS)
                     self.assertEqual(2, len(pauses(whole)))
                     spoken = ' '.join(part['text'] for part in whole)
-                    self.assertIn('He saw', spoken)
-                    self.assertIn('then ran.', spoken)
+                    self.assertIn('He ran.', spoken)
+                    self.assertIn('She stayed.', spoken)
 
 
 class SceneBreakNarrationTests(unittest.TestCase):

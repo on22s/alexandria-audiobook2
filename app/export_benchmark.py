@@ -74,7 +74,7 @@ def execute_payload(payload):
                 ["ffprobe", "-v", "error", "-show_chapters", "-show_entries",
                  "format=duration:stream=codec_name:chapter=start_time,end_time,tags",
                  "-of", "json", artifact],
-                capture_output=True, text=True, timeout=30, check=False)
+                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False)
             if probe.returncode:
                 raise RuntimeError(probe.stderr.strip() or "ffprobe failed")
             media = json.loads(probe.stdout)

@@ -266,7 +266,7 @@ def apply_remote_benchmark_asset_cleanup(ssh_alias, path, asset_kind):
     primary_failure = sys.exc_info()[1]
     try:
         result = subprocess.run(get_remote_benchmark_command(ssh_alias, ["rm", "-rf", "--", path]),
-                                capture_output=True, text=True, timeout=30, check=False)
+                                capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False)
         if result.returncode:
             raise RuntimeError("remote cleanup command failed")
     except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:

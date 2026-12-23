@@ -61,7 +61,10 @@ class TestStructuralMarks(unittest.TestCase):
     def test_standalone_asterisk_and_underscore_scene_breaks_still_work(self):
         for marker in ("***", "___", "*_*", "* * *"):
             with self.subTest(marker=marker):
-                self.assertEqual("one. two.", normalize_for_speech(f"one {marker} two"))
+                self.assertEqual("One. Two.", normalize_for_speech(f"One {marker} Two"))
+                self.assertEqual("one. two.", normalize_for_speech(f"one. {marker} two"))
+                # The sentence runs on, so the marks hide a name or point to a note (#3794).
+                self.assertEqual("one two.", normalize_for_speech(f"one {marker} two"))
 
 
 class TestSpokenSymbols(unittest.TestCase):

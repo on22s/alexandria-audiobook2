@@ -9,7 +9,7 @@ from silent_word_characters import (SILENT_WORD_CHARACTERS,
 from speech_numbers import get_book_date_order, verbalize_numbers
 from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            SPOKEN_SYMBOLS, get_spoken_symbol, get_spoken_word_text,
-                           get_spoken_text_spacing, get_scene_break_text,
+                           get_spoken_text_spacing, get_scene_break_text, get_inline_sign_text,
                            extract_delivery_cues, SCENE_BREAK_MARKER,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
                            REPLACEMENT_CHARACTER, has_trailing_punctuation,
@@ -58,6 +58,7 @@ def get_speech_risks(text):
             or _ISBN_RE.search(value)):
         risks.append("identifier")
     structural = re.sub(r"(?<!\w)(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?!\w)", r"\2", value)
+    structural = get_inline_sign_text(structural)  # a dash drawn as "─" makes no list
     break_count = sum(structural.count(mark) for mark in SPEECH_BREAKS)
     if (break_count >= 2 or (value.count("|") >= 2 and "\n" in value)
             or (_CONTENTS_RE.search(value) and value.count(".") >= 3)):

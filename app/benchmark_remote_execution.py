@@ -102,7 +102,7 @@ def run_remote_benchmark_subprocess(command, worker, state, *, timeout, check,
                         state.setdefault('logs', []).append('Remote benchmark connection ended without shutdown acknowledgment; retaining the task until its owner receipt is verified.')
                     while not confirmed:
                         try:
-                            receipt = subprocess.run(probe, capture_output=True, text=True,
+                            receipt = subprocess.run(probe, capture_output=True, encoding='utf-8', errors='replace',
                                                      timeout=15, env=kwargs.get('env'))
                             confirmed = receipt.returncode == 0 and 'BENCHMARK_RECEIPT=' + token in receipt.stdout.splitlines()
                         except (OSError, subprocess.TimeoutExpired):
@@ -112,7 +112,7 @@ def run_remote_benchmark_subprocess(command, worker, state, *, timeout, check,
                     # A separate post-confirmation command is essential: a
                     # lost receipt-query reply must leave its proof recoverable.
                     try:
-                        removed = subprocess.run(cleanup, capture_output=True, text=True,
+                        removed = subprocess.run(cleanup, capture_output=True, encoding='utf-8', errors='replace',
                                                  timeout=15, env=kwargs.get('env'))
                         if removed.returncode:
                             state.setdefault('logs', []).append('Remote shutdown was verified; receipt cleanup failed. Check the worker host for retained diagnostics.')

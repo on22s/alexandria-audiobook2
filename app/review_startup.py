@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 from pathlib import Path
 import errno
+import io
 import json
 import logging
 import os
@@ -140,13 +141,29 @@ def worker_environment(env):
     child is told to write it in that encoding rather than inheriting the
     console code page (cp1252 on native Windows; #2062). An explicit value in
     `env` is overridden on purpose — agreeing with the reader is the point.
+
+    PYTHONUTF8 does the same for files. Without it, a child on Windows reads our
+    UTF-8 files in the ANSI code page when a read names no encoding, and training
+    stopped at its first checkpoint (#3806). Processes that the child starts
+    inherit both settings; only Python programs act on them.
     """
     trace = CURRENT.get()
     result = dict(os.environ if env is None else env)
     result['PYTHONIOENCODING'] = WORKER_STDIO_ENCODING
+    result['PYTHONUTF8'] = '1'
     if trace is not None:
         result.update({ENV_ID: trace.correlation, ENV_PATH: str(trace.path)})
     return result
+
+
+def ensure_stdout_prints_all_text():
+    """Let a command-line tool print any character, also into a file or a pipe.
+
+    A Windows console takes every character, but a redirected stdout has the ANSI
+    code page. A print of an arrow or a Japanese name would then stop the work.
+    """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors='backslashreplace')
 
 
 def read_trace(path):

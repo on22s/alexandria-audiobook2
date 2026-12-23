@@ -79,7 +79,9 @@ def is_reusable_merge(destination: Path, sources: list[dict]) -> bool:
 
 def _load_metadata(archive: zipfile.ZipFile, name="metadata.jsonl") -> list[dict]:
     try:
-        lines = archive.read(name).decode("utf-8").splitlines()
+        # Split the bytes: str.splitlines() also splits at U+2028, U+2029 and U+0085,
+        # which JSON allows inside a sentence (#3816).
+        lines = [line.decode("utf-8") for line in archive.read(name).splitlines()]
     except KeyError as error:
         raise ValueError("source archive has no metadata.jsonl") from error
     try:
