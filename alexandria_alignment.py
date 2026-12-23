@@ -46,7 +46,7 @@ from typing import BinaryIO, NamedTuple
 try:
     import ebooklib
     from ebooklib import epub
-    from ebooklib.utils import parse_html_string, parse_string
+    from ebooklib.utils import parse_string
     from bs4 import BeautifulSoup, CData, NavigableString
     from bs4.element import RubyParenthesisString, RubyTextString
     from bs4.builder import HTMLParserTreeBuilder
@@ -4709,15 +4709,17 @@ if EPUB_AVAILABLE:
             if navtype == "toc":
                 return
             try:
-                page = parse_html_string(data)
+                super()._parse_nav(data, base_path, navtype=navtype)
             except ParserError:
                 # Empty pages have no page list. Keep the shared TOC result.
                 return
-            nav_nodes = page.xpath("//nav[@*='page-list']")
-            if nav_nodes and nav_nodes[0].find("ol") is None:
+            except (AttributeError, IndexError):
+                # A page list is optional and the app never reads it. EbookLib
+                # fails on one without a direct ``<ol>`` or with a nested list.
+                # Let EbookLib pick the nav: a second copy of its rule missed
+                # ``epub:type="page-list other"`` once 0.21 matched tokens.
                 self.recovered_ordered_list = True
-                return None
-            return super()._parse_nav(data, base_path, navtype=navtype)
+                self.book.pages = []
 
         def recover_manifest_properties(self):
             # EbookLib 0.20 adds one book item for each direct OPF manifest

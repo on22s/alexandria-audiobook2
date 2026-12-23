@@ -180,7 +180,21 @@ NAVS_WITHOUT_ORDERED_LIST = {
     'toc_ol_inside_div': f'<nav epub:type="toc"><div>{ONE_ITEM}</div></nav>',
     'page_list_without_ol': (f'<nav epub:type="toc">{ONE_ITEM}</nav>'
                              f'<nav epub:type="page-list">{ONE_LINK}</nav>'),
+    # EbookLib 0.21 finds the type among several words, as EPUB 3 allows.
+    'page_list_token_without_ol': (f'<nav epub:type="toc">{ONE_ITEM}</nav>'
+                                   f'<nav epub:type="page-list other">{ONE_LINK}</nav>'),
+    'page_list_spaced_ul': (f'<nav epub:type="toc">{ONE_ITEM}</nav>'
+                            f'<nav epub:type=" page-list "><ul><li>{ONE_LINK}</li></ul></nav>'),
+    'typed_page_list_after_a_page_list_class': (
+        f'<nav epub:type="toc">{ONE_ITEM}</nav><nav class="page-list">{ONE_ITEM}</nav>'
+        f'<nav epub:type="page-list">{ONE_LINK}</nav>'),
 }
+# EbookLib reads a nested page list into tuples and then asks them for ``href``.
+NAVS_WITH_NESTED_PAGE_LIST = {
+    f'nested_{name}': (f'<nav epub:type="toc">{ONE_ITEM}</nav>'
+                       f'<nav epub:type="{kind}"><ol><li><span>Part</span>{ONE_ITEM}</li></ol></nav>')
+    for name, kind in (('page_list', 'page-list'), ('page_list_token', 'other page-list'))}
+UNREADABLE_NAVS = {**NAVS_WITHOUT_ORDERED_LIST, **NAVS_WITH_NESTED_PAGE_LIST}
 
 
 def nav_book(nav):
@@ -204,14 +218,14 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
     def test_fixtures_still_break_the_plain_ebooklib_reader(self):
         # Keeps the shapes below discriminating: if EbookLib stops failing on
         # them, these tests no longer exercise the fallback.
-        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+        for name, nav in UNREADABLE_NAVS.items():
             with self.subTest(name=name):
                 path = self.write_book(nav)
-                with self.assertRaisesRegex(AttributeError, 'iterchildren'):
+                with self.assertRaisesRegex(AttributeError, 'iterchildren|href'):
                     alignment.epub.read_epub(str(path), options={'ignore_ncx': True})
 
     def test_metadata_naming_recovers_the_opf_title_and_author(self):
-        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+        for name, nav in UNREADABLE_NAVS.items():
             with self.subTest(name=name):
                 path = self.write_book(nav, name=f'{name}.epub')
                 with patch.object(alignment, 'load_epub', wraps=alignment.load_epub) as validate:
@@ -231,7 +245,7 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
         expected = alignment.load_source(str(valid))
         self.assertIn('Story begins.', expected)
         self.assertIn('Story ends.', expected)
-        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+        for name, nav in UNREADABLE_NAVS.items():
             with self.subTest(name=name):
                 path = self.write_book(nav, name=f'{name}.epub')
                 self.assertEqual(expected, alignment.load_source(str(path)))
@@ -249,11 +263,15 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
                              [(link.title, link.href) for link in book.pages])
 
     def test_only_the_invalid_nav_is_dropped(self):
-        path = self.write_book(NAVS_WITHOUT_ORDERED_LIST['page_list_without_ol'])
-        book = alignment.read_epub_book(str(path), options={'ignore_ncx': True})
-        self.assertEqual([('One', 'one.xhtml')],
-                         [(link.title, link.href) for link in book.toc])
-        self.assertEqual([], book.pages)
+        for name, nav in UNREADABLE_NAVS.items():
+            if name.startswith('toc_'):
+                continue
+            with self.subTest(name=name):
+                path = self.write_book(nav)
+                book = alignment.read_epub_book(str(path), options={'ignore_ncx': True})
+                self.assertEqual([('One', 'one.xhtml')],
+                                 [(link.title, link.href) for link in book.toc])
+                self.assertEqual([], book.pages)
 
     def test_only_recovered_names_require_a_readable_spine(self):
         for nav, expected in ((f'<nav epub:type="toc">{ONE_ITEM}</nav>',
@@ -313,7 +331,7 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
         from routers.script import extract_epub_text
         valid = extract_epub_text('book.epub', archive_bytes=nav_book(
             f'<nav epub:type="toc">{ONE_ITEM}</nav>'))
-        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+        for name, nav in UNREADABLE_NAVS.items():
             with self.subTest(name=name):
                 self.assertEqual(valid, extract_epub_text(
                     'book.epub', archive_bytes=nav_book(nav)))
