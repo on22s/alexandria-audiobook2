@@ -424,13 +424,19 @@ def resolve_attribution_preset(config):
 def validate_preset_texts(variant, texts):
     """-> an error message, or None. The default shape's user text is a
     template the pipeline fills; without both placeholders the model would
-    never see the roster or the entries."""
+    never see the roster or the entries, and unescaped braces break str.format."""
     if variant == "default" or variant in ("aliases", "incremental", "continuity"):
         user = (texts or {}).get("user") or ""
-        if user.strip() and ("{roster}" not in user or "{batch}" not in user):
-            return ("For the default-shaped prompts the user text is a template and must keep "
-                    "the {roster} and {batch} placeholders - that is where the pipeline puts "
-                    "the character list and the entries.")
+        if user.strip():
+            if "{roster}" not in user or "{batch}" not in user:
+                return ("For the default-shaped prompts the user text is a template and must keep "
+                        "the {roster} and {batch} placeholders - that is where the pipeline puts "
+                        "the character list and the entries.")
+            from experimental_prompts import PromptTemplateBraceError, validate_prompt_template_braces
+            try:
+                validate_prompt_template_braces(user, ("roster", "batch"))
+            except PromptTemplateBraceError as error:
+                return str(error)
     return None
 
 

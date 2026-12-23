@@ -1792,6 +1792,21 @@ async def ensure_finite_settings_body(request: Request):
         return
     _validate_settings_json(payload)
     validate_submitted_raw_sections(payload)
+    if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
+        from experimental_prompts import PromptTemplateBraceError, validate_user_prompt_templates
+        try:
+            validate_user_prompt_templates(
+                payload["prompts"], prompt_presets=payload.get("prompt_presets"))
+        except PromptTemplateBraceError as error:
+            allowed = error.allowed
+            raise AppError(
+                422,
+                f"This custom prompt has single curly braces ({{ and }}) that are not a "
+                f"supported placeholder ({allowed}). If you included a JSON example, double "
+                f"every brace like {{{{ and }}}}, then save again.",
+                key="error.prompts.unescaped_braces",
+                values={"allowed": allowed},
+            ) from error
 
 
 @router.post("/api/config", dependencies=[Depends(ensure_finite_settings_body)])

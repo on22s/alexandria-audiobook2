@@ -3743,6 +3743,23 @@ def _get_discard_confirmation(captured, state):
     }
 
 
+def _validate_saved_script_prompts(config):
+    """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
+    from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
+    try:
+        validate_active_saved_script_prompts(config)
+    except PromptTemplateBraceError as error:
+        allowed = error.allowed
+        raise AppError(
+            400,
+            f"A saved custom prompt has single curly braces ({{ and }}) that are not a "
+            f"supported placeholder ({allowed}). Open Setup, double any JSON example braces "
+            f"like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
+            key="error.prompts.saved_unescaped_braces",
+            values={"allowed": allowed},
+        ) from error
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3763,6 +3780,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if bracket_roles := get_book_bracket_roles(book_state):
                 options["bracket_roles"] = bracket_roles
             config = load_app_config(CONFIG_PATH)
+            _validate_saved_script_prompts(config)
             settings = get_script_sizing_settings(config)
             capacity = get_three_pass_admission_context(config, settings)
     except (OSError, ValueError) as exc:
@@ -8246,6 +8264,7 @@ def get_prepared_batch_script_jobs(request):
         raise HTTPException(status_code=400, detail="No files provided.")
     try:
         config = load_app_config(CONFIG_PATH)
+        _validate_saved_script_prompts(config)
         jobs = get_batch_script_request_jobs(request, config)
         settings = get_script_sizing_settings(config)
         if getattr(request, "literal_source_preserving", False):
