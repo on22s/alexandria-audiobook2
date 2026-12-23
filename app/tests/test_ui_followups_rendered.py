@@ -287,6 +287,58 @@ class RenderedUiFollowupTests(unittest.TestCase):
                     if width == 390:
                         self.assertGreaterEqual(row['height'], 44, row)
 
+    def test_the_badge_for_an_old_python_fits_under_the_build_number(self):
+        """In every language, at every width: nothing overlaps, and the menu stays where it is without the badge."""
+        source = get_localized_page_source()
+        scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
+        for locale in ('zh-CN', 'ja', 'es-419'):
+            messages = json.loads((STATIC / f'i18n/ui.{locale}.json').read_text(encoding='utf-8'))
+            scripts += '\nuiCatalogs.set(' + json.dumps(locale) + ',{messages:' + json.dumps(messages) + '});'
+        workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
+        scripts += '\n' + workbench[workbench.index('function applySystemStatusText('):workbench.index('let _systemStatsPending')]
+        scripts += r'''
+        (async()=>{
+            const rows=[],nav=document.querySelector('nav.navbar'),badge=document.getElementById('unsupported-python-badge');
+            const box=element=>{const r=element.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];};
+            const others=()=>[...nav.querySelectorAll('.navbar-brand,.navbar-toggler,.me-auto>.nav-item,#theme-toggle,.status-cluster')].filter(element=>element.getClientRects().length);
+            document.getElementById('app-build-badge').textContent='dd02ced4 · main';
+            for(const width of [360,768,992,1280,1400,1920]){
+                frameElement.style.width=width+'px';
+                for(const theme of ['light','night']){
+                    if(theme==='light'){document.documentElement.removeAttribute('data-theme');}else{document.documentElement.dataset.theme=theme;}
+                    for(const locale of ['en','zh-CN','ja','es-419']){
+                        await applyUiLocale(locale);
+                        _unsupportedPython=null;renderUnsupportedPython();
+                        const before=others().map(element=>box(element)[0]),hidden=!badge.getClientRects().length;
+                        _unsupportedPython={version:'3.10',oldest:'3.12',last_day:'2027-02-28'};renderUnsupportedPython();
+                        await new Promise(resolve=>requestAnimationFrame(resolve));
+                        const [left,top,right,bottom]=box(badge),text=badge.firstElementChild,shown=box(text);
+                        rows.push({locale,theme,width:innerWidth,hidden,scroll:document.documentElement.scrollWidth,left,right,height:bottom-top,
+                                   moved:JSON.stringify(before)!==JSON.stringify(others().map(element=>box(element)[0])),
+                                   overlaps:others().filter(element=>{const r=box(element);return Math.min(r[2],right)-Math.max(r[0],left)>.5&&Math.min(r[3],bottom)-Math.max(r[1],top)>.5;}).map(element=>element.className),
+                                   cut:text.scrollWidth>text.clientWidth+1||shown[2]>right+.5||shown[3]>bottom+.5,under:top>=box(document.getElementById('app-build-badge'))[3]});
+                    }
+                }
+            }
+            await fetch('/results',{method:'POST',body:JSON.stringify({rows})});
+        })();
+        '''
+        source = source.replace('</body>', '<script>' + scripts + '</script></body>')
+        result = get_browser_result('<iframe style="border:0;height:1000px" srcdoc="' + html.escape(source, quote=True) + '"></iframe>', 2000)
+        self.assertNotIn('error', result, result)
+        self.assertEqual(48, len(result['rows']))
+        self.assertEqual({360, 768, 992, 1280, 1400, 1920}, {row['width'] for row in result['rows']})
+        for row in result['rows']:
+            with self.subTest(width=row['width'], locale=row['locale'], theme=row['theme']):
+                self.assertTrue(row['hidden'], 'on a supported Python it takes no space')
+                self.assertEqual([], row['overlaps'], row)
+                self.assertFalse(row['moved'] or row['cut'], row)
+                self.assertTrue(row['under'], row)
+                self.assertGreaterEqual(row['left'], 0, row)
+                self.assertLessEqual(row['right'], row['width'], row)
+                self.assertLessEqual(row['scroll'], row['width'], row)
+                self.assertGreaterEqual(row['height'], 44 if row['width'] == 360 else 16, row)
+
     def test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout(self):
         temporary_directory = tempfile.TemporaryDirectory
         for reply in (True, False):

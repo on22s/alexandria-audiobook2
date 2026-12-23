@@ -593,6 +593,11 @@
         .status-cluster #sys-status-error {
             max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
+        /* The badge for an old Python is under the build number and takes no width from the bar: contain keeps
+           its text from widening the block, and it may use half of the gap beside it. A longer text gets a second line. */
+        .navbar-brand-block { display: flex; flex-direction: column; align-items: flex-start; }
+        #unsupported-python-badge { align-self: stretch; contain: inline-size; margin-right: -.5rem; border: 0; padding: 0; background: none; font-size: 1rem; line-height: 1.2; text-align: start; }
+        #unsupported-python-badge .badge { max-width: 100%; line-height: 1.2; text-align: start; white-space: normal; text-wrap: balance; }
         /* Compact the metric badges and warning first, then the theme caption
            and link spacing. The cluster wraps internally; build information
            stays available in this cluster and the existing brand badge. */
@@ -1621,7 +1626,11 @@
     </div>
     <nav data-i18n-attr="aria-label:shell.main.aria-label" class="navbar navbar-expand-lg navbar-dark bg-dark mb-4" aria-label="Main navigation">
         <div class="container">
-            <a data-i18n-skip class="navbar-brand" href="#"><i class="fas fa-book-open me-2"></i>Alexandria <span data-i18n-attr="title:shell.app-build-badge.app-build-badge.title" id="app-build-badge" class="badge bg-secondary fw-normal ms-1" style="font-size: 0.6em;" title="Running build"></span></a>
+            <div class="navbar-brand-block me-3">
+                <a data-i18n-skip class="navbar-brand me-0" href="#"><i class="fas fa-book-open me-2"></i>Alexandria <span data-i18n-attr="title:shell.app-build-badge.app-build-badge.title" id="app-build-badge" class="badge bg-secondary fw-normal ms-1" style="font-size: 0.6em;" title="Running build"></span></a>
+                <!-- Stays when the user closes the notice above. renderUnsupportedPython fills it. -->
+                <button id="unsupported-python-badge" type="button" onclick="openUnsupportedPythonNotice()" hidden><span class="badge bg-warning text-dark fw-normal"><i class="fas fa-triangle-exclamation me-1" aria-hidden="true"></i><span id="unsupported-python-badge-text"></span></span></button>
+            </div>
             <button data-i18n-attr="aria-label:shell.main.aria-label.toggle-navigation" class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>

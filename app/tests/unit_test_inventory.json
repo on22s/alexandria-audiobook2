@@ -16351,9 +16351,10 @@
     , "tests.test_python_support.PythonSupportTests.test_the_app_prints_the_notice_once_and_before_anything_can_fail"
     , "tests.test_python_support.PythonSupportTests.test_the_app_receives_the_versions_for_its_notice"
     , "tests.test_python_support.PythonSupportTests.test_the_app_still_starts_on_an_old_python"
+    , "tests.test_python_support.PythonSupportTests.test_the_badge_is_a_button_beside_the_link_with_the_build_number"
+    , "tests.test_python_support.PythonSupportTests.test_the_bar_and_the_badge_name_the_day_of_the_server_in_every_time_zone"
     , "tests.test_python_support.PythonSupportTests.test_the_bar_links_to_the_steps_and_can_be_closed"
-    , "tests.test_python_support.PythonSupportTests.test_the_bar_names_the_day_of_the_server_in_every_time_zone"
-    , "tests.test_python_support.PythonSupportTests.test_the_bar_shows_once_and_stays_closed"
+    , "tests.test_python_support.PythonSupportTests.test_the_bar_shows_once_and_stays_closed_until_the_badge_opens_it"
     , "tests.test_python_support.PythonSupportTests.test_the_notice_says_what_to_do_in_each_kind_of_installation"
   ]
   , "test_question_punctuation_ab": [
@@ -24771,6 +24772,7 @@
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_metrics_remain_available_on_compact_navigation"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_populated_collection_keeps_locale_overflow_inside_its_container"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_script_header_wraps_in_all_locales_at_phone_and_desktop_widths"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_the_badge_for_an_old_python_fits_under_the_build_number"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_waveform_seek_decode_and_theme_states_at_desktop_width"
   ]
   , "test_ui_guidance_js": [

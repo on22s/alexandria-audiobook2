@@ -89,29 +89,33 @@ class PythonSupportTests(unittest.TestCase):
         with TestClient(app) as client:
             self.assertIn('unsupported_python', client.get('/api/system/stats').json())
 
-    def test_the_bar_shows_once_and_stays_closed(self):
+    def test_the_bar_shows_once_and_stays_closed_until_the_badge_opens_it(self):
         script = r'''const assert = require('assert'), fs = require('fs'), vm = require('vm');
-const source = fs.readFileSync(process.argv[1], 'utf8'), elements = {};
-const document = {getElementById: id => elements[id] = elements[id] || {style: {display: 'none'}, textContent: '', title: '', classList: {add() {}, remove() {}}}};
+const source = fs.readFileSync(process.argv[1], 'utf8'), settings = fs.readFileSync(process.argv[2], 'utf8'), elements = {};
+const document = {getElementById: id => elements[id] = elements[id] || {style: {display: 'none'}, textContent: '', title: '', classList: {add() {}, remove() {}},
+  scrollIntoView() { this.scrolled = this.style.display; }}};
 let unsupported_python = null, language = '';
 const context = {document, console: {error(error) { throw error; }}, checkStaleBuild() {},
   t: (key, text, values = {}) => language + key + ': ' + text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
-  API: {get: async () => ({runtime: {}, gpu: null, disk: {free_gb: 1, low_space: false}, unsupported_python})}, getIntlUiLocale: () => 'en'};
+  API: {get: async () => ({runtime: {}, gpu: null, disk: {free_gb: 1, low_space: false}, unsupported_python})}, getIntlUiLocale: () => 'en', renderSetupSearchStatus() {}};
 vm.createContext(context);
 const start = source.indexOf('function applySystemStatusText(');
 vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start)), context);
+vm.runInContext(settings.slice(settings.indexOf('function renderUiLocaleChrome('), settings.indexOf('function applyUiLocaleAndSearchStatus(')), context);
 (async () => {
   const bar = document.getElementById('unsupported-python-banner'), text = document.getElementById('unsupported-python-text');
+  const badge = document.getElementById('unsupported-python-badge'), short = document.getElementById('unsupported-python-badge-text');
   await context.updateSystemStats();
-  assert.deepStrictEqual([bar.style.display, text.textContent], ['none', '']);
+  assert.deepStrictEqual([bar.style.display, text.textContent, badge.hidden, short.textContent], ['none', '', true, '']);
   unsupported_python = {version: '3.10', oldest: '3.12'};
   await context.updateSystemStats();
-  assert.strictEqual(bar.style.display, 'none', 'a server from before the update gives no day');
+  assert.deepStrictEqual([bar.style.display, badge.hidden], ['none', true], 'a server from before the update gives no day');
   assert.notStrictEqual(document.getElementById('sys-build-val').textContent, '', 'the rest of the page goes on');
   assert.notStrictEqual(document.getElementById('sys-disk-val').textContent, '', 'the rest of the page goes on');
   unsupported_python.last_day = '2027-02-28';
   await context.updateSystemStats();
-  assert.strictEqual(bar.style.display, 'block');
+  assert.deepStrictEqual([bar.style.display, badge.hidden], ['block', false]);
+  assert.strictEqual(short.textContent, 'safety.shell.unsupported_python_badge: Python 3.10: updates until Feb 28, 2027');
   for (const fact of ['safety.shell.unsupported_python: ', 'Python 3.10', 'The version that you have now keeps working.',
                       'Only an update after February 28, 2027 may need Python 3.12 or newer.', 'click Update']) {
     assert(text.textContent.includes(fact), text.textContent);
@@ -120,23 +124,35 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
   language = 'other ';
   await context.updateSystemStats();
   assert.strictEqual(bar.style.display, 'none', 'a later poll must not open what the user closed');
+  assert.strictEqual(badge.hidden, false, 'the badge stays');
   assert(text.textContent.startsWith('other '), 'the text follows the language');
+  language = 'third ';
+  context.renderUiLocaleChrome();
+  assert(text.textContent.startsWith('third ') && short.textContent.startsWith('third '), 'both follow the language at once, without a poll');
+  assert.strictEqual(bar.style.display, 'none', 'another language must not open what the user closed');
+  context.openUnsupportedPythonNotice();
+  assert.deepStrictEqual([bar.style.display, bar.scrolled], ['block', 'block'], 'the badge opens the bar first and then scrolls to it');
+  unsupported_python = null;
+  await context.updateSystemStats();
+  assert.deepStrictEqual([bar.style.display, badge.hidden], ['none', true], 'after the move to a newer Python both go away');
+  context.renderUiLocaleChrome();
+  assert.deepStrictEqual([bar.style.display, badge.hidden], ['none', true]);
   console.log(JSON.stringify('done'));
 })();'''
-        done = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-workbench.js')],
+        done = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-workbench.js'), str(APP / 'static/js/app-settings.js')],
                               capture_output=True, text=True, timeout=20)
         self.assertEqual('"done"\n', done.stdout, done.stderr)
 
-    def get_dates_on_the_bar(self, day, zone):
-        """Returns that day of the server's answer as the bar writes it in each language, in a browser in that time zone."""
+    def get_dates_on_the_page(self, day, zone):
+        """Returns that day of the server's answer as the bar and the badge write it in each language, in a browser in that time zone."""
         script = r'''const fs = require('fs'), vm = require('vm'), source = fs.readFileSync(process.argv[1], 'utf8');
-const start = source.indexOf('let _unsupportedPythonShown'), dates = {};
+const start = source.indexOf('let _unsupportedPython = null'), dates = {bar: {}, badge: {}};
 for (const language of ['en', 'es-419', 'zh-CN', 'ja']) {
   const context = {document: {getElementById: () => ({style: {}})}, getIntlUiLocale: () => language,
-    t: (key, text, values) => values.last_day, applySystemStatusText: (id, text) => { dates[language] = text; }};
+    t: (key, text, values) => values.last_day, applySystemStatusText: (id, text) => { dates[id.includes('badge') ? 'badge' : 'bar'][language] = text; }};
   vm.createContext(context);
   vm.runInContext(source.slice(start, source.indexOf('let _systemStatsPending', start)), context);
-  context.renderUnsupportedPython({version: '3.10', oldest: '3.12', last_day: process.argv[2]});
+  vm.runInContext(`_unsupportedPython = {version: '3.10', oldest: '3.12', last_day: '${process.argv[2]}'}; renderUnsupportedPython()`, context);
 }
 console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
         offset, dates = json.loads(subprocess.check_output(
@@ -147,14 +163,19 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
     @given(st.dates(date(2026, 1, 1), date(2099, 12, 31)), st.sampled_from(sorted(ZONES)))
     @example(date.fromisoformat(LAST_DAY), 'Etc/GMT+12')
     @example(date.fromisoformat(LAST_DAY), 'Etc/GMT-14')
-    def test_the_bar_names_the_day_of_the_server_in_every_time_zone(self, day, zone):
-        dates = self.get_dates_on_the_bar(day.isoformat(), zone)
+    def test_the_bar_and_the_badge_name_the_day_of_the_server_in_every_time_zone(self, day, zone):
+        dates = self.get_dates_on_the_page(day.isoformat(), zone)
         self.assertEqual({'en': f'{MONTHS[0][day.month - 1]} {day.day}, {day.year}',
                           'es-419': f'{day.day} de {MONTHS[1][day.month - 1]} de {day.year}',
-                          'zh-CN': f'{day.year}年{day.month}月{day.day}日', 'ja': f'{day.year}年{day.month}月{day.day}日'}, dates)
+                          'zh-CN': f'{day.year}年{day.month}月{day.day}日', 'ja': f'{day.year}年{day.month}月{day.day}日'}, dates['bar'])
+        # September can be "sep" or "sept" in Spanish.
+        spanish = re.sub(r'(?<= sep)t(?= )', '', dates['badge'].pop('es-419'))
+        self.assertEqual(f'{day.day} {MONTHS[1][day.month - 1][:3]} {day.year}', spanish)
+        self.assertEqual({'en': f'{MONTHS[0][day.month - 1][:3]} {day.day}, {day.year}',
+                          'zh-CN': f'{day.year}年{day.month}月{day.day}日', 'ja': f'{day.year}/{day.month:02}/{day.day:02}'}, dates['badge'])
 
     def test_every_text_names_the_same_last_day(self):
-        dates = self.get_dates_on_the_bar(LAST_DAY, 'Etc/UTC')
+        dates = self.get_dates_on_the_page(LAST_DAY, 'Etc/UTC')['bar']
         for name, language, times in (('README.md', 'en', 2), ('README_ES.md', 'es-419', 2), ('README_CN.md', 'zh-CN', 2),
                                       ('README_JA.md', 'ja', 2), ('.github/CONTRIBUTING.md', 'en', 1)):
             with self.subTest(name=name):
@@ -174,6 +195,16 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
         heading = python_support.README_STEPS.split('#')[1]
         headings = re.findall(r'^#+ (.*)$', (ROOT / 'README.md').read_text(encoding='utf-8'), re.MULTILINE)
         self.assertIn(heading, [re.sub(r'[^\w -]', '', text.lower()).replace(' ', '-') for text in headings])
+
+    def test_the_badge_is_a_button_beside_the_link_with_the_build_number(self):
+        page = (APP / 'static/index.html').read_text(encoding='utf-8')
+        block = page[page.index('<div class="navbar-brand-block'):]
+        link, after = block[:block.index('</div>')].split('</a>')
+        self.assertIn('id="app-build-badge"', link)
+        self.assertNotIn('unsupported-python-badge', link, 'a click on it would follow the link')
+        self.assertIn('<button id="unsupported-python-badge" type="button" onclick="openUnsupportedPythonNotice()" hidden>', after)
+        self.assertIn('<span id="unsupported-python-badge-text"></span>', after)
+        self.assertNotIn('aria-label', after, 'its text is its name for a screen reader')
 
     def test_one_number_everywhere(self):
         def read(name):
