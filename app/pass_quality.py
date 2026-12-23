@@ -5584,10 +5584,11 @@ _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|ret
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
 # A reporting lead needs a subject and the past tense, but a name after any
 # tense of an utterance verb stays bound, so those forms are added here.
-_AUTO_HINT_SPEECH_VERB = re.compile(
+_AUTO_HINT_ANY_SPEECH_VERB = re.compile(
     rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
-    r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+    r"added|repeated|went)\b", re.IGNORECASE)
+_AUTO_HINT_SPEECH_VERB = re.compile(rf"{_AUTO_HINT_ANY_SPEECH_VERB.pattern}[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
 
 
 def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
@@ -5611,15 +5612,20 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
         return False
     # Keep clause endings, interruptions and continuations after a tag
     # bound. A bare word retains its existing exception after a speech verb.
-    # Invisible characters, such as a byte order mark, are no lead.
-    words = _AUTO_HINT_SOFT_MARKS.sub("", body) if soft_marks and not _is_format_piece(lead) else body
+    # A byte order mark or an emphasis mark alone ("*“Run.”*") is no lead.
+    words = _AUTO_HINT_SOFT_MARKS.sub("", body) if soft_marks and any(map(str.isalnum, lead)) else body
     if not words or _AUTO_CLAUSE_SHAPED_BODY.search(words) or any(c in words for c in ".；：「」『』~*"):
         return False
     if words == body and len(body.split()) == 1 and "-" not in body:
         return True
-    if soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS:
-        return not _AUTO_HINT_INTERRUPTED.search(before) and not _AUTO_HINT_SPEECH_VERB.search(before)
-    return (lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
+    has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
+    if has_comma or words != body:
+        # Only #2928 opens these. A speech verb anywhere in the sentence before the quote ("She told him, “…”",
+        # "“…,” said Mr. Hale, “…”") still shows a speech.
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(before[-_AUTO_SENTENCE_REACH:]))[-1]
+        if _AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or has_comma and _AUTO_HINT_INTERRUPTED.search(sentence):
+            return False
+    return (has_comma or lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
             and not _AUTO_HINT_SPEECH_VERB.search(before))
 

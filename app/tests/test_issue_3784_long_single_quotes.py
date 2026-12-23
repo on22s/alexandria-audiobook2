@@ -65,19 +65,18 @@ class LongSingleQuotesTests(Step1TestCase):
         self.assert_replies(TAG + f"‘{speech}’ said Idris.", (*TAG_ROWS, "+" + speech, "-said Idris."),
                             (*TAG_ROWS, "+" + speech, "+said Idris."))
 
-    def test_the_model_decides_a_speech_that_goes_on_in_the_next_paragraph(self):
+    def test_a_speech_over_paragraphs_is_speech_in_all_of_them(self):
         chunk = TAG + "‘The tide came in.\n\n‘The boats went out.\n\n‘Then it rained,’ said Idris."
         rest = ("+Then it rained,", "-said Idris.")
         self.assert_replies(
             chunk, (*TAG_ROWS, "+The tide came in.", "+The boats went out.", *rest),
             (*TAG_ROWS, "+The tide came in.", "+The boats went out.", "+Then it rained,", "+said Idris."),
             ("-‘Good morning,’ said Mara.", "+The tide came in.", "+The boats went out.", *rest),
-            (*TAG_ROWS, "+The tide came in.", "+The boats left.", *rest))
-        # One row can hold the whole turn, and a row without marks is as good as one with them.
-        for rows in ((*TAG_ROWS, "+The tide came in. The boats went out. Then it rained,", "-said Idris."),
-                     (*TAG_ROWS, "-‘The tide came in.", "-‘The boats went out.", *rest)):
-            with self.subTest(rows=rows):
-                self.assertEqual((read_rows(*rows), True), self.run_step1(chunk, read_rows(*rows)))
+            (*TAG_ROWS, "+The tide came in.", "+The boats left.", *rest),
+            (*TAG_ROWS, "-‘The tide came in.", "-‘The boats went out.", *rest),
+            (*TAG_ROWS, "+The tide came in.", "-‘The boats went out.", *rest))
+        # One row can hold the whole turn.
+        self.assert_replies(chunk, (*TAG_ROWS, "+The tide came in. The boats went out. Then it rained,", "-said Idris."))
 
     def test_a_lost_closer_leaves_only_its_own_paragraph_to_the_model(self):
         for paragraph, reply in (("‘The tide came in. He nodded.", ("+The tide came in.", "-He nodded.")),
@@ -133,18 +132,21 @@ class LongSingleQuotesTests(Step1TestCase):
         # The reply drops the mark of the open speech. That is no mistake, so the retry log must not name it.
         chunk = TAG + "‘The tide came in.\n\n" + END
         rows = read_rows(*TAG_ROWS, "+The tide came in.", "+Go home,", "+said Idris.")
-        words = pq._get_auto_span_words(chunk, next(pq.iter_chunk_quote_analyses([chunk]))["auto_quote_spans"])
+        found = next(pq.iter_chunk_quote_analyses([chunk]))
+        words = pq._get_auto_span_words(chunk, found["auto_quote_spans"], found["auto_quote_continuations"])
         self.assertEqual((5, chunk.index("said Idris")), pq._get_first_role_divergence(rows, words))
 
     def test_only_native_auto_reads_open_speeches(self):
-        chunk = TAG + "‘The tide came in.\n\n‘Then it rained,’ said Idris."
-        analysis = next(pq.iter_chunk_quote_analyses([chunk]))
-        self.assertEqual([(28, 46)], analysis["open_single_ranges"])
-        self.assertEqual("auto_quote_role_undecided", worker.quote_regions_decision(
-            "auto", chunk, analysis, auto_quote_roles=True, with_reason=True)[2])
-        for options in (dict(auto_quote_roles=False), dict(auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES), dict(earlier_reading=True)):
-            with self.subTest(options=options):
-                self.assertNotIn("open_single_ranges", next(pq.iter_chunk_quote_analyses([chunk], **options)))
+        sure, still_open = (TAG + f"‘The tide came in.\n\n{rest}" for rest in ("‘Then it rained,’ said Idris.", "He nodded."))
+        self.assertEqual([(28, 64, (48,))], next(pq.iter_chunk_quote_analyses([sure]))["single_speeches"])
+        self.assertEqual([(28, 46, (), False, 28)], next(pq.iter_chunk_quote_analyses([still_open]))["open_single_ranges"])
+        for chunk, reason in ((sure, "auto_quote_roles_disagree"), (still_open, "auto_quote_role_undecided")):
+            self.assertEqual(reason, worker.quote_regions_decision(
+                "auto", chunk, next(pq.iter_chunk_quote_analyses([chunk])), auto_quote_roles=True, with_reason=True)[2])
+            for options in (dict(auto_quote_roles=False), dict(auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES), dict(earlier_reading=True)):
+                with self.subTest(chunk=chunk, options=options):
+                    analysis = next(pq.iter_chunk_quote_analyses([chunk], **options))
+                    self.assertFalse({"single_speeches", "open_single_ranges"} & set(analysis))
 
     def test_a_book_that_stopped_before_this_change_resumes(self):
         # Main accepted only narration for a long speech. Those saved rows still count, and so do the right ones.
@@ -216,12 +218,12 @@ class EarlyEndTests(Step1TestCase):
             with self.subTest(before=before):
                 self.assert_replies(before + self.TERMS, (*rows, *right),
                                     (*rows, "-The", "+sacking’ went on, and Idris", "-trusted the men and their riggin’."))
-        # Main took only this reply for `goin’ home`. It is still accepted, and nothing in between is.
+        # Here the marks are sure: the first one is a dropped letter, and a reply that ends the speech there loses it.
         chunk = TAG + "‘I was goin’ home by the pier,’ said Idris."
-        for cut, accepted in ((" home by the pier,’ said Idris.", True), (" by the pier,’ said Idris.", False)):
-            with self.subTest(cut=cut):
-                head = "+" + chunk[len(TAG) + 1:-len(cut)].removesuffix("’")
-                self.assertIs(accepted, self.run_step1(chunk, read_rows(*TAG_ROWS, head, "-" + cut.strip()))[1])
+        self.assert_replies(chunk, (*TAG_ROWS, "+I was goin’ home by the pier,", "-said Idris."),
+                            (*TAG_ROWS, "+I was goin", "-home by the pier,’ said Idris."),
+                            (*TAG_ROWS, "+I was goin’", "-home by the pier,’ said Idris."),
+                            (*TAG_ROWS, "+I was goin’ home", "-by the pier,’ said Idris."))
 
         # A speech that itself holds a term.
         chunk = TAG + "‘He said ‘run’ to me.’ and all,’ said Idris."
@@ -229,28 +231,22 @@ class EarlyEndTests(Step1TestCase):
         self.assertFalse(self.run_step1("‘I met the boys’ he said, “stop”, the boys’ dog ran.",
                                         read_rows("-‘I met the boys’ he said,", "+stop", "-the boys’ dog ran."))[1])
 
-    def test_a_refused_reply_is_told_what_the_proved_end_says(self):
+    def test_a_refusal_names_the_row_behind_the_proved_end(self):
         chunk = TAG + "‘I was goin’ home,’ said Idris."
         analysis = next(pq.iter_chunk_quote_analyses([chunk]))
-        self.assertIn("nearest_end_reading", analysis)
-        rows = read_rows(*TAG_ROWS, "+I was goin’ home,", "+said Idris.")
-        for reading, number in ((analysis, 4), (analysis["nearest_end_reading"], 3)):
-            report = worker.validate_segment_for_params(chunk, rows, self.params, reading)
-            self.assertEqual((False, [number]), (report["passed"], [item["entry_number"] for item in report["findings"]]))
+        for rows, number in ((("+I was goin’ home,", "+said Idris."), 4), (("+I was goin", "-home,’ said Idris."), 4)):
+            with self.subTest(rows=rows):
+                report = worker.validate_segment_for_params(chunk, read_rows(*TAG_ROWS, *rows), self.params, analysis)
+                self.assertEqual((False, [number]), (report["passed"], [item["entry_number"] for item in report["findings"]]))
 
-    def test_only_the_auto_gate_holds_a_second_reading(self):
+    def test_only_the_auto_gate_ends_the_speech_at_its_last_mark(self):
         chunk = TAG + "‘I was goin’ home,’ said Idris."
-        found = next(pq.iter_chunk_quote_analyses([chunk]))
-        self.assertEqual((28, 46), found["outer_quote_pairs"][1][:2])
-        self.assertEqual((28, 39), found["nearest_end_reading"]["outer_quote_pairs"][1][:2])
+        self.assertEqual((28, 46), next(pq.iter_chunk_quote_analyses([chunk]))["outer_quote_pairs"][1][:2])
         for options in (dict(auto_quote_roles=False), dict(auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES), dict(earlier_reading=True)):
             with self.subTest(options=options):
-                self.assertNotIn("nearest_end_reading", next(pq.iter_chunk_quote_analyses([chunk], **options)))
-        # A second reading that says the same is not kept.
-        for text in (TAG + "‘I was at home,’ said Idris.", "‘I was goin’ home by ‘He said “run” to the boys’ ‘And so ’"):
-            self.assertNotIn("nearest_end_reading", next(pq.iter_chunk_quote_analyses([text])))
+                self.assertEqual((28, 39), next(pq.iter_chunk_quote_analyses([chunk], **options))["outer_quote_pairs"][1][:2])
 
-    def test_a_half_finished_book_resumes_with_either_end(self):
+    def test_a_half_finished_book_resumes_with_the_end_that_was_saved(self):
         chunks = [TAG + "‘I was goin’ home,’ said Idris.", TAG + self.TERMS, "Mara nodded."]
         for first, accepted in ((("+I was goin’ home,", "-said Idris."), True), (("+I was goin", "-home,’ said Idris."), True),
                                 (("+I was goin’ home,", "+said Idris."), False)):
@@ -316,10 +312,10 @@ class SavedCutsTests(unittest.TestCase):
         saved, labels, calls = run_step1(book, get_part_client(dict(zip(parts, rows, strict=True))))
         self.assertEqual((["adaptive_split"], True), (labels, saved == sum(rows * 40, [])))
         self.assertGreater(calls, 1)
-        # Where it gives no answer, or where the chunk can't be split, the marks still decide.
+        # Where it gives no answer, or where the chunk can't be split, the marks still decide, as the earlier reading has them.
         whole = "\n\n".join([self.LINE.strip(), (WALK * 300).strip(), self.CALL])
-        for chunk, label in ((book, "adaptive_split"), (whole, "quote_continuation_fallback")):
-            with self.subTest(label=label):
+        for chunk, label in ((book, "quote_continuation_fallback"), (whole, "quote_continuation_fallback")):
+            with self.subTest(size=len(chunk)):
                 saved, labels, _ = run_step1(chunk, get_client("no answer"))
                 self.assertEqual([label], labels)
                 self.assertEqual({"NARRATOR"}, {row["type"] for row in saved if "goin’" in row["text"]})
@@ -346,24 +342,27 @@ class SavedCutsTests(unittest.TestCase):
 
 
 class UndecidedEndTests(Step1TestCase):
-    """The marks do not show where a speech ends that holds a possessive and has no closer of its own. The reply does."""
+    """The marks do not show where a speech ends that holds a possessive and has no closer of its own. The reply does.
+
+    Where the next paragraph opens with the same mark, the speech goes on there. That explains the missing closer and the
+    possessive, so nothing is open.
+    """
 
     def test_the_reply_picks_the_mark_that_ends_the_speech(self):
+        speech = "The boys’ tide came in. The girls’ boat left. He sat."
+        ended = ("+The boys", "-tide came in. The girls’ boat left. He sat."), ("+The boys’ tide came in. The girls", "-boat left. He sat.")
+        wrong = (("+The", "-boys’ tide came in. The girls’ boat left. He sat."), ("-‘The boys’", "+tide came in. The girls’ boat left. He sat."),
+                 ("+The boys’", "-tide came in.", "+The girls’ boat left. He sat."), ("+The boys’", "-tide came in. The girls’", "+boat left. He sat."),
+                 ("+The boys’ tide came in. The girls’", "-boat left. He sat."), ("+The boys tide came in. The girls’ boat left. He sat.",))
+        lost = ("+The boys’ tide came in.", "-The girls’ boat left. He sat."), ("+The boys’ tide came in. The girls’ boat left.", "-He sat.")
+        told = ("-‘" + speech,)
         for spell in (str, put_straight):
-            chunk = spell(TAG + "‘The boys’ tide came in. The girls’ boat left. He sat.\n\n" + END)
-            with self.subTest(spell=spell.__name__):
-                self.assert_replies(chunk, *(tuple(map(spell, (*TAG_ROWS, *rows, *END_ROWS))) for rows in (
-                    ("+The boys’ tide came in. The girls’ boat left. He sat.",),
-                    ("+The", "-boys’ tide came in. The girls’ boat left. He sat."),
-                    ("+The boys’ tide came in.", "-The girls’ boat left. He sat."),
-                    ("-‘The boys’", "+tide came in. The girls’ boat left. He sat."),
-                    ("+The boys’", "-tide came in.", "+The girls’ boat left. He sat."),
-                    ("+The boys’", "-tide came in. The girls’", "+boat left. He sat."),
-                    ("+The boys tide came in. The girls’ boat left. He sat.",))))
-                for rows in (("+The boys", "-tide came in. The girls’ boat left. He sat."),
-                             ("+The boys’ tide came in. The girls’", "-boat left. He sat.")):
-                    rows = tuple(map(spell, (*TAG_ROWS, *rows, *END_ROWS)))
-                    self.assertEqual((read_rows(*rows), True), self.run_step1(chunk, read_rows(*rows)))
+            for after, right, refused in (((), (("+" + speech,),), (*ended, *lost, told, *wrong)),
+                                          (("-The cat slept.",), (("+" + speech,), *ended, *lost, told), wrong)):
+                chunk = spell(TAG + "‘" + "\n\n".join([speech, *(row[1:] for row in after), END]))
+                for rows in right:
+                    with self.subTest(spell=spell.__name__, after=after, rows=rows):
+                        self.assert_replies(chunk, *(tuple(map(spell, (*TAG_ROWS, *reply, *after, *END_ROWS))) for reply in (rows, *refused)))
 
     def test_the_marks_of_one_paragraph_say_nothing_about_the_next(self):
         chunk = TAG + "‘The boys’ tide came in.\n\n‘The rain stopped.\n\n‘The girls’ boat left.\n\n" + END
@@ -373,12 +372,10 @@ class UndecidedEndTests(Step1TestCase):
             (*TAG_ROWS, "-‘The boys’", "+tide came in.", second, third, *END_ROWS),
             (*TAG_ROWS, first, second, "-‘The girls’", "+boat left.", *END_ROWS),
             (*TAG_ROWS, first, second, "+The girls’ boat", "-left.", *END_ROWS),
+            (*TAG_ROWS, "+The boys", "-tide came in.", second, third, *END_ROWS),
+            (*TAG_ROWS, first, second, "+The girls", "-boat left.", *END_ROWS),
             (*TAG_ROWS, first, second, third, "+Go home,", "+said Idris."),
             (*TAG_ROWS, first, second, third, "-‘Go home,’ said Idris."))
-        for rows in (("+The boys", "-tide came in.", second, third), (first, second, "+The girls", "-boat left.")):
-            with self.subTest(rows=rows):
-                rows = read_rows(*TAG_ROWS, *rows, *END_ROWS)
-                self.assertEqual((rows, True), self.run_step1(chunk, rows))
 
     def test_a_double_quotation_inside_the_speech(self):
         # In the first paragraph only the check of quote regions can read the chunk, and in the second every word is compared.
@@ -400,12 +397,13 @@ class UndecidedEndTests(Step1TestCase):
                             ("-He sat.", "+The case has points,", "+said he.", *rest),
                             ("-He sat.", "+The case has points,", "-said he.", "+I knew him well.", "+Then I got"),
                             later=["there late,’ said Idris."])
-        # The reply can give a quotation in such a paragraph to its own speaker, and drops the marks as for any speech.
+        # The person who tells it says all of it, also the words of others and their tags.
         chunk = TAG + "‘We rode on.\n\n‘“Set me down, George,” she said, and he laughed.\n\n‘It rained."
-        for speech in ("+Set me down, George,", "+“Set me down, George,”"):
-            rows = (*TAG_ROWS, "-‘We rode on.", speech, "-she said, and he laughed.", "-‘It rained.")
-            wrong = [tuple(row.replace(*words) for row in rows) for words in (("rode on", "rode off"), ("down, G", "down G"))]
-            self.assert_replies(chunk, rows, *wrong, later=["‘Then it stopped,’ said Idris."])
+        rows = (*TAG_ROWS, "+We rode on.", "+“Set me down, George,” she said, and he laughed.", "+It rained.")
+        self.assert_replies(
+            chunk, rows, *(tuple(row.replace(*words) for row in rows) for words in (("rode on", "rode off"), ("down, G", "down G"))),
+            (*rows[:3], "+Set me down, George,", "-she said, and he laughed.", rows[-1]),
+            (*TAG_ROWS, "-‘We rode on.", *rows[3:]), (*rows[:-1], "-‘It rained."), later=["‘Then it stopped,’ said Idris."])
         # One paragraph of such a speech can be a chunk of its own, with no other mark in it.
         for speech in ("He said, “Look, a sail!”", "“Look, a sail!” he said, and wept."):
             with self.subTest(speech=speech):
@@ -413,46 +411,53 @@ class UndecidedEndTests(Step1TestCase):
                                     later=["‘Then it rained,’ said Idris."])
         # Only a chunk without the check of every word is uncertain as a whole.
         self.assertFalse(next(pq.iter_chunk_quote_analyses([TAG + "‘We rode on. “Go home,” she said."]))["uncertain_single_quoted_speech"])
-        # Here no check compares every word, so the marks alone never settle the chunk.
+        # The marks alone never settle such a chunk.
         for chunk in ("He saw ‘The Tern and left. “Go home,” said Mara.", "‘The rain came in. “Go home,” said Mara."):
             with self.subTest(chunk=chunk):
-                self.assertEqual("single_quoted_speech_uncertain", worker.quote_regions_decision(
+                self.assertEqual("auto_quote_role_undecided", worker.quote_regions_decision(
                     "auto", chunk, next(pq.iter_chunk_quote_analyses([chunk])), auto_quote_roles=True, with_reason=True)[2])
 
     def test_a_speech_told_in_an_open_paragraph_is_no_narration(self):
         # She or the person who tells of her says it, so the tag settles this much.
         told = "“Set me down, George,” she said, and he laughed."
-        lead, end = (*TAG_ROWS, "-‘We rode on."), "-‘It rained."
-        chunk = TAG + f"‘We rode on.\n\n‘{told}\n\n‘It rained."
+        lead, end = (*TAG_ROWS, "+We rode on."), "-It rained."
+        chunk = TAG + f"‘We rode on.\n\n‘{told}\n\nIt rained."
         for right in (("+Set me down, George,", "-she said, and he laughed."), ("+" + told,)):
             with self.subTest(right=right):
                 self.assert_replies(chunk, (*lead, *right, end), (*lead, "-‘" + told, end), (*lead, "-" + told, end),
                                     (*lead, "-Set me down, George,", "+she said, and he laughed.", end),
-                                    (*lead, "+Set me down, George, she said, and he laughed.", end),
-                                    later=["‘Then it stopped,’ said Idris."])
+                                    (*lead, "+Set me down, George, she said, and he laughed.", end))
         # The check of quote regions knows it too.
         chunk = "‘The rain came in. “Go home,” said Mara."
         for right in (("-‘The rain came in.", "+Go home,", "-said Mara."), ("+The rain came in. “Go home,” said Mara.",)):
             with self.subTest(right=right):
                 self.assert_replies(chunk, right, *(("-‘The rain came in.", "-“Go home,”", tag) for tag in ("-said Mara.", "+said Mara.")))
         # That holds on both sides of a mark that can end the paragraph's own speech.
-        chunk, rest = TAG + "‘I met the boys’ dog. “Go home,” she said.\n\n‘Good night,’ said Idris.", ("+Good night,", "-said Idris.")
-        for right in (("+I met the boys’ dog. “Go home,” she said.",), ("+I met the boys", "-dog.", "+Go home,", "-she said.")):
+        speech = "I met the boys’ dog. “Go home,” she said."
+        told, split = ("+" + speech,), ("+I met the boys", "-dog.", "+Go home,", "-she said.")
+        lost = (*TAG_ROWS, "+I met the boys", "-dog. “Go home,” she said.")
+        for right in (told, split):
             with self.subTest(right=right):
-                self.assert_replies(chunk, (*TAG_ROWS, *right, *rest), (*TAG_ROWS, "+I met the boys", "-dog. “Go home,” she said.", *rest))
+                self.assert_replies(TAG + f"‘{speech}\n\nHe left.", (*TAG_ROWS, *right, "-He left."), (*lost, "-He left."))
+        self.assert_replies(TAG + f"‘{speech}\n\n{END}", (*TAG_ROWS, *told, *END_ROWS), (*TAG_ROWS, *split, *END_ROWS), (*lost, *END_ROWS))
         # No tag settles a word or a phrase, so the reply does.
         for old, *replies in (("The old “Tern” lay there.", ("-‘The old", "+Tern", "-lay there.")),
                               ("The “big” dog ran.", ("-‘The", "+big", "-dog ran."))):
-            chunk = TAG + f"‘We rode on.\n\n‘{old}\n\n‘It rained."
             for right in (*replies, ("+" + old,), ("-‘" + old,)):
                 with self.subTest(right=right):
-                    self.assert_replies(chunk, (*lead, *right, end), later=["‘Then it stopped,’ said Idris."])
+                    self.assert_replies(f"{TAG}‘{old}\n\nIt rained.", (*TAG_ROWS, *right, "-It rained."))
 
-    def test_the_next_opener_ends_the_doubt(self):
-        chunk = TAG + "‘The boys’ tide came in. ‘Run home,’ said Mara.\n\n" + END
-        rows = (*TAG_ROWS, "+The boys", "-tide came in.", "+Run home,", "-said Mara.", *END_ROWS)
-        self.assert_replies(chunk, rows, (*TAG_ROWS, "+The boys", "-tide came in. ‘Run home,’ said Mara.", *END_ROWS),
-                            (*TAG_ROWS, "+The boys’ tide came in. ‘Run home,’", "-said Mara.", *END_ROWS))
+    def test_a_speech_can_lose_its_closer_before_the_next_one(self):
+        # The next paragraph explains the missing closer as well, so ‘Run home’ can also be a quotation inside the speech.
+        rest, wrong = ("+Run home,", "-said Mara."), "-tide came in."
+        for after, after_rows in ((END, END_ROWS), ("He sat.", ("-He sat.",))):
+            chunk = TAG + "‘The boys’ tide came in. ‘Run home,’ said Mara.\n\n" + after
+            for right in (("+The boys’ tide came in.", *rest), ("+The boys’ tide came in. ‘Run home,’ said Mara.",)):
+                with self.subTest(after=after, right=right):
+                    self.assert_replies(
+                        chunk, (*TAG_ROWS, *right, *after_rows), (*TAG_ROWS, "+The boys’ tide came in.", "-‘Run home,’ said Mara.", *after_rows),
+                        (*TAG_ROWS, "+The boys’", wrong, *rest, *after_rows), (*TAG_ROWS, "+The boys’ tide", "-came in.", *rest, *after_rows),
+                        (*TAG_ROWS, "+The boys’ tide came in. Run home,", "-said Mara.", *after_rows))
 
     def test_a_term_does_not_hide_the_speeches_behind_it(self):
         # The end of `‘heaps’ of brains` is not sure, and a later chunk can still hold it.
@@ -464,11 +469,12 @@ class UndecidedEndTests(Step1TestCase):
 
     def test_the_reply_decides_a_speech_that_reaches_a_later_chunk(self):
         chunk = TAG + "He sat. ‘The boys’ tide came in. The girls’ boat"
-        for right in (("+The boys’ tide came in. The girls’ boat",), ("+The boys’ tide came in. The girls’", "-boat")):
+        for right in (("+The boys’ tide came in. The girls’ boat",), ("+The boys’ tide came in. The girls", "-boat")):
             with self.subTest(right=right):
                 self.assert_replies(
                     chunk, (*TAG_ROWS, "-He sat.", *right), (*TAG_ROWS, "-He sat.", "+The boys’ tide", "-came in. The girls’ boat"),
-                    (*TAG_ROWS, "-He sat.", "-‘The boys’", "+tide came in. The girls’ boat"), later=["left,’ said Idris."])
+                    (*TAG_ROWS, "-He sat.", "-‘The boys’", "+tide came in. The girls’ boat"),
+                    (*TAG_ROWS, "-He sat.", "+The boys’ tide came in. The girls’", "-boat"), later=["left,’ said Idris."])
 
     def test_a_space_can_follow_the_opener(self):
         for spell in (str, put_straight):
@@ -509,15 +515,17 @@ class UndecidedEndTests(Step1TestCase):
     def test_only_native_auto_knows_these_ranges(self):
         for text in ("‘The boys’ tide came in.\n\n" + END, "‘So “go,” he said. The boys’ tide came in.\n\n" + END,
                      "‘ “Go,” he said.’\n\n" + END, "‘ ’Tis late.’ He left."):
-            found = next(pq.iter_chunk_quote_analyses([TAG + text]))
-            self.assertIn(28, [start for start, _ in pq.get_undecided_speech_ranges(found)]
-                          + [start for start, *_ in found["outer_quote_pairs"]])
+            def get_openers(ranges, text=text, **options):
+                analysis = next(pq.iter_chunk_quote_analyses([TAG + text], **options))
+                return [start for key in ranges for start, *_ in analysis.get(key, ())]
+
+            ranges = ("single_speeches", "open_single_ranges")
+            self.assertIn(28, get_openers((*ranges, "outer_quote_pairs")))
             for options in (dict(auto_quote_roles=False), dict(auto_quote_roles=pq.LEGACY_AUTO_QUOTE_ROLES), dict(earlier_reading=True)):
                 with self.subTest(text=text, options=options):
-                    analysis = next(pq.iter_chunk_quote_analyses([TAG + text], **options))
-                    self.assertEqual([], pq.get_undecided_speech_ranges(analysis))
+                    self.assertEqual([], get_openers(ranges, **options))
                     if text[1] == " ":
-                        self.assertNotIn(28, [start for start, *_ in analysis["outer_quote_pairs"]])
+                        self.assertNotIn(28, get_openers(("outer_quote_pairs",), **options))
 
     def test_every_other_reader_of_the_marks_keeps_its_reading(self):
         # Skip, the dialogue map and the other modes read a text without the gate of native Auto.
@@ -600,11 +608,11 @@ class UndecidedEndTests(Step1TestCase):
              [("+The boys’ boat “came” in to the girls’ pier.",)],
              [("-‘The boys’ boat “came” in to the girls’ pier.",), ("-‘The boys’ boat", "+came", "-in to the girls’ pier.")]),
             (["‘I met the boys’ he said, “stop”, o’ them. ‘Go home.’"], [],
-             [("-‘I met the boys’ he said,", "+stop", "-, o’ them. ‘Go home.’")]),
-            # A reply that ends a speech where the scan ends it still passes.
+             [("-‘I met the boys’ he said, “stop”, o’ them. ‘Go home.’",)]),
+            # The next paragraph goes on with the speech, so nothing ends at the possessive.
             (["‘The boys’ boat “came” in.\n\n‘Is it “late”?’"],
-             [("+The boys’ boat “came” in.", "+Is it “late”?"), ("+The boys", "-boat “came” in.", "+Is it “late”?")], []),
-            (["‘And so o’ them."], [("-‘And so o", "+them.")], []),
+             [("+The boys’ boat “came” in.", "+Is it “late”?")], [("+The boys", "-boat “came” in.", "+Is it “late”?")]),
+            (["‘And so o’ them."], [("+And so o’ them.",), ("-‘And so o’ them.",)], [("-‘And so o", "+them.")]),
             # Each open speech is found, also behind another one, behind `‘tis`, and before a pause.
             (["‘The boys’ tide came in.\n\n‘Go home,’ said Idris.\n\n‘The tide came in."],
              [("+The boys’ tide came in.", "+Go home,", "-said Idris.", "+The tide came in.")], []),
@@ -620,7 +628,7 @@ class UndecidedEndTests(Step1TestCase):
             (["‘And goin’ I know ’em. ‘Go home.’ he said. goin’"], [], [("+And goin’ I know", "-em.", "+Go home.", "-he said. goin’")]),
             (["‘And o’ them. “Run,” he said."], [("+And o’ them. “Run,” he said.",)], [("-‘And o’ them.", "+Run,” he said.")]),
             (["‘He said “run” to the boys’ the boys’ dog. “Run,” he said."], [],
-             [("-‘He said", "+run", "-to the boys’ the boys’ dog.", "+Run,", "-he said.")]),
+             [("-‘He said “run” to the boys’ the boys’ dog. “Run,” he said.",)]),
             # A pause in an open speech, and a speech with an end of its own behind a doubted one.
             (["‘We rode on, “…” she said.\n\n‘…’"], [("-‘We rode on,", "+…", "-she said.", "+…")], [("-‘We rode on, “…” she said.", "+…")]),
             (["‘The boys’ “Go,” he said.\n\n‘He said “run” to the boys’"],
@@ -634,19 +642,18 @@ class UndecidedEndTests(Step1TestCase):
             # The only mark that can close this speech stands inside the “…” pair.
             (["‘Hello “world’ there” Tom said."], [("+Hello “world’ there” Tom said.",)],
              [("-‘Hello “world’ there” Tom said.",), ("+Hello “world", "-there” Tom said.")]),
-            (["‘ “Run, it was late, o’ them.\n\n‘And"], [("-‘ “Run, it was late, o", "+them.\n\n‘And")], []),
+            (["‘ “Run, it was late, o’ them.\n\n‘And"], [], [("-‘ “Run, it was late, o", "+them.\n\n‘And")]),
             # The scan ends a mention at `ring’` and at `Roll’`. Another end leaves the text outside as certain as it was.
             (["Mara nodded. Notice ‘ring’ here— nothin’"],
              [("-Mara nodded. Notice ‘ring’ here— nothin’",), ("-Mara nodded. Notice", "+ring’ here— nothin"),
               ("-Mara nodded. Notice", "+ring", "-here— nothin’")],
              [("+Mara nodded.", "-Notice ‘ring’ here— nothin’"), ("+Mara nodded. Notice ‘ring’ here— nothin’",)]),
-            (["‘They said “run” to me.’ He left. she said.", "‘He said ‘run’ to me.’ ’ he said, “stop”, He left."],
-             [("+He said ‘run’ to me.", "-’ he said,", "+stop", "-, He left.")],
+            (["‘They said “run” to me.’ He left. she said.", "‘He said ‘run’ to me.’ ’ he said, “stop”, He left."], [],
              [("+He said", "-run’ to me.’ ’ he said,", "+stop", "-, He left.")]),
             (["‘What? the boys’ dog. ‘…’ ’\n\nand all.’ the boys’ dog. ‘Tis late. ‘And so"],
              [("+What? the boys’ dog. ‘…’", "-and all.’ the boys’ dog. ‘Tis late. ‘And so")], []),
             (["Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day."],
-             [("-Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day.",), ("-Mara nodded. She sang", "+Rock’n’ Roll", "-all day.")],
+             [("-Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day.",)],
              [("+Mara nodded.", "-She sang ‘ ‘Rock’n’ Roll’ all day."), ("+Mara nodded. She sang ‘ ‘Rock’n’ Roll’ all day.",)]),
         ]
         with mock.patch.object(pq, "_SINGLE_QUOTE_MAX_SPAN", 60):
@@ -682,7 +689,7 @@ class UndecidedEndTests(Step1TestCase):
         long = "‘The boys’ dog ran.\n\n‘He met the girls’ dog.\n\n‘Then he left the boys’ room.\n\n‘He ran.’ Mara left."
         for text, turns, scanned in (
                 ("' 'Tis late,' he said.", [], [(0, 12, 12, True)]), ("‘ “Go,” he said.’ Mara left.", [], [(0, 16, 16, True)]),
-                (long, [(0, 9, 38, False), (46, 68, 85, False)], [(0, 9, 85, False)]),
+                (long, [(0, 9, 38, False), (46, 68, 85, False)], [(0, 85, 85, True)]),
                 ("He wrote x‘ “go” on it. ‘Come,’ he said.", [(24, 30, 30, True)], [(24, 30, 30, True)])):
             with self.subTest(text=text):
                 self.assertEqual(turns, pq._get_single_turns([text]))
