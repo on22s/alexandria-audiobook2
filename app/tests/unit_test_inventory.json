@@ -16182,6 +16182,10 @@
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
+  , "test_property_voices_page_unedited_save": [
+    "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_loading_and_saving_without_edits_returns_exact_same_file"
+    , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_uses_shared_hypothesis_profile"
+  ]
   , "test_prune_chain": [
     "tests.test_prune_chain.PruneChainTests.test_cached_report_without_metadata_fails_package_and_blocks_training"
     , "tests.test_prune_chain.PruneChainTests.test_control_copy_failure_blocks_training_even_when_pruned_package_succeeds"
@@ -26371,6 +26375,19 @@
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_cuda_device_index_reaches_mem_get_info_and_name"
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_out_of_range_index_reports_clear_blocker"
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_probe_and_identity_are_device_specific"
+  ]
+  , "test_voices_page_cards_fixes": [
+    "tests.test_voices_page_cards_fixes.BuiltinAdapterGenderTests.test_non_binary_unknown_or_missing_gender_builtin_adapters_survive_unedited_save"
+    , "tests.test_voices_page_cards_fixes.DamagedCandidatesSaveTests.test_damaged_base_card_with_state_version_allows_unedited_other_save_and_refuses_state_edit"
+    , "tests.test_voices_page_cards_fixes.DamagedCandidatesSaveTests.test_damaged_candidates_card_does_not_block_saving_healthy_card_and_shows_warning"
+    , "tests.test_voices_page_cards_fixes.DamagedCandidatesSaveTests.test_editing_damaged_card_refuses_with_candidates_damaged_naming_character"
+    , "tests.test_voices_page_cards_fixes.DamagedCandidatesSaveTests.test_unsendable_null_or_mixed_list_candidates_still_allow_healthy_edit_and_preserve_data"
+    , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_damaged_timeline_variants_expose_clear_backup_original_and_invalidate_speaker_only"
+    , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_narrator_legacy_spelling_and_non_damaged_vs_network_errors"
+    , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_new_locale_keys_exist_in_all_supported_catalogs"
+    , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_other_speaker_corruption_or_backup_failure_refuses_clear_safely"
+    , "tests.test_voices_page_cards_fixes.SuggestedTrainedAdapterTests.test_suggested_trained_adapter_renders_on_first_use_without_duplicate_after_save"
+    , "tests.test_voices_page_cards_fixes.SuggestedTrainedAdapterTests.test_use_fills_missing_adapter_path_on_already_saved_trained_candidate_and_refuses_bad_id"
   ]
   , "test_voices_regressions": [
     "tests.test_voices_regressions.DialogueCollectionWorkTests.test_per_character_uniqueness_is_linear_and_keeps_first_seen_order"
