@@ -8,6 +8,7 @@ This proves that the app starts, and nothing about the work it does then.
 """
 import ast
 from collections import defaultdict
+from functools import partial
 import importlib
 import json
 import os
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.request import urlopen
 
 import python_support
@@ -48,10 +50,12 @@ NOT_INSTALLED = {
     "triton": "only PyTorch for a GPU has it",
     "whisperx": "the user adds it for the Preparer",
 }
+# The files that need one of these packages to load at all. The others need it only for a part of their work.
+NOT_LOADED = {"llm_enricher.py"}
 MISSING_NAMES = ("import-not-found", "missing-module-member", "missing-attribute", "unknown-argument", "unresolved-reference")
 # Where the app looks for a module of its own, besides the folder of the file that needs it.
 FOLDERS = ("app", ".", "tools/voice_lab")
-PAGES = ("/", "/api/config", "/api/scripts", "/api/voice_library")
+PAGES = ("/", "/api/system/stats", "/api/config", "/api/scripts", "/api/voice_library")
 
 
 def get_imports(file):
@@ -123,18 +127,20 @@ def load_modules(files, root=ROOT):
             folder, name = folder.parent, f"{folder.name}.{name}"
         if str(folder) not in sys.path:
             sys.path.append(str(folder))
-        packages = [statement for statement, names in get_imports(file) if not get_own_files(names, file, files, root)]
-        for load, what in ((importlib.import_module, name), *(
-                (lambda code: exec(code, {}), compile(ast.Module([statement], []), file, "exec")) for statement in packages)):
+        imports = [compile(ast.Module([statement], []), file, "exec") for statement, names in get_imports(file)
+                   if not get_own_files(names, file, files, root)]
+        load_file = partial(importlib.import_module, name)
+        for load in (load_file, *(partial(exec, code, {}) for code in imports)):
             try:
-                load(what)
+                load()
             except ModuleNotFoundError as error:
                 package = (error.name or "").partition(".")[0]
-                if package not in NOT_INSTALLED:
+                if package not in NOT_INSTALLED or (load is load_file and file.name not in NOT_LOADED):
                     raise
                 skipped[package].add(file.name)
             except SystemExit as error:
-                raise RuntimeError(f"{file} stops the app while it loads") from error
+                place = traceback.extract_tb(error.__traceback__)[-1]
+                raise RuntimeError(f"{place.filename}, line {place.lineno}, stops the app while it loads: {error}") from error
     # The app can load a file in a way that get_app_files does not know. That must not go unseen.
     for module in list(sys.modules.values()):
         path = Path(vars(module).get("__file__") or "") if hasattr(module, "__dict__") else Path()
@@ -163,10 +169,11 @@ def get_problems_of_running_app():
                     time.sleep(0.5)
             else:
                 problems.append(f"The app did not open its port. Exit code: {server.poll()}")
-            for page in () if problems else (*PAGES, "/api/system/stats"):
+            answers = {}
+            for page in () if problems else PAGES:
                 try:
                     with urlopen(f"http://127.0.0.1:{port}{page}", timeout=60) as answer:
-                        content = answer.read()
+                        answers[page] = answer.read()
                     if answer.status != 200:
                         problems.append(f"{page} answers {answer.status}")
                 except OSError as error:
@@ -174,7 +181,7 @@ def get_problems_of_running_app():
             if not problems:
                 expected = {"version": VERSION, "oldest": "%d.%d" % python_support.OLDEST_PYTHON,
                             "last_day": python_support.LAST_DAY_OF_OLDER_PYTHON}
-                told = json.loads(content).get("unsupported_python")
+                told = json.loads(answers["/api/system/stats"]).get("unsupported_python")
                 if told != expected:
                     problems.append(f"/api/system/stats tells the page {told}, not {expected}")
             if server.poll() is None:

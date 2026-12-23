@@ -43,9 +43,12 @@ class OldPythonStartTests(unittest.TestCase):
         self.assertEqual('[]\n', self.load(app='import json, later', later='import ast'))
         self.assertEqual("['msvcrt']\n" if sys.platform != 'win32' else '[]\n', self.load(app='def lock():\n    import msvcrt'))
         for source, error in (('import package_of_nobody', 'package_of_nobody'),
+                              # Known, but then this file and all that need it would be left out.
+                              ('import mlx', 'mlx'),
                               ('try:\n    import package_of_nobody\nexcept ImportError:\n    pass', 'package_of_nobody'),
                               ('from datetime import name_of_nobody', 'name_of_nobody'),
-                              ('raise SystemExit("too old")', 'too old'), ('raise SystemExit(0)', 'stops the app while it loads'),
+                              ('raise SystemExit("too old")', 'line 1, stops the app while it loads: too old'),
+                              ('raise SystemExit(0)', 'line 1, stops the app while it loads: 0'),
                               ('print(name_of_nobody)', 'name_of_nobody')):
             for name in ('imported', 'started'):
                 with self.subTest(source=source, name=name):
@@ -54,6 +57,7 @@ class OldPythonStartTests(unittest.TestCase):
                     self.assertIn('Traceback', found)
                     self.assertIn(error, found)
                     self.assertIn(f'{name}.py', found)
+        self.assertRegex(self.load(app='import later', later='\nraise SystemExit("too old")'), r'\nRuntimeError: .*later\.py, line 2, stops')
 
     def test_a_file_that_the_finder_does_not_know_is_an_error(self):
         found = self.load(app='import importlib\nimportlib.import_module("hid" + "den")', hidden='')
