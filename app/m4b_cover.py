@@ -3,7 +3,6 @@ import hashlib
 import io
 import json
 import re
-import subprocess
 
 MAX_COVER_BYTES = 25 * 1024**2
 
@@ -57,7 +56,7 @@ def ensure_m4b_output_cover(path, expected_sha256, cancel_check=None):
 def _get_cover_image(raw):
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_COVER_BYTES:
         raise CoverValidationError('Cover must contain at most 25 MiB of image data')
-    from PIL import Image, ImageOps, UnidentifiedImageError
+    from PIL import Image, ImageOps
 
     limit = Image.MAX_IMAGE_PIXELS
     def check_pixels(image):
@@ -81,9 +80,9 @@ def _get_cover_image(raw):
                 finally:
                     converted.close()
                 converted = rgb
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
-            RuntimeError, subprocess.CalledProcessError,
-            Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+    except Exception as error:
+        # Pillow's decoders raise many types for damaged bytes: SyntaxError,
+        # RuntimeError, IndexError, CalledProcessError and others (#3928).
         raise CoverValidationError('Cover must contain a complete, decodable image') from error
     return converted, cover_format, source_format
 
@@ -116,6 +115,11 @@ def get_normalized_cover(raw, *, max_output_bytes=MAX_COVER_BYTES):
         with BoundedOutput() as output:
             converted.save(output, format=cover_format)
             data = output.getvalue()
+    except CoverValidationError:
+        raise
+    except Exception as error:
+        # JPEG holds at most 65,500 rows, so a longer picture decodes and fails here.
+        raise CoverValidationError('Cover must contain a complete, decodable image') from error
     finally:
         converted.close()
     return {'data': data, 'media_type': 'image/png' if cover_format == 'PNG' else 'image/jpeg',

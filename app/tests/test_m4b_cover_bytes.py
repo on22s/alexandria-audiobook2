@@ -49,8 +49,28 @@ def damaged_avif_bytes():
     return bytes(raw[:81]) if skipped >= 0 else b''
 
 
+def get_tiff_with_wrong_strip_type():
+    """A TIFF whose StripOffsets entry (tag 273) is marked as a fraction: Pillow raises TypeError."""
+    out = io.BytesIO()
+    with Image.new('RGB', (8, 6), (30, 100, 170)) as image:
+        image.save(out, format='TIFF')
+    raw = bytearray(out.getvalue())
+    entry = raw.index(struct.pack('<HHI', 273, 4, 1))
+    raw[entry + 2] = 5
+    return bytes(raw)
+
+
+def get_picture_too_tall_for_jpeg():
+    """A valid GIF that JPEG cannot hold (at most 65,500 rows): decoding works and saving fails."""
+    out = io.BytesIO()
+    with Image.new('L', (1, 65510)) as image:
+        image.save(out, format='GIF')
+    return out.getvalue()
+
+
 DAMAGED_PNG_CRC = damaged_png_crc_bytes()
 DAMAGED_AVIF = damaged_avif_bytes()
+DAMAGED_QOI = b'qoif' + struct.pack('>IIBB', 8, 6, 3, 0) + b'\xc0'
 DAMAGED_EPS = b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nundefined_op_xyz\nshowpage\n%%EOF\n'
 
 
@@ -101,16 +121,28 @@ class M4bCoverBytesTests(unittest.TestCase):
                 with self.assertRaisesRegex(CoverValidationError, expected):
                     get_normalized_cover(valid_png)
 
-    @given(raw=st.binary(min_size=1, max_size=512))
-    @example(raw=DAMAGED_PNG_CRC)
-    @example(raw=DAMAGED_AVIF or b'not-an-avif')
-    def test_arbitrary_or_damaged_bytes_never_escape_cover_validation(self, raw):
-        try:
-            result = get_normalized_cover(raw)
-        except CoverValidationError:
-            return
-        self.assertIn(result['media_type'], ('image/png', 'image/jpeg'))
-        self.assertEqual(hashlib.sha256(result['data']).hexdigest(), result['sha256'])
+    @given(fmt=st.sampled_from(('PNG', 'JPEG', 'GIF', 'WEBP', 'TIFF', 'QOI', 'BMP')),
+           edits=st.lists(st.tuples(st.floats(0, 1, exclude_max=True), st.integers(0, 255)), min_size=1, max_size=6),
+           keep=st.floats(0.05, 1))
+    @example(fmt='PNG', edits=[], keep=1.0)
+    def test_damaged_pictures_never_escape_cover_validation(self, fmt, edits, keep):
+        raw = bytearray(self.image(fmt))
+        for place, value in edits:
+            raw[int(place * len(raw))] = value
+        raws = [bytes(raw[:max(1, int(keep * len(raw)))])]
+        if not edits:
+            raws = [DAMAGED_PNG_CRC, DAMAGED_AVIF or b'not-an-avif', DAMAGED_QOI, get_tiff_with_wrong_strip_type()]
+        for raw in raws:
+            try:
+                result = get_normalized_cover(raw)
+            except CoverValidationError:
+                continue
+            self.assertIn(result['media_type'], ('image/png', 'image/jpeg'))
+            self.assertEqual(hashlib.sha256(result['data']).hexdigest(), result['sha256'])
+
+    def test_a_picture_that_cannot_be_saved_as_jpeg_is_refused_like_a_damaged_one(self):
+        with self.assertRaisesRegex(CoverValidationError, 'Cover must contain a complete, decodable image'):
+            get_normalized_cover(get_picture_too_tall_for_jpeg())
 
     def test_non_png_image_is_normalized_as_rgb_jpeg(self):
         result = get_normalized_cover(self.image('GIF'))

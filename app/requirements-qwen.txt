@@ -15,12 +15,15 @@
 #
 # In an existing qwen-env, remove the unused demo packages first:
 #
-#   qwen-env\Scripts\python -m pip uninstall -y gradio orjson flask pytz qwen-omni-utils sox
+#   qwen-env\Scripts\python -m pip uninstall -y gradio gradio_client hf-gradio orjson pillow flask pytz qwen-omni-utils sox
+#
+# pip then says that qwen-asr requires gradio, flask, pytz, qwen-omni-utils and
+# sox. That is expected: the aligner never loads them.
 #
 # Pick the PyTorch wheel for your platform (CUDA/ROCm/MPS builds differ).
 # Then download the model ONCE with the hf CLI (not deprecated huggingface-cli):
 #
-#   qwen-env\Scripts\python -m pip install -U "huggingface_hub[cli]"
+#   qwen-env\Scripts\python -m pip install -U "huggingface_hub[cli]<1"
 #   qwen-env\Scripts\hf download Qwen/Qwen3-ForcedAligner-0.6B --local-dir models/Qwen3-ForcedAligner-0.6B
 #
 # Or pass ALEXANDRIA_QWEN_PYTHON / ALEXANDRIA_QWEN_MODEL to the server.

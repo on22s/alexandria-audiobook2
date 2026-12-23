@@ -13209,8 +13209,9 @@
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_validation_does_not_block_same_event_loop_http"
   ]
   , "test_m4b_cover_bytes": [
-    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_arbitrary_or_damaged_bytes_never_escape_cover_validation"
+    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_a_picture_that_cannot_be_saved_as_jpeg_is_refused_like_a_damaged_one"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_bad_or_truncated_bytes_cannot_become_cover_candidates"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_damaged_pictures_never_escape_cover_validation"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_damaged_png_avif_and_eps_decoder_errors_become_cover_validation_error"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_non_png_image_is_normalized_as_rgb_jpeg"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_pure_normalization_strips_payload_preserves_png_pixels_and_hashes_result"
