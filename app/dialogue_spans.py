@@ -2559,7 +2559,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # A mark before a stop or a closing bracket ends a speech, also after a space.
                 return is_opener_shaped(text, position) and _REPLY_START.match(text, position + 1)
 
-            def has_inner_spaces(start, end):
+            def has_inner_spaces(start, end, opener=opener):
                 # Chinese and Japanese put no space between words, so a space
                 # after one mark and before the next lies inside the marks.
                 # A hard wrap may place a single line break right beside either
@@ -2598,7 +2598,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             or text[end + 1] in "—–*_[")
                 return left_ok and right_ok
 
-            def mark_shape(position):
+            def mark_shape(position, opener=opener):
                 # Disjoint opener / closer / neutral shape for the depth solver.
                 if position > 0 and position + 1 < len(text):
                     before_ch, after_ch = text[position - 1], text[position + 1]
@@ -2642,7 +2642,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         return _SHAPE_CLOSE
                 return _SHAPE_NEUTRAL
 
-            def pair_segment_by_depth(seg, reopens, stops):
+            def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
+                                      spacing=spacing, blank_lines=blank_lines):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2838,7 +2839,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 out.reverse()
                 return out
 
-            def pair(positions, reopens, stops, narration):
+            def pair(positions, reopens, stops, narration, paragraph_starts, line_starts,
+                     spacing=spacing):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
@@ -2856,9 +2858,11 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         while ni < n_narr and narration[ni] <= prev_p:
                             ni += 1
                         if ni < n_narr and narration[ni] < cur_p:
-                            pairs.extend(pair_segment_by_depth(positions[seg_start:idx], reopens, stops))
+                            pairs.extend(pair_segment_by_depth(
+                                positions[seg_start:idx], reopens, stops, paragraph_starts, line_starts))
                             seg_start = idx
-                    pairs.extend(pair_segment_by_depth(positions[seg_start:], reopens, stops))
+                    pairs.extend(pair_segment_by_depth(
+                        positions[seg_start:], reopens, stops, paragraph_starts, line_starts))
                     return pairs
 
                 next_plain = [len(positions)] * len(positions)
@@ -2996,7 +3000,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             reopened = re.compile("[ \t\r\n]*" + re.escape(opener))
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
-                         sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
+                         sorted(runs + [at for at in crlf if not reopened.match(text, at)]),
+                         paragraph_starts, line_starts)
             if release_mixed and claimed:
                 for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
@@ -3042,7 +3047,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if extra_closers:
                         kept = sorted(kept + list(extra_closers))
                         runs = [at for at in runs if at not in continued]
-                repaired = pair(kept, again, stops, runs)
+                repaired = pair(kept, again, stops, runs, paragraph_starts, line_starts)
                 unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
                 failing = count_failures(pairs, positions, unit)
                 left = count_failures(repaired, kept, unit, owned=())
