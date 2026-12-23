@@ -2127,7 +2127,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
     if spans:
         if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
             return None, None, "auto_quote_roles_legacy"
-        if any(role is None for _, _, role in spans):
+        if any(role not in ("SPOKEN", "NARRATOR") for _, _, role in spans):
             return None, None, "auto_quote_role_undecided"
         if not matches_auto_quote_roles(chunk, analysis["regions"], spans,
                                         analysis.get("auto_quote_continuations", ())):
