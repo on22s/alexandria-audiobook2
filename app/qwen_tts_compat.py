@@ -110,6 +110,64 @@ def adapt_causal_mask_fn(mask_fn):
     return _adapted
 
 
+def _wrap_talker_forward(orig_talker_fwd):
+    """Wrap Qwen3TTSTalkerForConditionalGeneration.forward without closing over modules."""
+    @functools.wraps(orig_talker_fwd)
+    def _talker_forward(self, input_ids=None, attention_mask=None, position_ids=None,
+                        past_key_values=None, inputs_embeds=None, labels=None,
+                        use_cache=None, cache_position=None, *args, **kwargs):
+        if cache_position is None:
+            import torch
+            past_seen = past_key_values.get_seq_length() if past_key_values is not None else 0
+            ref = inputs_embeds if inputs_embeds is not None else input_ids
+            if ref is not None:
+                cache_position = torch.arange(
+                    past_seen, past_seen + ref.shape[1], device=ref.device
+                )
+        return orig_talker_fwd(
+            self, input_ids=input_ids, attention_mask=attention_mask,
+            position_ids=position_ids, past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds, labels=labels, use_cache=use_cache,
+            cache_position=cache_position, *args, **kwargs,
+        )
+
+    return _talker_forward
+
+
+def _wrap_model_from_pretrained(orig_model_fp):
+    @classmethod
+    @functools.wraps(orig_model_fp)
+    def _model_from_pretrained(cls, *args, **kwargs):
+        model = orig_model_fp(cls, *args, **kwargs)
+        restore_rope_buffers(model)
+        return model
+
+    return _model_from_pretrained
+
+
+def _wrap_tokenizer_from_pretrained(orig_tok_fp, mimi_refactored):
+    @classmethod
+    @functools.wraps(orig_tok_fp)
+    def _tokenizer_from_pretrained(cls, *args, **kwargs):
+        kwargs.pop("_from_auto", None)
+        if mimi_refactored and "key_mapping" not in kwargs:
+            kwargs["key_mapping"] = dict(_MIMI_ENCODER_KEY_MAPPING)
+        inst = orig_tok_fp(cls, *args, **kwargs)
+        restore_rope_buffers(inst.model)
+        restore_mimi_full_attention(inst.model)
+        return inst
+
+    return _tokenizer_from_pretrained
+
+
+def _v2_encoder_init_compat(self, config):
+    from transformers.models.mimi.modeling_mimi import MimiModel
+    MimiModel.__init__(self, config)
+    self.config = config
+    self.decoder = None
+    self.post_init()
+
+
 def ensure_qwen_tts_compat():
     """Apply Transformers 5.x compatibility shims for qwen-tts 0.1.1 (idempotent).
 
@@ -126,7 +184,6 @@ def ensure_qwen_tts_compat():
         if _APPLIED:
             return True
 
-        import torch
         import transformers.utils as tf_utils
         import transformers.utils.generic as tf_generic
 
@@ -180,27 +237,9 @@ def ensure_qwen_tts_compat():
             )
 
         # 3. Derive cache_position in Qwen3TTSTalkerForConditionalGeneration.forward when None.
-        orig_talker_fwd = qmod.Qwen3TTSTalkerForConditionalGeneration.forward
-
-        @functools.wraps(orig_talker_fwd)
-        def _talker_forward(self, input_ids=None, attention_mask=None, position_ids=None,
-                            past_key_values=None, inputs_embeds=None, labels=None,
-                            use_cache=None, cache_position=None, *args, **kwargs):
-            if cache_position is None:
-                past_seen = past_key_values.get_seq_length() if past_key_values is not None else 0
-                ref = inputs_embeds if inputs_embeds is not None else input_ids
-                if ref is not None:
-                    cache_position = torch.arange(
-                        past_seen, past_seen + ref.shape[1], device=ref.device
-                    )
-            return orig_talker_fwd(
-                self, input_ids=input_ids, attention_mask=attention_mask,
-                position_ids=position_ids, past_key_values=past_key_values,
-                inputs_embeds=inputs_embeds, labels=labels, use_cache=use_cache,
-                cache_position=cache_position, *args, **kwargs,
-            )
-
-        qmod.Qwen3TTSTalkerForConditionalGeneration.forward = _talker_forward
+        qmod.Qwen3TTSTalkerForConditionalGeneration.forward = _wrap_talker_forward(
+            qmod.Qwen3TTSTalkerForConditionalGeneration.forward
+        )
 
         # 4. Transformers 5.25+ Mimi refactor: MimiModel.upsample and decoder_transformer
         #    became read-only properties, and encoder submodules moved under
@@ -208,42 +247,18 @@ def ensure_qwen_tts_compat():
         from transformers.models.mimi.modeling_mimi import MimiModel
         mimi_refactored = isinstance(getattr(MimiModel, "upsample", None), property)
         if mimi_refactored:
-            def _v2_encoder_init(self, config):
-                super(qtok2.Qwen3TTSTokenizerV2Encoder, self).__init__(config)
-                self.config = config
-                self.decoder = None
-                self.post_init()
-
-            qtok2.Qwen3TTSTokenizerV2Encoder.__init__ = _v2_encoder_init
+            qtok2.Qwen3TTSTokenizerV2Encoder.__init__ = _v2_encoder_init_compat
 
         # 5. Rebuild non-persistent RoPE inv_freq buffers after model loading.
-        orig_model_fp = qmod.Qwen3TTSForConditionalGeneration.from_pretrained.__func__
-
-        @classmethod
-        @functools.wraps(orig_model_fp)
-        def _model_from_pretrained(cls, *args, **kwargs):
-            model = orig_model_fp(cls, *args, **kwargs)
-            restore_rope_buffers(model)
-            return model
-
-        qmod.Qwen3TTSForConditionalGeneration.from_pretrained = _model_from_pretrained
+        qmod.Qwen3TTSForConditionalGeneration.from_pretrained = _wrap_model_from_pretrained(
+            qmod.Qwen3TTSForConditionalGeneration.from_pretrained.__func__
+        )
 
         # 6. Strip `_from_auto` forwarded from parent AutoModel.from_pretrained, map legacy
         #    Mimi encoder keys, and restore RoPE buffers + full causal Mimi attention.
-        orig_tok_fp = qtok_inf.Qwen3TTSTokenizer.from_pretrained.__func__
-
-        @classmethod
-        @functools.wraps(orig_tok_fp)
-        def _tokenizer_from_pretrained(cls, *args, **kwargs):
-            kwargs.pop("_from_auto", None)
-            if mimi_refactored and "key_mapping" not in kwargs:
-                kwargs["key_mapping"] = dict(_MIMI_ENCODER_KEY_MAPPING)
-            inst = orig_tok_fp(cls, *args, **kwargs)
-            restore_rope_buffers(inst.model)
-            restore_mimi_full_attention(inst.model)
-            return inst
-
-        qtok_inf.Qwen3TTSTokenizer.from_pretrained = _tokenizer_from_pretrained
+        qtok_inf.Qwen3TTSTokenizer.from_pretrained = _wrap_tokenizer_from_pretrained(
+            qtok_inf.Qwen3TTSTokenizer.from_pretrained.__func__, mimi_refactored
+        )
 
         _APPLIED = True
         return True

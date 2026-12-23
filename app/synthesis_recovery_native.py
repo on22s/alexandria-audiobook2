@@ -129,6 +129,11 @@ _EXTRA_CODE_MODULES = (
     'transformers.modeling_rope_utils', 'transformers.integrations.sdpa_attention',
     'transformers.activations',
 )
+_EXTRA_CODE_MODULES_V5 = (
+    'transformers.modeling_layers',
+    'kernels._internals.layer.layer',
+)
+_DATACLASS_SYNTHETIC_METHODS = frozenset(('__eq__', '__replace__'))
 
 
 def _ensure_supported_native_versions():
@@ -142,7 +147,7 @@ def _ensure_supported_native_versions():
     return tf_version
 
 
-def _collect_declared_methods(callbacks, module_name, cls, names=None):
+def _collect_declared_methods(callbacks, module_name, cls, names=None, *, skip_synthetic=False):
     required = names is not None
     names = sorted(vars(cls)) if names is None else names
     for name in names:
@@ -152,6 +157,11 @@ def _collect_declared_methods(callbacks, module_name, cls, names=None):
         if isinstance(value, (classmethod, staticmethod)):
             value = value.__func__
         if type(value) is FunctionType:
+            if (skip_synthetic and name in _DATACLASS_SYNTHETIC_METHODS
+                    and getattr(value.__code__, 'co_filename', None) in ('<string>',) or
+                    (skip_synthetic and name == '__replace__'
+                     and getattr(value.__code__, 'co_filename', '').endswith('dataclasses.py'))):
+                continue
             callbacks[module_name + '.' + cls.__name__ + '.' + name] = value
         elif isinstance(value, property):
             for suffix, function in (('get', value.fget), ('set', value.fset)):
@@ -214,7 +224,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
     for module_name, policy in _QWEN_CODE_MANIFEST.items():
         module = modules[module_name] = importlib.import_module(module_name)
         classes = policy['classes']
-        if classes == 'all_declared_configs':
+        is_all_configs = classes == 'all_declared_configs'
+        if is_all_configs:
             classes = {name: None for name, value in vars(module).items()
                        if isinstance(value, type) and value.__module__ == module_name}
         if len(classes) > 64:
@@ -224,7 +235,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
             if not isinstance(cls, type) or cls.__module__ != module_name:
                 raise RecoveryIdentityUnavailable('unknown_native_class')
             class_roles.append((cls, module_name + '.' + name))
-            _collect_declared_methods(callbacks, module_name, cls, methods)
+            _collect_declared_methods(callbacks, module_name, cls, methods,
+                                      skip_synthetic=is_v5 and is_all_configs)
         for name in policy['functions']:
             callbacks[module_name + '.' + name] = getattr(module, name)
     tf_methods = _TRANSFORMERS_CLASS_METHODS_V5 if is_v5 else _TRANSFORMERS_CLASS_METHODS
@@ -237,6 +249,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
     for name in _EXTRA_CODE_MODULES:
         modules[name] = importlib.import_module(name)
     if is_v5:
+        for name in _EXTRA_CODE_MODULES_V5:
+            modules[name] = importlib.import_module(name)
         modules['qwen_tts_compat'] = qwen_tts_compat
     if extra_callables:
         callbacks.update(extra_callables)
